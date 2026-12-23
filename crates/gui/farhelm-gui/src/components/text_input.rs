@@ -178,7 +178,7 @@ use farhelm_input_mapping::Platform;
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, EntityInputHandler as _,
     FocusHandle, Focusable as _, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    Pixels, RenderOnce, SharedString, Styled, Subscription, Window, div,
+    Pixels, RenderOnce, SharedString, Styled, Subscription, Window, canvas, div,
     prelude::FluentBuilder as _,
 };
 use gpui::{KeyBinding, KeybindingKeystroke, Keystroke};
@@ -226,6 +226,44 @@ pub enum TextInputEvent {
         /// ([`TextInputState::new_keeping_line_breaks`]), whose key-down no listener sees (the module docs' NOTE).
         held: bool,
     },
+}
+
+/// An invisible element that makes Kit paint `field`'s caret in `ink`. It goes beside the field, in the same frame.
+///
+/// Kit's elements have no setting for the caret of one field: each render writes the theme's caret color into the
+/// field's state (`Input::render` in gpui-component 1.1.0), so a color set on the state ahead of time never lasts to
+/// the paint. The state's own setter is public, though, and Kit reads the color only when it paints. The field and
+/// this element have one parent, so GPUI always lays both out, which is when Kit writes its colors, before it prepares
+/// either for painting. This sets the color in that second phase, whenever the field is drawn anew, and it takes effect
+/// wherever it stands among the field's siblings.
+///
+/// The setter replaces the whole style, so the colors a plain text field shows are given again as Kit gives them. What
+/// only a code editor shows is left at Kit's defaults, and so are the diagnostic colors: a spelling underline would come
+/// out invisible here, but no Farhelm field has a spell checker.
+fn ink_caret(field: Field, ink: Hsla) -> impl IntoElement {
+    canvas(
+        move |_, _, cx| {
+            let theme = gpui_component::Theme::global(cx);
+            let style = gpui_base::input::InputEditorStyle {
+                foreground: theme.foreground,
+                muted_foreground: theme.muted_foreground,
+                background: theme.background,
+                border: theme.border,
+                selection: theme.selection,
+                caret: ink,
+                ..Default::default()
+            };
+            match field {
+                Field::Line(state) => state.update(cx, |state, _| state.set_editor_style(style)),
+                Field::Row(state) | Field::Area(state) | Field::Composer(state) => {
+                    state.update(cx, |state, _| state.set_editor_style(style));
+                }
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0()
 }
 
 /// Which of Kit's fields holds the text.
@@ -865,7 +903,7 @@ pub struct TextInput {
     line_prefix: Option<AnyElement>,
     /// A decoration after a one-row field's text, such as the key cap on Settings search.
     line_suffix: Option<AnyElement>,
-    /// The color of the text, in place of the theme's foreground ([`TextInput::ink`]).
+    /// The color of the text and its caret, in place of the theme's foreground ([`TextInput::ink`]).
     ink: Option<Hsla>,
     /// Whether the surrounding address field owns the well and its border.
     embedded: bool,
@@ -1052,12 +1090,13 @@ impl TextInput {
         self
     }
 
-    /// Draw the text in `ink` instead of the theme's foreground, for a field on a surface that does not follow the
-    /// theme: the prompt editor stands on the terminal's background, which stays dark in Light appearance, where the
+    /// Draw the text and its caret in `ink` instead of the theme's foreground, for a field on a surface that does not
+    /// follow the theme: the prompt editor stands on the terminal's background, which stays dark in Light appearance, where the
     /// theme's foreground is close to unreadable. It has to be said here because a field does not take the color of the
     /// text around it. Kit sets the foreground on every field itself.
     ///
-    /// NOTE: The caret and the selection keep the theme's colors, since Kit has no setting for them per field.
+    /// The caret takes the same color ([`ink_caret`]). The selection keeps the theme's, a wash that reads on either
+    /// ground.
     pub(crate) fn ink(mut self, ink: Hsla) -> Self {
         self.ink = Some(ink);
         self
@@ -1419,6 +1458,10 @@ impl RenderOnce for TextInput {
                     handler(state.paste_target(cx), window, cx);
                 })
             }
+            None => wrapper,
+        };
+        let wrapper = match self.ink {
+            Some(ink) => wrapper.child(ink_caret(self.state.0.clone(), ink)),
             None => wrapper,
         };
         // Kit fills a dark-mode input with its border color at 30%, not the old stylesheet's recessed `--well`, and

@@ -5215,6 +5215,61 @@ fn the_prompt_caret_and_text_start_two_cells_after_the_mark() {
     });
 }
 
+/// Why: the prompt stands on the terminal's ground, which is dark in both appearances, while GPUI Kit paints a caret in
+/// the theme's text color. In Light that is near-black on dark, so the user could not see where they were typing.
+///
+/// Spec: in Dark and in Light, the focused prompt's caret is drawn in the prompt text's own color, on an empty prompt
+/// and after typing.
+#[test]
+fn the_prompt_caret_draws_in_the_prompt_texts_color_in_either_appearance() {
+    use crate::theme;
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        h.choose();
+        assert!(h.editor_focused());
+        let ink = theme::color(theme::TERMINAL.ansi[14]);
+        for (preference, palette) in [
+            (theme::Preference::Dark, &theme::DARK),
+            (theme::Preference::Light, &theme::LIGHT),
+        ] {
+            h.cx.update(|_, cx| {
+                theme::set_preference(preference, cx);
+                assert_eq!(theme::palette(cx), palette, "the premise: it switched");
+            });
+            settle(h.cx);
+            for typed in ["", "a"] {
+                h.type_in(typed);
+                assert_eq!(
+                    h.read(|view, cx| view.draft(cx)).as_deref(),
+                    Some(typed),
+                    "the premise: what the prompt holds"
+                );
+                let nodes = test_support::frame(h.cx);
+                let field = nodes
+                    .iter()
+                    .find(|node| node.element_id.as_deref() == Some(COMPOSER_ID))
+                    .expect("the prompt editor")
+                    .bounds;
+                let carets: Vec<_> = h.cx.update(|window, _| {
+                    let scale = window.scale_factor();
+                    window
+                        .painted_quads()
+                        .iter()
+                        .filter(|quad| {
+                            quad.bounds.size.width == px(1.).scale(scale)
+                                && field.scale(scale).contains(&quad.bounds.center())
+                        })
+                        .map(|quad| quad.background)
+                        .collect()
+                });
+                assert_eq!(carets, [gpui::Background::from(ink)], "{preference:?}");
+            }
+            keys(h.cx, "backspace");
+        }
+    });
+}
+
 /// Only the editor in this empty session paints a caret. Its thin rectangle is shorter than the line
 /// and centered in it, so compare centers vertically and left edges horizontally, allowing a pixel
 /// for rounding. The driver records the shaped lines themselves, including the editor's inner inset.

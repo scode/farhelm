@@ -202,11 +202,6 @@ consequences.
   `Role::Region` instead of a live `Role::Status`/`Role::Alert`, leaving async voice discards and mic-shutdown warnings
   unannounced by screen readers on arrival (borderline `high`/`other`, elevated from reviewer's `other`).
 
-- [`trailing-direct-agent-composer-dark-caret-light-mode.md`](trailing-direct-agent-composer-dark-caret-light-mode.md) —
-  Direct-agent prompt editor caret (`Field::Composer`, `direct_agent/view.rs:6206`, `text_input.rs:1495-1515`,
-  `theme.rs:785`) stays dark (`#1b2130` from `LIGHT.fg_0`) on the dark `#282c34` terminal background in Light appearance
-  (~1.15:1 contrast).
-
 - [`trailing-cancelled-sandbox-inline-ghost-tab-stop.md`](trailing-cancelled-sandbox-inline-ghost-tab-stop.md) —
   `Launcher::sandbox_inline` (`launcher/view/sandbox_question.rs:188-192`) omits `.filter(|inline| inline.is_open(cx))`,
   so cancelling the launcher's inline sandbox creation prompt leaves a ghost `"Creation confirmation"` tab stop in Tab
