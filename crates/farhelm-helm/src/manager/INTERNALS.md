@@ -370,13 +370,15 @@ refresh blocks until a healthy, complete listing clears the condition. A failed,
 at idle expiry blocks the same way until the actor sees a clean listing (R-4EN7D).
 
 Counted input postpones the next deadline without waking the timer (R-QFDQ8). Session mutations, provisioning, approval
-waits and open voice recordings (R-RVNEP) keep guards for the lifetime of the work. A group keeps its own across the
-gaps between Stops. Ending the last guard or clearing a listing inhibitor wakes the timer even when nothing changed on
-the fleet feed.
+waits and open voice recordings (R-RVNEP) keep guards for the lifetime of the work. A checkout Trash delete keeps one
+until the supervisor answers or the request fails, not for the removal the supervisor carries on afterwards. A group
+keeps its own across the gaps between Stops. Ending the last guard or clearing a listing inhibitor wakes the timer even
+when nothing changed on the fleet feed.
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::raw_unknown_breaks_idle_even_when_the_cache_keeps_idle,
 test:crates/farhelm-helm/src/manager.rs::idle_recheck_excludes_provisioning_without_extending_idle_time,
 test:crates/farhelm-helm/src/manager/activity.rs::nested_work_survives_pruning_and_restarts_idle_on_release,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_trash_delete_on_a_slow_host_answers_at_the_bound_and_its_late_result_shows,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::grouped_stop_has_one_reply_bound_and_keeps_working
 
 ### R-7P9NS: Hints keep a connected host's list current

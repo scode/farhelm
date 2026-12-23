@@ -39,6 +39,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   has checked the host, so an Enter pressed just after one appeared went ahead. R-YNKQ8 listed setup and uninstall among
   the confirmations that start on the confirming button, while R-DJG9G said that questions arriving later start on their
   harmless answer; source: the maintainer's second planning page of 2026-12-22 for the `act-on-shown-frame` plan.
+- 2026-12-22 (R-AM9XZ, R-655AB, R-G5W07): The maintainer asked that emptying a host's checkout Trash hold off idle
+  suspend, and kept that part when narrowing the `helm-hosts-and-launch-gaps` plan. The hold ends when the host answers
+  or the request fails, not when the file removal finishes. Source: the TODO entry on gaps in how the helm handles hosts
+  and launches, and the plan's 2026-12-22 planning pages.
 - 2026-12-22 (R-RA9ED, R-V0VJX, R-Q6EV7, R-75ND8, R-3XDE5, R-3VMY2, R-NWSAY, R-T7RS3, R-EM332, R-HDBQ0): On the planning
   page of the `helm-hosts-and-launch-gaps` plan the maintainer accepted that existing sessions whose Custom flags
   contain a bare `--` aren't repaired. Farhelm used to save its own arguments after that `--`, where the agent reads

@@ -157,11 +157,6 @@ consequences.
   `Suspending` with `Resuming…`, swallowing 409 Conflict, and stalling 120s while holding the host lock (borderline
   `high`/`other`, elevated from reviewer's `other`).
 
-- [`trailing-delete-checkout-trash-missing-idle-guard.md`](trailing-delete-checkout-trash-missing-idle-guard.md) —
-  `delete_checkout_trash` (`farhelm-helm/src/sessions.rs:508-548`) omits `activity().mutation(req.host)`, letting idle
-  auto-suspend interrupt Trash deletion on standalone Tensorlake sandboxes with a lost-reply warning and freeze cleanup
-  until Resume (borderline `high`/`other`, elevated from reviewer's `other`).
-
 - [`trailing-macos-modifier-dedup-drops-post-focus-press.md`](trailing-macos-modifier-dedup-drops-post-focus-press.md) —
   `MacWindowState::previous_modifier_flags` (`vendor/gpui-pre-macos/src/window.rs:3010`) is never cleared on
   `windowDidResignKey:`/`windowDidBecomeKey:`, dropping the first lone-modifier press after losing and regaining focus

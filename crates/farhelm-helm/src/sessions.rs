@@ -506,12 +506,22 @@ struct CheckoutTrashBody {
 /// late answer's refusals reach nobody (the refused checkouts stay listed, to
 /// retry). The migration's orchestrator decided on 2026-11-14 to bound this
 /// route rather than give it an accepted form.
+///
+/// The request also counts as activity on the host, so an idle sandbox is not
+/// suspended under it (R-AM9XZ). That lasts until the host answers or the
+/// request fails, not until the reply here. A host that keeps its connection
+/// but never answers therefore keeps its sandbox awake until the request
+/// fails.
 pub(crate) async fn delete_checkout_trash(
     State(state): State<Arc<AppState>>,
     axum::Json(req): axum::Json<DeleteCheckoutTrashReq>,
 ) -> impl IntoResponse {
     within_host_reply_bound_saying(
         async move {
+            // Taken inside this block because the block outlives the bounded reply. A guard held by the route itself
+            // would drop at the timeout, and the host could be suspended with the cleanup still unanswered. It comes
+            // before the gate so that waiting behind a Trash listing, which holds no guard of its own, counts too.
+            let _activity = state.manager.activity().mutation(req.host);
             let _request_guard = state.trash_requests.lock(req.host).await;
             let (claim, client) = match host_client(&state, req.host) {
                 Ok(target) => target,
