@@ -72,3 +72,7 @@ nothing here is a current rule.
   after a suspend or a helm restart can be hours later, so output after the mute ended that reaches the helm only after
   the expiry still reads unseen (R-QCJP5); rejected: dating it by the timer's run; source: the
   `notifications-and-activity-status` plan's execution (not a maintainer decision)
+- 2026-12-23 (R-X79PX, R-QFDQ8): `respond_question` counts as the user's own input beside a permission answer, whether
+  it submits, declines or cancels the question, following the same day's R-KAMR0 and R-8XZ82 change (root history). The
+  path does not tell the three apart, since that would mean reading more of the message than its tag; source: plan
+  direct-agent-antigravity-questions

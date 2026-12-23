@@ -2291,6 +2291,7 @@ impl Core {
                 plan: view.plan,
                 turn: view.turn,
                 pending_permissions: view.pending_permissions,
+                pending_questions: view.pending_questions,
                 queued_prompts: self.driver.queued_prompts(),
                 transcript: Vec::new(),
                 earlier_omitted: false,

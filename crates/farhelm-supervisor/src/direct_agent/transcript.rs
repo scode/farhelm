@@ -455,7 +455,11 @@ fn fit_plan(plan: &mut Vec<PlanEntry>, fits: impl Fn(&[PlanEntry]) -> bool) {
 /// A restore holds only these kinds to the bound (`super::checkpoint`'s
 /// `restore_events`): one still past it after fitting is a mistake in
 /// fitting and becomes the unreadable notice rather than a silent gap
-/// (R-HADPJ). The other kinds are bounded by the few fields their drivers
+/// (R-HADPJ). A resolved question is held to it too, though fitting never
+/// cuts one: the form and its answers have budgets that sum to less
+/// (`farhelm_proto::direct_agent`), so one past the bound was not written by
+/// a driver, and a cut answer would misstate what the user sent. The other
+/// kinds are bounded by the few fields their drivers
 /// keep, so none comes near the bound. The session's meta and plan are cut
 /// too, though a restore drops them anyway: an earlier build kept them in
 /// the transcript, and this one keeps neither there ([`Transcript::push`]).
@@ -469,6 +473,7 @@ pub(crate) fn cut_to_fit(event: &DirectAgentOutput) -> bool {
         | DirectAgentOutput::ToolCallUpdated { .. }
         | DirectAgentOutput::ToolCallFinished { .. }
         | DirectAgentOutput::PermissionRequested(_)
+        | DirectAgentOutput::QuestionResolved { .. }
         | DirectAgentOutput::SessionMetaUpdated(_)
         | DirectAgentOutput::PlanUpdated { .. } => true,
         DirectAgentOutput::PermissionResolved { .. }
@@ -480,6 +485,8 @@ pub(crate) fn cut_to_fit(event: &DirectAgentOutput) -> bool {
         | DirectAgentOutput::Snapshot(_)
         | DirectAgentOutput::PhaseChanged { .. }
         | DirectAgentOutput::QueueUpdated { .. }
+        | DirectAgentOutput::QuestionRequested(_)
+        | DirectAgentOutput::QuestionResponseRefused { .. }
         | DirectAgentOutput::PromptRefused { .. } => false,
     }
 }
@@ -762,8 +769,9 @@ impl Transcript {
     }
 
     /// Keep one event (already fitted with [`fit_event`]). Snapshots,
-    /// live changes to phase, queue or turn uncertainty, and refusals of a
-    /// viewer's prompt stay out of history (R-6A50T). The active turn
+    /// live changes to phase, queue or turn uncertainty, forms still waiting
+    /// for an answer, and refusals of a viewer's prompt or answer stay out of
+    /// history (R-6A50T). The active turn
     /// carries its own uncertainty even after the gap drops out. The
     /// runtime pushes live updates here with the other events of a driver
     /// step and relies on this to keep them out of checkpoints. Any found
@@ -786,6 +794,8 @@ impl Transcript {
                 | DirectAgentOutput::TurnUncertain { .. }
                 | DirectAgentOutput::QueueUpdated { .. }
                 | DirectAgentOutput::PromptRefused { .. }
+                | DirectAgentOutput::QuestionRequested(_)
+                | DirectAgentOutput::QuestionResponseRefused { .. }
                 | DirectAgentOutput::SessionMetaUpdated(_)
                 | DirectAgentOutput::PlanUpdated { .. }
         ) {
@@ -1018,7 +1028,7 @@ fn merge_delta(
 }
 
 /// The catch-up snapshot for a viewer: `state` (the session's meta, plan,
-/// turn, pending permissions and queued prompts) and the most recent
+/// turn, pending permissions, waiting forms and queued prompts) and the most recent
 /// transcript that fits one stream message.
 ///
 /// The state is always whole when it takes at most half the stream's
@@ -1026,15 +1036,16 @@ fn merge_delta(
 /// its least important parts give way, in order, until it does: commands,
 /// configuration choices other than the current one, the plan's tail,
 /// modes other than the current one, and the configuration options' tail.
-/// Pending permissions and queued prompts never give way: a viewer must be
-/// able to answer every request, and would take a missing queued prompt
-/// for an unsent one.
+/// Pending permissions, waiting forms and queued prompts never give way: a
+/// viewer must be able to answer every request, and would take a missing
+/// queued prompt for an unsent one.
 ///
 /// So the result fits the bound whatever the agent advertised, as long as
-/// the pending permissions, the queued prompts, the current mode and the
-/// turn fit half of it. The drivers' budgets keep them there: the ACP
-/// driver's `MAX_PENDING_PERMISSION_BYTES` (a quarter of the bound) and
-/// `MAX_QUEUED_PROMPT_BYTES` (an eighth), and one mode's fields at most
+/// the pending permissions, the waiting forms, the queued prompts, the
+/// current mode and the turn fit half of it. The drivers' budgets keep them
+/// there: the ACP driver's `MAX_PENDING_PERMISSION_BYTES` (a quarter of the
+/// bound) and `MAX_QUEUED_PROMPT_BYTES` (an eighth), the stream's
+/// `DIRECT_AGENT_MAX_PENDING_QUESTION_BYTES` (a sixteenth), and one mode's fields at most
 /// [`MAX_KEPT_LABEL`] and [`DIRECT_AGENT_MAX_ID_BYTES`] bytes before
 /// escaping, which together stay under half.
 pub(crate) fn snapshot(
@@ -1277,10 +1288,10 @@ mod tests {
         assert!(!state.earlier_omitted);
     }
 
-    /// A snapshot already carries phase, turn uncertainty and the whole
-    /// prompt queue, and a refusal is one viewer's alone. Keeping any of
-    /// those live messages would make every snapshot containing it invalid
-    /// (R-ZE9PQ, R-ACCKR, R-6A50T).
+    /// A snapshot already carries phase, turn uncertainty, the waiting forms
+    /// and the whole prompt queue, and a refusal is one viewer's alone.
+    /// Keeping any of those live messages would make every snapshot
+    /// containing it invalid (R-ZE9PQ, R-ACCKR, R-6A50T).
     ///
     /// Of those interspersed with a notice, only the notice stays.
     #[test]
@@ -1313,6 +1324,15 @@ mod tests {
             prompt_id: "prompt-1".to_string(),
             text: "too many prompts are waiting for the agent".to_string(),
         });
+        transcript.push(DirectAgentOutput::QuestionRequested(padded_question(
+            "q0",
+            8 * 1024,
+        )));
+        transcript.push(DirectAgentOutput::QuestionResponseRefused {
+            request_id: "q0".to_string(),
+            submission_id: "s1".to_string(),
+            text: "This question is no longer waiting for an answer.".to_string(),
+        });
         assert_eq!(
             transcript.events().cloned().collect::<Vec<_>>(),
             std::slice::from_ref(&notice)
@@ -1327,6 +1347,7 @@ mod tests {
             plan: Vec::new(),
             turn: None,
             pending_permissions: Vec::new(),
+            pending_questions: Vec::new(),
             queued_prompts: Vec::new(),
             transcript: Vec::new(),
             earlier_omitted: false,
@@ -1919,12 +1940,13 @@ mod tests {
     /// twice, which is where a size argued from raw lengths goes wrong.
     ///
     /// Specified: with the most pending permission requests the driver
-    /// holds, filling their byte budget; a full prompt queue filling its
-    /// budget; 64 modes, configuration options with 64 choices each,
+    /// holds, filling their byte budget; the most waiting question forms,
+    /// filling theirs; a full prompt queue filling its budget; 64 modes, configuration options with 64 choices each,
     /// commands and plan entries, every label 1 KiB of control characters
     /// and every identifier at the identifier bound, full of quotes; and a
     /// full transcript, the snapshot encodes within the bound, keeping every
-    /// pending request, every queued prompt and the current mode. The same
+    /// pending request, every form, every queued prompt and the current
+    /// mode. The same
     /// holds when all 64 modes carry the current mode's ID, as a state kept
     /// by a build that did not drop repeated modes can, and the snapshot
     /// then lists the current mode once.
@@ -1935,9 +1957,10 @@ mod tests {
             MAX_QUEUED_PROMPTS,
         };
         use farhelm_proto::direct_agent::{
-            ActiveTurn, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, ModeInfo,
+            ActiveTurn, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption,
+            DIRECT_AGENT_MAX_PENDING_QUESTION_BYTES, DIRECT_AGENT_MAX_PENDING_QUESTIONS, ModeInfo,
             PermissionOption, PermissionOptionKind, PermissionRequest, PlanEntry, PlanStatus,
-            QueuedPrompt,
+            QuestionRequest, QueuedPrompt, question_bytes,
         };
         let label = || "\u{1}".repeat(MAX_KEPT_LABEL);
         // A distinct identifier at the identifier bound, quotes after its tag.
@@ -2022,6 +2045,17 @@ mod tests {
             "premise: the requests nearly fill their budget ({permission_bytes})"
         );
 
+        // Every form as large as an equal share of the budget lets it be.
+        let share = DIRECT_AGENT_MAX_PENDING_QUESTION_BYTES / DIRECT_AGENT_MAX_PENDING_QUESTIONS;
+        let pending_questions: Vec<QuestionRequest> = (0..DIRECT_AGENT_MAX_PENDING_QUESTIONS)
+            .map(|index| padded_question(&format!("q{index}"), share))
+            .collect();
+        assert_eq!(
+            pending_questions.iter().map(question_bytes).sum::<usize>(),
+            DIRECT_AGENT_MAX_PENDING_QUESTION_BYTES,
+            "premise: the forms fill their budget"
+        );
+
         // The driver measures a queued prompt with its attachments field
         // always present, so this is a little more than it would let in.
         let prompt_text = "\u{1}".repeat(MAX_QUEUED_PROMPT_BYTES / MAX_QUEUED_PROMPTS / 6 - 8);
@@ -2079,6 +2113,7 @@ mod tests {
                     started_at_ms: u64::MAX,
                 }),
                 pending_permissions: pending_permissions.clone(),
+                pending_questions: pending_questions.clone(),
                 queued_prompts: queued_prompts.clone(),
                 transcript: Vec::new(),
                 earlier_omitted: false,
@@ -2099,6 +2134,7 @@ mod tests {
                 state.pending_permissions, pending_permissions,
                 "{kind} modes"
             );
+            assert_eq!(state.pending_questions, pending_questions, "{kind} modes");
             assert_eq!(state.queued_prompts, queued_prompts, "{kind} modes");
             assert_eq!(
                 state.meta.current_mode.as_ref(),
@@ -2120,6 +2156,124 @@ mod tests {
                 "{kind} modes: room is left for transcript"
             );
         }
+    }
+
+    /// A form with as many fields as one may have, padded so that it takes
+    /// exactly `bytes` of the waiting forms' budget.
+    fn padded_question(
+        request_id: &str,
+        bytes: usize,
+    ) -> farhelm_proto::direct_agent::QuestionRequest {
+        use farhelm_proto::direct_agent::{
+            DIRECT_AGENT_MAX_QUESTION_FIELDS, QuestionField, QuestionFieldKind, question_bytes,
+        };
+        let mut request = farhelm_proto::direct_agent::QuestionRequest {
+            request_id: request_id.to_string(),
+            message: "?".to_string(),
+            title: None,
+            description: None,
+            fields: (0..DIRECT_AGENT_MAX_QUESTION_FIELDS)
+                .map(|index| QuestionField {
+                    id: format!("f{index}"),
+                    title: "?".to_string(),
+                    description: None,
+                    required: false,
+                    kind: QuestionFieldKind::Text {
+                        min_length: None,
+                        max_length: None,
+                        format: None,
+                        default: None,
+                    },
+                })
+                .collect(),
+            tool_call: None,
+            requested_at_ms: None,
+        };
+        let short = bytes
+            .checked_sub(question_bytes(&request))
+            .expect("the fields alone fit");
+        request.message.push_str(&"x".repeat(short));
+        assert_eq!(question_bytes(&request), bytes);
+        request
+    }
+
+    /// Why: an answered form stays in the history as one event with the
+    /// whole form and every answer (R-PS4ZX), and unlike a tool call it is
+    /// never cut, since half an answer would misreport what the user said.
+    /// Its two sources have separate bounds, so nothing but this shows that
+    /// together they stay under the bound of one event.
+    ///
+    /// Specified: a form that fills the waiting forms' whole budget by
+    /// itself, with as many fields as one may have, each answered by a
+    /// response at the stream's response bound, resolves to an event within
+    /// [`MAX_EVENT_BYTES`]. The cut every event goes through leaves it as it
+    /// is, and so does the transcript.
+    #[test]
+    fn the_largest_answered_question_is_kept_whole() {
+        use farhelm_proto::direct_agent::{
+            AnsweredField, DIRECT_AGENT_MAX_PENDING_QUESTION_BYTES,
+            DIRECT_AGENT_MAX_QUESTION_RESPONSE, DirectAgentInput, QuestionAction, QuestionAnswer,
+            QuestionOutcome, QuestionValue,
+        };
+        let form = padded_question("q0", DIRECT_AGENT_MAX_PENDING_QUESTION_BYTES);
+        let mut content: Vec<QuestionAnswer> = form
+            .fields
+            .iter()
+            .map(|field| QuestionAnswer {
+                field: field.id.clone(),
+                value: QuestionValue::Text {
+                    text: "x".to_string(),
+                },
+            })
+            .collect();
+        let respond = |content: &[QuestionAnswer]| DirectAgentInput::RespondQuestion {
+            request_id: "q0".to_string(),
+            submission_id: "s".to_string(),
+            action: QuestionAction::Submit,
+            content: content.to_vec(),
+        };
+        let short =
+            DIRECT_AGENT_MAX_QUESTION_RESPONSE - respond(&content).encode().expect("encodes").len();
+        content[0].value = QuestionValue::Text {
+            text: "x".repeat(1 + short),
+        };
+        assert_eq!(
+            respond(&content).encode().expect("at the bound").len(),
+            DIRECT_AGENT_MAX_QUESTION_RESPONSE,
+            "premise"
+        );
+        let event = DirectAgentOutput::QuestionResolved {
+            request_id: form.request_id,
+            message: form.message,
+            outcome: QuestionOutcome::Answered {
+                title: form.title,
+                description: form.description,
+                fields: form
+                    .fields
+                    .into_iter()
+                    .zip(content)
+                    .map(|(field, answer)| AnsweredField {
+                        field,
+                        value: Some(answer.value),
+                    })
+                    .collect(),
+            },
+            tool_call: Some("\"".repeat(DIRECT_AGENT_MAX_ID_BYTES)),
+            resolved_at_ms: Some(u64::MAX),
+        };
+        event.encode().expect("the stream carries it");
+        assert!(
+            encoded_len(&event) <= MAX_EVENT_BYTES,
+            "{} bytes",
+            encoded_len(&event)
+        );
+        let mut transcript = Transcript::default();
+        transcript.push(event.clone());
+        assert_eq!(
+            transcript.events().cloned().collect::<Vec<_>>(),
+            std::slice::from_ref(&event)
+        );
+        assert_eq!(fit_event(event.clone()), [event]);
     }
 
     /// Why: a snapshot over the stream's output bound would refuse every

@@ -16,7 +16,7 @@ reason = "R-5B6V2's detail states each accepted case in which lost output can gi
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "R-Q6JN1's summary names who may write a prompt's recording list, that the agent never gets it and what its absence means, beside the snapshot and prompt-bound terms of R-6A50T and R-7KWMV and who makes, returns and never sees a prompt's ID (R-QEZRK). With the other 10 rule summaries it comes to about 3.2 KB, over the 2.5 KB cap"
+reason = "R-Q6JN1's summary names who may write a prompt's recording list, that the agent never gets it and what its absence means, beside the snapshot and prompt-bound terms of R-6A50T and R-7KWMV and who makes, returns and never sees a prompt's ID (R-QEZRK). R-MG4R6, R-6A50T, R-77XBE and R-7KWMV also cover form questions. With the other rule summaries it comes to about 3.5 KB, over the 2.5 KB cap"
 +++
 
 # Direct-agent streams
@@ -31,9 +31,10 @@ than a grid is R-HJEGZ.
 **What the stream carries**
 
 - R-MG4R6: Protocol-neutral events and inputs carry phase, held prompts, live changes to both, prompt retraction and
-  refusal, lost turn continuity (live signal and retained `OutputLost` warning) and one fixed Restart information notice
-  text. Optional reply, tool, permission and turn-finish times are live observations only (Unix ms, omissions in
-  detail). Timing never identifies an approval.
+  refusal, form questions with the user's answers and how each was resolved, lost turn continuity (live signal and
+  retained `OutputLost` warning) and one fixed Restart information notice text. Optional reply, tool, permission,
+  question and turn-finish times are live observations only (Unix ms, omissions in detail). Timing never identifies an
+  approval or a question.
 - R-5B6V2: Each tool call gets a unique supervisor-minted `id` across `/clear`, Restart, and lost output (pre-format-3
   checkpoints and lost-output cases in detail); a start matching a running call's agent ID keeps its `id` unless an
   output gap retired that call.
@@ -43,10 +44,10 @@ than a grid is R-HJEGZ.
   protocol version, like the grid's (R-D8EV6).
 - R-6A50T: Attach sends one snapshot then live events. It names the run (input reaches only it, `unknown` matches none),
   phase, state, active turn's fixed start and uncertainty, held prompts with the supervisor's ids and the app's prompt
-  IDs, pending requests with exact actions (times as space permits, older checkpoints in detail) and bounded transcript
-  (a bounded prefix of this run's checkout notices pinned before the newest suffix while starting or failed). No nested
-  snapshot, replayed phase, queue or uncertainty change, or prompt refusal. Replay and adoption never date history
-  (prompt and turn ordering in detail).
+  IDs, pending requests with exact actions (times as space permits, older checkpoints in detail), waiting questions
+  whole and bounded transcript (a bounded prefix of this run's checkout notices pinned before the newest suffix while
+  starting or failed). No nested snapshot, replayed phase, queue or uncertainty change, live question or refusal. Replay
+  and adoption never date history (prompt and turn ordering in detail).
 - R-BGGMT: A viewer draws a diff as changed lines only; permission request diffs drop only byte-identical surrounding
   lines so both draw identically (R-2G0T3); changing either side bumps the protocol unless every desktop at that version
   still draws the same lines (detail).
@@ -60,11 +61,12 @@ than a grid is R-HJEGZ.
 **Decoding and bounds**
 
 - R-77XBE: Decoding is hardened as the grid's is (R-29ZYE): length before parsing, objects only, unknown `t` refused,
-  every identifier, label and list bounded (and a permission request offers at least one option); identifiers refuse
-  control characters.
+  every identifier, label and list bounded (a permission request or a choice offers at least one option, a question asks
+  at least one field); identifiers refuse control characters; a question's handles, answers and defaults are checked
+  against its form (detail).
 - R-7KWMV: An output message is at most 1 MiB and an input message at most 64 KiB; an encoded prompt is held to 60 KiB,
-  strictly below the input ceiling (R-4DZA6), by the composer and the supervisor both; the prompt queue's bounds and
-  measure are shared from here (detail).
+  strictly below the input ceiling (R-4DZA6), by the composer and the supervisor both, and so is an encoded question
+  response; the prompt queue's and waiting questions' bounds and measures are shared from here (detail).
 - R-MQ6EB: A prompt's attachments are at most 32 absolute host paths of at most 4096 bytes without control characters
   (the app sends upload paths; nothing checks that), never file contents.
 
@@ -73,13 +75,23 @@ than a grid is R-HJEGZ.
 ### R-MG4R6: Protocol-neutral events
 
 The vocabulary is what agent protocols share: text and thought deltas, tool calls with a coarse kind and a diff or text
-body, a plan, permission requests with option IDs and labels, turns with a stop reason, the session's advertised modes,
-configuration options (model, effort and others) and commands, whether the agent takes a prompt while a turn is open,
-notices (checkout preparation, information, warnings, errors), an output gap, the user's prompt as sent or as a load
-replays it, the refusal of a prompt a viewer sent, the prompts waiting for the agent with each change to them (a queue
-update), the agent's exit, and the phase of its protocol session with each change of it. The experimental callout is the
-viewer's own, not an event. Whether the agent takes a prompt mid-turn is the supervisor's answer for that agent, not
-something its protocol reports, and the session metadata carries it as a neutral flag.
+body, a plan, permission requests with option IDs and labels, questions that ask the user to fill in a form, turns with
+a stop reason, the session's advertised modes, configuration options (model, effort and others) and commands, whether
+the agent takes a prompt while a turn is open, notices (checkout preparation, information, warnings, errors), an output
+gap, the user's prompt as sent or as a load replays it, the refusal of a prompt a viewer sent, the prompts waiting for
+the agent with each change to them (a queue update), the agent's exit, and the phase of its protocol session with each
+change of it. The experimental callout is the viewer's own, not an event. Whether the agent takes a prompt mid-turn is
+the supervisor's answer for that agent, not something its protocol reports, and the session metadata carries it as a
+neutral flag.
+
+A question is a form: a message, optional title and description, and ordered fields that each take text, a yes or no, an
+integer, a number, or one or several of listed options, with the constraints and defaults the agent gave. A field left
+out was not answered, which differs from an empty text, a false, a zero and an empty selection. `QuestionRequested` is
+live only: the snapshot supplies the questions still waiting (R-6A50T). `QuestionResolved` ends the wait and is kept in
+the transcript. It says whether the user answered, declined or cancelled, or the question was withdrawn unanswered, and
+an answered one holds the whole form and the answers, so history needs no earlier event to show them.
+`QuestionResponseRefused` is live only and goes to the one viewer whose response was refused. It names that response by
+the submission ID the viewer made for it and leaves the question waiting unless a `QuestionResolved` says otherwise.
 
 The supervisor dates live observations in Unix milliseconds. An absent optional time means unknown. Never fill it from
 viewer receipt, load replay, journal catch-up or a synthetic close on Restart. A reply block takes its last
@@ -92,7 +104,8 @@ live finish. A tool cancelled solely because the turn ended, a load replay finis
 finish, even when that happens live. Duplicate finishes never revise the measured duration.
 `PermissionRequest.requested_at_ms` and `PermissionResolved.resolved_at_ms` date the wait. A withdrawal ends it without
 implying the user answered. `same_ask_content` compares every request field except the time, including option order
-(R-N40W8).
+(R-N40W8). `QuestionRequest.requested_at_ms` and `QuestionResolved.resolved_at_ms` date a question the same way, are
+live observations only, and never identify it: its `request_id` does.
 
 `TurnUncertain` names the open turn whose continuity was lost. From then on the turn has no measurable duration. Even a
 live completion, cancellation or supersession leaves `TurnFinished.finished_at_ms` absent for that turn. The
@@ -112,8 +125,9 @@ text. The supervisor writes it, and reads it to keep the current run's checkout 
 (R-A6JEC). It is kept in checkpoints, so changing the text would leave earlier runs' lines unrecognized.
 
 The inputs are what the user does in the direct surface: send a prompt, take a waiting prompt back by its id
-(`retract_queued`, R-6A50T), cancel the turn, answer a permission request, change the mode or a configuration option,
-and discard waiting prompts and ask for a fresh conversation on the running agent (R-119V8).
+(`retract_queued`, R-6A50T), cancel the turn, answer a permission request, submit, decline or cancel a question
+(`respond_question`), change the mode or a configuration option, and discard waiting prompts and ask for a fresh
+conversation on the running agent (R-119V8).
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_is_covered,
@@ -122,6 +136,9 @@ test:crates/farhelm-proto/src/direct_agent/tests.rs::the_phase_is_pinned_and_req
 test:crates/farhelm-proto/src/direct_agent/tests.rs::the_restart_separator_text_is_pinned,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_input_variant_round_trips,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::json_shape_is_pinned,
+test:crates/farhelm-proto/src/direct_agent/question/tests.rs::the_json_shape_of_a_question_is_pinned,
+test:crates/farhelm-proto/src/direct_agent/question/tests.rs::values_that_look_empty_survive_the_wire,
+test:crates/farhelm-proto/src/direct_agent/question/tests.rs::a_resolved_question_is_self_consistent,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::after_a_gap_only_a_call_started_since_can_be_asked_about,
 review
 
@@ -147,6 +164,10 @@ agent ID of a call that ended—including a pre-gap running call retired by an o
 new `id`. A call's start, updates and finish, and a permission request about it, all carry the same `id`: a request that
 comes before its call's start names the `id` that start then joins, and one about a call that already ended names a call
 of its own. Checkpoints keep the minted IDs, their agent IDs and the run's count (R-AE47K).
+
+A question can name the call it belongs to. It then carries the `id` minted for the one tracked call of the current run
+that the agent's own tool call ID matches without ambiguity, and names no call otherwise. The agent's ID never reaches
+the stream with it either.
 
 One exception: calls a supervisor from before checkpoint format 3 wrote. Its transcripts and checkpoints show calls
 under the IDs their agent gave them, so those calls can share an `id` with each other, and one whose agent ID is shaped
@@ -196,14 +217,15 @@ attachment reaches only the run its snapshot named: the supervisor ends an attac
 is replaced, so a viewer that matched the run at attach need not check it again for each send. It holds the session's
 phase (R-MG4R6), the advertised modes and choices, the plan, the turn in progress, every pending permission request with
 its exact current action independent of the retained transcript, withholding approval if an older checkpoint cannot
-establish it (title alone, answered only as a refusal: R-2G0T3), the prompts the supervisor still holds, and the most
-recent transcript that fits — pinning a bounded prefix of the current run's checkout-preparation notices ahead of the
-newest suffix while the phase is starting or failed — with `earlier_omitted` set whenever events were dropped before or
-between. The pinned notices come after the last Restart separator, so none the snapshot keeps follows them. It holds
-these within the output bound (R-7KWMV); what gives way first is the supervisor's (R-ZE9PQ). The phase is required: a
-viewer has no safe default for it. Refuse a transcript containing a snapshot, `PhaseChanged`, `QueueUpdated`,
-`TurnUncertain` or `PromptRefused`. The first three of those live messages change state the snapshot already supplies,
-and a refusal answers one viewer's input.
+establish it (title alone, answered only as a refusal: R-2G0T3), every question still waiting, whole and independent of
+the retained transcript (`pending_questions`), the prompts the supervisor still holds, and the most recent transcript
+that fits — pinning a bounded prefix of the current run's checkout-preparation notices ahead of the newest suffix while
+the phase is starting or failed — with `earlier_omitted` set whenever events were dropped before or between. The pinned
+notices come after the last Restart separator, so none the snapshot keeps follows them. It holds these within the output
+bound (R-7KWMV); what gives way first is the supervisor's (R-ZE9PQ). The phase is required: a viewer has no safe default
+for it. Refuse a transcript containing a snapshot, `PhaseChanged`, `QueueUpdated`, `TurnUncertain`, `QuestionRequested`,
+`PromptRefused` or `QuestionResponseRefused`. The first four of those live messages change state the snapshot already
+supplies, and a refusal answers one viewer's input.
 
 `ActiveTurn.started_at_ms` always carries the required `TurnStarted.started_at_ms` across checkpoints and adoptions. A
 viewer uses it to distinguish a Restart's turn from an earlier run's turn of the same number (R-W4Y0S).
@@ -256,6 +278,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_replacement_run_account
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_phase_change,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_queue_update,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_prompt_refusal,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_live_question_events,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_queued_prompts_id_is_required_and_a_queue_update_is_bounded,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::every_queue_change_is_one_whole_queue_update_ahead_of_the_echo,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::held_prompts_follow_the_supervisors_queue_updates,
@@ -341,10 +364,23 @@ review
 A permission request offers at least one option. Free text (prompts, replies, diffs, notices) is bounded by the message
 size alone, and is escaped by its renderer, never here (R-TVR0D).
 
+A question has at least one field, and a choice at least one option, all within the shared counts (R-7KWMV). Its
+`request_id`, a response's `submission_id` and every field and option handle are identifiers, and handles are unique
+within their list, as is each field a response answers. The handles are the supervisor's: a response names a field and
+an option by them, never by the names and values the agent used. Those identify nothing on the stream, and one appears
+there only as the visible title or label of a field or option the agent gave no other. Answers travel as a list of field
+and typed value, so a field answered twice is refused instead of one answer silently replacing the other. A decline or
+cancel carries no answers. A choice's default and a resolved question's answers name only options their field offers,
+none twice, and each such answer has its field's type. Decoding stops there: whether an answer meets the form's
+constraints is not a malformed message but the user's to correct (R-7KWMV's shared check).
+
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::malformed_messages_are_refused,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::identifiers_are_bounded,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_prompt_id_is_required_on_a_send_and_bounded_everywhere,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::permission_options_are_bounded,
+test:crates/farhelm-proto/src/direct_agent/question/tests.rs::a_malformed_form_is_refused,
+test:crates/farhelm-proto/src/direct_agent/question/tests.rs::a_malformed_response_is_refused,
+test:crates/farhelm-proto/src/direct_agent/question/tests.rs::a_resolved_question_is_self_consistent,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::output_size_is_bounded
 
 ### R-7KWMV: Size bounds
@@ -359,8 +395,19 @@ queue entry) live here too, so the composer refuses a prompt the queue would ref
 the supervisor's refusal stays the authority. A supervisor and a desktop of other builds meet at one protocol version
 (R-AF6SM), so changing a bound or the measure bumps the protocol (R-BHMV9).
 
+The bounds on questions live here for the same reason, and changing one bumps the protocol too. At most 8 wait at once,
+with at most 32 fields each and 64 options for a choice, and together they encode to at most 64 KiB (`question_bytes`).
+A response has the prompt's bound for the prompt's reason. The desktop and the supervisor judge an answer against its
+field by one shared check, so neither accepts what the other refuses; changing what that check accepts therefore bumps
+the protocol as well. The largest question and its largest response fit together in one event a transcript keeps whole
+(R-PS4ZX).
+
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::prompt_bound_is_below_the_frame_ceiling,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::decode_holds_prompts_to_their_bound,
+test:crates/farhelm-proto/src/direct_agent/question/tests.rs::pending_questions_are_bounded_together,
+test:crates/farhelm-proto/src/direct_agent/question/tests.rs::a_response_is_held_below_the_frame_ceiling,
+test:crates/farhelm-proto/src/direct_agent/question/tests.rs::a_submission_is_judged_as_a_whole,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_largest_answered_question_is_kept_whole,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_held_prompt_is_measured_as_the_checkpoint_encodes_it,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_queue_entry_measures_as_the_protocol_measures_it
 

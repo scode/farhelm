@@ -1926,6 +1926,10 @@ retired: R-0TFT7
   that retracting a queued prompt from a directly integrated agent counts as typing into its terminal, alongside sending
   a prompt, answering a permission question, cancelling the turn or clearing the conversation: it silences that
   session's alerts and clears its blocked mark. Source: the approved `acp-supervisor-prompt-queue` plan.
+- 2026-12-23 (R-8XZ82, R-KAMR0): answering, declining or cancelling a form question a directly integrated agent asks
+  counts as typing into its terminal, as answering a permission question does: in each case the user dealt with what the
+  agent was waiting for. Planned as a direct consequence of adding form questions, not as a separate maintainer
+  decision. Source: the `direct-agent-antigravity-questions` plan.
 - 2026-12-11 (R-0G9ZE, R-4YZGR, R-EKYNT, R-VPWKV, R-EM332): OpenCode 2.5.1 refused `--model` on interactive launches.
   The maintainer approved supplying a chosen model through `OPENCODE_CONFIG_CONTENT` after any wrapper, with a fixed
   shell command that preserves literal arguments. Replacing an inherited setting could discard explicit denials, so a

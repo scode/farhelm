@@ -8008,7 +8008,8 @@ done"#,
 /// request and the call it names must share the minted stream ID. Format
 /// 6 also has a sent recording and another still waiting on the request.
 /// `name` is `mid-turn`, or format 7's `prompt-ids`: the same turn, written
-/// once prompts carried IDs. The blobs written before then show none.
+/// once prompts carried IDs, as format 8's `mid-turn` was. The blobs written
+/// before then show none.
 async fn adopts_golden_mid_turn(format: u16, name: &str) {
     let blob = golden_blob(format, name);
     let mid = host("exec cat >/dev/null", blob).await;
@@ -8026,7 +8027,7 @@ async fn adopts_golden_mid_turn(format: u16, name: &str) {
         state.pending_permissions[0].requested_at_ms,
         (format >= 5).then_some(1_006)
     );
-    let ids = name == "prompt-ids";
+    let ids = format >= 8 || name == "prompt-ids";
     assert_eq!(
         state.queued_prompts[0].prompt_id.as_deref(),
         ids.then_some("prompt-2")
@@ -8223,7 +8224,8 @@ async fn adopts_golden_launches_and_clears(format: u16) {
             text: "after the clear".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
-            prompt_id: None,
+            // The format 7 blob was written before prompts carried IDs.
+            prompt_id: (format >= 8).then(|| "prompt-1".to_string()),
         }),
         "{transcript:?}"
     );
@@ -8324,7 +8326,13 @@ async fn format_seven_golden_checkpoints_are_adopted() {
     adopts_golden_launches_and_clears(7).await;
     adopts_golden_settings(7).await;
     adopts_golden_mid_turn(7, "prompt-ids").await;
+    adopts_golden_after_gap(7).await;
+}
 
+/// Adopt a golden `after-gap` blob under an agent that asks about a call it
+/// never reported, as [`format_seven_golden_checkpoints_are_adopted`]
+/// specifies.
+async fn adopts_golden_after_gap(format: u16) {
     let after_gap = host(
         r#"echo '{"jsonrpc":"2.0","id":"ask-new","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"unseen","title":"Run command"},"options":[{"optionId":"yes","name":"Yes","kind":"allow_once"},{"optionId":"no","name":"No","kind":"reject_once"}]}}'
 while IFS= read -r line; do
@@ -8333,7 +8341,7 @@ while IFS= read -r line; do
       echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"told cancelled"}}}}' ;;
   esac
 done"#,
-        golden_blob(7, "after-gap"),
+        golden_blob(format, "after-gap"),
     )
     .await;
     let handle = DirectAgentHandle::start(after_gap.config.clone());
@@ -8354,6 +8362,85 @@ done"#,
     assert_eq!(request.options.len(), 2);
     handle.close();
     drop(after_gap.dir);
+}
+
+/// Why: a supervisor can restart, for an update say, while the agent waits
+/// on a question, or in the moment between the user's answer and its
+/// delivery (R-AE47K, R-650Q4). Losing either would leave the agent waiting
+/// forever for an answer the user thinks they gave.
+///
+/// Adopt every state as for format 7. A host started with format 8's golden
+/// `questions` checkpoint, whose agent says nothing, shows a new viewer both
+/// waiting forms with the IDs and call they were asked with. One started
+/// with the golden `question-answer` checkpoint is sent the saved answer
+/// with the agent's own request ID, property name and value, as the agent's
+/// reply to exactly that line shows.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_eight_golden_checkpoints_are_adopted() {
+    adopts_golden_launches_and_clears(8).await;
+    adopts_golden_settings(8).await;
+    adopts_golden_after_gap(8).await;
+
+    let asking = host("exec cat >/dev/null", golden_blob(8, "questions")).await;
+    let handle = DirectAgentHandle::start(asking.config.clone());
+    until(&handle, "the golden questions' adoption", |status| {
+        status.link == Link::Connected && session(status) == SessionStatus::Waiting
+    })
+    .await;
+    let (snapshot, _) = handle.attach().expect("attach");
+    let DirectAgentOutput::Snapshot(state) = snapshot else {
+        panic!("a snapshot")
+    };
+    let asked: Vec<_> = state
+        .pending_questions
+        .iter()
+        .map(|form| {
+            (
+                form.request_id.as_str(),
+                form.message.as_str(),
+                form.tool_call.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            (
+                "q0123456789abcdef-1",
+                "How should the export work?",
+                Some("c0123456789abcdef-0")
+            ),
+            ("q0123456789abcdef-2", "Anything else?", None),
+        ]
+    );
+    handle.close();
+    drop(asking.dir);
+
+    let answered = host(
+        r#"while IFS= read -r line; do
+  case "$line" in
+    *'"action":"accept"'*) ;;
+    *) continue ;;
+  esac
+  case "$line" in
+    *'"id":"ask-1"'*) ;;
+    *) continue ;;
+  esac
+  case "$line" in
+    *'"file_format":"csv-v2"'*)
+      echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"got the answer"}}}}' ;;
+  esac
+done"#,
+        golden_blob(8, "question-answer"),
+    )
+    .await;
+    let handle = DirectAgentHandle::start(answered.config.clone());
+    until_core(&handle, "the agent to be sent the saved answer", |core| {
+        said(&transcript_of(&core.snapshot())).contains("got the answer")
+    })
+    .await;
+    handle.close();
+    drop(answered.dir);
 }
 
 /// Format 5's accepted switch names the journal position of the reply.

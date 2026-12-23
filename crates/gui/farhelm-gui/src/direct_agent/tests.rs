@@ -272,6 +272,7 @@ pub(crate) fn snapshot(
         plan: Vec::new(),
         turn,
         pending_permissions: asks,
+        pending_questions: Vec::new(),
         queued_prompts: Vec::new(),
         transcript,
         earlier_omitted: false,

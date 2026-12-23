@@ -596,8 +596,8 @@ The mark clears:
 - when the session stops, restarts, ends, is replaced or deleted, or no longer appears in its host's complete listing.
 
 For a directly integrated agent, sending a prompt, retracting a queued prompt, answering a permission question,
-cancelling the turn or clearing the conversation counts as typing into its terminal; changing its mode or a setting such
-as its model does not.
+answering, declining or cancelling a form question, cancelling the turn or clearing the conversation counts as typing
+into its terminal; changing its mode or a setting such as its model does not.
 
 Accepted gap: a switch made while the app's row has not yet received the blocked update from the helm sends no switch
 signal and does not clear the mark.

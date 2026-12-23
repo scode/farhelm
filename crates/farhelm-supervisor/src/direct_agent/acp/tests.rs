@@ -3859,7 +3859,9 @@ fn a_clear_never_gives_an_earlier_id_to_a_new_call() {
 /// output later lost) get the run's next three stream IDs; a driver restored
 /// from that state that meets a gap first gives the agent's next call the
 /// ID [`GAP_CALL_STRIDE`] past the saved count, none of the lost calls'
-/// IDs; a second such restore gives that call the same ID.
+/// IDs; a second such restore gives that call the same ID. The gap moves the
+/// count that numbers the agent's forms ahead by the same stride, since a
+/// form shown in the lost output has the same problem.
 #[test]
 fn a_call_after_a_gap_never_takes_a_lost_calls_id() {
     let mut agent = Agent::new(plan());
@@ -3896,6 +3898,8 @@ fn a_call_after_a_gap_never_takes_a_lost_calls_id() {
     );
     assert_eq!(first, [("start", call(GAP_CALL_STRIDE))]);
     assert_eq!(first, again, "adoptions through one gap mint alike");
+    assert_eq!(saved["next_question"], Value::Null, "premise: no form yet");
+    assert_eq!(agent.driver.save()["next_question"], json!(GAP_CALL_STRIDE));
 }
 
 /// Why: a running agent host outlives the supervisor that wrote its

@@ -33,6 +33,7 @@ fn snapshot(reply: &str) -> DirectAgentOutput {
         plan: Vec::new(),
         turn: None,
         pending_permissions: Vec::new(),
+        pending_questions: Vec::new(),
         queued_prompts: Vec::new(),
         transcript: vec![delta(reply)],
         earlier_omitted: false,

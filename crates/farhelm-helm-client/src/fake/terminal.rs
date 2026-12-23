@@ -1125,6 +1125,7 @@ mod tests {
             plan: Vec::new(),
             turn: None,
             pending_permissions: Vec::new(),
+            pending_questions: Vec::new(),
             queued_prompts: Vec::new(),
             transcript: Vec::new(),
             earlier_omitted: false,

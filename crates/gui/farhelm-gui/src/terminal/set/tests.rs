@@ -5762,6 +5762,7 @@ fn attach_direct_holding(
                 plan: Vec::new(),
                 turn: None,
                 pending_permissions: Vec::new(),
+                pending_questions: Vec::new(),
                 queued_prompts: held,
                 transcript: Vec::new(),
                 earlier_omitted: false,

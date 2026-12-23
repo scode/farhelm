@@ -419,3 +419,14 @@ cited rule; nothing here is a current rule.
 - 2026-12-22 (R-HCKBW, R-1RGP7): a refused prompt goes back to the viewer that sent it under its ID instead of as a
   warning naming nothing. Refusals keep their own path and their bounded backlog, so one can still overtake the events
   of an earlier input, or be dropped; source: plan direct-agent-prompt-ids.
+
+## Questions
+
+- 2026-12-23 (R-AE47K, R-HADPJ): Format 8 keeps the questions waiting for the user, so a supervisor restart leaves them
+  answerable, and records whether the connection was offered forms at all. That second part is why it is a new format
+  even for a run that never asks: a supervisor that adopts a connection an older one opened must not start taking
+  questions from an agent that was never told it may ask; source: plan direct-agent-antigravity-questions.
+- 2026-12-23 (R-PS4ZX, R-ZE9PQ): waiting questions join permission requests as state a snapshot never sheds, since the
+  user can only answer what they see whole. An answered question is never cut in the history either. Its bounds were
+  chosen so that the largest form with the largest answer fits one event, because half an answer would misreport what
+  the user told the agent; source: plan direct-agent-antigravity-questions.
