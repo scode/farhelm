@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-acp-permission-ignores-raw-input-meta.md`](trailing-acp-permission-ignores-raw-input-meta.md) — ACP
-  permission requests ignore `rawInput` and `_meta` (`direct_agent/acp.rs:3970`), hiding arguments sent only there
-  before Allow; retained after `DR3` `DISAGREE` because `R-2G0T3` states what is ignored without stating why.
-
 - [`trailing-session-switch-keeps-shell-tab-link-press.md`](trailing-session-switch-keeps-shell-tab-link-press.md) —
   `SessionPane::park` calls `tab_hidden` only on the direct agent's view, so a link press held in a shell tab survives a
   session switch and a later release can open an OSC 8 or tunnel link without a preview, the session-switch counterpart
