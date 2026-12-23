@@ -238,6 +238,9 @@ pub(crate) fn flatten(events: &[DirectAgentOutput]) -> String {
             DirectAgentOutput::Notice { kind, text } => {
                 out.push_str(&format!("\n[notice {kind:?}] {text}\n"));
             }
+            DirectAgentOutput::PromptRefused { text, .. } => {
+                out.push_str(&format!("\n[refused] {text}\n"));
+            }
             DirectAgentOutput::PermissionRequested(request) => {
                 out.push_str(&format!("\n[ask] {}\n", request.title));
             }

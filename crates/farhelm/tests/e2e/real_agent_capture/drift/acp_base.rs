@@ -379,6 +379,7 @@ pub(super) async fn prompt(viewer: &mut DirectViewer, text: &str) -> DriftResult
                 text: text.into(),
                 attachments: vec![],
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
             LOOKUP_LIMIT,
         )

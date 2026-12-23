@@ -93,6 +93,7 @@ fn every_event() -> Vec<DirectAgentOutput> {
             text: "fix the build".into(),
             attachments: vec!["/tmp/upload/screen.png".into()],
             recordings: vec![],
+            prompt_id: Some("prompt-1".into()),
         },
         DirectAgentOutput::AssistantTextDelta {
             text: "Looking.".into(),
@@ -182,8 +183,13 @@ fn live_only_events() -> Vec<DirectAgentOutput> {
                 text: "and then the tests".into(),
                 attachments: vec!["/home/u/.farhelm/uploads/log.txt".into()],
                 recordings: vec![],
+                prompt_id: Some("prompt-2".into()),
             }],
             retracted: Some(6),
+        },
+        DirectAgentOutput::PromptRefused {
+            prompt_id: "prompt-3".into(),
+            text: "too many prompts are waiting for the agent".into(),
         },
     ]
 }
@@ -209,6 +215,7 @@ fn snapshot() -> DirectAgentOutput {
             text: "and then the tests".into(),
             attachments: vec!["/home/u/.farhelm/uploads/log.txt".into()],
             recordings: vec![],
+            prompt_id: Some("prompt-2".into()),
         }],
         transcript: every_event(),
         earlier_omitted: true,
@@ -252,6 +259,7 @@ fn every_input() -> Vec<DirectAgentInput> {
             text: "hello".into(),
             attachments: vec!["/tmp/upload/a.txt".into()],
             recordings: vec![],
+            prompt_id: "prompt-1".to_string(),
         },
         DirectAgentInput::CancelTurn,
         DirectAgentInput::RespondPermission {
@@ -285,7 +293,7 @@ fn every_input() -> Vec<DirectAgentInput> {
 /// Every output variant's wire tag, one per variant. The exhaustive match in [`every_output_variant_is_covered`] maps
 /// each variant to its tag, so a new variant fails to compile there until it has one, and its tag must then be listed
 /// here for the fixture check to pass.
-const OUTPUT_TAGS: [&str; 19] = [
+const OUTPUT_TAGS: [&str; 20] = [
     "snapshot",
     "user_prompt",
     "assistant_text_delta",
@@ -305,6 +313,7 @@ const OUTPUT_TAGS: [&str; 19] = [
     "exited",
     "phase_changed",
     "queue_updated",
+    "prompt_refused",
 ];
 
 /// The fixtures cover exactly the output variants in [`OUTPUT_TAGS`], and each fixture's `t` on the wire is its
@@ -340,6 +349,7 @@ fn every_output_variant_is_covered() {
             DirectAgentOutput::Exited { .. } => "exited",
             DirectAgentOutput::PhaseChanged { .. } => "phase_changed",
             DirectAgentOutput::QueueUpdated { .. } => "queue_updated",
+            DirectAgentOutput::PromptRefused { .. } => "prompt_refused",
         };
         let wire: serde_json::Value = serde_json::from_slice(&event.encode().unwrap()).unwrap();
         assert_eq!(wire["t"], tag, "{event:?}");
@@ -365,10 +375,11 @@ fn json_shape_is_pinned() {
         text: "hi".into(),
         attachments: vec![],
         recordings: vec![],
+        prompt_id: "prompt-1".to_string(),
     };
     assert_eq!(
         String::from_utf8(prompt.encode().unwrap()).unwrap(),
-        r#"{"t":"send_prompt","text":"hi"}"#
+        r#"{"t":"send_prompt","text":"hi","prompt_id":"prompt-1"}"#
     );
     assert_eq!(
         String::from_utf8(DirectAgentInput::CancelTurn.encode().unwrap()).unwrap(),
@@ -395,6 +406,7 @@ fn json_shape_is_pinned() {
         text: "next".into(),
         attachments: vec![],
         recordings: vec![],
+        prompt_id: None,
     };
     let update = DirectAgentOutput::QueueUpdated {
         prompts: vec![queued.clone()],
@@ -403,6 +415,41 @@ fn json_shape_is_pinned() {
     assert_eq!(
         String::from_utf8(update.encode().unwrap()).unwrap(),
         r#"{"t":"queue_updated","prompts":[{"id":4,"text":"next"}]}"#
+    );
+    // The two ids of a held prompt stay apart: `id` is the supervisor's and is what a retraction quotes, `prompt_id`
+    // is the sender's.
+    let named = DirectAgentOutput::QueueUpdated {
+        prompts: vec![QueuedPrompt {
+            prompt_id: Some("prompt-1".into()),
+            ..queued
+        }],
+        retracted: None,
+    };
+    assert_eq!(
+        String::from_utf8(named.encode().unwrap()).unwrap(),
+        r#"{"t":"queue_updated","prompts":[{"id":4,"text":"next","prompt_id":"prompt-1"}]}"#
+    );
+    let echo = |prompt_id| DirectAgentOutput::UserPrompt {
+        text: "hi".into(),
+        attachments: vec![],
+        recordings: vec![],
+        prompt_id,
+    };
+    assert_eq!(
+        String::from_utf8(echo(Some("prompt-1".into())).encode().unwrap()).unwrap(),
+        r#"{"t":"user_prompt","text":"hi","prompt_id":"prompt-1"}"#
+    );
+    assert_eq!(
+        String::from_utf8(echo(None).encode().unwrap()).unwrap(),
+        r#"{"t":"user_prompt","text":"hi"}"#
+    );
+    let refused = DirectAgentOutput::PromptRefused {
+        prompt_id: "prompt-1".into(),
+        text: "no".into(),
+    };
+    assert_eq!(
+        String::from_utf8(refused.encode().unwrap()).unwrap(),
+        r#"{"t":"prompt_refused","prompt_id":"prompt-1","text":"no"}"#
     );
     let retraction = DirectAgentOutput::QueueUpdated {
         prompts: vec![],
@@ -701,6 +748,92 @@ fn identifiers_are_bounded() {
     }
 }
 
+/// Why: a viewer settles each prompt it sent by the ID that comes back (R-A70GF), so a send without one would leave the
+/// user unable to learn what became of it. The ID crosses to the host and back and lands in checkpoints, so it is held
+/// to the same bound as every other identifier (R-77XBE), wherever it appears.
+///
+/// Specified: a send without an ID, or with a null one, is refused at decode. An ID that is empty, over the bound or
+/// holds a control character is refused in the send, the echo, the refusal, a queue update and a snapshot's queue and
+/// transcript, by `validate` and by `decode`. One exactly at the bound is accepted everywhere. The echo and the queue
+/// entry are valid with no ID, since some prompts have none.
+#[test]
+fn a_prompt_id_is_required_on_a_send_and_bounded_everywhere() {
+    for bytes in [
+        &br#"{"t":"send_prompt","text":"hi"}"#[..],
+        br#"{"t":"send_prompt","text":"hi","prompt_id":null}"#,
+    ] {
+        assert!(matches!(
+            DirectAgentInput::decode(bytes),
+            Err(DirectAgentError::Json(_))
+        ));
+    }
+    let messages = |id: Option<&str>| {
+        let id = id.map(str::to_owned);
+        let echo = DirectAgentOutput::UserPrompt {
+            text: "hi".into(),
+            attachments: vec![],
+            recordings: vec![],
+            prompt_id: id.clone(),
+        };
+        let held = QueuedPrompt {
+            id: 1,
+            text: "hi".into(),
+            attachments: vec![],
+            recordings: vec![],
+            prompt_id: id,
+        };
+        let DirectAgentOutput::Snapshot(mut queue) = snapshot() else {
+            unreachable!()
+        };
+        let mut transcript = queue.clone();
+        queue.queued_prompts = vec![held.clone()];
+        transcript.transcript = vec![echo.clone()];
+        vec![
+            echo,
+            DirectAgentOutput::QueueUpdated {
+                prompts: vec![held],
+                retracted: None,
+            },
+            DirectAgentOutput::Snapshot(queue),
+            DirectAgentOutput::Snapshot(transcript),
+        ]
+    };
+    let check = |output: &DirectAgentOutput, ok: bool| {
+        assert_eq!(output.validate().is_ok(), ok, "{output:?}");
+        // Straight from serde, so the encoder's own check can't be what refuses it.
+        let bytes = serde_json::to_vec(output).unwrap();
+        assert_eq!(DirectAgentOutput::decode(&bytes).is_ok(), ok, "{output:?}");
+    };
+    for output in messages(None) {
+        check(&output, true);
+    }
+    let long = "x".repeat(DIRECT_AGENT_MAX_ID_BYTES + 1);
+    for (id, ok) in [
+        ("", false),
+        ("a\u{1b}[2J", false),
+        (&long[..], false),
+        (&long[1..], true),
+    ] {
+        let mut outputs = messages(Some(id));
+        outputs.push(DirectAgentOutput::PromptRefused {
+            prompt_id: id.into(),
+            text: "no".into(),
+        });
+        for output in &outputs {
+            check(output, ok);
+        }
+        let input = DirectAgentInput::SendPrompt {
+            text: "hi".into(),
+            attachments: vec![],
+            recordings: vec![],
+            prompt_id: id.into(),
+        };
+        assert_eq!(input.validate().is_ok(), ok, "{id:?}");
+        let bytes = serde_json::to_vec(&input).unwrap();
+        assert_eq!(DirectAgentInput::decode(&bytes).is_ok(), ok, "{id:?}");
+    }
+}
+
 /// A snapshot whose transcript holds another snapshot, or more events than the bound, is refused.
 ///
 /// Why: nesting would make the catch-up message recursive, so its size and decode cost would no longer follow from
@@ -777,6 +910,30 @@ fn snapshot_transcript_refuses_a_queue_update() {
     assert!(DirectAgentOutput::decode(&bytes).is_err());
 }
 
+/// Why: a refusal answers the one viewer that sent the prompt, about a prompt that never joined the conversation
+/// (R-6A50T). In a transcript it would show every later viewer a warning about someone else's input, and could settle a
+/// prompt that viewer still has on its way.
+///
+/// Specified: a snapshot whose transcript holds a prompt refusal is refused by `validate`, by `encode` and by `decode`,
+/// while the same event outside a snapshot is valid.
+#[test]
+fn snapshot_transcript_refuses_a_prompt_refusal() {
+    let DirectAgentOutput::Snapshot(mut inner) = snapshot() else {
+        unreachable!()
+    };
+    let refusal = DirectAgentOutput::PromptRefused {
+        prompt_id: "prompt-1".into(),
+        text: "no".into(),
+    };
+    assert!(refusal.validate().is_ok());
+    inner.transcript.push(refusal);
+    let nested = DirectAgentOutput::Snapshot(inner);
+    assert!(nested.validate().is_err());
+    assert!(nested.encode().is_err());
+    let bytes = serde_json::to_vec(&nested).unwrap();
+    assert!(DirectAgentOutput::decode(&bytes).is_err());
+}
+
 /// Why: a viewer retracts a waiting prompt by quoting its id back (R-6A50T, R-HCKBW). A peer that left the id out
 /// would decode as some default, and a retraction built on it could take back a prompt the user never chose, so the
 /// field must be required rather than defaulted. A queue update must also hold to the same bounds a snapshot's queue
@@ -804,6 +961,7 @@ fn a_queued_prompts_id_is_required_and_a_queue_update_is_bounded() {
         text: "p".into(),
         attachments: vec![],
         recordings: vec![],
+        prompt_id: None,
     };
     let too_many = DirectAgentOutput::QueueUpdated {
         prompts: (1..=DIRECT_AGENT_MAX_LIST as u64 + 1).map(prompt).collect(),
@@ -816,6 +974,7 @@ fn a_queued_prompts_id_is_required_and_a_queue_update_is_bounded() {
             text: "p".into(),
             attachments: vec!["relative.txt".into()],
             recordings: vec![],
+            prompt_id: None,
         }],
         retracted: None,
     };
@@ -960,6 +1119,7 @@ fn prompt_bound_is_below_the_frame_ceiling() {
         text: String::new(),
         attachments: vec![],
         recordings: vec![],
+        prompt_id: "prompt-1".to_string(),
     }
     .encode()
     .unwrap()
@@ -968,6 +1128,7 @@ fn prompt_bound_is_below_the_frame_ceiling() {
         text: "x".repeat(DIRECT_AGENT_MAX_PROMPT_MESSAGE - overhead),
         attachments: vec![],
         recordings: vec![],
+        prompt_id: "prompt-1".to_string(),
     };
     let bytes = fits.encode().unwrap();
     assert_eq!(bytes.len(), DIRECT_AGENT_MAX_PROMPT_MESSAGE);
@@ -977,6 +1138,7 @@ fn prompt_bound_is_below_the_frame_ceiling() {
         text: "x".repeat(DIRECT_AGENT_MAX_PROMPT_MESSAGE - overhead + 1),
         attachments: vec![],
         recordings: vec![],
+        prompt_id: "prompt-1".to_string(),
     };
     assert!(matches!(
         over.encode(),
@@ -988,6 +1150,7 @@ fn prompt_bound_is_below_the_frame_ceiling() {
         text: "\u{1}".repeat(DIRECT_AGENT_MAX_PROMPT_MESSAGE / 6 + 1),
         attachments: vec![],
         recordings: vec![],
+        prompt_id: "prompt-1".to_string(),
     };
     assert!(matches!(
         escaped.encode(),
@@ -1002,7 +1165,7 @@ fn prompt_bound_is_below_the_frame_ceiling() {
 /// cannot send a prompt past it.
 #[test]
 fn decode_holds_prompts_to_their_bound() {
-    let mut prompt = br#"{"t":"send_prompt","text":"x"}"#.to_vec();
+    let mut prompt = br#"{"t":"send_prompt","text":"x","prompt_id":"p"}"#.to_vec();
     prompt.resize(DIRECT_AGENT_MAX_PROMPT_MESSAGE + 1, b' ');
     assert!(matches!(
         DirectAgentInput::decode(&prompt),
@@ -1028,6 +1191,7 @@ fn attachments_are_host_paths() {
             text: "see attached".into(),
             attachments,
             recordings: vec![],
+            prompt_id: "prompt-1".to_string(),
         }
         .validate()
     };
@@ -1242,16 +1406,19 @@ fn recorded_prompts(
         text: "éab".into(),
         attachments: vec!["/a".into(), "/b".into(), "/c".into()],
         recordings,
+        prompt_id: None,
     };
     let input = DirectAgentInput::SendPrompt {
         text: prompt.text.clone(),
         attachments: prompt.attachments.clone(),
         recordings: prompt.recordings.clone(),
+        prompt_id: "prompt-1".to_string(),
     };
     let echo = DirectAgentOutput::UserPrompt {
         text: prompt.text.clone(),
         attachments: prompt.attachments.clone(),
         recordings: prompt.recordings.clone(),
+        prompt_id: None,
     };
     let update = DirectAgentOutput::QueueUpdated {
         prompts: vec![prompt.clone()],
@@ -1397,15 +1564,15 @@ fn recordings_count_toward_the_prompt_bound() {
 /// its attachments. A measure that skipped an empty list, or counted text bytes rather than escaped ones, would let the
 /// app clear a draft the supervisor then refuses.
 ///
-/// Count text escapes and the attachment list even when empty. Count recordings only when present.
+/// Count text escapes and the attachment list even when empty. Count recordings and the sender's ID only when present.
 #[test]
 fn a_held_prompt_is_measured_as_the_checkpoint_encodes_it() {
     assert_eq!(
-        queued_prompt_bytes("a", &[], &[]),
+        queued_prompt_bytes("a", &[], &[], None),
         r#"{"text":"a","attachments":[]}"#.len()
     );
     assert_eq!(
-        queued_prompt_bytes("\u{1}", &["/p".to_owned()], &[]),
+        queued_prompt_bytes("\u{1}", &["/p".to_owned()], &[], None),
         r#"{"text":"\u0001","attachments":["/p"]}"#.len()
     );
     let recording = PromptRecording {
@@ -1414,7 +1581,11 @@ fn a_held_prompt_is_measured_as_the_checkpoint_encodes_it() {
         instruction: Some(0..1),
     };
     assert_eq!(
-        queued_prompt_bytes("a", &["/p".into()], &[recording]),
+        queued_prompt_bytes("a", &["/p".into()], &[recording], None),
         r#"{"text":"a","attachments":["/p"],"recordings":[{"attachment":0,"duration_ms":2,"instruction":{"start":0,"end":1}}]}"#.len()
+    );
+    assert_eq!(
+        queued_prompt_bytes("a", &[], &[], Some("p-1")),
+        r#"{"text":"a","attachments":[],"prompt_id":"p-1"}"#.len()
     );
 }

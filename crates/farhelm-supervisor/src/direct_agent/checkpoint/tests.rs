@@ -153,6 +153,7 @@ pub(crate) fn mid_turn_core() -> Core {
                 duration_ms: 6_000,
                 instruction: Some(11..21),
             }],
+            prompt_id: "prompt-1".to_string(),
         },
         1_004,
     )
@@ -194,6 +195,7 @@ pub(crate) fn mid_turn_core() -> Core {
                 duration_ms: 8_000,
                 instruction: Some(0..18),
             }],
+            prompt_id: "prompt-2".to_string(),
         },
         1_007,
     )
@@ -289,6 +291,7 @@ pub(crate) fn clearing_core(configuring: bool) -> Core {
                 text: "after the clear".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
             1_012,
         )
@@ -335,6 +338,7 @@ fn base_fixtures() -> Vec<(&'static str, Vec<u8>)> {
                         text: "earlier prompt".to_string(),
                         attachments: Vec::new(),
                         recordings: Vec::new(),
+                        prompt_id: None,
                     },
                     DirectAgentOutput::AssistantTextDelta {
                         observed_at_ms: None,
@@ -367,6 +371,7 @@ fn base_fixtures() -> Vec<(&'static str, Vec<u8>)> {
                     text: "earlier prompt".to_string(),
                     attachments: Vec::new(),
                     recordings: Vec::new(),
+                    prompt_id: None,
                 }],
                 crate::direct_agent::TEST_RUN_TAG,
             )
@@ -523,6 +528,13 @@ fn after_gap_fixture() -> Vec<u8> {
     encode(body)
 }
 
+/// The fixture that pins a waiting prompt's ID in the frozen driver
+/// encoding: the `mid-turn` state again, whose sent prompt has an ID too,
+/// in the stream's own encoding. Format 7 gained the ID after its other
+/// goldens were written and before any release wrote it, so this is a
+/// fixture beside them.
+const PROMPT_IDS: &str = "prompt-ids";
+
 /// Every state this build writes a golden for. `mid-turn` keeps an
 /// instruction range on both recordings: only the waiting one pins the
 /// frozen driver encoding, the sent one uses the stream reader.
@@ -533,6 +545,7 @@ fn v7_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     fixtures.push(("pending", choice_fixture(ChoicePoint::Pending)));
     fixtures.push(("fallback", choice_fixture(ChoicePoint::Fallback)));
     fixtures.push(("after-gap", after_gap_fixture()));
+    fixtures.push((PROMPT_IDS, encode(mid_turn_core().checkpoint_body())));
     fixtures
 }
 
@@ -834,14 +847,25 @@ fn format_six_blobs_match_the_golden_fixtures() {
 /// A running host can return these bytes after any upgrade. Pin the
 /// format's own fields as written and check what each blob shows on
 /// adoption. Stream fields may change encoding independently (R-FTVTY).
+///
+/// Every golden but [`PROMPT_IDS`] was written before a waiting prompt kept
+/// the ID it was sent with, and a golden is never written again. This build
+/// writes that ID in each of those states, so it is taken out of the
+/// written side before the comparison: the rest of the format must still
+/// match. [`PROMPT_IDS`] is compared with its IDs in place.
 #[test]
 fn format_seven_blobs_match_the_golden_fixtures() {
     let written = v7_fixtures();
     let names = written.iter().map(|(name, _)| *name).collect::<Vec<_>>();
     let goldens = check_adopted(FORMAT_V7, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
-        let (written_header, written_body) = frozen_part(&blob);
+        let (written_header, mut written_body) = frozen_part(&blob);
         let (_, golden_body) = frozen_part(&golden);
+        if name == PROMPT_IDS {
+            assert_eq!(golden_body["driver"]["queued"][0]["prompt_id"], "prompt-2");
+        } else {
+            remove_waiting_ids(&mut written_body["driver"]);
+        }
         assert_eq!(
             written_header,
             header(FORMAT_V7),
@@ -1196,11 +1220,23 @@ fn blob_in(format: u16, body: &serde_json::Value) -> Vec<u8> {
     blob
 }
 
+/// Take the IDs off a driver state's waiting prompts, as a state written
+/// before prompts had IDs holds them.
+fn remove_waiting_ids(driver: &mut serde_json::Value) {
+    for prompt in driver["queued"].as_array_mut().expect("a prompt queue") {
+        prompt
+            .as_object_mut()
+            .expect("a prompt")
+            .remove("prompt_id");
+    }
+}
+
 /// `body` (as this build writes it) with its ACP driver state in the shape
 /// formats 1 and 2 wrote: its running calls listed in `open_tools` by
-/// stream ID, no permission details or times, and no recordings on
-/// waiting prompts. Leave transcript fields for the reader to judge.
+/// stream ID, no permission details or times, and neither recordings nor
+/// IDs on waiting prompts. Leave transcript fields for the reader to judge.
 fn with_older_driver(mut body: serde_json::Value) -> serde_json::Value {
+    remove_waiting_ids(&mut body["driver"]);
     let driver = body["driver"].as_object_mut().expect("a driver object");
     for prompt in driver
         .get_mut("queued")
@@ -1622,6 +1658,144 @@ fn a_lost_tool_state_record_requires_format_seven() {
     );
 }
 
+/// Why: only format 7 keeps the ID a waiting prompt was sent with
+/// (R-AE47K). A header must not claim a format its body breaks, and serde
+/// alone would read a null ID, or a fourth positional field, as an older
+/// entry without one (R-HADPJ).
+///
+/// Specified: each older format's golden mid-turn checkpoint restores its
+/// waiting prompt without an ID, and is refused as an unreadable body once
+/// the prompt holds one, null included, by name and by position.
+#[test]
+fn a_waiting_prompts_id_requires_format_seven() {
+    for format in FORMAT_V1..FORMAT_V7 {
+        let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).expect("golden");
+        let queued = snapshot_of(&adopted(&golden)).queued_prompts;
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].prompt_id, None);
+        for id in [Value::Null, json!("prompt-2")] {
+            let mut body = body_of(&golden);
+            body["driver"]["queued"][0]["prompt_id"] = id.clone();
+            assert!(
+                matches!(decode(&blob_in(format, &body)), Err(Unreadable::Body(_))),
+                "format {format}: {id}"
+            );
+            // Format 6 alone allows the third field, so only there does this
+            // refusal rest on the fourth.
+            body["driver"]["queued"][0] = json!(["then run the tests", [], [], id]);
+            assert!(
+                matches!(decode(&blob_in(format, &body)), Err(Unreadable::Body(_))),
+                "positional format {format}: {id}"
+            );
+        }
+    }
+    let mut body = body_of(&encode(mid_turn_core().checkpoint_body()));
+    body["driver"]["queued"][0] = json!(["then run the tests", [], []]);
+    assert_eq!(
+        snapshot_of(&adopted(&blob_of(&body))).queued_prompts[0].prompt_id,
+        None,
+        "premise: format 7 reads a positional entry"
+    );
+}
+
+/// Why: the app that sent a waiting prompt recognizes it after a supervisor
+/// restart by its ID alone (R-A70GF), since the queue's own ids are minted
+/// afresh (R-ACCKR). Its later echo has to name the same prompt.
+///
+/// Specified: a checkpoint of a turn with one prompt waiting restores to a
+/// core that lists that prompt with the ID it was sent with, and shows the
+/// sent prompt's ID in its transcript. Once the turn ends, the waiting
+/// prompt is echoed with that ID.
+#[test]
+fn a_queued_prompts_id_survives_adoption() {
+    let mut before = mid_turn_core();
+    let mut core = adopted(&encode(before.checkpoint_body()));
+    let snapshot = snapshot_of(&core);
+    assert_eq!(snapshot.queued_prompts.len(), 1);
+    assert_eq!(
+        snapshot.queued_prompts[0].prompt_id.as_deref(),
+        Some("prompt-2")
+    );
+    let echoed = |core: &Core| -> Vec<Option<String>> {
+        snapshot_of(core)
+            .transcript
+            .into_iter()
+            .filter_map(|event| match event {
+                DirectAgentOutput::UserPrompt { prompt_id, .. } => Some(prompt_id),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(echoed(&core), [Some("prompt-1".to_string())]);
+    core.on_input(DirectAgentInput::CancelTurn, 2_000)
+        .expect("cancels the turn and its request");
+    // The half line the checkpoint holds ends here, then the prompt's answer.
+    stdout(&mut core, b"ate\"}\n", 2_001);
+    stdout(
+        &mut core,
+        &line(json!({ "jsonrpc": "2.0", "id": 3, "result": { "stopReason": "cancelled" } })),
+        2_002,
+    );
+    assert!(snapshot_of(&core).queued_prompts.is_empty());
+    assert_eq!(
+        echoed(&core),
+        [Some("prompt-1".to_string()), Some("prompt-2".to_string())]
+    );
+}
+
+/// Why: every ID is checked when it arrives, so a bad one means a damaged or
+/// hostile checkpoint (R-HADPJ). In the transcript it may cost that event
+/// and nothing else. On a waiting prompt it can't be dropped: the app would
+/// then call a prompt that is about to run unsent.
+///
+/// Specified, for an ID that is too long and one that isn't a string: a
+/// transcript event holding it becomes one warning notice and the events
+/// around it stay, in the transcript and in the set-aside one alike; a
+/// waiting prompt holding it makes the checkpoint unreadable.
+#[test]
+fn a_damaged_prompt_id_costs_one_event_or_the_checkpoint() {
+    let clean = body_of(&encode(mid_turn_core().checkpoint_body()));
+    let restore = |body: &Value| {
+        let restored = decode(&blob_of(body))?;
+        restore_driver(
+            AgentKind::AntigravityAcp,
+            &restored.protocol,
+            restored.driver,
+            QueuedPromptIds::starting_at_one(),
+        )
+    };
+    assert!(restore(&clean).is_ok(), "premise");
+    let too_long = "x".repeat(farhelm_proto::direct_agent::DIRECT_AGENT_MAX_ID_BYTES + 1);
+    for bad in [json!(too_long), json!(7)] {
+        let events = json!([
+            { "t": "assistant_text_delta", "text": "before" },
+            { "t": "user_prompt", "text": "damaged", "prompt_id": bad },
+            { "t": "user_prompt", "text": "whole", "prompt_id": "prompt-1" },
+        ]);
+        let mut body = clean.clone();
+        body["runtime"]["transcript"] = events.clone();
+        body["runtime"]["set_aside"] = events;
+        let restored = decode(&blob_of(&body)).expect("a readable checkpoint");
+        for kept in [&restored.transcript, &restored.set_aside.expect("saved")] {
+            assert!(
+                matches!(
+                    kept.as_slice(),
+                    [
+                        DirectAgentOutput::AssistantTextDelta { .. },
+                        DirectAgentOutput::Notice { kind: NoticeKind::Warning, .. },
+                        DirectAgentOutput::UserPrompt { text, prompt_id: Some(id), .. },
+                    ] if text == "whole" && id == "prompt-1"
+                ),
+                "{bad}: {kept:?}"
+            );
+        }
+
+        let mut body = clean.clone();
+        body["driver"]["queued"][0]["prompt_id"] = bad.clone();
+        assert!(restore(&body).is_err(), "accepted {bad}");
+    }
+}
+
 /// Losing the evidence that some text was generated should leave that
 /// text visible. A failed session/load can bring back the set-aside
 /// history, so both copies must keep the prompt under the same rules.
@@ -1636,6 +1810,7 @@ fn transcript_recordings_require_format_six_and_valid_metadata() {
         text: "é test".into(),
         attachments: vec!["/uploads/voice.wav".into()],
         recordings,
+        prompt_id: None,
     };
     for format in FORMAT_V1..=FORMAT_V7 {
         let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).expect("golden");
@@ -2284,6 +2459,7 @@ fn turn_core() -> Core {
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
         4,
     )

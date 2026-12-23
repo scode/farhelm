@@ -234,6 +234,7 @@ fn a_replacement_learns_what_no_accepted_checkpoint_holds() {
         text: text.to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
+        prompt_id: "prompt-1".to_string(),
     };
     core.on_input(prompt("first"), 4).expect("prompt");
     core.recorded_through(before);
@@ -332,6 +333,7 @@ fn a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent() {
         text: text.to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
+        prompt_id: "prompt-1".to_string(),
     };
     core.on_input(prompt("first"), 4).expect("first prompt");
     assert!(core.status().turn.is_some(), "the first prompt's turn runs");
@@ -447,6 +449,7 @@ fn a_request_past_the_event_bound_reaches_viewers_whole() {
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
         4,
     )
@@ -559,6 +562,7 @@ fn input_is_refused_before_unwritten_messages_outgrow_a_checkpoint() {
             text: "p".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         };
         match core.on_input(prompt, 4) {
             Ok(()) => taken += 1,
@@ -740,6 +744,7 @@ fn agent_output_waits_at_the_first_line_without_room_under_either_bound() {
             text: "more".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         };
         assert_eq!(
             core.on_input(prompt, 5),
@@ -825,6 +830,7 @@ fn a_step_that_lets_every_held_prompt_go_waits_for_room_for_all_of_them() {
                 text: text.clone(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
             3,
         )
@@ -980,6 +986,7 @@ fn a_restored_conversation_past_the_id_bound_names_its_held_prompts_in_the_trans
                 text: "more".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
             9,
         )
@@ -1003,6 +1010,7 @@ fn a_prompt_held_while_starting_is_dropped_with_a_warning_when_the_session_fails
             text: "early".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
         2,
     )
@@ -1270,6 +1278,7 @@ fn a_restart_that_cannot_continue_keeps_its_carried_transcript() {
             text: "earlier prompt".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: None,
         },
         DirectAgentOutput::AssistantTextDelta {
             text: "earlier reply".to_string(),
@@ -1440,6 +1449,7 @@ fn a_load_cut_short_keeps_the_carried_transcript() {
         text: "earlier prompt".to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
+        prompt_id: None,
     }];
     let loading = || {
         let (driver, protocol) = new_driver(
@@ -1528,6 +1538,7 @@ fn a_load_keeps_the_runs_own_checkout_notices_ahead_of_its_replay() {
             text: "earlier prompt".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: None,
         },
         DirectAgentOutput::Notice {
             kind: NoticeKind::Info,
@@ -1647,6 +1658,7 @@ fn a_load_issues_the_restarts_warnings_again_after_its_replay() {
         text: "earlier prompt".to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
+        prompt_id: None,
     };
     let warning = DirectAgentOutput::Notice {
         kind: NoticeKind::Warning,
@@ -1700,6 +1712,7 @@ fn a_load_issues_the_restarts_warnings_again_after_its_replay() {
             text: "typed meanwhile".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
         3,
     )
@@ -1728,6 +1741,7 @@ fn a_load_issues_the_restarts_warnings_again_after_its_replay() {
         text: "typed meanwhile".to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
+        prompt_id: Some("prompt-1".to_string()),
     };
     let find = |wanted: &DirectAgentOutput| {
         events
@@ -1931,6 +1945,7 @@ fn a_checkout_notice_during_a_load_survives_the_load_failing() {
             text: "earlier prompt".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: None,
         },
         DirectAgentOutput::Notice {
             kind: NoticeKind::Info,
@@ -2062,6 +2077,7 @@ fn a_loads_replayed_prompts_come_while_starting_and_the_launch_turn_before_ready
             text: "earlier".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: None,
         }),
         "{replayed:?}"
     );
@@ -2100,6 +2116,7 @@ fn a_loads_replayed_prompts_come_while_starting_and_the_launch_turn_before_ready
                     text: "go".to_string(),
                     attachments: Vec::new(),
                     recordings: Vec::new(),
+                    prompt_id: None,
                 }
         })
         .unwrap_or_else(|| panic!("the initial prompt was not sent: {after:?}"));
@@ -2276,6 +2293,7 @@ fn status_follows_the_session_state() {
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
         3,
     )
@@ -2380,6 +2398,7 @@ fn a_start_whose_input_breaks_fails_unless_the_agent_ends() {
                 text: "early".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
             2,
         )
@@ -2462,6 +2481,7 @@ fn a_start_whose_input_breaks_fails_unless_the_agent_ends() {
                 text: "later".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
             5,
         )
@@ -2983,6 +3003,7 @@ fn idle_with_history() -> Core {
             text: "first".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
         3,
     )
@@ -3164,6 +3185,7 @@ fn snapshots_distinguish_a_trimmed_gap_from_trimming_alone() {
                 text: "go".into(),
                 attachments: vec![],
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
             3,
         )
@@ -3415,6 +3437,7 @@ fn queue_behind_question(core: &mut Core) {
             text: "working".into(),
             attachments: vec![],
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
         5,
     )
@@ -3425,6 +3448,7 @@ fn queue_behind_question(core: &mut Core) {
             text: "held".into(),
             attachments: vec!["/one".into(), "/two".into()],
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
         7,
     )
@@ -3809,6 +3833,7 @@ fn a_retraction_is_taken_while_the_agent_is_not_reading_its_input() {
                 text: "more".into(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
             8,
         ),
@@ -3850,6 +3875,7 @@ fn a_retraction_is_taken_while_the_agent_closes_its_output() {
             text: "later".into(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
         8,
     )
@@ -3871,6 +3897,7 @@ fn a_retraction_is_taken_while_the_agent_closes_its_output() {
                 text: "more".into(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
             10,
         ),
@@ -4003,6 +4030,7 @@ fn two_retractions_across_a_disconnect(delayed: bool) {
             text: "newer".into(),
             attachments: vec![],
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
         8,
     )
@@ -4066,7 +4094,7 @@ fn two_retractions_across_a_disconnect(delayed: bool) {
     }
 
     // Compare the restored prompts by content since
-    // prompt ids belong to the live queue. Keep the original core
+    // queue ids belong to the live queue. Keep the original core
     // to try the same disconnect one checkpoint later.
     let core = state.core.as_mut().expect("core");
     assert!(
@@ -4105,7 +4133,7 @@ fn two_retractions_across_a_disconnect(delayed: bool) {
 /// publishes each step whole, as one [`DirectEventBatch`]. The viewer
 /// sender's own tests feed it batches they build, so they cannot catch a
 /// runtime that splits a step across publishes, which would let a viewer's
-/// refusal warning land between a prompt and its turn again (R-6A50T;
+/// refusal land between a prompt and its turn again (R-6A50T;
 /// `trailing-startup-prompt-order` in `TRIAGE_OUTCOMES_ARCHIVE.md`).
 ///
 /// Specified: a prompt sent to an idle session reaches a viewer attached
@@ -4124,6 +4152,7 @@ fn a_prompt_and_its_turn_start_reach_a_viewer_in_one_batch() {
                 text: "next".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
             10,
         )
@@ -4195,6 +4224,7 @@ fn a_fresh_transcript_keeps_only_the_openings_discard_counts() {
                         text: "old prompt".into(),
                         attachments: vec!["/one".into(), "/two".into()],
                         recordings: Vec::new(),
+                        prompt_id: "prompt-1".to_string(),
                     },
                     6,
                 )
@@ -4327,6 +4357,7 @@ fn huge_advertised_settings_after_a_clear_reach_viewers_and_keep_its_discard_cou
             text: "old prompt".into(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
         6,
     )
@@ -4458,6 +4489,7 @@ fn a_clear_carries_a_model_the_live_cut_leaves_out() {
             text: "old prompt".into(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
         7,
     )
@@ -4594,6 +4626,7 @@ fn a_replayed_opening_keeps_the_lost_discard_warning() {
                 text: "held".into(),
                 attachments: vec![],
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
             6,
         )
@@ -4693,6 +4726,7 @@ fn a_replayed_opening_keeps_each_lost_prompt_warning() {
                 text: "later".into(),
                 attachments: vec![],
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
             6,
         )
@@ -4942,6 +4976,7 @@ fn a_published_clear_survives_a_reconnect_whose_journal_lost_the_answer() {
                 text: "next".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
             8,
         )
@@ -5269,6 +5304,7 @@ fn a_clear_that_does_not_happen_keeps_the_transcript_and_its_viewers() {
             text: "busy".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
         5,
     )
@@ -5365,6 +5401,7 @@ fn a_clear_the_host_discards_ends_in_the_old_conversation() {
                 text: "after the clear".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
             6,
         )
@@ -5628,6 +5665,7 @@ fn a_late_clear_reply_cannot_release_a_prompt_held_for_a_retry() {
             text: text.into(),
             attachments: vec![],
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
         9,
     )
@@ -5824,6 +5862,7 @@ fn an_overlong_answer_to_a_clear_ends_the_clear() {
             text: "after the clear".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
         6,
     )
@@ -6004,6 +6043,7 @@ fn an_overlong_update_mid_turn_keeps_the_waiting_question() {
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
         3,
     )
@@ -6076,6 +6116,7 @@ fn a_request_about_an_overlong_tool_call_is_cancelled() {
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
         3,
     )
@@ -7314,6 +7355,7 @@ async fn a_fresh_run_starts_its_protocol_and_serves_viewers() {
         text: "hello".to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
+        prompt_id: None,
     }));
     assert_eq!(
         said(&transcript),
@@ -7326,6 +7368,7 @@ async fn a_fresh_run_starts_its_protocol_and_serves_viewers() {
             text: "again".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         })
         .expect("prompt");
     let events = events_until(&mut live, |event| {
@@ -7845,6 +7888,7 @@ async fn prompt_answered(
             text: text.to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         })
         .expect("prompt");
     let events = events_until(live, |event| {
@@ -7856,6 +7900,7 @@ async fn prompt_answered(
             text: text.to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: Some("prompt-1".to_string()),
         }),
         "the turn that ended is {text:?}'s: {events:?}"
     );
@@ -7881,6 +7926,7 @@ async fn adopts_golden_initial(blob: Vec<u8>) {
         text: "fix the build".to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
+        prompt_id: None,
     }));
     assert_eq!(
         handle
@@ -7933,6 +7979,7 @@ done"#,
             text: "earlier prompt".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: None,
         }),
         "{transcript:?}"
     );
@@ -7956,8 +8003,10 @@ done"#,
 /// request (Waiting) and the turn's transcript. From format 3 on the
 /// request and the call it names must share the minted stream ID. Format
 /// 6 also has a sent recording and another still waiting on the request.
-async fn adopts_golden_mid_turn(format: u16) {
-    let blob = golden_blob(format, "mid-turn");
+/// `name` is `mid-turn`, or format 7's `prompt-ids`: the same turn, written
+/// once prompts carried IDs. The blobs written before then show none.
+async fn adopts_golden_mid_turn(format: u16, name: &str) {
+    let blob = golden_blob(format, name);
     let mid = host("exec cat >/dev/null", blob).await;
     let handle = DirectAgentHandle::start(mid.config.clone());
     until(&handle, "the golden mid-turn state", |status| {
@@ -7973,6 +8022,16 @@ async fn adopts_golden_mid_turn(format: u16) {
         state.pending_permissions[0].requested_at_ms,
         (format >= 5).then_some(1_006)
     );
+    let ids = name == "prompt-ids";
+    assert_eq!(
+        state.queued_prompts[0].prompt_id.as_deref(),
+        ids.then_some("prompt-2")
+    );
+    let sent_id = state.transcript.iter().find_map(|event| match event {
+        DirectAgentOutput::UserPrompt { prompt_id, .. } => Some(prompt_id.as_deref()),
+        _ => None,
+    });
+    assert_eq!(sent_id, Some(ids.then_some("prompt-1")));
     if format >= 6 {
         use farhelm_proto::direct_agent::PromptRecording;
         let sent = PromptRecording {
@@ -8049,6 +8108,7 @@ done"#,
             text: "earlier prompt".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: None,
         })
     );
     handle.close();
@@ -8071,7 +8131,7 @@ done"#,
 async fn golden_checkpoints_are_adopted() {
     adopts_golden_initial(golden_blob(1, "initial")).await;
     adopts_golden_restart_carried(golden_blob(1, "restart-carried")).await;
-    adopts_golden_mid_turn(1).await;
+    adopts_golden_mid_turn(1, "mid-turn").await;
     adopts_golden_restart_plan(golden_blob(1, "restart-plan")).await;
 }
 
@@ -8107,7 +8167,7 @@ async fn adopts_golden_launches_and_clears(format: u16) {
 
     adopts_golden_initial(golden_blob(format, "initial")).await;
     adopts_golden_restart_carried(golden_blob(format, "restart-carried")).await;
-    adopts_golden_mid_turn(format).await;
+    adopts_golden_mid_turn(format, "mid-turn").await;
     adopts_golden_restart_plan(golden_blob(format, "restart-plan")).await;
 
     let opening = host(SH_AGENT, golden_blob(format, "clear-opening")).await;
@@ -8159,6 +8219,7 @@ async fn adopts_golden_launches_and_clears(format: u16) {
             text: "after the clear".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: None,
         }),
         "{transcript:?}"
     );
@@ -8246,7 +8307,9 @@ async fn format_six_golden_checkpoints_are_adopted() {
 /// about calls it cannot vouch for (R-2G0T3), without losing a request that
 /// is fine to answer.
 ///
-/// Adopt every state as for format 6. A host started with format 7's golden
+/// Adopt every state as for format 6, and the turn whose prompts carry IDs,
+/// which the snapshot shows on the sent prompt and the waiting one (R-A70GF
+/// needs them after an update). A host started with format 7's golden
 /// `after-gap` checkpoint is adopted Waiting on the request it holds, about
 /// a call started after the loss. Its agent then asks about a call never
 /// reported: that is answered cancelled, as the agent's reply shows, with a
@@ -8256,6 +8319,7 @@ async fn format_six_golden_checkpoints_are_adopted() {
 async fn format_seven_golden_checkpoints_are_adopted() {
     adopts_golden_launches_and_clears(7).await;
     adopts_golden_settings(7).await;
+    adopts_golden_mid_turn(7, "prompt-ids").await;
 
     let after_gap = host(
         r#"echo '{"jsonrpc":"2.0","id":"ask-new","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"unseen","title":"Run command"},"options":[{"optionId":"yes","name":"Yes","kind":"allow_once"},{"optionId":"no","name":"No","kind":"reject_once"}]}}'
@@ -8821,6 +8885,7 @@ async fn the_yolo_latch_survives_a_lost_connection_and_a_supervisor_restart_clea
             text: "again".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         })
         .expect("prompt");
     assert!(handle.delivered(WAIT).await);
@@ -8998,6 +9063,7 @@ async fn a_carried_pin_roots_a_runtime_whose_host_is_gone_until_the_identity_cha
         text: "still held".to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
+        prompt_id: None,
     };
     for (carried, root) in [(pinned, Some(pinned)), (reused, None)] {
         let handle = DirectAgentHandle::start(config_at(

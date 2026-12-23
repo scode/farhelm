@@ -297,7 +297,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// remembered launcher defaults never travel here: the helm resolves them
 /// into a concrete launch bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_113` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_114` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -308,7 +308,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 113;
+pub const PROTOCOL_VERSION: u32 = 114;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -7242,6 +7242,11 @@ mod tests {
     /// Version 113 marks the `Unknown` of an agent host refused for good as
     /// authoritative. An older helm would ignore the mark and keep showing a
     /// cached `Exited`, whose Delete the supervisor then refuses.
+    /// Version 114 requires an ID on every prompt sent to a direct agent and
+    /// names a refused prompt with the live-only `prompt_refused` event,
+    /// whose tag an older viewer cannot decode. A supervisor that ignored
+    /// the ID would never return it, and the app settles its prompts by it
+    /// (R-A70GF).
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -7252,8 +7257,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_113() {
-        assert_eq!(PROTOCOL_VERSION, 113);
+    fn protocol_version_is_pinned_at_114() {
+        assert_eq!(PROTOCOL_VERSION, 114);
     }
 
     /// Discovery is a read-only relay with a fixed reply tag and only the fields needed to choose

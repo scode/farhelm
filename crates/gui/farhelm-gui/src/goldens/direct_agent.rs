@@ -261,6 +261,7 @@ fn prompt(text: &str) -> Event {
         text: text.into(),
         attachments: vec![],
         recordings: vec![],
+        prompt_id: None,
     }
 }
 
@@ -325,6 +326,7 @@ fn dictated(frame: Frame) -> QueuedPrompt {
             duration_ms: 6_000,
             instruction,
         }],
+        prompt_id: None,
     }
 }
 
@@ -359,6 +361,7 @@ fn testing(frame: Frame, now: u64) -> Event {
                 text,
                 attachments,
                 recordings,
+                prompt_id: None,
             },
             Event::TurnStarted {
                 turn: 2,

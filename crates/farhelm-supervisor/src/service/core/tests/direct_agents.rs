@@ -247,6 +247,7 @@ async fn a_viewer_attaches_a_direct_agent_and_drives_it() {
             text: "again".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
     )
     .await;
@@ -265,6 +266,7 @@ async fn a_viewer_attaches_a_direct_agent_and_drives_it() {
             text: "ask".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
     )
     .await;
@@ -421,7 +423,8 @@ async fn an_attach_without_a_runtime_or_with_the_wrong_stream_is_refused() {
 /// `PromptSession` with `ask` is accepted and the session then lists as
 /// Waiting; a second `PromptSession` while it waits is refused as a
 /// conflict naming the question or approval, and the runtime's transcript
-/// shows the first prompt as the user's.
+/// shows the first prompt as the user's, under an ID the supervisor made
+/// for it, since no app sent one.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed() {
     let (_state, sup, handle, _host) = direct_fixture().await;
@@ -452,7 +455,7 @@ async fn a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed() {
     assert!(refused.message.contains("waiting"), "{}", refused.message);
     assert!(handle.carried_run().transcript.iter().any(|event| matches!(
         event,
-        DirectAgentOutput::UserPrompt { text, .. } if text == "ask"
+        DirectAgentOutput::UserPrompt { text, prompt_id: Some(_), .. } if text == "ask"
     )));
 }
 
@@ -2034,6 +2037,7 @@ fn a_restart_names_each_prompt_its_run_still_held() {
         text: text.to_string(),
         attachments: attachments.iter().map(|path| path.to_string()).collect(),
         recordings: Vec::new(),
+        prompt_id: None,
     };
     let run = |queued: Vec<QueuedPrompt>| CarriedRun {
         transcript: vec![before.clone()],
@@ -4663,6 +4667,7 @@ async fn a_restart_refuses_a_prompt_sent_while_it_settles_and_keeps_the_viewer()
                         text: "hold".to_string(),
                         attachments: Vec::new(),
                         recordings: Vec::new(),
+                        prompt_id: "prompt-1".to_string(),
                     });
                     *sent.lock().unwrap() = Some((result, runtime.status().session_status()));
                 }
@@ -4810,6 +4815,7 @@ async fn a_restart_refuses_when_a_clear_finishing_while_it_settles_sets_the_agen
                         text: "hold".to_string(),
                         attachments: Vec::new(),
                         recordings: Vec::new(),
+                        prompt_id: "prompt-1".to_string(),
                     });
                     *held.lock().unwrap() = Some(sent.is_ok() && runtime.clear_holds_prompts());
                     std::fs::write(&gate, b"").expect("open the clear's gate");
@@ -4988,6 +4994,7 @@ async fn a_restart_refuses_while_a_clear_holds_prompts_and_keeps_the_viewer() {
             text: "after the clear".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         })
         .expect("send a prompt during the clear");
     assert!(
@@ -5113,6 +5120,7 @@ async fn a_restart_refuses_a_prompt_a_clear_holds_from_while_it_settles() {
                         text: "after the clear".to_string(),
                         attachments: Vec::new(),
                         recordings: Vec::new(),
+                        prompt_id: "prompt-1".to_string(),
                     });
                     *held.lock().unwrap() = Some(sent.is_ok() && runtime.clear_holds_prompts());
                 }
@@ -5482,6 +5490,7 @@ async fn a_closed_runtime_refuses_input() {
             text: "late".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         })
         .expect_err("a closed runtime takes no input");
     assert!(refused.contains("has closed"), "{refused}");
@@ -5715,6 +5724,7 @@ async fn a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last
             text: "still held".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         })
         .expect("send a prompt during the clear");
     assert!(runtime.clear_holds_prompts(), "premise: the prompt is held");
@@ -7177,6 +7187,7 @@ async fn latched_unconfirmed_host(state: &StateDir, id: &str) -> PathBuf {
             text: "again".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         })
         .expect("prompt");
     assert!(first.delivered(WAIT).await, "the latch reached the host");

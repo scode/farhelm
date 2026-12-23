@@ -687,6 +687,7 @@ impl Transcript {
             DirectAgentOutput::ThoughtDelta { .. } => true,
             DirectAgentOutput::PhaseChanged { .. }
             | DirectAgentOutput::QueueUpdated { .. }
+            | DirectAgentOutput::PromptRefused { .. }
             | DirectAgentOutput::SessionMetaUpdated(_)
             | DirectAgentOutput::PlanUpdated { .. } => self.thinking,
             DirectAgentOutput::Notice { .. } => self.thinking && !separator && !lost,
@@ -728,6 +729,7 @@ impl Transcript {
                 text,
                 attachments,
                 recordings,
+                prompt_id: _,
             } => {
                 // A starting agent's prompt may be a load's replay, which only the next event can tell
                 // ([`Transcript::settling`]). It never touches the held list: a held prompt that goes to the agent
@@ -963,6 +965,11 @@ impl Transcript {
                     self.seen_asks.clear();
                 }
             }
+            // The user reads why their prompt was refused where any other warning about their input shows.
+            DirectAgentOutput::PromptRefused { text, .. } => self.push(Item::Notice {
+                kind: NoticeKind::Warning,
+                text,
+            }),
             DirectAgentOutput::OutputGap { omitted } => {
                 if let Some(turn) = &mut self.turn {
                     turn.uncertain = true;
@@ -3025,6 +3032,7 @@ mod tests {
             text: text.into(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: None,
         }
     }
 
@@ -4033,6 +4041,7 @@ mod tests {
                     instruction: Some(3..8),
                 },
             ],
+            prompt_id: None,
         };
         let mut transcript = Transcript::default();
         transcript.apply(snapshot(vec![event.clone()]));
@@ -4077,6 +4086,7 @@ mod tests {
             text: "Transcribe".into(),
             attachments: vec!["/voice.wav".into()],
             recordings,
+            prompt_id: None,
         };
         let mut transcript = Transcript::default();
         transcript.apply(prompt(Vec::new()));
@@ -5010,6 +5020,7 @@ mod tests {
                     text: "a".into(),
                     attachments: Vec::new(),
                     recordings: Vec::new(),
+                    prompt_id: None,
                 }],
                 ..match snapshot(Vec::new()) {
                     DirectAgentOutput::Snapshot(snapshot) => snapshot,
@@ -5043,6 +5054,7 @@ mod tests {
                 text: (*text).into(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: None,
             })
             .collect()
     }
@@ -5355,6 +5367,7 @@ mod tests {
                 text: "# not a heading".into(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: None,
             },
             DirectAgentOutput::AssistantTextDelta {
                 observed_at_ms: None,

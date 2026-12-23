@@ -285,14 +285,20 @@ pub(crate) fn fit_event(event: DirectAgentOutput) -> Vec<DirectAgentOutput> {
             .map(|text| DirectAgentOutput::ThoughtDelta { text })
             .collect(),
         DirectAgentOutput::UserPrompt {
-            text, attachments, ..
+            text,
+            attachments,
+            recordings: _,
+            prompt_id,
         } => {
             // Instruction offsets describe the original text. Don't let
-            // a viewer fold any part of a truncated prompt.
+            // a viewer fold any part of a truncated prompt. The ID stays:
+            // a viewer that lost its connection settles its prompt by it,
+            // and would call a sent prompt unsent without it (R-A70GF).
             vec![DirectAgentOutput::UserPrompt {
                 text: clamp_text(&text, chunk),
                 attachments,
                 recordings: Vec::new(),
+                prompt_id,
             }]
         }
         DirectAgentOutput::Notice { kind, text } => vec![DirectAgentOutput::Notice {
@@ -473,7 +479,8 @@ pub(crate) fn cut_to_fit(event: &DirectAgentOutput) -> bool {
         | DirectAgentOutput::Exited { .. }
         | DirectAgentOutput::Snapshot(_)
         | DirectAgentOutput::PhaseChanged { .. }
-        | DirectAgentOutput::QueueUpdated { .. } => false,
+        | DirectAgentOutput::QueueUpdated { .. }
+        | DirectAgentOutput::PromptRefused { .. } => false,
     }
 }
 
@@ -754,13 +761,14 @@ impl Transcript {
         transcript
     }
 
-    /// Keep one event (already fitted with [`fit_event`]). Snapshots and
-    /// live changes to phase, queue or turn uncertainty stay out of history
-    /// (R-6A50T). The active turn carries its own uncertainty even after
-    /// the gap drops out. The runtime pushes live updates here with the
-    /// other events of a driver step and relies on this to keep them out
-    /// of checkpoints. Any found on restore would otherwise make every
-    /// later snapshot one a viewer refuses.
+    /// Keep one event (already fitted with [`fit_event`]). Snapshots,
+    /// live changes to phase, queue or turn uncertainty, and refusals of a
+    /// viewer's prompt stay out of history (R-6A50T). The active turn
+    /// carries its own uncertainty even after the gap drops out. The
+    /// runtime pushes live updates here with the other events of a driver
+    /// step and relies on this to keep them out of checkpoints. Any found
+    /// on restore would otherwise make every later snapshot one a viewer
+    /// refuses.
     ///
     /// Nor are the session's meta and plan updates kept. Every snapshot
     /// carries the current meta and plan beside the transcript, and a viewer
@@ -777,6 +785,7 @@ impl Transcript {
                 | DirectAgentOutput::PhaseChanged { .. }
                 | DirectAgentOutput::TurnUncertain { .. }
                 | DirectAgentOutput::QueueUpdated { .. }
+                | DirectAgentOutput::PromptRefused { .. }
                 | DirectAgentOutput::SessionMetaUpdated(_)
                 | DirectAgentOutput::PlanUpdated { .. }
         ) {
@@ -1269,10 +1278,11 @@ mod tests {
     }
 
     /// A snapshot already carries phase, turn uncertainty and the whole
-    /// prompt queue. Keeping any live update to those would make every
-    /// snapshot containing it invalid (R-ZE9PQ, R-ACCKR).
+    /// prompt queue, and a refusal is one viewer's alone. Keeping any of
+    /// those live messages would make every snapshot containing it invalid
+    /// (R-ZE9PQ, R-ACCKR, R-6A50T).
     ///
-    /// Of those updates interspersed with a notice, only the notice stays.
+    /// Of those interspersed with a notice, only the notice stays.
     #[test]
     fn queue_updates_and_phase_changes_never_enter_the_transcript() {
         let mut transcript = Transcript::default();
@@ -1286,6 +1296,7 @@ mod tests {
                 text: "next".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: None,
             }],
             retracted: None,
         });
@@ -1297,6 +1308,10 @@ mod tests {
         transcript.push(DirectAgentOutput::QueueUpdated {
             prompts: Vec::new(),
             retracted: Some(1),
+        });
+        transcript.push(DirectAgentOutput::PromptRefused {
+            prompt_id: "prompt-1".to_string(),
+            text: "too many prompts are waiting for the agent".to_string(),
         });
         assert_eq!(
             transcript.events().cloned().collect::<Vec<_>>(),
@@ -1351,6 +1366,7 @@ mod tests {
             text: "go on".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: None,
         };
         let mut events = vec![
             notice("earlier run"),
@@ -1432,6 +1448,7 @@ mod tests {
             text: format!("prompt {n}"),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: None,
         };
         let mut events = vec![notice("first"), notice("second")];
         events.extend((0..5000).map(prompt));
@@ -1489,6 +1506,7 @@ mod tests {
             text: "go on".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: None,
         };
         let mut transcript = Transcript::default();
         transcript.push(notice("first"));
@@ -1668,6 +1686,33 @@ mod tests {
         assert!(encoded_len(&tool[0]) <= MAX_EVENT_BYTES);
     }
 
+    /// Why: a viewer that reconnects settles the prompt it sent by the ID
+    /// in the transcript (R-A70GF). A long prompt whose cut copy lost the ID
+    /// would read as unsent there, and the user could run it twice.
+    ///
+    /// Specified: fitting a prompt past the event bound shortens its text and
+    /// keeps its ID, within the bound.
+    #[test]
+    fn cutting_a_prompt_keeps_its_id() {
+        let fitted = fit_event(DirectAgentOutput::UserPrompt {
+            text: "\u{1}".repeat(MAX_EVENT_BYTES),
+            attachments: Vec::new(),
+            recordings: Vec::new(),
+            prompt_id: Some("prompt-1".to_string()),
+        });
+        let [
+            DirectAgentOutput::UserPrompt {
+                text, prompt_id, ..
+            },
+        ] = fitted.as_slice()
+        else {
+            panic!("one prompt");
+        };
+        assert!(text.len() < MAX_EVENT_BYTES, "premise: it was cut");
+        assert_eq!(prompt_id.as_deref(), Some("prompt-1"));
+        assert!(encoded_len(&fitted[0]) <= MAX_EVENT_BYTES);
+    }
+
     /// Cutting even the tail drops the entire list. A range can still
     /// fit the shortened text without proving the prompt survived intact.
     #[test]
@@ -1680,13 +1725,14 @@ mod tests {
                 duration_ms: 20,
                 instruction: Some(0..1),
             }],
+            prompt_id: None,
         };
         event.validate().expect("valid before fitting");
         assert!(encoded_len(&event) > MAX_EVENT_BYTES);
         let fitted = fit_event(event);
         assert!(matches!(
             fitted.as_slice(),
-            [DirectAgentOutput::UserPrompt { text, attachments, recordings }]
+            [DirectAgentOutput::UserPrompt { text, attachments, recordings, .. }]
                 if text.starts_with('x') && text.len() < MAX_EVENT_BYTES
                     && attachments.as_slice() == ["/a.wav"] && recordings.is_empty()
         ));
@@ -1985,6 +2031,7 @@ mod tests {
                 text: prompt_text.clone(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: None,
             })
             .collect();
         let queued_bytes: usize = queued_prompts

@@ -183,17 +183,17 @@ editor is left with neither text nor attachment chips (a put-back note with chip
 draft, a standalone count of other returned prompts in history, one named as uncertain at `/clear`, and the first of the
 prompts dropped or replaced all stay).
 
-Accepted gap: a prompt the supervisor refuses comes back only as a warning that does not name it. With no later prompt
-sent on the same attachment, it shows `sending…` until the next reattach's snapshot settles it, and Escape, whose newest
-prompt is then still on its way, does nothing meanwhile; Ctrl+C still cancels. It holds up no later prompt and is never
-resent (R-PXT0D). The activity line stops saying `Sending` at the next live warning, which may be that refusal
-(R-F20D9). Another viewer's prompt with the same text and attachments as a later one of ours can settle that one first,
-and an earlier one of ours still on its way is then handed back as refused.
+Accepted gap: a prompt the supervisor refuses comes back only as a warning, since the app does not yet read the ID that
+names it. With no later prompt sent on the same attachment, it shows `sending…` until the next reattach's snapshot
+settles it, and Escape, whose newest prompt is then still on its way, does nothing meanwhile; Ctrl+C still cancels. It
+holds up no later prompt and is never resent (R-PXT0D). The activity line stops saying `Sending` at the next live
+warning, which may be that refusal (R-F20D9). Another viewer's prompt with the same text and attachments as a later one
+of ours can settle that one first, and an earlier one of ours still on its way is then handed back as refused.
 
 Accepted gap: a lost prompt whose text and attachments equal one of the snapshot's newest prompts it is settled against
 (as many as were cut off) reads as delivered.
 
-Accepted gap: the supervisor's answers name no prompt the app sent, so they are matched by content (text and
+Accepted gap: the app does not yet read the IDs in the supervisor's answers, and matches them by content (text and
 attachments, never the recording list). Of two prompts on their way with the same text and attachments, the first answer
 settles the older; when the answers differ (one sent to the agent, one held), the two rows can show the wrong way round
 until both settle, and neither is ever resent.
@@ -521,8 +521,8 @@ running turn.
 With no turn and no waiting request, show `Sending` while a prompt sent on this attachment is on its way to the agent
 rather than its queue, or a prompt's echo has arrived without its turn. Go by the queue the supervisor last reported,
 not the guess made at the send, since one refused prompt spoils that guess for the next. A live warning or error notice
-(`OutputLost` included) ends it for the unsettled prompts sent before that notice, since a refusal names no prompt
-(R-A70GF). A later echo shows the agent did get one of them, so `Sending` returns with it.
+(`OutputLost` included) ends it for the unsettled prompts sent before that notice, since the app does not yet read which
+prompt a refusal names (R-A70GF). A later echo shows the agent did get one of them, so `Sending` returns with it.
 
 Show each completed reply block's age (R-3WY57) with the session list's buckets and its last text observation as hover
 help via `components::with_hover_help`. Use `local_time::stamp` with whole Unix seconds and the viewer's zone read once

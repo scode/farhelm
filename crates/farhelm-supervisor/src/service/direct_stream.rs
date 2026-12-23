@@ -29,7 +29,7 @@
 //!
 //! Live events arrive in batches, one or more whole runtime steps each
 //! (`crate::direct_agent::runtime::DirectEventBatch`). The sender writes a
-//! whole batch before it looks at anything else, so a refusal warning (see
+//! whole batch before it looks at anything else, so a refusal (see
 //! "Input") never lands inside one step's events: a prompt's `UserPrompt`
 //! stays directly followed by its `TurnStarted` (R-6A50T). Each event is
 //! still its own data frame; batches exist only inside the supervisor.
@@ -48,11 +48,14 @@
 //! not decode ends the attachment, as a grid attachment's broken input
 //! does: the client sent something no viewer may send. A message the
 //! runtime refuses (the host reconnecting, a full prompt queue, a
-//! permission request already answered) is shown to this viewer as a
-//! warning notice, and the attachment goes on: the refusal is about the
-//! session's state right now, not about the viewer. Refusals are held for
-//! the sender up to [`REFUSAL_BACKLOG`]; while that many wait to be
-//! shown, later ones are dropped, whatever their reason (R-1RGP7).
+//! permission request already answered) is told to this viewer alone, and
+//! the attachment goes on: the refusal is about the session's state right
+//! now, not about the viewer. A refused prompt is named by the ID it was
+//! sent with (`DirectAgentOutput::PromptRefused`), so the app can hand back
+//! exactly that prompt. Any other refused input is a warning notice.
+//! Refusals are held for the sender up to [`REFUSAL_BACKLOG`]; while that
+//! many wait to be shown, later ones are dropped, whatever their reason
+//! (R-1RGP7).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -69,11 +72,39 @@ use super::core::Supervisor;
 use super::terminals::{AttachInput, AttachmentKey, InputRoute, join_forwarder};
 use crate::direct_agent::{DirectAgentHandle, DirectEventBatch};
 
-/// How many refusal notices one attachment holds for its sender before
+/// How many refusals one attachment holds for its sender before
 /// dropping more (R-1RGP7). A refusal answers one input message; a viewer
 /// that sends faster than its sender can show them loses the later ones,
-/// whatever their reason, while it already has warnings waiting.
+/// whatever their reason, while it already has refusals waiting. A prompt
+/// whose refusal was dropped is settled by the app later (R-A70GF).
 const REFUSAL_BACKLOG: usize = 16;
+
+/// One refused input, on its way from [`DirectInput`] to the
+/// [`DirectSender`] of the same attachment.
+#[derive(Debug)]
+pub(crate) struct Refusal {
+    /// Why the runtime refused it, for the user.
+    reason: String,
+    /// The prompt it refuses, when the input was one.
+    prompt_id: Option<String>,
+}
+
+impl Refusal {
+    /// What the viewer is told: the prompt by its ID, or a warning that
+    /// names nothing, since no other input has a name to give.
+    fn into_output(self) -> DirectAgentOutput {
+        match self.prompt_id {
+            Some(prompt_id) => DirectAgentOutput::PromptRefused {
+                prompt_id,
+                text: self.reason,
+            },
+            None => DirectAgentOutput::Notice {
+                kind: NoticeKind::Warning,
+                text: self.reason,
+            },
+        }
+    }
+}
 
 // ---- Output ----------------------------------------------------------------------
 
@@ -94,7 +125,7 @@ pub(crate) struct DirectSender {
     /// steps.
     pub(crate) events: broadcast::Receiver<DirectEventBatch>,
     /// Refusals of this viewer's own input ([`DirectInput`]).
-    pub(crate) refusals: mpsc::Receiver<String>,
+    pub(crate) refusals: mpsc::Receiver<Refusal>,
     /// The attachment's pause (`ActiveAttach::pause`).
     pub(crate) pause_rx: watch::Receiver<Option<tokio::time::Instant>>,
     pub(crate) stall_timeout: Duration,
@@ -146,7 +177,7 @@ impl DirectSender {
         loop {
             let next = tokio::select! {
                 event = self.events.recv() => Next::Event(event),
-                Some(reason) = self.refusals.recv() => Next::Refusal(reason),
+                Some(refusal) = self.refusals.recv() => Next::Refusal(refusal),
             };
             let sent = match next {
                 // The whole batch goes out before the loop polls the
@@ -167,13 +198,7 @@ impl DirectSender {
                             .to_string(),
                     );
                 }
-                Next::Refusal(reason) => {
-                    self.send(&DirectAgentOutput::Notice {
-                        kind: NoticeKind::Warning,
-                        text: reason,
-                    })
-                    .await
-                }
+                Next::Refusal(refusal) => self.send(&refusal.into_output()).await,
             };
             if let Err(end) = sent {
                 return end;
@@ -229,7 +254,7 @@ impl DirectSender {
 /// refusal of this viewer's own input.
 enum Next {
     Event(Result<DirectEventBatch, broadcast::error::RecvError>),
-    Refusal(String),
+    Refusal(Refusal),
 }
 
 // ---- Input -----------------------------------------------------------------------
@@ -239,13 +264,13 @@ enum Next {
 /// refusal.
 pub(crate) struct DirectInput {
     handle: DirectAgentHandle,
-    refusals: mpsc::Sender<String>,
+    refusals: mpsc::Sender<Refusal>,
 }
 
 impl DirectInput {
     /// An input side for `handle`, and the receiver its [`DirectSender`]
     /// shows refusals from.
-    pub(crate) fn new(handle: DirectAgentHandle) -> (DirectInput, mpsc::Receiver<String>) {
+    pub(crate) fn new(handle: DirectAgentHandle) -> (DirectInput, mpsc::Receiver<Refusal>) {
         let (refusals, receiver) = mpsc::channel(REFUSAL_BACKLOG);
         (DirectInput { handle, refusals }, receiver)
     }
@@ -255,13 +280,19 @@ impl DirectInput {
     /// viewer's to see and is not an error here.
     fn send(&self, body: &[u8]) -> Result<(), String> {
         let input = DirectAgentInput::decode(body).map_err(|error| error.to_string())?;
+        // Taken before the runtime consumes the input: a refusal has only
+        // the reason to give.
+        let prompt_id = match &input {
+            DirectAgentInput::SendPrompt { prompt_id, .. } => Some(prompt_id.clone()),
+            _ => None,
+        };
         if let Err(reason) = self.handle.input(input) {
-            // Full means this viewer already has a backlog of warnings
+            // Full means this viewer already has a backlog of refusals
             // waiting to be shown, so this refusal is dropped, whatever
             // its reason (R-1RGP7); closed means the attachment is ending
             // and nobody is left to show it. The input itself was refused
             // either way.
-            let _ = self.refusals.try_send(reason);
+            let _ = self.refusals.try_send(Refusal { reason, prompt_id });
         }
         Ok(())
     }
@@ -315,13 +346,14 @@ pub(crate) async fn route_input(
 #[cfg(test)]
 mod tests {
     //! The sender's ordering of the runtime's batches against this viewer's
-    //! own refusal warnings, and its teardown mid-batch.
+    //! own refusals, what a refusal tells the viewer, and the sender's
+    //! teardown mid-batch.
     //!
     //! Each test drives a real [`DirectSender::run`] against channels it
     //! owns: a broadcast standing in for the runtime's viewers, the refusal
-    //! channel [`DirectInput`] would feed, and a writer queue of one frame,
-    //! so the sender is held mid-batch whenever the test stops reading.
-    //! One harness serves a whole test, trials included: between trials
+    //! channel of a real [`DirectInput`] whose runtime refuses everything,
+    //! and a writer queue of one frame, so the sender is held mid-batch
+    //! whenever the test stops reading. One harness serves a whole test, trials included: between trials
     //! the test has read everything, so the sender is idle again and its
     //! channels are empty.
 
@@ -330,6 +362,8 @@ mod tests {
     use tokio::task::JoinHandle;
 
     use super::*;
+    use crate::direct_agent::DirectStatus;
+    use crate::direct_agent::runtime::Link;
     use crate::service::core::tests::{StateDir, dummy_exe};
     use crate::service::terminals::TerminalId;
 
@@ -350,7 +384,9 @@ mod tests {
         _state: StateDir,
         frames: mpsc::Receiver<Frame>,
         batches: broadcast::Sender<DirectEventBatch>,
-        refusals: mpsc::Sender<String>,
+        /// The attachment's input side, over a runtime with no agent host
+        /// adopted, which refuses every input for that reason.
+        input: DirectInput,
         shutdown: watch::Sender<bool>,
         task: JoinHandle<()>,
     }
@@ -366,7 +402,11 @@ mod tests {
                 .expect("supervisor");
             let (tx, frames) = mpsc::channel(1);
             let (batches, events) = broadcast::channel(16);
-            let (refusals_tx, refusals) = mpsc::channel(REFUSAL_BACKLOG);
+            let (input, refusals) = DirectInput::new(DirectAgentHandle::reporting(DirectStatus {
+                link: Link::Connected,
+                core: None,
+                refused_before: false,
+            }));
             let (_pause, pause_rx) = watch::channel(None);
             let (shutdown, shutdown_rx) = watch::channel(false);
             let sender = DirectSender {
@@ -385,7 +425,7 @@ mod tests {
                 _state: state,
                 frames,
                 batches,
-                refusals: refusals_tx,
+                input,
                 shutdown,
                 task,
             };
@@ -396,6 +436,17 @@ mod tests {
                 "the stream opens with the snapshot"
             );
             harness
+        }
+
+        /// Put a refusal that names no prompt in the sender's channel.
+        fn refuse(&self, reason: &str) {
+            self.input
+                .refusals
+                .try_send(Refusal {
+                    reason: reason.to_string(),
+                    prompt_id: None,
+                })
+                .expect("room for a refusal");
         }
 
         async fn next_frame(&mut self) -> Frame {
@@ -482,6 +533,7 @@ mod tests {
             text: "hello".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: None,
         }
     }
 
@@ -519,7 +571,7 @@ mod tests {
         ]
     }
 
-    /// Why: a refusal warning written between a prompt's `UserPrompt` and
+    /// Why: a refusal written between a prompt's `UserPrompt` and
     /// its `TurnStarted` made the desktop app read a held startup prompt as
     /// still waiting, or drop an early Escape (`trailing-startup-prompt-order`
     /// in `TRIAGE_OUTCOMES_ARCHIVE.md`). Writing one event per wake of the
@@ -541,10 +593,7 @@ mod tests {
         for shape in shapes() {
             for trial in 0..TRIALS {
                 harness.publish_and_hold(&shape).await;
-                harness
-                    .refusals
-                    .try_send("mid-batch".to_string())
-                    .expect("room for a refusal");
+                harness.refuse("mid-batch");
                 let mut expected = shape.clone();
                 expected.push(warning("mid-batch"));
                 assert_eq!(
@@ -554,10 +603,7 @@ mod tests {
                 );
 
                 harness.publish_and_hold(&filler).await;
-                harness
-                    .refusals
-                    .try_send("alongside".to_string())
-                    .expect("room for a refusal");
+                harness.refuse("alongside");
                 harness
                     .batches
                     .send(DirectEventBatch::from(shape.as_slice()))
@@ -584,6 +630,48 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Why: the app hands a refused prompt back by the ID the refusal names
+    /// (R-A70GF, R-HCKBW). A refusal that lost the ID would leave the prompt
+    /// on `sending…`, and one given to the wrong kind of input would settle a
+    /// prompt nobody refused.
+    ///
+    /// Specified: when the runtime refuses a prompt, its viewer gets one
+    /// `PromptRefused` with that prompt's ID and the reason. When it refuses
+    /// any other input, the viewer gets that reason as a warning notice.
+    /// Neither ends the attachment.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_prompt_is_named_and_other_refused_input_is_a_warning() {
+        let mut harness = Harness::start().await;
+        let send = |harness: &Harness, input: DirectAgentInput| {
+            harness
+                .input
+                .send(&input.encode().expect("valid input"))
+                .expect("a refusal is not an error of the attachment");
+        };
+        let reason = "the agent's host is not adopted yet";
+        for id in ["prompt-1", "prompt-2"] {
+            send(
+                &harness,
+                DirectAgentInput::SendPrompt {
+                    text: "the same words".to_string(),
+                    attachments: Vec::new(),
+                    recordings: Vec::new(),
+                    prompt_id: id.to_string(),
+                },
+            );
+            assert_eq!(
+                harness.read_events(1).await,
+                [DirectAgentOutput::PromptRefused {
+                    prompt_id: id.to_string(),
+                    text: reason.to_string(),
+                }]
+            );
+        }
+        send(&harness, DirectAgentInput::CancelTurn);
+        assert_eq!(harness.read_events(1).await, [warning(reason)]);
+        assert!(!harness.task.is_finished());
     }
 
     /// Why: writing a whole batch must not make teardown wait for a viewer

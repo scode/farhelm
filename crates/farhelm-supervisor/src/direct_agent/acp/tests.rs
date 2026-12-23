@@ -439,6 +439,7 @@ fn launch_settings_apply_one_at_a_time_before_the_initial_prompt() {
         text: "fix the build".to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
+        prompt_id: None,
     }));
 }
 
@@ -632,6 +633,7 @@ fn a_restart_whose_agent_cannot_continue_opens_no_conversation_and_fails() {
                 text: "hello".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             })
             .is_err()
     );
@@ -1226,6 +1228,7 @@ fn permission_answers_reach_the_request_with_the_option_shown() {
             text: "go".to_string(),
             attachments: vec!["/tmp/up/a b.png".to_string()],
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         })
         .expect("prompt");
     let prompt = agent.sent.last().cloned().expect("prompt");
@@ -1316,6 +1319,7 @@ fn cancelling_answers_pending_requests_and_a_gap_makes_the_turn_cancellable_loca
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         })
         .expect("prompt");
     let prompt_id = agent.expect_request("session/prompt");
@@ -1353,6 +1357,7 @@ fn cancelling_answers_pending_requests_and_a_gap_makes_the_turn_cancellable_loca
             text: "again".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         })
         .expect("prompt");
     agent.update(json!({"sessionUpdate":"tool_call","toolCallId":"lost","status":"in_progress"}));
@@ -1505,6 +1510,7 @@ fn a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn() {
             text: "go ahead".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         },
         DirectAgentInput::SetMode {
             mode_id: "yolo".to_string(),
@@ -1551,6 +1557,7 @@ fn a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn() {
             text: "and then this".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         })
         .expect("queued while starting");
     refused.line(permission_request(71));
@@ -2586,6 +2593,7 @@ fn prompts_queue_behind_the_running_turn() {
         text: text.to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
+        prompt_id: "prompt-1".to_string(),
     };
     agent.input(prompt("one")).expect("one");
     let first = agent.expect_request("session/prompt");
@@ -2609,12 +2617,20 @@ fn events_since(agent: &Agent, from: usize) -> Vec<DirectAgentOutput> {
     agent.events[from..].to_vec()
 }
 
+/// The ID [`prompt`] sends `text` under. Each text gets its own, so an
+/// answer that names the wrong prompt fails the comparison with [`listed`].
+fn id_of(text: &str) -> String {
+    // One line only, as the wire refuses an ID with a line break in it.
+    format!("id of {}", text.lines().next().unwrap_or_default())
+}
+
 /// A prompt with no attachments.
 fn prompt(text: &str) -> DirectAgentInput {
     DirectAgentInput::SendPrompt {
         text: text.to_string(),
         attachments: Vec::new(),
         recordings: Vec::new(),
+        prompt_id: id_of(text),
     }
 }
 
@@ -2634,7 +2650,7 @@ fn prompts_sent(agent: &Agent) -> Vec<String> {
 }
 
 /// The queue as a `QueueUpdated` lists it: `(id, text)` for each waiting
-/// prompt, oldest first, with no attachments.
+/// prompt sent with [`prompt`], oldest first, with no attachments.
 fn listed(prompts: &[(u64, &str)]) -> Vec<farhelm_proto::direct_agent::QueuedPrompt> {
     prompts
         .iter()
@@ -2643,6 +2659,7 @@ fn listed(prompts: &[(u64, &str)]) -> Vec<farhelm_proto::direct_agent::QueuedPro
             text: (*text).to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: Some(id_of(text)),
         })
         .collect()
 }
@@ -2848,10 +2865,12 @@ fn prompts_dropped_at_the_end_leave_with_a_warning_and_one_update() {
 /// old core can arrive at the new one; with ids restarting per driver, it
 /// could take back a different prompt. Ids therefore come from one counter
 /// the whole supervisor process shares, and a restore takes fresh ones
-/// (R-6A50T). The checkpoint itself must not change for it (R-AE47K).
+/// (R-6A50T). A checkpoint keeps none of these ids, only the ones the
+/// prompts were sent with (R-AE47K).
 ///
 /// Specified: with one shared counter, two prompts queued behind a turn
-/// get ids 1 and 2; the saved state holds no id; a driver restored from it
+/// get ids 1 and 2; the saved state holds the ID each was sent with and
+/// neither of those two; a driver restored from it
 /// with the same counter lists the same prompts as ids 3 and 4, a
 /// retraction of id 1 there changes nothing, and one of id 3 takes back
 /// the first; a restore with a counter of its own starts again at 1.
@@ -2872,8 +2891,8 @@ fn restored_prompts_take_fresh_ids_from_the_shared_counter() {
     assert_eq!(
         saved["queued"],
         json!([
-            { "text": "two", "attachments": [] },
-            { "text": "three", "attachments": [] },
+            { "text": "two", "attachments": [], "prompt_id": id_of("two") },
+            { "text": "three", "attachments": [], "prompt_id": id_of("three") },
         ])
     );
 
@@ -2956,6 +2975,7 @@ fn a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one() 
                 text: "now check it".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: Some(id_of("now check it")),
             },
             DirectAgentOutput::TurnStarted {
                 turn: 2,
@@ -3044,6 +3064,7 @@ fn a_cancel_with_no_turn_open_does_nothing_and_a_turn_is_cancelled_once() {
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         })
         .expect("prompt");
     agent.expect_request("session/prompt");
@@ -4104,6 +4125,7 @@ fn the_prompt_queue_has_a_byte_budget() {
         text,
         attachments: Vec::new(),
         recordings: Vec::new(),
+        prompt_id: "prompt-1".to_string(),
     };
     agent.input(prompt("run".into())).expect("starts a turn");
     let large = "x".repeat(MAX_QUEUED_PROMPT_BYTES / 3);
@@ -4408,6 +4430,7 @@ fn the_agent_ending_resolves_everything_it_was_waiting_on() {
             text: "go".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         })
         .expect("prompt");
     agent.line(
@@ -4419,6 +4442,7 @@ fn the_agent_ending_resolves_everything_it_was_waiting_on() {
             text: "next".to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         })
         .expect("held behind the permission request");
     let sent = agent.sent.len();
@@ -4964,6 +4988,7 @@ fn a_clear_discards_only_prompts_waiting_at_each_request() {
                 text: "same".into(),
                 attachments: vec!["/after".into()],
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             })
             .expect("held until the answer");
         assert_eq!(agent.driver.queued_prompts().len(), 1);
@@ -6792,6 +6817,7 @@ fn costly_held_prompt() -> DirectAgentInput {
         text: String::new(),
         attachments: vec![path; farhelm_proto::direct_agent::DIRECT_AGENT_MAX_ATTACHMENTS],
         recordings: Vec::new(),
+        prompt_id: "prompt-1".to_string(),
     }
 }
 
@@ -9937,16 +9963,19 @@ fn a_mode_listed_twice_is_kept_once() {
 /// the editor. If the checkpoint's queue entry ever encoded differently from that measure (a renamed field, a skipped
 /// empty list), the app's estimate would drift from the refusal it stands in for.
 ///
-/// Spec: the measure includes escaping and both forms of recording, and
-/// omits the recording list when no file came from dictation.
+/// Spec: the measure includes escaping, both forms of recording and the
+/// prompt's ID. It omits the recording list when no file came from
+/// dictation, and the ID when an older build queued the prompt.
 #[test]
 fn a_queue_entry_measures_as_the_protocol_measures_it() {
-    for (text, attachments, recordings) in [
-        ("plain", Vec::new(), Vec::new()),
+    for (text, attachments, recordings, prompt_id) in [
+        ("plain", Vec::new(), Vec::new(), None),
+        ("plain", Vec::new(), Vec::new(), Some("id \"quoted\"")),
         (
             "\u{1}quoted \"text\"\n",
             vec!["/a".to_owned(), "/b c".to_owned()],
             Vec::new(),
+            Some("prompt-1"),
         ),
         (
             "now\ntranscribe",
@@ -9963,13 +9992,15 @@ fn a_queue_entry_measures_as_the_protocol_measures_it() {
                     instruction: None,
                 },
             ],
+            Some("prompt-2"),
         ),
     ] {
-        let expected = queued_prompt_bytes(text, &attachments, &recordings);
+        let expected = queued_prompt_bytes(text, &attachments, &recordings, prompt_id);
         let entry = QueuedPrompt {
             text: text.to_owned(),
             attachments,
             recordings: recordings.into_iter().map(QueuedRecording::from).collect(),
+            prompt_id: prompt_id.map(str::to_owned),
         };
         let encoded = serde_json::to_vec(&entry).expect("encodes");
         assert_eq!(expected, encoded.len(), "{text:?}");
@@ -10001,6 +10032,7 @@ fn recordings_reach_the_queue_and_echo_but_never_the_agent() {
                     text: text.clone(),
                     attachments: attachments.clone(),
                     recordings: recordings.clone(),
+                    prompt_id: "prompt-1".to_string(),
                 })
                 .expect("submit");
             if wait {
@@ -10016,13 +10048,112 @@ fn recordings_reach_the_queue_and_echo_but_never_the_agent() {
             assert!(agent.events.contains(&DirectAgentOutput::UserPrompt {
                 text,
                 attachments,
-                recordings
+                recordings,
+                prompt_id: Some("prompt-1".to_string()),
             }));
             agent.expect_request("session/prompt");
             agent.sent.pop().expect("agent request")
         };
         assert_eq!(submit(recordings.clone()), submit(Vec::new()));
     }
+}
+
+/// Why: the app settles each prompt it sent by the ID that comes back
+/// (R-A70GF), so an answer that dropped the ID, or swapped two prompts'
+/// IDs, would leave one of them unsettled or hand back the wrong one. The
+/// ID is Farhelm's own: ACP has no field for it, and an agent must not see
+/// it (R-K9N6P).
+///
+/// Specified, for an agent that takes prompts only between turns: a prompt
+/// sent while idle is echoed with its ID; two prompts of the same text
+/// queued behind it are listed, live and in the snapshot, each with its own
+/// ID; as each turn ends, the next prompt's echo carries that prompt's ID,
+/// in the order they were sent. Nothing sent to the agent holds any of the
+/// IDs.
+#[test]
+fn a_prompts_id_reaches_the_queue_and_echo_but_never_the_agent() {
+    let mut agent = Agent::with_adapter(&BETWEEN_TURNS, plan());
+    agent.open(json!({}), json!({}));
+    let ids = ["app-id-first", "app-id-second", "app-id-third"];
+    for id in ids {
+        agent
+            .input(DirectAgentInput::SendPrompt {
+                text: "the same words".to_string(),
+                attachments: Vec::new(),
+                recordings: Vec::new(),
+                prompt_id: id.to_string(),
+            })
+            .expect("taken");
+    }
+    let named = |queue: &[farhelm_proto::direct_agent::QueuedPrompt]| -> Vec<Option<String>> {
+        queue.iter().map(|held| held.prompt_id.clone()).collect()
+    };
+    let waiting = [Some(ids[1].to_string()), Some(ids[2].to_string())];
+    assert_eq!(named(&agent.driver.queued_prompts()), waiting);
+    let last_update = agent.events.iter().rev().find_map(|event| match event {
+        DirectAgentOutput::QueueUpdated { prompts, .. } => Some(named(prompts)),
+        _ => None,
+    });
+    assert_eq!(last_update.expect("a queue update"), waiting);
+
+    for _ in 0..2 {
+        agent.answer("session/prompt", json!({ "stopReason": "end_turn" }));
+    }
+    let echoed: Vec<Option<String>> = agent
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            DirectAgentOutput::UserPrompt { prompt_id, .. } => Some(prompt_id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(echoed, ids.map(|id| Some(id.to_string())));
+    assert_eq!(prompts_sent(&agent).len(), 3, "premise: all three went");
+    let sent = json!(agent.sent).to_string();
+    assert!(!sent.contains("app-id"), "an ID reached the agent: {sent}");
+}
+
+/// Why: no app sent a launch's first prompt, and the agent replays a
+/// loaded conversation without the IDs it was never given. An ID made up
+/// for either would only look like some prompt an app is waiting for, so
+/// both stay without one and settle nothing (R-A70GF).
+///
+/// Specified: a launch's initial prompt is echoed with no ID, and so is
+/// every prompt a `session/load` replays.
+#[test]
+fn launch_and_replayed_prompts_carry_no_id() {
+    let echoes = |agent: &Agent| -> Vec<(String, Option<String>)> {
+        agent
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                DirectAgentOutput::UserPrompt {
+                    text, prompt_id, ..
+                } => Some((text.clone(), prompt_id.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut launch = Agent::new(LaunchPlan {
+        initial_prompt: Some("fix the build".to_string()),
+        ..plan()
+    });
+    launch.open(json!({}), json!({}));
+    assert_eq!(echoes(&launch), [("fix the build".to_string(), None)]);
+
+    let mut load = Agent::new(continuing(false));
+    load.begin();
+    load.answer(
+        "initialize",
+        json!({ "agentCapabilities": { "loadSession": true } }),
+    );
+    load.expect_request("session/load");
+    load.line(update_in(
+        "c-42",
+        json!({ "sessionUpdate": "user_message_chunk",
+                "content": { "type": "text", "text": "earlier" } }),
+    ));
+    assert_eq!(echoes(&load), [("earlier".to_string(), None)]);
 }
 
 /// Why: a stdout line dropped for its length is lost output only if it

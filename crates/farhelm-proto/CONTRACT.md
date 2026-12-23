@@ -495,9 +495,9 @@ test:crates/farhelm/tests/e2e/tcp_relays.rs::short_http_request_receives_respons
 Pause and resume is the grid stream's (`src/grid`). A direct-agent stream (`src/direct_agent`) rides the same attachment
 machinery, so it pauses and resumes the same way and never drops the agent's events to relieve backpressure: a viewer
 that cannot keep up is detached instead, as one paused past the stall timeout is (R-HXE7S), and a new attach starts from
-a fresh snapshot. The supervisor's notices refusing a viewer's own input are not the agent's events: an attachment holds
-a few of them, and while its viewer sends faster than they go out, refusals past that are dropped, whatever their
-reason; the viewer already has warnings waiting.
+a fresh snapshot. The supervisor's refusals of a viewer's own input are not the agent's events: an attachment holds a
+few of them, and while its viewer sends faster than they go out, refusals past that are dropped, whatever their reason;
+the viewer already has refusals waiting. A dropped refusal of a prompt is settled later (R-A70GF).
 
 enforced_by: test:crates/farhelm-helm/src/client.rs::a_grid_stream_is_paused_and_bounded_by_its_reply, review
 

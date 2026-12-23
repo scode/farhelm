@@ -382,8 +382,8 @@ const STEP_BOUND: StepBound = StepBound {
 /// `run_tag`, `next_call` and `calls`. Format 4 added saved settings and
 /// the pending choice and fallback flags. Format 5 added a pending
 /// request's observation time. Format 6 added a waiting prompt's
-/// recordings. Format 7 added `tool_state_lost`, see
-/// [`state_fits_format`]). Fields of
+/// recordings. Format 7 added `tool_state_lost` and a waiting prompt's
+/// ID, see [`state_fits_format`]). Fields of
 /// the stream's own types (`meta`, `plan`) are read tolerantly: a later
 /// stream format that cannot read an older one costs the advertised choices
 /// until the agent advertises them again, never the session.
@@ -941,6 +941,12 @@ struct QueuedPrompt {
     attachments: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     recordings: Vec<QueuedRecording>,
+    /// Format 7. The ID its sender gave it, which the queue listing and
+    /// the `UserPrompt` return, so a viewer recognizes its prompt even
+    /// after a supervisor restart. None for a prompt an older build
+    /// queued. It never enters an ACP message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prompt_id: Option<String>,
 }
 
 /// Format 6 freezes this shape even if the viewer protocol later changes
@@ -984,7 +990,12 @@ impl QueuedPrompt {
     /// encoding does, so the desktop app's estimate agrees with this count
     /// (`a_queue_entry_measures_as_the_protocol_measures_it` pins that).
     fn bytes(&self) -> usize {
-        queued_prompt_bytes(&self.text, &self.attachments, &self.stream_recordings())
+        queued_prompt_bytes(
+            &self.text,
+            &self.attachments,
+            &self.stream_recordings(),
+            self.prompt_id.as_deref(),
+        )
     }
 }
 
@@ -1611,7 +1622,7 @@ impl AcpDriver {
             ));
         }
         // Queued prompts are listed whole in every snapshot, so they are
-        // held to the byte budget and the same attachment and recording
+        // held to the byte budget and the same attachment, recording and ID
         // checks a viewer applies to the echo.
         let queued_bytes = state
             .queued
@@ -1628,6 +1639,7 @@ impl AcpDriver {
                 text: prompt.text.clone(),
                 attachments: prompt.attachments.clone(),
                 recordings: prompt.stream_recordings(),
+                prompt_id: prompt.prompt_id.clone(),
             }
             .validate()
             .map_err(|error| format!("a queued prompt: {error}"))?;
@@ -1863,6 +1875,7 @@ impl AcpDriver {
                 text: prompt.text.clone(),
                 attachments: prompt.attachments.clone(),
                 recordings: prompt.stream_recordings(),
+                prompt_id: prompt.prompt_id.clone(),
             })
             .collect()
     }
@@ -2428,7 +2441,7 @@ impl AcpDriver {
                     // session started follow it at once to an agent that takes a
                     // prompt mid-turn; to any other, when its turn ends.
                     self.setup_finished();
-                    self.send_prompt(text, Vec::new(), Vec::new(), now_ms, out);
+                    self.send_prompt(text, Vec::new(), Vec::new(), None, now_ms, out);
                     self.send_queued(now_ms, out);
                 }
                 StartupStep::Carry {
@@ -3267,7 +3280,8 @@ impl AcpDriver {
     // ---- Turns ----------------------------------------------------------------
 
     /// Send the text and file links as the next turn. Only viewers get
-    /// the recording metadata. A turn still open here is one the agent
+    /// the recording metadata and the prompt's ID, which is None for the
+    /// launch's own prompt. A turn still open here is one the agent
     /// takes a prompt in ([`Self::mid_turn_open`], the only way a prompt is
     /// sent during one): it ends as finished in this same step, before the
     /// new prompt's `UserPrompt` and `TurnStarted`, so the session goes from
@@ -3278,6 +3292,7 @@ impl AcpDriver {
         text: String,
         attachments: Vec<String>,
         recordings: Vec<PromptRecording>,
+        prompt_id: Option<String>,
         now_ms: u64,
         out: &mut Effects,
     ) {
@@ -3302,6 +3317,7 @@ impl AcpDriver {
             text,
             attachments,
             recordings,
+            prompt_id,
         });
         out.event(DirectAgentOutput::TurnStarted {
             turn,
@@ -3372,7 +3388,14 @@ impl AcpDriver {
         {
             self.queue_changed(None, out);
             let recordings = prompt.stream_recordings();
-            self.send_prompt(prompt.text, prompt.attachments, recordings, now_ms, out);
+            self.send_prompt(
+                prompt.text,
+                prompt.attachments,
+                recordings,
+                prompt.prompt_id,
+                now_ms,
+                out,
+            );
         }
     }
 
@@ -4086,6 +4109,9 @@ impl AcpDriver {
                             text,
                             attachments: Vec::new(),
                             recordings: Vec::new(),
+                            // The agent never saw the prompt's ID, so its
+                            // history can't name it.
+                            prompt_id: None,
                         })
                     }
                     ("user_message_chunk", Some(_)) => self.unhandled("user_message_chunk", out),
@@ -4710,7 +4736,9 @@ impl DirectAgentDriver for AcpDriver {
                 text,
                 attachments,
                 recordings,
+                prompt_id,
             } => {
+                let prompt_id = Some(prompt_id);
                 if let Phase::Failed { .. } = self.state.phase {
                     return Err("the agent's session is not open".to_string());
                 }
@@ -4722,6 +4750,7 @@ impl DirectAgentDriver for AcpDriver {
                         text,
                         attachments,
                         recordings: recordings.into_iter().map(QueuedRecording::from).collect(),
+                        prompt_id,
                     };
                     let queued_bytes = self
                         .state
@@ -4745,7 +4774,7 @@ impl DirectAgentDriver for AcpDriver {
                     self.send_queued(now_ms, out);
                     return Ok(());
                 }
-                self.send_prompt(text, attachments, recordings, now_ms, out);
+                self.send_prompt(text, attachments, recordings, prompt_id, now_ms, out);
                 Ok(())
             }
             DirectAgentInput::CancelTurn => {
@@ -5290,27 +5319,32 @@ fn is_zero(position: &u64) -> bool {
 /// missing format 3 field, under format 3 or later; saved choices or their
 /// position before format 4, or a position without choices in any format;
 /// a permission request time before format 5, recordings before format 6,
-/// a lost-tool-state guard before format 7, and under format 1 what only
-/// format 2 can hold ([`state_in_format_one`]).
+/// a lost-tool-state guard or a waiting prompt's ID before format 7, and
+/// under format 1 what only format 2 can hold ([`state_in_format_one`]).
 /// State that does not read at all is [`AcpDriver::restore`]'s to refuse.
 pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String> {
     let has = |field: &str| saved.get(field).is_some();
     // Check presence before serde can turn an explicit null, zero or false
     // into the same state as an absent field. Serde accepts positional
-    // structs too. Recordings are the third field of QueuedPrompt and the
-    // timestamp is the seventh field of PermissionWait. AcpState itself
-    // needs no positional check: an array has none of the named fields
-    // every format is required to hold below.
+    // structs too. Recordings are the third field of QueuedPrompt, its ID
+    // the fourth, and the timestamp is the seventh field of PermissionWait.
+    // AcpState itself needs no positional check: an array has none of the
+    // named fields every format is required to hold below.
     if format < FORMAT_V7 && has("tool_state_lost") {
         return Err("a record of lost tool calls requires format 7".to_string());
     }
-    if format < FORMAT_V6
-        && let Some(queue) = saved.get("queued").and_then(Value::as_array)
-        && queue
-            .iter()
-            .any(|entry| entry.get("recordings").is_some() || entry.get(2).is_some())
-    {
-        return Err("queued recordings require format 6".to_string());
+    if let Some(queue) = saved.get("queued").and_then(Value::as_array) {
+        let holds = |field: &str, position: usize| {
+            queue
+                .iter()
+                .any(|entry| entry.get(field).is_some() || entry.get(position).is_some())
+        };
+        if format < FORMAT_V7 && holds("prompt_id", 3) {
+            return Err("a queued prompt's ID requires format 7".to_string());
+        }
+        if format < FORMAT_V6 && holds("recordings", 2) {
+            return Err("queued recordings require format 6".to_string());
+        }
     }
     if format < FORMAT_V5
         && saved

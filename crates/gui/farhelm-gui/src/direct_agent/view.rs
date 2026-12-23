@@ -68,7 +68,7 @@
 //! never holds a later prompt back. The supervisor's answer settles it: a `UserPrompt` with its text and attachments
 //! while the agent is ready (it went to the agent), or a queue update listing a new prompt with them (it is held now).
 //! Recording metadata counts toward the queue size but plays no part in matching either answer.
-//! The wire does not tie a prompt to the id it is given, so both match by content. A held prompt the supervisor sends
+//! The view doesn't read the ID that ties a prompt to its answer yet, so both match by content. A held prompt the supervisor sends
 //! on is announced by a queue update that drops it just before its `UserPrompt` (R-6A50T), and that echo is taken for
 //! the held prompt, not for a newer prompt of ours with the same text ([`DirectAgentView::expected_dispatch`]).
 //!
@@ -129,22 +129,21 @@
 //! prompts and stay.
 //!
 //! A prompt the supervisor refuses (its output is backed up, or its queue filled up meanwhile, say) comes back only as
-//! a warning notice to this viewer, which does not say which input it refused. Order says it instead: the supervisor
+//! a refusal that this view draws as a warning, without reading yet which prompt it names. Order says it instead: the supervisor
 //! handles one attachment's input in the order sent, and the events it causes reach viewers in that order
 //! (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-HCKBW), so once a later prompt of ours settles, an
 //! earlier one still unsettled was refused, and it is handed back as above ([`DirectAgentView::settle_in_flight`]). A
 //! refused prompt with nothing of ours sent after it stays `sending…` until the next reattach settles it, holding no
-//! later prompt up but holding Escape back (Ctrl+C still interrupts). The view cannot take it back on the warning
-//! alone: a warning it cannot tie to the prompt may be about something else while the supervisor did take the prompt,
-//! and putting it back for the user to send again would then send it twice (R-PXT0D). Telling a refusal apart at once
-//! needs the refusal to name its input, a change to the stream's wire format.
+//! later prompt up but holding Escape back (Ctrl+C still interrupts). The view cannot take a prompt back on a warning
+//! alone: the warning may be about something else while the supervisor did take
+//! the prompt, and putting it back for the user to send again would then send it twice (R-PXT0D).
 //!
 //! Enter submits and Shift+Enter breaks the line (the shared text input's composer). In an empty editor with no chips
 //! and no upload under way, Escape takes back the newest prompt the supervisor holds that the frame on screen showed,
 //! and only while it is still the newest: it asks the supervisor to retract it by id, and the supervisor's confirmation
 //! hands it back as above ([`DirectAgentView::escape`]). A press whose prompt has since gone, or that the screen has
 //! not caught up with, does nothing rather than interrupting in its place, and so does one while the newest prompt
-//! shown is still on its way, which has no id yet. Ctrl+C with nothing selected clears a draft first (kept in the
+//! shown is still on its way, which has no queue id yet. Ctrl+C with nothing selected clears a draft first (kept in the
 //! prompt history, so a slip loses nothing) and never takes back a prompt. Otherwise in the empty editor (for Escape:
 //! with nothing queued shown) both interrupt the turn, even before the view hears it start. A live prompt during
 //! startup can be history, so an interrupt then waits for the very next event to confirm the turn unless the view
@@ -928,6 +927,10 @@ pub type OpenDirectAgent =
 /// module docs), drawn as `sending…`. It never holds a later prompt back; it is kept so that a disconnect, a refusal or
 /// a pre-echo interrupt never loses text the user just submitted (R-A70GF, R-DBDAA).
 struct InFlight {
+    /// The ID it was sent with ([`DirectAgentInput::SendPrompt`]). The supervisor's measure of a queued prompt counts
+    /// it ([`DirectAgentView::queue_would_refuse`]). Its answers name the prompt by it too, which this view doesn't
+    /// read yet: it matches them by content (R-A70GF).
+    id: String,
     /// The sending row follows this submission as earlier rows leave (R-SAMRN).
     /// Even identical submissions need distinct labels before the host assigns queue ids.
     label_id: u64,
@@ -948,12 +951,12 @@ struct InFlight {
     before_clear: bool,
     /// The view's guess, when it sent the prompt, that the supervisor would queue it rather than send it to the agent
     /// at once ([`DirectAgentView::takes_prompt_now`]). Only Escape (a prompt bound for the queue is the newest waiting
-    /// one, with no id yet), an interrupt (one bound for the agent is a turn about to start) and the full-queue check
+    /// one, with no queue id yet), an interrupt (one bound for the agent is a turn about to start) and the full-queue check
     /// read it; nothing waits on it.
     queued: bool,
-    /// A warning or error arrived live after this prompt went out. It may be the host refusing this very prompt, since
-    /// a refusal names none (R-A70GF), so the activity line stops saying `Sending` for it
-    /// ([`DirectAgentView::prompt_on_its_way`]). Nothing else reads this: the prompt is still unsettled, keeps its
+    /// A warning, an error or a refused prompt arrived live after this prompt went out. It may be the host refusing
+    /// this very prompt, since the view doesn't read yet which one a refusal names (R-A70GF), so the activity line stops
+    /// saying `Sending` for it ([`DirectAgentView::prompt_on_its_way`]). Nothing else reads this: the prompt is still unsettled, keeps its
     /// `sending…` row, and counts for Escape and an interrupt as before.
     warned: bool,
 }
@@ -1064,10 +1067,10 @@ pub(crate) enum HandedBack {
 /// ([`DirectAgentView::escape`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EscTarget {
-    /// The newest prompt the supervisor holds, by its id.
+    /// The newest prompt the supervisor holds, by its queue id.
     Held(u64),
-    /// A prompt on its way that the view expects the supervisor to queue: newer than every held one, and without an id
-    /// to retract it by yet.
+    /// A prompt on its way that the view expects the supervisor to queue: newer than every held one, and without a
+    /// queue id to retract it by yet.
     Sending,
 }
 
@@ -2614,7 +2617,8 @@ impl DirectAgentView {
             DirectAgentOutput::Notice {
                 kind: NoticeKind::Warning | NoticeKind::Error | NoticeKind::OutputLost,
                 ..
-            } => {
+            }
+            | DirectAgentOutput::PromptRefused { .. } => {
                 for in_flight in &mut self.in_flight {
                     in_flight.warned = true;
                 }
@@ -3328,6 +3332,7 @@ impl DirectAgentView {
         text: &str,
         attachments: &[String],
         recordings: &[PromptRecording],
+        id: &str,
     ) -> Option<&'static str> {
         let held = self.transcript.held();
         let waiting = || self.in_flight.iter().filter(|in_flight| in_flight.queued);
@@ -3337,17 +3342,23 @@ impl DirectAgentView {
         let bytes = held
             .iter()
             .map(|prompt| {
-                queued_prompt_bytes(&prompt.text, &prompt.attachments, &prompt.recordings)
+                queued_prompt_bytes(
+                    &prompt.text,
+                    &prompt.attachments,
+                    &prompt.recordings,
+                    prompt.prompt_id.as_deref(),
+                )
             })
             .chain(waiting().map(|in_flight| {
                 queued_prompt_bytes(
                     &in_flight.text,
                     &in_flight.attachments,
                     &in_flight.recordings,
+                    Some(&in_flight.id),
                 )
             }))
             .fold(
-                queued_prompt_bytes(text, attachments, recordings),
+                queued_prompt_bytes(text, attachments, recordings, Some(id)),
                 usize::saturating_add,
             );
         (bytes > DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES).then_some(QUEUE_TOO_LARGE_TEXT)
@@ -3569,10 +3580,13 @@ impl DirectAgentView {
         } else {
             follow_instructions(&mut recordings, &state.text(cx), &text);
         }
+        // Random, so neither another window nor another app can pick the same one, and there is no counter to save.
+        let id = uuid::Uuid::new_v4().to_string();
         let input = DirectAgentInput::SendPrompt {
             text: text.clone(),
             attachments: attachments.clone(),
             recordings: recordings.clone(),
+            prompt_id: id.clone(),
         };
         if input.encode().is_err() {
             self.refusal = Some(ViewRefusal::Static(TOO_LONG_TEXT));
@@ -3581,7 +3595,7 @@ impl DirectAgentView {
         }
         let queued = !self.takes_prompt_now();
         if let Some(reason) = queued
-            .then(|| self.queue_would_refuse(&text, &attachments, &recordings))
+            .then(|| self.queue_would_refuse(&text, &attachments, &recordings, &id))
             .flatten()
         {
             self.refusal = Some(ViewRefusal::Static(reason));
@@ -3605,6 +3619,7 @@ impl DirectAgentView {
         self.cancel_on_start = false;
         drafts::note_sent(&self.target.session, &text, command.as_deref(), cx);
         self.in_flight.push_back(InFlight {
+            id,
             label_id: self.next_send_label,
             text,
             attachments,
@@ -3632,8 +3647,8 @@ impl DirectAgentView {
     /// supervisor sends the newest held prompt on the moment the turn ahead of it ends, which can be before any frame
     /// shows it gone, so a press meant to take that prompt back would otherwise find the queue empty and cancel the
     /// turn it just started. The same holds for a prompt queued after the frame on screen (it was never shown), for a
-    /// frame drawn but not yet presented, and for a newest prompt still on its way to the queue, which has no id to
-    /// retract by yet: the press is ignored, and a refused press is not replayed when the frame shows. A retraction
+    /// frame drawn but not yet presented, and for a newest prompt still on its way to the queue, which has no queue id
+    /// to retract by yet: the press is ignored, and a refused press is not replayed when the frame shows. A retraction
     /// already waiting for its answer also leaves the press with nothing to do.
     ///
     /// GPUI draws a dirty window before it dispatches a key, so in practice a stale press lands in the "not on screen"
@@ -9327,6 +9342,7 @@ mod path_tests {
             text: "Review".into(),
             attachments: vec![path.into(), "notes.txt:12".into()],
             recordings: Vec::new(),
+            prompt_id: None,
         });
         let rows = transcript.rows();
         assert_eq!(sentence("path".into(), 1, &rows[1]).1, [LinkTarget::Label]);
@@ -9508,6 +9524,7 @@ mod path_tests {
                     duration_ms: 6_000,
                     instruction: None,
                 }],
+                prompt_id: None,
             });
             transcript.toggle(&FoldKey::Recording(path.into()), false);
             let rows = transcript.rows();

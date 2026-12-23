@@ -16,7 +16,7 @@ reason = "R-5B6V2's detail states each accepted case in which lost output can gi
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "R-Q6JN1's summary names who may write a prompt's recording list, that the agent never gets it and what its absence means, beside the snapshot and prompt-bound terms of R-6A50T and R-7KWMV. With the other 9 rule summaries it comes to about 2.8 KB, over the 2.5 KB cap"
+reason = "R-Q6JN1's summary names who may write a prompt's recording list, that the agent never gets it and what its absence means, beside the snapshot and prompt-bound terms of R-6A50T and R-7KWMV and who makes, returns and never sees a prompt's ID (R-QEZRK). With the other 10 rule summaries it comes to about 3.2 KB, over the 2.5 KB cap"
 +++
 
 # Direct-agent streams
@@ -30,10 +30,10 @@ than a grid is R-HJEGZ.
 
 **What the stream carries**
 
-- R-MG4R6: Protocol-neutral events and inputs carry phase, held prompts, live changes to both, prompt retraction, lost
-  turn continuity (live signal and retained `OutputLost` warning) and one fixed Restart information notice text.
-  Optional reply, tool, permission and turn-finish times are live observations only (Unix ms, omissions in detail).
-  Timing never identifies an approval.
+- R-MG4R6: Protocol-neutral events and inputs carry phase, held prompts, live changes to both, prompt retraction and
+  refusal, lost turn continuity (live signal and retained `OutputLost` warning) and one fixed Restart information notice
+  text. Optional reply, tool, permission and turn-finish times are live observations only (Unix ms, omissions in
+  detail). Timing never identifies an approval.
 - R-5B6V2: Each tool call gets a unique supervisor-minted `id` across `/clear`, Restart, and lost output (pre-format-3
   checkpoints and lost-output cases in detail); a start matching a running call's agent ID keeps its `id` unless an
   output gap retired that call.
@@ -42,16 +42,20 @@ than a grid is R-HJEGZ.
 - R-W3HK1: Each message is one `t`-tagged JSON object in one data frame, in both directions; the format follows the
   protocol version, like the grid's (R-D8EV6).
 - R-6A50T: Attach sends one snapshot then live events. It names the run (input reaches only it, `unknown` matches none),
-  phase, state, active turn's fixed start and uncertainty, held prompts with ids, pending requests with exact actions
-  (times as space permits, older checkpoints in detail) and bounded transcript (a bounded prefix of this run's checkout
-  notices pinned before the newest suffix while starting or failed). No nested snapshot or replayed phase, queue or
-  uncertainty change. Replay and adoption never date history (prompt and turn ordering in detail).
+  phase, state, active turn's fixed start and uncertainty, held prompts with the supervisor's ids and the app's prompt
+  IDs, pending requests with exact actions (times as space permits, older checkpoints in detail) and bounded transcript
+  (a bounded prefix of this run's checkout notices pinned before the newest suffix while starting or failed). No nested
+  snapshot, replayed phase, queue or uncertainty change, or prompt refusal. Replay and adoption never date history
+  (prompt and turn ordering in detail).
 - R-BGGMT: A viewer draws a diff as changed lines only; permission request diffs drop only byte-identical surrounding
   lines so both draw identically (R-2G0T3); changing either side bumps the protocol unless every desktop at that version
   still draws the same lines (detail).
 - R-Q6JN1: A prompt can list the recordings Farhelm's dictation attached to it (which attachment, audio length, byte
   range of the inserted instruction). Only the app that captured the audio creates this list. The agent never gets it.
   No list means the origin is unknown. Every field is bounded (detail).
+- R-QEZRK: Every prompt an app sends carries an ID the app makes, unique across apps and sends. The supervisor returns
+  it unchanged on the held prompt, the `UserPrompt` and a refusal, never gives it to the agent, and doesn't check it for
+  repeats.
 
 **Decoding and bounds**
 
@@ -72,10 +76,10 @@ The vocabulary is what agent protocols share: text and thought deltas, tool call
 body, a plan, permission requests with option IDs and labels, turns with a stop reason, the session's advertised modes,
 configuration options (model, effort and others) and commands, whether the agent takes a prompt while a turn is open,
 notices (checkout preparation, information, warnings, errors), an output gap, the user's prompt as sent or as a load
-replays it, the prompts waiting for the agent with each change to them (a queue update), the agent's exit, and the phase
-of its protocol session with each change of it. The experimental callout is the viewer's own, not an event. Whether the
-agent takes a prompt mid-turn is the supervisor's answer for that agent, not something its protocol reports, and the
-session metadata carries it as a neutral flag.
+replays it, the refusal of a prompt a viewer sent, the prompts waiting for the agent with each change to them (a queue
+update), the agent's exit, and the phase of its protocol session with each change of it. The experimental callout is the
+viewer's own, not an event. Whether the agent takes a prompt mid-turn is the supervisor's answer for that agent, not
+something its protocol reports, and the session metadata carries it as a neutral flag.
 
 The supervisor dates live observations in Unix milliseconds. An absent optional time means unknown. Never fill it from
 viewer receipt, load replay, journal catch-up or a synthetic close on Restart. A reply block takes its last
@@ -197,8 +201,9 @@ recent transcript that fits — pinning a bounded prefix of the current run's ch
 newest suffix while the phase is starting or failed — with `earlier_omitted` set whenever events were dropped before or
 between. The pinned notices come after the last Restart separator, so none the snapshot keeps follows them. It holds
 these within the output bound (R-7KWMV); what gives way first is the supervisor's (R-ZE9PQ). The phase is required: a
-viewer has no safe default for it. Refuse a transcript containing a snapshot, `PhaseChanged`, `QueueUpdated` or
-`TurnUncertain`. The latter three are live changes to state the snapshot already supplies.
+viewer has no safe default for it. Refuse a transcript containing a snapshot, `PhaseChanged`, `QueueUpdated`,
+`TurnUncertain` or `PromptRefused`. The first three of those live messages change state the snapshot already supplies,
+and a refusal answers one viewer's input.
 
 `ActiveTurn.started_at_ms` always carries the required `TurnStarted.started_at_ms` across checkpoints and adoptions. A
 viewer uses it to distinguish a Restart's turn from an earlier run's turn of the same number (R-W4Y0S).
@@ -216,17 +221,19 @@ A phase change is live only. It tells a viewer that the phase changed since the 
 transcript, replayed after the snapshot's own phase, it would set a stale one. A snapshot whose transcript holds one is
 refused as one nesting a snapshot is.
 
-Each held prompt carries an id the supervisor gave it, required on the wire, which a viewer quotes to take that prompt
-back (`retract_queued`); the id holds only within one supervisor process and changes when the supervisor rebuilds its
-runtime from a checkpoint (R-ACCKR), so a viewer takes ids from its latest snapshot or queue update, never from memory.
-Every change to the held prompts after the snapshot comes live as a queue update holding the whole list, which replaces
-the viewer's copy; one that took a prompt back at a viewer's request names its id, so that viewer can return the prompt
-to its editor. A queue update is live only, like a phase change: in a transcript it would put back prompts that have
-since left, and a snapshot whose transcript holds one is refused the same way.
+Each held prompt carries a queue id the supervisor gave it, required on the wire, which a viewer quotes to take that
+prompt back (`retract_queued`); the id holds only within one supervisor process and changes when the supervisor rebuilds
+its runtime from a checkpoint (R-ACCKR), so a viewer takes these ids from its latest snapshot or queue update, never
+from memory. Every change to the held prompts after the snapshot comes live as a queue update holding the whole list,
+which replaces the viewer's copy; one that took a prompt back at a viewer's request names its id, so that viewer can
+return the prompt to its editor. A queue update is live only, like a phase change: in a transcript it would put back
+prompts that have since left, and a snapshot whose transcript holds one is refused the same way.
 
 A prompt's `UserPrompt` comes when the prompt goes to the agent, directly followed by its turn's `TurnStarted`, with no
 event between them; a held prompt that goes to the agent leaves the held list by a queue update before its `UserPrompt`,
-and one discarded or taken back leaves by a queue update alone. A viewer whose prompt's fate a reconnect cut off
+and one discarded or taken back leaves by a queue update alone. A held prompt and its `UserPrompt` each carry the ID the
+app gave the prompt (the supervisor's own for another agent's prompt, R-D4659), absent where R-QEZRK says. A refused
+prompt is named by a live-only message to the viewer that sent it. A viewer whose prompt's fate a reconnect cut off
 therefore finds it in the transcript or among the held prompts, and calls it unsent only when it is in neither
 (R-PXT0D). If a clear followed that send and neither shows it, its fate stays uncertain (R-A70GF).
 
@@ -244,6 +251,7 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refr
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_a_missing_send_out_of_an_empty_editor,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_phase_change,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_queue_update,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_prompt_refusal,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_queued_prompts_id_is_required_and_a_queue_update_is_bounded,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::every_queue_change_is_one_whole_queue_update_ahead_of_the_echo,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::held_prompts_follow_the_supervisors_queue_updates,
@@ -280,6 +288,25 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_queue_entry_meas
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::cutting_a_prompt_drops_even_recordings_in_the_kept_prefix,
 test:crates/farhelm/tests/e2e/direct_agents.rs::queued_prompts_outlive_their_viewer_and_a_supervisor_restart, review
 
+### R-QEZRK: A prompt's ID
+
+The ID is required on the send input and bounded like every identifier (R-77XBE). It is absent on a launch's first
+prompt, on `session/load` history and on a prompt saved before IDs. A prompt from another agent gets one from the
+supervisor. It counts toward the queue's measure (R-7KWMV). It is not the held prompt's `id`, which the supervisor
+assigns and changes (R-ACCKR) and which a retraction quotes. Nothing is ever resent (R-PXT0D), so a repeated ID is not
+looked for.
+
+enforced_by:
+test:crates/farhelm-proto/src/direct_agent/tests.rs::a_prompt_id_is_required_on_a_send_and_bounded_everywhere,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::a_held_prompt_is_measured_as_the_checkpoint_encodes_it,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompts_id_reaches_the_queue_and_echo_but_never_the_agent,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::launch_and_replayed_prompts_carry_no_id,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_queue_entry_measures_as_the_protocol_measures_it,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::cutting_a_prompt_keeps_its_id,
+test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_prompt_is_named_and_other_refused_input_is_a_warning,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed,
+test:crates/farhelm/tests/e2e/direct_agents.rs::queued_prompts_outlive_their_viewer_and_a_supervisor_restart
+
 ### R-BGGMT: How a diff is drawn
 
 A viewer draws a `ToolBody::Diff` as its changed lines alone: those between the lines its old and new text share at the
@@ -312,6 +339,7 @@ size alone, and is escaped by its renderer, never here (R-TVR0D).
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::malformed_messages_are_refused,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::identifiers_are_bounded,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::a_prompt_id_is_required_on_a_send_and_bounded_everywhere,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::permission_options_are_bounded,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::output_size_is_bounded
 
