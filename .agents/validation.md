@@ -1344,6 +1344,10 @@ systemd or SSH substrate ran.
 - `deno test -A scripts/serve-page.ts` — the legacy standalone static server (agent pages use the `interactive-artifact`
   skill): that it answers with `Cache-Control: no-store` and moves past a taken port. Run it, with `deno check` on the
   same file, when the script changes; seconds. Needs Deno, and fetches `jsr:@std/http` the first time.
+- `deno test -A scripts/trailing-review.ts` — the trailing review's script: its scope rules, that a grouping covers every
+  in-scope change exactly once, and its edits to the queue index, the checkpoint and the history. Run it, with
+  `deno check` on the same file, when the script changes; seconds, no reviewers. It does not run `start`, `turn` or
+  `publish` end to end.
 - `deno test -A scripts/tensorlake/sandbox-tests.ts`, `deno test -A scripts/tensorlake/rust-tests.ts`,
   `deno check scripts/tensorlake/rust-tests.ts` and
   `shellcheck scripts/tensorlake/bootstrap.sh scripts/tensorlake/run-rust-shard.sh` — the Tensorlake harness's own
