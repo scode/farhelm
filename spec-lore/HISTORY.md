@@ -2225,6 +2225,10 @@ retired: R-0TFT7
   name. The experimental notice and the Agent tab's help stopped naming the agent at all; source: TODO "Rename
   Antigravity (ACP) to Antigravity (Farhelm)", `efforts/direct-agent-experience.md` ("What to call the two interfaces")
   and the planning questions of the `rename-antigravity-farhelm` plan
+- 2026-12-23 (R-ATSYP, R-P2FZ3): the maintainer chose to give each prompt to a direct agent an ID that the host names in
+  its answers, so a refused prompt comes back at once. It used to stay `sending…` until a later prompt or a reconnect,
+  and any warning ended `Sending`, because a refusal didn't say which prompt it meant. Source: plan
+  `direct-agent-prompt-ids`.
 
 ## Agent CLI
 

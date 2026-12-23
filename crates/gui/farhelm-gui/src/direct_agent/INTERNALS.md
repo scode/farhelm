@@ -123,13 +123,14 @@ note saying how many attached files to add again. An update that drops the promp
 agent, or a clear discarded it) ends the wait with nothing restored, and one naming a prompt this view did not ask for
 restores nothing either. Two viewers that ask for the same prompt at once both get it back: the supervisor removes it
 once and names it in the one update both receive. A reconnect cuts the wait off, and since a rebuilt queue's ids are
-fresh (R-ACCKR) the new snapshot settles it by content: still held, it never went and the user can press again.
-Otherwise it was taken back and its confirmation lost, or it went to the agent, perhaps followed by other prompts, which
-the snapshot can rule out only by showing the whole transcript of this conversation with no prompt of its text: only
-then does it come back into the editor. Any other is named and kept in the prompt history, never put back, since Enter
-would run it twice; a closed run names it as dropped. A `/clear` from another viewer during the gap starts a
-conversation whose transcript cannot show a prompt sent before it, so a prompt that went out before that clear reads as
-never sent and comes back into the editor under the unconfirmed note: an accepted gap.
+fresh (R-ACCKR) the new snapshot settles it by the prompt's own ID. Still held, it never went and the user can press
+again. In the transcript, it went to the agent and nothing comes back. In neither, it was taken back and its
+confirmation lost, or its row is gone: only a snapshot showing the whole transcript of this conversation rules the
+second out, and only then does it come back into the editor. Any other is named, and so is any prompt without an ID,
+even one still held (R-A70GF's accepted gap), and kept in the prompt history, never put back, since Enter could run it
+twice; a closed run names it as dropped. A `/clear` from another viewer during the gap starts a conversation whose
+transcript cannot show a prompt sent before it, so a prompt that went out before that clear reads as never sent and
+comes back into the editor under the unconfirmed note: an accepted gap.
 
 A turn can be running before the viewer hears of its start. There can even be a gap between seeing the previous turn
 finish and seeing its replacement start. A live send or ready-phase relay spans that gap. A known turn needs no further
@@ -137,21 +138,22 @@ ready signal. A closed, inert, retired or catching-up surface cannot send.
 
 A live prompt during startup may be history, the launch prompt or one the supervisor just released from a hold. Only the
 next event can establish that the prompt went to the agent (R-6A50T). With no immediate case, a press then waits only
-for that evidence. Repeated presses in the same gap still send at most one interrupt. Another prompt, a warning or a
-phase change consumes it without sending. Snapshot history never qualifies. A replacement snapshot, a failure or loss of
-the attachment drops the pending press, even if the surface later shows a turn. So does a turn start on an agent that
-takes prompts mid-turn while the supervisor holds prompts or one of the user's is on its way: the agent usually gets the
-held prompts in the step that started the turn, and the prompt on its way before the interrupt, so the interrupt would
-usually stop one of those instead of the turn it was aimed at, which is over by then anyway. Not always: a prompt on its
-way that the supervisor refuses supersedes nothing, and held prompts wait behind a permission request the startup turn
-raised. The press is dropped then too, so it errs toward interrupting nothing. The ordinary rules for sending prompts
-and settling held prompts do not change (R-A70GF).
+for that evidence. Repeated presses in the same gap still send at most one interrupt. Another prompt, a warning, a
+refusal or a phase change consumes it without sending. Snapshot history never qualifies. A replacement snapshot, a
+failure or loss of the attachment drops the pending press, even if the surface later shows a turn. So does a turn start
+on an agent that takes prompts mid-turn while the supervisor holds prompts or one of the user's is on its way: the agent
+usually gets the held prompts in the step that started the turn, and the prompt on its way before the interrupt, so the
+interrupt would usually stop one of those instead of the turn it was aimed at, which is over by then anyway. Not always:
+a prompt on its way that the supervisor refuses supersedes nothing, and held prompts wait behind a permission request
+the startup turn raised. The press is dropped then too, so it errs toward interrupting nothing. The ordinary rules for
+sending prompts and settling held prompts do not change (R-A70GF).
 
 Interrupt acts on whatever turn the supervisor has open when it handles the request, and does nothing with none open
-(R-HCKBW). A prompt can still show as sending after a refusal (R-A70GF), or another turn can already have taken over.
-While a refused prompt still shows as sending, it is the newest prompt on its way, so Escape does nothing until a later
-prompt settles and hands it back or a reattach settles it; Ctrl+C still interrupts (R-A70GF's accepted gap). The request
-still counts as user input (R-KAMR0, R-8XZ82). There is no retry on a later event or attachment.
+(R-HCKBW). A prompt can still show as sending after a dropped refusal (R-A70GF), or another turn can already have taken
+over. Should the refusal of a prompt on its way to the host's queue have been dropped (R-A70GF's accepted gap), that
+prompt is still the newest waiting, so Escape does nothing until the supervisor echoes or queues a later prompt or a
+reattach settles it; Ctrl+C still interrupts. The request still counts as user input (R-KAMR0, R-8XZ82). There is no
+retry on a later event or attachment.
 
 enforced_by: test:tests.rs::escape_retracts_the_newest_queued_prompt_before_it_cancels_the_turn,
 test:tests.rs::escape_aimed_at_a_queued_prompt_that_went_meanwhile_does_not_interrupt,
@@ -165,7 +167,8 @@ test:tests.rs::a_retraction_meets_a_draft_typed_meanwhile,
 test:tests.rs::a_retraction_with_files_meeting_a_draft_says_to_attach_them_again,
 test:tests.rs::files_added_meanwhile_keep_a_retraction_out_of_the_editor,
 test:tests.rs::a_cut_off_retraction_that_may_have_gone_is_named_not_put_back,
-test:tests.rs::a_refused_prompt_alone_holds_escape_back_but_not_ctrl_c,
+test:tests.rs::a_dropped_refusal_holds_escape_back_but_not_ctrl_c, test:tests.rs::a_refused_prompt_comes_back_at_once,
+test:tests.rs::a_cut_off_retraction_settles_by_id,
 test:tests.rs::a_repeat_escape_while_a_retraction_is_pending_sends_nothing_more,
 test:tests.rs::another_viewers_retraction_only_updates_the_list,
 test:tests.rs::a_retraction_cut_off_by_a_reconnect_settles_against_the_snapshot,

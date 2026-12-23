@@ -17,6 +17,9 @@ From the trailing review of `47a0a6f85288a3a81cad91b8d58f3862e950823b..ee83080ac
 `029acdd0-64be-4a03-9003-266b486426ca`, Antigravity CLI `agy -p`, `gemini-4-neon` at xhigh effort under
 `persistent-review`). Source and contract analysis only.
 
+Updated 2026-12-23: a refusal now names its prompt, so of the notices only `OutputLost` still ends `Sending`, and the
+test below was renamed. The gap is unchanged; the fix is to match `OutputGap` beside `OutputLost`.
+
 ### `DirectAgentView::output` omits `OutputGap` from the `in_flight.warned` arm
 
 Reviewer record `direct-agent-activity-and-spinner/l3` (finding, closed from lead at log line 5); locations:
@@ -56,7 +59,7 @@ The same omission appears in `crates/gui/farhelm-gui/src/direct_agent/CONTRACT.m
 live warning or error notice (`OutputLost` included)" for `Sending`, whereas lines 501-502 above explicitly include "An
 output gap or other lost-continuity signal (`OutputLost`, `TurnUncertain`, R-MG4R6)") and in
 `crates/gui/farhelm-gui/src/direct_agent/tests.rs:24358-24395`
-(`a_warning_ends_sending_and_leaves_the_prompt_unsettled`), which loops only over `NoticeKind` variants and never
+(`only_lost_output_ends_sending_for_an_unsettled_prompt`), which loops only over `NoticeKind` variants and never
 delivers `DirectAgentOutput::OutputGap`.
 
 How to verify: Submit a prompt to an idle ready direct agent in `direct_agent/tests.rs`, deliver
@@ -66,7 +69,7 @@ still renders `Sending` with an active `dots` handle.
 Fix: Match `DirectAgentOutput::OutputGap { .. }` alongside `Notice { kind: Warning | Error | OutputLost, .. }` in
 `view.rs:2403-2410` so `in_flight.warned` becomes `true` on an output gap, align `R-F20D9` at
 `direct_agent/CONTRACT.md:514-515` to include output gaps (`OutputGap`), and add an `OutputGap` case to
-`a_warning_ends_sending_and_leaves_the_prompt_unsettled`.
+`only_lost_output_ends_sending_for_an_unsettled_prompt`.
 
 ### Provenance
 

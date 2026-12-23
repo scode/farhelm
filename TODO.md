@@ -99,10 +99,6 @@ constraints and the larger designs that were rejected. Item numbers refer to it.
   a command or edit shown with old or missing details. Measure how often agents ask before reporting the tool, since
   some legitimate requests will be refused too. Item 2. Plan: `plans/queue/lost-tool-details.md`.
 
-- **Give each prompt to a direct agent an ID.** Answers and history then name the prompt they mean, so a lost prompt
-  can't look delivered and a refused one can't stay on `sending…`. Do this after the two direct agent entries above and
-  before the direct Codex driver. Item 16. Plan: `plans/queue/direct-agent-prompt-ids.md`.
-
 ## Plan follow-ups
 
 - **Fail a guarded `/clear` on lost output even before the model/effort request is sent.** After a guarded direct-agent
