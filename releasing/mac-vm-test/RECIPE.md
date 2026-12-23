@@ -314,6 +314,9 @@ a tier into them.
    Before reporting a failure, the tester checks that the gesture reached the guest: an unanswered drag is repeated on a
    Finder window's title bar, and an unanswered double-click is tried on an unselected folder icon in a Finder window in
    icon view, which should navigate into the folder (in column view a single click already shows a folder's contents).
+   For drags, reuse the preflight search window. Open a new Finder window only if there is no ordinary window.
+   Close only a verified redundant test-created window through native UI. Bind Finder again after closing any window
+   and verify exactly one ordinary window before measuring. If the target is uncertain, report could not run.
    If that check gets no response either, the result is could not run. A Finder title bar is no oracle for
    double-clicks, because its action follows a user setting that may be off. Record the first run's actual gesture
    behavior in OPERATIONS.md's computer-use notes.

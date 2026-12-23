@@ -92,6 +92,10 @@ place. In one supervised recovery, this worked on **Move panel**, then on **Use 
 We don't know why earlier clicks had no visible effect. Silence still requires a stop. See OPERATIONS.md,
 "Computer use and continuity", for the evidence needed before a handover.
 
+For guest-native drag diagnostics, reuse the preflight search window. After closing a verified redundant test
+window, bind Finder again and confirm one ordinary window before measuring. Even a successful drag call left
+Finder stationary on macOS 27.3. Require measured movement before attributing an unanswered drag to Farhelm.
+
 ## Supervised Skydive
 
 The same checks, order, release inputs, failure rules, authorizations and cleanup apply to both runners. For Skydive use
@@ -445,6 +449,14 @@ and confirm that only Finder Search received input. For that exact failure on th
 acknowledgment and both guests running. It retains the failure and hashes in `readiness_retries` and permits one
 fresh preflight. It grants no passing evidence and never repeats earlier pairs. New executors recognize this
 startup sequence directly and still require the usual completed turn and native evidence.
+
+For a stopped final guest-native `fresh/window-drag` attempt that failed because the tester opened Recents over
+the preflight search window, inspect the retained images, AX text and measurements. Verify the Local agent
+selection, one drag from empty sidebar background, no movement between S1 and S2, and the duplicate Finder
+window as the only reason the comparison failed. Only for that sequence use `brick_test.py retry-window "$test_run" fresh`,
+then `test` on fresh. The coordinator retains the failed claim and hashes in `readiness_retries`, rechecks all earlier
+results and allows one new window check with its own measurements. A failed or uncertain Finder gesture is outside
+this recovery. Never retry it on the strength of a stationary Farhelm window.
 
 For a diagnosed fixture prerequisite recorded as `could-not-run`, repair it and inspect the native event sequence for
 uncertain or already-completed actions. When repeating the checkpoint is safe, use

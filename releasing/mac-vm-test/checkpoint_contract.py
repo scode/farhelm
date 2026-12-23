@@ -553,10 +553,18 @@ test. Click the gear once and require Settings opens with unchanged frame
 Measure once more after that close and require the frame unchanged.
 
 If a background drag leaves the frame unchanged, before classifying product
-fail bind Finder, capture its window image and call finder_frame before/after
-the same title-bar drag. Finder must have an ordinary file window, not just
-Desktop: inspect fresh AX state and use its native File > New Finder Window
-or super+n if needed, then verify that window before measuring or dragging.
+fail bind Finder and inspect fresh AX state and its Window menu. Reuse an
+existing ordinary Finder window, including the preflight Searching “This Mac”
+window. Use File > New Finder Window only if there is just Desktop and no
+ordinary window. If several windows are present, close only a redundant
+window known to have been opened by this test, through its native close
+button after verifying its title and focus. After closing any Finder window,
+bind Finder again before any measurement or gesture. The old binding may
+refer to the closed window. Never guess, close unrelated windows or accept
+prompts. Dismiss menus, then verify exactly one ordinary Finder window
+and recheck its fresh AX state before measuring. If uncertain, report could-not-run.
+Capture its window image and call finder_frame before/after the same
+title-bar drag, away from controls.
 If Finder also does not move, report could-not-run:
 the input did not reach the guest. If a double-click does not zoom or restore,
 test the same double-click on an unselected folder in Finder icon view; require

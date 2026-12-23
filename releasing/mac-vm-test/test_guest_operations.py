@@ -867,6 +867,8 @@ printf 'installer contract satisfied\\n'
         text = managed_instructions('window-drag', 'fresh')
         for obligation in ('EXACTLY ten', 'After EACH screenshot call window_frame',
                            'after EVERY control input/close', 'image_scale', 'finder_frame',
+                           'Searching “This Mac”', 'bind Finder again before any measurement',
+                           'verify exactly one ordinary Finder window', 'Never guess',
                            'Measure once more after that close'):
             self.assertIn(obligation, text)
         self.assertIn('window_frame', required_operations('window-drag', 'fresh', None))
@@ -1264,6 +1266,10 @@ gate as before.
     def test_frame_history_is_complete_without_growing_export_references(self):
         """Ten native images leave room for one frame trace, not a separate exported file for every measurement."""
         self.value['check_id'] = 'window-drag'
+        # Older executors kept a failed turn's frame samples in pass state.
+        # Its image sequence starts at one just like this turn's.
+        write_json(self.pass_dir / 'managed-state.json', {'receipts': [], 'window_frames': [{'target': 'old'}],
+                                                         'window_measurements': {'farhelm': {'frame': {}}}})
         count = 0
         def runner(argv, **kwargs):
             """Return actual-shaped window metadata while making each observation distinguishable."""

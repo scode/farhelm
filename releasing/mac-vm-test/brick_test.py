@@ -35,6 +35,7 @@ from machine_profile import Profile, discover, filesystem_id, require_shared_sto
 from network import connect
 from fixture_probe import require_clean_pair
 from verify_release import require_comment
+from window_geometry import image_metadata, select_frame
 from guest_tester import (execution_calls, native_events, native_image_digests, request as tester_request,
                           RESULT_STATES, routing_fallback)
 from guest_workflow import (copy_credentials, execute as execute_guest, cancel as cancel_guest, require_setup,
@@ -472,39 +473,126 @@ Anything else needs separate investigation before repeating input.
     images = native_image_digests(rows)
     actions = ('bind', 'prerequisites', 'getAXState', 'getScreenshot', 'getAXState',
                'click', 'getAXState', 'paste', 'getAXState', 'getScreenshot')
+    require_wrapped_calls(rows[7:-1], [action if action == 'prerequisites' else {'target': 'finder', 'method': action}
+                                       for action in actions])
+    return images
+
+
+def require_wrapped_calls(trace, actions, *, failed_last=False):
+    """Match every started and completed call, including a known final refusal when requested."""
     # The old CLI emitted one empty exec before the first native call. No
-    # other empty or overlapping exec belongs to this recorded failure.
-    trace = rows[7:-1]
+    # other empty or overlapping exec belongs to either recorded failure.
     if len(trace) != 2 + 4 * len(actions) + 1:
-        raise Refused('incomplete or unexpected Finder preflight')
+        raise Refused('incomplete or unexpected Finder diagnostic')
 
     def require_exec(number, start, end):
         """Match the complete wrapper so another tool cannot stand in for exec."""
         wrapper = {'id': f'item_{number}', 'type': 'tool_call', 'tool': 'exec'}
         if start != {'type': 'item.started', 'item': wrapper} or end != {'type': 'item.completed', 'item': wrapper}:
-            raise Refused('unexpected preflight wrapper')
+            raise Refused('unexpected Finder diagnostic wrapper')
 
     require_exec(1, trace[0], trace[1])
+    calls = []
     for index, action in enumerate(actions):
         offset = 2 + 4 * index
         first, start, end, last = trace[offset:offset + 4]
         require_exec(2 + 2 * index, first, last)
-        tool = 'brick_action' if action == 'prerequisites' else 'brick_ui'
         args = start['item']['arguments']
-        if ((tool == 'brick_action' and args != {'operation': 'prerequisites'})
-                or (tool == 'brick_ui' and (args.get('target') != 'finder' or args.get('method') != action))):
-            raise Refused('preflight retry refuses non-Finder actions')
-        for event, phase, status in ((start, 'item.started', 'in_progress'), (end, 'item.completed', 'completed')):
+        if isinstance(action, str):
+            action = {'operation': action}
+        tool = 'brick_action' if 'operation' in action else 'brick_ui'
+        if (any(args.get(key) != value for key, value in action.items())
+                or set(args) - set(action) - ({'args'} if tool == 'brick_ui' else set())):
+            raise Refused('unexpected Finder diagnostic tool arguments')
+        terminal = 'failed' if failed_last and index == len(actions) - 1 else 'completed'
+        for event, phase, status in ((start, 'item.started', 'in_progress'), (end, 'item.completed', terminal)):
             item = event['item']
             if (event['type'] != phase or item['type'] != 'mcp_tool_call' or item['id'] != f'item_{3 + 2 * index}'
                     or item['server'] != 'cua_repl' or item['tool'] != tool or item['arguments'] != args
                     or item['status'] != status or item.get('error')):
-                raise Refused('unmatched or unsuccessful preflight call')
+                raise Refused('unmatched or unsuccessful Finder diagnostic call')
+        calls.append(end['item'])
     final = trace[-1]
     if (final['type'] != 'item.completed' or final['item']['type'] != 'agent_message'
             or final['item']['id'] != f'item_{2 + 2 * len(actions)}'):
-        raise Refused('missing final preflight observation')
-    return images
+        raise Refused('missing final Finder diagnostic observation')
+    return calls
+
+
+def require_window_retry(rows, raw):
+    """Recognize a stationary first drag followed by a failed two-window Finder comparison.
+
+The selection click must identify the same Local agent on both sides of
+the drag. Refuse any other input or even an incomplete tool request.
+"""
+    def capture(target):
+        """Require a complete AX snapshot alongside the corresponding pixels."""
+        return {'target': target, 'method': 'getAXStateAndScreenshot', 'args': [{'disableDiffing': True}]}
+
+    if ([row['type'] for row in rows[:3]] != ['thread.started', 'turn.started', 'item.completed']
+            or rows[2]['item']['type'] != 'agent_message' or rows[-1]['type'] != 'turn.completed'):
+        raise Refused('unexpected window check turn')
+    trace = rows[3:-1]
+    actions = ('prior_receipts', {'target': 'farhelm', 'method': 'bind', 'args': []},
+               {'target': 'farhelm', 'method': 'click'}, 'window_frame', capture('farhelm'), 'window_frame',
+               {'target': 'farhelm', 'method': 'drag'}, capture('farhelm'), 'window_frame',
+               {'target': 'finder', 'method': 'bind', 'args': []},
+               {'target': 'finder', 'method': 'pressKey', 'args': ['super+n']}, capture('finder'), 'finder_frame')
+    calls = require_wrapped_calls(trace, actions, failed_last=True)
+    # Only the final, read-only finder_frame refusal is expected. Every
+    # earlier action still has to meet the normal native execution contract.
+    native_events(rows[:3] + trace[:-4] + rows[-1:])
+
+    def text_of(index):
+        """Read AX text only from the native response paired with this action."""
+        return '\n'.join(block['text'] for block in calls[index]['result']['content'] if block['type'] == 'text')
+
+    selection, = calls[2]['arguments']['args']
+    start, end = calls[6]['arguments']['args']
+    # The selected container's multiline accessibility label names its
+    # host and agent. An unrelated Local filter and a Codex row elsewhere
+    # in the window say nothing about the actual click target.
+    def local_agent(index, state):
+        """Stop at the next AX element so the label belongs to this exact ID."""
+        row = re.search(rf'(?m)^[ \t]*{selection} container \({state}\).*$', text_of(index))
+        if not row:
+            return False
+        label = re.split(r'(?m)^[ \t]*\d+ ', row.string[row.end():], maxsplit=1)[0]
+        return '\nLocal\nCodex ' in label
+
+    if (type(selection) is not int or not local_agent(1, 'selectable')
+            or not all(local_agent(i, 'selected') for i in (4, 7))
+            or len(start) != 2 or not (0 < start[0] < 250 and 0 < start[1] < 40)
+            or end != [start[0] + 150, start[1] + 100]
+            or 'standard window Searching “This Mac”' not in text_of(9) or 'standard window Recents' not in text_of(11)
+            or text_of(12) != 'the original owned native window is absent or ambiguous'):
+        raise Refused('missing the original agent selection, sidebar drag or Finder diagnostic')
+    samples = json.loads(raw['managed-window-frames.json'])['observations']
+    if len(samples) != 3 or any(row['target'] != 'farhelm' for row in samples):
+        raise Refused('expected initial frame, S1 and S2 only')
+    frame = samples[0]['observation']['frame']
+    for row, index in zip(samples, (3, 5, 8)):
+        command = row['command']
+        if (command['returncode'] != 0 or select_frame(json.loads(command['stdout']), {frame['pid']}) != frame
+                or row['observation']['frame'] != frame or json.loads(text_of(index))['observation'] != row['observation']):
+            raise Refused('Farhelm moved or changed windows')
+    if (samples[0]['observation']['image'] is not None
+            or json.loads(raw['managed-007-window-command-farhelm.json']) != samples[-1]['command']
+            or json.loads(raw['managed-008-window-frame.json']) != samples[-1]['observation']):
+        raise Refused('inconsistent stationary drag receipts')
+    for number, index in enumerate((4, 7, 11), 1):
+        image, = [block for block in calls[index]['result']['content'] if block['type'] == 'image']
+        metadata = image_metadata(image, number)
+        if (metadata['sha256'] != hashlib.sha256(raw[f'native-capture-{number:03d}.jpg']).hexdigest()
+                or (number <= 2 and metadata != samples[number]['observation']['image'])):
+            raise Refused('missing original window captures')
+    finder = json.loads(raw['managed-009-window-command-finder.json'])
+    inventory = json.loads(finder['stdout'])
+    windows = inventory['windows']
+    if (finder['returncode'] != 0 or inventory['display_count'] != 1 or inventory['format'] != 1
+            or len(windows) != 2 or any(window['layer'] != 0 for window in windows)
+            or len({window['pid'] for window in windows}) != 1 or len({window['window_id'] for window in windows}) != 2):
+        raise Refused('expected two ordinary Finder windows')
 
 
 def progress(root, before, after, contents=None):
@@ -1382,6 +1470,74 @@ Earlier slots have already passed. A later legacy skip may conceal a different c
             entry['tester'] = {'phase': 'retry-ready', 'check_id': check}
             self.save()
             self.note('decision', f'Retained unavailable `{pass_id}/{check}` before a repaired-fixture retry: {reason}')
+
+    def retry_window(self, pass_id):
+        """Authorize one fresh window check after Finder ambiguity, keeping the failed attempt.
+
+        No product checkpoint may be reopened. Only the last missing check
+        can run and the earlier observations still have to pass revalidation.
+        """
+        check = 'window-drag'
+        with self.tester_owner(), self.locked():
+            entry = self.selected(pass_id)
+            claim = entry.get('tester', {})
+            failure = entry.get('automation_failure', {})
+            if (self.data.get('gui_backend') != 'guest-native' or pass_id != 'fresh'
+                    or self.data.get('scope') != 'full' or entry['phase'] != 'ready'
+                    or set(entry['required']) - entry['results'].keys() != {check}
+                    or check in entry['results'] or entry.get('readiness_retries')
+                    or claim.get('phase') != 'failed' or claim.get('termination_observed') is not True
+                    or claim.get('check_id') != check or claim.get('guest_status') != 'automation-failure'
+                    or failure.get('check_id') != check or failure.get('kind') != 'harness-failure'
+                    or self.verdict(subset(entry, entry['results'])) != 'pass'
+                    or not self.retry_evidence_retained(entry, [check])):
+                raise Refused('retry requires a stopped final window check and intact earlier passes')
+            expected = {'run_id': self.data['run_id'], 'pass_id': pass_id,
+                        'attempt': claim['attempt'], 'check_id': check}
+            prefix = pass_id + '/tester-' + claim['attempt'] + '.tar::./'
+            receipt_names = ['managed-001-prior-receipts.json', 'managed-007-window-command-farhelm.json',
+                             'managed-008-window-frame.json', 'managed-009-window-command-finder.json',
+                             'managed-window-frames.json']
+            evidence = receipt_names + [f'native-capture-{n:03d}.jpg' for n in range(1, 4)]
+            names = ['task.json', 'execution.json', 'events.jsonl', 'result.json', 'managed-operations.json',
+                     'managed-failure.json', 'final.txt', *evidence]
+            raw = {name: artifact(self.directory, prefix + name, limit=(96 if name == 'events.jsonl' else 16)
+                                  * 1024 * 1024) for name in names}
+            task = tester_request(json.loads(raw['task.json']))
+            execution = json.loads(raw['execution.json'])
+            result = json.loads(raw['result.json'])
+            operations = json.loads(raw['managed-operations.json'])
+            error = 'RuntimeError: the original owned native window is absent or ambiguous'
+            if (any(task[key] != value for key, value in expected.items()) or not task['gui']
+                    or task['settings'] != self.profile.values['guest_tester']['settings']
+                    or task['context'].get('managed_operations') is not True
+                    or task['context']['prior_results'] != entry['results']
+                    or execution != {'format': 1, 'status': 'automation-failure', 'exit_code': 0,
+                                     'error': 'managed action failed: ' + error, 'cleanup_error': None,
+                                     'unverified_result': result}
+                    or result != claim.get('observation') or result['identity'] != expected
+                    or result['status'] != 'automation-failure' or result['evidence'] != evidence
+                    or json.loads(raw['final.txt'])['status'] != 'automation-failure'
+                    or json.loads(raw['managed-failure.json']) != {'error': error}
+                    or operations['completed'] != ['prior_receipts', 'window_frame']
+                    or operations['receipts'] != receipt_names):
+                raise Refused('missing original window diagnostic evidence')
+            try:
+                require_window_retry([json.loads(line) for line in raw['events.jsonl'].splitlines()], raw)
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
+                raise Refused('malformed native window diagnostic') from error
+            c = self.pair(pass_id)
+            with c.locked():
+                if any(c.state(role)['State'] != 'running' for role in pass_roles(pass_id)):
+                    raise Refused('retry requires both unchanged owned guests running')
+            entry['readiness_retries'] = [{
+                'tester': claim, 'failure': failure, 'native': {'events': prefix + 'events.jsonl'},
+                'sha256': {prefix + name: hashlib.sha256(data).hexdigest() for name, data in raw.items()}}]
+            del entry['automation_failure']
+            entry['tester'] = {'phase': 'retry-ready', 'check_id': check}
+            self.save()
+            self.note('decision', 'Retained stationary drag and failed two-window Finder diagnostic. '
+                      'Only the final window check may run again.')
 
     def retry_preflight(self, pass_id):
         """Retain a misclassified Finder preflight and allow one new attempt.
@@ -2366,7 +2522,7 @@ def main():
         sub.add_parser(name).add_argument('run_dir', type=Path)
     operator_commands = ('ask', 'reply', 'inspect', 'collect')
     scope_commands = ('stop-after-p0', 'stop-after-p1', 'stop-after-p2')
-    for name in ('serve', 'brief', 'advance', 'test', 'retry-preflight', 'retry-readiness', 'retry-unavailable',
+    for name in ('serve', 'brief', 'advance', 'test', 'retry-preflight', 'retry-window', 'retry-readiness', 'retry-unavailable',
                  'reconcile-tester', 'status', 'select-update',
                  'record', 'add-check', 'cleanup', *scope_commands, 'continue-full', *operator_commands):
         child = sub.add_parser(name)
@@ -2465,11 +2621,13 @@ def main():
                 result = brick_transition.brief(run, args.pass_id)
             print(result if isinstance(result, str) else json.dumps(result, indent=2))
             return
-        if run.skydive and args.action in ('test', 'retry-preflight', 'retry-readiness', 'retry-unavailable',
+        if run.skydive and args.action in ('test', 'retry-preflight', 'retry-window', 'retry-readiness', 'retry-unavailable',
                                            'reconcile-tester', 'select-update', 'record'):
             raise Refused('use ask and reply for a supervised Skydive run')
-    if args.action in ('retry-preflight', 'retry-readiness', 'retry-unavailable'):
-        if args.action == 'retry-preflight':
+    if args.action in ('retry-preflight', 'retry-window', 'retry-readiness', 'retry-unavailable'):
+        if args.action == 'retry-window':
+            run.retry_window(args.pass_id)
+        elif args.action == 'retry-preflight':
             run.retry_preflight(args.pass_id)
         elif args.action == 'retry-readiness':
             run.retry_readiness(args.pass_id)

@@ -290,6 +290,13 @@ to Front. Folder double-click navigation did work. The independent frame query d
 a Farhelm drag failure. Revalidate a different runtime rather than assuming these gestures work because clicks and text
 do; do not substitute direct OS input or host Tart gestures for acceptance.
 
+On a macOS 27.3 guest the preflight search window was still open. Opening Recents left two ordinary Finder
+windows, so `finder_frame` refused to choose one. After closing Recents the drag returned `noWindowsAvailable`.
+Reuse the search window and bind Finder again after closing any redundant test window. In a separate diagnostic
+with a fresh binding and one Finder window, a drag 150 pixels right and 100 down returned success. The measured
+frame stayed at (500, 152), 920 × 436. Rebinding alone did not establish gesture delivery. This leaves the
+Farhelm drag check unresolved.
+
 Separate fixture diagnostics also reproduced the stationary Finder window with desktop `26.1111.21308`, `@oai/sky`
 0.7.21 and native helper `26.1111.1001923`, after verifying the official app's strict signature, normally quitting the
 old app, observing its helper exit, and launching the replacement. Merely opening another copy first reused the old
