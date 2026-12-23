@@ -72,3 +72,54 @@ Skipped:
 - Spec-compliance review: clean. Afterwards I took two of its optional suggestions, a clearer sentence in the spec
   history and one more test reference, and checked those locally.
 - User-facing text review (Gemini 4 Neon, high effort): clean.
+
+### Landing
+
+#### What else landed
+
+This plan landed alone. Two others reached main after the version it was built on: the size limits on imported
+configuration files (`config-bundle-snapshot-cap-invariants`, #6007) and the refusal of permission requests after an
+over-long agent message (`acp-overlong-tool-call-guard`, #6022). Neither touches deleting sessions, open tabs or their
+questions. The rebase left the change as it was.
+
+#### The landing's review
+
+Two reviewers, each with a part of the rules, checked the rebased change against the specs and for bugs. One of them
+also checked how it works together with the two plans above. Neither found anything to fix, and I changed nothing in the
+plan. The four rules read as you approved them. The help text is the one the wording review read, so that review wasn't
+repeated.
+
+The executor's report still stands, except that its test runs were made before the rebase. The suites under Checks ran
+on the rebased code.
+
+#### Leftover
+
+**The docs page about stopping and restarting is now out of date.** It says that with "Skip session confirmations" on,
+Farhelm still asks before deleting "a single session" with open tabs. It now asks for marked sessions too. The executor
+left this, and I left it for the same reason: code changes may not edit docs pages. The executor's note in the
+repository tells the next docs refresh what to change.
+
+#### Checks
+
+Checks run now, on Linux, on commit b4822435, which is the rebased plan.
+
+- The whole desktop app library suite, `cargo nextest run -p farhelm-gui --lib`; 5016 passed, and the 4 others are
+  ignored by design (run e32b9ce8-a012-47bc-a63f-058e534332b9).
+- `python3 scripts/check-gui-goldens.py`, which compares every scene of the app with its reference picture; all match
+  (run f76c9452-8557-4049-bf59-0bb7b33cc2bb).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python3 -B scripts/spec-for check`, `python -B scripts/check-test-sleeps.py` with the
+  isolated interpreter, `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py`
+  and `dprint check` on the changed documents passed.
+
+Reused: none.
+
+Skipped:
+
+- The helm, supervisor and end-to-end suites, and the smoke test that drives the real app. This plan changes only when
+  the app asks before a Delete, and one sentence of help in Settings. The requests it sends are the ones it already
+  sent, and the app suite checks them.
+- A Mac. The plan adds nothing that runs only there.
+- On-demand CI. Landing does not require it.
