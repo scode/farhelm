@@ -9,6 +9,14 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-23 (R-N40W8, R-WSGMQ, R-Y35VV): the maintainer chose to treat any waiting agent approval card as covering a
+  direct agent's ask bar, and approved the wording of all three rules. A card is drawn over the session without taking
+  focus, so it could hide the bar while the 400 ms guard ran out underneath, and a key then approved a request the user
+  could not see. Following whether the card really overlaps the bar was rejected, since a key can arrive between the
+  card and the first frame that lays it out. So the bar also waits in a tall window where the two don't touch. A "too
+  late" notice left with no card waiting doesn't count. In R-Y35VV this narrows approval 18 of 2026-12-08, which gave
+  the surface its own ask bar's keys while an item waits. Source: the planning questions page of the
+  `approval-cards-cover-ask-bar` plan.
 - 2026-12-22 (R-GHTWC, R-YKJJ5): the maintainer chose to show the sandbox size and the possible billed snapshot
   preparation on an agent's new-environment approval card, beside the billing, Suspend and Delete text it already had.
   Allow is the only confirmation for such a launch, and the card used to name neither. The pricing link and the idle

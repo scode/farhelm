@@ -205,10 +205,10 @@
 //! supervisor would take the first match, which need not be the one chosen.
 //!
 //! The guard is time to read, so it runs only while the user can see the bar and act on it: attached live, not inert,
-//! under no dialog or menu, in an active window, on the tab and session shown (R-N40W8, R-K1HWE). A guard that ran out
-//! behind a dialog would let the key after the one that closed it approve something unread. Losing any of these disarms
-//! the record ([`RenderedAsk::disarm`]), and the next uncovered frame to be shown starts over. The pick stays, since
-//! the question is still the same one.
+//! under no dialog or menu, with no agent approval card waiting, in an active window, on the tab and session shown
+//! (R-N40W8, R-K1HWE). A guard that ran out behind a dialog would let the key after the one that closed it approve
+//! something unread. Losing any of these disarms the record ([`RenderedAsk::disarm`]), and the next uncovered frame to
+//! be shown starts over. The pick stays, since the question is still the same one.
 //!
 //! One scrolling box holds the complete title and, when the request is about a tool call, that call's locations and
 //! body. When even the answers need to scroll, a press can reveal a clipped answer, but only another press after
@@ -391,6 +391,7 @@ use farhelm_helm_client::terminal::{
 };
 use farhelm_input_mapping::Platform;
 use farhelm_proto::FailedRun;
+use farhelm_proto::approvals::PendingApproval;
 use farhelm_proto::direct_agent::{
     ConfigCategory, DIRECT_AGENT_MAX_ATTACHMENTS, DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES,
     DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentInput, DirectAgentOutput, DirectAgentPhase,
@@ -1811,6 +1812,10 @@ pub struct DirectAgentView {
     /// soon as an applied event leaves another request, or none, waiting first ([`Self::release_rendered_ask`]), so a
     /// resolved request's action outlives its resolution nowhere, drawn or not (R-9AFFA).
     rendered_ask: Option<RenderedAsk>,
+    /// Whether an agent approval card was waiting when [`Self::follow_store`] last looked. It only tells a change from
+    /// the store's other updates. Whether the bar can be answered is always read from the store
+    /// ([`approval_card_open`]), since a key can arrive before this is brought up to date.
+    approvals_open: bool,
     /// Counts the snapshots this view has applied: the identity of the connection whose state the transcript shows.
     /// An answer may only act on a request drawn from the current one ([`RenderedAsk::connection`]).
     connection: u64,
@@ -2006,6 +2011,7 @@ impl DirectAgentView {
             cleared: Vec::new(),
             history: None,
             rendered_ask: None,
+            approvals_open: approval_card_open(cx),
             connection: 0,
             next_ask_drawing: 0,
             attachments,
@@ -2538,6 +2544,16 @@ impl DirectAgentView {
     #[cfg(test)]
     pub(crate) fn rendered_request(&self) -> Option<&PermissionRequest> {
         self.rendered_ask.as_ref().map(|rendered| &rendered.request)
+    }
+
+    /// Whether the waiting request's option at `index` counts as read, for tests: wholly in view, and shown so in an
+    /// uncovered frame since the bar was last covered ([`RenderedAsk::presented`]). The guard refuses answers over the
+    /// same frames, so no key or click can tell the two apart.
+    #[cfg(test)]
+    pub(crate) fn option_presented(&self, index: usize, window: &Window) -> bool {
+        self.rendered_ask
+            .as_ref()
+            .is_some_and(|rendered| rendered.presented(index, window))
     }
 
     /// The transcript's scroll offset, for tests: zero at the top, negative further down.
@@ -3992,9 +4008,13 @@ impl DirectAgentView {
     }
 
     /// Whether the user can see the ask bar and act on it now: the surface is live (so no reconnect card is over it)
-    /// and not inert, no layer that takes focus is open, and the window is active. The one test for arming the guard
-    /// and for accepting an answer (R-N40W8, R-K1HWE). A surface behind another tab or session isn't drawn at all,
-    /// which [`Self::tab_hidden`] handles.
+    /// and not inert, no layer that takes focus is open, no agent approval card is waiting, and the window is active. The
+    /// one test for arming the guard and for accepting an answer (R-N40W8, R-K1HWE). A surface behind another tab or
+    /// session isn't drawn at all, which [`Self::tab_hidden`] handles.
+    ///
+    /// An approval card takes no focus, so the layer check misses it. It counts wherever it is drawn, even clear of the
+    /// bar (R-WSGMQ). Whether the two overlap is only known once both are laid out, which is too late for a key pressed
+    /// just as the card arrives ([`approval_card_open`]).
     ///
     /// The slash menu doesn't count. It never takes focus, and it draws clear of the bar or not at all (R-RWZ0K,
     /// R-51AQN). Ask the ticker rather than the window about activity, since headless Mutter calls every window
@@ -4003,6 +4023,7 @@ impl DirectAgentView {
         self.is_live()
             && !self.inert
             && !crate::layers::focus_layer_open(window, cx)
+            && !approval_card_open(cx)
             && ticker::is_active(window, cx)
     }
 
@@ -5647,7 +5668,7 @@ impl DirectAgentView {
 
     /// What the surface takes from the pushed state: the frame's color, whether the agent is experimental, the agent
     /// the slash-command menu names, the text size, and the tunnel reads that are due (as the terminal's
-    /// `follow_store`).
+    /// `follow_store`). It also disarms the ask bar when the first approval card arrives or the last one goes.
     fn follow_store(&mut self, cx: &mut Context<Self>) {
         let remote = tunnels::session_is_remote(&self.target.session, cx);
         if self.tunnels.read(cx).stale(remote, cx) {
@@ -5670,6 +5691,18 @@ impl DirectAgentView {
             self.agent = agent;
             cx.notify();
         }
+        let approvals_open = approval_card_open(cx);
+        if approvals_open != self.approvals_open {
+            self.approvals_open = approvals_open;
+            // Don't leave this to the next draw. A card can come and go before one, and that draw would find the bar
+            // uncovered with its old guard spent. A press begun before the card must not answer after it either.
+            self.disarm_ask();
+            // Only a draw starts the guard again (R-K1HWE). GPUI redraws a window whose last frame read the store, as
+            // the ask bar does, but the guard shouldn't depend on what that frame happened to read.
+            if self.rendered_ask.is_some() || self.transcript.ask().is_some() {
+                cx.notify();
+            }
+        }
     }
 
     /// Draw at the current text size when it changed, as every open terminal does, so the two surfaces step together.
@@ -5689,6 +5722,22 @@ impl DirectAgentView {
         self.metrics = metrics;
         cx.notify();
     }
+}
+
+/// Whether any agent approval card is waiting for the user, which covers the ask bar (R-N40W8, R-WSGMQ). Read from the
+/// store at each decision, never from a copy: the card is there as soon as the helm has pushed it, before any frame
+/// shows it, and a key pressed in between must already be refused.
+///
+/// The notice that an answer came too late (`Notice::LateAnswer`) can stand in the cards' place with no request
+/// waiting. It asks nothing, so it does not count.
+fn approval_card_open(cx: &App) -> bool {
+    session::current_store(cx).is_some_and(|store| {
+        !store
+            .read(cx)
+            .collections()
+            .ordered::<PendingApproval>()
+            .is_empty()
+    })
 }
 
 /// Whether session `session`'s agent type is an experimental integration, from the pushed row; false for a row not
@@ -6061,7 +6110,8 @@ fn alt_digit(digit: impl std::fmt::Display) -> String {
 
 /// The ask bar's line of the keys that answer `options` now (see "Answering by key"): only the letters whose kind of
 /// option the request offers, and the digits it has options for (`1` or `1–N`, at most 9), so no hint names a key
-/// that does nothing. With a draft (text or a completed attachment, `DirectAgentView::has_draft`), only Alt with a
+/// the request has no answer for. The bar hides the line while an approval card keeps every one of them from
+/// answering. With a draft (text or a completed attachment, `DirectAgentView::has_draft`), only Alt with a
 /// digit answers.
 fn ask_hint(options: &[PermissionOption], draft: bool) -> String {
     let count = options.len().min(9);
@@ -7463,7 +7513,11 @@ impl DirectAgentView {
     ///
     /// Only an uncovered draw starts the guard, and a covered one ends it ([`Self::ask_uncovered`]). A dialog or menu
     /// opening tells this view nothing, but it always redraws the window, and the view with it since no view here is
-    /// cached, so this is where that cover is noticed.
+    /// cached, so this is where that cover is noticed. An approval card comes through the store, so
+    /// [`Self::follow_store`] has already disarmed the bar for it.
+    ///
+    /// An approval card is also the one cover that can leave the bar in plain sight, with the editor focused, for as
+    /// long as the card waits. The bar then looks unanswerable: its buttons are busy and its line of keys is hidden.
     fn ask_bar(
         &mut self,
         wait: Option<String>,
@@ -7511,7 +7565,8 @@ impl DirectAgentView {
         // Text or a chip in the editor turns the plain keys into typing, so the hints and the keys beside the
         // options name Alt with a digit and no option stands out as Enter's pick.
         let draft = self.has_draft(cx);
-        let busy = !self.is_live() || self.answering.is_some();
+        let card_waits = approval_card_open(cx);
+        let busy = !self.is_live() || self.answering.is_some() || card_waits;
         let warning = tone_color(Tone::Warning);
         // Share the first title line so the wait never pushes the answers below the fold.
         // The controls' smaller type leaves the action room to wrap at maximum terminal size.
@@ -7722,6 +7777,8 @@ impl DirectAgentView {
                         .line_height(px(17.))
                         .pl(self.gutter())
                         .text_color(tone_color(Tone::Dim))
+                        // Hidden rather than left out, so nothing under it moves when a card comes or goes.
+                        .when(card_waits, |keys| keys.invisible())
                         .child(hint),
                 )
                 .into_any_element(),

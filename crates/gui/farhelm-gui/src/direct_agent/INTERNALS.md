@@ -766,14 +766,19 @@ one checks the guard against `cx.background_executor().now()`, the clock the tes
 of the current request in an active window (`ticker::is_active`, never the platform's flag, R-ARD2Y, R-SF45Q), and
 checks composition. Keys and clicks act only on that same connection, request, action details and ordered choices, while
 the surface is live, not inert and not behind a focus-taking layer (`layers::focus_layer_open`, so the slash menu, which
-never takes focus, does not count) and the window is active. Rebuild the option mapping and restart the 400 ms guard on
-any change to them. Losing any of those conditions, or hiding the surface (`tab_hidden`, parking included), disarms the
-guard, each option's presentation and a click begun before it, and keeps the highlighted answer. The next uncovered
-frame shown in an active window starts the guard over and presents each option again. Identical uncovered redraws in an
-active window keep the guard. Refuse ambiguous or stale answers. A new connection that shows the identical request
-restarts the guard but keeps the highlighted answer. A change to the request puts the highlight back on its first
-answer. The time the supervisor observed the request is display metadata (R-6A50T). Omitting it to fit a snapshot
-changes neither the answer target nor the options and must never move the highlight from Reject to Allow.
+never takes focus, does not count), no agent approval card is waiting (`PendingApproval` in `session::current_store`; a
+standalone `Notice::LateAnswer` does not count) and the window is active. Rebuild the option mapping and restart the 400
+ms guard on any change to them. Losing any of those conditions, or hiding the surface (`tab_hidden`, parking included),
+disarms the guard, each option's presentation and a click begun before it, and keeps the highlighted answer. The next
+uncovered frame shown in an active window starts the guard over and presents each option again. Approval cards reach the
+view through the store, so `follow_store` disarms the bar when the first card arrives and when the last one clears, even
+with no draw in between, and asks for a redraw when a request is waiting. A card can wait for long with the bar in plain
+sight and the editor focused, so meanwhile the answer buttons are drawn busy and the bar's line of keys is hidden, its
+room kept. The keys then go to the editor. Identical uncovered redraws in an active window keep the guard. Refuse
+ambiguous or stale answers. A new connection that shows the identical request restarts the guard but keeps the
+highlighted answer. A change to the request puts the highlight back on its first answer. The time the supervisor
+observed the request is display metadata (R-6A50T). Omitting it to fit a snapshot changes neither the answer target nor
+the options and must never move the highlight from Reject to Allow.
 
 Key each button and its label by request presentation and option identity (R-SAMRN). Keep ambiguous duplicates distinct
 and unanswerable. Help prefers below on hover and keyboard focus (R-RKT1Z).
@@ -827,6 +832,13 @@ test:tests.rs::the_guard_starts_over_when_a_dialog_closes,
 test:tests.rs::the_guard_starts_over_when_the_window_is_active_again,
 test:tests.rs::the_guard_starts_over_when_no_frame_was_drawn_while_inactive,
 test:tests.rs::the_guard_starts_over_when_a_hidden_surface_returns,
+test:tests.rs::the_guard_starts_over_when_an_approval_card_goes,
+test:tests.rs::an_approval_card_that_comes_and_goes_without_a_redraw_still_restarts_the_guard,
+test:tests.rs::an_approval_card_cancels_a_press_on_an_answer,
+test:tests.rs::a_click_or_key_on_the_frame_before_an_approval_card_draws_answers_nothing,
+test:tests.rs::an_approval_card_resets_per_option_visibility,
+test:tests.rs::the_ask_bar_offers_no_answers_while_an_approval_card_waits,
+test:tests.rs::a_late_answer_notice_alone_leaves_the_guard_alone,
 test:tests.rs::a_click_on_the_frame_before_a_cover_answers_nothing,
 test:tests.rs::a_window_pinned_active_answers_though_the_platform_calls_it_inactive,
 test:tests.rs::the_slash_menu_leaves_the_guard_alone,

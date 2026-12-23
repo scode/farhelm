@@ -43,7 +43,8 @@ the test in R-8E0C9.
   except the configured voice shortcut, the key that cancels a held recording and its repeats (R-6VHWT), and plain
   Escape during active dictation. During opening, listening or a pending microphone retry, Escape cancels dictation and
   arms the half-second guard. A waiting item takes none of a directly integrated agent's prompt editor's keys either.
-  Its own ask bar, open slash-command menu and active dictation still take their keys (R-N40W8, R-QHC43, R-6VHWT).
+  Its open slash-command menu and active dictation still take their keys, while its own ask bar takes answer keys only
+  when uncovered (not while an approval card waits, R-N40W8; R-QHC43, R-6VHWT).
 - R-2A0B1: An SSH question from a host's first connection attempt at startup may open its popover on the answer field,
   only before the first key or click after opening Farhelm.
 - R-AMC9A: SSH questions from later connection attempts wait in the sidebar, except a sign-in the user just started and

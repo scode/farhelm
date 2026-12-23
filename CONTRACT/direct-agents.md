@@ -295,12 +295,12 @@ the bar showed, never on a position the agent may since have reordered.
 
 Keys and clicks apply only to the displayed request and option on the same connection. An ambiguous or stale choice does
 nothing. The 400 ms guard applies to both keys and clicks. Neither the guard nor the check that an option has been shown
-in full starts while the ask bar is covered (by a reconnect card, an inert dimmed surface, or a focus-taking dialog,
-menu or popover), while the window is inactive, or while the surface is hidden behind another tab or parked out of view.
-Returning to an uncovered, active view restarts the guard and requires each option to be shown again, while keeping the
-highlighted option for an unchanged request. The guard also starts again when the request is presented on a new
-connection or a new request, changed action, changed details or changed or reordered answers appear. An unchanged
-uncovered redraw in an active window leaves the guard alone.
+in full starts while the ask bar is covered (by a reconnect card, an inert dimmed surface, an open agent approval card,
+or a focus-taking dialog, menu or popover), while the window is inactive, or while the surface is hidden behind another
+tab or parked out of view. Returning to an uncovered, active view restarts the guard and requires each option to be
+shown again, while keeping the highlighted option for an unchanged request. The guard also starts again when the request
+is presented on a new connection or a new request, changed action, changed details or changed or reordered answers
+appear. An unchanged uncovered redraw in an active window leaves the guard alone.
 
 For permission shortcuts and option navigation, an empty editor has neither text nor completed attachments. Alt plus a
 digit can still answer with either in the draft. An answer key consumed by dictation (R-6VHWT) neither answers nor
@@ -316,6 +316,12 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_guard_starts_over_whe
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_guard_starts_over_when_a_dialog_closes,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_guard_starts_over_when_the_window_is_active_again,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_guard_starts_over_when_a_hidden_surface_returns,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_guard_starts_over_when_an_approval_card_goes,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_approval_card_that_comes_and_goes_without_a_redraw_still_restarts_the_guard,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_approval_card_cancels_a_press_on_an_answer,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_click_or_key_on_the_frame_before_an_approval_card_draws_answers_nothing,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_approval_card_resets_per_option_visibility,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_late_answer_notice_alone_leaves_the_guard_alone,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surfaces_waiting_request_gets_a_new_guard_on_return,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_precedes_permission_answers,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option,
