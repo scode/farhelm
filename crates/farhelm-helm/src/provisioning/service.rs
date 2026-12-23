@@ -1043,11 +1043,9 @@ impl ProvisioningService {
             }
             ProbeDestination::Ssh { destination, .. }
             | ProbeDestination::SshHost { destination, .. } => {
-                if !crate::store::destination_is_usable(destination) {
-                    return Err(anyhow::Error::new(ProvisioningRequestError::InvalidProbe(
-                        format!("{destination:?} is not a usable ssh destination"),
-                    )));
-                }
+                crate::store::require_usable_destination(destination).map_err(|refusal| {
+                    anyhow::Error::new(ProvisioningRequestError::InvalidProbe(refusal.to_string()))
+                })?;
                 if access == crate::ssh::SshAccessKind::Tailscale
                     && let Err(error) = crate::ssh::tailscale::destination_host(destination)
                 {

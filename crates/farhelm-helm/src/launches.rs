@@ -523,7 +523,26 @@ pub(crate) fn normalize_selection(mut selection: LaunchSelection) -> LaunchSelec
 /// everything there as plain text. Without such a tail the placeholder comes
 /// last, where an upgraded session has it too
 /// (`SessionLaunch::from_pre_launch_kinds`, R-KXBBT).
+///
+/// This is the way in for every newly composed launch, so it also applies
+/// the wrapper size limits. [`recompose`] leaves them out.
 pub(crate) fn compile(selection: LaunchSelection) -> Result<SessionLaunch, String> {
+    let launch = recompose(selection)?;
+    farhelm_proto::check_wrapper_prefix(
+        launch
+            .agent_selection()
+            .and_then(|selection| selection.wrapper_prefix.as_deref()),
+    )?;
+    Ok(launch)
+}
+
+/// [`compile`] without the wrapper size limits, for telling whether a stored
+/// launch is one Farhelm composed (`yolo_guard`).
+///
+/// A session stored before the limits existed may hold a longer wrapper, and
+/// an exact copy of it must keep working (R-NQHRB, R-P3M2C, R-89YGK). Never
+/// use this to compose a launch for a new choice.
+pub(crate) fn recompose(selection: LaunchSelection) -> Result<SessionLaunch, String> {
     let selection = normalize_selection(selection);
     validate_selection(&selection)?;
     match selection.harness.agent_kind().stream_kind() {
@@ -1440,7 +1459,9 @@ fn validate_selection(selection: &LaunchSelection) -> Result<(), String> {
                 .ok_or_else(|| format!("unknown built-in effort {}", value.as_cli_arg()))
         })
         .transpose()?;
-    farhelm_proto::check_wrapper_prefix(selection.wrapper_prefix.as_deref())?;
+    // Shape only: `compile` adds the size limits, which a copy of a stored
+    // launch is exempt from.
+    farhelm_proto::check_wrapper_prefix_shape(selection.wrapper_prefix.as_deref())?;
     if let Some(container) = &selection.container {
         container.validate()?;
     }

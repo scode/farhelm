@@ -58,7 +58,9 @@
 //!   `HostKind::removal_deletes_machine` (they block an import), recipe state
 //!   through a full destructure of [`recipes::RecipeState`] (it never travels)
 //!   and [`recipes::RecipeState::needs_cleanup`] (it blocks an import), and
-//!   stored places through [`farhelm_proto::Place::remap_host_id`].
+//!   stored places through [`farhelm_proto::Place::remap_host_id`]. The size
+//!   a configuration may push to the app counts each provider's recipe places
+//!   through [`recipes::example_place`].
 //!
 //! [`crate::provisioning::service::ProvisioningService`] owns the shared launch
 //! task: pending row, progress, private artifact, durable admission, credentials,

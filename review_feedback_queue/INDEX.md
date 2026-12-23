@@ -26,11 +26,6 @@ consequences.
   permission requests ignore `rawInput` and `_meta` (`direct_agent/acp.rs:3970`), hiding arguments sent only there
   before Allow; retained after `DR3` `DISAGREE` because `R-2G0T3` states what is ignored without stating why.
 
-- [`trailing-config-bundle-unbounded-snapshot-brick.md`](trailing-config-bundle-unbounded-snapshot-brick.md) — Unbounded
-  decoded collections (notably launch_templates omitting TEMPLATE_FIELDS_CAP) can exceed the 64 MiB UI channel frame cap
-  and permanently brick the desktop UI, plus decode_templates skips manifest/field invariants (borderline
-  `highest`/`high`).
-
 - [`trailing-session-switch-keeps-shell-tab-link-press.md`](trailing-session-switch-keeps-shell-tab-link-press.md) —
   `SessionPane::park` calls `tab_hidden` only on the direct agent's view, so a link press held in a shell tab survives a
   session switch and a later release can open an OSC 8 or tunnel link without a preview, the session-switch counterpart
@@ -491,9 +486,6 @@ consequences.
 - [`trailing-codex-row-gone-cleanup-strands-profile-record.md`](trailing-codex-row-gone-cleanup-strands-profile-record.md)
   — Row-gone cleanup paths call remove_profile_best_effort, permanently stranding .codex-profile records in
   state_dir/launch on transient unlink errors.
-
-- [`trailing-config-bundle-nonpositive-host-id.md`](trailing-config-bundle-nonpositive-host-id.md) — decode_hosts()
-  accepts non-positive hosts.id (including 0), colliding with Place::remap_host_id's unmapped sentinel 0.
 
 - [`trailing-config-bundle-quick-check-skips-unique.md`](trailing-config-bundle-quick-check-skips-unique.md) —
   open_untrusted() uses PRAGMA quick_check, allowing corrupted UNIQUE indexes to pass inspect and fail apply as HTTP 500

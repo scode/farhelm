@@ -363,9 +363,9 @@ test:crates/farhelm-helm/src/feedback.rs::a_failed_send_logs_without_the_message
 The routes are `POST /api/config/export`, `/api/config/import/inspect` (changes nothing) and
 `/api/config/import?expected_sha256=<hex>&allow_version_mismatch=<bool>` (R-GTD84). Import is owned (R-97TAW, R-DRTZS)
 and refuses a digest other than `expected_sha256` (R-D49ES) and an unaccepted version mismatch before any lock. Refusals
-are plain text: 400 for an unreadable request, 422 for a file this build cannot import or an export over its caps, 409
-for an unconfirmed digest or version or named blockers, 500 for storage (fixed text, R-TD045), a non-UTF-8 state folder
-(R-039HR) or a commit not yet reconciled (R-DRTZS).
+are plain text: 400 for an unreadable request, 422 for a file this build cannot import or an export it could not import
+again, 409 for an unconfirmed digest or version or named blockers, 500 for storage (fixed text, R-TD045), a non-UTF-8
+state folder (R-039HR) or a commit not yet reconciled (R-DRTZS).
 
 enforced_by:
 test:crates/farhelm-helm/src/config_routes_tests.rs::the_configuration_routes_need_the_desktop_apps_session,

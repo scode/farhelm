@@ -341,8 +341,9 @@ test:crates/farhelm-supervisor/src/service/core.rs::a_restart_expecting_another_
 Beyond R-8C1PK (on ask-before-YOLO hosts, YOLO and command launches are refused without asking): the rule is
 `yolo_guard::check_agent_wrapper` before the card and `yolo_guard::check_agent_approved` after the wait and at dispatch.
 On a host that asks before YOLO launches it refuses every agent launch except one it can vouch for: a structured agent
-launch whose effective permission is not YOLO and whose start and resume argv equal what `launches::compile` makes of
-its selection. That last condition is what keeps a clone honest.
+launch whose effective permission is not YOLO and whose start and resume argv equal what `launches::recompose` makes of
+its selection (composition without the wrapper size limits, so a copy of an older session with a longer wrapper still
+passes, R-NQHRB). That last condition is what keeps a clone honest.
 
 Why: a clone copies its launch from the untrusted source supervisor, which could pair non-YOLO choices with a YOLO
 command line.
@@ -355,7 +356,7 @@ test:crates/farhelm-helm/src/agent_requests.rs::agent_clone_checks_forged_source
 ### R-GYDYA: Agent-supplied wrappers need the direct Allow
 
 Beyond R-YT3VF (a prefix Allow satisfies the later guard checks for that launch): the launch still undergoes exact
-recomposition (its start and resume argv must equal what `launches::compile` makes of its selection), but that
+recomposition (its start and resume argv must equal what `launches::recompose` makes of its selection), but that
 comparison cannot establish who chose the prefix. The guard therefore returns an approval-dependent verdict rather than
 vouching, and the direct Allow card satisfies it at the later guard checks (after the card and at dispatch).
 

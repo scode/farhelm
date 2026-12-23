@@ -433,6 +433,56 @@ impl RecipeState {
     }
 }
 
+/// One provider's share of the recipe places collection for a recipe with
+/// nothing built, as [`example_place`] describes it.
+pub(crate) struct ExamplePlace {
+    /// A place of this provider whose identity takes the most space.
+    pub(crate) place: farhelm_proto::Place,
+    /// What the place's entry says about the provider's own build state.
+    pub(crate) details: farhelm_proto::RecipePlaceDetails,
+    /// How many places of this provider the machine has.
+    pub(crate) count: u64,
+}
+
+/// What `provider` adds to the recipe places the app is sent, for sizing them
+/// before a configuration is exported or imported
+/// ([`crate::store::config_bundle`]).
+///
+/// Entries for two hosts differ only in the host ID, so one example with the
+/// longest ID, counted `container_hosts` times, is an upper bound for all of a
+/// host-backed provider's places. The match is exhaustive so that a new
+/// provider has to say what its places cost instead of counting as nothing.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) fn example_place(
+    provider: farhelm_proto::ProviderKind,
+    container_hosts: u64,
+) -> ExamplePlace {
+    use farhelm_proto::{Place, ProviderKind, RecipePlaceDetails};
+    match provider {
+        ProviderKind::Tensorlake => ExamplePlace {
+            place: Place::TensorlakeAccount,
+            details: RecipePlaceDetails::Tensorlake(Box::new(unbuilt_tensorlake_details())),
+            count: 1,
+        },
+        ProviderKind::Podman => ExamplePlace {
+            place: Place::PodmanHost(HostId::MAX),
+            details: RecipePlaceDetails::Podman,
+            count: container_hosts,
+        },
+    }
+}
+
+/// A recipe with nothing built, as every imported recipe is: a bundle carries
+/// no artifacts.
+pub(crate) fn unbuilt_tensorlake_details() -> farhelm_proto::TensorlakeRecipeDetails {
+    farhelm_proto::TensorlakeRecipeDetails {
+        snapshot: None,
+        build: farhelm_proto::recipes::BuildView::Idle,
+        prepared: None,
+        preparation: farhelm_proto::recipes::PrepareView::Idle,
+    }
+}
+
 /// Shared freshness has exactly three inputs. Version wins display precedence,
 /// then source, then strictly-more-than24hours; clock rollback adds no rule.
 pub(crate) fn prepared_stale_reason(

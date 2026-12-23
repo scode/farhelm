@@ -3630,6 +3630,42 @@ mod tests {
         );
     }
 
+    /// Why: the Add host dialog shows this refusal, and the ordinary one
+    /// repeats the destination, which here would be thousands of characters.
+    /// Specifies: probing a destination over 4096 bytes is refused as an
+    /// invalid request that names the limit and not the value.
+    #[farhelm_testtrace::test]
+    async fn a_probe_with_an_overlong_destination_is_refused_without_repeating_it() {
+        let harness = harness().await;
+        let root = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::absent(root.path().to_path_buf());
+        let service = service(&harness, backend.clone(), root.path());
+        let error = service
+            .probe(ProbeRequest {
+                target: ProbeDestination::Ssh {
+                    destination: "x".repeat(4097),
+                    tailscale: None,
+                },
+                remote_farhelm: None,
+                remote_state_dir: None,
+                new_entry: None,
+            })
+            .await
+            .expect_err("an overlong destination must be refused");
+        assert!(
+            matches!(
+                error.downcast_ref::<http::ProvisioningRequestError>(),
+                Some(http::ProvisioningRequestError::InvalidProbe(message))
+                    if message == "the SSH destination is longer than 4096 bytes"
+            ),
+            "{error:#}"
+        );
+        assert!(
+            backend.probe.lock().unwrap().is_some(),
+            "nothing may be probed"
+        );
+    }
+
     /// Why this matters: a host registered with a `~` path before such paths
     /// were refused has no field to correct them, and running its set up
     /// action again is what repairs it (the plan installs to absolute paths

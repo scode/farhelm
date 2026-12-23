@@ -114,6 +114,10 @@ pub(crate) async fn open_socket(
 
 /// Bigger than any message the helm sends on the UI channel: a reply body is capped at 32 MiB before JSON framing,
 /// and a snapshot is a few hundred rows at the product's scale. A bigger message is a broken peer, not a big list.
+///
+/// The helm keeps an imported configuration's share of the snapshot to half of this (`MAX_PUSHED_BYTES` in its
+/// `store/config_bundle.rs`, R-GTD84). Lowering this limit means lowering that one too, or an import could leave the
+/// app unable to connect.
 const UI_CHANNEL_MAX_MESSAGE: usize = 64 * 1024 * 1024;
 
 /// The UI channel over a real WebSocket.

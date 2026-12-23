@@ -119,7 +119,7 @@ pub(crate) async fn check_agent_wrapper(
     let vouched = match launch {
         farhelm_proto::SessionLaunch::Agent { selection, .. } => {
             launch.yolo() == Some(false)
-                && crate::launches::compile(selection.clone()).as_ref() == Ok(launch)
+                && crate::launches::recompose(selection.clone()).as_ref() == Ok(launch)
         }
         farhelm_proto::SessionLaunch::Command(_) | farhelm_proto::SessionLaunch::Legacy { .. } => {
             false
@@ -393,6 +393,44 @@ mod tests {
             .await
             .expect_err("forged command lines are not vouched for");
         assert!(format!("{refused:#}").contains("may not start a YOLO launch"));
+    }
+
+    /// Why: sessions stored before wrappers had size limits must stay
+    /// copyable, and the guard would otherwise blame a command line Farhelm
+    /// "did not compose itself" (R-NQHRB, R-P3M2C).
+    /// Specifies: on a host that asks before YOLO, the guard vouches for a
+    /// Guarded launch whose wrapper is over the word limit, while composing
+    /// that same choice anew is refused.
+    #[farhelm_testtrace::test]
+    async fn a_copy_with_a_wrapper_over_the_limits_is_still_vouched_for() {
+        let harness = crate::rest_harness::idle_helm().await;
+        let host = crate::rest_harness::local_id(&harness.store).await;
+        harness
+            .store
+            .set_yolo_without_asking(host, false)
+            .await
+            .unwrap();
+        let selection = farhelm_proto::LaunchSelection {
+            custom_agent: None,
+            permission_flags: None,
+            harness: farhelm_proto::LaunchHarness::Claude,
+            model: None,
+            effort: None,
+            permissions: None,
+            wrapper_prefix: Some(vec!["w".into(); 257]),
+            container: None,
+            workspace_trust: None,
+        };
+        assert!(
+            crate::launches::compile(selection.clone()).is_err(),
+            "a new launch is held to the limits"
+        );
+        let stored = crate::launches::recompose(selection).expect("the shape is valid");
+        assert_eq!(stored.yolo(), Some(false), "premise: a non-YOLO launch");
+        assert_eq!(
+            check_agent(&harness.state, host, &stored).await.unwrap(),
+            AgentVerdict::Vouched
+        );
     }
 
     /// Older Guarded Codex sessions have the same explicit choice as new

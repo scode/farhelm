@@ -722,3 +722,125 @@ async fn an_export_round_trips_through_inspect_and_import() {
         .expect("the host came back");
     assert!(harness.manager.status(imported).is_some());
 }
+
+/// Why: the 32 MiB cap on a configuration only protects the app if what it counts is never less than what a helm
+/// really sends (R-5CAC5). A field the helm starts adding to an entry would otherwise eat into the app's limit unseen.
+/// Specifies: for a configuration with every kind of pushed entry (plain and aliased hosts, tunnels, templates with
+/// control characters, recipes of each base, custom agents, wrappers), each collection's measured size is at least its
+/// size in the snapshot the app gets on connecting, and, its fixed allowances aside, less than twice that. Tunnels,
+/// wrappers and commands are longer than those allowances, so a measurement that forgot one of them would fail.
+#[farhelm_testtrace::test]
+async fn the_measured_configuration_size_covers_the_real_snapshot() {
+    use farhelm_proto::ui_channel::{Collection, ServerMessage};
+    // The production Podman provider lists container places without running a command.
+    let mut builder = FleetBuilder::new()
+        .await
+        .production_podman()
+        .local(HostScript::default())
+        .await;
+    for index in 0..12 {
+        let destination = format!("user{index}@{}.example", "long-host-name".repeat(6));
+        (builder, _) = builder.ssh(&destination, HostScript::default()).await;
+    }
+    let tunnels: Vec<_> = (0..16)
+        .map(|index| serde_json::json!({"sandbox_port": 9000 + index, "host": format!("{}.example", "service".repeat(8)), "port": 80}))
+        .collect();
+    let tunnels = serde_json::to_string(&tunnels).unwrap();
+    // A quote takes two bytes in JSON, so two of these are well over the preferences' allowance.
+    let wrapper = serde_json::to_string(&["\"".repeat(16_000)]).unwrap();
+    let command = "c".repeat(3_000);
+    {
+        let conn = builder.store().conn();
+        let conn = conn.lock();
+        conn.execute_batch(&r#"UPDATE hosts SET alias = 'Builder "' || id || '"', yolo_without_asking = 1, icon = 'rocket'
+                   WHERE kind = 'ssh' AND id % 2 = 0;
+               UPDATE hosts SET tunnels_json = '@tunnels' WHERE kind = 'ssh';
+               INSERT OR IGNORE INTO preferences (singleton) VALUES (1);
+               UPDATE preferences SET remembered_wrapper_prefixes = '{"claude":@wrapper,"codex":@wrapper}',
+                   last_selected = 'selected', visit_history = '["visited"]' WHERE singleton = 1;
+               INSERT INTO custom_agents (id, spec_json, created_at, updated_at, remembered_wrapper_prefix) VALUES
+                   ('acme', '{"id":"acme","display_name":"Acme","command":"@command","supports_resumption":false,"supports_reporting":false}', 7, 7, '["nice"]');
+               INSERT INTO launch_templates (name, fields_json, updated_at) VALUES
+                   ('plain', '{"command":"make test"}', 1),
+                   ('old "name"', '{"name":"a\u0001b","command":"make\u0007"}', 1),
+                   ('sandbox', '{"target":{"kind":"environment","recipe":"managed","place":{"kind":"tensorlake_account"}}}', 1);
+               WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 8)
+               INSERT INTO tensorlake_recipes (name, spec_json, state_json, created_at, updated_at)
+                   SELECT 'managed', '{"size":{"cpus":2,"memory_gb":4,"disk_gb":20},"base":{"kind":"tensorlake_ubuntu"},"packages":["git"],"claude":null,"codex":null,"github_token_credential":null,"tunnels":@tunnels}', '{}', 1, 1
+                   UNION ALL
+                   SELECT 'sandbox', '{"size":{"cpus":2,"memory_gb":4,"disk_gb":20},"base":{"kind":"image","image":"example/systemd"},"packages":["git"],"claude":null,"codex":null,"github_token_credential":null,"tunnels":[]}', '{}', 1, 1
+                   UNION ALL
+                   SELECT 'container-' || i, '{"base":{"kind":"container_image","reference":"docker.io/library/debian:12","user":"dev"},"packages":[],"claude":null,"codex":null,"github_token_credential":null,"tunnels":[]}', '{}', 1, 1 FROM n;"#
+            .replace("@tunnels", &tunnels)
+            .replace("@wrapper", &wrapper)
+            .replace("@command", &command))
+        .expect("plant the configuration");
+    }
+    let mut harness = builder.start().await;
+
+    let bundle = harness
+        .store
+        .export_config_bundle(farhelm_proto::gui_api::config_bundle::ExportConfigRequest {
+            include_ssh_host_tunnels: true,
+            ..Default::default()
+        })
+        .await
+        .expect("export");
+    let measured = harness
+        .store
+        .load_config_bundle(bundle.bytes, None)
+        .await
+        .unwrap_or_else(|error| panic!("load: {error}"))
+        .pushed_bytes_for_tests();
+
+    let addr = harness.serve().await;
+    let mut ws =
+        rest_harness::WsTestClient::connect(addr, farhelm_proto::ui_channel::UI_CHANNEL_PATH).await;
+    let snapshot = tokio::time::timeout(STUCK, async {
+        loop {
+            match ws.recv().await.expect("the channel stays open") {
+                (1, payload) => break payload,
+                (9 | 10, _) => continue,
+                (other, _) => panic!("unexpected frame opcode {other}"),
+            }
+        }
+    })
+    .await
+    .expect("the snapshot arrives");
+    let ServerMessage::Snapshot { collections } = serde_json::from_slice(&snapshot).unwrap() else {
+        panic!("the first message is the snapshot");
+    };
+    // Each row: the collection, its entries, what was measured for it, and how much of that is a fixed allowance.
+    const KIB: u64 = 1024;
+    for (collection, entries, measured, allowance) in [
+        (Collection::Hosts, 13, measured.hosts, 14 * KIB),
+        (Collection::Preferences, 1, measured.preferences, 17 * KIB),
+        // Two of them are counted with the longest possible host identity.
+        (Collection::Templates, 3, measured.templates, 2 * KIB),
+        (Collection::CustomAgents, 1, measured.custom_agents, KIB),
+        (Collection::Recipes, 10, measured.recipes, KIB),
+        // The container recipes at each host, and the sandbox recipe at the account. The managed one can run at
+        // either, so the helm leaves it out while none of those places is usable. The measurement counts it.
+        (
+            Collection::RecipePlaces,
+            8 * 13 + 1,
+            measured.recipe_places,
+            2 * (9 * 13 + 2) * KIB + KIB,
+        ),
+    ] {
+        let state = collections
+            .iter()
+            .find(|state| state.collection == collection)
+            .expect("a pushed collection");
+        assert_eq!(state.entries.len(), entries, "premise: {collection:?}");
+        let sent = serde_json::to_vec(state).unwrap().len() as u64;
+        assert!(
+            measured >= sent,
+            "{collection:?}: measured {measured} bytes for {sent} sent"
+        );
+        assert!(
+            measured < 2 * sent + allowance,
+            "{collection:?}: the bound is loose, {measured} bytes for {sent} sent"
+        );
+    }
+}

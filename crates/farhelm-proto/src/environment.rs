@@ -51,13 +51,19 @@ pub enum TunnelState {
     },
 }
 
-/// A provider of disposable machines running an ordinary Farhelm supervisor.
-/// The spelling is durable vocabulary for environment bindings and UI choices.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProviderKind {
-    Tensorlake,
-    Podman,
+crate::enum_with_all! {
+    /// A provider of disposable machines running an ordinary Farhelm supervisor.
+    /// The spelling is durable vocabulary for environment bindings and UI choices.
+    ///
+    /// `ALL` is for shared code that has to do something once per provider
+    /// without naming any of them. A provider missing from it would, for one,
+    /// not count toward the size a configuration may push to the app.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum ProviderKind {
+        Tensorlake,
+        Podman,
+    }
 }
 
 /// The durable location of a provider's artifacts and environments.
