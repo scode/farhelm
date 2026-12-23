@@ -54,6 +54,9 @@ unicode-segmentation.workspace = true
 # For comparing two server addresses by origin the way the helm does (Settings' ntfy form says before saving whether a
 # saved token goes with a new server). Already built for the terminal's grid model, so naming it adds no crate.
 url.workspace = true
+# Names each prompt sent to a direct agent, so the host's answers can say which one they mean. Already built for the
+# helm client, so naming it adds no crate.
+uuid.workspace = true
 
 [dev-dependencies]
 # The fake helm and fake terminal streams GUI tests run against. Only here, so the app itself never compiles them.

@@ -285,7 +285,7 @@ const VIEWER_BACKLOG: usize = 4096;
 /// A step's events form one unit on the viewer stream. A prompt's
 /// `UserPrompt` is directly followed by its `TurnStarted` (R-6A50T), and a
 /// startup step's prompts come ahead of the deferred `PhaseChanged`. Sent
-/// one at a time, a viewer's own refusal warning could land between them
+/// one at a time, a viewer's own refusal could land between them
 /// (`service::direct_stream`), and the desktop app would then read a
 /// startup prompt's turn as not started yet, which decides whether an early
 /// Escape may interrupt it. A batch lets the sender write a whole
@@ -1549,8 +1549,10 @@ impl Core {
     /// How many of this core's queued prompts `restored`'s driver does not
     /// hold: prompts accepted after the stored checkpoint was taken, which
     /// the core rebuilt from it will never send. Prompts are matched by
-    /// text and attachments alone: a restored driver gives every prompt a
-    /// fresh id. Recording metadata affects only what the viewer folds,
+    /// text and attachments alone. A restored driver gives every prompt a
+    /// fresh queue id, and one queued by an older build has no ID from its
+    /// sender. Only the number lost matters, so the content is enough.
+    /// Recording metadata affects only what the viewer folds,
     /// so it can't distinguish two deliveries either.
     fn queued_prompts_missing_from(&self, restored: &Core) -> usize {
         let mut kept = restored.driver.queued_prompts();

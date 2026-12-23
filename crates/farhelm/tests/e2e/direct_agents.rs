@@ -419,6 +419,7 @@ async fn a_direct_agent_starts_streams_and_takes_prompts_from_viewers_and_agents
                     .to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
         )
         .await;
@@ -604,6 +605,7 @@ async fn a_clear_opens_a_fresh_conversation_on_the_running_agent() {
                 text: "text after-clear".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
         )
         .await;
@@ -689,6 +691,7 @@ async fn a_clear_after_a_restart_opens_a_fresh_conversation() {
                 text: "text after-clear".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
         )
         .await;
@@ -1131,6 +1134,7 @@ async fn a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over()
                 text: "text after-the-switch".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
         )
         .await;
@@ -1198,6 +1202,7 @@ async fn a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over()
                 text: format!("text third-held\nawait {}", gate.display()),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
         )
         .await;
@@ -1284,6 +1289,7 @@ async fn cancelling_a_turn_ends_the_commands_a_mid_turn_prompt_carried() {
                 text: format!("run build-step\ntext second-held\nawait {}", gate.display()),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
         )
         .await;
@@ -1401,13 +1407,19 @@ fn queued_texts(prompts: Option<&[QueuedPrompt]>) -> Vec<&str> {
         .collect()
 }
 
-/// What each of `prompts` asks the agent, without the supervisor's id: its
-/// text and attachments. A queue restored from a checkpoint keeps these and
-/// takes new ids (R-ACCKR).
-fn contents(prompts: &[QueuedPrompt]) -> Vec<(&str, &[String])> {
+/// What `prompts` say apart from the supervisor's queue ids: each one's
+/// text, attachments and the ID its sender gave it. A queue restored from a
+/// checkpoint keeps these and takes new queue ids (R-ACCKR).
+fn contents(prompts: &[QueuedPrompt]) -> Vec<(&str, &[String], Option<&str>)> {
     prompts
         .iter()
-        .map(|prompt| (prompt.text.as_str(), prompt.attachments.as_slice()))
+        .map(|prompt| {
+            (
+                prompt.text.as_str(),
+                prompt.attachments.as_slice(),
+                prompt.prompt_id.as_deref(),
+            )
+        })
         .collect()
 }
 
@@ -1426,8 +1438,9 @@ fn queue_updates(events: &[DirectAgentOutput]) -> Vec<(&[QueuedPrompt], Option<u
 }
 
 /// The text of every warning notice in `events`, a snapshot's transcript
-/// included. Refusals of a viewer's input reach that viewer as warnings
-/// too (`crates/farhelm-supervisor/src/service/direct_stream.rs`).
+/// included. Refusals of a viewer's input other than a prompt reach that
+/// viewer as warnings too (`crates/farhelm-supervisor/src/service/direct_stream.rs`);
+/// a refused prompt is a `PromptRefused`, which this leaves out.
 fn warnings(events: &[DirectAgentOutput]) -> Vec<&str> {
     let mut found = Vec::new();
     for event in events {
@@ -1453,6 +1466,8 @@ fn prompt_input(text: &str, attachments: &[&Path]) -> DirectAgentInput {
             .map(|path| path.to_string_lossy().into_owned())
             .collect(),
         recordings: Vec::new(),
+        // One line only: an ID with a line break in it is refused.
+        prompt_id: format!("id of {}", text.lines().next().unwrap_or_default()),
     }
 }
 
@@ -1588,13 +1603,13 @@ async fn answer(
 /// Spec (R-ATSYP, R-ACCKR, R-ZE9PQ): prompts the supervisor
 /// queues outlive the viewer that sent them and the supervisor itself. A
 /// viewer that attaches after the sender went away gets the same queue in
-/// its snapshot, ids included. After a supervisor restart the queue is
-/// restored from the agent host's checkpoint with the same texts and
-/// attachments in the same order, under fresh ids that no earlier snapshot
-/// or update named. Once the question holding the queue is answered, the
-/// agent receives the prompts in the order they were sent, the attached
-/// file with its prompt, and never the prompt taken back before the
-/// restart. The recording description follows the attachment from the
+/// its snapshot, queue ids included. After a supervisor restart the queue is
+/// restored from the agent host's checkpoint with the same texts,
+/// attachments and sender's IDs (R-QEZRK) in the same order, under fresh
+/// queue ids that no earlier snapshot or update named. Once the question
+/// holding the queue is answered, the agent receives the prompts in the
+/// order they were sent, the attached file with its prompt, and never the
+/// prompt taken back before the restart. The recording description follows the attachment from the
 /// queue to the transcript, even though the agent never returns it.
 ///
 /// Why: the queue lives in the supervisor so that switching sessions,
@@ -1603,9 +1618,11 @@ async fn answer(
 /// stream without keeping any of it (R-4DZA6), so to the supervisor each
 /// of those looks like this test's viewer going away and another attaching
 /// later. A supervisor restart (an update, a crash) is the harder case:
-/// only the host's checkpoint carries the queue across it, and checkpoints
-/// keep no ids (R-AE47K), so the restored prompts must be numbered afresh
-/// rather than answer to ids an earlier viewer was given.
+/// only the host's checkpoint carries the queue across it. It keeps the
+/// senders' IDs, which is how an app that reconnects finds its own prompt
+/// again (R-A70GF), but not the queue ids (R-ACCKR), so the restored prompts
+/// must be numbered afresh rather than answer to ids an earlier viewer was
+/// given.
 ///
 /// Readiness: a prompt joining the queue reaches viewers without waiting
 /// for a checkpoint, so the test takes the newest prompt back before the
@@ -1646,6 +1663,7 @@ async fn queued_prompts_outlive_their_viewer_and_a_supervisor_restart() {
                 text: "text queued-one".into(),
                 attachments: vec![audio.to_string_lossy().into_owned()],
                 recordings: recordings.clone(),
+                prompt_id: "id of text queued-one".to_string(),
             },
         )
         .await;
@@ -1671,6 +1689,18 @@ async fn queued_prompts_outlive_their_viewer_and_a_supervisor_restart() {
         fake.received()
     );
     assert_eq!(held[0].recordings, recordings);
+    assert_eq!(
+        held.iter()
+            .map(|prompt| prompt.prompt_id.as_deref())
+            .collect::<Vec<_>>(),
+        [
+            Some("id of text queued-one"),
+            Some("id of text queued-two"),
+            Some("id of text queued-three"),
+            Some("id of text taken-back"),
+        ],
+        "the queue names each prompt by the ID it was sent with"
+    );
     let newest = held[3].id;
     viewer
         .input(2, &DirectAgentInput::RetractQueued { id: newest })
@@ -2244,6 +2274,7 @@ async fn the_protocol_survives_the_launch_scope_wrapper() {
                 text: "text through-the-wrapper".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
         )
         .await;
@@ -2478,6 +2509,7 @@ async fn restart_resumes_with_session_resume_keeping_the_carried_transcript() {
                 text: "text after-restart".to_string(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: "prompt-1".to_string(),
             },
         )
         .await;

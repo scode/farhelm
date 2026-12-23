@@ -495,6 +495,16 @@ tag = "permanent"
 reason = "checkpoint format 7 golden's expected view (never regenerated)"
 
 [[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/prompt-ids.blob"
+tag = "permanent"
+reason = "checkpoint format 7 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/prompt-ids.view.json"
+tag = "permanent"
+reason = "checkpoint format 7 golden's expected view (never regenerated)"
+
+[[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/restart-carried.blob"
 tag = "permanent"
 reason = "checkpoint format 7 golden (permanent surface, never regenerated)"
@@ -658,12 +668,13 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   refused for good or gone, Restart, or transcript replacement. Phase, queue and turn uncertainty changes are live only.
   The snapshot supplies all three, including lost continuity even without a retained gap. Keep the uncertain turn's
   start for identity and omit elapsed time through its end. Pass over stdout and gaps after exit (ordering in detail).
-- R-HCKBW: Hold the attachments lock from ownership check through delivery; runtime refusals warn without closing
-  (bounded backlog, R-1RGP7), non-direct input closes the attachment, and cancel acts at most once per open turn; once a
-  cancel is sent on the open turn its pending and later permission requests are answered cancelled, and a turn that
-  finishes withdraws those still pending; a retraction is taken even while backpressure refuses other input, removes
-  only a prompt still waiting, and is otherwise a silent no-op that never cancels a turn; one attachment's inputs are
-  handled, and the events they cause reach viewers, in the order they arrive (refusal warnings excepted, detail).
+- R-HCKBW: Hold the attachments lock from ownership check through delivery; runtime refusals go to that viewer alone
+  without closing, naming the prompt when it was one (bounded backlog, R-1RGP7), non-direct input closes the attachment,
+  and cancel acts at most once per open turn; once a cancel is sent on the open turn its pending and later permission
+  requests are answered cancelled, and a turn that finishes withdraws those still pending; a retraction is taken even
+  while backpressure refuses other input, removes only a prompt still waiting, and is otherwise a silent no-op that
+  never cancels a turn; one attachment's inputs are handled, and the events they cause reach viewers, in the order they
+  arrive (refusals excepted, detail).
 - R-D4659: (Dormant: R-JWP00) Delivered prompts go immediately to mid-turn-capable open sessions unless held (R-S4ME6,
   R-BWGME), else wait in the runtime's prompt queue (R-ACCKR) unless discarded by `/clear` or retracted, and refuse past
   its bounds or while waiting, ended, backpressured, or unreadable (detail).
@@ -776,11 +787,17 @@ renamed, retyped or removed, and a change that cannot keep that is a new format 
 golden blobs are adopted by a real runtime against a real host, not only decoded, and are never regenerated: a new
 format adds its own beside them.
 
-Format 7 is what this build writes. Its only addition to format 6's frozen state is optional `tool_state_lost` on
-`AcpState` (R-2G0T3). Check field presence in raw JSON and refuse `tool_state_lost` under formats 1–6 even when null
-(R-HADPJ). Adopting formats 1–6 starts with `tool_state_lost` absent, unless the open turn is marked uncertain, which
-counts as an output gap and withholds approval of the requests waiting there (R-2G0T3). Accepted gap: they record no
-other loss.
+Format 7 is what this build writes. It adds two optional things to format 6's frozen state: `tool_state_lost` on
+`AcpState` (R-2G0T3), and the waiting prompt's ID below. Check field presence in raw JSON and refuse `tool_state_lost`
+under formats 1–6 even when null (R-HADPJ). Adopting formats 1–6 starts with `tool_state_lost` absent, unless the open
+turn is marked uncertain, which counts as an output gap and withholds approval of the requests waiting there (R-2G0T3).
+Accepted gap: they record no other loss.
+
+Format 7 also keeps the ID the app gave a waiting prompt (`crates/farhelm-proto/src/direct_agent/CONTRACT.md`, R-QEZRK),
+optional, as a frozen field of `AcpState.queued`'s entries. Under formats before 7 refuse even a null one on a waiting
+prompt (R-HADPJ), and restore waiting prompts without an ID. On a waiting prompt under format 7, an ID that isn't a
+valid stream ID makes the checkpoint unreadable (R-HADPJ). In the transcript and `set_aside` it is an ordinary part of
+the event, so an event with such an ID counts as one that can't be read (R-HADPJ).
 
 Format 6 is still read and adopted. Its only addition to format 5's frozen state is the optional recording list
 (R-Q6JN1) on each waiting prompt in `AcpState.queued`, in a frozen type of the driver's own (R-FTVTY). Under formats 1–5
@@ -852,6 +869,9 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_six_
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_seven_blobs_match_the_golden_fixtures,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_seven_golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_lost_tool_state_record_requires_format_seven,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_waiting_prompts_id_requires_format_seven,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_queued_prompts_id_survives_adoption,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_damaged_prompt_id_costs_one_event_or_the_checkpoint,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_uncertain_turn_counts_as_lost_output,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_certain_turn_keeps_its_tool_calls,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::waiting_recordings_require_format_six_and_valid_metadata,
@@ -885,6 +905,7 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unreadable_
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::malformed_blobs_are_unreadable,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::corrupted_and_truncated_blobs_never_panic,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_hostile_driver_state_is_refused,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_damaged_prompt_id_costs_one_event_or_the_checkpoint,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::unreadable_events_become_one_notice_and_the_rest_are_kept,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_large_tool_events_are_kept_fitted,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_full_tool_body_is_fitted_valid,
@@ -1622,11 +1643,11 @@ cannot answer the winner's permission request.
 A viewer's inputs on one attachment are handled one at a time in the order they arrive, and the events an input the
 runtime takes causes reach viewers in that order: a prompt's `UserPrompt` or the queue update listing it comes ahead of
 anything a later input on that attachment causes, events held back until a checkpoint holds them (R-650Q4) included. A
-refused input causes no event; its warning goes to that viewer alone on its own path
-(`crates/farhelm-supervisor/src/service/direct_stream.rs`), never inside one step's events, but in any order relative to
-the events of other inputs on that attachment, earlier ones included. The desktop app reads a prompt still unanswered
-when a later one of its own is answered as refused (`crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md`, R-A70GF), so
-changing this order changes that rule too.
+refused input causes no event; its refusal, which names the prompt when it was one and is a plain warning otherwise,
+goes to that viewer alone on its own path (`crates/farhelm-supervisor/src/service/direct_stream.rs`), never inside one
+step's events, but in any order relative to the events of other inputs on that attachment, earlier ones included. The
+desktop app reads a prompt still unanswered when a later one of its own is echoed or queued as refused
+(`crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md`, R-A70GF), so changing this order changes that rule too.
 
 A cancel names no turn. The runtime applies it to whichever turn is open when it handles the input, which may be a newer
 one than the viewer has seen. Once a cancel has been sent for the open turn, any permission request arriving for it is
@@ -1648,6 +1669,7 @@ get, the update that shows it.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_input_is_shown_and_a_malformed_one_detaches,
+test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_prompt_is_named_and_other_refused_input_is_a_warning,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_cancel_with_no_turn_open_does_nothing_and_a_turn_is_cancelled_once,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_permission_request_after_a_cancel_is_answered_cancelled_at_once,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_turn_that_finishes_withdraws_its_leftover_permission_requests,
@@ -1731,10 +1753,10 @@ reason, and so is one to a run that failed. The queue is saved in every checkpoi
 app and the supervisor (R-AE47K).
 
 Each prompt gets an id when it joins the queue, from one counter the supervisor process shares: never 0 and never reused
-within the process. Checkpoints keep no id, so their formats stay as they are (R-AE47K), and a runtime rebuilt from a
-checkpoint, at a re-adoption within the process or after a supervisor restart, gives every prompt it restores a fresh
-id. A retraction quoting an id from before the rebuild therefore matches nothing (R-HCKBW), even one a viewer sent to
-the runtime the rebuild replaced.
+within the process. Checkpoints keep no such id (the ID the app gave the prompt is kept, R-AE47K), and a runtime rebuilt
+from a checkpoint, at a re-adoption within the process or after a supervisor restart, gives every prompt it restores a
+fresh id. A retraction quoting an id from before the rebuild therefore matches nothing (R-HCKBW), even one a viewer sent
+to the runtime the rebuild replaced.
 
 Every change to the queue (a prompt joining it, leaving it for the agent, taken back, discarded by a clear, or dropped)
 is one queue update listing the whole queue, emitted in the step that made the change. A prompt leaving for the agent

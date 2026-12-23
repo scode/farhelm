@@ -60,7 +60,10 @@
 //!
 //! Format 7 keeps the driver's record that it lost track of the agent's
 //! tool calls. Without it a supervisor restart after lost output would let
-//! a request about an unseen call be approved again (R-2G0T3).
+//! a request about an unseen call be approved again (R-2G0T3). It also
+//! keeps the ID a waiting prompt was sent with, so the app that sent it
+//! still recognizes it after a supervisor restart. In either transcript an
+//! ID is an ordinary part of its event.
 //!
 //! All formats decode through the same reader. The
 //! parts that hold the stream's own types (transcript events, the driver's
@@ -118,7 +121,8 @@ pub(crate) const FORMAT_V5: u16 = 5;
 /// Format 6 introduced a waiting prompt's recordings.
 pub(crate) const FORMAT_V6: u16 = 6;
 
-/// This build writes format 7 even when no tool state was lost.
+/// This build writes format 7 even when no tool state was lost and no
+/// waiting prompt has an ID.
 pub(crate) const FORMAT_V7: u16 = 7;
 
 /// The most a checkpoint this build writes may hold. Well under the agent
@@ -576,6 +580,7 @@ fn decode_event(format: u16, mut value: Value) -> Option<DirectAgentOutput> {
             text,
             attachments,
             recordings,
+            ..
         } = &mut event
         && let Some(saved) = saved
         && let Ok(list) = serde_json::from_value::<Vec<_>>(saved)

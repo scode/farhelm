@@ -2066,6 +2066,7 @@ dependencies = [
  "tracing",
  "unicode-segmentation",
  "url",
+ "uuid",
 ]
 
 [[package]]

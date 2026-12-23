@@ -107,13 +107,13 @@ supervisor sends apart from its queue, can make the view read that queue as empt
 
 Escape in an empty editor (no text, no chips and no upload under way) asks the supervisor to retract the newest held
 prompt the frame on screen showed, by its id, and only while it is still the newest shown. A press whose prompt has
-since gone, or whose newest prompt shown is one still on its way to the host's queue (which has no id yet), does nothing
-and is never reinterpreted as an interrupt. Chips or an upload under way without text block only the retraction, which
-would otherwise come back beside them as text alone: with nothing queued shown, Escape still interrupts. Ctrl+C never
-retracts. Each retraction, draft clear or interrupt needs a fresh press; ordinary copying, menu handling and typing are
-unchanged. An editor with no text keeps every Escape it acts on, a stale press, one whose take-back chips or an upload
-hold back and a held repeat included, but an idle one, with nothing queued shown or waiting and no interrupt to send or
-arm, goes on to close a tooltip or put focus help away (R-X7RG1, R-MJM9P).
+since gone, or whose newest prompt shown is one still on its way to the host's queue (which has no queue id yet), does
+nothing and is never reinterpreted as an interrupt. Chips or an upload under way without text block only the retraction,
+which would otherwise come back beside them as text alone: with nothing queued shown, Escape still interrupts. Ctrl+C
+never retracts. Each retraction, draft clear or interrupt needs a fresh press; ordinary copying, menu handling and
+typing are unchanged. An editor with no text keeps every Escape it acts on, a stale press, one whose take-back chips or
+an upload hold back and a held repeat included, but an idle one, with nothing queued shown or waiting and no interrupt
+to send or arm, goes on to close a tooltip or put focus help away (R-X7RG1, R-MJM9P).
 
 One retraction waits at a time, and presses while it waits send nothing more. The queue update that names its id as
 retracted confirms it, and the next draw puts the prompt's text and attachments back in the editor, a `/command` kept a

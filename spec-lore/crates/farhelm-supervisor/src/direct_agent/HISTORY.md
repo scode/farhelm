@@ -396,3 +396,15 @@ cited rule; nothing here is a current rule.
 - 2026-12-21 (R-AE47K): Format 6 keeps a waiting prompt's recording list in frozen driver state so taking the prompt
   back after adoption preserves the recording. Formats 1–5 never wrote that field. A saved transcript can lose a bad
   list without losing the prompt, including in the copy set aside during a load.
+
+## Prompt IDs
+
+- 2026-12-22 (R-AE47K, R-QEZRK, R-HADPJ): A waiting prompt keeps the ID its app gave it in format 7's frozen driver
+  state, so that an app reconnecting after a supervisor restart finds its own prompt in the queue. Format 7 had not been
+  released (no release tag's tree had its fixtures), so the optional field extends it in place instead of taking
+  format 8. The format 7 goldens written before that stay as they were, and a further one holds a turn with IDs. A
+  transcript event needs no reader of its own for a bad ID, since every ID is checked when it arrives and a bad one
+  therefore means a damaged checkpoint; source: plan direct-agent-prompt-ids.
+- 2026-12-22 (R-HCKBW, R-1RGP7): a refused prompt goes back to the viewer that sent it under its ID instead of as a
+  warning naming nothing. Refusals keep their own path and their bounded backlog, so one can still overtake the events
+  of an earlier input, or be dropped; source: plan direct-agent-prompt-ids.

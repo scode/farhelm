@@ -53,6 +53,7 @@ fn prompt(text: &str) -> DirectAgentInput {
         text: text.into(),
         attachments: Vec::new(),
         recordings: Vec::new(),
+        prompt_id: "prompt-1".to_string(),
     }
 }
 

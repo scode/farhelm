@@ -184,6 +184,8 @@ struct Harness<'a> {
     /// The test's side of the UI session's transfers, which hold each upload's answer (and each file check's) until
     /// the test gives it.
     transfers: FakeTransfers,
+    /// The ID of every prompt [`Harness::sent`] has reported, oldest first.
+    sent_ids: Vec<String>,
 }
 
 /// A bootstrapped app connected to the fake helm, listing session `s1` as a direct agent's, with a view of it drawn
@@ -234,6 +236,7 @@ fn harness_with(cx: &mut TestAppContext, more: Vec<CollectionState>) -> Harness<
         session: made_for,
         opened,
         transfers,
+        sent_ids: Vec::new(),
     }
 }
 
@@ -301,12 +304,26 @@ impl Harness<'_> {
     }
 
     /// The input the view sent since the last call, with whether it reached the attachment it was stamped for.
+    ///
+    /// A prompt's own ID is random, so it is checked here (a UUID no earlier prompt of this harness had, R-QEZRK) and
+    /// replaced with [`SENT_ID`], which is what the tests' expected inputs carry.
     fn sent(&mut self) -> Vec<(DirectAgentInput, bool)> {
-        self.fake()
-            .received()
+        let received = self.fake().received();
+        received
             .into_iter()
             .filter_map(|request| match request {
-                FakeDirectAgentRequest::Input { input, delivered } => Some((input, delivered)),
+                FakeDirectAgentRequest::Input {
+                    mut input,
+                    delivered,
+                } => {
+                    if let DirectAgentInput::SendPrompt { prompt_id, .. } = &mut input {
+                        assert!(uuid::Uuid::parse_str(prompt_id).is_ok(), "{prompt_id}");
+                        assert!(!self.sent_ids.contains(prompt_id), "{prompt_id} was reused");
+                        self.sent_ids
+                            .push(std::mem::replace(prompt_id, SENT_ID.to_owned()));
+                    }
+                    Some((input, delivered))
+                }
                 _ => None,
             })
             .collect()
@@ -379,6 +396,9 @@ impl Harness<'_> {
     }
 }
 
+/// The ID [`Harness::sent`] puts in place of the random one a prompt was sent with.
+const SENT_ID: &str = "sent";
+
 /// A prompt the user sent.
 fn send_prompt(text: &str) -> (DirectAgentInput, bool) {
     send_prompt_with(text, &[])
@@ -391,6 +411,7 @@ fn send_prompt_with(text: &str, attachments: &[&str]) -> (DirectAgentInput, bool
             text: text.into(),
             attachments: attachments.iter().map(|path| (*path).into()).collect(),
             recordings: Vec::new(),
+            prompt_id: SENT_ID.to_owned(),
         },
         true,
     )
@@ -410,6 +431,7 @@ fn user_prompt(text: &str) -> DirectAgentOutput {
         text: text.into(),
         attachments: Vec::new(),
         recordings: Vec::new(),
+        prompt_id: None,
     }
 }
 
@@ -433,6 +455,7 @@ fn queue(texts: &[&str], first: u64) -> Vec<farhelm_proto::direct_agent::QueuedP
             text: (*text).into(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: None,
         })
         .collect()
 }
@@ -503,6 +526,7 @@ fn prompts_prose_and_diffs_are_drawn_escaped(cx: &mut TestAppContext) {
                 text: "check \u{202e}gnp.exe".into(),
                 attachments: Vec::new(),
                 recordings: Vec::new(),
+                prompt_id: None,
             },
             DirectAgentOutput::AssistantTextDelta {
                 observed_at_ms: None,
@@ -1304,6 +1328,7 @@ fn enter_while_disconnected_is_refused_and_keeps_the_draft_and_chips(cx: &mut Te
                 text: "unsent".into(),
                 attachments: vec!["/srv/up/Cargo.toml".into()],
                 recordings: Vec::new(),
+                prompt_id: SENT_ID.to_owned(),
             },
             true
         )]
@@ -1420,13 +1445,14 @@ fn several_prompts_cut_off_by_a_reconnect_settle_against_the_snapshot(cx: &mut T
     assert!(walked.iter().any(|draft| draft == "d"), "{walked:?}");
 }
 
-/// Why: the host refuses a prompt past its queue's bounds (R-ATSYP), but its refusal reaches the app as a warning that
-/// cannot name the prompt, which would then show `sending…` until the next reconnect while its text was gone from the
+/// Why: the host refuses a prompt past its queue's bounds (R-ATSYP), but the app doesn't read yet which prompt a refusal
+/// names, so the prompt would show `sending…` until the next reconnect while its text was gone from the
 /// editor. The app checks the same bounds first, measuring as the host does, and keeps the draft.
 ///
 /// Spec: during a turn with the host holding 15 prompts, a 16th goes out and a 17th is refused with the queue-full
 /// note, its draft kept and nothing sent. With the host holding one escape-heavy prompt just under the byte bound, a
-/// prompt that takes the total past it is refused with the too-large note, its draft kept and nothing sent.
+/// prompt that would fill the rest exactly, and so is too large only for the ID it is sent with, is refused with the
+/// too-large note, its draft kept and nothing sent.
 #[gpui::test]
 fn a_full_host_queue_refuses_the_prompt_and_keeps_the_draft(cx: &mut TestAppContext) {
     use super::view::{QUEUE_FULL_TEXT, QUEUE_TOO_LARGE_TEXT};
@@ -1461,13 +1487,10 @@ fn a_full_host_queue_refuses_the_prompt_and_keeps_the_draft(cx: &mut TestAppCont
     }
     let mut h = harness(cx);
     let heavy = "\u{1}".repeat(21_800);
-    let added = "y".repeat(300);
-    let held = queued_prompt_bytes(&heavy, &[], &[]);
-    assert!(
-        held < DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES
-            && held + queued_prompt_bytes(&added, &[], &[]) > DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES,
-        "the premise: the held prompt fits and the new one takes the total past the bound"
-    );
+    let room = DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES
+        - queued_prompt_bytes(&heavy, &[], &[], None)
+        - queued_prompt_bytes("", &[], &[], None);
+    let added = "y".repeat(room);
     h.attach(holding(
         snapshot(Vec::new(), turn_one(), Vec::new()),
         &[heavy.as_str()],
@@ -1500,6 +1523,7 @@ fn a_retracted_prompt_returns_with_its_attachments(cx: &mut TestAppContext) {
             text: "look at this".into(),
             attachments: files.clone(),
             recordings: Vec::new(),
+            prompt_id: None,
         }],
     ));
     h.choose();
@@ -1608,6 +1632,7 @@ fn holding_screenshots(snapshot: DirectAgentOutput) -> DirectAgentOutput {
                 "/srv/up/c.png".into(),
             ],
             recordings: Vec::new(),
+            prompt_id: None,
         }],
     )
 }
@@ -1896,8 +1921,7 @@ fn a_cut_off_retraction_and_prompt_come_back_under_one_note(cx: &mut TestAppCont
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("b"));
 }
 
-/// Why: R-A70GF. A refusal reaches the viewer as a warning that names no prompt, so a refused prompt would show as
-/// sending until the next reconnect, and while it did, Escape would neither take back a queued prompt nor stop the
+/// Why: R-A70GF. The app doesn't read yet which prompt a refusal names, so a refused prompt would show as sending until the next reconnect, and while it did, Escape would neither take back a queued prompt nor stop the
 /// turn. Input on one attachment is handled in order, so once a later prompt settles, the earlier one was refused:
 /// it comes back to the editor, and Escape works again.
 ///
@@ -1936,8 +1960,8 @@ fn a_refused_prompt_comes_back_once_a_later_one_settles(cx: &mut TestAppContext)
 }
 
 /// Why: R-A70GF's accepted gap. With nothing sent after it, a refused prompt cannot be told from one still on its way,
-/// so it shows as sending until the next reconnect, and Escape, which cannot take back a prompt with no id yet, does
-/// nothing meanwhile. Ctrl+C never takes a prompt back, so it must still stop the turn.
+/// so it shows as sending until the next reconnect, and Escape, which cannot take back a prompt with no queue id
+/// yet, does nothing meanwhile. Ctrl+C never takes a prompt back, so it must still stop the turn.
 ///
 /// Spec: with the host holding `held` during a turn, `mine` goes out bound for the queue and the host answers with a
 /// warning only; `mine` still shows as sending, Escape sends nothing, and Ctrl+C sends `CancelTurn`.
@@ -2130,9 +2154,9 @@ fn a_prompt_handed_back_for_another_reason_keeps_it_in_the_note(cx: &mut TestApp
     );
 }
 
-/// Why: R-DBDAA. The newest waiting prompt on screen can be one still on its way to the host's queue, which has no id
-/// to take it back by yet. Taking back the older held prompt instead would take the wrong one, and cancelling the turn
-/// would be worse; the press does nothing, and once the host lists the prompt Escape takes it back.
+/// Why: R-DBDAA. The newest waiting prompt on screen can be one still on its way to the host's queue, which has no
+/// queue id to take it back by yet. Taking back the older held prompt instead would take the wrong one, and cancelling
+/// the turn would be worse; the press does nothing, and once the host lists the prompt Escape takes it back.
 ///
 /// Spec: with the host holding `held` during a turn, `mine` goes out, bound for the queue, and Escape sends nothing;
 /// once the host's update lists `mine` after `held`, Escape asks for `mine` back.
@@ -2335,10 +2359,11 @@ fn a_ready_relay_is_interruptible_without_a_local_send(cx: &mut TestAppContext) 
     assert!(h.sent().is_empty());
 }
 
-/// A viewer gets the refusal as a warning with no prompt identity (R-A70GF).
+/// The host's refusal of a prompt. It names the prompt, which the app doesn't read yet and so draws as a warning
+/// (R-A70GF).
 fn refusal_warning() -> DirectAgentOutput {
-    DirectAgentOutput::Notice {
-        kind: NoticeKind::Warning,
+    DirectAgentOutput::PromptRefused {
+        prompt_id: SENT_ID.into(),
         text: "Input refused".into(),
     }
 }
@@ -2802,6 +2827,7 @@ fn a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent(
             text: "deploy it".into(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            prompt_id: None,
         }],
         None,
         Vec::new(),
@@ -4012,6 +4038,7 @@ fn an_attachment_only_prompt_cut_off_is_never_taken_for_an_earlier_one(cx: &mut 
         text: String::new(),
         attachments: vec!["/srv/up/Cargo.toml".into()],
         recordings: Vec::new(),
+        prompt_id: None,
     };
     let mut h = harness(cx);
     h.attach(snapshot(vec![earlier.clone()], None, Vec::new()));
@@ -4048,6 +4075,7 @@ fn an_attachment_only_prompt_cut_off_is_never_taken_for_an_earlier_one(cx: &mut 
                 text: String::new(),
                 attachments: vec!["/srv/up/Cargo-2.toml".into()],
                 recordings: Vec::new(),
+                prompt_id: None,
             },
         ],
         None,
@@ -4083,6 +4111,7 @@ fn an_attachment_only_prompt_cut_off_is_never_taken_for_a_held_one(cx: &mut Test
             text: String::new(),
             attachments: vec!["/srv/up/Cargo.toml".into()],
             recordings: Vec::new(),
+            prompt_id: None,
         }],
     ));
 
@@ -4132,6 +4161,7 @@ fn a_restart_names_an_attachment_only_prompt_rather_than_taking_it_for_an_earlie
                     text: String::new(),
                     attachments: vec!["/srv/up/Cargo.toml".into()],
                     recordings: Vec::new(),
+                    prompt_id: None,
                 }],
                 None,
                 Vec::new(),
@@ -4815,6 +4845,7 @@ fn enter_sends_an_attachment_only_draft_rather_than_answering(cx: &mut TestAppCo
                 text: String::new(),
                 attachments: vec!["/srv/up/Cargo.toml".into()],
                 recordings: Vec::new(),
+                prompt_id: SENT_ID.to_owned(),
             },
             true
         )],
@@ -6928,6 +6959,7 @@ fn up_and_down_walk_the_prompt_history_back_to_the_draft(cx: &mut TestAppContext
         text: "first".into(),
         attachments: Vec::new(),
         recordings: Vec::new(),
+        prompt_id: None,
     });
     h.cx.simulate_input("draft");
     settle(h.cx);
@@ -7416,6 +7448,7 @@ fn ctrl_c_over_an_empty_recalled_entry_keeps_the_walk(cx: &mut TestAppContext) {
             text: String::new(),
             attachments: vec!["/srv/up/f.txt".into()],
             recordings: Vec::new(),
+            prompt_id: None,
         }],
     ));
     h.choose();
@@ -7599,6 +7632,7 @@ fn a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft(cx: &mut T
             text: String::new(),
             attachments: vec!["/srv/up/f.txt".into()],
             recordings: Vec::new(),
+            prompt_id: None,
         }],
     ));
     h.choose();
@@ -8324,6 +8358,7 @@ fn recorded_prompt(
                 duration_ms: 6_000,
                 instruction,
             }],
+            prompt_id: SENT_ID.to_owned(),
         },
         true,
     )
@@ -8335,13 +8370,15 @@ fn recorded_prompt(
 fn recording_metadata_counts_toward_the_queue_limit(cx: &mut TestAppContext) {
     use farhelm_proto::direct_agent::{DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, queued_prompt_bytes};
     let path = "/srv/voice.wav";
-    let plain = queued_prompt_bytes("Listen", &[path.into()], &[]);
+    // Counting an ID as long as the one the view will make, so that only the recording is over the bound.
+    let id = uuid::Uuid::nil().to_string();
+    let plain = queued_prompt_bytes("Listen", &[path.into()], &[], Some(&id));
     let remaining =
-        DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES - plain - queued_prompt_bytes("", &[], &[]);
+        DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES - plain - queued_prompt_bytes("", &[], &[], None);
     // Each control character costs six JSON bytes. Keep the actual text under the prompt cap.
     let held = "\u{1}".repeat(remaining / 6) + &"x".repeat(remaining % 6);
     assert_eq!(
-        queued_prompt_bytes(&held, &[], &[]) + plain,
+        queued_prompt_bytes(&held, &[], &[], None) + plain,
         DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES
     );
     let mut h = harness(cx);
@@ -8433,6 +8470,7 @@ fn voice_preserves_the_draft_set_aside_during_a_walk(cx: &mut TestAppContext) {
             text: String::new(),
             attachments: vec!["/srv/previous".into()],
             recordings: Vec::new(),
+            prompt_id: None,
         }],
         None,
         Vec::new(),
@@ -8622,6 +8660,7 @@ fn retracted_recording_follows_the_escaped_command_name(cx: &mut TestAppContext)
                 duration_ms: 6_000,
                 instruction: Some(range.clone()),
             }],
+            prompt_id: None,
         }],
     ));
     h.choose();
@@ -8674,6 +8713,7 @@ fn a_cut_off_recording_survives_handback_and_remount(cx: &mut TestAppContext) {
         text: "éRead".into(),
         attachments: vec!["/srv/a.wav".into()],
         recordings: Vec::new(),
+        prompt_id: None,
     });
     assert!(h.in_flight().is_empty());
     keys(h.cx, "up");
@@ -8815,6 +8855,7 @@ fn a_dropped_file_rides_the_next_prompt_as_a_removable_chip(cx: &mut TestAppCont
                 text: "look at this".into(),
                 attachments: vec!["/srv/up/Cargo.toml".into()],
                 recordings: Vec::new(),
+                prompt_id: SENT_ID.to_owned(),
             },
             true
         )]
@@ -8824,6 +8865,7 @@ fn a_dropped_file_rides_the_next_prompt_as_a_removable_chip(cx: &mut TestAppCont
         text: "look at this".into(),
         attachments: vec!["/srv/up/Cargo.toml".into()],
         recordings: Vec::new(),
+        prompt_id: None,
     });
     // Its turn runs and ends, as the supervisor relays every prompt's, so the next prompt may go.
     h.send(turn_one_started());
@@ -9439,6 +9481,7 @@ fn a_shortened_path_discloses_before_its_first_check() {
                     text: path.into(),
                     attachments: vec![path.into()],
                     recordings: Vec::new(),
+                    prompt_id: None,
                 },
                 DirectAgentOutput::AssistantTextDelta {
                     observed_at_ms: None,
@@ -9586,6 +9629,7 @@ fn approvals_and_literal_rows_keep_paths_exact(cx: &mut TestAppContext) {
                     format!("{path}\u{202e} notes.txt"),
                 ],
                 recordings: Vec::new(),
+                prompt_id: None,
             },
             DirectAgentOutput::ThoughtDelta { text: path.into() },
             DirectAgentOutput::Notice {
@@ -11254,6 +11298,7 @@ impl Harness<'_> {
                     text: text.into(),
                     attachments: paths,
                     recordings: Vec::new(),
+                    prompt_id: SENT_ID.to_owned(),
                 },
                 true
             )]
@@ -11795,6 +11840,7 @@ fn submitting_leaves_outstanding_uploads_for_the_next_draft(cx: &mut TestAppCont
         text: "first".into(),
         attachments: paths,
         recordings: Vec::new(),
+        prompt_id: None,
     });
     h.send(turn_one_started());
     h.send(turn_one_done());
@@ -15318,6 +15364,7 @@ fn clear_leaves_the_count_to_the_host(cx: &mut TestAppContext) {
                     text: "same".into(),
                     attachments: vec!["/srv/old".into()],
                     recordings: Vec::new(),
+                    prompt_id: SENT_ID.to_owned(),
                 },
                 true
             ),
@@ -15375,6 +15422,7 @@ fn clear_leaves_the_count_to_the_host(cx: &mut TestAppContext) {
                 text: "same".into(),
                 attachments: vec!["/srv/new".into()],
                 recordings: Vec::new(),
+                prompt_id: SENT_ID.to_owned(),
             },
             true
         )]
@@ -24788,6 +24836,7 @@ fn ctrl_c_leaves_no_pick_over_the_draft_it_empties(cx: &mut TestAppContext) {
                 text: String::new(),
                 attachments: vec!["/srv/keep".into()],
                 recordings: Vec::new(),
+                prompt_id: SENT_ID.to_owned(),
             },
             true
         )],
@@ -25759,22 +25808,24 @@ fn another_viewers_prompt_reads_sending_from_its_echo(cx: &mut TestAppContext) {
     assert!(h.activity_painted().starts_with(&moving("Working")));
 }
 
-/// Why: R-A70GF and R-F20D9. The host refuses a prompt with a warning that names none, so without this the line would
-/// say `Sending` and keep moving over a prompt nothing is happening to. The warning proves nothing about the prompt,
+/// Why: R-A70GF and R-F20D9. The app draws a refused prompt's reason as a warning without reading which prompt it names,
+/// so without this the line would say `Sending` and keep moving over a prompt nothing is happening to. The warning proves nothing about the prompt,
 /// though, so everything else that waits for its fate has to stay as it was.
 ///
-/// Spec: with a prompt on its way to an idle agent, a live warning, an error and a lost-output notice each make the
-/// line `● Ready` with no animation held. The `sending…` row stays, and Escape and Ctrl+C each still interrupt the
+/// Spec: with a prompt on its way to an idle agent, a refusal, whose reason shows, and a live warning, an error and a
+/// lost-output notice each make the line `● Ready` with no animation held. The `sending…` row stays, and Escape and Ctrl+C each still interrupt the
 /// turn the prompt may be about to start, as they do before the warning. An informational notice and checkout output
 /// leave the line saying `Sending`.
 #[gpui::test]
 fn a_warning_ends_sending_and_leaves_the_prompt_unsettled(cx: &mut TestAppContext) {
+    // `None` is the host's refusal of the prompt.
     let ends = [
-        (NoticeKind::Warning, true),
-        (NoticeKind::Error, true),
-        (NoticeKind::OutputLost, true),
-        (NoticeKind::Info, false),
-        (NoticeKind::CheckoutPrep, false),
+        (None, true),
+        (Some(NoticeKind::Warning), true),
+        (Some(NoticeKind::Error), true),
+        (Some(NoticeKind::OutputLost), true),
+        (Some(NoticeKind::Info), false),
+        (Some(NoticeKind::CheckoutPrep), false),
     ];
     for (kind, ended) in ends {
         let mut app = cx.new_app();
@@ -25784,7 +25835,14 @@ fn a_warning_ends_sending_and_leaves_the_prompt_unsettled(cx: &mut TestAppContex
         h.submit("work");
         assert_eq!(h.sent(), [send_prompt("work")]);
         assert_eq!(h.activity_painted(), moving("Sending"), "the premise");
-        h.notice(kind);
+        match kind {
+            Some(kind) => h.notice(kind),
+            None => {
+                h.send(refusal_warning());
+                let rows = h.painted().1;
+                assert!(rows.iter().any(|row| row == "Input refused"), "{rows:?}");
+            }
+        }
         let expected = if ended {
             ACTIVITY_READY.shown()
         } else {
@@ -26617,12 +26675,14 @@ fn a_held_prompt_of_attachments_alone_is_named_by_its_files(cx: &mut TestAppCont
                 text: String::new(),
                 attachments: vec!["/srv/up/report.pdf".into()],
                 recordings: Vec::new(),
+                prompt_id: None,
             },
             farhelm_proto::direct_agent::QueuedPrompt {
                 id: 2,
                 text: " \n".into(),
                 attachments: vec!["/srv/up/a.png".into(), "/srv/up/b.png".into()],
                 recordings: Vec::new(),
+                prompt_id: None,
             },
         ],
     ));
@@ -28879,6 +28939,7 @@ fn a_recording_copies_only_what_it_discloses(cx: &mut TestAppContext) {
             duration_ms: 6_100,
             instruction: Some(0..10),
         }],
+        prompt_id: None,
     };
     h.attach(snapshot(vec![prompt, long_reply(1)], None, Vec::new()));
     assert_eq!(h.rows().len(), 2);
@@ -28914,6 +28975,7 @@ fn waiting_recordings_name_the_users_text_first(cx: &mut TestAppContext) {
             duration_ms: 65_000,
             instruction,
         }],
+        prompt_id: None,
     };
     let mut mixed = prompt(4, "", None);
     mixed.attachments.push("/uploads/notes.md".into());

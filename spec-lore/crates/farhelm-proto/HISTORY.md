@@ -234,5 +234,11 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   marking the unknown on the wire so that provisional unknowns keep protecting cached statuses; source: the maintainer's
   triage of `trailing-exited-unusable-direct-agent-delete-deadlock` and planning answers of 2026-12-22 for the
   `exited-unusable-direct-agent-unknown` plan.
+- 2026-12-22 (R-QEZRK, R-6A50T, R-MG4R6, R-7KWMV, R-BHMV9): Protocol 114 requires an ID on every prompt sent to a direct
+  agent. The supervisor returns it on the held prompt, the `UserPrompt` and the new live `PromptRefused`, whose tag an
+  older viewer cannot read. A refusal used to be a warning that named no prompt. The app relies on the ID coming back,
+  so a field that merely decoded without one would not have been enough: a supervisor that ignored it would leave every
+  prompt unanswered. It also counts toward the queue's measure. The maintainer decided on the ID, with the supervisor
+  naming it in its answers and history; source: plan direct-agent-prompt-ids.
 
 retired: R-DPFP7

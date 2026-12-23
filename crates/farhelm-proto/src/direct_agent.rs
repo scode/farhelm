@@ -37,8 +37,8 @@
 //!
 //! Every string an output message carries came from the agent or the host. Nothing here escapes it: the desktop app
 //! renders all of it, structured controls and transcript prose alike, through its host-text escaping (R-07RYQ).
-//! Identifiers (tool call, request, option, mode, configuration and command IDs) are opaque, refused when they hold
-//! control characters, and only ever echoed back.
+//! Identifiers (prompt, tool call, request, option, mode, configuration and command IDs) are opaque, refused when they
+//! hold control characters, and only ever echoed back.
 
 use serde::{Deserialize, Serialize};
 
@@ -66,7 +66,7 @@ pub const DIRECT_AGENT_MAX_RECORDING_MS: u64 = 600_000;
 /// The longest attachment path: the common `PATH_MAX`.
 pub const DIRECT_AGENT_MAX_PATH_BYTES: usize = 4096;
 
-/// The longest opaque identifier (tool call, permission request, option, mode, configuration and command IDs).
+/// The longest opaque identifier (prompt, tool call, permission request, option, mode, configuration and command IDs).
 pub const DIRECT_AGENT_MAX_ID_BYTES: usize = 256;
 
 /// The longest short label: a tool call's title, an option's or mode's name, a command's description.
@@ -96,14 +96,16 @@ pub const DIRECT_AGENT_MAX_QUEUED_PROMPTS: usize = 16;
 pub const DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES: usize = 128 * 1024;
 
 /// Count the checkpoint entry's JSON bytes against [`DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES`].
-/// An empty attachment list is written. An empty recording list is omitted.
+/// An empty attachment list is written. An empty recording list is omitted, and so is an absent prompt ID.
 ///
 /// The viewer checks this before clearing the draft. It must agree with the supervisor to the byte,
-/// including JSON escapes (a control character can take six bytes).
+/// including JSON escapes (a control character can take six bytes) and the ID the viewer is about to send:
+/// leaving the ID out would let the viewer give up a draft that the supervisor then refuses for its size.
 pub fn queued_prompt_bytes(
     text: &str,
     attachments: &[String],
     recordings: &[PromptRecording],
+    prompt_id: Option<&str>,
 ) -> usize {
     /// The measured shape. Field order matters for nothing but readability; JSON length does not depend on it.
     #[derive(Serialize)]
@@ -112,11 +114,14 @@ pub fn queued_prompt_bytes(
         attachments: &'a [String],
         #[serde(skip_serializing_if = "<[PromptRecording]>::is_empty")]
         recordings: &'a [PromptRecording],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        prompt_id: Option<&'a str>,
     }
     serde_json::to_vec(&Measured {
         text,
         attachments,
         recordings,
+        prompt_id,
     })
     .map_or(usize::MAX, |bytes| bytes.len())
 }
@@ -158,7 +163,13 @@ macro_rules! bound {
 ///
 /// An attach's catch-up is one [`DirectAgentOutput::Snapshot`], then the ordinary `ReplayComplete` marker, then live
 /// events. The snapshot carries the current phase, queue and turn, so its transcript excludes snapshots and the
-/// live-only [`DirectAgentOutput::PhaseChanged`], [`DirectAgentOutput::QueueUpdated`] and [`DirectAgentOutput::TurnUncertain`].
+/// live-only [`DirectAgentOutput::PhaseChanged`], [`DirectAgentOutput::QueueUpdated`] and
+/// [`DirectAgentOutput::TurnUncertain`]. It excludes [`DirectAgentOutput::PromptRefused`] too, which answers one
+/// viewer and is no part of the conversation.
+///
+/// Every answer to a [`DirectAgentInput::SendPrompt`] names the prompt by the `prompt_id` it was sent with: the
+/// queue's [`QueuedPrompt`], the [`DirectAgentOutput::UserPrompt`] and the refusal. That ID is how a viewer tells its
+/// own prompts apart from each other, from another viewer's and from history with the same words (R-A70GF).
 ///
 /// Optional times are Unix milliseconds when the supervisor observed the event live. A missing time stays unknown.
 /// Replaying a conversation, catching up with a host's journal or drawing an event never dates it.
@@ -177,7 +188,20 @@ pub enum DirectAgentOutput {
         /// Only an echo of a viewer's prompt can have recordings. Replay can't establish their origin.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         recordings: Vec<PromptRecording>,
+        /// The ID the prompt was sent with ([`DirectAgentInput::SendPrompt`]), or the supervisor's own for a prompt
+        /// from another agent. Absent for a launch's first prompt, for history a load replays (the agent never saw
+        /// the ID, so it can't give it back) and for a prompt recorded by a build from before prompts had IDs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prompt_id: Option<String>,
     },
+    /// The supervisor took no part of the prompt this viewer sent as `prompt_id`: it neither queued it nor gave it to
+    /// the agent. `text` is the reason, for the user. Any other refused input is a plain warning
+    /// [`DirectAgentOutput::Notice`].
+    ///
+    /// Live only, and sent only to the viewer whose prompt it was: [`DirectAgentOutput::validate`] refuses it inside
+    /// a snapshot's transcript. It says nothing about any other prompt, since it can overtake the answers to earlier
+    /// ones (R-HCKBW), and one can go missing when a viewer sends faster than its refusals go out (R-1RGP7).
+    PromptRefused { prompt_id: String, text: String },
     /// More of the agent's visible reply.
     AssistantTextDelta {
         text: String,
@@ -396,6 +420,12 @@ pub struct QueuedPrompt {
     pub attachments: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recordings: Vec<PromptRecording>,
+    /// The ID the prompt was sent with ([`DirectAgentInput::SendPrompt`]), or the supervisor's own for a prompt from
+    /// another agent. Unlike `id`, it stays the same when the supervisor restarts and for the prompt's
+    /// [`DirectAgentOutput::UserPrompt`], so it is how a viewer recognizes its prompt after a reconnect. Absent for a
+    /// prompt queued by a build from before prompts had IDs. A retraction never quotes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_id: Option<String>,
 }
 
 /// A turn in progress, as a snapshot reports it.
@@ -677,7 +707,7 @@ impl DirectAgentOutput {
                 }
                 check_list("queued prompts", snapshot.queued_prompts.len())?;
                 for prompt in &snapshot.queued_prompts {
-                    validate_prompt(&prompt.text, &prompt.attachments, &prompt.recordings)?;
+                    prompt.validate()?;
                 }
                 if snapshot.transcript.len() > DIRECT_AGENT_MAX_SNAPSHOT_EVENTS {
                     return Err(bound!(
@@ -707,6 +737,10 @@ impl DirectAgentOutput {
                                 "a snapshot's transcript holds a turn uncertainty update"
                             ));
                         }
+                        // A refusal answers one viewer about a prompt that never entered the conversation.
+                        DirectAgentOutput::PromptRefused { .. } => {
+                            return Err(bound!("a snapshot's transcript holds a prompt refusal"));
+                        }
                         _ => event.validate()?,
                     }
                 }
@@ -715,7 +749,14 @@ impl DirectAgentOutput {
                 text,
                 attachments,
                 recordings,
-            } => validate_prompt(text, attachments, recordings)?,
+                prompt_id,
+            } => {
+                validate_prompt(text, attachments, recordings)?;
+                check_prompt_id(prompt_id.as_deref())?;
+            }
+            DirectAgentOutput::PromptRefused { prompt_id, .. } => {
+                check_prompt_id(Some(prompt_id))?;
+            }
             DirectAgentOutput::AssistantTextDelta { .. }
             | DirectAgentOutput::ThoughtDelta { .. }
             | DirectAgentOutput::Notice { .. }
@@ -779,11 +820,19 @@ impl DirectAgentOutput {
             DirectAgentOutput::QueueUpdated { prompts, .. } => {
                 check_list("queued prompts", prompts.len())?;
                 for prompt in prompts {
-                    validate_prompt(&prompt.text, &prompt.attachments, &prompt.recordings)?;
+                    prompt.validate()?;
                 }
             }
         }
         Ok(())
+    }
+}
+
+impl QueuedPrompt {
+    /// Check a held prompt the way its echo will be checked, the ID included.
+    fn validate(&self) -> Result<(), DirectAgentError> {
+        validate_prompt(&self.text, &self.attachments, &self.recordings)?;
+        check_prompt_id(self.prompt_id.as_deref())
     }
 }
 
@@ -913,6 +962,11 @@ pub enum DirectAgentInput {
         attachments: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         recordings: Vec<PromptRecording>,
+        /// The sender's name for this prompt, unique across apps and sends: the desktop app makes a random UUID for
+        /// each. The supervisor returns it unchanged in every answer about the prompt and never gives it to the
+        /// agent. It doesn't look for repeats, since nothing is ever sent twice (R-PXT0D). Required: a viewer that
+        /// left it out could not tell what became of its prompt.
+        prompt_id: String,
     },
     /// Cancel the turn in progress. Nothing happens when none is.
     CancelTurn,
@@ -973,7 +1027,11 @@ impl DirectAgentInput {
                 text,
                 attachments,
                 recordings,
-            } => validate_prompt(text, attachments, recordings),
+                prompt_id,
+            } => {
+                validate_prompt(text, attachments, recordings)?;
+                check_prompt_id(Some(prompt_id))
+            }
             DirectAgentInput::CancelTurn
             | DirectAgentInput::NewConversation
             | DirectAgentInput::RetractQueued { .. } => Ok(()),
@@ -1095,6 +1153,12 @@ fn check_id(name: &str, id: &str) -> Result<(), DirectAgentError> {
         return Err(bound!("{name} holds a control character"));
     }
     Ok(())
+}
+
+/// Check the ID a prompt was sent with, wherever one appears. None is fine: some prompts have no sender's ID
+/// ([`DirectAgentOutput::UserPrompt`]).
+fn check_prompt_id(id: Option<&str>) -> Result<(), DirectAgentError> {
+    id.map_or(Ok(()), |id| check_id("prompt id", id))
 }
 
 /// Check a short label's length. Its characters are the renderer's to escape.

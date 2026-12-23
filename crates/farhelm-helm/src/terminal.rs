@@ -2271,6 +2271,7 @@ mod tests {
             text: "go on".into(),
             attachments: vec![],
             recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
         }
         .encode()
         .unwrap();

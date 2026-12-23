@@ -2414,6 +2414,9 @@ fn prompt_direct_agent(entry: &SessionEntry, prompt: &str) -> anyhow::Result<()>
             text: prompt.to_string(),
             attachments: Vec::new(),
             recordings: Vec::new(),
+            // No app sent this one, so the supervisor names it. Nothing
+            // waits for the ID to come back.
+            prompt_id: uuid::Uuid::new_v4().to_string(),
         })
         .map_err(|reason| RequestError::new(ErrorKind::Conflict, reason).into())
 }
