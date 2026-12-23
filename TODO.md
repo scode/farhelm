@@ -69,7 +69,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   [work group plan](efforts/direct-agent-experience.md#compact-work-groups) for Antigravity. Match the
   [approved interactive reference](https://snippets.scode.org/s/farhelm-work-groups/) through submission, retry,
   inspection and completion. Keep answers and anything needing attention visible. Compare the real pane with the
-  reference at both widths, including after reattachment. Effort: `efforts/direct-agent-experience.md`.
+  reference at both widths, including after reattachment. Effort: `efforts/direct-agent-experience.md`. Plan:
+  `plans/queue/direct-agent-compact-work-groups.md`.
 
 - **Move total turn time next to the pinned working indicator.** Show `Working (1m 5s)` in the Farhelm interface. Add
   the current tool's elapsed time beside its title after five seconds. No breakdown or new hover. Follow the
@@ -79,14 +80,16 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 - **Rename Antigravity (ACP) to Antigravity (Farhelm).** Use the new display name throughout the UI and in
   human-readable CLI output. Update the display-name contract and tests. Keep the experimental marking, existing CLI
   selectors, saved launches and ACP behavior intact. Leave Antigravity (TUI) and all other terminal names alone. See
-  [the naming decision](efforts/direct-agent-experience.md#what-to-call-the-two-interfaces).
+  [the naming decision](efforts/direct-agent-experience.md#what-to-call-the-two-interfaces). Plan:
+  `plans/queue/rename-antigravity-farhelm.md`.
 
 - **Make bulk Delete of marked sessions ask about open terminal tabs even when Skip session confirmations is on.**
   Delete's confirmation policy should not differ depending on whether you click Delete from a row, header, or shortcut
   versus from the marked-sessions bar. Keep the regular Delete policy — always ask to confirm before deleting a session
   with open terminal tabs, even with Skip session confirmations enabled — and apply it consistently to bulk Delete of
   marked sessions as well (whether one session or several are marked), removing the bulk-Delete exception from `R-PAD9D`
-  and updating the Settings help text to match. From plan `skip-confirmations-help-single`.
+  and updating the Settings help text to match. From plan `skip-confirmations-help-single`. Plan:
+  `plans/queue/bulk-delete-open-tabs-confirm.md`.
 
 The entries below come from the
 [2026-12-22 improvement assessment](lore/2026-12-22-structural-improvement-assessment.md), which holds the evidence, the
