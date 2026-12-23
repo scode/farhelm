@@ -14630,8 +14630,9 @@ impl Supervisor {
             // runtime catching up with its host's tail reads connecting). A
             // failed write or a report arriving during the store read
             // can also leave an accepted identity ahead of the row.
-            // Error by itself is fine, even with a live process, when
-            // the displayed Delete guard allows stopping it.
+            // A run that failed is fine, even with a live process, when
+            // the displayed Delete guard allows stopping it. A launch error
+            // beside a run that hasn't is refused last, below (R-M429Y).
             let status = &reading.status;
             // A retrying runtime gets the refusal Stop and Restart give it,
             // which names a socket directory that holds it back (R-0GZCQ),
@@ -14680,12 +14681,26 @@ impl Supervisor {
         // A direct agent can rule out continuing a conversation an
         // earlier run captured. Its stored offer alone would say Resume.
         if snapshot.restart_offer.can_restart()
-            && !reading.is_some_and(|reading| reading.continues_none)
+            && !(reading.as_ref()).is_some_and(|reading| reading.continues_none)
         {
             info.restart_offer = snapshot.restart_offer;
         }
         if let Some(reason) = info.bulk_replace_refusal(guard) {
             return Err(RequestError::new(ErrorKind::Conflict, reason));
+        }
+        // The row counts as ended, so a run still going without a failure of
+        // its own counts only because of the launch error recorded beside
+        // it: Stop recorded the failure before the runtime read the agent's
+        // exit, or a restarted supervisor has more of the run's output to
+        // take in. Its agent can still name a conversation, whatever the
+        // guard allows stopping (R-M429Y). Both cases pass once the exit is
+        // read. This comes last, so a session that is plainly running keeps
+        // the refusal that says so.
+        if reading.is_some_and(|reading| {
+            reading.status.agent_running() == Some(true)
+                && (reading.status.core).is_none_or(|core| core.error.is_none())
+        }) {
+            return Err(uncertain());
         }
         Ok(())
     }

@@ -506,10 +506,6 @@ consequences.
   — A second stationary click on a covered or clipped file link in a direct-agent transcript clears the refusal and
   stays silent instead of refusing again.
 
-- [`trailing-direct-close-if-drops-retained-core-status.md`](trailing-direct-close-if-drops-retained-core-status.md) —
-  close_if() builds ClosingReading without the retained published CoreStatus after drop_core_and_viewers(), bypassing
-  run_id agreement in stopped_direct_refusal().
-
 - [`trailing-direct-lines-feed-overlong-whole-json.md`](trailing-direct-lines-feed-overlong-whole-json.md) — Lines::feed
   re-buffers and can accept trailing JSON objects from discarded overlong stdout lines.
 

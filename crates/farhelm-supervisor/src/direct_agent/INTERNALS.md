@@ -99,6 +99,7 @@ That new connection is a contact like any other: a runtime already closed when t
 the socket directory is checked first (R-9K9QQ), a refusal ending the connection as any refused reconnect does.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_close_after_the_run_was_dropped_still_compares_the_run_it_showed,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_flooding_agent_is_read_again_once_it_reads_its_input,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_fresh_run_starts_its_protocol_and_serves_viewers,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_refused_reconnect_must_identify_the_same_run_as_the_retained_error,
@@ -338,6 +339,7 @@ exists; its launch record stays for the next Restart or Delete (R-SQ6T4). The se
 and load are R-TK73X's.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refused_over_another_runs_host_says_delete_is_blocked_too,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_whose_sweep_fails_keeps_the_replacement_and_says_why,
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_resumes_with_session_resume_keeping_the_carried_transcript,
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_falls_back_to_session_load_when_resume_is_not_advertised,

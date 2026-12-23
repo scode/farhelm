@@ -3562,7 +3562,8 @@ fn a_restart_carries_the_prompts_still_held() {
 /// Specified: with a witnessed exit in its core, a runtime that refused its
 /// host for good cannot tell whether its agent runs and says the host was
 /// refused, both before it is closed and in `close_if`'s reading and the
-/// published status afterwards.
+/// published status afterwards. The runtime dropped its core with the
+/// refusal, so that reading takes the exit from the status the runtime kept.
 #[test]
 fn closing_a_runtime_that_refused_its_host_never_reports_its_agent_ended() {
     let cannot_tell = |status: &DirectStatus| {
@@ -3573,17 +3574,8 @@ fn closing_a_runtime_that_refused_its_host_never_reports_its_agent_ended() {
     };
     let mut core = idle_with_history();
     core.on_exited(ChildExit::Code(1), 10);
-    let handle = DirectAgentHandle::reporting(DirectStatus {
-        link: Link::Unavailable {
-            reason: "its checkpoint was refused".to_string(),
-            stopped: Some(Stopped::Unusable),
-            run_id: None,
-        },
-        core: Some(core.status()),
-    });
-    // A runtime drops its core as it publishes the refusal. This one keeps
-    // it, so that `close_if` reads the exit from it.
-    handle.shared.state.lock().expect("state").core = Some(core);
+    let handle = serving(core);
+    retire(&handle.shared, refused_for_good());
     cannot_tell(&handle.status());
 
     handle.close();
@@ -3595,6 +3587,39 @@ fn closing_a_runtime_that_refused_its_host_never_reports_its_agent_ended() {
     // What the runtime's task publishes once it notices the close (`run`).
     set_closed(&handle.shared);
     cannot_tell(&handle.status());
+}
+
+/// Why: when a reconnect finds a host it can't use at the session's
+/// socket, that host may hold another run than the one the session last
+/// showed. Restart's refusal then has to say that Delete is blocked as well,
+/// which it decides from whether both name one run (R-KMFRF, R-BQ832). The
+/// check at the close used to forget the shown run once it was dropped, so
+/// the other host's run passed for it.
+///
+/// Specified: a runtime that dropped run A for a host refused for good reads,
+/// at the close, the same status it publishes. A host naming A gives A, and
+/// one naming run B gives no run.
+#[test]
+fn a_close_after_the_run_was_dropped_still_compares_the_run_it_showed() {
+    let run = |id: u8| Some(FailedRun::Id([id; 16]));
+    for (found, named) in [(run(1), run(1)), (run(2), None)] {
+        let mut core = idle_with_history();
+        core.run_id = run(1);
+        let handle = serving(core);
+        retire(
+            &handle.shared,
+            Link::Unavailable {
+                reason: "its checkpoint was refused".to_string(),
+                stopped: Some(Stopped::NewerCheckpoint),
+                run_id: found,
+            },
+        );
+        let reading = handle
+            .close_if(|_| false)
+            .expect_err("the reading is what this looks at");
+        assert_eq!(reading.status, handle.status());
+        assert_eq!(reading.status.run_id(), named);
+    }
 }
 
 /// The id the core's catch-up snapshot gives its oldest held prompt.
