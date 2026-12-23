@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`parked-direct-agent-escape-disarm`](reports/parked-direct-agent-escape-disarm.report.md) landed 2026-12-23 in #5992: Clear DirectAgentView::escape_frame in tab_hidden so Escape cannot act on an unshown frame after switching tabs or parking a session.
 - [`readoption-placeholder-adopted-process`](reports/readoption-placeholder-adopted-process.report.md) landed 2026-12-23 in #5983: Add HostTerminal::is_startup_placeholder() (placeholder && adopted.is_none()) for teardown/settlement sites, update R-6EKEX and R-NNGTQ, and add checkouts/trash to service/sweep/CONTRACT.md.
 - [`config-import-recipe-build-generation`](reports/config-import-recipe-build-generation.report.md) landed 2026-12-23 in #5987: Add a monotonic import_generation counter on environment::build::Registry incremented on committed import and checked under lock across Tensorlake and Podman recipe build/prepare admissions.
 - [`recipe-claude-legacy-credential-cleanup`](reports/recipe-claude-legacy-credential-cleanup.report.md) landed 2026-12-23 in #5986: Update apply_agent_environment's sync_file gate so unknown on-disk Claude or Codex launch slots always reconcile even when a failed legacy settings cleanup withholds that agent's stamp.
