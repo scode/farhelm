@@ -4504,6 +4504,33 @@ mod voice {
         assert_delivery(&mut fleet, answer, false, "composing at Send");
     }
 
+    /// The user can also start composing after Send, while the recorder still owes its last buffer. If
+    /// they give the text up during the upload, the look at Send came too early and the one at delivery
+    /// comes too late. The handover for upload is the only check that can catch it (R-D30DP).
+    #[gpui::test]
+    fn voice_composition_at_the_handover_suppresses_enter(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        listen(&mut fleet, &mic, 0);
+        fleet.cx.update(|window, cx| controller::send(window, cx));
+        settle(fleet.cx);
+        assert_draining(&mut fleet, &mic, 0, &mut transfers);
+        let terminal = fleet.cx.update(|_, cx| {
+            let (_, set) = fleet.pane.read(cx).voice_set(cx).unwrap();
+            set.read(cx).shown().unwrap().clone()
+        });
+        fleet.cx.update(|window, cx| {
+            assert!(!terminal.read(cx).is_composing(window));
+        });
+        terminal.update(fleet.cx, |terminal, _| terminal.mark_text("に"));
+        let answer = hand_off(&mut fleet, &mic, 0, false, &mut transfers);
+        fleet.cx.update(|window, cx| {
+            assert!(terminal.read(cx).is_composing(window));
+        });
+        terminal.update(fleet.cx, |terminal, _| terminal.mark_text(""));
+        assert!(fleet.input(0).is_empty());
+        assert_delivery(&mut fleet, answer, false, "composing at the handover");
+    }
+
     /// At ten minutes nobody presses Send, so the handoff itself has to start the watch. Typing during
     /// the recording is fine, because hands-free mode leaves the terminal usable (R-6VHWT). Typing
     /// during the upload still holds back Enter.

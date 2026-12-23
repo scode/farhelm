@@ -92,11 +92,6 @@ constraints and the larger designs that were rejected. Item numbers refer to it.
 - **Show what an environment launch approval covers.** The card must show the sandbox size and any billed snapshot build
   or preparation that Allow authorizes. Item 6. Plan: `plans/queue/agent-launch-env-card-size-prepare.md`.
 
-- **Fix where terminal dictation and held link presses land.** A dictated prompt leaves Enter to the user if they were
-  composing text when its audio was handed over for upload. Switching tabs, pressing elsewhere or using another button
-  cancels a held link press, as it does in a direct agent's transcript. Items 12 and 13. Plan:
-  `plans/queue/terminal-dictation-and-links.md`.
-
 - **Give each prompt to a direct agent an ID.** Answers and history then name the prompt they mean, so a lost prompt
   can't look delivered and a refused one can't stay on `sending…`. Do this after the two direct agent entries above and
   before the direct Codex driver. Item 16. Plan: `plans/queue/direct-agent-prompt-ids.md`.

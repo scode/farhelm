@@ -374,6 +374,9 @@ pub(crate) struct VoiceGuard {
     input: u64,
     window: gpui::AnyWindowHandle,
     layer: Option<LayerId>,
+    /// Whether Enter is still allowed as far as single looks can tell: no open dialog or composed text at Send, and no
+    /// composed text at the handover for upload ([`AttachedTerminal::voice_attach`]). Unlike the counts, it can change
+    /// after Send, but only to `false`.
     can_submit: bool,
 }
 
@@ -1820,7 +1823,8 @@ impl AttachedTerminal {
 
     /// Queue a finished recording for upload. Pass the `guard` taken at Send. At the ten-minute limit there was no
     /// Send, so `None` starts watching here, before joining the queue. Time spent waiting behind a file upload counts
-    /// either way. The agent can start asking a question at any point, so check its status only when deciding what
+    /// either way. Text being composed right now also leaves Enter to the user, even if they had not started it at
+    /// Send (R-D30DP). The agent can start asking a question at any point, so check its status only when deciding what
     /// to type.
     pub(crate) fn voice_attach(
         &mut self,
@@ -1836,7 +1840,10 @@ impl AttachedTerminal {
                 .update(cx, |attachments, cx| attachments.refuse(self.inert, cx));
             return;
         }
-        let guard = guard.unwrap_or_else(|| self.voice_guard(window, cx));
+        let mut guard = guard.unwrap_or_else(|| self.voice_guard(window, cx));
+        // Typing and dialogs since Send leave a changed count or layer for `upload_input` to find. A composition the
+        // user abandons before the upload finishes sends no input and leaves nothing, so look for one here too.
+        guard.can_submit &= self.marked.is_none();
         self.offer(
             vec![Offered::VoiceWav {
                 bytes,
