@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`guarded-clear-gap-fail-closed`](reports/guarded-clear-gap-fail-closed.report.md) landed 2026-12-23 in #5964: Make AcpDriver::clear_cut_short fail closed unconditionally on lost output after session/new opens a new conversation for a Guarded launch, and update R-BWGME and R-3CZP5.
 - [`restore-launch-card-spec-requirements`](reports/restore-launch-card-spec-requirements.report.md) landed 2026-12-23 in #5974: Restore agent choices, full start/resume commands, and prompt/wrapper conversation-ID display obligations in both summary and detail of R-PQBQ7.
 - [`launcher-sandbox-skip-live-state-spec`](reports/launcher-sandbox-skip-live-state-spec.report.md) landed 2026-12-23 in #5975: Update R-H5QV0 and R-EPZTY to state explicitly (with rationale) that enabling Create Tensorlake sandboxes without asking authorizes launching at the recipe's current saved size without pinning a pre-press preview.
 - [`add-host-sandbox-skip-size-spec`](reports/add-host-sandbox-skip-size-spec.report.md) landed 2026-12-23 in #5979: Update R-2BNDN and R-F21VA to state explicitly (with rationale) that enabling Create Tensorlake sandboxes without asking in Add host authorizes creating at the recipe's probed current saved size without pinning the form preview.
