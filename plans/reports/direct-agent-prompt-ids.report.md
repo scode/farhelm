@@ -129,3 +129,85 @@ host tests, whose code didn't change.
   and checked, without another review.
 - User-facing text review (Gemini 4 Neon at high effort): one finding, fixed. A note that quotes a prompt ran the quoted
   words straight into the count, as in "check step 1 2 more are in the prompt history". A dot now separates them.
+
+### Landing
+
+#### What else landed
+
+This plan landed alone. Several other plans reached main after the version it was built on. Three of them change the
+code for the same kind of agent (a fourth, #6033, only recorded a decision about it):
+
+- Two make Farhelm refuse an agent's permission request when it lost track of what the request is about
+  (`acp-overlong-tool-call-guard`, #6022, and `acp-max-open-tools-eviction-guard`, #6030). They share code and the saved
+  format with this plan, but not behavior. One test that came with the first sends a prompt without an ID, which this
+  plan no longer allows, so the supervisor's tests didn't compile after the rebase. I gave that prompt an ID.
+- The third renamed the agent (`rename-antigravity-farhelm`, #6029). What the report calls Antigravity (ACP) is now
+  Antigravity (Farhelm). I changed the name in this plan's release notes draft to match.
+
+The rebase had one conflict, in the history of the product rules, where both sides had added an entry. I kept both.
+
+The check the report asks the landing to repeat still holds: none of the 195 tags, the newest release being
+`v0.48.0-rc.11`, contains the saved format that the ID was added to, so the ID needs no format number of its own.
+
+#### The landing's review
+
+Three reviewers checked the rebased change against the specs and for bugs, and one of them also checked how it works
+together with what reached main. They found no bug and nothing that breaks a rule. None of them ran the tests, so it was
+the lint run that found the test above.
+
+One reviewer noticed three code comments that still called a refusal a warning, and I corrected them. That fix and the
+added ID were checked locally, without another review. The landing changed no text in the app, so no wording review was
+needed.
+
+The executor's report still stands, except for the agent's name and that its test runs were made before the rebase. The
+suites under Checks ran on the rebased code. The executor's runs with deliberately broken code were not repeated.
+
+#### Leftover
+
+The landing adds no leftovers. The executor's open points all still stand, and I left them for the reasons it gives. I
+agree with its two recommended follow-ups, and they are small enough for one plan:
+
+- In the notes that quote one prompt and count the others (after a Restart, or when you were already typing), put the
+  count first, so that a long prompt can't push it out of sight. The executor left it because it is a choice of layout,
+  so it is yours.
+- When the agent ends with several prompts on their way, count them all. Today the note names only the first, and the
+  others are lost without a word. This was so before, and the plan ruled it out of scope.
+
+#### Checks
+
+Checks run now, on Linux, on commit 4597faff, which is the rebased plan before the three comments were corrected. Those
+comments are the only difference from what landed.
+
+- `python3 scripts/check-gui-goldens.py`, which draws every scene of the app and compares it with the published
+  pictures; all match (run 51d2e26a-9581-40be-9d60-a168a00946ad).
+- The whole desktop app library suite, `cargo nextest run -p farhelm-gui --lib`; 5027 passed, and the 4 others are
+  ignored by design (run 419b6706-832b-42ec-a904-5088959fc96f).
+- The unit tests of the helm, the shared protocol code, the client, the supervisor and the command line,
+  `cargo nextest run -p farhelm-helm -p farhelm-proto -p farhelm-helm-client -p farhelm-supervisor -p farhelm --lib --bins`;
+  5241 passed, and the 15 others are ignored by design (run 64fa1f46-521b-43ec-813b-15cca265b712).
+- The end-to-end tests of launches and of directly integrated agents (those whose conversation Farhelm draws itself,
+  such as Antigravity (Farhelm)),
+  `cargo nextest run -p farhelm --test e2e -E 'test(/^(structured_launches|direct_agents|direct_viewer)::/)'`; 55
+  passed, one of which skipped itself because this machine has no zsh, so starting a drawn agent under a zsh login shell
+  went unchecked (run e13c0e2e-dfcd-4d23-8ad2-e4f65a866571).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed. The first run of the former failed on the test
+  without an ID.
+- `cargo fmt --all --check`, `python3 -B scripts/spec-for check` and `python -B scripts/check-test-sleeps.py` with the
+  isolated interpreter passed, on the version that landed.
+- `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py`
+  and `dprint check` (Markdown formatting) on the documents this plan changes passed. They ran before the ID was added
+  to that one test and before the three comments were corrected, and none of them reads those files.
+
+A first run of the pictures was stopped while it was still compiling, to add that ID. It had tested nothing.
+
+Reused: none.
+
+Skipped:
+
+- The other end-to-end tests, and the smoke test that drives the real app. They don't send prompts to an agent that
+  Farhelm draws itself.
+- Tests with a real Antigravity. They cost paid turns, and the ID is never sent to the agent.
+- Tests on a Mac, which this machine cannot run. The plan adds nothing that runs only there.
+- On-demand CI. Landing does not require it.
