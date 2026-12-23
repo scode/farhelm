@@ -65,6 +65,13 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Make bulk Delete of marked sessions ask about open terminal tabs even when Skip session confirmations is on.**
+  Delete's confirmation policy should not differ depending on whether you click Delete from a row, header, or shortcut
+  versus from the marked-sessions bar. Keep the regular Delete policy — always ask to confirm before deleting a session
+  with open terminal tabs, even with Skip session confirmations enabled — and apply it consistently to bulk Delete of
+  marked sessions as well (whether one session or several are marked), removing the bulk-Delete exception from `R-PAD9D`
+  and updating the Settings help text to match. From plan `skip-confirmations-help-single`.
+
 The entries below come from the
 [2026-12-22 improvement assessment](lore/2026-12-22-structural-improvement-assessment.md), which holds the evidence, the
 constraints and the larger designs that were rejected. Item numbers refer to it.
