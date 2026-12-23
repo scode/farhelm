@@ -159,6 +159,8 @@ second clippy run on floating stable is needed.
   without vendor turns, and each updater's transient user scope stopping detached workers. The upgrade tests need a
   systemd user manager and print `SKIPPED` without one.)
 - `deno test -A scripts/serve-page.ts` (legacy standalone server; agent pages use the `interactive-artifact` skill)
+- `deno check scripts/trailing-review.ts` and `deno test -A scripts/trailing-review.ts` (the trailing review's script:
+  scope rules, group coverage, and its edits to the queue index, checkpoint and history)
 - `deno test -A scripts/tensorlake/sandbox-tests.ts`, `deno test -A scripts/tensorlake/rust-tests.ts`,
   `deno check scripts/tensorlake/rust-tests.ts` and
   `shellcheck scripts/tensorlake/bootstrap.sh scripts/tensorlake/run-rust-shard.sh` (the Tensorlake harness's own

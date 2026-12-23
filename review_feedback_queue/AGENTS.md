@@ -124,14 +124,19 @@ read these in full:
 - `review_feedback_queue/FILTER.md`
 - the coverage sources, for each finding
 
+A trailing review splits this reading: its coverage agent reads `INDEX.md`, `FILTER.md` and the coverage sources, and
+the coordinating session works from that agent's answers (`review_feedback_queue/.agents/trailing-review.md`, "Coverage
+check").
+
 Fence: a finding that could be in the `highest` bucket is never dropped without an independent fresh-context agent
 agreeing; `INDEX.md` changes in the same change as the feedback files.
 
 ### Commissioning an agent review that feeds the queue
 
-Any agent review whose findings are meant for this queue, whatever its scope or size, including a trailing code review
-and a review swarm whose results will be recorded here. Before writing the first reviewer's prompt or launching any
-reviewer, read these in full:
+Any agent review whose findings are meant for this queue, whatever its scope or size, including a review swarm whose
+results will be recorded here. A trailing code review has its own reading list below, which replaces this one; this
+section's fence applies to it too. Before writing the first reviewer's prompt or launching any reviewer, read these in
+full:
 
 - `review_feedback_queue/AGENTS.md`
 - `review_feedback_queue/.agents/recording.md`
@@ -168,19 +173,22 @@ spawns no nested helper agents.
 
 ### Trailing code review
 
-Triggers: "perform trailing code review", or similar wording around "trailing code review". Before fetching
+Triggers: "perform trailing code review", or similar wording around "trailing code review". The reading is split by
+phase, because the session coordinating the review carries whatever it reads through every later turn. Before fetching
 `origin/main` to pin the review tip, read these in full:
 
 - `review_feedback_queue/AGENTS.md`
 - `review_feedback_queue/.agents/trailing-review.md`
-- `review_feedback_queue/.agents/recording.md`
-- `review_feedback_queue/INDEX.md`
-- `review_feedback_queue/FILTER.md`
-- `review_feedback_queue/TRAILING_REVIEW.md`
 - the `persistent-review` skill
-- the `jjstack` skill
-- `AGENTS.md`, "Conventional Commits" (root, already in context for agents started at the checkout root)
-- the coverage sources, for each finding
+
+Phase files:
+
+- on judging the first ended reviewer turn, `review_feedback_queue/.agents/recording.md`;
+- on preparing the review-result change, `review_feedback_queue/TRAILING_REVIEW.md`, the `jjstack` skill and
+  `AGENTS.md`, "Conventional Commits" (root, already in context for agents started at the checkout root).
+
+The coordinating session does not read `INDEX.md`, `FILTER.md` or the coverage sources itself. The coverage agent below
+does.
 
 Scope: landed product code, product tests, executable maintainer tooling and their behavior-bearing configuration, plus
 the module spec tree's spec files and manifests. Repository workflow metadata, including plans and this queue, is
@@ -195,6 +203,21 @@ inventoried, every in-scope change meets the skill's completion requirements and
 review-result PR stays a draft and is never merged automatically. Trailing-review result and merge reports end with a
 loud Markdown banner only when the review is incomplete or checkpoint handling is exceptional; an ordinary draft PR
 awaiting merge needs no banner. Follow `review_feedback_queue/.agents/trailing-review.md`, "Closing status banner".
+
+### Coverage agent of a trailing review (the instructions it is given)
+
+The coordinating session's prompt carries what `review_feedback_queue/.agents/trailing-review.md`, "Coverage check",
+says to give it, and tells the agent to read these in full before judging any finding:
+
+- `AGENTS.md`, in full, when the agent was not started at the checkout root
+- `review_feedback_queue/AGENTS.md`, "Priority buckets"
+- `review_feedback_queue/.agents/recording.md`, "Before recording a finding"
+- `review_feedback_queue/INDEX.md`
+- `review_feedback_queue/FILTER.md`
+- the coverage sources, for each finding
+
+Fence: the agent only proposes; it creates, modifies or deletes nothing in the checkout, and it never serves as the
+independent drop check for a finding it judged.
 
 ### Triage ("triage review feedback")
 

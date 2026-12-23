@@ -69,6 +69,67 @@ reasons so coverage is auditable. Deliberately excluded changes are not unread c
 checkpoint. If the entire range is excluded, launch no reviewers: record that no in-scope changes were present and
 prepare the checkpoint proposal through the normal result PR procedure.
 
+## The script
+
+`scripts/trailing-review.ts` does the mechanical steps; the comment at its top lists the commands. Use it rather than
+writing your own versions. When it is wrong for the review at hand, work around it in your scratch space and say so in
+the final report; the review does not authorize changing it. It decides nothing: grouping, judging turns, buckets, drops
+and what gets queued are yours. Its run directory goes in your agent scratch space.
+
+- `start` pins the range, checks the checkpoint and inventories every changed path (step 1 and the path part of step 2).
+  Its path rules are the usual reading of "Review scope", which classifies by purpose, so skim the in-scope list it
+  prints and override a wrong call with `--include` or `--exclude`. It refuses to let a path it does not know pass.
+- `groups` takes your grouping as JSON (an array of `name`, `purpose`, `interfaces` and `changes`, where a change is a
+  PR number or commit hash, optionally with `:<path prefix>` to split a large commit). It refuses a plan that leaves an
+  in-scope change out or assigns one twice, and writes each reviewer's pinned text and brief.
+- `turn` queues a reviewer's next turn; pass questions and cross-group input with `--extra`. `status` shows the turns
+  waiting for your judgment, with one line per new record, and `record` prints one record in full.
+- `dispose`, `usage` and `publish` record your decisions, total the token use for the completion record, and write the
+  queue files, `INDEX.md`, the checkpoint and the history.
+
+`turn` launches Claude Code reviewers only. For another backend, write each turn's launch script from the
+`scode-harness-shellout` skill and queue it with the `persistent-review` scheduler; `usage` does not cover those turns
+either.
+
+## Keeping the coordinating session small
+
+Everything the coordinating session reads or prints is paid for again on each of its later turns, and a review takes
+dozens. In the review through `02a74e95` that session filled its context before the review was over, mostly with whole
+indexes, whole records and scripts it wrote. So:
+
+- Decide from summaries. Print a record's detail only when its summary does not settle the decision, or when you are
+  about to write its queue file or register entry. A candidate that could be `highest` always gets its detail read.
+- Do not print a queue file list, `INDEX.md`, `TRAILING_REVIEW_HISTORY.md`, a findings log, a patch, an audit report or
+  a previous run's files. Search them for the line you need.
+- Send a command's long output to a file in the run directory and print its count or its failures. That includes
+  formatters and checks: run them on the files you changed, not on the repository.
+- Reviewers' replies are at most 15 lines; what does not fit belongs in the findings log or `progress.md`. `turn` and
+  the brief say so. The limit never justifies leaving out an unread range or a question.
+- Keep `current-state.md` in the run directory to what the `persistent-review` skill asks for and what you would need
+  after a compaction, and rewrite it instead of appending to it.
+
+None of this narrows the review. When a decision needs text you have not read, read it.
+
+## Coverage check
+
+Whether a finding is already covered or filtered is judged by one fresh agent, not by the coordinating session: it takes
+the whole index, the filters and the plans, which are much larger than the findings. Run it once the reviewers' findings
+are final, and again only for findings that arrive or change later.
+
+Give it a file with every open finding's full record, and every candidate you may retain, plus the reading list in
+`review_feedback_queue/AGENTS.md`, "Coverage agent of a trailing review (the instructions it is given)". Do not tell it
+what you expect. For each finding it returns one of these, and writes the answers to a file in the run directory:
+
+- not covered, naming the closest existing items it compared, if any;
+- covered, partly covered or filtered, with the source's path and heading, the exact text it relies on, and how the
+  trigger, consequence and scope match or differ;
+- extends an existing queue item, naming the item and what is new;
+- unclear, naming what might cover it.
+
+Its answer is a proposal. You read the quoted text and decide, treating unclear as not covered. A drop it proposes goes
+through the register like one of your own, and the independent drop check is always a different agent. An answer that
+quotes nothing for a claimed cover counts as not covered.
+
 ## Procedure
 
 `review_feedback_queue/.agents/trailing-review.md`, "Trigger and default reviewer", defines the trigger and default
@@ -105,12 +166,12 @@ triage, fixes, or execution of triage outcomes.
    cannot disappear before the queue's independent drop check. A drop that appears only in a reply's prose goes back to
    its reviewer to be recorded in its log: in its existing synthesis or discovery turn, or, when its turns are over, in
    one continuation that asks only for that and starts no new discovery. Apply the usual coverage, deduplication and
-   filtering requirements. Then build the check's register: every withdrawn finding, every finding with `proposed_drop`
-   and every finding whose latest event lowers its consequence gets an entry regardless of bucket (do not filter this
-   register by bucket), along with every drop you proposed while applying those requirements. Run the check as
-   `review_feedback_queue/.agents/recording.md`, "Independent drop check", describes, outside `persistent-review`.
-   Record retained findings in feedback files and `INDEX.md`, preserving their reviewed commits and provenance. A
-   trailing review is an automated review of committed code for the purposes of `FILTER.md`.
+   filtering requirements, as "Coverage check" above describes. Then build the check's register: every withdrawn
+   finding, every finding with `proposed_drop` and every finding whose latest event lowers its consequence gets an entry
+   regardless of bucket (do not filter this register by bucket), along with every drop you proposed while applying those
+   requirements. Run the check as `review_feedback_queue/.agents/recording.md`, "Independent drop check", describes,
+   outside `persistent-review`. Record retained findings in feedback files and `INDEX.md`, preserving their reviewed
+   commits and provenance. A trailing review is an automated review of committed code for the purposes of `FILTER.md`.
 4. Only after every group meets `persistent-review`'s completion requirements, every commit has been inventoried and
    every in-scope change reviewed, every finding and proposed drop has been handled, and all retained findings have been
    recorded, update `TRAILING_REVIEW.md` to `review-tip` in the same change as the queue updates. Findings need not be

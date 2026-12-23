@@ -101,7 +101,8 @@ Then, when collecting the replies:
 
 - Check each finding for coverage and filters as `review_feedback_queue/.agents/recording.md`, "Before recording a
   finding", describes, starting from its `possible_cover`. Reviewers check only the spec, so this is where the other
-  coverage sources are searched, and findings already in the queue are expected here.
+  coverage sources are searched, and findings already in the queue are expected here. In a trailing review a separate
+  agent does this search (`review_feedback_queue/.agents/trailing-review.md`, "Coverage check").
 - Send every proposed drop of a finding that could be in the `highest` bucket to the independent drop check
   (`review_feedback_queue/.agents/recording.md`, "Independent drop check"), including one only listed among the
   candidates set aside instead of reported, and one that appears only in passing prose. In the audited run most
