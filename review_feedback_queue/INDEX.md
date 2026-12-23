@@ -195,11 +195,6 @@ consequences.
   `Suspending` with `Resuming…`, swallowing 409 Conflict, and stalling 120s while holding the host lock (borderline
   `high`/`other`, elevated from reviewer's `other`).
 
-- [`trailing-bulk-stop-suspend-skips-require-complete-stops.md`](trailing-bulk-stop-suspend-skips-require-complete-stops.md)
-  — Bulk Stop and suspend (`session_list/bulk_environment.rs:437-439`) skips `require_complete_stops` on press and quiet
-  `after_activity` dispatch, silently turning a filtered-out marked target into an unstopped frozen bystander
-  (`R-KS7NC`; borderline `high`/`other`).
-
 - [`trailing-delete-checkout-trash-missing-idle-guard.md`](trailing-delete-checkout-trash-missing-idle-guard.md) —
   `delete_checkout_trash` (`farhelm-helm/src/sessions.rs:508-548`) omits `activity().mutation(req.host)`, letting idle
   auto-suspend interrupt Trash deletion on standalone Tensorlake sandboxes with a lost-reply warning and freeze cleanup

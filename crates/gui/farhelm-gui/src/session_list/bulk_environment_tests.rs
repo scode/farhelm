@@ -15,6 +15,7 @@ use serde_json::json;
 
 use super::{
     SessionList,
+    availability::Blocker,
     bulk_environment::DrawnEnvAction,
     environment::Verb,
     environment_tests::{
@@ -24,6 +25,7 @@ use super::{
     marking_tests::{click_with, ctrl, open_list, stored},
     menu_tests::{drawn, ended, label_of, push, snapshot},
     outcome,
+    retired_tests::retired,
     tests::{Fixture, session},
 };
 use crate::{
@@ -955,10 +957,199 @@ fn filtering_a_stop_target_withholds_its_host(cx: &mut TestAppContext) {
     );
 }
 
-/// Changes during a read can revoke individual Stops. A former target now freezes
-/// with the rest of the host, while a newly marked row never joins the request.
+/// Push the sessions list with `gone` filtered out of `shown`, as the helm does when a session stops matching the
+/// query. The helm still counts it, so nothing says it was deleted, and its mark stays.
+fn filter_out(fake: &mut FakeHelm, shown: &[&str], gone: &str, cx: &mut VisualTestContext) {
+    let matching = shown.len() as u64;
+    fake.push(super::tests::change(
+        super::host_rail::tests::filtered(shown, matching + 1, matching),
+        &[],
+        &[gone],
+    ));
+    settle(cx);
+}
+
+/// `key`'s row says that its host was left alone because the selection changed.
+fn assert_selection_changed(key: &str, cx: &mut VisualTestContext) {
+    let text = label_of(cx, &format!("session-outcome-{key}")).expect("the row says why");
+    assert!(text.contains("selection changed"), "{key}: {text}");
+}
+
+/// Why this matters: a session can finish while Farhelm checks its host, and leave a list filtered to running ones.
+/// Nothing asks at that point, so stopping the rest and suspending the host would freeze the session the user chose
+/// to stop, with its tab still open and nothing on screen to say so (R-KS7NC).
+///
+/// Specified: with two marked sessions on one host, one leaves the filtered list during the check and is now idle with
+/// a tab. No question opens and nothing is sent. The other stays marked and says that the selection changed.
 #[gpui::test]
-fn a_removed_stop_target_becomes_a_bystander(cx: &mut TestAppContext) {
+fn a_stop_target_filtered_out_during_the_check_withholds_its_host(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a"), 0), (session("b"), 0)],
+        &fleet()[..2],
+        false,
+        &PAIR,
+    );
+    begin(&list, Verb::StopAndSuspend, cx);
+    let [read] = wave(&mut fake, Method::Get, [READ]);
+    filter_out(&mut fake, &["a"], "b", cx);
+    assert!(!drawn(cx, "session-row-b"), "the premise: b left the list");
+    answer(&mut fake, read, &[session("a"), idle("b").tabs(1)], cx);
+    assert!(!drawn(cx, "prompt-confirm"));
+    assert!(commands(&mut fake).is_empty());
+    assert!(stored(&list, "a", cx));
+    assert_selection_changed("a", cx);
+}
+
+/// Why this matters: a session can also stop being a target while it stays listed and marked: a session from an old
+/// container format can no longer be acted on, and one can turn up on another host. Its host is left alone just the
+/// same, but its own row must say what happened to it. "The selection changed" would send the user looking for the wrong
+/// thing (R-KS7NC, R-87FAP).
+///
+/// Specified: with two marked sessions on each of two hosts, during the check one session of the first host is listed as
+/// retired and one of the second host moves to the first. No question opens and nothing is sent. Those two rows give
+/// their own reason, and the other two say that the selection changed.
+#[gpui::test]
+fn a_stop_target_that_retires_or_changes_hosts_withholds_its_host(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[
+            (session("a"), 0),
+            (session("b"), 0),
+            (session("c").host(3), 0),
+            (session("d").host(3), 0),
+        ],
+        &fleet(),
+        false,
+        &[
+            "session-row-a",
+            "session-row-b",
+            "session-row-c",
+            "session-row-d",
+        ],
+    );
+    begin(&list, Verb::StopAndSuspend, cx);
+    let [first, second] = wave(&mut fake, Method::Get, [READ, "/api/sessions?host=3"]);
+    push(
+        &mut fake,
+        &["a", "b", "c", "d"],
+        &[(retired("b"), 0), (session("d").host(2), 0)],
+        cx,
+    );
+    answer(&mut fake, first, &[session("a"), session("d")], cx);
+    answer(&mut fake, second, &[session("c").host(3)], cx);
+    assert!(!drawn(cx, "prompt-confirm"));
+    assert!(commands(&mut fake).is_empty());
+    for key in ["a", "c"] {
+        assert_selection_changed(key, cx);
+    }
+    for (key, why) in [
+        ("b", Blocker::Retired.reason()),
+        ("d", "This session changed hosts."),
+    ] {
+        let text = label_of(cx, &format!("session-outcome-{key}")).expect("the row says why");
+        assert!(text.contains(why), "{key}: {text}");
+    }
+}
+
+/// Why this matters: the button the user pressed was drawn for two sessions. If one leaves the list between that frame
+/// and the press, the press no longer describes what would happen to the host (R-KS7NC).
+///
+/// Specified: with an action drawn for two sessions on one host, one leaves the filtered list and then the drawn action
+/// is pressed. Not even the activity check is sent, and the other session stays marked with the reason.
+#[gpui::test]
+fn a_stop_target_gone_before_the_press_withholds_its_host(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a"), 0), (session("b"), 0)],
+        &fleet()[..2],
+        false,
+        &PAIR,
+    );
+    let pressed = capture(&list, Verb::StopAndSuspend, cx);
+    filter_out(&mut fake, &["a"], "b", cx);
+    cx.update(|window, cx| list.update(cx, |list, cx| list.bulk_environment(&pressed, window, cx)));
+    settle(cx);
+    assert!(
+        commands(&mut fake).is_empty(),
+        "not even the check was sent"
+    );
+    assert!(!drawn(cx, "prompt-confirm"));
+    assert!(stored(&list, "a", cx));
+    assert_selection_changed("a", cx);
+}
+
+/// Why this matters: one host's changed selection is no reason to hold back another host, but the user must see which
+/// sessions were left out before anything goes ahead (R-BTHWQ, R-KS7NC).
+///
+/// Specified: with two sessions on one host and one on another, one of the two leaves the filtered list during the
+/// check. A question opens that lists the other one as skipped. Confirming it sends one request, for the second host.
+#[gpui::test]
+fn a_withheld_host_leaves_the_others_going(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[
+            (session("a"), 0),
+            (session("b"), 0),
+            (session("c").host(3), 0),
+        ],
+        &fleet(),
+        false,
+        &["session-row-a", "session-row-b", "session-row-c"],
+    );
+    begin(&list, Verb::StopAndSuspend, cx);
+    let [first, second] = wave(&mut fake, Method::Get, [READ, "/api/sessions?host=3"]);
+    filter_out(&mut fake, &["a", "c"], "b", cx);
+    answer(&mut fake, first, &[session("a"), idle("b")], cx);
+    answer(&mut fake, second, &[session("c").host(3)], cx);
+    let skipped = label_of(cx, "bulk-env-skip-a").expect("the question lists a as skipped");
+    assert!(skipped.contains("selection changed"), "{skipped}");
+    assert!(commands(&mut fake).is_empty());
+    click(cx, "prompt-confirm");
+    let [post] = wave(&mut fake, Method::Post, ["/api/hosts/3/stop-and-suspend"]);
+    reply(
+        &mut fake,
+        post,
+        &[("c", Ok(None))],
+        HostSuspendOutcome::Suspended,
+        cx,
+    );
+    assert!(stored(&list, "a", cx) && !stored(&list, "c", cx));
+    assert_selection_changed("a", cx);
+}
+
+/// Why this matters: a host whose only selected session leaves has no row left to explain anything on. A question
+/// about it would name nothing, so the other hosts go on as if it had never been selected.
+///
+/// Specified: with one session on each of two hosts, the first one's leaves the filtered list during the check and the
+/// second host is quiet. No question opens, and one request goes out, for the second host.
+#[gpui::test]
+fn a_host_that_loses_its_only_target_asks_nothing(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a"), 0), (session("b").host(3), 0)],
+        &fleet(),
+        false,
+        &PAIR,
+    );
+    begin(&list, Verb::StopAndSuspend, cx);
+    let [first, second] = wave(&mut fake, Method::Get, [READ, "/api/sessions?host=3"]);
+    filter_out(&mut fake, &["b"], "a", cx);
+    answer(&mut fake, first, &[session("a")], cx);
+    answer(&mut fake, second, &[session("b").host(3)], cx);
+    assert!(!drawn(cx, "prompt-confirm"));
+    wave(&mut fake, Method::Post, ["/api/hosts/3/stop-and-suspend"]);
+}
+
+/// Why this matters: unmarking a session during the check takes back the Stop the user asked for. Going on with its
+/// siblings would still suspend the host and freeze it, so the maintainer decided that its host is left alone
+/// (R-KS7NC).
+///
+/// Specified: of two marked sessions on one host, one is unmarked during the check and an idle third is marked. No
+/// question opens and nothing is sent. The session still marked from the start says that the selection changed, and the
+/// newly marked one never joins the request.
+#[gpui::test]
+fn a_stop_target_unmarked_during_the_check_withholds_its_host(cx: &mut TestAppContext) {
     let (mut fake, list, cx) = open(
         cx,
         &[(session("a"), 0), (session("b"), 0), (idle("c"), 0)],
@@ -969,7 +1160,7 @@ fn a_removed_stop_target_becomes_a_bystander(cx: &mut TestAppContext) {
     begin(&list, Verb::StopAndSuspend, cx);
     let [read] = wave(&mut fake, Method::Get, [READ]);
     // Change the marks without a focus gesture. A physical click would independently suppress
-    // the question under the moved-on rule and hide which activity the question counted.
+    // the question under the moved-on rule, and hide that the changed selection alone sends nothing.
     cx.update(|_, cx| {
         list.update(cx, |list, cx| {
             for key in ["b", "c"] {
@@ -985,22 +1176,84 @@ fn a_removed_stop_target_becomes_a_bystander(cx: &mut TestAppContext) {
         &[session("a"), session("b"), idle("c")],
         cx,
     );
-    assert!(drawn(cx, "prompt-confirm"));
-    assert!(label_of(cx, "bulk-env-other-b").is_some());
+    assert!(!drawn(cx, "prompt-confirm"));
+    assert!(commands(&mut fake).is_empty());
+    assert!(stored(&list, "a", cx) && stored(&list, "c", cx));
+    assert_selection_changed("a", cx);
+    assert!(
+        label_of(cx, "session-outcome-c").is_none(),
+        "a session marked during the check was never part of the action"
+    );
+}
+
+/// Why this matters: a real click to unmark also counts as moving on. The host it leaves alone makes a question
+/// necessary, and none may open over what the user does next (R-V4P1S), so nothing may be sent to the other host either.
+///
+/// Specified: with two sessions on one host and one on another, a click unmarks one of the two during the check. No
+/// question opens and no request goes out. The rest of its host says that the selection changed, and the other host's
+/// row says that it was not started.
+#[gpui::test]
+fn unmarking_with_a_click_during_the_check_starts_nothing_elsewhere(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[
+            (session("a"), 0),
+            (session("b"), 0),
+            (session("c").host(3), 0),
+        ],
+        &fleet(),
+        true,
+        &["session-row-a", "session-row-b", "session-row-c"],
+    );
+    begin(&list, Verb::StopAndSuspend, cx);
+    let [first, second] = wave(&mut fake, Method::Get, [READ, "/api/sessions?host=3"]);
+    click_with(cx, "session-row-b", ctrl());
+    assert!(!stored(&list, "b", cx), "the premise: the click unmarked b");
+    answer(&mut fake, first, &[session("a"), session("b")], cx);
+    answer(&mut fake, second, &[session("c").host(3)], cx);
+    assert!(!drawn(cx, "prompt-confirm"));
+    assert!(commands(&mut fake).is_empty());
+    assert_selection_changed("a", cx);
+    let other = label_of(cx, "session-outcome-c").expect("the other host's row says why");
+    assert!(other.contains("not started"), "{other}");
+    assert!(stored(&list, "a", cx) && stored(&list, "c", cx));
+}
+
+/// Why this matters: this is the limit of leaving a host alone. A question that rewords itself shows its shorter list,
+/// and confirming that list is a fresh agreement (R-G7ACS), so the host must not be withheld for what the user already
+/// saw leave.
+///
+/// Specified: with a question open for two sessions on one host, one is deleted. The question stays and drops it, and
+/// Confirm sends the request for the other alone.
+#[gpui::test]
+fn a_deleted_stop_target_only_narrows_an_open_question(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a"), 1), (session("b"), 0)],
+        &fleet()[..2],
+        false,
+        &PAIR,
+    );
+    begin(&list, Verb::StopAndSuspend, cx);
+    let [read] = wave(&mut fake, Method::Get, [READ]);
+    answer(&mut fake, read, &[session("a").tabs(1), session("b")], cx);
+    assert!(
+        drawn(cx, "prompt-confirm"),
+        "the premise: a question opened"
+    );
+    fake.push(super::tests::change(
+        super::tests::listing_meta(&["a"], 1, false),
+        &[],
+        &["b"],
+    ));
+    settle(cx);
+    assert!(drawn(cx, "prompt-confirm"), "the question stays");
     click(cx, "prompt-confirm");
     let [post] = wave(&mut fake, Method::Post, [STOP]);
     assert_eq!(
-        post.body.as_ref().unwrap()["sessions"],
+        post.body.unwrap()["sessions"],
         json!([
-            {"id":"a","request":{"refuse_if_tabs_open":true,"refuse_if_agent_running":false}}
+            {"id":"a","request":{"refuse_if_tabs_open":false,"refuse_if_agent_running":false}}
         ])
     );
-    reply(
-        &mut fake,
-        post,
-        &[("a", Ok(None))],
-        HostSuspendOutcome::Suspended,
-        cx,
-    );
-    assert!(!stored(&list, "a", cx) && stored(&list, "c", cx));
 }

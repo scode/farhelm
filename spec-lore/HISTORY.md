@@ -563,6 +563,9 @@ retired: R-CVE73
   grouped environment actions on both marked surfaces, including Stop and suspend alongside plain Stop for Podman
   containers. Omit plain Stop for billed and retired rows alone, but keep it visible when a non-retired host is
   unresolved. Source: planning of `disposable-bulk-lifecycle`.
+- 2026-12-22 (R-KS7NC): the maintainer decided that Stop and suspend leaves a host alone when one of its selected
+  sessions drops out before the request, unmarking included. Before, a session unmarked during the activity check froze
+  with the rest of the host; source: the maintainer's planning answers of 2026-12-22 for the `act-on-shown-frame` plan.
 - 2026-12-20 (R-Q4DVY, R-87FAP, R-CCZG5) The maintainer confirmed that a busy marked sibling holds back the host. Once
   Stops start, continue after a failure but withhold Suspend and its recovery button there. Explain why on siblings
   without implying their Stops failed. Admitted failures clear marks like successes. Skipped rows stay marked. Source:

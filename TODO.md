@@ -65,7 +65,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
-The nine entries below come from the
+The entries below come from the
 [2026-12-22 improvement assessment](lore/2026-12-22-structural-improvement-assessment.md), which holds the evidence, the
 constraints and the larger designs that were rejected. Item numbers refer to it.
 
@@ -77,10 +77,6 @@ constraints and the larger designs that were rejected. Item numbers refer to it.
   or update by default. Farhelm's own Codex options must keep working when Custom flags contain `--`. Emptying a host's
   checkout Trash must hold off idle suspend. Importing a configuration file must limit how far it unpacks and refuse
   impossible host IDs. Items 8, 9, 11 and 15. Plan: `plans/queue/helm-hosts-and-launch-gaps.md`.
-
-- **Act only on what the window has shown.** Confirmation dialogs ignore an answer until they have been on screen, and
-  again after a refusal. Bulk Stop and suspend leaves a host alone when one of its selected sessions drops out of the
-  selection. Items 3 and 10. Plan: `plans/queue/act-on-shown-frame.md`.
 
 - **Refuse a direct agent's permission request when its details were lost.** The user could otherwise be asked to allow
   a command or edit shown with old or missing details. Measure how often agents ask before reporting the tool, since
