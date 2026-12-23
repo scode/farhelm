@@ -1419,6 +1419,8 @@ systemd or SSH substrate ran.
   click ordering and distinguishes filtered clicks from stale events without opening a window. Only a supervised
   guest run can verify focus behavior.
   Native bridge tests check MCP metadata and input responses through both the Restart click and its native rebind.
+  Guest-native tests exercise a completed HTTPS fallback and a fresh Finder preflight after an older executor
+  rejected that fallback. The failed claim and evidence remain part of the verdict.
 - `python3 releasing/check-changelog.py format` and `python3 releasing/check-changelog.py --self-test` — the changelog
   layout lint the release gate runs on every tag, and the checker's own fixtures (format variants, including v0.40.0's
   one-time notes policy section, the optional `General release commentary` category at the top of modern sections, the

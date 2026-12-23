@@ -412,6 +412,41 @@ order and terminal completion. They can never establish native input or images.
     return []
 
 
+def routing_fallback(events):
+    """Recognize the CLI's startup retries only when it explicitly switched to HTTPS.
+
+The CLI emits these diagnostics as errors before executing a single tool.
+Missing retries, a different warning, a second turn or a missing completion
+leave the errors fatal. The caller still checks actual tool results.
+"""
+    if (len(events) < 9 or events[0].get('type') != 'thread.started'
+            or events[1].get('type') != 'turn.started' or events[-1].get('type') != 'turn.completed'):
+        return False
+    retries = [{'type': 'error', 'message': f'Reconnecting... {n}/5 (workspace routing discovery timed out)'}
+               for n in range(2, 6)]
+    warning = {'id': 'item_0', 'type': 'error', 'severity': 'warning',
+               'message': 'Falling back from WebSockets to HTTPS transport. workspace routing discovery timed out'}
+    if events[2:6] != retries or events[6] != {'type': 'item.completed', 'item': warning}:
+        return False
+    # Don't let a completed turn hide a second interrupted request. The
+    # managed CLI reports an exec wrapper and the individual MCP calls.
+    pending = {}
+    for row in events[7:-1]:
+        item = row.get('item', {})
+        kind, key = item.get('type'), item.get('id')
+        if row.get('type') == 'item.completed' and kind == 'agent_message':
+            continue
+        if (kind not in ('tool_call', 'mcp_tool_call') or not key or item.get('error')
+                or (kind == 'tool_call' and item.get('tool') != 'exec')):
+            return False
+        call = (kind, item.get('tool'), item.get('server'), item.get('arguments'))
+        if row.get('type') == 'item.started' and key not in pending:
+            pending[key] = call
+        elif row.get('type') != 'item.completed' or pending.pop(key, None) != call:
+            return False
+    return not pending
+
+
 def native_events(events):
     """Require actual native tool execution and reject refused/failed UI operations.
 
@@ -423,7 +458,8 @@ provider-backed UI responses can contribute image provenance or native-call coun
 """
     calls = []
     completed = False
-    for row in events:
+    recovered = routing_fallback(events)
+    for row in events[7:] if recovered else events:
         if row.get('type') in ('error', 'turn.failed'):
             raise TesterError('model turn failed; inspect retained private event log')
         if row.get('type') == 'turn.completed':
@@ -440,6 +476,8 @@ provider-backed UI responses can contribute image provenance or native-call coun
             calls.append(item)
     if not completed:
         raise TesterError('tester turn did not complete')
+    if recovered and not calls:
+        raise TesterError('HTTPS fallback did not produce native calls')
     return calls
 
 
