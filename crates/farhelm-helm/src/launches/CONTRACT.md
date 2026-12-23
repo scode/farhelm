@@ -330,8 +330,8 @@ test:crates/farhelm-helm/src/checkout_config.rs::spare_http_choice_is_global_typ
 
 Beyond R-KPPX6 (hook setup for Grok and Antigravity (TUI) is opt-in per agent): the helm saves an off-by-default switch
 for each of the two agents in `checkout_config` and exposes one `GET` and `PUT /api/agent-hook-setup/{kind}` setting per
-agent. Antigravity (ACP) needs no hooks. The launcher prompt's and session hint's shared dismissal is a separate sparse
-preference per agent.
+agent. Antigravity (Farhelm) needs no hooks. The launcher prompt's and session hint's shared dismissal is a separate
+sparse preference per agent.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_hook_setup.rs::hook_setup_routes_keep_each_agent_and_its_dismissal_independent,
@@ -382,7 +382,7 @@ review
 ### R-DHX8N: Composed start and resume commands
 
 Each harness's resume selector is R-Q5K2X's: OMP's resume command, for example, is the start command's choices followed
-by `--resume <verified-absolute-file>`. A directly integrated agent (Antigravity (ACP)) speaks its protocol on its
+by `--resume <verified-absolute-file>`. A directly integrated agent (Antigravity (Farhelm)) speaks its protocol on its
 standard streams, so its start command has no `{farhelm_args}` and it has no resume command: Farhelm's arguments and the
 conversation to resume reach it over the protocol (R-TW6AZ).
 
@@ -498,9 +498,9 @@ enforced_by: test:crates/farhelm-helm/src/templates.rs::template_saves_drop_lega
 Beyond R-1EEKC, the shared save check validates name, field size and placeholder placement (refusing quoted placeholders
 or placeholders joined to other text), refuses any field selecting or declaring a retired agent (Cursor, R-WQSFF; old
 Grok, R-SN1KA), and refuses a command template (explicit Command kind or any command field set) declaring an agent type
-that cannot be declared on a command launch (shells per R-8TXJ4 and directly integrated agents such as Antigravity (ACP)
-per R-YHNGN). Whether the remaining fields fit the assembled launch is decided on application. Placeholder counts and
-requirements that depend on the assembled launch belong to launch admission.
+that cannot be declared on a command launch (shells per R-8TXJ4 and directly integrated agents such as Antigravity
+(Farhelm) per R-YHNGN). Whether the remaining fields fit the assembled launch is decided on application. Placeholder
+counts and requirements that depend on the assembled launch belong to launch admission.
 
 enforced_by: test:crates/farhelm-helm/src/templates.rs::a_template_write_with_a_bad_name_or_field_is_refused,
 test:crates/farhelm-helm/src/templates.rs::template_put_refuses_bad_placeholder_placement_without_writing,

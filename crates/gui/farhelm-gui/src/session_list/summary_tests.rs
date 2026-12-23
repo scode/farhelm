@@ -177,18 +177,18 @@ fn an_exited_sessions_card_says_exited_and_names_its_commands_program() {
 /// R-XJB4D, R-X3YRS: a directly integrated agent's protocol reporting a switch to a mode without asking is observed
 /// YOLO like a status-line reading, and the card was where the desktop once kept reading it as Guarded. The card must
 /// add the observation without dropping the launch facts, so the user still sees that the session started Guarded.
-/// Specified: a Guarded Antigravity (ACP) session's agent line reads `Antigravity (ACP) · Guarded` without the latch
-/// and `Antigravity (ACP) · Guarded, YOLO observed` with it.
+/// Specified: a Guarded Antigravity (Farhelm) session's agent line reads `Antigravity (Farhelm) · Guarded` without the
+/// latch and `Antigravity (Farhelm) · Guarded, YOLO observed` with it.
 #[test]
 fn a_direct_agents_card_adds_yolo_observed_and_keeps_its_guarded_launch() {
     let row = local_session("d").launch(agent("antigravity-acp", json!("guarded")));
     assert_eq!(
         summary_of(&row).agent.accessible_name(),
-        "Antigravity (ACP) · Guarded"
+        "Antigravity (Farhelm) · Guarded"
     );
     assert_eq!(
         summary_of(&row.screen_yolo()).agent.accessible_name(),
-        "Antigravity (ACP) · Guarded, YOLO observed"
+        "Antigravity (Farhelm) · Guarded, YOLO observed"
     );
 }
 

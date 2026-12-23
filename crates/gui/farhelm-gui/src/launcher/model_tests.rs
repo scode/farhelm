@@ -220,11 +220,11 @@ fn wrong_agent_refusal_names_a_sole_owner_without_listing_multiple_owners() {
 }
 
 /// An agent type that borrows another's catalog offers those rows as its own, while the rows keep naming their one
-/// owner (R-98DHP, R-CYK8Y). Specified: with Antigravity (ACP) chosen the list holds Antigravity's Gemini rows under
-/// Antigravity (ACP), and show-all adds the other agents' rows without repeating them; the family word and the exact
-/// id both resolve to that row for Antigravity (ACP); with no agent chosen the same family word still names
-/// Antigravity, the owner. Why this matters: a row under the owner would switch the agent type when picked, and a
-/// lookup against the chosen type itself would leave Antigravity (ACP) with no models at all.
+/// owner (R-98DHP, R-CYK8Y). Specified: with Antigravity (Farhelm) chosen the list holds Antigravity's Gemini rows
+/// under Antigravity (Farhelm), and show-all adds the other agents' rows without repeating them; the family word and
+/// the exact id both resolve to that row for Antigravity (Farhelm); with no agent chosen the same family word still
+/// names Antigravity, the owner. Why this matters: a row under the owner would switch the agent type when picked, and a
+/// lookup against the chosen type itself would leave Antigravity (Farhelm) with no models at all.
 #[test]
 fn a_borrowed_catalog_is_offered_as_the_borrowers_own() {
     let catalog = vec![

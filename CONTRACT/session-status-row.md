@@ -368,7 +368,7 @@ mode during the run latches the same evidence for the rest of that run, as does 
 was still unanswered when output was lost (R-2G0T3). Its hover and screen-reader text say the agent reported such a
 switch over its protocol, or was asked for one and some of its output was lost, and keep the launch description.
 
-When the user requests a switch to an unrestricted mode in Antigravity (ACP), count a bare acknowledgment or a
+When the user requests a switch to an unrestricted mode in Antigravity (Farhelm), count a bare acknowledgment or a
 successful reply listing the mode option without a current value as a reported switch for the shield unless a later
 pending change supersedes it (R-3CZP5). A replacement menu that drops the mode option gives no such evidence. This
 inference never confirms Guarded.

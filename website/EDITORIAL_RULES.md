@@ -122,8 +122,9 @@ on while reviewing a draft are recorded the same way, per [Learning from feedbac
 - **approval dialog**: the prompt Farhelm shows when an agent asks to create, change, or delete sessions, edit launch
   templates, manage hosts, or open a link. Say "approval dialog", never "approval card" or "card". (Stated by the
   maintainer, 2026-12-16.)
-- **Antigravity (ACP)**: the experimental way to run Antigravity inside a Farhelm-drawn transcript and prompt editor
-  rather than its terminal UI. Never call it a "direct agent". (Confirmed by the maintainer, 2026-12-16.)
+- **Antigravity (Farhelm)**: the experimental way to run Antigravity inside a Farhelm-drawn transcript and prompt editor
+  rather than its terminal UI. Never call it a "direct agent". Its name on the command line stays `antigravity-acp`
+  (`--agent antigravity-acp`). (Confirmed by the maintainer, 2026-12-16; renamed from Antigravity (ACP), 2026-12-22.)
 - **session actions**: **Restart** restarts the agent and resumes its conversation; **Replace** starts a fresh session
   in the same folder; **Clone** opens the session launcher pre-filled with the session's choices; **Stop** ends the
   running agent while keeping the session in the list; **Delete** removes the session. Keep **Restart** (the UI action)
@@ -141,8 +142,8 @@ on while reviewing a draft are recorded the same way, per [Learning from feedbac
 - **hook injection**: describe the effect, not the mechanism.
 - **pane**, **socket**: say "the session's terminal".
 - **approval card**, **card**: say "approval dialog". (Stated by the maintainer, 2026-12-16.)
-- **direct agent**: say **Antigravity (ACP)**, or describe it plainly (a session Farhelm draws itself with a transcript
-  and prompt editor). "Direct agent" is internal terminology. (Stated by the maintainer, 2026-12-16.)
+- **direct agent**: say **Antigravity (Farhelm)**, or describe it plainly (a session Farhelm draws itself with a
+  transcript and prompt editor). "Direct agent" is internal terminology. (Stated by the maintainer, 2026-12-16.)
 - **prepared checkout**, **spare checkout**: do not name this as a concept; describe what it does for the user — Farhelm
   keeps a cached copy of the repository in the background to make starting the next managed checkout faster. (Stated by
   the maintainer, 2026-12-16.)

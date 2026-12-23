@@ -32,10 +32,10 @@ a category, repeat it to select several, or pass `--category all` to run every d
 `--harness <name>` to narrow the selection. Each named harness must have a case in at least one selected category. Each
 selected binary upgrades once, even when both Antigravity integrations use it.
 
-The default `base` checks agents that run in a terminal. For Antigravity (ACP), select `--harness antigravity_acp` with
-either ACP category or `--category all`. Both cases run the installed `agy acp` through Farhelm's supervisor and agent
-host in temporary workspaces. They use your existing login. A missing executable or a recognized login or usage refusal
-before the first successful turn gives COULD NOT RUN. After a successful turn, a refusal fails the case.
+The default `base` checks agents that run in a terminal. For Antigravity (Farhelm), select `--harness antigravity_acp`
+with either ACP category or `--category all`. Both cases run the installed `agy acp` through Farhelm's supervisor and
+agent host in temporary workspaces. They use your existing login. A missing executable or a recognized login or usage
+refusal before the first successful turn gives COULD NOT RUN. After a successful turn, a refusal fails the case.
 
 - `acp_base` spends two turns. It checks protocol version 1, the new conversation's ID, modes and configuration options,
   then asks the agent to remember a random label. Restart must resume or load that same conversation and the agent must

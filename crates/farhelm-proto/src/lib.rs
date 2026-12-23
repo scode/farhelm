@@ -2121,7 +2121,7 @@ impl AgentKind {
     /// `instruction_delivery_follows_the_start_expansion` pins this against what each integration's start expansion
     /// actually carries, and Settings names the agents under "Ask agents to notify when blocked" from it.
     ///
-    /// A direct-integration kind delivers them over its protocol (Antigravity (ACP) appends them to the agent's
+    /// A direct-integration kind delivers them over its protocol (Antigravity (Farhelm) appends them to the agent's
     /// system prompt) rather than in its start expansion, so that test exempts it by stream kind; the protocol
     /// delivery is the supervisor's direct-agent runtime's to test.
     #[warn(clippy::wildcard_enum_match_arm)]
@@ -2144,7 +2144,7 @@ impl AgentKind {
     #[warn(clippy::wildcard_enum_match_arm)]
     pub const fn waiting_alert_support(self) -> WaitingAlertSupport {
         match self {
-            // Antigravity (ACP)'s waits are the protocol's own permission requests, read exactly rather than from
+            // Antigravity (Farhelm)'s waits are the protocol's own permission requests, read exactly rather than from
             // its screen.
             Self::Claude | Self::Codex | Self::Muse | Self::AntigravityAcp => {
                 WaitingAlertSupport::QuestionsAndApprovals
@@ -2181,7 +2181,7 @@ impl AgentKind {
             AgentKind::Omp => Some("OMP"),
             AgentKind::Grok => Some(LaunchHarness::GrokBuild.display_name()),
             AgentKind::Antigravity => Some("Antigravity"),
-            AgentKind::AntigravityAcp => Some("Antigravity (ACP)"),
+            AgentKind::AntigravityAcp => Some(LaunchHarness::AntigravityAcp.display_name()),
             AgentKind::Muse => Some("Muse"),
             AgentKind::Custom => Some("Custom agent"),
             AgentKind::Generic => None,
@@ -7125,7 +7125,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn a_direct_agents_restart_refusal_names_no_timing() {
         let expected = "Restart needs this session's own conversation, and Farhelm has no conversation it can \
-                        resume for this Antigravity (ACP) session; Restart with, naming a conversation by ID on a \
+                        resume for this Antigravity (Farhelm) session; Restart with, naming a conversation by ID on a \
                         launch whose agent can continue it, restarts the session on that conversation, and Replace \
                         starts the session over";
         for ended in [false, true] {
@@ -12040,7 +12040,7 @@ mod tests {
     /// Why: the stream kind decides which surface a session gets and which runtime the supervisor runs it under, so
     /// a terminal agent that streamed as a direct agent would lose its real terminal (R-B9WN9 keeps raw terminal mode
     /// primary), and a direct agent that streamed as a grid would show nothing. Specified: exactly the directly
-    /// integrated kinds, today only Antigravity (ACP), stream as direct agents, every other kind streams as a grid,
+    /// integrated kinds, today only Antigravity (Farhelm), stream as direct agents, every other kind streams as a grid,
     /// and the wire words are `grid` and `direct_agent`. The direct kinds are named here rather than derived from
     /// another property (such as being experimental), so that adding one is a deliberate edit of this list.
     #[test]

@@ -245,8 +245,8 @@ fn render(agent: &Command) -> String {
          mutually exclusive. The message is sent once, when the agent starts; Restart,\n\
          Clone and Replace do not send it again. Templates can set a prompt for every\n\
          launch using them, including template create/edit through these shared flags.\n\
-         Antigravity, Antigravity (ACP), Claude, Codex, Grok Build 2.x, Muse, OMP and OpenCode\n\
-         accept initial prompts. Goose, Pi, custom agents and command launches do not.\n\
+         Antigravity, Antigravity (Farhelm), Claude, Codex, Grok Build 2.x, Muse, OMP and\n\
+         OpenCode accept initial prompts. Goose, Pi, custom agents and command launches do not.\n\
          Muse cannot combine one with a named conversation. --inherit-agent refuses prompt\n\
          flags. Use an ordinary spawn.\n\
          Newlines and tabs are allowed; other control characters are refused. The prompt\n\

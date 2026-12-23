@@ -160,7 +160,7 @@ test:crates/farhelm-supervisor/src/service/capture.rs::a_silent_hook_does_not_no
 
 ### R-FYSQJ: Grok and Antigravity start the timer only on verified hook files
 
-Antigravity here is the TUI harness. Antigravity (ACP) has no hook files (R-QCJFR).
+Antigravity here is the TUI harness. Antigravity (Farhelm) has no hook files (R-QCJFR).
 
 enforced_by: review
 

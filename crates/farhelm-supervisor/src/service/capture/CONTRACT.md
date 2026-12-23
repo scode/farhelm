@@ -291,8 +291,8 @@ Codex and Grok admission require foreground and record proofs, and their exact r
 proof that the binding was admitted under those proofs (version 1), subject to R-ZFRHN; OMP requires version 1 too.
 Claude, Muse, Antigravity (TUI) and custom-agent admission require the positional attribution and pin checks (R-24QZG),
 and these captures use version 0; Antigravity (TUI) also verifies the reported transcript at admission (R-NEACN). Goose
-and Pi keep their existing admission, resume and offer behavior. A directly integrated agent (Antigravity (ACP)) has no
-hook and no pin: its conversation id is admitted from what its protocol reported to the supervisor's own runtime
+and Pi keep their existing admission, resume and offer behavior. A directly integrated agent (Antigravity (Farhelm)) has
+no hook and no pin: its conversation id is admitted from what its protocol reported to the supervisor's own runtime
 (R-H4XZZ), which needs neither proof.
 
 Accepted gap: for Goose and Pi the discriminator alone adds no foreground protection.

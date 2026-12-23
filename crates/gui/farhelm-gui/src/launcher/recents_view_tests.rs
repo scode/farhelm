@@ -1219,13 +1219,13 @@ fn row_naming(cx: &mut VisualTestContext, prefix: &str, words: &str) -> Option<S
 /// this matters: a recent setup relaunches the whole choice in one press, so it is the one place a user could pick the
 /// experimental agent again without passing its chip or its callout.
 ///
-/// Specified, with a Codex and an Antigravity (ACP) setup in `/tmp` and another Antigravity (ACP) setup in a folder
-/// too deep for any line: in the wide start column, which lists the `/tmp` setups, the ACP setup's row is named with
-/// "Antigravity (ACP) · Experimental", paints the word Experimental, and its hover help opens with the sentence
-/// explaining the badge, ahead of the setup whose folder may be long, and says "Antigravity (ACP) · Experimental"; the
-/// Codex row paints no badge. In the narrow popover, `recent:antigravity` lists an ACP setup named the same way and
-/// painting the badge, and the deep folder's setup paints its badge and "Antigravity (ACP)" whole while the folder
-/// gives way.
+/// Specified, with a Codex and an Antigravity (Farhelm) setup in `/tmp` and another Antigravity (Farhelm) setup in a
+/// folder too deep for any line: in the wide start column, which lists the `/tmp` setups, the ACP setup's row is named
+/// with "Antigravity (Farhelm) · Experimental", paints the word Experimental, and its hover help opens with the
+/// sentence explaining the badge, ahead of the setup whose folder may be long, and says "Antigravity (Farhelm) ·
+/// Experimental"; the Codex row paints no badge. In the narrow popover, `recent:antigravity` lists an ACP setup named
+/// the same way and painting the badge, and the deep folder's setup paints its badge and "Antigravity (Farhelm)" whole
+/// while the folder gives way.
 #[gpui::test]
 fn an_experimental_agents_recent_setup_is_badged_wide_and_narrow(cx: &mut TestAppContext) {
     let setups = history(vec![
@@ -1239,7 +1239,7 @@ fn an_experimental_agents_recent_setup_is_badged_wide_and_narrow(cx: &mut TestAp
             &chosen(LaunchHarness::AntigravityAcp, None, None, None),
         ),
     ]);
-    let marked = "Antigravity (ACP) · Experimental";
+    let marked = "Antigravity (Farhelm) · Experimental";
     let (_helm, cx) = new_in_tmp(cx, &setups);
     assert!(
         test_support::drawn(cx, "launcher-command-pane"),
@@ -1294,7 +1294,7 @@ fn an_experimental_agents_recent_setup_is_badged_wide_and_narrow(cx: &mut TestAp
         .expect("the deep folder's setup is listed");
     assert!(
         super::view_tests::shows_badge(cx, &deep)
-            && super::view_tests::paints_words_whole(cx, &deep, "Antigravity (ACP)"),
+            && super::view_tests::paints_words_whole(cx, &deep, "Antigravity (Farhelm)"),
         "the deep folder's result paints its badge and the agent's name whole: {:?}",
         super::view_tests::painted_under(cx, &deep)
     );
@@ -1305,8 +1305,8 @@ fn an_experimental_agents_recent_setup_is_badged_wide_and_narrow(cx: &mut TestAp
 /// leave the folder half the row, so two setups whose folders differ only in their last name would end at the same
 /// ellipsis and look alike to someone choosing between them by sight.
 ///
-/// Specified, at the minimum window size with two Antigravity (ACP) setups in folders that differ only in their last
-/// name: `recent:antigravity` lists both, each painting the badge, "Antigravity (ACP)" and its whole folder.
+/// Specified, at the minimum window size with two Antigravity (Farhelm) setups in folders that differ only in their
+/// last name: `recent:antigravity` lists both, each painting the badge, "Antigravity (Farhelm)" and its whole folder.
 #[gpui::test]
 fn an_experimental_recent_setups_folder_has_its_own_line_when_narrow(cx: &mut TestAppContext) {
     let setups = history(
@@ -1333,7 +1333,7 @@ fn an_experimental_recent_setups_folder_has_its_own_line_when_narrow(cx: &mut Te
             .unwrap_or_else(|| panic!("the setup in {folder} is listed"));
         assert!(
             super::view_tests::shows_badge(cx, &row)
-                && super::view_tests::paints_words_whole(cx, &row, "Antigravity (ACP)")
+                && super::view_tests::paints_words_whole(cx, &row, "Antigravity (Farhelm)")
                 && super::view_tests::paints_words_whole(cx, &row, folder),
             "the setup in {folder} paints its badge, the agent's name and the whole folder: {:?}",
             super::view_tests::painted_under(cx, &row)

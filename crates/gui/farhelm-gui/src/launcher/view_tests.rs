@@ -786,38 +786,41 @@ fn the_footer_actions_follow_reading_order_and_wrap_to_the_command_field(cx: &mu
 }
 
 /// At the minimum width, the shell divider and both chips can join the other choices on the second line.
-/// A third line would spend launcher height even when the remaining chips fit beside each other.
-#[gpui::test]
-fn the_harness_picker_uses_at_most_two_lines_at_the_minimum_width(cx: &mut TestAppContext) {
-    let (_, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
-    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
-    settle(cx);
-    let chips: Vec<_> = test_support::frame(cx)
-        .into_iter()
-        .filter(|node| {
-            node.role == Some(Role::Button)
-                && node.element_id.as_ref().is_some_and(|id| {
-                    id.starts_with("launcher-harness-") || id.starts_with("launcher-shells-")
-                })
-        })
-        .collect();
-    assert_eq!(
-        chips.len(),
-        crate::launcher::words::HARNESS_PICKER_ORDER.len(),
-        "the premise: every harness chip was drawn"
-    );
-    let mut lines: Vec<_> = chips
-        .iter()
-        .map(|chip| chip.bounds.top().as_f32())
-        .collect();
-    lines.sort_by(f32::total_cmp);
-    lines.dedup();
-    assert!(lines.len() <= 2, "the chips start at {lines:?}");
-    assert_eq!(
-        test_support::bounds(cx, "launcher-shells-Bash").top(),
-        test_support::bounds(cx, "launcher-shells-Zsh").top(),
-        "the shell chips stay together"
-    );
+/// A third line would spend launcher height even when the remaining chips fit beside each other. How many chips a line
+/// holds depends on the width of their names, hence the real text system (R-VE9DD).
+#[test]
+fn the_harness_picker_uses_at_most_two_lines_at_the_minimum_width() {
+    with_real_text_system(|cx| {
+        let (_, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        settle(cx);
+        let chips: Vec<_> = test_support::frame(cx)
+            .into_iter()
+            .filter(|node| {
+                node.role == Some(Role::Button)
+                    && node.element_id.as_ref().is_some_and(|id| {
+                        id.starts_with("launcher-harness-") || id.starts_with("launcher-shells-")
+                    })
+            })
+            .collect();
+        assert_eq!(
+            chips.len(),
+            crate::launcher::words::HARNESS_PICKER_ORDER.len(),
+            "the premise: every harness chip was drawn"
+        );
+        let mut lines: Vec<_> = chips
+            .iter()
+            .map(|chip| chip.bounds.top().as_f32())
+            .collect();
+        lines.sort_by(f32::total_cmp);
+        lines.dedup();
+        assert!(lines.len() <= 2, "the chips start at {lines:?}");
+        assert_eq!(
+            test_support::bounds(cx, "launcher-shells-Bash").top(),
+            test_support::bounds(cx, "launcher-shells-Zsh").top(),
+            "the shell chips stay together"
+        );
+    });
 }
 
 /// Recent setups are keyboard choices of the field, so Tab proceeds from the header into the form without stopping
@@ -3086,12 +3089,12 @@ fn a_family_word_highlights_and_applies_only_the_current_model(cx: &mut TestAppC
     assert_eq!(draft(cx).agent.model.as_deref(), Some("gpt-6.2-sol"));
 }
 
-/// Antigravity (ACP) offers Antigravity's Gemini models as its own (R-98DHP, R-0WA5C, R-CE2QH). Specified: with it
+/// Antigravity (Farhelm) offers Antigravity's Gemini models as its own (R-98DHP, R-0WA5C, R-CE2QH). Specified: with it
 /// chosen, the model list shows the Gemini rows and no other agent's; the family word `neon` highlights the current
 /// Gemini model, and Enter applies it without switching the agent type; the picked model survives switching to
 /// Antigravity and back (R-TZYXB). Why this matters: the catalog's rows name only their one owner, Antigravity (TUI),
-/// so a list that compared rows against the chosen type itself would offer Antigravity (ACP) no models, refuse `neon`
-/// as another agent's model, or switch the agent type on a pick.
+/// so a list that compared rows against the chosen type itself would offer Antigravity (Farhelm) no models, refuse
+/// `neon` as another agent's model, or switch the agent type on a pick.
 #[gpui::test]
 fn antigravity_acp_offers_antigravitys_models_as_its_own(cx: &mut TestAppContext) {
     let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
@@ -3104,18 +3107,18 @@ fn antigravity_acp_offers_antigravitys_models_as_its_own(cx: &mut TestAppContext
             {"id":"gpt-5", "harness":"codex", "efforts":["high"]}
         ])),
     );
-    test_support::click(cx, "launcher-harness-Antigravity (ACP)");
+    test_support::click(cx, "launcher-harness-Antigravity (Farhelm)");
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::AntigravityAcp));
     click_in_body(cx, "launcher-model");
     assert!(
         has_node(cx, "launcher-model-list"),
         "the premise: the list is open"
     );
-    let neon = "launcher-model-option-Antigravity (ACP)-gemini-4-neon";
+    let neon = "launcher-model-option-Antigravity (Farhelm)-gemini-4-neon";
     assert!(has_node(cx, neon), "the Gemini rows are listed");
     assert!(has_node(
         cx,
-        "launcher-model-option-Antigravity (ACP)-gemini-4-carbon"
+        "launcher-model-option-Antigravity (Farhelm)-gemini-4-carbon"
     ));
     assert!(
         !has_node(cx, "launcher-model-option-Codex-gpt-5"),
@@ -3135,7 +3138,7 @@ fn antigravity_acp_offers_antigravitys_models_as_its_own(cx: &mut TestAppContext
     test_support::click(cx, "launcher-harness-Antigravity");
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Antigravity));
     assert_eq!(draft(cx).agent.model.as_deref(), Some("gemini-4-neon"));
-    test_support::click(cx, "launcher-harness-Antigravity (ACP)");
+    test_support::click(cx, "launcher-harness-Antigravity (Farhelm)");
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::AntigravityAcp));
     assert_eq!(draft(cx).agent.model.as_deref(), Some("gemini-4-neon"));
 }
@@ -4127,7 +4130,7 @@ fn declaring_the_commands_agent_type_offers_resume(cx: &mut TestAppContext) {
 }
 
 /// The Command tab's agent type lists exactly the built-in types a command may declare: every other agent, and
-/// neither the shells nor a directly integrated agent such as Antigravity (ACP) (R-NTGC2). Why this matters:
+/// neither the shells nor a directly integrated agent such as Antigravity (Farhelm) (R-NTGC2). Why this matters:
 /// create refuses an undeclarable type, so offering one in the list would only lead to a refusal after Launch.
 #[gpui::test]
 fn the_commands_agent_type_offers_only_declarable_types(cx: &mut TestAppContext) {
@@ -4473,7 +4476,7 @@ pub(super) fn shows_badge(cx: &mut VisualTestContext, id: &str) -> bool {
 /// Whether the element drawn as `id` paints a text line holding `words` whole. A badge must never stand beside an
 /// agent name the row cut away, so the badge tests also check the name this way. A line cut to an ellipsis no longer
 /// holds the words it lost, and a clipped one fails [`painted_whole`].
-pub(super) fn paints_words_whole(cx: &mut VisualTestContext, id: &str, words: &str) -> bool {
+pub(crate) fn paints_words_whole(cx: &mut VisualTestContext, id: &str, words: &str) -> bool {
     texts_under(cx, id)
         .iter()
         .any(|text| text.text.contains(words) && painted_whole(text))
@@ -4517,22 +4520,22 @@ pub(super) fn texts_under(cx: &mut VisualTestContext, id: &str) -> Vec<gpui::Dri
 /// An experimental integration is marked where it is chosen (R-X7A0R, R-QXVGM): its chip carries the amber
 /// Experimental badge from the start, and choosing it puts the amber callout right under the agent choices, before the
 /// model and prompt, rather than as a quiet line under the prompt that a user had already scrolled past. Why this
-/// matters: the TODO this answers is that nothing in the launcher made Antigravity (ACP)'s experimental state obvious
-/// when choosing it; a badge or callout that dropped out, moved below the prompt, or turned into an alert or a Tab stop
-/// would undo that or break R-E3V4R's Tab path.
+/// matters: the TODO this answers is that nothing in the launcher made Antigravity (Farhelm)'s experimental state
+/// obvious when choosing it; a badge or callout that dropped out, moved below the prompt, or turned into an alert or a
+/// Tab stop would undo that or break R-E3V4R's Tab path.
 ///
-/// Specified, on New: the Antigravity (ACP) chip is named "Antigravity (ACP) · Experimental" and paints the badge's
-/// word, while the Antigravity chip is named and painted plainly; no callout is drawn before an agent is chosen. After
-/// a click on the Antigravity (ACP) chip, `launcher-experimental-note` is drawn as a note (never an alert), named by
-/// the callout's words, which name no agent; it is not focusable; it sits below the chip and above the model field
-/// and the prompt row. Choosing Antigravity takes the callout away, and the Antigravity (ACP) chip's hover help ends
-/// with the sentence that explains its badge.
+/// Specified, on New: the Antigravity (Farhelm) chip is named "Antigravity (Farhelm) · Experimental" and paints the
+/// badge's word, while the Antigravity chip is named and painted plainly; no callout is drawn before an agent is
+/// chosen. After a click on the Antigravity (Farhelm) chip, `launcher-experimental-note` is drawn as a note (never an
+/// alert), named by the callout's words, which name no agent; it is not focusable; it sits below the chip and above the
+/// model field and the prompt row. Choosing Antigravity takes the callout away, and the Antigravity (Farhelm) chip's
+/// hover help ends with the sentence that explains its badge.
 #[gpui::test]
 fn an_experimental_agent_is_badged_and_warned_right_under_the_agent_choices(
     cx: &mut TestAppContext,
 ) {
     let note = super::words::EXPERIMENTAL_NOTE;
-    let acp = "launcher-harness-Antigravity (ACP)";
+    let acp = "launcher-harness-Antigravity (Farhelm)";
     let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
     answer_catalog(
         &mut helm,
@@ -4543,7 +4546,7 @@ fn an_experimental_agent_is_badged_and_warned_right_under_the_agent_choices(
     );
     assert_eq!(
         name_of(cx, acp).as_deref(),
-        Some("Antigravity (ACP) · Experimental")
+        Some("Antigravity (Farhelm) · Experimental")
     );
     assert!(
         shows_badge(cx, acp),
@@ -4601,7 +4604,7 @@ fn an_experimental_agent_is_badged_and_warned_right_under_the_agent_choices(
     assert_eq!(
         super::recents_view_tests::recent_help(cx, acp),
         Some(format!(
-            "Use Antigravity (ACP) for the session. {}",
+            "Use Antigravity (Farhelm) for the session. {}",
             super::words::EXPERIMENTAL_HINT
         )),
         "the chip's hover help explains the badge (R-4J7VJ)"
@@ -4614,10 +4617,10 @@ fn an_experimental_agent_is_badged_and_warned_right_under_the_agent_choices(
 /// experimental agent's name on rows of its own, and a row there without the badge would contradict the chip right
 /// above it.
 ///
-/// Specified: with Antigravity (ACP) chosen and a catalog offering the Antigravity model `gemini-4-neon`, opening the
-/// model list and choosing "Show every harness's models" draws `launcher-model-option-Antigravity
-/// (ACP)-gemini-4-neon`, named with " · Experimental" at the end, painting the whole badge, and with hover help that
-/// ends with the sentence explaining it.
+/// Specified: with Antigravity (Farhelm) chosen and a catalog offering the Antigravity model `gemini-4-neon`, opening
+/// the model list and choosing "Show every harness's models" draws the row
+/// `launcher-model-option-Antigravity (Farhelm)-gemini-4-neon`, named with " · Experimental" at the end, painting the
+/// whole badge, and with hover help that ends with the sentence explaining it.
 #[gpui::test]
 fn an_experimental_agents_model_list_rows_are_badged(cx: &mut TestAppContext) {
     let mut launch = LaunchDraft::new(Some(1), "~".into(), None);
@@ -4632,11 +4635,11 @@ fn an_experimental_agents_model_list_rows_are_badged(cx: &mut TestAppContext) {
     );
     click_in_body(cx, "launcher-model");
     test_support::click(cx, "launcher-model-show-all");
-    let row = "launcher-model-option-Antigravity (ACP)-gemini-4-neon";
+    let row = "launcher-model-option-Antigravity (Farhelm)-gemini-4-neon";
     let name = name_of(cx, row);
     assert!(
         name.as_deref().is_some_and(
-            |name| name.contains("Antigravity (ACP)") && name.ends_with(" · Experimental")
+            |name| name.contains("Antigravity (Farhelm)") && name.ends_with(" · Experimental")
         ),
         "the row names its agent and the badge: {name:?}"
     );

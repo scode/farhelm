@@ -173,7 +173,7 @@ true in every state: Farhelm has no conversation it can resume, the conversation
 continue it, and the error of a start or Restart that could not continue a conversation names the ID to enter.
 
 What the editor offers such a launch is the launcher's ordinary per-harness answer (R-V600X), so a Restart with cannot
-send a choice the launcher would refuse; Antigravity (ACP) has no Custom permission.
+send a choice the launcher would refuse; Antigravity (Farhelm) has no Custom permission.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_requires_a_conversation_while_none_can_be_resumed,

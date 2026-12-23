@@ -5243,7 +5243,7 @@ type OpenedAgents = Rc<
     >,
 >;
 
-/// [`snapshot`] with session a listed as an Antigravity (ACP) session, a directly integrated agent's.
+/// [`snapshot`] with session a listed as an Antigravity (Farhelm) session, a directly integrated agent's.
 fn direct_snapshot(tabs: &[&str]) -> Vec<CollectionState> {
     let mut state = snapshot(tabs);
     let row = &mut state[0].entries[0].value;
@@ -5257,7 +5257,7 @@ fn direct_snapshot(tabs: &[&str]) -> Vec<CollectionState> {
     state
 }
 
-/// The app connected with session a listed as an Antigravity (ACP) session with tabs `tabs`, its connection handing
+/// The app connected with session a listed as an Antigravity (Farhelm) session with tabs `tabs`, its connection handing
 /// out fake terminals and fake direct-agent streams (recorded in the list returned), and the main view open.
 fn open_direct<'a>(cx: &'a mut TestAppContext, tabs: &[&str]) -> (Window<'a>, OpenedAgents) {
     open_direct_with(cx, direct_snapshot(tabs), None)
@@ -5304,7 +5304,7 @@ fn open_direct_with(
 /// R-GB343: a directly integrated agent's session shows the direct-agent surface where a terminal session shows its
 /// agent terminal, and its shell tabs stay ordinary terminals. The set decides from the agent's kind, and the surface
 /// and the tabs must share the view's lease, or the helm would treat the surface and the tabs as viewers taking each
-/// other over. Specified: with session a listed as an Antigravity (ACP) session with tab t1, the window opens one
+/// other over. Specified: with session a listed as an Antigravity (Farhelm) session with tab t1, the window opens one
 /// direct-agent stream for session a and one terminal stream, for t1 only, both under one lease; the set's main surface
 /// is the direct-agent view, which is drawn, and the strip still lists "Agent" and "Terminal 1". Its Agent tab carries
 /// the `exp` chip inside the button (R-X7A0R), which leaves the tab's label, and so the strip's labels, as they were.
@@ -5338,6 +5338,32 @@ fn a_direct_agents_main_surface_is_its_transcript_and_its_tabs_stay_terminals(
         drawn(window.cx, super::AGENT_TAB_EXP_ID),
         "the experimental agent's tab carries the exp chip"
     );
+}
+
+/// The Agent tab of an experimental agent's session explains its `exp` chip on hover (R-X7A0R), in words that hold for
+/// every experimental agent: they once named the only one there was, which would have been wrong for the next (R-48XTJ).
+/// Specified: with session a listed as a directly integrated agent's, the Agent tab's hover help says it shows the
+/// session's agent view and that the view is experimental, and holds no agent's product name.
+#[gpui::test]
+fn an_experimental_agents_tab_help_names_no_agent(cx: &mut TestAppContext) {
+    let (window, _agents) = open_direct(cx, &[]);
+    assert!(
+        drawn(window.cx, super::AGENT_TAB_EXP_ID),
+        "the premise: the tab is marked experimental"
+    );
+    let at = test_support::center(window.cx, super::AGENT_TAB_ID);
+    window.cx.simulate_mouse_move(at, None, Modifiers::none());
+    test_support::advance(window.cx, crate::layers::HOVER_DELAY);
+    let help = window
+        .cx
+        .update(|w, cx| crate::layers::shown_tooltip(w, cx))
+        .map(|shown| shown.text.to_string())
+        .expect("the Agent tab has hover help");
+    assert_eq!(help, "Show the session's agent view (experimental)");
+    for agent in farhelm_proto::LaunchHarness::ALL {
+        let name = agent.display_name();
+        assert!(!help.contains(name), "the help names {name}");
+    }
 }
 
 /// R-VDCN9: GPUI's key events do not say whether an input method is composing, and the session shortcuts can reach the
@@ -7100,7 +7126,7 @@ fn a_direct_agent_sessions_restored_tab_takes_the_carried_upload_notice(cx: &mut
 /// would show a terminal its agent never writes to.
 ///
 /// Specified: with session a first listed as a terminal agent's, its agent terminal's stream is open and no
-/// direct-agent stream is; a push of a's row naming Antigravity (ACP) makes the main surface the direct-agent view,
+/// direct-agent stream is; a push of a's row naming Antigravity (Farhelm) makes the main surface the direct-agent view,
 /// opens one direct-agent stream for session a, and closes the agent terminal's stream. The push stands in for the row
 /// listed late: both reach the set through the same row update (`follow_tabs`).
 #[gpui::test]

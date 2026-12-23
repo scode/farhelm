@@ -1438,7 +1438,7 @@ class ScenarioTest(unittest.TestCase):
         would break app startup. Include every `LaunchHarness` except `custom`, which needs a registered agent, and
         the retired `cursor` and `grok`, whose setups are hidden. Include every `LaunchEffort` and `LaunchPermission` except
         `custom`, which needs flags a scenario cannot give. The wire uses snake_case unless the variant has a
-        `#[serde(rename = "...")]` (Antigravity (ACP)'s `antigravity-acp`)."""
+        `#[serde(rename = "...")]` (Antigravity (Farhelm)'s `antigravity-acp`)."""
         source = (REPO / "crates/farhelm-proto/src/launch.rs").read_text()
 
         def variants(name: str) -> list[str]:

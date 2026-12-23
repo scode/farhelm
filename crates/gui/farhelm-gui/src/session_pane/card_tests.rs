@@ -239,9 +239,9 @@ fn the_recovery_card_isolates_and_names_a_failed_hook_reason(cx: &mut TestAppCon
 /// only honest while the header row holding that menu is drawn above the card. A terminal agent's card must keep its
 /// words.
 ///
-/// Specified: with interrupted sessions `a` (Antigravity (ACP) launch, no resume command) and `b` (Claude), both
+/// Specified: with interrupted sessions `a` (Antigravity (Farhelm) launch, no resume command) and `b` (Claude), both
 /// offered `not_captured`, `a`'s card is named "A host reboot or a Farhelm update ended this session's agent. Farhelm
-/// will wait for you to choose Replace — Farhelm has no conversation it can resume for this Antigravity (ACP)
+/// will wait for you to choose Replace — Farhelm has no conversation it can resume for this Antigravity (Farhelm)
 /// session;" then the Restart with pointer (naming the Restart menu and the launch condition), ", and Replace starts
 /// the session over." and the "If you expected Restart here" invitation, and the Restart menu's caret is drawn above
 /// the card. Opening `b` shows Claude's "never captured … can't resume it; Replace starts the session over." with no
@@ -284,7 +284,7 @@ fn a_direct_agents_recovery_card_points_to_restart_with_before_replace(cx: &mut 
     assert_eq!(
         label_of(main.cx, CARD),
         Some(format!(
-            "{lead}Farhelm doesn't have a conversation to resume for this Antigravity (ACP) session. Open the Restart \
+            "{lead}Farhelm doesn't have a conversation to resume for this Antigravity (Farhelm) session. Open the Restart \
              menu and choose Restart with… to enter a conversation ID with an agent that can continue it (if an \
              earlier start or restart failed, its error message includes the ID), or Replace starts the session \
              over.{invitation}"

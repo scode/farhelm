@@ -26,7 +26,7 @@ use crate::theme::{Palette, Token};
 
 /// A directly integrated agent's launch choices that its command line does not carry (R-X68AF, R-SEM24): Farhelm
 /// requests the model, the effort and the permission mode through the agent's protocol once it starts (Antigravity
-/// (ACP) runs as a bare `agy acp`), so the recorded command alone would under-describe the launch. The session
+/// (Farhelm) runs as a bare `agy acp`), so the recorded command alone would under-describe the launch. The session
 /// details bar's command field names them in its hover help, which costs the bar no width, and the row's
 /// permission hover names them after its stored command. It lives here because both surfaces read it, as both read
 /// the shield.

@@ -1529,7 +1529,7 @@ fn the_dialog_lists_only_the_sections_this_build_has(cx: &mut TestAppContext) {
             ("OpenCode".to_string(), Some(Toggled::False)),
             ("Grok Build 2.x".to_string(), Some(Toggled::False)),
             ("Antigravity".to_string(), Some(Toggled::False)),
-            ("Antigravity (ACP)".to_string(), Some(Toggled::False)),
+            ("Antigravity (Farhelm)".to_string(), Some(Toggled::False)),
             ("Custom agents".to_string(), None),
             ("+ Add custom agent".to_string(), Some(Toggled::False)),
         ]
@@ -1578,7 +1578,7 @@ fn app_is_listed_under_general_while_the_desktop_updater_runs(cx: &mut TestAppCo
             "OpenCode",
             "Grok Build 2.x",
             "Antigravity",
-            "Antigravity (ACP)",
+            "Antigravity (Farhelm)",
             "+ Add custom agent",
         ]
     );
@@ -2118,6 +2118,36 @@ fn long_settings_navigation_scrolls_without_moving_search_or_page(cx: &mut TestA
     assert!(shows_whole(cx, bottom, "settings-navigation-region"));
     assert_eq!(bounds(cx, "settings-search-field"), search);
     assert_eq!(bounds(cx, "settings-heading"), heading);
+}
+
+/// Why: a navigation row cuts a name it cannot hold to an ellipsis. Two agents share the name "Antigravity" and differ
+/// only in what follows it, so a column sized for shorter names would hide which of the two a row opens. Whether a name
+/// fits is a matter of text layout, hence the real text system (R-VE9DD).
+///
+/// Spec: with every built-in agent's row scrolled into view in turn, the row paints the agent's whole name.
+#[test]
+fn every_built_in_agents_name_fits_the_settings_sidebar() {
+    use crate::launcher::view_tests::{paints_words_whole, with_real_text_system};
+    with_real_text_system(|cx| {
+        let (_helm, cx, _gear) = open_rail(cx, &Preferences::default());
+        open_settings(cx);
+        let agents: Vec<_> = Section::all()
+            .filter_map(|section| match section {
+                Section::Agent(harness) => Some(harness),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            agents.contains(&LaunchHarness::AntigravityAcp),
+            "the premise: the longest name is listed"
+        );
+        for harness in agents {
+            let row = section_button(Section::Agent(harness));
+            click_section(cx, Section::Agent(harness));
+            let name = crate::harness::name(harness);
+            assert!(paints_words_whole(cx, row, name), "{name:?} is cut short");
+        }
+    });
 }
 
 // ---- Saving the switches -------------------------------------------------------------------------------------------
@@ -5392,48 +5422,54 @@ fn a_refused_switch_mid_page_is_scrolled_into_view_when_it_stops_a_close(cx: &mu
 /// choice and Terminal scrolled to its end cuts off the choice's first option, "Pass the click on only" clicked,
 /// Sessions shown and Escape pressed; the helm's refusal shows Terminal, back on the stored first option, with the
 /// choice's failure line wholly inside the body's visible part.
-#[gpui::test]
-fn a_refused_link_choice_is_scrolled_into_view_when_it_stops_a_close(cx: &mut TestAppContext) {
-    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
-    cx.simulate_resize(size(px(720.), px(560.)));
-    settle(cx);
-    open_settings(cx);
-    on_the_mac(cx);
-    click_section(cx, Section::Terminal);
-    assert!(
-        bounds(cx, super::terminal::ID).bottom() > bounds(cx, DIALOG_BODY).bottom(),
-        "the premise: from its top, the page ends inside the choice"
-    );
-    wheel(cx, -5000.);
-    assert!(
-        !shows_whole(cx, INTERCEPT, DIALOG_BODY),
-        "the premise: the page's end cuts off the choice's first option, so the bottom alone does not reveal the choice"
-    );
-    into_view(cx, PROGRAM);
-    click(cx, PROGRAM);
-    let (save, body) = one_save(&mut helm);
-    assert_eq!(
-        body,
-        json!({ "terminal_link_click": "program" }),
-        "the premise"
-    );
-    click_section(cx, Section::Sessions);
-    keys(cx, "escape");
-    assert!(any_open(cx), "the premise: Escape waits for the save");
-    helm.reply(save, 503, Some(json!("fixture preference save refused")));
-    settle(cx);
-    assert!(any_open(cx), "the refusal keeps Settings open");
-    assert_eq!(heading(cx).as_deref(), Some("Terminal"));
-    assert!(
-        shows_whole(cx, super::terminal::ERROR_ID, DIALOG_BODY),
-        "the choice's failure line {:?} is inside the body's visible part {:?}",
-        bounds(cx, super::terminal::ERROR_ID),
-        bounds(cx, DIALOG_BODY)
-    );
-    assert!(
-        shows_whole(cx, INTERCEPT, DIALOG_BODY),
-        "and so is the stored option the choice went back to"
-    );
+///
+/// The first option and the failure line together nearly fill the page at this height, the smallest the window
+/// allows. Whether they fit depends on how the options' descriptions wrap, so the test uses the real text system
+/// (R-VE9DD); the simulated one's wider letters add a line that no user gets.
+#[test]
+fn a_refused_link_choice_is_scrolled_into_view_when_it_stops_a_close() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+        cx.simulate_resize(size(px(720.), px(560.)));
+        settle(cx);
+        open_settings(cx);
+        on_the_mac(cx);
+        click_section(cx, Section::Terminal);
+        assert!(
+            bounds(cx, super::terminal::ID).bottom() > bounds(cx, DIALOG_BODY).bottom(),
+            "the premise: from its top, the page ends inside the choice"
+        );
+        wheel(cx, -5000.);
+        assert!(
+            !shows_whole(cx, INTERCEPT, DIALOG_BODY),
+            "the premise: the page's end cuts off the choice's first option, so the bottom alone does not reveal the choice"
+        );
+        into_view(cx, PROGRAM);
+        click(cx, PROGRAM);
+        let (save, body) = one_save(&mut helm);
+        assert_eq!(
+            body,
+            json!({ "terminal_link_click": "program" }),
+            "the premise"
+        );
+        click_section(cx, Section::Sessions);
+        keys(cx, "escape");
+        assert!(any_open(cx), "the premise: Escape waits for the save");
+        helm.reply(save, 503, Some(json!("fixture preference save refused")));
+        settle(cx);
+        assert!(any_open(cx), "the refusal keeps Settings open");
+        assert_eq!(heading(cx).as_deref(), Some("Terminal"));
+        assert!(
+            shows_whole(cx, super::terminal::ERROR_ID, DIALOG_BODY),
+            "the choice's failure line {:?} is inside the body's visible part {:?}",
+            bounds(cx, super::terminal::ERROR_ID),
+            bounds(cx, DIALOG_BODY)
+        );
+        assert!(
+            shows_whole(cx, INTERCEPT, DIALOG_BODY),
+            "and so is the stored option the choice went back to"
+        );
+    });
 }
 
 /// A preference save that no Settings form owns (a hint switch outside Settings, an agent) has no completion of

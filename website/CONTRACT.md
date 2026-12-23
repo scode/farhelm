@@ -14,7 +14,7 @@ reason = "repo README mirrors the docs Overview; website/AGENTS.md governs it"
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/agent-wrappers.md"
-parts = ["launch-agent-options","session-creation","process-cleanup","harness-grok","harness-codex","agent-integration"]
+parts = ["launch-agent-options","session-creation","process-cleanup","harness-grok","harness-codex","agent-integration","harness-antigravity","direct-agents"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/antigravity.md"
@@ -46,7 +46,7 @@ parts = ["harness-custom","harness-grok"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/custom-commands.md"
-parts = ["session-creation","open-url-and-tunnels","harness-opencode","process-cleanup","harness-cursor","harness-grok","harness-codex","agent-integration"]
+parts = ["session-creation","open-url-and-tunnels","harness-opencode","process-cleanup","harness-cursor","harness-grok","harness-codex","agent-integration","harness-antigravity","direct-agents"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/goose.md"
@@ -138,15 +138,15 @@ parts = ["feedback-announcements-help"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/session-list.mdx"
-parts = ["hosts-ui","sessions-lifecycle","sessions-delete","checkouts-trash","session-list","session-status-row","notifications-alerts","notifications-notices","terminal-links","desktop-chrome-and-ui","templates-quick-launch","direct-agents","harness-cursor","harness-grok","agent-integration"]
+parts = ["hosts-ui","sessions-lifecycle","sessions-delete","checkouts-trash","session-list","session-status-row","notifications-alerts","notifications-notices","terminal-links","desktop-chrome-and-ui","templates-quick-launch","direct-agents","harness-antigravity","harness-cursor","harness-grok","agent-integration"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/settings.md"
-parts = ["tensorlake-hosts","environments-recipes","environments-credentials","environments-containers","app-updates","destructive-consent","sessions-delete","checkouts","notifications-alerts","terminal-links","file-links","desktop-chrome-and-ui","settings-and-preferences","direct-agents","harness-grok","agent-integration","open-url-and-tunnels","durability-and-upgrades","security","keyboard-focus","launcher-flow","launch-agent-options","voice-dictation"]
+parts = ["tensorlake-hosts","environments-recipes","environments-credentials","environments-containers","app-updates","destructive-consent","sessions-delete","checkouts","notifications-alerts","terminal-links","file-links","desktop-chrome-and-ui","settings-and-preferences","direct-agents","harness-antigravity","harness-grok","agent-integration","open-url-and-tunnels","durability-and-upgrades","security","keyboard-focus","launcher-flow","launch-agent-options","voice-dictation"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/start-a-session.mdx"
-parts = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","direct-agents","harness-cursor","harness-grok","harness-codex","hosts-connection","environments-sandbox-sessions","environments-containers"]
+parts = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","direct-agents","harness-antigravity","harness-cursor","harness-grok","harness-codex","hosts-connection","environments-sandbox-sessions","environments-containers"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/stop-restart-resume.mdx"
@@ -162,7 +162,7 @@ parts = ["install-local","app-updates"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/work-in-a-session.mdx"
-parts = ["session-view","terminal-core","terminal-tabs","keyboard-focus","terminal-links","file-links","open-url-and-tunnels","attachments","helm-connection","sessions-delete","destructive-consent","direct-agents","checkouts","voice-dictation"]
+parts = ["session-view","terminal-core","terminal-tabs","keyboard-focus","terminal-links","file-links","open-url-and-tunnels","attachments","helm-connection","sessions-delete","destructive-consent","direct-agents","harness-antigravity","checkouts","voice-dictation"]
 
 [[bookkeeping]]
 path = "website/docs-notes.d/"

@@ -300,7 +300,7 @@ test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::prompt_and_conversation_
 
 ### R-QD59H: Selector labels
 
-Claude, Antigravity (TUI), Antigravity (ACP), Codex, Grok and Muse label it **conversation id**, Goose and OpenCode
+Claude, Antigravity (TUI), Antigravity (Farhelm), Codex, Grok and Muse label it **conversation id**, Goose and OpenCode
 **session id**, Pi and OMP **session file**.
 
 enforced_by: review
@@ -513,8 +513,8 @@ The resume selector Farhelm adds:
 - Grok uses the unified CLI's exact conversation selector with the verified UUID (R-VCH5M);
 - Antigravity (TUI) `--conversation <conversation-id>`.
 
-A directly integrated agent (Antigravity (ACP)) has no resume command and no `{conversation}`: its stored launch is its
-start command alone, and Restart resumes the captured conversation over the agent's protocol.
+A directly integrated agent (Antigravity (Farhelm)) has no resume command and no `{conversation}`: its stored launch is
+its start command alone, and Restart resumes the captured conversation over the agent's protocol.
 
 enforced_by: test:crates/farhelm-proto/src/session_launch.rs::direct_agent_launches_resume_over_their_protocol,
 test:crates/farhelm-helm/src/launches.rs::antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data, review

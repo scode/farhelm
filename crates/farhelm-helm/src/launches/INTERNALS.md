@@ -79,8 +79,8 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
 - R-YPZ4N: Antigravity (TUI) launches `agy` with optional `--model`/`--effort`, new requests default to `--mode auto`,
   YOLO is `--dangerously-skip-permissions`, Custom uses the submitted words, and named starts and Restart use
   `--conversation`.
-- R-TW6AZ: Antigravity (ACP) compiles to `agy acp` after any wrapper prefix, plus `--dangerously-skip-permissions` for
-  YOLO; model, effort and Guarded mode stay in the stored selection, an initial prompt or named conversation travels
+- R-TW6AZ: Antigravity (Farhelm) compiles to `agy acp` after any wrapper prefix, plus `--dangerously-skip-permissions`
+  for YOLO; model, effort and Guarded mode stay in the stored selection, an initial prompt or named conversation travels
   with the create and is never stored in the launch, and the supervisor applies all of them over the protocol.
 - R-Y5W0R: An explicit OMP model compiles to `omp --provider openrouter --model <id>` with the ID as one verbatim argv
   element; an omitted model passes no model or provider flag (accepted gap in detail).
@@ -396,7 +396,7 @@ ID.
 enforced_by:
 test:crates/farhelm-helm/src/launches.rs::antigravity_catalog_and_compiler_preserve_model_effort_and_conversation
 
-### R-TW6AZ: Antigravity (ACP)
+### R-TW6AZ: Antigravity (Farhelm)
 
 Beyond R-GXK7M and R-X38P6 (the product's `agy acp` and its permissions): a direct-stream agent type's start command
 holds only the wrapper prefix, the program, its protocol subcommand and the YOLO flag. The model, effort and Guarded
@@ -485,7 +485,7 @@ test:crates/farhelm-helm/src/launches.rs::an_older_astra_keeps_its_efforts_and_c
 An explicit harness uses its own row when it has one. A foreign latest model (another harness's latest) reserves its
 spelling, while a foreign older entry allows the same explicit custom spelling the harness accepted before that model
 was recognized. The GUI and the helm compiler apply the same rule to typed models and launches. An agent type that
-borrows another's rows (Antigravity (ACP) reads Antigravity (TUI)'s) is folded as the lender: those rows are its own
+borrows another's rows (Antigravity (Farhelm) reads Antigravity (TUI)'s) is folded as the lender: those rows are its own
 models, not foreign ones, and they never reserve a spelling against the lender.
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::an_older_astra_keeps_its_efforts_and_custom_claude_spelling,

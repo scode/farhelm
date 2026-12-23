@@ -2525,7 +2525,7 @@ async fn restricted_raw_data_is_refused() {
 }
 
 /// Spec: a stored session whose launch is a directly integrated agent's
-/// (Antigravity (ACP)) loads through an ordinary supervisor restart, and a
+/// (Antigravity (Farhelm)) loads through an ordinary supervisor restart, and a
 /// plain Restart of it, with no conversation ever reported, is refused as a
 /// conflict saying the session cannot be restarted (R-H4XZZ); the session
 /// stays listed with its launch unchanged and can be deleted. An `Attach` of

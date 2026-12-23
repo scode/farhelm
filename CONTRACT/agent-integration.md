@@ -105,7 +105,7 @@ conversations are captured and resumed is the sessions-restart part.
 - R-B8NGY: Settings saved before the ask-when-blocked switch existed keep asking exactly when they did: while ntfy
   alerts and their blocked switch were both on.
 - R-WZ1M0: While Ask agents to notify when blocked is on, sessions started or restarted afterwards get the blocked-agent
-  instruction after the pointer (Claude, Codex, Muse, Goose, Pi, OMP, Antigravity (ACP)).
+  instruction after the pointer (Claude, Codex, Muse, Goose, Pi, OMP, Antigravity (Farhelm)).
 - R-MS2CB: The blocked-agent instruction asks an agent about to stop unfinished because it is blocked to run
   `farhelm agent notify` first instead of stopping silently, unless the user explicitly asks it not to notify (or to
   ignore Farhelm notifications); it is not a request to try harder.
@@ -157,8 +157,8 @@ test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::antigravity_read
 
 This is a settled scope decision, not a reader waiting to be written.
 
-Accepted gap: the approval prompts of OMP, Grok and Antigravity (TUI) never read as waiting. Antigravity (ACP) asks for
-approval over its protocol, which reads as waiting exactly (R-E7RV8).
+Accepted gap: the approval prompts of OMP, Grok and Antigravity (TUI) never read as waiting. Antigravity (Farhelm) asks
+for approval over its protocol, which reads as waiting exactly (R-E7RV8).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::kinds_without_a_dedicated_reader_use_change_counting_alone,
@@ -255,7 +255,7 @@ test:crates/farhelm/tests/e2e/structured_launches.rs::opencode_leaves_existing_c
 
 ### R-KPPX6: Opt-in hook setup for Grok and Antigravity
 
-Both agents (Antigravity's TUI, not Antigravity (ACP), which reports its conversation over its protocol and needs no
+Both agents (Antigravity's TUI, not Antigravity (Farhelm), which reports its conversation over its protocol and needs no
 setup) can capture conversations through hooks in their own configuration. Each has its opt-in on its page under
 Settings → Agents. When it is on, the supervisor installs or updates Farhelm's hook files before each start of that
 agent on any host or in any Farhelm environment.
@@ -428,7 +428,7 @@ enforced_by: test:crates/farhelm/src/hook.rs::antigravity_hook_response_ignores_
 The switch decides whether the agents Farhelm starts are asked to run `farhelm agent notify` instead of stopping
 silently (R-WZ1M0), and names those agents. While the **What counts as blocked** field is empty, Farhelm's own wording
 is shown read-only under it; **Reset to default** appears once the user has typed their own. It works with or without
-ntfy: a blocked session shows as waiting in the session list either way. The named agents include Antigravity (ACP),
+ntfy: a blocked session shows as waiting in the session list either way. The named agents include Antigravity (Farhelm),
 whose instruction rides its system prompt (R-ANJE2).
 
 enforced_by:
@@ -445,7 +445,7 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::asking_agents_when_blocked_up
 
 Beyond R-0QJFB (the switch, under Settings → Notifications → Blocked agents, with or without ntfy): the instruction is
 delivered after the pointer wherever the pointer is delivered, to Claude, Codex, Muse, Goose, Pi, OMP and Antigravity
-(ACP), which receives both in its system prompt. The switch names these agents from the same list the supervisor's
+(Farhelm), which receives both in its system prompt. The switch names these agents from the same list the supervisor's
 delivery is tested against.
 
 enforced_by:

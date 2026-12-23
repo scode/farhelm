@@ -539,9 +539,9 @@ that resumes over its protocol) without another YOLO check, because the user app
 
 Every approval for a launch naming a conversation, including one with an initial prompt or an agent-supplied wrapper
 prefix, shows the full, labelled, escaped conversation ID. A window unable to show that target cannot approve the launch
-(R-Q6W9B). The conversation ID gets its own label even when it also appears in the command. For Antigravity (ACP), the
-command is the same for a fresh start and a named start (R-JE2Q9). The ID tells you which conversation will receive the
-first message, if any (R-2Q33Z).
+(R-Q6W9B). The conversation ID gets its own label even when it also appears in the command. For Antigravity (Farhelm),
+the command is the same for a fresh start and a named start (R-JE2Q9). The ID tells you which conversation will receive
+the first message, if any (R-2Q33Z).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_command_launch_card_shows_both_commands_and_its_claim,

@@ -276,7 +276,7 @@ fn an_unplaced_row_draws_no_host_mark_and_keeps_its_slot(cx: &mut TestAppContext
 /// mark, the one named for it (a swapped arm would mark Pi as OMP). Each built-in `LaunchHarness` maps to the glyph
 /// whose token is the harness's own wire name with its underscore dropped (`open_code` is the `opencode` mark). An
 /// experimental direct-integration variant is the same vendor's agent and draws the mark of the harness whose models it
-/// offers (`LaunchHarness::model_catalog`; Antigravity (ACP) draws the Antigravity mark), its experimental status
+/// offers (`LaunchHarness::model_catalog`; Antigravity (Farhelm) draws the Antigravity mark), its experimental status
 /// being shown in words rather than by a picture of its own. Grok Build keeps the Grok mark. Saved Cursor and
 /// old Grok launches are covered separately below, since they no longer appear among the launcher's choices.
 #[test]
@@ -538,7 +538,7 @@ fn an_agent_launch_description_gives_the_mode_its_help_and_the_stored_command() 
 /// unavailable model or effort falls back to the agent's own with a warning, so the stored choice may not be the one in
 /// use, and the hover must not claim otherwise.
 ///
-/// Spec: a Guarded Antigravity (ACP) launch with a model and an effort ends its description with "Requested through
+/// Spec: a Guarded Antigravity (Farhelm) launch with a model and an effort ends its description with "Requested through
 /// the agent's protocol: model gemini-3-pro, effort High, permissions Guarded", after Launched with; a model-less one
 /// names the model as the default. A terminal agent's description has no such paragraph (the exact Codex text above).
 #[test]
@@ -776,13 +776,13 @@ const PROTOCOL_OBSERVED: &str = "YOLO observed: the agent switched to a mode tha
 
 /// R-X3YRS, R-XK5ZE, R-P951M: a directly integrated agent has no status line; "a switch to an unrestricted mode during
 /// the run latches the same evidence", which the supervisor publishes as the same `screen_yolo` flag. The desktop once
-/// ignored that flag for Antigravity (ACP), so a session that left Guarded mid-run kept the green Guarded shield and a
-/// hover that still read as protected. Specified, for a Guarded Antigravity (ACP) launch: without the latch the plain
-/// shield and the launch's own description; with it the YOLO shield, an accessible name of exactly
+/// ignored that flag for Antigravity (Farhelm), so a session that left Guarded mid-run kept the green Guarded shield
+/// and a hover that still read as protected. Specified, for a Guarded Antigravity (Farhelm) launch: without the latch
+/// the plain shield and the launch's own description; with it the YOLO shield, an accessible name of exactly
 /// [`PROTOCOL_OBSERVED`], a blank line, `Launched as:` and the unchanged launch description (so it still says the
 /// launch was Guarded and keeps its stored command, the launch help's caveat and the protocol settings paragraph),
-/// never the status-line wording, and hover help whose paragraphs say the same. A YOLO Antigravity (ACP) launch keeps
-/// its YOLO shield and still names the observation, since choosing a mode and seeing one are different facts
+/// never the status-line wording, and hover help whose paragraphs say the same. A YOLO Antigravity (Farhelm) launch
+/// keeps its YOLO shield and still names the observation, since choosing a mode and seeing one are different facts
 /// (R-XJB4D).
 #[test]
 fn protocol_evidence_escalates_a_direct_agents_shield_and_keeps_its_launch_described() {
@@ -797,7 +797,7 @@ fn protocol_evidence_escalates_a_direct_agents_shield_and_keeps_its_launch_descr
     );
     let launch_only = described(guarded.clone(), false);
     assert!(
-        launch_only.starts_with("Antigravity (ACP) — Guarded"),
+        launch_only.starts_with("Antigravity (Farhelm) — Guarded"),
         "{launch_only}"
     );
     let observed = described(guarded.clone(), true);
@@ -810,7 +810,7 @@ fn protocol_evidence_escalates_a_direct_agents_shield_and_keeps_its_launch_descr
     let paragraphs = hovered(guarded.clone(), true);
     assert_eq!(paragraphs[0], PROTOCOL_OBSERVED, "{paragraphs:?}");
     assert!(
-        paragraphs[1].starts_with("Launched as: Antigravity (ACP) — Guarded"),
+        paragraphs[1].starts_with("Launched as: Antigravity (Farhelm) — Guarded"),
         "{paragraphs:?}"
     );
     assert!(
@@ -852,8 +852,8 @@ fn protocol_evidence_escalates_a_direct_agents_shield_and_keeps_its_launch_descr
 
 /// R-X3YRS, R-9V7NV, R-T2TN6: the latch arrives as a pushed change to a session that is already listed, and the row
 /// must redraw on its own; what the pure description decides must also be what the window draws, names for a screen
-/// reader and shows on hover. Specified, in the real main view: a listed Guarded Antigravity (ACP) row draws the plain
-/// shield and its track is named by the launch's description; after the helm pushes the same session with
+/// reader and shows on hover. Specified, in the real main view: a listed Guarded Antigravity (Farhelm) row draws the
+/// plain shield and its track is named by the launch's description; after the helm pushes the same session with
 /// `screen_yolo`, the row draws the YOLO shield instead, the track is named by the observed description, and hovering
 /// the shield shows that same text.
 #[gpui::test]

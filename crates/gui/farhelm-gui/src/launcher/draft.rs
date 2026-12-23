@@ -824,7 +824,7 @@ impl LaunchDraft {
     ///
     /// `owner` is the agent type the pick is for, which for a borrowed catalog is the borrower, not the row's owner:
     /// the list builds its rows that way ([`super::model::ModelOption::for_chosen`]), so a Gemini model picked while
-    /// Antigravity (ACP) is chosen arrives here as Antigravity (ACP)'s and switches nothing.
+    /// Antigravity (Farhelm) is chosen arrives here as Antigravity (Farhelm)'s and switches nothing.
     pub fn choose_catalog_model(
         &mut self,
         owner: LaunchHarness,
@@ -1578,10 +1578,11 @@ pub const fn harness_label(harness: LaunchHarness) -> &'static str {
         LaunchHarness::Codex => "Codex",
         LaunchHarness::Claude => "Claude",
         LaunchHarness::Antigravity => "Antigravity",
-        LaunchHarness::AntigravityAcp => "Antigravity (ACP)",
+        LaunchHarness::AntigravityAcp | LaunchHarness::Grok | LaunchHarness::GrokBuild => {
+            harness.display_name()
+        }
         LaunchHarness::Muse => "Muse",
         LaunchHarness::Cursor => "Cursor",
-        LaunchHarness::Grok | LaunchHarness::GrokBuild => harness.display_name(),
         LaunchHarness::Goose => "Goose",
         LaunchHarness::Pi => "Pi",
         LaunchHarness::Omp => "OMP",

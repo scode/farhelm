@@ -558,8 +558,8 @@ fn a_generic_custom_command_template_cannot_be_saved_on_the_agent_tab(cx: &mut T
     assert!(saves(&mut helm).is_empty());
 }
 
-/// Why: switching an Antigravity (ACP) Agent template to Command used to show the agent as "not offered" yet save it,
-/// storing a template application always refuses (R-BKGDB, R-MDN9D). Specified: after the switch the agent stays
+/// Why: switching an Antigravity (Farhelm) Agent template to Command used to show the agent as "not offered" yet save
+/// it, storing a template application always refuses (R-BKGDB, R-MDN9D). Specified: after the switch the agent stays
 /// visible with its refusal, Save is refused with application's reason and nothing is written; choosing an agent a
 /// command may declare clears the refusal and saves.
 #[gpui::test]
@@ -578,12 +578,12 @@ fn a_direct_agent_switched_to_command_refuses_saving_until_replaced(cx: &mut Tes
     click(cx, "templates-switch-Command");
     assert_eq!(draft(cx).fields.agent, Some(LaunchHarness::AntigravityAcp));
     assert!(drawn(cx, "templates-agent-refusal"));
-    assert!(painted(cx).contains("Antigravity (ACP) (not supported)"));
+    assert!(painted(cx).contains("Antigravity (Farhelm) (not supported)"));
     click(cx, "templates-save");
     let painted_text = painted(cx);
     assert!(
         painted_text.contains(
-            "Agent type: Antigravity (ACP) runs only as an agent launch. Choose it on the Agent tab."
+            "Agent type: Antigravity (Farhelm) runs only as an agent launch. Choose it on the Agent tab."
         ),
         "{painted_text}"
     );
@@ -848,7 +848,7 @@ fn saved_cursor_approvals_are_checked_against_the_replacement(cx: &mut TestAppCo
 }
 
 /// A Command template's agent type lists exactly the built-in types a command may declare, so neither the shells nor
-/// a directly integrated agent such as Antigravity (ACP) (R-GFBK1). Why this matters: applying a command
+/// a directly integrated agent such as Antigravity (Farhelm) (R-GFBK1). Why this matters: applying a command
 /// template that declares one is refused, so the editor must not offer to write it.
 #[gpui::test]
 fn a_command_templates_agent_type_offers_only_declarable_types(cx: &mut TestAppContext) {

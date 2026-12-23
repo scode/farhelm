@@ -192,8 +192,12 @@ impl Section {
     }
 }
 
-/// The navigation column's width. Host settings uses the same column so its sidebar lines up with Settings'.
-pub(crate) const SIDEBAR_WIDTH: f32 = 178.;
+/// The navigation column's width: enough for the longest built-in agent name, "Antigravity (Farhelm)", beside its tile.
+/// A row cuts a name it cannot hold to an ellipsis, and this one's end is all that sets it apart from "Antigravity", so
+/// an agent with a longer name needs a wider column; a test checks every built-in agent's row. What can still be cut:
+/// the last letters of this name while a search puts a match count in its row, and a custom agent's name, which is the
+/// user's own. Host settings uses the same column so its sidebar lines up with Settings'.
+pub(crate) const SIDEBAR_WIDTH: f32 = 200.;
 
 /// A section's icon on a tinted square: 20px in a navigation row (`large` false), 32px beside a page heading. `hue`
 /// tints the square and `glyph` inks the icon; a selected row draws both in inverse ink so the tile stays legible on

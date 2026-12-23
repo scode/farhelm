@@ -45,8 +45,8 @@ pub struct LaunchCatalogModel {
 
 impl LaunchCatalogModel {
     /// Whether agent type `harness` offers this row: its own rows, or those of the type whose catalog it borrows
-    /// ([`LaunchHarness::model_catalog`], Antigravity (ACP) offering Antigravity's). The row's `harness` stays its one
-    /// owner either way (R-CYK8Y), so this is the question to ask wherever a chosen agent type meets a catalog row;
+    /// ([`LaunchHarness::model_catalog`], Antigravity (Farhelm) offering Antigravity's). The row's `harness` stays its
+    /// one owner either way (R-CYK8Y), so this is the question to ask wherever a chosen agent type meets a catalog row;
     /// comparing `harness` directly would leave a borrowing type with no models.
     pub fn offered_by(&self, harness: LaunchHarness) -> bool {
         self.harness == harness.model_catalog()
@@ -214,7 +214,7 @@ pub fn reconcile_harness_selection(
     //
     // Catalog rows name the agent type that owns them; an agent type that
     // borrows another's rows (`LaunchHarness::model_catalog`, Antigravity
-    // (ACP) reading Antigravity's) is matched through that owner, so moving
+    // (Farhelm) reading Antigravity's) is matched through that owner, so moving
     // between the two keeps the model. The same holds for a custom model id:
     // one typed on either of the pair is a model of the same CLI, so it moves
     // with the switch and the destination becomes its owner (R-TZYXB).
@@ -851,7 +851,7 @@ pub const CUSTOM_COMMAND_YOLO_REQUIRED: &str = "custom agents always run in YOLO
 
 /// Why `agent` cannot be the agent type a command launch declares, or `None`
 /// when it can. Shells are session types of their own (R-8TXJ4), and a directly
-/// integrated agent such as Antigravity (ACP) runs only as an agent launch
+/// integrated agent such as Antigravity (Farhelm) runs only as an agent launch
 /// (R-YHNGN); both point the user at the Agent tab.
 ///
 /// One wording for every place that judges a command template's agent: the
@@ -1142,9 +1142,9 @@ pub fn apply_template(
                     }
                     // Compared in the spelling of the catalog this agent type
                     // offers (its own, or its lender's for a borrower such as
-                    // Antigravity (ACP)), as the launcher and the helm compare
-                    // it: a bare OpenCode name another type also lists is
-                    // OpenCode's (`LaunchHarness::catalog_model_id`).
+                    // Antigravity (Farhelm)), as the launcher and the helm
+                    // compare it: a bare OpenCode name another type also lists
+                    // is OpenCode's (`LaunchHarness::catalog_model_id`).
                     let spelled = harness.catalog_model_id(model);
                     let mut known = context
                         .catalog
@@ -3229,11 +3229,11 @@ mod tests {
         assert_eq!(applied.command, "echo 'first\nsecond'");
     }
 
-    /// Why: Antigravity (ACP) offers exactly Antigravity's models and efforts without becoming a second owner of
+    /// Why: Antigravity (Farhelm) offers exactly Antigravity's models and efforts without becoming a second owner of
     /// them (R-TZYXB, R-CYK8Y). If its rows were checked against its own name, every Antigravity model would read as
     /// another agent's and be cleared when switching between the two; if it owned rows, a bare Gemini model would
-    /// stop picking Antigravity. Specified: switching from Antigravity to Antigravity (ACP) keeps the model and its
-    /// effort, Antigravity (ACP) offers that model's efforts, and a model-only template with no agent chosen still
+    /// stop picking Antigravity. Specified: switching from Antigravity to Antigravity (Farhelm) keeps the model and its
+    /// effort, Antigravity (Farhelm) offers that model's efforts, and a model-only template with no agent chosen still
     /// picks Antigravity.
     #[test]
     fn a_direct_variant_shares_its_drivers_models_without_owning_them() {
@@ -3289,8 +3289,8 @@ mod tests {
     /// Why: R-TZYXB says a model survives a switch between an agent type that borrows a catalog and its lender
     /// (Antigravity's two agent types), and a custom model id is as much the CLI's model as a catalog one; clearing it
     /// on the switch would silently drop a model the user typed. Specified: a custom id typed on Antigravity (TUI)
-    /// survives the switch to Antigravity (ACP) and back, owned by whichever type holds it, while the same id typed on
-    /// an unrelated agent type is still cleared when moving to Antigravity (ACP).
+    /// survives the switch to Antigravity (Farhelm) and back, owned by whichever type holds it, while the same id typed
+    /// on an unrelated agent type is still cleared when moving to Antigravity (Farhelm).
     #[test]
     fn a_custom_model_survives_switching_between_a_direct_variant_and_its_driver() {
         let catalog = vec![LaunchCatalogModel {
@@ -3341,8 +3341,8 @@ mod tests {
 
     /// Why: a command launch cannot declare a directly integrated agent (Farhelm would have to speak the agent's
     /// protocol to whatever the user's command starts), and a template must not leave the Command tab in a state the
-    /// create would then refuse (R-Q9RWS). Specified: a Command-kind template declaring Antigravity (ACP) is refused
-    /// on the agent type field, naming the Agent tab.
+    /// create would then refuse (R-Q9RWS). Specified: a Command-kind template declaring Antigravity (Farhelm) is
+    /// refused on the agent type field, naming the Agent tab.
     #[test]
     fn a_command_template_cannot_declare_a_direct_agent() {
         let catalog = catalog();
@@ -3363,8 +3363,8 @@ mod tests {
     /// Why: the save check used to accept a command template declaring a shell or a directly integrated agent, so the
     /// GUI, `PUT /api/templates` and `farhelm agent template` all stored templates that application refuses on every
     /// use (R-MDN9D). Specified: with an explicit Command switch, or with no switch but a command field set, declaring
-    /// Bash, Zsh or Antigravity (ACP) fails the save check on the agent type, with the reason application gives; the
-    /// same agent on the Agent switch, or with no switch and no command field, still saves, and so does a command
+    /// Bash, Zsh or Antigravity (Farhelm) fails the save check on the agent type, with the reason application gives;
+    /// the same agent on the Agent switch, or with no switch and no command field, still saves, and so does a command
     /// template declaring an agent a command may declare.
     #[test]
     fn the_save_check_refuses_what_a_command_template_cannot_declare() {

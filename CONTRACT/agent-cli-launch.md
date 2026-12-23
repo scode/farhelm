@@ -96,8 +96,8 @@ parts; the GUI launcher's own rules are the launcher parts.
 - R-EA1D2: An initial prompt is sent once at creation and kept out of the stored launch: Restart, Clone, Replace and
   recent setups never resend it; templates supply theirs each create.
 - R-83CE3: Command launches and inherited spawns refuse prompt flags.
-- R-26DT9: Initial prompts work for Claude, Antigravity (TUI), Antigravity (ACP), Codex, Grok, Muse, OMP and OpenCode.
-  Goose, Pi and custom agents refuse them (Muse limit in detail).
+- R-26DT9: Initial prompts work for Claude, Antigravity (TUI), Antigravity (Farhelm), Codex, Grok, Muse, OMP and
+  OpenCode. Goose, Pi and custom agents refuse them (Muse limit in detail).
 - R-2Q33Z: A create's or template's approval card shows the full escaped prompt in a scrollable block.
 - R-1K3Z6: Prompt-bearing create cards and template cards use a kind or fields an older UI cannot decode, so it cannot
   approve an unseen prompt.
@@ -242,8 +242,8 @@ test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::retired_cursor_sessio
 
 ### R-CYK8Y: A model can choose the agent type
 
-The model ID may come from a template or `--model`. Antigravity (ACP) offers Antigravity (TUI)'s catalog without owning
-it, so `--model gemini-4-neon` alone still picks Antigravity (TUI) (R-GXK7M).
+The model ID may come from a template or `--model`. Antigravity (Farhelm) offers Antigravity (TUI)'s catalog without
+owning it, so `--model gemini-4-neon` alone still picks Antigravity (TUI) (R-GXK7M).
 
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::a_direct_variant_shares_its_drivers_models_without_owning_them,
 review

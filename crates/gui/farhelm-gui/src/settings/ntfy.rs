@@ -1574,7 +1574,7 @@ mod tests {
     }
 
     /// Pin the switch's exact wording so adding a built-in or changing its coverage requires a deliberate
-    /// review of what Settings promises. Codex, Claude Code, Muse Code and Antigravity (ACP) appear in
+    /// review of what Settings promises. Codex, Claude Code, Muse Code and Antigravity (Farhelm) appear in
     /// `LaunchHarness::BUILT_INS` order for questions and approvals. Only the terminal version of Antigravity
     /// appears for folder trust alone. Even an unnamed agent can report itself blocked, which shows as
     /// waiting but has its own alert switch.
@@ -1582,7 +1582,7 @@ mod tests {
     fn the_waiting_switch_names_the_agents_whose_waits_are_read() {
         assert_eq!(
             waiting_agents(),
-            "Covers questions and approvals in Codex, Claude Code, Muse Code and Antigravity (ACP). \
+            "Covers questions and approvals in Codex, Claude Code, Muse Code and Antigravity (Farhelm). \
              In Antigravity, only folder-trust prompts. Farhelm can't tell automatically when other agents \
              are waiting. If any agent reports that it's blocked, its session shows as waiting. \
              The \"Agent is blocked\" switch below controls alerts for those reports."
@@ -1616,8 +1616,8 @@ mod tests {
     }
 
     /// The blocked switch says which agents Farhelm asks to notify, from the same answer the supervisor's delivery is
-    /// pinned to. Specified: Claude Code, Codex, Muse Code, Goose, Pi, OMP and Antigravity (ACP) are named; Cursor,
-    /// Grok, the TUI Antigravity, OpenCode and the shells are not. Antigravity (ACP) gets the instruction in its
+    /// pinned to. Specified: Claude Code, Codex, Muse Code, Goose, Pi, OMP and Antigravity (Farhelm) are named; Cursor,
+    /// Grok, the TUI Antigravity, OpenCode and the shells are not. Antigravity (Farhelm) gets the instruction in its
     /// system prompt, while the TUI Antigravity gets none, so the check strips the ACP variant's name before looking
     /// for a bare "Antigravity".
     #[test]
@@ -1630,11 +1630,11 @@ mod tests {
             "Goose",
             "Pi",
             "OMP",
-            "Antigravity (ACP)",
+            "Antigravity (Farhelm)",
         ] {
             assert!(words.contains(named), "{named} missing from {words}");
         }
-        let without_acp = words.replace("Antigravity (ACP)", "");
+        let without_acp = words.replace("Antigravity (Farhelm)", "");
         let listed: Vec<&str> = without_acp
             .split(|c: char| !c.is_alphanumeric())
             .filter(|word| !word.is_empty())

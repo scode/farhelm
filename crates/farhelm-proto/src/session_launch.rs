@@ -1696,7 +1696,7 @@ mod tests {
         );
     }
 
-    /// An Antigravity (ACP) agent launch as the helm composes it: `agy acp`, YOLO adding
+    /// An Antigravity (Farhelm) agent launch as the helm composes it: `agy acp`, YOLO adding
     /// `--dangerously-skip-permissions`, no markers and no resume command.
     fn direct_launch(start: &[&str], resume: Option<&[&str]>) -> SessionLaunch {
         SessionLaunch::Agent {
@@ -1716,7 +1716,7 @@ mod tests {
     /// resumes through its protocol (direct-agents; R-AB6EZ stays for PTY agents).
     ///
     /// Why: the ordinary agent-launch shape requires `{farhelm_args}` and a CLI resume
-    /// command for Restart. Without this exemption every Antigravity (ACP) launch would be
+    /// command for Restart. Without this exemption every Antigravity (Farhelm) launch would be
     /// refused at create, or `Restart with` would refuse it for lacking a resume command;
     /// with a looser one, a PTY agent's launch could lose its hook marker unnoticed.
     #[test]
@@ -1805,7 +1805,7 @@ mod tests {
         assert!(command("Not-An-Id").validate_stored().is_err());
     }
 
-    /// Spec: a command launch cannot declare Antigravity (ACP) as its agent type, in the
+    /// Spec: a command launch cannot declare Antigravity (Farhelm) as its agent type, in the
     /// launcher, the agent CLI and the supervisor alike, because all three call
     /// [`CommandLaunch::validate`].
     ///
@@ -1822,7 +1822,7 @@ mod tests {
         .validate_new()
         .unwrap_err();
         assert!(
-            error.contains("Antigravity (ACP) cannot be declared on a command launch"),
+            error.contains("Antigravity (Farhelm) cannot be declared on a command launch"),
             "{error}"
         );
         assert!(

@@ -93,7 +93,7 @@ impl FakeAcp {
         argv
     }
 
-    /// An Antigravity (ACP) agent launch, Guarded, running `start` where
+    /// An Antigravity (Farhelm) agent launch, Guarded, running `start` where
     /// the helm would run `agy acp`: the shape the helm's compiler gives a
     /// direct agent (no `{farhelm_args}`, no resume command).
     fn launch_of(start: Vec<String>) -> SessionLaunch {
@@ -377,7 +377,7 @@ fn tool_started(events: &[DirectAgentOutput], title: &str) -> Option<String> {
 
 // ---- Streaming and prompts -------------------------------------------------------
 
-/// Spec (R-GB343, R-D4659, R-N0Z5E): a create of an Antigravity (ACP)
+/// Spec (R-GB343, R-D4659, R-N0Z5E): a create of an Antigravity (Farhelm)
 /// launch starts the agent in an agent host and opens its protocol session
 /// (`initialize`, `session/new`, Guarded selects Auto via configuration).
 /// The initial prompt is the first turn. A viewer catches up and then

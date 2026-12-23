@@ -752,7 +752,7 @@ fn compile_direct(selection: LaunchSelection) -> SessionLaunch {
 /// Fixed words that belong to the program, including on Resume and with
 /// Custom permissions. Grok Build needs a private backend so its callbacks
 /// come from this session's process tree. A wrapper's own options cannot
-/// establish that. For Antigravity (ACP) the subcommand selects the
+/// establish that. For Antigravity (Farhelm) the subcommand selects the
 /// protocol that the supervisor speaks over the program's standard streams.
 #[warn(clippy::wildcard_enum_match_arm)]
 fn program_arguments(harness: LaunchHarness) -> &'static [&'static str] {
@@ -2136,9 +2136,9 @@ mod tests {
         }
     }
 
-    /// Why: Antigravity (ACP) is the first agent type whose choices reach the
-    /// agent over its protocol rather than as CLI flags (R-DHX8N, R-5JQT6). If
-    /// the compiler wrote `--model` or a resume selector into its argv, `agy
+    /// Why: Antigravity (Farhelm) is the first agent type whose choices reach
+    /// the agent over its protocol rather than as CLI flags (R-DHX8N, R-5JQT6).
+    /// If the compiler wrote `--model` or a resume selector into its argv, `agy
     /// acp` would either refuse them or apply them twice, and a
     /// `{farhelm_args}` tail would hand a protocol speaker hook arguments it
     /// cannot use.

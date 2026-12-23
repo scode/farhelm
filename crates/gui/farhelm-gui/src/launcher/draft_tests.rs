@@ -963,12 +963,12 @@ fn restart_with_is_offered_only_for_a_resumable_launch() {
 
 /// R-0B625's directly integrated half: a directly integrated agent resumes over its protocol, so its launch stores no
 /// resume command (R-CWSC0), and Restart with must not read that absence as "cannot resume". Without this the app
-/// offers no Restart with for an Antigravity (ACP) session at all, and a session whose current run cannot continue its
-/// conversation has no way back to it from the app.
+/// offers no Restart with for an Antigravity (Farhelm) session at all, and a session whose current run cannot continue
+/// its conversation has no way back to it from the app.
 ///
-/// Specified: an Antigravity (ACP) agent launch with no resume command has a baseline, its stored selection with the
-/// Guarded it ran with; its Restart with needs a named conversation while the session's offer is `not_captured`, and
-/// none once the offer is `resume`, exactly as for a launch with a resume command.
+/// Specified: an Antigravity (Farhelm) agent launch with no resume command has a baseline, its stored selection with
+/// the Guarded it ran with; its Restart with needs a named conversation while the session's offer is `not_captured`,
+/// and none once the offer is `resume`, exactly as for a launch with a resume command.
 #[test]
 fn restart_with_is_offered_for_a_directly_integrated_launch() {
     let mut stored = selection(LaunchHarness::AntigravityAcp);

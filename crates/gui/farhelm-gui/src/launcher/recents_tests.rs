@@ -593,8 +593,8 @@ fn each_saved_value_is_isolated_from_the_summarys_words() {
 /// shows, said in words for a screen reader and the hover help (R-X7A0R), so a right-to-left value must not be able
 /// to reorder it; and a registered agent's ID is whatever its registration says, so it is host text like a model ID.
 ///
-/// Specified: for an Antigravity (ACP) setup with a model ID holding a right-to-left override and a wrapper prefix,
-/// the summary names "Antigravity (ACP) · Experimental", the escaped model and the wrapper, draws the model and the
+/// Specified: for an Antigravity (Farhelm) setup with a model ID holding a right-to-left override and a wrapper prefix,
+/// the summary names "Antigravity (Farhelm) · Experimental", the escaped model and the wrapper, draws the model and the
 /// prefix each inside an isolate of its own, and leaves "Experimental" outside every isolate. For a setup of a
 /// registered agent that the collections no longer hold, whose ID holds a right-to-left override, the summary names
 /// the escaped ID and draws it inside an isolate of its own.
@@ -609,7 +609,7 @@ fn an_experimental_or_registered_agents_setup_isolates_its_values() {
     let whole = selection_summary(HostSentence::new("summary"), &experimental, &collections);
     let name = whole.accessible_name();
     assert!(
-        name.starts_with("Antigravity (ACP) · Experimental · Model: gemini-<U+202E>neon · ")
+        name.starts_with("Antigravity (Farhelm) · Experimental · Model: gemini-<U+202E>neon · ")
             && name.ends_with(" · Wrapper: env MODE=one"),
         "the premise: the summary names the warning, the model and the wrapper: {name}"
     );

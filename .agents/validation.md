@@ -1325,7 +1325,7 @@ systemd or SSH substrate ran.
   Restart through `env` and `bash -c` for all eight tracked terminal agents. Each case spends two vendor turns.
 - `python3 -B scripts/run-harness-drift.py --no-upgrade --category declared_command` — check explicit start and resume
   commands, placeholder expansion and conversation recall. Each tracked terminal agent spends two vendor turns.
-- `python3 -B scripts/run-harness-drift.py --no-upgrade --category acp_base` — check the installed Antigravity (ACP)
+- `python3 -B scripts/run-harness-drift.py --no-upgrade --category acp_base` — check the installed Antigravity (Farhelm)
   handshake and recall across Restart. Spends two real vendor turns using the existing login. The harness name is
   `antigravity_acp`.
 - `python3 -B scripts/run-harness-drift.py --no-upgrade --category acp_mid_turn_prompt` — two YOLO sessions with two

@@ -7,7 +7,7 @@
 //! The fleet is the entry tests' (`entry_tests::window_with`): session `a` runs on host9, launched as the helm
 //! fixture's Codex launch (gpt-5, high effort, YOLO, and workspace trust on, which no restart may send back) with its
 //! conversation captured, so Restart with is offered. `a_stores` replaces a's stored launch where a test needs another,
-//! and `a_runs_a_direct_agent` makes `a` an Antigravity (ACP) session with a chosen Restart offer.
+//! and `a_runs_a_direct_agent` makes `a` an Antigravity (Farhelm) session with a chosen Restart offer.
 
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_proto::launcher::TemplateFields;
@@ -1330,7 +1330,7 @@ fn a_command_restarts_yolo_question_speaks_of_the_assertion(cx: &mut TestAppCont
 
 // ---- Directly integrated agents ----------------------------------------------------------------------------------
 
-/// An Antigravity (ACP) agent launch as the helm stores one: Guarded, a model and an effort, a start command that
+/// An Antigravity (Farhelm) agent launch as the helm stores one: Guarded, a model and an effort, a start command that
 /// speaks the protocol, and no resume command, because the agent resumes over its protocol (R-CWSC0).
 fn direct_launch() -> Value {
     json!({
@@ -1376,10 +1376,10 @@ const DIRECT_REQUIRED_HELP: &str = concat!(
 /// conversation a failed Restart left unresumable: plain Restart is not offered then, and the session list's menu must
 /// not grey the entry for want of a resume command such a launch never has.
 ///
-/// Specified: `a` is an Antigravity (ACP) session offered `not_captured`. The menu gives no reason against Restart
+/// Specified: `a` is an Antigravity (Farhelm) session offered `not_captured`. The menu gives no reason against Restart
 /// with, which opens with the conversation row shown and [`DIRECT_REQUIRED_HELP`] under it. A press with the field
 /// empty sends nothing and says "Enter a conversation to restart". With `conv-7` typed, a press sends one restart
-/// naming `conv-7`, with the stored Antigravity (ACP) choices as `with`.
+/// naming `conv-7`, with the stored Antigravity (Farhelm) choices as `with`.
 #[gpui::test]
 fn a_direct_agents_restart_with_requires_a_conversation_while_none_can_be_resumed(
     cx: &mut TestAppContext,
@@ -1430,7 +1430,7 @@ fn a_direct_agents_restart_with_requires_a_conversation_while_none_can_be_resume
 /// supervisor resumes the captured conversation, as for any other agent, so a conversation is not required and an edit
 /// alone restarts.
 ///
-/// Specified: `a` is an Antigravity (ACP) session offered `resume`. Restart with opens with the conversation field
+/// Specified: `a` is an Antigravity (Farhelm) session offered `resume`. Restart with opens with the conversation field
 /// optional and folded away under More options, and Medium effort then a press sends one restart with that effort and
 /// no conversation.
 #[gpui::test]
@@ -1453,7 +1453,7 @@ fn a_direct_agents_restart_with_needs_no_conversation_once_it_can_resume(cx: &mu
 /// (R-V600X: "the launcher's ordinary controls"), so a restart can never send a launch the launcher would refuse; in
 /// particular no Custom permission, since the supervisor owns the protocol mode a Custom flag set could contradict.
 ///
-/// Specified: Restart with of an Antigravity (ACP) session draws a permission button for each mode
+/// Specified: Restart with of an Antigravity (Farhelm) session draws a permission button for each mode
 /// `LaunchHarness::offers_permission` allows it and none other (Guarded and YOLO, not Custom), the model field and the
 /// effort row, and More options opens onto the wrapper prefix.
 #[gpui::test]
@@ -1599,9 +1599,9 @@ fn a_held_enter_in_the_model_field_does_nothing(cx: &mut TestAppContext) {
 /// Why this matters: Restart with is how a user relaunches such a session, often days after first choosing it, so
 /// without the marking here they could relaunch it without seeing that it is experimental.
 ///
-/// Specified: `a` is an Antigravity (ACP) session offered `resume`. Restart with draws `launcher-held-harness`, named
-/// "Agent: Antigravity (ACP) · Experimental" and painting the badge's word, and `launcher-experimental-note` below it
-/// and above `launcher-model`.
+/// Specified: `a` is an Antigravity (Farhelm) session offered `resume`. Restart with draws `launcher-held-harness`,
+/// named "Agent: Antigravity (Farhelm) · Experimental" and painting the badge's word, and `launcher-experimental-note`
+/// below it and above `launcher-model`.
 #[gpui::test]
 fn a_direct_agents_held_harness_is_badged_and_warned(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));
@@ -1611,7 +1611,7 @@ fn a_direct_agents_held_harness_is_badged_and_warned(cx: &mut TestAppContext) {
     let held = "launcher-held-harness";
     assert_eq!(
         name_of(cx, held).as_deref(),
-        Some("Agent: Antigravity (ACP) · Experimental")
+        Some("Agent: Antigravity (Farhelm) · Experimental")
     );
     assert!(
         super::view_tests::shows_badge(cx, held),
@@ -1638,8 +1638,8 @@ fn a_direct_agents_held_harness_is_badged_and_warned(cx: &mut TestAppContext) {
 /// this matters: both reopen an existing session's setup, where a user may never touch the agent chips at all, so
 /// the warning has to be in place from the moment the launcher opens.
 ///
-/// Specified, for Clone and for Replace with of `a`, an Antigravity (ACP) session: the draft's agent is Antigravity
-/// (ACP), and `launcher-experimental-note` sits below the agent choice (its chip, or the held agent where the mode
+/// Specified, for Clone and for Replace with of `a`, an Antigravity (Farhelm) session: the draft's agent is Antigravity
+/// (Farhelm), and `launcher-experimental-note` sits below the agent choice (its chip, or the held agent where the mode
 /// holds it) and above `launcher-model`.
 #[gpui::test]
 fn a_direct_agents_clone_and_replace_with_warn_right_under_the_agent_choice(
@@ -1666,7 +1666,7 @@ fn a_direct_agents_clone_and_replace_with_warn_right_under_the_agent_choice(
         let node = |cx: &mut VisualTestContext, id| {
             super::view_tests::node_of(cx, id).map(|node| node.bounds)
         };
-        let choice = node(cx, "launcher-harness-Antigravity (ACP)")
+        let choice = node(cx, "launcher-harness-Antigravity (Farhelm)")
             .or_else(|| node(cx, "launcher-held-harness"))
             .unwrap_or_else(|| panic!("{mode}: the agent choice is drawn"));
         let callout = node(cx, "launcher-experimental-note")

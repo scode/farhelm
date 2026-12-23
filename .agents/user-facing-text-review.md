@@ -78,9 +78,9 @@ failure modes (observed in a full 223-file audit of the desktop app):
    settled term and jargon ban from `website/EDITORIAL_RULES.md` (for example, `folder` over `directory`, `trash` /
    `trashed` over `archive` / `archived`, `approval dialog` over `card`, `navigation rail` over `host rail`,
    `session launcher` over `launch composer` or bare `New`, `folder trust` over mixed `workspace trust`,
-   `Antigravity (ACP)` over `direct agent` / `through its protocol`, `reboot` for machines vs `restart` for software,
-   concrete host/environment names over generic `environment` / `persistent host` / `disposable environment`). Also
-   catch code-only internals that should never reach a user: `structured launch`, `before launch kinds`,
+   `Antigravity (Farhelm)` over `direct agent` / `through its protocol`, `reboot` for machines vs `restart` for
+   software, concrete host/environment names over generic `environment` / `persistent host` / `disposable environment`).
+   Also catch code-only internals that should never reach a user: `structured launch`, `before launch kinds`,
    `connection actor`, `install identity` / `host installation`, `in this helm's state`, `conversation reporting`,
    `recorded permission`, and raw stream/lock fault internals.
 2. **Spec-dumped caveat walls** — reject help text and tooltips that dump PR-by-PR edge-case lists or enumerate every
@@ -100,7 +100,7 @@ failure modes (observed in a full 223-file audit of the desktop app):
    assembled in context to catch double colons (`... : ... : ...`), trailing periods before appended `: {error}` (`.:`),
    lowercase standalone errors, and broken articles or plurals (`a effort`, `a a PNG`).
 5. **Surface accuracy on shared UI** — check every surface where a shared string can appear. Catch mismatches such as
-   saying `"this terminal"` on an Antigravity (ACP) session, `"A new sandbox..."` or `"Sandbox port"` on a Podman
+   saying `"this terminal"` on an Antigravity (Farhelm) session, `"A new sandbox..."` or `"Sandbox port"` on a Podman
    container, `"on this host"` inside a recipe editor, `"change nothing on this host"` when creating a new sandbox, or
    `"in YOLO mode (YOLO)"`.
 6. **Preserving real safety, accuracy, and spec alignment** — tightening prose must never soften or drop a real
