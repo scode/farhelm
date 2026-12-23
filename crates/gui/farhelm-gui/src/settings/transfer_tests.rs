@@ -4,8 +4,10 @@
 //!
 //! The native Save and Open panels are answered through GPUI's path prompt hook (`App::set_path_prompt_hook`), which
 //! the test installs before pressing a button: the hook records what the app asked for and answers at once, so a test
-//! sees both the suggested file name and the transfer that followed. The transfers go to a [`FakeTransfers`] served
-//! through the connection before the first snapshot, the same path the terminal's attachment tests use.
+//! sees both the suggested file name and the transfer that followed. The tests of what the page does while a panel is
+//! still open install no hook, so the test platform holds the panel until they answer it. The transfers go to a
+//! [`FakeTransfers`] served through the connection before the first snapshot, the same path the terminal's attachment
+//! tests use.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -293,6 +295,197 @@ fn ssh_tunnel_export_requires_a_presented_opt_in(cx: &mut TestAppContext) {
     assert!(!include_credentials);
     answer.answer(Ok(()));
     settle(cx);
+}
+
+/// Click each export opt-in, scrolling to it first, and check that it is disabled and neither changes: `credentials`
+/// and `tunnels` are their values before and after, and the not-encrypted banner is up exactly when credentials are in.
+/// Not being focusable is what tells a box drawn disabled from one whose toggle only refuses. `when` says what the page
+/// is doing, for the failure message.
+fn assert_opt_ins_locked(
+    cx: &mut VisualTestContext,
+    (credentials, tunnels): (bool, bool),
+    when: &str,
+) {
+    use super::tests::{into_view, switch_on};
+    for clicked in [None, Some(CREDENTIALS_ID), Some(TUNNELS_ID)] {
+        if let Some(id) = clicked {
+            into_view(cx, id);
+            let drawn = frame(cx)
+                .into_iter()
+                .find(|node| node.element_id.as_deref() == Some(id))
+                .unwrap_or_else(|| panic!("{id} is drawn"));
+            assert!(!drawn.flags.focusable, "{id} is disabled {when}");
+            click(cx, id);
+            settle(cx);
+        }
+        assert_eq!(
+            (switch_on(cx, CREDENTIALS_ID), switch_on(cx, TUNNELS_ID)),
+            (Some(credentials), Some(tunnels)),
+            "{when}, after clicking {clicked:?}"
+        );
+        assert_eq!(
+            label_of(cx, "settings-transfer-credentials-warning").is_some(),
+            credentials,
+            "the banner follows the credentials choice {when}, after clicking {clicked:?}"
+        );
+    }
+}
+
+/// R-5YFKT: Settings stays usable behind the Save panel on macOS. If the credentials box could be unchecked there, the
+/// "Not encrypted." banner would go away while Save still wrote every saved credential in the clear. Specified: with
+/// both opt-ins checked, clicks on either change nothing while the Save panel is open and while the export is out, and
+/// the banner stays up; the export carries both choices; once it ends, both boxes can be changed again. A cancelled
+/// panel unlocks them too.
+#[gpui::test]
+fn the_export_opt_ins_are_locked_from_the_save_panel_until_the_export_ends(
+    cx: &mut TestAppContext,
+) {
+    use super::tests::{into_view, switch_on};
+    let (mut fake, cx) = open_transfer(cx);
+    for id in [CREDENTIALS_ID, TUNNELS_ID] {
+        into_view(cx, id);
+        click(cx, id);
+    }
+    into_view(cx, EXPORT_ID);
+    click(cx, EXPORT_ID);
+    settle(cx);
+    assert!(cx.did_prompt_for_new_path(), "the Save panel is open");
+    assert_opt_ins_locked(cx, (true, true), "while the Save panel is open");
+    assert!(cx.did_prompt_for_new_path(), "the Save panel stayed open");
+
+    cx.simulate_new_path_selection(|_| Some(bundle_file()));
+    settle(cx);
+    let mut started = fake.take();
+    assert_eq!(started.len(), 1, "one export: {started:?}");
+    let FakeTransfer::ExportConfig {
+        include_credentials,
+        include_ssh_host_tunnels,
+        answer,
+        ..
+    } = started.remove(0)
+    else {
+        panic!("expected an export");
+    };
+    assert!(include_credentials && include_ssh_host_tunnels);
+    assert_opt_ins_locked(cx, (true, true), "while the export is out");
+    answer.answer(Ok(()));
+    settle(cx);
+
+    into_view(cx, CREDENTIALS_ID);
+    click(cx, CREDENTIALS_ID);
+    assert_eq!(switch_on(cx, CREDENTIALS_ID), Some(false));
+
+    into_view(cx, EXPORT_ID);
+    click(cx, EXPORT_ID);
+    settle(cx);
+    assert!(cx.did_prompt_for_new_path(), "a second Save panel is open");
+    assert_opt_ins_locked(cx, (false, true), "while the second Save panel is open");
+    cx.simulate_new_path_selection(|_| None);
+    settle(cx);
+    into_view(cx, TUNNELS_ID);
+    click(cx, TUNNELS_ID);
+    assert_eq!(switch_on(cx, TUNNELS_ID), Some(false));
+    assert!(fake.take().is_empty(), "the cancelled panel sent nothing");
+}
+
+/// R-5YFKT locks the opt-ins for an import too. Specified: with neither checked, clicks on either change nothing while
+/// the Open panel is open and while the helm inspects the file; a refused inspection unlocks them.
+#[gpui::test]
+fn the_export_opt_ins_are_locked_while_an_import_file_is_picked_and_inspected(
+    cx: &mut TestAppContext,
+) {
+    use super::tests::{into_view, switch_on};
+    let (mut fake, cx) = open_transfer(cx);
+    into_view(cx, IMPORT_ID);
+    click(cx, IMPORT_ID);
+    settle(cx);
+    assert!(cx.did_prompt_for_paths(), "the Open panel is open");
+    assert_opt_ins_locked(cx, (false, false), "while the Open panel is open");
+
+    cx.simulate_path_prompt_response(|_| Some(vec![bundle_file()]));
+    settle(cx);
+    let mut started = fake.take();
+    assert_eq!(started.len(), 1, "one inspection: {started:?}");
+    let FakeTransfer::InspectConfigImport { answer, .. } = started.remove(0) else {
+        panic!("expected an inspection");
+    };
+    assert_opt_ins_locked(cx, (false, false), "while the file is inspected");
+    answer.answer(Err(TransferError::Lost(
+        "fixture connection closed".to_owned(),
+    )));
+    settle(cx);
+    into_view(cx, TUNNELS_ID);
+    click(cx, TUNNELS_ID);
+    assert_eq!(switch_on(cx, TUNNELS_ID), Some(true));
+}
+
+/// R-5YFKT and R-DT3YT: the boxes are drawn disabled only from the next frame, so a click right behind the press of
+/// Export still runs the old frame's handler, and would show a choice the export does not carry. Specified: Export and
+/// then each opt-in clicked with no redraw between leave both boxes unchecked, with the Save panel open.
+#[gpui::test]
+fn an_opt_in_clicked_before_the_export_press_is_drawn_does_not_change(cx: &mut TestAppContext) {
+    use super::tests::switch_on;
+    use crate::test_support::{center, click_before_redraw, show_next_frame};
+    let (_fake, cx) = open_transfer(cx);
+    show_next_frame(cx);
+    let targets = [EXPORT_ID, CREDENTIALS_ID, TUNNELS_ID].map(|id| {
+        assert!(shows_whole(cx, id, DIALOG_BODY), "{id} is on screen");
+        center(cx, id)
+    });
+    cx.update(|window, cx| {
+        for target in targets {
+            click_before_redraw(target, window, cx);
+        }
+    });
+    settle(cx);
+    assert!(cx.did_prompt_for_new_path(), "the press opened the panel");
+    assert_eq!(
+        (switch_on(cx, CREDENTIALS_ID), switch_on(cx, TUNNELS_ID)),
+        (Some(false), Some(false))
+    );
+}
+
+/// R-5YFKT and R-DT3YT: the other order of the same race. Unchecking a box and pressing Export before a redraw exports
+/// the choices last shown, so a page left showing the box unchecked would hide the banner while the file gets the
+/// credentials. Specified: with both boxes checked and shown, unchecking each and then clicking Export with no redraw
+/// between leaves both checked and the banner up, and the export carries both.
+#[gpui::test]
+fn an_opt_in_unchecked_right_before_export_shows_what_the_export_carries(cx: &mut TestAppContext) {
+    use super::tests::switch_on;
+    use crate::test_support::{center, click_before_redraw, show_next_frame};
+    let (mut fake, cx) = open_transfer(cx);
+    // Tall enough for the boxes, the banner and Export to be on screen together once scrolled to Export.
+    cx.simulate_resize(size(px(1000.), px(1400.)));
+    settle(cx);
+    for id in [CREDENTIALS_ID, TUNNELS_ID] {
+        click(cx, id);
+        assert_eq!(switch_on(cx, id), Some(true));
+    }
+    super::tests::into_view(cx, EXPORT_ID);
+    show_next_frame(cx);
+    let targets = [CREDENTIALS_ID, TUNNELS_ID, EXPORT_ID].map(|id| {
+        assert!(shows_whole(cx, id, DIALOG_BODY), "{id} is on screen");
+        center(cx, id)
+    });
+    cx.update(|window, cx| {
+        for target in targets {
+            click_before_redraw(target, window, cx);
+        }
+    });
+    settle(cx);
+    assert!(cx.did_prompt_for_new_path(), "the press opened the panel");
+    assert_opt_ins_locked(cx, (true, true), "after unchecking right before Export");
+    cx.simulate_new_path_selection(|_| Some(bundle_file()));
+    settle(cx);
+    let FakeTransfer::ExportConfig {
+        include_credentials,
+        include_ssh_host_tunnels,
+        ..
+    } = fake.take().remove(0)
+    else {
+        panic!("expected an export");
+    };
+    assert!(include_credentials && include_ssh_host_tunnels);
 }
 
 /// R-4EZSC and R-NR1D5: a close asked while the export is out must wait for it, or closing would drop the request and
@@ -749,6 +942,33 @@ fn search_finds_the_tunnel_checkbox_by_label_and_help(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(focused_id(cx).as_deref(), Some(TUNNELS_ID));
     assert_eq!(super::tests::switch_on(cx, TUNNELS_ID), Some(false));
+}
+
+/// R-5YFKT and R-2KR14: an opt-in locked by an export can't take the focus a search result gives it. Sent there anyway,
+/// the move would wait, and pull focus to the box when the export ended, long after the search. Specified: choosing the
+/// tunnel opt-in from search while an export is out shows Export & import with the box in view and leaves focus in the
+/// search field, also once the export has ended.
+#[gpui::test]
+fn searching_for_a_locked_opt_in_shows_it_without_moving_focus_later(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    answer_panels(cx, Some(bundle_file()));
+    click(cx, EXPORT_ID);
+    settle(cx);
+    let FakeTransfer::ExportConfig { answer, .. } = fake.take().remove(0) else {
+        panic!("expected an export");
+    };
+    click_section(cx, Section::Sessions);
+    search(cx, "outbound tunnels local services");
+    let field = focused_id(cx).expect("the search field holds focus");
+    keys(cx, "enter");
+    settle(cx);
+    assert_eq!(heading(cx).as_deref(), Some("Export & import"));
+    assert!(shows_whole(cx, TUNNELS_ID, DIALOG_BODY));
+    assert_eq!(focused_id(cx).as_deref(), Some(field.as_str()));
+    answer.answer(Ok(()));
+    settle(cx);
+    assert!(label_of(cx, OUTCOME_ID).is_some(), "the export has ended");
+    assert_eq!(focused_id(cx).as_deref(), Some(field.as_str()));
 }
 
 /// R-0CP42 and R-HXPNJ: Skip session confirmations never skips the configuration import question, and its help must

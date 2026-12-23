@@ -1240,7 +1240,8 @@ impl SettingsDialog {
     }
 
     /// Resolve a handle from the section's current state. Read-only fields are still drawn as focusable. Disabled
-    /// switches and selects, and controls that this build or a section's current editor hides, have no position.
+    /// switches, checkboxes and selects, and controls that this build or a section's current editor hides, have no
+    /// position.
     fn search_target(&self, target: Target, cx: &App) -> Option<FocusHandle> {
         match target {
             Target::Top => None,
@@ -1301,7 +1302,7 @@ impl SettingsDialog {
                 section.key_focus(cx)
             }
             Target::TensorlakeAsk => self.tensorlake_section.as_ref()?.read(cx).search_focus(cx),
-            Target::Transfer(control) => Some(self.transfer.as_ref()?.read(cx).focus(control)),
+            Target::Transfer(control) => self.transfer.as_ref()?.read(cx).search_focus(control),
         }
     }
 
@@ -1327,8 +1328,8 @@ impl SettingsDialog {
         }
     }
 
-    /// Clear the query before showing the result's section. While an unavailable switch or select loads or an entry
-    /// has no target, reveal the top of the selected section by moving to the field alongside it.
+    /// Clear the query before showing the result's section. While a control is unavailable or an entry has no target,
+    /// reveal the top of the selected section by moving to the field alongside it (R-2KR14).
     fn open_search_target(
         &mut self,
         section: Section,

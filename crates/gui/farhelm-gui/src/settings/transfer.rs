@@ -31,10 +31,10 @@
 //! untrusted display text: it reaches the screen and assistive technology only as [`HostText`] (R-07RYQ), never
 //! formatted into the app's own strings.
 //!
-//! A native panel is not a Settings control: while one is open the buttons show busy and a close of Settings does not
-//! wait for it (closing drops the page and with it the panel's answer). The export and the inspection, once sent, are
-//! work Settings waits for before it closes (R-NR1D5, R-4EZSC); so is the import, whose question already keeps
-//! Settings from closing while it is out.
+//! A native panel is not a Settings control: while one is open the buttons show busy, the export opt-ins are locked
+//! (R-5YFKT), and a close of Settings does not wait for it (closing drops the page and with it the panel's answer).
+//! The export and the inspection, once sent, are work Settings waits for before it closes (R-NR1D5, R-4EZSC); so is
+//! the import, whose question already keeps Settings from closing while it is out.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -224,13 +224,14 @@ impl Transfer {
         }
     }
 
-    /// The handle settings search focuses for `control`.
-    pub(super) fn focus(&self, control: Control) -> FocusHandle {
+    /// The handle settings search focuses for `control`, or `None` for an export opt-in while it is locked: a disabled
+    /// checkbox takes no focus, so search shows the section instead. The buttons stay focusable while busy.
+    pub(super) fn search_focus(&self, control: Control) -> Option<FocusHandle> {
         match control {
-            Control::Credentials => self.credentials_focus.clone(),
-            Control::Tunnels => self.tunnels_focus.clone(),
-            Control::Export => self.export_focus.clone(),
-            Control::Import => self.import_focus.clone(),
+            Control::Credentials => (!self.busy()).then(|| self.credentials_focus.clone()),
+            Control::Tunnels => (!self.busy()).then(|| self.tunnels_focus.clone()),
+            Control::Export => Some(self.export_focus.clone()),
+            Control::Import => Some(self.import_focus.clone()),
         }
     }
 
@@ -275,8 +276,10 @@ impl Transfer {
 
     /// **Export configuration…**: ask where to save, then have the helm write the bundle there.
     ///
-    /// Carry both choices from the frame that offered Export through the native panel. Changes while picking a
-    /// destination apply to the next export (R-DT3YT).
+    /// `options` are the choices in the frame that offered Export (R-DT3YT), carried through the native panel to the
+    /// request. Settings stays usable behind that panel on macOS, so both opt-ins are locked until the export ends
+    /// (R-5YFKT, [`Self::choose`]): otherwise unchecking credentials would take the "Not encrypted." banner away while
+    /// Save still wrote them.
     fn export(&mut self, options: ExportConfigRequest, cx: &mut Context<Self>) {
         let ExportConfigRequest {
             include_credentials,
@@ -289,6 +292,9 @@ impl Transfer {
             self.set_outcome(not_connected("Nothing was exported."), Tone::Failed, cx);
             return;
         };
+        // A box clicked just before Export, with no redraw between, has changed the page but not `options`. Go back to
+        // what was shown, so the locked boxes and the banner describe the file being written.
+        self.options = options;
         // The home directory is only where the panel starts; the user picks the destination.
         let directory = std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"));
         let picked = cx.prompt_for_new_path(&directory, Some(&suggested_name()));
@@ -357,6 +363,18 @@ impl Transfer {
                 .ok()
             });
         }));
+    }
+
+    /// Change an export opt-in, unless a panel or a transfer is out.
+    ///
+    /// The checkboxes are drawn disabled then, but that takes a frame: a click that follows the press of Export before
+    /// the next redraw still reaches the enabled handler. It must not change what the page says the file will hold.
+    fn choose(&mut self, change: impl FnOnce(&mut ExportConfigRequest), cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        change(&mut self.options);
+        cx.notify();
     }
 
     /// A panel closed without a choice: back to idle, with nothing to say.
@@ -1122,7 +1140,8 @@ fn banner(id: &'static str, lead: &'static str, sentence: HostSentence, cx: &App
 // ---- Drawing the page ----------------------------------------------------------------------------------------------
 
 impl Transfer {
-    /// Each opt-in explains its own consequence. The credentials banner applies only to the secrets in the file.
+    /// Each opt-in explains its own consequence. The credentials banner applies only to the secrets in the file, and
+    /// stays up while a checked box is locked, so an export under way keeps its warning.
     fn export_card(&mut self, window: &Window, cx: &Context<Self>) -> Div {
         let palette = theme::palette(cx);
         let weak = cx.weak_entity();
@@ -1134,10 +1153,10 @@ impl Transfer {
         )
         .focus(&self.credentials_focus)
         .checked(self.options.include_credentials)
+        .disabled(self.busy())
         .on_toggle(move |on, _, cx| {
             let _ = weak.update(cx, |page, cx| {
-                page.options.include_credentials = on;
-                cx.notify();
+                page.choose(|options| options.include_credentials = on, cx);
             });
         });
         let warning =
@@ -1186,10 +1205,10 @@ impl Transfer {
         )
         .focus(&self.tunnels_focus)
         .checked(self.options.include_ssh_host_tunnels)
+        .disabled(self.busy())
         .on_toggle(move |on, _, cx| {
             let _ = weak.update(cx, |page, cx| {
-                page.options.include_ssh_host_tunnels = on;
-                cx.notify();
+                page.choose(|options| options.include_ssh_host_tunnels = on, cx);
             });
         });
         let weak = cx.weak_entity();

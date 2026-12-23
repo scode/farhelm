@@ -69,10 +69,6 @@ consequences.
   and permanently brick the desktop UI, plus decode_templates skips manifest/field invariants (borderline
   `highest`/`high`).
 
-- [`trailing-config-export-uncheck-creds-while-save-open.md`](trailing-config-export-uncheck-creds-while-save-open.md) —
-  Unchecking "Include credentials (unencrypted)" while the modeless Save panel is open still exports all saved
-  credentials in plaintext.
-
 - [`trailing-config-import-recipe-build-toctou.md`](trailing-config-import-recipe-build-toctou.md) — Recipe
   build/rebuild admission TOCTOU across configuration import can build with pre-import recipe and revoked API key
   (borderline `highest`/`high`/`other`).
