@@ -96,3 +96,77 @@ relies on stayed the same.
 - User-facing text review (Gemini 4 Neon, high): one wording fix applied. The new refusal over a hidden shell tab no
   longer shows an internal tab ID. It now reads "Farhelm lost its connection to a terminal tab and cannot tell whether
   its shell is still running".
+
+### Landing
+
+#### What else landed
+
+This plan was one of five that landed together, in this order: Escape after switching back to an agent session
+(`parked-direct-agent-escape-disarm`, #5992), Delete of a session whose terminal hangs
+(`readoption-placeholder-adopted-process`, #5983), recipe work during a configuration import
+(`config-import-recipe-build-generation`, #5987), old credentials on recipe hosts
+(`recipe-claude-legacy-credential-cleanup`, #5986), and questions and switches that wait until they are on screen
+(`act-on-shown-frame`, #5988, #5991 and #5994).
+
+Three changes for directly run agents, such as Antigravity (ACP), reached main after this plan was built. Two are about
+how Farhelm judges whether such an agent has ended (#5973 and #5977). The third makes replacing several sessions at once
+refuse an ended agent whose last conversation wasn't saved (#5967). This plan is about sessions in a terminal and their
+shell tabs, and their rules and this plan's don't contradict each other. The rebase had conflicts only in the triage
+records.
+
+#### The landing's review
+
+Three reviewers, each with a part of the rules, checked the rebased change against the specs and for bugs. Another
+reviewer checked how the five plans and the recent changes on main work together. They found nothing wrong with the
+change itself, but one sentence about it on main was wrong. The entry in TODO.md about this plan's size said that
+Restart, too, ends the hung process after a failed reconnect. Only Delete and Replace do. Restart still refuses while
+the terminal can't be read, and touches nothing. I corrected the entry in this PR. The executor's report says the same
+about Restart in two places, under "Things you should know" and in the PR line. Read both the same way: a session whose
+terminal still hangs can't be restarted, only deleted or replaced.
+
+The rest of the executor's report still stands, except that its test runs were made before the rebase. The runs under
+Checks replace them.
+
+#### Leftover
+
+**Stop doesn't refuse over a shell tab that Farhelm has hidden.** This is the open point in the executor's report, and
+it was so before. I left it because the executor recommends leaving it alone, and I agree: Farhelm's own cleanup ends
+that shell anyway.
+
+#### Checks
+
+Checks run now, on Linux, on the round's five plans together. The code that landed is the same as in commit 908f5e10.
+The commits on main have other IDs. The builds and tests ran just before the landing's fixes, on commit c1be2194, whose
+code is identical: the fixes changed only one rule's short form, one TODO entry and a line break in the triage archive.
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`, in two halves on two boat
+  sandboxes: 4991 passed in all (runs e049850c-5628-4d93-8f7d-091821c12159 and 9e17bf44-257b-4904-a167-011401d67964).
+  The 4 other tests in the suite are ignored by design.
+- The supervisor and protocol library suites, `cargo nextest run --locked -p farhelm-supervisor -p farhelm-proto --lib`,
+  on a boat sandbox: 2567 passed (run b14a1732-2372-45c7-bf3d-48b36a943136). The 13 others are ignored by design.
+- The helm library suite, `cargo nextest run --locked -p farhelm-helm --lib`, on a boat sandbox: 2345 passed (run
+  4099e507-ce37-44cc-9ae5-ad0607f2be39). The 2 others are ignored by design.
+- The end-to-end tests of terminals and of a session's life,
+  `cargo nextest run --locked -p farhelm --test e2e -E 'test(/^(host_terminals|session_lifecycle)::/)'`, on a boat
+  sandbox: 96 passed (run 329ed5be-02d5-46e3-a600-ecdda472fb9c).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed, on a boat sandbox.
+- `python3 scripts/check-gui-goldens.py` for every scene of hosts, questions, confirmations, settings and direct
+  sessions, which compares each with its reference picture: all match (run e3c9c34f-6c71-4b4a-8dd2-50fef361c2e6).
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 scripts/check-agents-md.py` and
+  `python3 -B scripts/test-gui-agent.py` passed.
+
+On the landed version: `python3 -B scripts/todo-picker.py check` and `python3 -B scripts/spec-for check` passed.
+
+Not a clean pass: `dprint check` on the changed Markdown files reports only older entries in the archive of triage
+decisions. That file's older records are not edited, so they were left alone. This round's entries are clean.
+
+Skipped:
+
+- The reference pictures of other parts of the app, because nothing there is drawn differently.
+- The smoke test that drives the real app. The executor ran it for the questions and switches, and nothing that reached
+  main since then changes how a question is answered.
+- The rest of the end-to-end tests, and the installer and provisioning tests, because nothing they cover changed.
+- Real recipe hosts, the Tensorlake service and a Mac. The landing has none of them.
+- On-demand CI. Landing does not require it.
