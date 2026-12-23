@@ -9,17 +9,18 @@ rust-version.workspace = true
 description = "The in-app side of gpui-agent: serves a GPUI app to the gpui-agent command line"
 
 [features]
-# Which GPUI to build against; pick exactly one.
+# Which GPUI to build against; pick exactly one. Only `gpui-0-3-0` links one here: this copy drops the
+# dependencies the other two need.
 zed = []
-gpui-pre-0-3-9 = ["dep:gpui-pre", "dep:gpui-pre-linux"]
-# gpui-pre 0.3.12 (GPUI Kit 0.9.1) already has Zed's keystroke and scroll API shape, so
-# it compiles the same compat branch as `zed` while linking the gpui-pre crates.
-gpui-pre-0-3-12 = ["dep:gpui-pre", "dep:gpui-pre-linux"]
+gpui-pre-0-3-9 = []
+# The official gpui 0.3.0 has the same keystroke and scroll API shape as Zed's GPUI, so it compiles the same
+# compat branch as `zed`.
+gpui-0-3-0 = ["dep:gpui", "dep:gpui_platform_linux"]
 
 [dependencies]
 anyhow.workspace = true
 async-channel.workspace = true
-gpui-pre = { workspace = true, optional = true }
+gpui = { workspace = true, optional = true }
 gpui-agent-protocol.workspace = true
 image.workspace = true
 serde.workspace = true
@@ -27,4 +28,4 @@ serde_json.workspace = true
 
 # Only to turn on test-support, which gives Linux windows render_to_image.
 [target.'cfg(target_os = "linux")'.dependencies]
-gpui-pre-linux = { workspace = true, optional = true }
+gpui_platform_linux = { workspace = true, optional = true }

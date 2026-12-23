@@ -51,9 +51,9 @@ Why: blur closes the list, so a tabbable row would unmount under the keyboard an
 dialog.
 
 Accepted gap: the model input does not wire an `active_descendant` accessibility relationship to the highlighted row.
-Vendored GPUI's `A11yNodeBuilder` (`vendor/gpui-pre/src/window/a11y.rs`) honors `active_descendant` only when an
-ancestor of the target node is focused, so a focused input cannot designate an active descendant inside a separate
-floating popover layer without patching vendored GPUI or changing how popover layers attach to the accessibility tree.
+Vendored GPUI's `A11yNodeBuilder` (`vendor/gpui/src/window/a11y.rs`) honors `active_descendant` only when an ancestor of
+the target node is focused, so a focused input cannot designate an active descendant inside a separate floating popover
+layer without patching vendored GPUI or changing how popover layers attach to the accessibility tree.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::leaving_the_model_field_closes_its_list, review
 

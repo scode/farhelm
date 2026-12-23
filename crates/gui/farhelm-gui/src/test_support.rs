@@ -22,6 +22,9 @@
 //! that its window and its checks are the same as everyone else's. The self-tests at the end of this file make every
 //! step helper prove that it checks.
 //!
+//! A test that asks what color something was painted in reads [`painted_boxes`], not GPUI's own list of quads, which
+//! holds pieces of boxes.
+//!
 //! Between the step helpers and the self-tests sit the fixtures that several test modules share: the focus handles,
 //! buttons, dialogs, menus and questions that the focus, layer and prompt tests open, and the fake helm with the app
 //! serving it, which the UI-session, store and layer tests use and the operation store's and the areas' tests build on
@@ -43,9 +46,10 @@ use farhelm_proto::ui_channel::{
     Availability, Collection, CollectionMeta, CollectionState, KeyedEntry,
 };
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, HeadlessAppContext,
-    InteractiveElement as _, IntoElement, Modifiers, ParentElement as _, Pixels, Point, Render,
-    Styled as _, TestAppContext, VisualTestContext, Window, div, px,
+    AnyElement, App, AppContext as _, Background, Bounds, Context, Edges, Entity, FocusHandle,
+    HeadlessAppContext, Hsla, InteractiveElement as _, IntoElement, Modifiers, ParentElement as _,
+    Pixels, Point, Render, ScaledPixels, Styled as _, TestAppContext, VisualTestContext, Window,
+    div, px,
 };
 use gpui_component::Root;
 
@@ -106,6 +110,86 @@ pub fn check_invariants(window: &mut Window, cx: &mut App) {
     {
         panic!("invariant broken: {problem}");
     }
+}
+
+// ---- What a frame painted -------------------------------------------------------------------------------------------
+
+/// A box the last frame painted: its fill, its edges, or both, put back together by [`painted_boxes`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaintedBox {
+    /// The whole box in scaled pixels, not clipped.
+    pub bounds: Bounds<ScaledPixels>,
+    /// What fills it. `None` for a box that paints only edges, such as a focus ring.
+    pub fill: Option<Background>,
+    /// The color and widths of its edges, when it paints any.
+    pub edges: Option<(Hsla, Edges<ScaledPixels>)>,
+}
+
+/// The boxes of the last drawn frame, as the elements painted them, for tests that ask what color a control's own box
+/// has or whether it wears a ring.
+///
+/// `Window::painted_quads` alone does not answer that. GPUI hands its renderer one box as up to five quads, an interior
+/// and the strips around it, all with the box's full bounds and told apart by their content masks, so a test that
+/// counts quads counts pieces. Worse, the strips of a square-cornered edge are plain fills in the edge's color with no
+/// border widths, so a test that looks for a border finds none, and one asserting there is no ring would pass over a
+/// painted ring.
+///
+/// GPUI's elements paint their fill and their edges as two boxes, so expect one entry for each. Two identical boxes at
+/// the same place come back as one. The widths of a square edge are read from its strips, which are clipped with the
+/// box: ask about boxes that are in view.
+pub fn painted_boxes(window: &Window) -> Vec<PaintedBox> {
+    let none = Edges::default();
+    let mut boxes: Vec<PaintedBox> = Vec::new();
+    for quad in window.painted_quads() {
+        let edged = !quad.border_color.is_transparent();
+        let strip = edged
+            && quad.border_widths == none
+            && quad.background == Background::from(quad.border_color);
+        let mut widths = quad.border_widths;
+        if strip {
+            // Which side this strip is: GPUI gives the top and bottom ones the box's full width.
+            let (mask, bounds) = (quad.content_mask.bounds, quad.bounds);
+            if mask.size.width == bounds.size.width && mask.size.height < bounds.size.height {
+                if mask.top() == bounds.top() {
+                    widths.top = mask.size.height;
+                } else {
+                    widths.bottom = mask.size.height;
+                }
+            } else if mask.left() == bounds.left() {
+                widths.left = mask.size.width;
+            } else {
+                widths.right = mask.size.width;
+            }
+        }
+        let fill = (!strip && !quad.background.is_transparent()).then_some(quad.background);
+        let color = edged.then_some(quad.border_color);
+        let whole = boxes.iter_mut().find(|whole| {
+            whole.bounds == quad.bounds
+                && whole.edges.as_ref().map(|(color, _)| *color) == color
+                && (whole.fill == fill || whole.fill.is_none() || fill.is_none())
+        });
+        match whole {
+            Some(whole) => {
+                whole.fill = whole.fill.or(fill);
+                if let Some((_, edges)) = &mut whole.edges {
+                    edges.top = edges.top.max(widths.top);
+                    edges.right = edges.right.max(widths.right);
+                    edges.bottom = edges.bottom.max(widths.bottom);
+                    edges.left = edges.left.max(widths.left);
+                }
+            }
+            None => boxes.push(PaintedBox {
+                bounds: quad.bounds,
+                fill,
+                edges: color.map(|color| (color, widths)),
+            }),
+        }
+    }
+    // A fill whose element named an edge color but no edge width paints no edge.
+    for whole in &mut boxes {
+        whole.edges = whole.edges.filter(|(_, widths)| *widths != none);
+    }
+    boxes
 }
 
 // ---- The behavior harness --------------------------------------------------------------------------------------------
@@ -935,6 +1019,7 @@ mod shared_helper_tests {
 
     use super::{any_open, handle, open_dialog, settle, terminal_focused};
     use super::{button, focused, focused_id, keys, open};
+    use crate::theme;
     use gpui::px;
     use gpui::{InteractiveElement as _, Styled as _};
     use std::cell::Cell;
@@ -963,6 +1048,81 @@ mod shared_helper_tests {
         );
         super::redraw(cx);
         assert!(!super::drawn(cx, "drawn-check"));
+    }
+
+    /// Why this matters: tests that a control wears no focus ring pass if [`super::painted_boxes`] misses one, and it
+    /// has to recognize edges GPUI paints as plain strips. Specified: a square box with a fill and edges of four
+    /// different widths, a rounded one with edges, and a box with only a fill each come back with exactly their own
+    /// fill and edges, and a box that names an edge color but no width comes back without edges.
+    #[gpui::test]
+    fn painted_boxes_gives_back_each_boxs_fill_and_edges(cx: &mut TestAppContext) {
+        let (fill, edge) = (
+            theme::color(theme::DARK.warn),
+            theme::color(theme::DARK.fg_0),
+        );
+        let cx = open(cx, move |_, _| {
+            let base = || div().size(px(40.)).flex_none();
+            let named = |id: &'static str| base().debug_selector(move || id.into());
+            div()
+                .flex()
+                .gap(px(10.))
+                .child(
+                    named("square")
+                        .bg(fill)
+                        .border_color(edge)
+                        .border_t(px(1.))
+                        .border_r(px(2.))
+                        .border_b(px(3.))
+                        .border_l(px(4.)),
+                )
+                .child(
+                    named("rounded")
+                        .rounded(px(6.))
+                        .border_2()
+                        .border_color(edge),
+                )
+                .child(named("plain").bg(fill))
+                .child(named("no-width").bg(fill).border_color(edge))
+                .into_any_element()
+        });
+        let of = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+            let bounds = super::bounds(cx, id);
+            cx.update(|window, _| {
+                let scaled = bounds.scale(window.scale_factor());
+                let boxes: Vec<_> = super::painted_boxes(window)
+                    .into_iter()
+                    .filter(|painted| painted.bounds == scaled)
+                    .collect();
+                let fills: Vec<_> = boxes.iter().filter_map(|painted| painted.fill).collect();
+                let edges: Vec<_> = boxes
+                    .iter()
+                    .filter_map(|painted| painted.edges)
+                    .map(|(color, widths)| {
+                        assert_eq!(color, edge);
+                        widths
+                    })
+                    .collect();
+                (fills, edges)
+            })
+        };
+        // Top, right, bottom, left, in the window's scaled pixels.
+        let widths = |cx: &mut gpui::VisualTestContext, [top, right, bottom, left]: [f32; 4]| {
+            let scale = cx.update(|window, _| window.scale_factor());
+            gpui::Edges {
+                top: px(top).scale(scale),
+                right: px(right).scale(scale),
+                bottom: px(bottom).scale(scale),
+                left: px(left).scale(scale),
+            }
+        };
+        let filled = gpui::Background::from(fill);
+        assert_eq!(
+            of(cx, "square"),
+            (vec![filled], vec![widths(cx, [1., 2., 3., 4.])])
+        );
+        assert_eq!(of(cx, "rounded"), (vec![], vec![widths(cx, [2.; 4])]));
+        assert_eq!(of(cx, "plain"), (vec![filled], vec![]));
+        assert_eq!(of(cx, "no-width"), (vec![filled], vec![]));
     }
 
     /// Why this matters: tests that hold no focus handle (a GPUI Kit field's, a list row's own) name the focused

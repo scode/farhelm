@@ -1,0 +1,372 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index c9eb520..20b7de5 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -99,6 +99,11 @@ name = "activation_token"
+ path = "tests/activation_token.rs"
+ required-features = ["test-support"]
+ 
++[[test]]
++name = "mixed_font_ellipsis"
++path = "tests/mixed_font_ellipsis.rs"
++required-features = ["test-support"]
++
+ [[example]]
+ name = "a11y"
+ path = "examples/a11y.rs"
+diff --git a/src/elements/text.rs b/src/elements/text.rs
+index 096e304..341ee59 100644
+--- a/src/elements/text.rs
++++ b/src/elements/text.rs
+@@ -1,9 +1,11 @@
++// Modified for Farhelm: verify end ellipses against the shaped width of mixed-font lines.
+ use crate::{
+     ActiveTooltip, AnyView, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId,
+     HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
+     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextOverflow,
+-    TextRun, TextStyle, TooltipId, TruncateFrom, WhiteSpace, Window, WrappedLine,
+-    WrappedLineLayout, register_tooltip_mouse_handlers, set_tooltip_on_window,
++    TextRun, TextStyle, TooltipId, TruncateFrom, WhiteSpace, Window,
++    WindowTextSystem, WrappedLine, WrappedLineLayout, line_end_candidate,
++    register_tooltip_mouse_handlers, set_tooltip_on_window,
+ };
+ use anyhow::Context as _;
+ use gpui_util::ResultExt;
+@@ -598,6 +600,68 @@ struct TextLayoutInner {
+     bounds: Option<Bounds<Pixels>>,
+ }
+ 
++/// Fit an end ellipsis in the same fonts and decoration runs the text will be painted with.
++///
++/// The full line's shaped glyph positions give an initial cut without walking the whole input again. At a
++/// font or direction boundary the affix can inherit another face and the prefix can shape differently, so
++/// only accept a candidate after measuring the complete string that will actually be drawn.
++fn fit_mixed_font_ellipsis(
++    line: &WrappedLine,
++    text_system: &WindowTextSystem,
++    width: Pixels,
++    font_size: Pixels,
++    affix: &str,
++    runs: &[TextRun],
++) -> (SharedString, Vec<TextRun>) {
++    let measure = |(text, runs): &(SharedString, Vec<TextRun>)| {
++        if text.is_empty() {
++            return Some(crate::px(0.));
++        }
++        text_system
++            .shape_text(text.clone(), font_size, runs, None, None)
++            .log_err()?
++            .first()
++            .map(|line| line.unwrapped_layout.width)
++    };
++    let mut best = line_end_candidate(&line.text, 0, affix, runs);
++    let Some(affix_width) = measure(&best).filter(|measured| *measured <= width) else {
++        return ("".into(), Vec::new());
++    };
++
++    // A visual position gives a useful byte offset only when glyphs stay in logical order. RTL runs can map the
++    // far end of a run to its first byte, so search logical prefixes in that case.
++    let layout = &line.unwrapped_layout;
++    let mut high = line.text.len().saturating_sub(1);
++    if layout
++        .runs
++        .iter()
++        .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.index))
++        .is_sorted()
++        && let Some(seed) = layout.index_for_x(width - affix_width)
++    {
++        let candidate = line_end_candidate(&line.text, seed, affix, runs);
++        if measure(&candidate).is_some_and(|measured| measured <= width) {
++            return candidate;
++        }
++        high = seed.saturating_sub(1);
++    }
++
++    // Search bytes with character-boundary cuts. A multibyte character at a midpoint cannot stall the search.
++    let mut low = 1;
++    while low <= high {
++        let mid = low + (high - low) / 2;
++        let end = line.text.floor_char_boundary(mid);
++        let candidate = line_end_candidate(&line.text, end, affix, runs);
++        if measure(&candidate).is_some_and(|measured| measured <= width) {
++            best = candidate;
++            low = mid + 1;
++        } else {
++            high = mid - 1;
++        }
++    }
++    best
++}
++
+ /// What a text element's size depends on, and where its measurement is stored for
+ /// painting.
+ pub(crate) struct TextMeasure {
+@@ -722,29 +786,51 @@ impl TextMeasure {
+                     &runs,
+                     truncate_from,
+                 )
+-            } else if let Some(unclipped) = window
+-                .text_system()
+-                .shape_text(text.clone(), font_size, &runs, None, None)
+-                .log_err()
+-                && unclipped
+-                    .iter()
+-                    .all(|line| line.size(line_height).width <= truncate_width)
+-            {
+-                // The truncation decision below sums per-character advances,
+-                // which overestimates the shaped width (no kerning), truncating
+-                // text that fits exactly in its measured width. Skip truncation
+-                // whenever the honestly-shaped text fits; the shaping result
+-                // comes from the line layout cache when the same text was
+-                // already measured untruncated this frame.
+-                (text.clone(), Cow::Borrowed(runs.as_slice()))
+             } else {
+-                line_wrapper.truncate_line(
+-                    text.clone(),
+-                    truncate_width,
+-                    &truncation_affix,
+-                    &runs,
+-                    truncate_from,
+-                )
++                let text_system = window.text_system();
++                let unclipped = text_system
++                    .shape_text(text.clone(), font_size, &runs, None, None)
++                    .log_err();
++                if unclipped.as_ref().is_some_and(|lines| {
++                    lines
++                        .iter()
++                        .all(|line| line.size(line_height).width <= truncate_width)
++                }) {
++                    // The truncation decision below sums per-character advances,
++                    // which overestimates the shaped width (no kerning), truncating
++                    // text that fits exactly in its measured width. Skip truncation
++                    // whenever the honestly-shaped text fits; the shaping result
++                    // comes from the line layout cache when the same text was
++                    // already measured untruncated this frame.
++                    (text.clone(), Cow::Borrowed(runs.as_slice()))
++                } else if truncate_from == TruncateFrom::End
++                    && text_style.white_space == WhiteSpace::Nowrap
++                    && text_style.line_clamp.is_none()
++                    && !text.contains('\n')
++                    && !truncation_affix.contains('\n')
++                    && let Some([line]) = unclipped.as_deref()
++                    && runs
++                        .windows(2)
++                        .any(|pair| pair[0].font.family != pair[1].font.family)
++                {
++                    let (text, runs) = fit_mixed_font_ellipsis(
++                        line,
++                        text_system,
++                        truncate_width,
++                        font_size,
++                        &truncation_affix,
++                        &runs,
++                    );
++                    (text, Cow::Owned(runs))
++                } else {
++                    line_wrapper.truncate_line(
++                        text.clone(),
++                        truncate_width,
++                        &truncation_affix,
++                        &runs,
++                        truncate_from,
++                    )
++                }
+             }
+         } else {
+             (text.clone(), Cow::Borrowed(runs.as_slice()))
+diff --git a/src/text_system/line_wrapper.rs b/src/text_system/line_wrapper.rs
+index d66919a..d34d910 100644
+--- a/src/text_system/line_wrapper.rs
++++ b/src/text_system/line_wrapper.rs
+@@ -1,7 +1,8 @@
++// Modified for Farhelm: mixed-font end truncation reuses the ordinary end-cut rules.
+ use crate::{FontId, Pixels, SharedString, TextRun, TextSystem, px};
+ use gpui_util::collections::FxHashMap;
+ use std::{borrow::Cow, iter, ops::Range, sync::Arc};
+-use unicode_segmentation::UnicodeSegmentation;
++use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
+ 
+ /// Determines whether to truncate text from the start or end.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+@@ -574,6 +575,26 @@ fn width_for_char(
+     }
+ }
+ 
++/// Apply the end ellipsis policy to a cut at a character boundary, keeping the text-run lengths in sync.
++///
++/// Like [`LineWrapper::truncation_range`], this never splits a grapheme cluster: a cut inside one moves back to its
++/// start.
++pub(crate) fn line_end_candidate(
++    text: &str,
++    end: usize,
++    affix: &str,
++    runs: &[TextRun],
++) -> (SharedString, Vec<TextRun>) {
++    let mut cursor = GraphemeCursor::new(end, text.len(), true);
++    let end = match cursor.is_boundary(text, 0) {
++        Ok(true) => end,
++        _ => cursor.prev_boundary(text, 0).ok().flatten().unwrap_or(0),
++    };
++    let prefix = trim_truncation_end(&text[..end]);
++    let runs = truncate_runs(runs, prefix.len()..text.len(), affix, TruncateFrom::End);
++    (SharedString::from(format!("{prefix}{affix}")), runs)
++}
++
+ fn truncate_runs(
+     runs: &[TextRun],
+     removed: Range<usize>,
+diff --git a/tests/mixed_font_ellipsis.rs b/tests/mixed_font_ellipsis.rs
+new file mode 100644
+index 0000000..c464c08
+--- /dev/null
++++ b/tests/mixed_font_ellipsis.rs
+@@ -0,0 +1,148 @@
++// Modified for Farhelm: added by the mixed-font-ellipsis patch layer.
++//! Where a one-line text drawn in two font families is cut for its end ellipsis.
++
++use std::{borrow::Cow, sync::Arc};
++
++use gpui::{
++    Bounds, Context, DevicePixels, Font, FontId, FontMetrics, FontRun, GlyphId, IntoElement,
++    LineLayout, NoopTextSystem, ParentElement as _, Pixels, PlatformTextSystem, Render,
++    RenderGlyphParams, Result, ShapedGlyph, ShapedGlyphs, ShapedRun, SharedString, Size,
++    Styled as _, StyledText, TestAppContext, TestDispatcher, TextRenderingMode, Window, div, font,
++    point, px,
++};
++
++const NARROW: FontId = FontId(1);
++const WIDE: FontId = FontId(2);
++/// Every character is a quarter of the font size wide in the narrow family and the whole font size in the wide one.
++fn em_fraction(font: FontId) -> f32 {
++    if font == WIDE { 1.0 } else { 0.25 }
++}
++
++/// Two families with very different widths, so that measuring a line in the wrong one gives a visibly wrong cut. The
++/// test platform's own text system gives every font the same width and could not tell.
++struct TwoWidths(NoopTextSystem);
++
++impl PlatformTextSystem for TwoWidths {
++    fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
++        self.0.add_fonts(fonts)
++    }
++    fn all_font_names(&self) -> Vec<String> {
++        vec!["Narrow".into(), "Wide".into()]
++    }
++    fn font_id(&self, font: &Font) -> Result<FontId> {
++        Ok(if font.family == "Wide" { WIDE } else { NARROW })
++    }
++    fn font_metrics(&self, font: FontId) -> FontMetrics {
++        self.0.font_metrics(font)
++    }
++    fn typographic_bounds(&self, font: FontId, glyph: GlyphId) -> Result<Bounds<f32>> {
++        self.0.typographic_bounds(font, glyph)
++    }
++    fn advance(&self, font: FontId, _: GlyphId) -> Result<Size<f32>> {
++        let units = self.0.font_metrics(font).units_per_em as f32;
++        Ok(gpui::size(units * em_fraction(font), 0.))
++    }
++    fn glyph_for_char(&self, font: FontId, character: char) -> Option<GlyphId> {
++        self.0.glyph_for_char(font, character)
++    }
++    fn glyph_raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
++        self.0.glyph_raster_bounds(params)
++    }
++    fn rasterize_glyph(
++        &self,
++        params: &RenderGlyphParams,
++        bounds: Bounds<DevicePixels>,
++    ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
++        self.0.rasterize_glyph(params, bounds)
++    }
++    fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
++        let mut layout = self.0.layout_line(text, font_size, runs);
++        let (mut x, mut start) = (px(0.), 0);
++        layout.runs.clear();
++        for run in runs {
++            let mut glyphs = ShapedGlyphs::default();
++            for (offset, _) in text[start..start + run.len].char_indices() {
++                glyphs.push(ShapedGlyph {
++                    id: GlyphId(1),
++                    position: point(x, px(0.)),
++                    index: start + offset,
++                    is_emoji: false,
++                });
++                x += font_size * em_fraction(run.font_id);
++            }
++            layout.runs.push(ShapedRun {
++                font_id: run.font_id,
++                glyphs,
++            });
++            start += run.len;
++        }
++        layout.width = x;
++        layout
++    }
++    fn recommended_rendering_mode(&self, font: FontId, size: Pixels) -> TextRenderingMode {
++        self.0.recommended_rendering_mode(font, size)
++    }
++}
++
++/// "Flags " in the narrow family, which the line inherits, then a value in the wide one, in 100 px at 10 px text.
++struct Summary(&'static str);
++
++impl Render for Summary {
++    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++        let mut style = window.text_style();
++        style.font_family = "Narrow".into();
++        let words = style.to_run("Flags ".len());
++        let mut value = style.to_run(self.0.len());
++        value.font = font("Wide");
++        div()
++            .w(px(100.))
++            .font_family("Narrow")
++            .text_size(px(10.))
++            .truncate()
++            .child(
++                StyledText::new(SharedString::from(format!("Flags {}", self.0)))
++                    .with_runs(vec![words, value]),
++            )
++    }
++}
++
++/// The one line [`Summary`] painted for `value`, with its painted width.
++fn painted(value: &'static str) -> (SharedString, Pixels) {
++    let mut cx = TestAppContext::build_with_text_system(
++        TestDispatcher::new(0),
++        None,
++        Arc::new(TwoWidths(NoopTextSystem)),
++    );
++    let (_, cx) = cx.add_window_view(|_, _| Summary(value));
++    cx.update(|window, _| window.set_driver_enabled(true));
++    cx.run_until_parked();
++    let texts: Vec<_> = cx.update(|window, _| {
++        window
++            .driver_nodes()
++            .iter()
++            .flat_map(|node| node.texts.clone())
++            .collect()
++    });
++    assert_eq!(texts.len(), 1, "one painted line: {texts:?}");
++    (texts[0].text.clone(), texts[0].bounds.size.width)
++}
++
++/// Why: a template summary mixes interface words with monospace flags. Measured in the inherited narrow font, the cut
++/// lands far too late and the ellipsis is painted outside the clip, so the text looks complete when it is not.
++///
++/// Specified: the cut is the longest prefix whose line, drawn in its real fonts with the ellipsis, fits. "Flags " is
++/// 15 px and each wide character and the ellipsis 10 px, so seven fit in 100 px. When seven characters end inside a
++/// grapheme cluster, the whole cluster goes.
++#[test]
++fn a_two_family_line_is_cut_where_its_own_fonts_fit() {
++    assert_eq!(
++        painted("wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"),
++        ("Flags wwwwwww…".into(), px(95.))
++    );
++    let accented =
++        "e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}";
++    assert_eq!(
++        painted(accented),
++        ("Flags e\u{301}e\u{301}e\u{301}…".into(), px(85.))
++    );
++}

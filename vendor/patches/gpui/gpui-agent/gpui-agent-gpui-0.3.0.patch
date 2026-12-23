@@ -1,0 +1,271 @@
+diff --git a/gpui/Cargo.toml b/gpui/Cargo.toml
+index 449db60..c72d6af 100644
+--- a/gpui/Cargo.toml
++++ b/gpui/Cargo.toml
+@@ -11,15 +11,21 @@ rust-version = "1.98"
+ [workspace.dependencies]
+ gpui-agent = { path = "gpui-agent" }
+ gpui-agent-protocol = { path = "../crates/protocol" }
+-# The `zed` feature builds against a patched Zed checkout beside this repository.
+-gpui = { path = "../../zed/crates/gpui", features = ["test-support"] }
+-gpui_linux = { path = "../../zed/crates/gpui_linux", features = ["test-support"] }
+-gpui_platform = { path = "../../zed/crates/gpui_platform", features = ["test-support", "font-kit", "wayland", "x11"] }
+-gpui-pre = { version = "=0.3.9", features = ["test-support"] }
+-gpui-pre-linux = { version = "=0.3.9", features = ["test-support"] }
+-gpui-pre-platform = { version = "=0.3.9", features = ["test-support", "font-kit", "wayland", "x11", "runtime_shaders"] }
++# The official GPUI crates, in place of upstream's optional paths to a sibling Zed checkout and its gpui-pre pins, so
++# Cargo can resolve this workspace on its own.
++gpui = { version = "=0.3.0", features = ["test-support"] }
++gpui_platform_linux = { version = "=0.3.0", features = ["test-support"] }
++gpui_platform = { version = "=0.3.0", features = ["test-support", "font-kit", "wayland", "x11", "runtime_shaders"] }
+ anyhow = "1.0.86"
+ async-channel = "2.5"
+ image = { version = "0.25.1", default-features = false, features = ["png"] }
+ serde = { version = "1.0", features = ["derive"] }
+ serde_json = "1.0.144"
++
++# Keep the upstream test app on the same patched crates when run through its own workspace.
++# Consumers must repeat these overrides at their workspace root; Cargo does not inherit them.
++[patch.crates-io]
++gpui = { path = "../../gpui" }
++gpui_platform_linux = { path = "../../gpui_platform_linux" }
++gpui_renderer_wgpu = { path = "../../gpui_renderer_wgpu" }
++gpui_platform_macos = { path = "../../gpui_platform_macos" }
+diff --git a/gpui/gpui-agent/Cargo.toml b/gpui/gpui-agent/Cargo.toml
+index c0e0552..2ed6354 100644
+--- a/gpui/gpui-agent/Cargo.toml
++++ b/gpui/gpui-agent/Cargo.toml
+@@ -8,15 +8,18 @@ rust-version.workspace = true
+ description = "The in-app side of gpui-agent: serves a GPUI app to the gpui-agent command line"
+ 
+ [features]
+-# Which GPUI to build against; pick exactly one.
+-zed = ["dep:gpui", "dep:gpui_linux"]
+-gpui-pre-0-3-9 = ["dep:gpui-pre", "dep:gpui-pre-linux"]
++# Which GPUI to build against; pick exactly one. Only `gpui-0-3-0` links one here: this copy drops the
++# dependencies the other two need.
++zed = []
++gpui-pre-0-3-9 = []
++# The official gpui 0.3.0 has the same keystroke and scroll API shape as Zed's GPUI, so it compiles the same
++# compat branch as `zed`.
++gpui-0-3-0 = ["dep:gpui", "dep:gpui_platform_linux"]
+ 
+ [dependencies]
+ anyhow.workspace = true
+ async-channel.workspace = true
+ gpui = { workspace = true, optional = true }
+-gpui-pre = { workspace = true, optional = true }
+ gpui-agent-protocol.workspace = true
+ image.workspace = true
+ serde.workspace = true
+@@ -24,5 +27,4 @@ serde_json.workspace = true
+ 
+ # Only to turn on test-support, which gives Linux windows render_to_image.
+ [target.'cfg(target_os = "linux")'.dependencies]
+-gpui_linux = { workspace = true, optional = true }
+-gpui-pre-linux = { workspace = true, optional = true }
++gpui_platform_linux = { workspace = true, optional = true }
+diff --git a/gpui/gpui-agent/src/compat.rs b/gpui/gpui-agent/src/compat.rs
+index 66ddd58..ea2b0c5 100644
+--- a/gpui/gpui-agent/src/compat.rs
++++ b/gpui/gpui-agent/src/compat.rs
+@@ -1,5 +1,6 @@
+ //! The calls whose shape differs between Zed's GPUI and the `gpui-pre 0.3.9` snapshot that
+-//! gpui-kit pins. The `gpui-pre-0-3-9` feature picks the older shape.
++//! gpui-kit 0.8 pins. The `gpui-pre-0-3-9` feature picks the older shape; `zed` and
++//! `gpui-0-3-0` share the newer one.
+ 
+ use gpui::{
+     App, KeybindingKeystroke, Keystroke, Modifiers, Pixels, PlatformInput, Point, ScrollDelta,
+diff --git a/gpui/gpui-agent/src/lib.rs b/gpui/gpui-agent/src/lib.rs
+index e494d53..5836160 100644
+--- a/gpui/gpui-agent/src/lib.rs
++++ b/gpui/gpui-agent/src/lib.rs
+@@ -3,10 +3,18 @@
+ //! Call [`init`] once at startup. It does nothing unless the app was started with
+ //! `GPUI_AGENT_SOCKET` set, which `gpui-agent launch` does.
+ 
+-#[cfg(all(feature = "zed", feature = "gpui-pre-0-3-9"))]
+-compile_error!("gpui-agent builds against one GPUI: enable `zed` or `gpui-pre-0-3-9`, not both");
+-#[cfg(not(any(feature = "zed", feature = "gpui-pre-0-3-9")))]
+-compile_error!("gpui-agent needs a GPUI: enable the `zed` or `gpui-pre-0-3-9` feature");
++#[cfg(any(
++    all(feature = "zed", feature = "gpui-pre-0-3-9"),
++    all(feature = "zed", feature = "gpui-0-3-0"),
++    all(feature = "gpui-pre-0-3-9", feature = "gpui-0-3-0")
++))]
++compile_error!(
++    "gpui-agent builds against one GPUI: enable one of `zed`, `gpui-pre-0-3-9`, `gpui-0-3-0`"
++);
++#[cfg(not(any(feature = "zed", feature = "gpui-pre-0-3-9", feature = "gpui-0-3-0")))]
++compile_error!(
++    "gpui-agent needs a GPUI: enable the `zed`, `gpui-pre-0-3-9` or `gpui-0-3-0` feature"
++);
+ 
+ mod compat;
+ 
+diff --git a/gpui/testapp/Cargo.toml b/gpui/testapp/Cargo.toml
+index 39be9bf..f6904b6 100644
+--- a/gpui/testapp/Cargo.toml
++++ b/gpui/testapp/Cargo.toml
+@@ -9,15 +9,14 @@ description = "A GPUI app that exercises every gpui-agent command"
+ publish = false
+ 
+ [features]
+-default = ["zed"]
+-zed = ["dep:gpui", "dep:gpui_platform", "gpui-agent/zed"]
+-gpui-pre-0-3-9 = ["dep:gpui-pre", "dep:gpui-pre-platform", "gpui-agent/gpui-pre-0-3-9"]
++default = []
++zed = []
++gpui-pre-0-3-9 = []
++gpui-0-3-0 = ["dep:gpui", "dep:gpui_platform", "gpui-agent/gpui-0-3-0"]
+ 
+ [dependencies]
+ gpui = { workspace = true, optional = true }
+ gpui_platform = { workspace = true, optional = true }
+-gpui-pre = { workspace = true, optional = true }
+-gpui-pre-platform = { workspace = true, optional = true }
+ gpui-agent.workspace = true
+ serde_json.workspace = true
+ unicode-segmentation = "1.10"
+diff --git a/gpui/testapp/src/input.rs b/gpui/testapp/src/input.rs
+index 7d9fb8d..0822e15 100644
+--- a/gpui/testapp/src/input.rs
++++ b/gpui/testapp/src/input.rs
+@@ -453,14 +453,6 @@ struct PrepaintState {
+     selection: Option<PaintQuad>,
+ }
+ 
+-impl IntoElement for TextElement {
+-    type Element = Self;
+-
+-    fn into_element(self) -> Self::Element {
+-        self
+-    }
+-}
+-
+ impl Element for TextElement {
+     type RequestLayoutState = ();
+     type PrepaintState = PrepaintState;
+diff --git a/gpui/testapp/src/main.rs b/gpui/testapp/src/main.rs
+index 34ea3cf..9e6b826 100644
+--- a/gpui/testapp/src/main.rs
++++ b/gpui/testapp/src/main.rs
+@@ -296,60 +296,65 @@ fn main() {
+             KeyBinding::new("ctrl-i", Increment, Some("TestApp")),
+         ]);
+         let bounds = Bounds::centered(None, size(px(480.), px(520.)), cx);
+-        let window = cx
+-            .open_window(
+-                WindowOptions {
+-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+-                    focus: false,
+-                    titlebar: Some(gpui::TitlebarOptions {
+-                        title: Some("gpui-agent testapp".into()),
+-                        ..Default::default()
+-                    }),
++        let opening = cx.open_window(
++            WindowOptions {
++                window_bounds: Some(WindowBounds::Windowed(bounds)),
++                focus: false,
++                titlebar: Some(gpui::TitlebarOptions {
++                    title: Some("gpui-agent testapp".into()),
+                     ..Default::default()
+-                },
+-                |_, cx| {
+-                    let name = cx.new(|cx| TextInput::new("Your name", cx));
+-                    let footer = cx.new(|_| Footer);
+-                    cx.new(|cx| {
+-                        cx.observe(&name, |_, _, cx| cx.notify()).detach();
+-                        TestApp {
+-                            count: 0,
+-                            selected: None,
+-                            overlay: false,
+-                            status: "nothing deleted".into(),
+-                            file: "none".into(),
+-                            checked: false,
+-                            settings_opened: 0,
+-                            name,
+-                            footer,
+-                            focus_handle: cx.focus_handle(),
+-                        }
++                }),
++                ..Default::default()
++            },
++            |_, cx| {
++                let name = cx.new(|cx| TextInput::new("Your name", cx));
++                let footer = cx.new(|_| Footer);
++                cx.new(|cx| {
++                    cx.observe(&name, |_, _, cx| cx.notify()).detach();
++                    TestApp {
++                        count: 0,
++                        selected: None,
++                        overlay: false,
++                        status: "nothing deleted".into(),
++                        file: "none".into(),
++                        checked: false,
++                        settings_opened: 0,
++                        name,
++                        footer,
++                        focus_handle: cx.focus_handle(),
++                    }
++                })
++            },
++        );
++        // GPUI 0.3.0 opens windows asynchronously, so the rest of the setup waits for this one.
++        cx.spawn(async move |cx| {
++            let window = opening.await.unwrap();
++            cx.update(|cx| {
++                window
++                    .update(cx, |view, window, cx| {
++                        window.focus(&view.focus_handle, cx);
+                     })
+-                },
+-            )
+-            .unwrap();
+-        window
+-            .update(cx, |view, window, cx| {
+-                window.focus(&view.focus_handle, cx);
+-            })
+-            .unwrap();
++                    .unwrap();
+ 
+-        let app = window;
+-        gpui_agent::probe(cx, "count", move |cx| {
+-            serde_json::json!(app.read(cx).map(|view| view.count).ok())
+-        });
+-        gpui_agent::probe(cx, "settings_opened", move |cx| {
+-            serde_json::json!(app.read(cx).map(|view| view.settings_opened).ok())
+-        });
+-        gpui_agent::probe(cx, "selected", move |cx| {
+-            serde_json::json!(app.read(cx).ok().and_then(|view| view.selected))
+-        });
+-        gpui_agent::probe(cx, "name", move |cx| {
+-            serde_json::json!(
+-                app.read(cx)
+-                    .ok()
+-                    .map(|view| view.name.read(cx).text().to_string())
+-            )
+-        });
++                let app = window;
++                gpui_agent::probe(cx, "count", move |cx| {
++                    serde_json::json!(app.read(cx).map(|view| view.count).ok())
++                });
++                gpui_agent::probe(cx, "settings_opened", move |cx| {
++                    serde_json::json!(app.read(cx).map(|view| view.settings_opened).ok())
++                });
++                gpui_agent::probe(cx, "selected", move |cx| {
++                    serde_json::json!(app.read(cx).ok().and_then(|view| view.selected))
++                });
++                gpui_agent::probe(cx, "name", move |cx| {
++                    serde_json::json!(
++                        app.read(cx)
++                            .ok()
++                            .map(|view| view.name.read(cx).text().to_string())
++                    )
++                });
++            });
++        })
++        .detach();
+     });
+ }

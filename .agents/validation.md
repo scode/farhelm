@@ -646,22 +646,25 @@ systemd or SSH substrate ran.
   from the workspace, so no workspace test run, clippy, `cargo fmt` or dprint (beyond `vendor/README.md` and
   `vendor/pair-tests/Cargo.toml`) reaches them, and CI does not run them. Run all three when anything under `vendor/`
   changes; seconds, plus a first download of the crates' own locked dependencies.
-- `python3 scripts/record-test-run.py --kind development --selection 'vendored gpui-pre native keys, driver record, hitbox occlusion and motion preference' --concurrency 'libtest default threads' -- cargo test --locked --manifest-path vendor/gpui-pre/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test reduce_motion`
+- `python3 scripts/record-test-run.py --kind development --selection 'vendored gpui native keys, driver record, hitbox occlusion, motion preference, activation token and ellipsis' --concurrency 'libtest default threads' -- cargo test --locked --manifest-path vendor/gpui/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test reduce_motion --test activation_token --test mixed_font_ellipsis`
   — the vendored GPUI core's tests of Farhelm's patch layers (`vendor/README.md`, "GPUI"): original repeat, Down and Up
   propagation, consumption before logical key matching, unchanged binding selection, and no native identity on synthetic
   keys or replayed prefixes; a list item's selected, not-selected and unmarked states in the bridge's driver record; and
   a plain label's accessible value defaulting to its name, with no value given to other roles. The occlusion test covers
   the order and clipped bounds of mouse-blocking hitboxes in the rendered frame. The motion preference test checks that
-  subscribers see each new value until their subscription is dropped. The GPUI trees are excluded from the workspace.
-  Run this selection when anything under `vendor/gpui-pre*` or `vendor/patches/gpui/` changes. It takes minutes, since
-  it builds GPUI on its own.
-- `python3 scripts/record-test-run.py --kind development --selection 'vendored gpui-pre-linux clipboard' --concurrency 'libtest default threads' -- cargo test -p gpui-pre-linux --lib attachment_clipboard`
-  — the vendored Linux tree's Wayland clipboard tests (`vendor/README.md`, "GPUI", the attachment-clipboard layer):
-  which flavors the text read and the payload read ask a selection offer for and in what order, the local files a file
-  list yields, fallback after an empty list and none after a failed pipe, and a read cancelled when the offer expires.
-  They exercise the flavor choice against stand-in offers, never a compositor or a real pipe. Run from the checkout
-  root, as a package of the workspace's graph, so that the tree builds against the patched core. Run it when
-  `vendor/gpui-pre-linux/src/linux/wayland/clipboard.rs` or that layer's patches change; a few minutes the first time.
+  subscribers see each new value until their subscription is dropped. The last two check that activating a window with a
+  token still activates it on a platform without tokens, and where a line that mixes fonts is cut for its ellipsis. The
+  GPUI trees are excluded from the workspace. Run this selection when anything under `vendor/gpui`,
+  `vendor/gpui_platform_linux`, `vendor/gpui_platform_macos`, `vendor/gpui_renderer_wgpu` or `vendor/patches/gpui/`
+  changes. It takes minutes, since it builds GPUI on its own.
+- `python3 scripts/record-test-run.py --kind development --selection 'vendored gpui_platform_linux clipboard, native keys and drop position' --concurrency 'libtest default threads' -- cargo test --locked -p gpui_platform_linux --lib -- attachment_clipboard native_key_metadata motion_during_uri_read`
+  — the vendored Linux tree's tests of Farhelm's patch layers (`vendor/README.md`, "GPUI"): the physical identity native
+  key events carry, the drag position kept while the file list is still being read, and the Wayland clipboard: which
+  flavors the text read and the payload read ask a selection offer for and in what order, the local files a file list
+  yields, fallback after an empty list and none after a failed pipe, and a read cancelled when the offer expires. They
+  exercise the flavor choice against stand-in offers, never a compositor or a real pipe. Run from the checkout root, as
+  a package of the workspace's graph, so that the tree builds against the patched core. Run it when anything under
+  `vendor/gpui_platform_linux/` or its patches changes; a few minutes the first time.
 - `python3 scripts/record-test-run.py --runner nextest --kind development --selection 'helm terminal relay' --concurrency '4 nextest slots; retries 0' -- cargo nextest run -p farhelm-helm --lib -E 'test(/^terminal::tests::/) | test(/^client::tests::/)'`
   — the helm's terminal WebSocket (`crates/farhelm-helm/src/terminal.rs`) and its supervisor client
   (`crates/farhelm-helm/src/client.rs`), in-process against stand-in supervisors: attach, takeover, refusals, data that
@@ -1349,8 +1352,8 @@ systemd or SSH substrate ran.
   it refuses. Run it, with `deno check` on the same file, when the script changes; seconds, no model runs. It does not
   launch or resume members. `scripts/product-council.ts check` validates the records in `product-council/decisions/`;
   run it when one is added or changed.
-- `deno test -A scripts/trailing-review.ts` — the trailing review's script: its scope rules, that a grouping covers every
-  in-scope change exactly once, and its edits to the queue index, the checkpoint and the history. Run it, with
+- `deno test -A scripts/trailing-review.ts` — the trailing review's script: its scope rules, that a grouping covers
+  every in-scope change exactly once, and its edits to the queue index, the checkpoint and the history. Run it, with
   `deno check` on the same file, when the script changes; seconds, no reviewers. It does not run `start`, `turn` or
   `publish` end to end.
 - `deno test -A scripts/tensorlake/sandbox-tests.ts`, `deno test -A scripts/tensorlake/rust-tests.ts`,
@@ -1422,17 +1425,16 @@ systemd or SSH substrate ran.
   portable suite does not exercise that OS API. It also checks retained permission blocks and failure claims, release of
   fixtures with intact scoped evidence, a seeded Linux menu-test baseline, and Skydive reconnect guidance during
   automatic Linux updates. Formal panel tests cover assignment binding, explicit fallback, interruption and trigger
-  counts. Assignment tests check deliberate center presses on the command and recovery buttons. Monitor tests
-  check that warming the panel's Swift imports starts no UI and stops with the monitor.
-  On macOS type-check each guest Swift file separately with `swiftc -typecheck` and run
+  counts. Assignment tests check deliberate center presses on the command and recovery buttons. Monitor tests check that
+  warming the panel's Swift imports starts no UI and stops with the monitor. On macOS type-check each guest Swift file
+  separately with `swiftc -typecheck` and run
   `/usr/bin/swift -D CHECK_INPUT releasing/mac-vm-test/skydive_control.swift` through the recorder. The latter exercises
-  click ordering and distinguishes filtered clicks from stale events without opening a window. Only a supervised
-  guest run can verify focus behavior.
-  Native bridge tests check MCP metadata and input responses through both the Restart click and its native rebind.
-  Guest-native tests exercise a completed HTTPS fallback and a fresh Finder preflight after an older executor
-  rejected that fallback. The failed claim and evidence remain part of the verdict.
-  The window tests check Finder reuse and rebinding, attempt-local geometry and a single evidence-checked
-  retry after a stationary drag and two-window Finder ambiguity.
+  click ordering and distinguishes filtered clicks from stale events without opening a window. Only a supervised guest
+  run can verify focus behavior. Native bridge tests check MCP metadata and input responses through both the Restart
+  click and its native rebind. Guest-native tests exercise a completed HTTPS fallback and a fresh Finder preflight after
+  an older executor rejected that fallback. The failed claim and evidence remain part of the verdict. The window tests
+  check Finder reuse and rebinding, attempt-local geometry and a single evidence-checked retry after a stationary drag
+  and two-window Finder ambiguity.
 - `python3 releasing/check-changelog.py format` and `python3 releasing/check-changelog.py --self-test` — the changelog
   layout lint the release gate runs on every tag, and the checker's own fixtures (format variants, including v0.40.0's
   one-time notes policy section, the optional `General release commentary` category at the top of modern sections, the

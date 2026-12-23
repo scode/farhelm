@@ -191,8 +191,8 @@ second clippy run on floating stable is needed.
   `vendor/alacritty_terminal`, and both together in `vendor/pair-tests`), which the sweep's workspace batteries never
   reach
 - The vendored GPUI core's recorded native-key, driver record, hitbox occlusion and motion preference tests from
-  `.agents/validation.md` (`vendor/gpui-pre`), which the workspace batteries never reach either
-- The vendored Linux tree's recorded Wayland clipboard tests from `.agents/validation.md` (`gpui-pre-linux`, not a
+  `.agents/validation.md` (`vendor/gpui`), which the workspace batteries never reach either
+- The vendored Linux tree's recorded Wayland clipboard tests from `.agents/validation.md` (`gpui_platform_linux`, not a
   workspace member either)
 - The GPUI app's screenshot goldens from `.agents/validation.md` (`scripts/check-gui-goldens.py`), ignored in the
   workspace batteries because they need the software renderer the script selects, and needing read access to the storage
@@ -254,12 +254,11 @@ second clippy run on floating stable is needed.
   and retained disks. The guest-only Swift helper separately needs SDK type-check and read-only runtime validation in an
   owned disposable guest. None establishes live release product checks. Report platform skips. Check Skydive reconnect
   guidance during automatic Linux updates with the same suite. Include the panel tests for assignment binding, explicit
-  fallback, center press instructions, interruption and trigger counts, monitor tests for warming Swift imports
-  without UI, and the macOS Swift type checks and recorded `CHECK_INPUT` test for click rejection from the
-  validation inventory.
-  Check MCP metadata and client input responses through both the Restart click and its native rebind.
-  Include completed HTTPS fallback and the one-time Finder preflight retry with retained failure evidence.
-  Check Finder reuse and rebinding, independent frame histories and the duplicate-window retry.
+  fallback, center press instructions, interruption and trigger counts, monitor tests for warming Swift imports without
+  UI, and the macOS Swift type checks and recorded `CHECK_INPUT` test for click rejection from the validation inventory.
+  Check MCP metadata and client input responses through both the Restart click and its native rebind. Include completed
+  HTTPS fallback and the one-time Finder preflight retry with retained failure evidence. Check Finder reuse and
+  rebinding, independent frame histories and the duplicate-window retry.
 - Terminal host and agent host coverage and mutation testing from `.agents/validation.md`
   (`cargo +nightly llvm-cov -p terminal-host --branch -- --test-threads=1`, and
   `RUST_TEST_THREADS=1 cargo mutants -p terminal-host` run the contained way that entry gives; the same with

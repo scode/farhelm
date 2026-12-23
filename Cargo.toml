@@ -28,10 +28,10 @@ members = [
 exclude = [
   "vendor/alacritty_terminal",
   "vendor/vte",
-  "vendor/gpui-pre",
-  "vendor/gpui-pre-linux",
-  "vendor/gpui-pre-wgpu",
-  "vendor/gpui-pre-macos",
+  "vendor/gpui",
+  "vendor/gpui_platform_linux",
+  "vendor/gpui_renderer_wgpu",
+  "vendor/gpui_platform_macos",
   "vendor/gpui-agent",
   # The repository tooling behind `cargo xtask` is its own workspace with its own Cargo.lock, so a half-edited root
   # workspace or a rebase conflict here cannot break the records pushes the plan executors depend on (xtask/Cargo.toml).
@@ -255,20 +255,20 @@ farhelm-testtrace = { path = "crates/farhelm-testtrace" }
 farhelm-testtrace-macros = { path = "crates/farhelm-testtrace-macros" }
 terminal-host = { path = "crates/terminal-host" }
 
-# GPUI, Zed's GPU-rendered UI framework (the crates.io snapshot published as gpui-pre), and GPUI Kit (gpui-component and
-# its base crate), for the desktop GUI. Pinned exactly: Kit pins its GPUI exactly, and both are upgraded only together,
-# as a dedicated change (R-N5DRS, R-47XMQ). gpui-pre and three of its platform crates are vendored and
-# patched (vendor/README.md, "GPUI"); the patch table below swaps them in only while these versions match.
-gpui = { package = "gpui-pre", version = "=0.3.12" }
-# The test-automation bridge's in-app half (vendor/README.md, "GPUI"), built against the vendored gpui-pre 0.3.12. Only
-# the GUI's `agent` feature pulls it in, and that feature never reaches a shipped build or a devbuild.
-gpui-agent = { path = "vendor/gpui-agent/gpui/gpui-agent", default-features = false, features = ["gpui-pre-0-3-12"] }
-gpui-base = "=0.9.1"
-gpui-component = "=0.9.1"
+# GPUI, Zed's GPU-rendered UI framework, and GPUI Kit (gpui-component and its base crate), for the desktop GUI. Pinned
+# exactly: Kit pins its GPUI exactly, and both are upgraded only together, as a dedicated change (R-N5DRS, R-47XMQ).
+# gpui and three of its platform crates are vendored and patched (vendor/README.md, "GPUI"); the patch table below
+# swaps them in only while these versions match.
+gpui = "=0.3.0"
+# The test-automation bridge's in-app half (vendor/README.md, "GPUI"), built against the vendored gpui 0.3.0. Only the
+# GUI's `agent` feature pulls it in, and that feature never reaches a shipped build or a devbuild.
+gpui-agent = { path = "vendor/gpui-agent/gpui/gpui-agent", default-features = false, features = ["gpui-0-3-0"] }
+gpui-base = "=1.1.0"
+gpui-component = "=1.1.0"
 # Platform features, chosen rather than defaulted: `wayland` without `x11`, because Linux is supported on Wayland only
 # (R-XQ4XS); `font-kit` for system font lookup; `runtime_shaders`, so the macOS build needs no Xcode Metal
 # compiler and instead compiles its Metal shaders when the app starts (the startup cost of that is not measured).
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", default-features = false, features = [
+gpui_platform = { version = "=0.3.0", default-features = false, features = [
   "font-kit",
   "wayland",
   "runtime_shaders",
@@ -288,13 +288,13 @@ gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", default-fe
 [patch.crates-io]
 alacritty_terminal = { path = "vendor/alacritty_terminal" }
 vte = { path = "vendor/vte" }
-# GPUI with Farhelm's patch layers: the test-automation bridge's hooks, screenshot capture, native key identity,
-# image-first clipboard reads and Wayland activation tokens (vendor/README.md, "GPUI"). Same rule as above: depend on
-# exactly `=0.3.12`.
-gpui-pre = { path = "vendor/gpui-pre" }
-gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
-gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
-gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
+# GPUI with Farhelm's patch layers, among them the test-automation bridge's hooks, native key identity, asynchronous
+# clipboard reads and Wayland activation tokens (vendor/README.md, "GPUI", lists them all). Same rule as above: depend
+# on exactly `=0.3.0`.
+gpui = { path = "vendor/gpui" }
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
+gpui_platform_macos = { path = "vendor/gpui_platform_macos" }
+gpui_renderer_wgpu = { path = "vendor/gpui_renderer_wgpu" }
 
 # SHA-256 is compiled optimized even in debug builds. Tests hash real debug
 # binaries, which are hundreds of megabytes, and unoptimized `sha2` takes
@@ -341,25 +341,22 @@ opt-level = 3
 [profile.dev.package.gpui-component]
 opt-level = 3
 
-[profile.dev.package.gpui-pre]
+[profile.dev.package.gpui]
 opt-level = 3
 
-[profile.dev.package.gpui-pre-linux]
+[profile.dev.package.gpui_platform]
 opt-level = 3
 
-[profile.dev.package.gpui-pre-platform]
+[profile.dev.package.gpui_platform_linux]
 opt-level = 3
 
-[profile.dev.package.gpui-pre-wgpu]
+[profile.dev.package.gpui_renderer_wgpu]
 opt-level = 3
 
 [profile.dev.package.harfrust]
 opt-level = 3
 
 [profile.dev.package.image]
-opt-level = 3
-
-[profile.dev.package.lyon]
 opt-level = 3
 
 [profile.dev.package.miniz_oxide]

@@ -427,10 +427,10 @@ OLD_CITATION_EXEMPT = (
     ("vendor/alacritty_terminal/", BOTH),
     ("vendor/vte/", BOTH),
     ("vendor/gpui-agent/", BOTH),
-    ("vendor/gpui-pre/", BOTH),
-    ("vendor/gpui-pre-linux/", BOTH),
-    ("vendor/gpui-pre-macos/", BOTH),
-    ("vendor/gpui-pre-wgpu/", BOTH),
+    ("vendor/gpui/", BOTH),
+    ("vendor/gpui_platform_linux/", BOTH),
+    ("vendor/gpui_platform_macos/", BOTH),
+    ("vendor/gpui_renderer_wgpu/", BOTH),
     ("vendor/patches/", BOTH),
     ("crates/farhelm-supervisor/tests/fixtures/screens/", BOTH),  # captured agent screens, verbatim
     ("SPEC.md", BOTH),  # the root stub that points at the module tree

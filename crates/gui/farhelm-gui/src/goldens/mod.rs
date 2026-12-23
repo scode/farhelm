@@ -124,7 +124,7 @@ const MAX_SETTLE_FRAMES: usize = 6;
 ///
 /// NOTE: [`MAX_STAGING_FRAMES`] does not cover this case, and raising it would not help. `settle` spends a staging frame
 /// once per pass of its loop, but GPUI's test mode redraws a dirty window inside its own effect flush and keeps going
-/// (`App::flush_effects` in `vendor/gpui-pre/src/app.rs`). A fixture whose draw defers work that dirties the window
+/// (`App::flush_effects` in `vendor/gpui/src/app.rs`). A fixture whose draw defers work that dirties the window
 /// again (a notify, a dispatched event, a second button press) therefore loops inside one `run_until_parked` or
 /// `update_window` call, and the staging check is never reached. On 2026-11-25 two such fixtures each held a
 /// renderer at full CPU for hours before someone killed it. Counting renders catches that loop wherever it spins,

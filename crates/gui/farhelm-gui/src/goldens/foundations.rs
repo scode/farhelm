@@ -1516,6 +1516,9 @@ pub(super) fn host_text(_: &SceneState, _: &mut Window, _: &mut App) -> AnyEleme
     let title = HostText::from_host("invoice\u{202E}fdp.exe");
     let host = HostText::from_host("build\u{200B}box");
     div()
+        // The scene's frame is a flex row. Without this the column is never narrower than its longest unwrapped line, and
+        // the sentences run past the window instead of wrapping. (GPUI before 0.3.0 let it shrink by accident.)
+        .min_w_0()
         .flex()
         .flex_col()
         .gap_1()

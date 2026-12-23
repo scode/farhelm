@@ -19,7 +19,7 @@ following normal and build dependencies transitively (dev-dependencies do not co
   R-M6VSZ): a running host outlives every release that started it, so it must not carry code that changes with Farhelm.
   Their tests may use other members through dev-dependencies (the agent host's tests compare its bytes with the
   terminal host's codec).
-- No crate under `crates/gui/` other than the GPUI app crates in `GPUI_CRATES` may reach GPUI (`gpui-pre`) or GPUI Kit
+- No crate under `crates/gui/` other than the GPUI app crates in `GPUI_CRATES` may reach GPUI (`gpui`) or GPUI Kit
   (`gpui-component`, `gpui-base`). The framework-free crates (grid model, input mapping, escape table, store and draft
   logic) stay testable without a window, and Kit stays behind the app crate's component layer.
 - Every crate under `crates/gui/`, and the crates outside it that GUI code runs through (`ALSO_DENY_UNWRAP`: the
@@ -64,7 +64,7 @@ COMMON = "farhelm-common"
 # depends on no other workspace crate (R-3P6FJ for the terminal host, R-M6VSZ for the agent host).
 STANDALONE = ("terminal-host", "agent-host")
 HELM_CRATES = {HELM, SUPERVISOR}
-FRAMEWORK_CRATES = {"gpui-pre", "gpui-component", "gpui-base"}
+FRAMEWORK_CRATES = {"gpui", "gpui-component", "gpui-base"}
 DENIED_LINTS = ("unwrap_used", "expect_used")
 
 

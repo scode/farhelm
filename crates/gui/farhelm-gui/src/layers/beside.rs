@@ -561,14 +561,6 @@ pub(super) enum Painting {
     Cues { clip: Bounds<Pixels>, left: bool },
 }
 
-impl IntoElement for PlacedBeside {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for PlacedBeside {
     /// The card's layout, laid out with the window so its width is its own up to its cap, as the old box was measured.
     type RequestLayoutState = LayoutId;

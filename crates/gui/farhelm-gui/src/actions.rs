@@ -588,13 +588,14 @@ pub fn install(cx: &mut App) {
     install_interceptor(cx);
 }
 
-/// Subscribe [`intercept`] for the app's lifetime: the GUI crates' one keystroke interceptor (GPUI Kit's text fields
-/// add their own, which only pause the cursor blink and never stop a key), and the one item in the GUI crates allowed
-/// to watch keys app-wide (`crates/gui/clippy.toml` bans the call everywhere else). The rules it applies
-/// to every key (key capture, the physical-key rows, dropped repeats) live in one place that way; a control that needs
-/// to know more about its own keys, such as whether Enter was held, reads its key events and reports that through its
-/// own events instead, or, for an action that carries no key event, asks the focus coordinator whether the key behind
-/// it is held ([`crate::focus::key_held`]), which this interceptor records before any binding runs.
+/// Subscribe [`intercept`] for the app's lifetime: the GUI crates' one keystroke interceptor (GPUI Kit adds its own, to
+/// pause a text field's cursor blink and to scroll what keyboard focus moved to into view, and none of them stops a
+/// key), and the one item in the GUI crates allowed to watch keys app-wide (`crates/gui/clippy.toml` bans the call
+/// everywhere else). The rules it applies to every key (key capture, the physical-key rows, dropped repeats) live in
+/// one place that way; a control that needs to know more about its own keys, such as whether Enter was held, reads its
+/// key events and reports that through its own events instead, or, for an action that carries no key event, asks the
+/// focus coordinator whether the key behind it is held ([`crate::focus::key_held`]), which this interceptor records
+/// before any binding runs.
 #[allow(
     clippy::disallowed_methods,
     reason = "the actions module is the one owner of app-wide keystroke interception (R-9ZHBH)"
@@ -1383,6 +1384,11 @@ pub const TERMINAL_KEYS: &[TerminalKey] = &[
         KeyOwner::Program,
         "Escape (Dismiss's, which would close a tooltip instead; SPEC_impl.md: Escape from a focused terminal goes to \
          its program)",
+    ),
+    both(
+        "shift-f10",
+        KeyOwner::Program,
+        "Shift+F10 (GPUI Kit binds it everywhere to a context menu action that nothing in Farhelm handles)",
     ),
     TerminalKey {
         mac: None,

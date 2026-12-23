@@ -55,10 +55,8 @@ the foundation's files.
 - R-EXME2: `cx.processor` captures a strong handle, unlike `cx.listener`.
 - R-R92HH: A view's input handler is a small entity of its own holding a weak reference to the view, never the view
   itself.
-- R-CSDH0: Call `drop_image` for every released image.
 - R-HSMRA: Under the deterministic scheduler, tests use a fake ordered in-process channel and executor timers only.
 - R-PWNQC: Animation tests advance the executor clock and deliver frames with `simulate_next_frame`.
-- R-0MRTA: Rule out GPUI's open scheduler deadlock (zed#66801) before blaming the app for a hanging test.
 - R-44AXK: Repeated items with text get a computed width and `flex_none()`, not `flex_1`, wherever they are.
 - R-A9CWW: Flexible children that must shrink set `min_w_0` or `min_h_0`.
 - R-5P4TJ: Frame times are measured on an optimized build.
@@ -202,7 +200,7 @@ enforced_by: review
 
 Headless Mutter reports the window inactive forever: `Window::is_window_active()` stays false even after Mutter focuses
 the window. So in headless end-to-end runs a ticker that pauses while inactive never ticks, and no focus or blur
-listener fires: `Window::draw` (`vendor/gpui-pre/src/window.rs`) hands every listener registered through `Context`'s
+listener fires: `Window::draw` (`vendor/gpui/src/window.rs`) hands every listener registered through `Context`'s
 `on_focus`, `on_blur`, `on_focus_in` or `on_focus_out`, or `Window`'s `on_focus_in` or `on_focus_out`, a
 `WindowFocusEvent` whose previous and current focus paths it empties for a frame drawn while the window was inactive, so
 each listener sees nothing focused before or after. Focus itself still moves: `FocusHandle::is_focused`,
@@ -280,12 +278,6 @@ Why: GPUI keeps a frame's input handler, and a strong handle to its implementor,
 
 enforced_by: review
 
-### R-CSDH0: Released images are dropped
-
-Call `drop_image` for every released image: GPUI's glyph and image atlas never evicts on its own.
-
-enforced_by: review
-
 ### R-HSMRA: Nothing parks under the deterministic scheduler
 
 Parking is forbidden under GPUI's deterministic scheduler: waiting on anything woken outside GPUI's dispatcher (a real
@@ -301,10 +293,6 @@ is how the entrance's tests see each frame it asks for.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/transition.rs::an_entrance_fades_in_on_the_old_curve_and_ends_at_the_elements_own_opacity
-
-### R-0MRTA: A hanging test may be GPUI's
-
-enforced_by: review
 
 ### R-44AXK: Layout costs show only at scale
 

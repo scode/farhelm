@@ -1911,18 +1911,20 @@ fn enter_on_the_dialog_itself_does_nothing(cx: &mut TestAppContext) {
 }
 
 /// The colors of the 2-pixel rings painted in a fresh frame over the control drawn under `id`: a focus ring is a
-/// painted quad with a 2-pixel border that meets the control's bounds (the switch's track has a one-pixel edge and its
+/// painted box with a 2-pixel border that meets the control's bounds (the switch's track has a one-pixel edge and its
 /// knob none), as `components/tests/list_row.rs` finds a row's. The off switch's ring stands outside its track, which
-/// ends at the control's right edge, so the quad is matched by meeting the control's bounds, not by lying inside them.
+/// ends at the control's right edge, so the box is matched by meeting the control's bounds, not by lying inside them.
 fn rings_at(cx: &mut VisualTestContext, id: &'static str) -> Vec<gpui::Hsla> {
     test_support::redraw(cx);
     let control = bounds(cx, id);
-    let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+    let (scale, boxes) =
+        cx.update(|window, _| (window.scale_factor(), test_support::painted_boxes(window)));
     let (control, width) = (control.scale(scale), px(2.).scale(scale));
-    quads
+    boxes
         .into_iter()
-        .filter(|quad| quad.border_widths.top == width && quad.bounds.intersects(&control))
-        .map(|quad| quad.border_color)
+        .filter(|painted| painted.bounds.intersects(&control))
+        .filter_map(|painted| painted.edges.filter(|(_, widths)| widths.top == width))
+        .map(|(color, _)| color)
         .collect()
 }
 

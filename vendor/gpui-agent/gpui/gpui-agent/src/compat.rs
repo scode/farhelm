@@ -1,7 +1,7 @@
 // Modified for Farhelm: changed or added by the patch layers in vendor/patches/gpui/ (vendor/README.md, "GPUI").
 //! The calls whose shape differs between Zed's GPUI and the `gpui-pre 0.3.9` snapshot that
 //! gpui-kit 0.8 pins. The `gpui-pre-0-3-9` feature picks the older shape; `zed` and
-//! `gpui-pre-0-3-12` share the newer one.
+//! `gpui-0-3-0` share the newer one.
 
 use gpui::{
     App, KeybindingKeystroke, Keystroke, Modifiers, Pixels, PlatformInput, Point, ScrollDelta,

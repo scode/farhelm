@@ -1,0 +1,247 @@
+diff --git a/src/events.rs b/src/events.rs
+index 029862d..f9f8131 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -135,6 +135,7 @@ pub(crate) unsafe fn platform_input_from_native(
+         match event_type {
+             NSEventType::FlagsChanged => {
+                 Some(PlatformInput::ModifiersChanged(ModifiersChangedEvent {
++                    native_key: Some(native_key(native_event).identity),
+                     modifiers: read_modifiers(native_event),
+                     capslock: Capslock {
+                         on: native_event
+@@ -144,11 +145,13 @@ pub(crate) unsafe fn platform_input_from_native(
+                 }))
+             }
+             NSEventType::KeyDown => Some(PlatformInput::KeyDown(KeyDownEvent {
++                native_key: Some(native_key(native_event)),
+                 keystroke: parse_keystroke(native_event),
+                 is_held: native_event.isARepeat(),
+                 prefer_character_input: false,
+             })),
+             NSEventType::KeyUp => Some(PlatformInput::KeyUp(KeyUpEvent {
++                native_key: Some(native_key(native_event)),
+                 keystroke: parse_keystroke(native_event),
+             })),
+             NSEventType::LeftMouseDown
+@@ -345,6 +348,16 @@ pub(crate) unsafe fn platform_input_from_native(
+     }
+ }
+ 
++/// Keep physical position and original Shift separate from layout/binding normalization.
++fn native_key(native_event: &NSEvent) -> gpui::NativeKey {
++    gpui::NativeKey {
++        identity: gpui::NativeKeyIdentity::Mac(native_event.keyCode()),
++        shift: native_event
++            .modifierFlags()
++            .contains(NSEventModifierFlags::Shift),
++    }
++}
++
+ pub(super) fn parse_keystroke(native_event: &NSEvent) -> Keystroke {
+     let characters = unsafe {
+         let characters: *mut AnyObject = msg_send![native_event, charactersIgnoringModifiers];
+diff --git a/src/window.rs b/src/window.rs
+index 17d89df..6a95111 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -10,7 +10,7 @@ use dispatch2::DispatchQueue;
+ use gpui::{
+     AnyWindowHandle, BackgroundExecutor, Bounds, Capslock, CursorStyle, ExternalDragPayload,
+     ExternalPaths, FileDropEvent, ForegroundExecutor, FrameRequestSource, KeyDownEvent,
+-    KeybindingKeystroke, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
++    KeybindingKeystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
+     MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay, PlatformFrameSignal,
+     PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel,
+     RequestFrameOptions, SharedString, Size, SystemWindowTab, WindowAppearance,
+@@ -692,7 +692,12 @@ struct MacWindowState {
+     pre_fullscreen_traffic_light_frames: Option<TrafficLightFrames>,
+     transparent_titlebar: bool,
+     previous_modifiers_changed_event: Option<PlatformInput>,
+-    keystroke_for_do_command: Option<Keystroke>,
++    /// The full AppKit flags of the last change the GPUI view received, which tell
++    /// the left and right keys apart where the logical modifiers do not.
++    previous_modifier_flags: Option<NSEventModifierFlags>,
++    /// AppKit may return the key to bindings through doCommand; retain its native
++    /// origin and repeat state rather than reconstructing a different event.
++    key_down_for_do_command: Option<KeyDownEvent>,
+     do_command_handled: Option<bool>,
+     external_files_dragged: bool,
+     // Whether the next left-mouse click is also the focusing click.
+@@ -1211,7 +1216,8 @@ impl MacWindow {
+                         .as_ref()
+                         .is_none_or(|titlebar| titlebar.appears_transparent),
+                     previous_modifiers_changed_event: None,
+-                    keystroke_for_do_command: None,
++                    previous_modifier_flags: None,
++                    key_down_for_do_command: None,
+                     do_command_handled: None,
+                     external_files_dragged: false,
+                     first_mouse: false,
+@@ -3061,7 +3067,7 @@ extern "C" fn handle_key_event(
+             {
+                 {
+                     let mut lock = window_state.as_ref().lock();
+-                    lock.keystroke_for_do_command = Some(key_down_event.keystroke.clone());
++                    lock.key_down_for_do_command = Some(key_down_event.clone());
+                     lock.do_command_handled.take();
+                     drop(lock);
+                 }
+@@ -3074,10 +3080,16 @@ extern "C" fn handle_key_event(
+                         msg_send![input_context, handleEvent: native_event]
+                     }
+                 };
+-                window_state.as_ref().lock().keystroke_for_do_command.take();
+-                if let Some(handled) = window_state.as_ref().lock().do_command_handled.take() {
++                window_state.as_ref().lock().key_down_for_do_command.take();
++                // Drop the lock before run_callback takes it again. A command
++                // handed back by the IME already dispatched its original key.
++                let command = window_state.as_ref().lock().do_command_handled.take();
++                if let Some(handled) = command {
+                     return handled.to_objc();
+                 } else if handled == Bool::YES {
++                    // The modifier may come up before this key does. Tell
++                    // gesture listeners now, without offering the key to bindings.
++                    run_callback(PlatformInput::ImeConsumedKey(gpui::ImeConsumedKeyEvent));
+                     return Bool::YES;
+                 }
+ 
+@@ -3278,18 +3290,16 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
+                 lock.synthetic_drag_counter += 1;
+             }
+ 
+-            PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+-                modifiers,
+-                capslock,
+-            }) => {
+-                // Only raise modifiers changed event when they have actually changed
+-                if let Some(PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+-                    modifiers: prev_modifiers,
+-                    capslock: prev_capslock,
+-                })) = &lock.previous_modifiers_changed_event
+-                    && prev_modifiers == modifiers
+-                    && prev_capslock == capslock
+-                {
++            PlatformInput::ModifiersChanged(changed) => {
++                // Only raise modifiers changed event when they have actually changed.
++                let flags: NSEventModifierFlags = unsafe { msg_send![native_event, modifierFlags] };
++                let previous_flags = lock.previous_modifier_flags.replace(flags);
++                if repeats_modifiers_change(
++                    lock.previous_modifiers_changed_event.as_ref(),
++                    previous_flags,
++                    changed,
++                    flags,
++                ) {
+                     return;
+                 }
+ 
+@@ -3307,6 +3317,25 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
+     }
+ }
+ 
++/// Whether a modifier event says nothing new, so GPUI must not see it again.
++///
++/// Both the logical modifiers and the full AppKit flags, device-dependent bits included, have to match the previous
++/// event's. Pressing Left Option while holding Right Option leaves GPUI's alt flag unchanged, but ends a lone Right
++/// Option gesture, so the logical state alone is not enough. The flags alone are not enough either: a native view with
++/// keyboard input reports changes that update only the logical event.
++fn repeats_modifiers_change(
++    previous: Option<&PlatformInput>,
++    previous_flags: Option<NSEventModifierFlags>,
++    current: &ModifiersChangedEvent,
++    flags: NSEventModifierFlags,
++) -> bool {
++    matches!(
++        previous,
++        Some(PlatformInput::ModifiersChanged(previous))
++            if previous.modifiers == current.modifiers && previous.capslock == current.capslock
++    ) && previous_flags == Some(flags)
++}
++
+ fn visibility(state: &MacWindowState) -> WindowVisibility {
+     let is_visible = state
+         .native_window()
+@@ -3962,16 +3991,12 @@ extern "C" fn attributed_substring_for_proposed_range(
+ extern "C" fn do_command_by_selector(this: &AnyObject, _: Sel, _: Sel) {
+     let state = unsafe { get_window_state(this) };
+     let mut lock = state.as_ref().lock();
+-    let keystroke = lock.keystroke_for_do_command.take();
++    let key_down = lock.key_down_for_do_command.take();
+     let mut event_callback = lock.event_callback.take();
+     drop(lock);
+ 
+-    if let Some((keystroke, callback)) = keystroke.zip(event_callback.as_mut()) {
+-        let handled = (callback)(PlatformInput::KeyDown(KeyDownEvent {
+-            keystroke,
+-            is_held: false,
+-            prefer_character_input: false,
+-        }));
++    if let Some((key_down, callback)) = key_down.zip(event_callback.as_mut()) {
++        let handled = (callback)(PlatformInput::KeyDown(key_down));
+         state.as_ref().lock().do_command_handled = Some(!handled.propagate);
+     }
+ 
+@@ -4448,6 +4473,51 @@ extern "C" fn toggle_tab_bar(this: &AnyObject, _sel: Sel, _id: *mut AnyObject) {
+ mod tests {
+     use super::*;
+ 
++    /// Why: this check decides whether the app hears about a modifier key at all, and it joins two conditions that
++    /// upstream and Farhelm each need. Losing either one still compiles and still looks right for ordinary typing: a
++    /// second Option key would stop ending a push-to-talk hold, or a change a native view reported would be repeated
++    /// or lost.
++    ///
++    /// Specified: the first event is never a repeat; an event with the same modifiers and the same AppKit flags is; a
++    /// second Option key, which changes only the device-dependent flags, is not; and an event whose flags match but
++    /// whose logical modifiers differ, as after a native view reported a change, is not.
++    #[test]
++    fn a_modifier_event_repeats_only_when_modifiers_and_appkit_flags_both_match() {
++        // AppKit's device-dependent bits for the two Option keys (NX_DEVICELALTKEYMASK, NX_DEVICERALTKEYMASK).
++        let left = NSEventModifierFlags::Option | NSEventModifierFlags::from_bits_retain(0x20);
++        let right = NSEventModifierFlags::Option | NSEventModifierFlags::from_bits_retain(0x40);
++        let changed = |alt: bool| ModifiersChangedEvent {
++            native_key: None,
++            modifiers: Modifiers {
++                alt,
++                ..Default::default()
++            },
++            capslock: Default::default(),
++        };
++        let held = PlatformInput::ModifiersChanged(changed(true));
++        let released = PlatformInput::ModifiersChanged(changed(false));
++
++        assert!(!repeats_modifiers_change(None, None, &changed(true), right));
++        assert!(repeats_modifiers_change(
++            Some(&held),
++            Some(right),
++            &changed(true),
++            right
++        ));
++        assert!(!repeats_modifiers_change(
++            Some(&held),
++            Some(right),
++            &changed(true),
++            right | left
++        ));
++        assert!(!repeats_modifiers_change(
++            Some(&released),
++            Some(right),
++            &changed(true),
++            right
++        ));
++    }
++
+     #[test]
+     fn display_id_for_screen_handles_missing_metadata() {
+         assert_eq!(display_id_for_screen(ptr::null_mut::<AnyObject>()), None);
+diff --git a/src/window/native_views.rs b/src/window/native_views.rs
+index ac7407c..244a1c8 100644
+--- a/src/window/native_views.rs
++++ b/src/window/native_views.rs
+@@ -1417,6 +1417,7 @@ extern "C" fn become_first_responder(this: &AnyObject, _: Sel) -> Bool {
+         executor
+             .spawn(async move {
+                 let event = PlatformInput::ModifiersChanged(ModifiersChangedEvent {
++                    native_key: None,
+                     modifiers: current_modifiers(),
+                     capslock: current_capslock(),
+                 });

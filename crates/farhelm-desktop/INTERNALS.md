@@ -352,8 +352,8 @@ test:src/window_state.rs::fullscreen_exit_preserves_maximized_state_for_the_firs
 ### R-M9CM3: Opening zoomed on macOS
 
 This is how R-81K6B is met on macOS, and it depends on the vendored GPUI's window opening
-(`vendor/gpui-pre-macos/src/window.rs`): GPUI positions the hidden window at its ordinary frame and calls AppKit's Zoom
-before showing it.
+(`vendor/gpui_platform_macos/src/window.rs`): GPUI positions the hidden window at its ordinary frame and calls AppKit's
+Zoom before showing it.
 
 enforced_by: review
 

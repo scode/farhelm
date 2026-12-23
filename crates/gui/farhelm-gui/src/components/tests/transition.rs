@@ -44,13 +44,6 @@ impl Styled for OpacityProbe {
     }
 }
 
-impl IntoElement for OpacityProbe {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl gpui::Element for OpacityProbe {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -351,13 +344,6 @@ impl StyleProbe {
 impl Styled for StyleProbe {
     fn style(&mut self) -> &mut gpui::StyleRefinement {
         &mut self.style
-    }
-}
-
-impl IntoElement for StyleProbe {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
     }
 }
 

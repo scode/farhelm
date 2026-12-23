@@ -189,7 +189,8 @@ impl Input {
     }
 
     /// A one-row field that keeps a pasted line break, for text whose check must refuse one (the label, R-CC888).
-    /// [`Input::line`] would drop the break and save words the user never saw joined.
+    /// [`Input::line`] would turn the break into a space, or leave it out at the end, and save text other than what was
+    /// pasted.
     fn keeping_line_breaks(text: &str, window: &mut Window, cx: &mut Context<Editor>) -> Input {
         Input::new(
             TextInputState::new_keeping_line_breaks(window, cx),

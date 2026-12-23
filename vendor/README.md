@@ -1241,52 +1241,53 @@ To upgrade to a new version:
 
 ## GPUI
 
-NOTE: As with the terminal crates, do not edit the code under `gpui-pre/`, `gpui-pre-linux/`, `gpui-pre-wgpu/`,
-`gpui-pre-macos/` or `gpui-agent/` directly. Each tree is a published source plus the patch files in `patches/gpui/`,
-applied in the order below, and a change goes into the tree and its patch file together.
+NOTE: As with the terminal crates, do not edit the code under `gpui/`, `gpui_platform_linux/`, `gpui_renderer_wgpu/`,
+`gpui_platform_macos/` or `gpui-agent/` directly. Each tree is a published source plus the patch files in
+`patches/gpui/`, applied in the order below, and a change goes into the tree and its patch file together.
 
-The desktop GUI is built on GPUI, Zed's GPU-rendered UI framework, through the `gpui-pre` crates (a published snapshot
-of Zed's GPUI) and GPUI Kit (`gpui-component` and `gpui-base`), all pinned exactly in the root `Cargo.toml`. Kit and
-everything else come from crates.io as published. Four of the GPUI crates are vendored because the app needs changes to
-them, and the root `Cargo.toml` swaps the vendored trees in with `[patch.crates-io]`. `gpui-agent/` is the
-test-automation bridge that lets an agent drive the running app.
+The desktop GUI is built on GPUI, Zed's GPU-rendered UI framework, through its official crates (`gpui` and its `gpui_*`
+companions, published from [`zed-industries/gpui`](https://github.com/zed-industries/gpui)) and GPUI Kit
+(`gpui-component` and `gpui-base`), all pinned exactly in the root `Cargo.toml`. Kit and everything else come from
+crates.io as published. Four of the GPUI crates are vendored because the app needs changes to them, and the root
+`Cargo.toml` swaps the vendored trees in with `[patch.crates-io]`. `gpui-agent/` is the test-automation bridge that lets
+an agent drive the running app.
 
-These trees came from a private GPUI prototype of Farhelm, which built and measured them; the changes were ported, not
-re-derived. They are the prototype's trees minus its two measurement-only layers (per-draw CPU attribution and a
-frame-wake counter for one test), plus the change notices below, Farhelm's `frame-source`, `no-kde-blur`,
-`wayland-drop-position`, `hitbox-occlusion`, `mixed-font-ellipsis`, `zoomed-open`, `reduce-motion-observer` and
-`label-value` layers, and three additions to prototype layers. The bridge reports an element's selected state,
-native-key identifies macOS modifier keys, and attachment-clipboard splits into a text read and a payload read, with
-Wayland's synchronous read limited to this app's own copy.
+The `bridge`, `gpui-agent`, `native-key`, `attachment-clipboard` and `activation-token` layers came from a private GPUI
+prototype of Farhelm, which built and measured them; the changes were ported, not re-derived. Farhelm made three
+additions to them: the bridge reports an element's selected state, native-key identifies macOS modifier keys, and
+attachment-clipboard splits into a text read and a payload read, with Wayland's synchronous read limited to this app's
+own copy. The other layers were written for the shipping app. Until 2026-12-23 all of this sat on the `gpui-pre` crates,
+an earlier published snapshot of the same code; it was then moved to the official 0.3.0 crates with a three-way merge.
 
 ### What is here
 
 | Path                    | What                                                                                    |
 | ----------------------- | --------------------------------------------------------------------------------------- |
-| `gpui-pre/`             | `gpui-pre` 0.3.12, GPUI's core                                                          |
-| `gpui-pre-linux/`       | `gpui-pre-linux` 0.3.12, the Linux platform (Wayland and X11)                           |
-| `gpui-pre-wgpu/`        | `gpui-pre-wgpu` 0.3.12, the wgpu renderer Linux uses                                    |
-| `gpui-pre-macos/`       | `gpui-pre-macos` 0.3.12, the macOS platform                                             |
+| `gpui/`                 | `gpui` 0.3.0, GPUI's core                                                               |
+| `gpui_platform_linux/`  | `gpui_platform_linux` 0.3.0, the Linux platform (Wayland and X11)                       |
+| `gpui_renderer_wgpu/`   | `gpui_renderer_wgpu` 0.3.0, the wgpu renderer Linux uses                                |
+| `gpui_platform_macos/`  | `gpui_platform_macos` 0.3.0, the macOS platform                                         |
 | `gpui-agent/`           | `wsp-labs/gpui-agent` at `c9b8b6328877755685e1233b3770f78a68f2a5d1`, the bridge and CLI |
 | `patches/gpui/<layer>/` | one directory per patch layer, one patch per tree it touches                            |
 
-The four GPUI trees started as the published `.crate` files, unpacked unmodified. Their SHA-256 checksums match both a
-fresh download from `https://static.crates.io/crates/<name>/<name>-0.3.12.crate` and the `cksum` field in the crates.io
-index (checked 2026-11-13):
+The four GPUI trees started as the published `.crate` files, unpacked unmodified. Their SHA-256 checksums match the
+`cksum` field in the crates.io index (checked 2026-12-23):
 
-- `gpui-pre-0.3.12.crate`: `29db89613527079737f53752eab27fb65c9a7dd94979256c65a0e590c9fd34d8`
-- `gpui-pre-linux-0.3.12.crate`: `54bab418d0b7c027af9495f278619b46887362b3bd6446e246c87c5b0fa167df`
-- `gpui-pre-wgpu-0.3.12.crate`: `dc76608d385f6d0dcbad44504b1bf669dac3b7d7ffa2885acdb7c1c358caf852`
-- `gpui-pre-macos-0.3.12.crate`: `2de7d3f4ad51ac387e822495db363fcc1188d349793365731d054444c4cb06ee`
+- `gpui-0.3.0.crate`: `92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c`
+- `gpui_platform_linux-0.3.0.crate`: `661f1ddbc3dd778f083f4bdffc931dfc13ad02c6d4c1b6b434c4b85dbcf12f51`
+- `gpui_renderer_wgpu-0.3.0.crate`: `4e18c61ed6fc8c58788a14d847138a601f80e35298c7a51c03e5063624ab1a60`
+- `gpui_platform_macos-0.3.0.crate`: `c824aeadb7d718d6407c7cb61912844a89e948085419446b641af737657d3afd`
 
-One file of the published `gpui-pre` is not checked in: `examples/image/black-cat-typing.gif`, a 4.5 MB animation that
-two upstream examples load at run time. It is half the tree's size and nothing builds from it. Each manifest records Zed
-revision `d2a4fb6ded7c470be25d1541281da3882495b65b`. The other GPUI crates, including `gpui-pre-platform` (which picks
-the platform crate) and `gpui_macros`, stay ordinary registry dependencies.
+One file of the published `gpui` is not checked in: `examples/image/black-cat-typing.gif`, a 4.5 MB animation that two
+upstream examples load at run time. It is about half the tree's size and nothing builds from it. Each crate's
+`.cargo_vcs_info.json` records revision `531fd5df2f7fb9c6f8406f885c5254dfa5755ba9` of `zed-industries/gpui`. The other
+GPUI crates, including `gpui_platform` (which picks the platform crate), `gpui_platform_apple` (the Metal renderer and
+frame timer the macOS platform uses) and `gpui-macros`, stay ordinary registry dependencies. So does `gpui-pre-macros`
+0.3.16, which Kit still uses.
 
 `gpui-agent/` is the upstream repository at that commit without its `.git`, `docs/` (a demo GIF and a screenshot),
 `scripts/` (upstream's end-to-end and recipe scripts) and `patches/` (upstream's own copies of the bridge patches for
-gpui-pre 0.3.9 and for Zed; the 0.3.12 ports here supersede them, and only upstream's README still links to them). Its
+gpui-pre 0.3.9 and for Zed; the 0.3.0 ports here supersede them, and only upstream's README still links to them). Its
 in-app crate (`gpui/gpui-agent/`), protocol crate (`crates/protocol/`), CLI (`crates/cli/`), README and license are
 retained. So is its small test app (`gpui/testapp/`): the in-app crate inherits its manifest settings from
 `gpui/Cargo.toml`, whose workspace lists the test app as a member, so dropping it would take one more local patch.
@@ -1295,64 +1296,63 @@ retained. So is its small test app (`gpui/testapp/`): the in-app crate inherits 
 
 The GPUI crates and gpui-agent are Apache-2.0 only; each tree keeps its license file (`LICENSE-APACHE`, and
 `gpui-agent/LICENSE`). Apache-2.0 requires modified files to say so. The `modified-notices` layer puts a one-line
-`Modified for Farhelm` comment at the top of every file an earlier layer changed or added (34 files; the bridge's
+`Modified for Farhelm` comment at the top of every file an earlier layer changed or added (39 files; the bridge's
 `gpui/Cargo.lock` is left without one, because cargo rewrites lockfiles), the same marker the terminal crates use, so
 one search finds every modified vendored file. The later `hitbox-occlusion` layer marks its own new test,
-`mixed-font-ellipsis` the two files it changes, and `reduce-motion-observer` its new test. Unlike the terminal crates'
-patches, these layers do not mark each patched spot with a `Farhelm patch` comment: they were carried over from the
-prototype as they were, and the patch files themselves are the record of what changed. `THIRD_PARTY_NOTICES.md` has the
-entries, including one for the Lucide icons GPUI Kit bundles.
+`mixed-font-ellipsis` the two files it changes and its new test, and `zoomed-open` and `reduce-motion-observer` their
+new tests. Unlike the terminal crates' patches, these layers do not mark each patched spot with a `Farhelm patch`
+comment: the first of them were carried over from the prototype that way, and the patch files themselves are the record
+of what changed. `THIRD_PARTY_NOTICES.md` has the entries, including one for the Lucide icons GPUI Kit bundles.
 
-Zed's crates other than `gpui`, `gpui_macros`, `gpui_platform`, `gpui_util`, `gpui_tokio` and `scheduler` are treated as
-GPL unless checked; none of their code is here, and none may be copied in. The `gpui-pre-*` utility crates in this graph
-(`gpui-pre-sum-tree`, `-collections`, `-refineable`, `-http-client`, `-util` and the rest) are published copies of Zed
-crates; every one of them declares Apache-2.0, which was checked on 2026-11-13.
+Zed's crates other than GPUI and the utility crates published with it are treated as GPL unless checked; none of their
+code is here, and none may be copied in. Every GPUI, Kit and `gpui_*` utility crate in this graph (`gpui_sum_tree`,
+`gpui_refineable`, `gpui_http_client`, `gpui_util` and the rest) declares Apache-2.0, which was checked on 2026-12-23.
 
 ### The patch layers
 
 Here's what each layer changes and why, in application order. Sizes are `git apply --numstat` added / removed lines.
 
-| Layer                    | Trees (added / removed)                                                             | Why                                                         |
-| ------------------------ | ----------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `bridge`                 | gpui-pre 480 / 4, gpui-pre-linux 30 / 1, gpui-pre-wgpu 147 / 101, gpui-agent 22 / 1 | Hooks the automation bridge reads; window screenshots       |
-| `capture-alpha`          | gpui-pre-wgpu 6 / 1                                                                 | Screenshot colors on premultiplied-alpha surfaces           |
-| `gpui-agent`             | gpui-agent 11 / 11, 29 / 11 and a lockfile refresh                                  | Build the bridge against these gpui-pre 0.3.12 trees        |
-| `native-key`             | gpui-pre 464 / 11, gpui-pre-linux 91 / 4, gpui-pre-macos 43 / 34                    | Physical key identity and the original Shift on key events  |
-| `attachment-clipboard`   | gpui-pre 131 / 0, gpui-pre-linux 614 / 18, gpui-pre-macos 93 / 0                    | Text-first and files-first async paste; no blocking read    |
-| `activation-token`       | gpui-pre 13 / 0, gpui-pre-linux 9 / 0                                               | Activate a window with another client's Wayland token       |
-| `frame-source`           | gpui-pre-macos 10 / 1                                                               | Keep the lower-latency frame source on macOS 14 and later   |
-| `no-kde-blur`            | gpui-pre-linux 4 / 36, gpui-agent 0 / 14                                            | Drop the KDE-blur fallback and its LGPL-bundling crate      |
-| `wayland-drop-position`  | gpui-pre-linux 57 / 21                                                              | Keep motion while Wayland reads the drag's file list        |
-| `modified-notices`       | gpui-pre 14, gpui-pre-linux 8, gpui-pre-wgpu 1, gpui-pre-macos 4, gpui-agent 7      | The license's change notices (above)                        |
-| `hitbox-occlusion`       | gpui-pre 125 / 0                                                                    | Check whether mouse-blocking hitboxes cover a panel         |
-| `mixed-font-ellipsis`    | gpui-pre 119 / 28                                                                   | Fit an end ellipsis using the actual fonts on the line      |
-| `zoomed-open`            | gpui-pre 11 / 1, gpui-pre-macos 15 / 5                                              | Restore maximized Mac windows before they appear            |
-| `reduce-motion-observer` | gpui-pre 54 / 0                                                                     | Notify animation drivers when the motion preference changes |
-| `label-value`            | gpui-pre 84 / 0                                                                     | Give a plain label its name as the text screen readers read |
+| Layer                    | Trees (added / removed)                                                                   | Why                                                         |
+| ------------------------ | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `bridge`                 | gpui 480 / 4, gpui_platform_linux 30 / 1, gpui_renderer_wgpu 149 / 102, gpui-agent 22 / 1 | Hooks the automation bridge reads; window screenshots       |
+| `gpui-agent`             | gpui-agent 96 / 83 and a lockfile refresh                                                 | Build the bridge against these gpui 0.3.0 trees             |
+| `native-key`             | gpui 465 / 11, gpui_platform_linux 91 / 4, gpui_platform_macos 109 / 25                   | Physical key identity and the original Shift on key events  |
+| `attachment-clipboard`   | gpui 131 / 0, gpui_platform_linux 614 / 18, gpui_platform_macos 113 / 0                   | Text-first and files-first async paste; no blocking read    |
+| `activation-token`       | gpui 46 / 0, gpui_platform_linux 9 / 0                                                    | Activate a window with another client's Wayland token       |
+| `no-kde-blur`            | gpui_platform_linux 4 / 36                                                                | Drop the KDE-blur fallback and its LGPL-bundling crate      |
+| `wayland-drop-position`  | gpui_platform_linux 47 / 17                                                               | Keep motion while Wayland reads the drag's file list        |
+| `modified-notices`       | gpui 16, gpui_platform_linux 8, gpui_renderer_wgpu 1, gpui_platform_macos 5, gpui-agent 9 | The license's change notices (above)                        |
+| `hitbox-occlusion`       | gpui 125 / 0                                                                              | Check whether mouse-blocking hitboxes cover a panel         |
+| `mixed-font-ellipsis`    | gpui 285 / 25                                                                             | Fit an end ellipsis using the actual fonts on the line      |
+| `zoomed-open`            | gpui 45 / 1, gpui_platform_macos 15 / 5                                                   | Restore maximized Mac windows before they appear            |
+| `reduce-motion-observer` | gpui 54 / 0                                                                               | Notify animation drivers when the motion preference changes |
+| `label-value`            | gpui 84 / 0                                                                               | Give a plain label its name as the text screen readers read |
+| `frame-source`           | gpui_platform_macos 12 / 7                                                                | Keep the shared frame timer on macOS 14 and later           |
 
-Without the bridge's own patches and the notices, the GPUI changes come to 2,600 added and 266 removed lines, tests
-included.
+Each layer was checked against the 0.3.0 source before it was ported, and only what 0.3.0 still lacks is here.
+`capture-alpha` was not carried over. It made screenshot capture use the surface's premultiplied-alpha mode: 0.3.0's
+renderer keeps that mode with its pipelines and applies it to every frame it draws, captures included.
 
 - **bridge.** The bridge records what each frame drew (elements, text, accessibility roles and names, focus and input
   targets) while it is enabled, lets its driver answer file panels and edit text inputs, and renders a window's scene to
   an image for screenshots on Wayland and X11 (`render_to_image`, compiled only in test or bench builds, through
   `test-support`, which the bridge's in-app crate turns on). The bridge's upstream publishes these patches only for
-  gpui-pre 0.3.9 and for Zed; these are three-way ports of the 0.3.9 copies, plus one addition of Farhelm's: the record
-  also carries an element's selected state (`aria_selected`, which the sidebar's list items set), and the bridge's own
-  patch here (`gpui-agent.patch`, on its protocol, in-app crate and snapshot outline) reports it, as `[selected]` on the
-  selected element's snapshot line and as `selected` in the raw frame record (`gpui-agent tree`). Its test is
-  `tests/driver_record.rs`. The hooks are compiled into every build, release builds included, but stay inert unless the
-  bridge starts, which needs the GUI's automation feature (never in shipped or devbuild builds) and an explicit launch
-  through its CLI or `GPUI_AGENT=1`.
-- **capture-alpha.** Screenshot capture reuses the window's blend pipelines, so its shader must use the surface's
-  premultiplied-alpha mode. With straight alpha hard-coded, translucent selection highlights came out opaque. This
-  changes capture only, not what is presented on screen.
-- **gpui-agent.** One patch removes upstream's optional paths to a sibling Zed checkout and points its standalone GPUI
-  workspace at patched crates; the second adds a `gpui-pre-0-3-12` feature, its compile guards and 0.3.12 versions, and
-  points that workspace's `[patch.crates-io]` at the four trees here; the third (`gpui-agent-lockfile.patch`) refreshes
-  `gpui/Cargo.lock` so that workspace resolves to them
-  (`cargo metadata --locked --all-features --manifest-path vendor/gpui-agent/gpui/Cargo.toml` succeeds and lists
-  gpui-pre 0.3.12 from the vendored paths). gpui-pre 0.3.12 already has Zed's keystroke and scroll API shapes, so the
+  gpui-pre 0.3.9 and for Zed; these descend from the 0.3.9 copies through three-way merges, plus one addition of
+  Farhelm's: the record also carries an element's selected state (`aria_selected`, which the sidebar's list items set),
+  and the bridge's own patch here (`gpui-agent.patch`, on its protocol, in-app crate and snapshot outline) reports it,
+  as `[selected]` on the selected element's snapshot line and as `selected` in the raw frame record (`gpui-agent tree`).
+  Its test is `tests/driver_record.rs`. The hooks are compiled into every build, release builds included, but stay inert
+  unless the bridge starts, which needs the GUI's automation feature (never in shipped or devbuild builds) and an
+  explicit launch through its CLI or `GPUI_AGENT=1`. Known gap: when `Window::transact` rolls back a failed layout
+  attempt, it does not remove what that attempt added to the record, so a list that lays out twice can show the driver
+  duplicate elements, or ones that were never drawn. It affects bridge runs only, and the layer had it on 0.3.12 too, so
+  it is left alone here.
+- **gpui-agent.** One patch replaces upstream's optional paths to a sibling Zed checkout and its gpui-pre pins with the
+  official crates, points that workspace's `[patch.crates-io]` at the four trees here, adds a `gpui-0-3-0` feature with
+  its compile guards, and moves the test app to 0.3.0's API. The features for the other two GPUIs stay as names but no
+  longer link one. The second patch (`gpui-agent-lockfile.patch`) refreshes `gpui/Cargo.lock` so that workspace resolves
+  to the vendored trees (`cargo metadata --locked --all-features --manifest-path vendor/gpui-agent/gpui/Cargo.toml`
+  succeeds and lists gpui 0.3.0 from the vendored paths). gpui 0.3.0 has Zed's keystroke and scroll API shapes, so the
   bridge builds it through the same compatibility branch as its `zed` feature.
 - **native-key.** Key down and up events, and the keystroke interceptor's payload, carry the key's physical identity (an
   XKB position name on Linux, a virtual keycode on macOS) and the original Shift, which logical keystrokes lose for
@@ -1360,12 +1360,13 @@ included.
   or injected keys, ASCII input-method commits and replayed keystrokes carry no native identity. On macOS the forwarded
   original key-down keeps its repeat flag where upstream forced it off, so held-key filters can behave differently. The
   layer also carries the virtual keycode on macOS `ModifiersChangedEvent` so a shortcut can distinguish Right Option
-  from Left Option. The duplicate event check compares the full AppKit flags because pressing both keys in succession
-  leaves the logical Option flag set. Linux and synthetic modifier changes carry no keycode. When the macOS input method
-  consumes a key before GPUI sees it, `capture_ime_consumed_key` reports that a key interrupted the gesture. The
-  notification carries no text and runs no bindings. A command returned to GPUI still dispatches its original key once.
-  The new fields on `KeyDownEvent`, `KeyUpEvent` and `ModifiersChangedEvent` mean the unpatched `gpui-pre-windows` and
-  `gpui-pre-web` crates would not compile against this layer. Neither is a Farhelm target.
+  from Left Option. The duplicate event check compares the full AppKit flags as well as the logical modifiers, because
+  pressing both keys in succession leaves the logical Option flag set; the check is a function of its own, with a unit
+  test in the macOS tree. Linux and synthetic modifier changes carry no keycode. When the macOS input method consumes a
+  key before GPUI sees it, `capture_ime_consumed_key` reports that a key interrupted the gesture. The notification
+  carries no text and runs no bindings. A command returned to GPUI still dispatches its original key once. The new
+  fields on `KeyDownEvent`, `KeyUpEvent` and `ModifiersChangedEvent` mean the unpatched `gpui_platform_windows` and
+  `gpui_platform_web` crates would not compile against this layer. Neither is a Farhelm target.
 - **attachment-clipboard.** Two async clipboard reads, one per kind of paste. `read_from_clipboard_payload_async`, a
   `Platform` method the layer adds for a paste that can attach files or an image (the terminal's), gives local files
   first priority on Wayland and macOS, then images, then text; elsewhere it is the text read. On Wayland, a URI list
@@ -1376,29 +1377,17 @@ included.
   that program took (up to the four-second pipe timeout), so only this app's own copy is answered synchronously. Loss of
   keyboard focus, a new selection or a destroyed offer cancels a pending Wayland read. Requesting the MIME flavor stays
   on the platform thread and reading the pipe runs in the background. macOS reads the pasteboard on the main thread
-  either way, text first for text fields as before. For tests, `TestAppContext::simulate_foreign_clipboard` and
+  either way, text first for text fields as before; when AppKit gives the app no general pasteboard, the payload read
+  reports the clipboard as unavailable. For tests, `TestAppContext::simulate_foreign_clipboard` and
   `answer_clipboard_reads` make the test platform's clipboard behave like another program's Wayland selection: the
   synchronous read sees nothing and each async read waits until the test answers it. The text read then gets only the
   item's text, or failing that its image, and the payload read the whole item, so a test can tell which read a paste
   used.
 - **activation-token.** `Window::activate_window_with_token` activates a window with an xdg-activation token another
-  client obtained, which a second launch needs to bring the running app's window forward on Wayland. Upstream can only
-  request its own token, which compositors usually refuse. Other platforms fall back to plain activation.
-- **frame-source.** On macOS 14 and later GPUI paces a window with `CAMetalDisplayLink`, whose default
-  `preferredFrameLatency` of 2 presents each frame about three refreshes after the update that drew it. On the test Mac
-  that made typing in the prototype's terminal about 20 ms slower than the old app (55-58 ms median against 35-37 ms);
-  GPUI's other frame source, `CVDisplayLink` with `nextDrawable`, which it already uses before macOS 14, measured 29-36
-  ms with the same flood frame rate (the flood ended about 0.1 s later). Setting `preferredFrameLatency` to 1 had no
-  effect there. The cost: `CVDisplayLink` gives GPUI no frame waker and does not pause between needed frames, so an idle
-  window used 0.4% CPU instead of 0.1%, and frame rates no longer follow the display's power policy (ProMotion, not
-  testable on the test Mac). The layer keeps the `CVDisplayLink` source on every macOS version (a constant in
-  `src/window.rs`). The numbers are from the test Mac VM (60 Hz virtual display) on 2026-11-13, three runs per setting
-  (two for idle CPU). The runs used a scratch tree that forced `MetalFrameSource::is_available()` to false; this layer
-  instead skips the Metal source where the window chooses it, which takes the same path, because `gpui-pre-apple` checks
-  availability only inside `MetalFrameSource::new` and this crate constructs that source only for a window that chose
-  it. Drop the layer when an upstream GPUI presents `CAMetalDisplayLink` frames within one refresh, measured the same
-  way. The maintainer chose to keep it with those costs (2026-11-13); a TODO.md entry revisits it, in particular whether
-  Apple or GPUI may drop the older path.
+  client obtained, which a second launch needs to bring the running app's window forward on Wayland. For a window that
+  is already open, upstream can only request its own token, which compositors usually refuse; the startup token 0.3.0
+  reads from the environment covers only the first window a process opens. Other platforms fall back to plain
+  activation, which `tests/activation_token.rs` covers. What a Wayland compositor does with the token has no test.
 - **no-kde-blur.** `wayland-protocols-plasma` declares the MIT license but bundles KDE's protocol XML files, several of
   them LGPL-2.1-or-later, which `wayland-scanner` turns into bindings compiled into the Linux build, and R-WT484 lets no
   GPL-family code into the tree as a dependency. GPUI's Linux backend used the crate only for the KDE-blur protocol, its
@@ -1406,14 +1395,14 @@ included.
   DE-agnostic `ext-background-effect` protocol (KDE itself dropped KDE blur in Plasma 6.7). The layer removes the crate
   from the backend's `wayland` feature and its dependencies, and deletes the fallback; `ext-background-effect` blur is
   unchanged. Nothing Farhelm draws is lost: no Farhelm window asks for `Blurred`. A compositor without
-  `ext-background-effect` would no longer blur such a window. The second patch drops the crate from the bridge
-  workspace's `gpui/Cargo.lock`, so `cargo metadata --locked` on that workspace still succeeds. Removed by the
-  maintainer's decision (2026-11-13); a TODO.md entry revisits it. Drop the layer if an upstream GPUI stops depending on
-  the crate.
+  `ext-background-effect` would no longer blur such a window. The bridge workspace's `gpui/Cargo.lock` is resolved
+  without the crate too. Removed by the maintainer's decision (2026-11-13); a TODO.md entry revisits it. Drop the layer
+  if an upstream GPUI stops depending on the crate.
 - **wayland-drop-position.** A Wayland drop has no coordinates of its own and uses the last drag-motion position. The
   URI list arrives asynchronously, so motion between entering the window and reading the list must still update the
   position. Otherwise releasing outside the terminal can hit the terminal's upload target at the entry point. Releasing
-  before the list arrives still cancels that pending drop.
+  before the list arrives still cancels that pending drop. The layer is upstream's own fix, which landed after 0.3.0
+  (`zed-industries/gpui` pull request 914, commit `66dc6897`), so drop it with the first upgrade that includes that.
 - **hitbox-occlusion.** Farhelm needs to know whether a terminal link's destination panel was fully visible when the
   user clicked. GPUI's pointer query tests just one point. `HitboxId::is_occluded` uses the last rendered frame's hitbox
   order and content masks to check for any mouse-blocking overlap across the panel. A hitbox missing from that frame has
@@ -1421,12 +1410,16 @@ included.
 - **mixed-font-ellipsis.** Template summaries mix interface words with monospace flags and wrapper prefixes. The
   inherited font can make a run look narrower during truncation than it really is, leaving the ellipsis outside the
   clip. For an overflowing one-line end ellipsis with more than one font family, the text element measures the shortened
-  line with its actual fonts before painting it. This is also the layout used by the Recent setup destination in
-  launcher search. The Farhelm template dialog test checks that the ellipsis falls within the visible summary and the
-  accessible label retains the full text.
+  line with its actual fonts before painting it. Like upstream's own truncation, it never cuts inside a grapheme
+  cluster. `tests/mixed_font_ellipsis.rs` covers both with made-up font widths. This is also the layout used by the
+  Recent setup destination in launcher search. The Farhelm template dialog test checks that the ellipsis falls within
+  the visible summary and the accessible label retains the full text.
 - **zoomed-open.** A Mac window restored maximized used to appear at its ordinary size before AppKit zoomed it. GPUI now
   gives AppKit the ordinary frame and zooms the window before showing it. AppKit saves that frame as the destination for
-  the next Zoom, which puts the window back where it was before it was maximized.
+  the next Zoom, which puts the window back where it was before it was maximized. Upstream fixed the same thing after
+  0.3.0 (pull request 364, commit `29358526`), so drop the layer with the first upgrade that includes that.
+  `tests/zoomed_open.rs`, which has a test only on a Mac, checks that GPUI does not zoom the window a second time, which
+  would undo the first. What AppKit does with the zoom has no test.
 - **reduce-motion-observer.** GPUI redraws when its motion preference changes. Farhelm also needs to pause or resume its
   animation driver when the setting changes in an open window. `App::observe_reduce_motion` reports the new value before
   the next redraw. The `reduce_motion` test covers changes in both directions, repeated values and unsubscribe.
@@ -1437,11 +1430,26 @@ included.
   The basis is the source of the accessibility library and its Linux and macOS adapters; nobody has checked it by
   listening to a screen reader. `tests/driver_record.rs` covers the default and its limits. Drop the layer if upstream
   does the same.
+- **frame-source.** On macOS 14 and later GPUI paces a window with the view's `CADisplayLink`. The layer keeps the older
+  `CVDisplayLink` registry, which GPUI still uses before macOS 14, on every macOS version (a constant in `src/window.rs`
+  skips the new source where a window chooses one). The reason is typing latency. It was measured on the `gpui-pre`
+  0.3.12 crates, where the newer source was `CAMetalDisplayLink`: 55-58 ms median with that and 29-36 ms with
+  `CVDisplayLink`, against 35-37 ms in the old app (the test Mac VM, 60 Hz virtual display, 2026-11-13, three runs per
+  setting). Those numbers say nothing about 0.3.0's `CADisplayLink` path; the layer is carried over because the decision
+  to keep it (R-SKCWW) still stands. The costs: `CVDisplayLink` gives GPUI no frame waker and does not pause between
+  needed frames, so an idle window uses more CPU (0.4% instead of 0.1% on 0.3.12), frame rates do not follow the
+  display's power policy, and 0.3.0's early draw right after a key press, which only the `CADisplayLink` path has, is
+  off. Drop the layer when an upstream GPUI presents frames within one refresh, measured the same way.
 
-Two Linux hunks are carried but not compiled: the bridge's capture hook in `src/linux/x11/window.rs` and native-key's
-event conversion in `src/linux/x11/client.rs`. The workspace builds `gpui-pre-platform` without its `x11` feature, so
-nothing type-checks them. Linux code also cannot check the macOS tree: `gpui-pre-macos` compiles only on a Mac, so a
-change to it has to be built there.
+Two Linux hunks are carried but never compiled by the workspace: the bridge's capture hook in `src/linux/x11/window.rs`
+and native-key's event conversion in `src/linux/x11/client.rs`. The workspace builds `gpui_platform` without its `x11`
+feature. They were type-checked during the 0.3.0 port, in a scratch crate that turned `x11` on.
+
+The macOS tree can be type-checked from Linux, but not built there: `cargo check --target aarch64-apple-darwin` on a
+scratch crate that depends on `gpui_platform` (with `font-kit` and `runtime_shaders`) needs no linker. It stops at a
+missing `stitched_shaders.metal`, which `gpui_platform_apple`'s build script writes only on a Mac; put any text file at
+the path in the error and run it again. That finds Rust errors and nothing else, so a change to the macOS tree still has
+to be built and run on a Mac.
 
 These layers make no claim about native behavior they were not tested against: native IME, real-desktop clipboard
 transfer and whether a compositor grants a forwarded activation token were not established by the prototype.
@@ -1454,99 +1462,118 @@ approval cards. Bridge runs keep it in a private 0700 directory.
 Work in a scratch directory outside the checkout, holding a copy of `patches/gpui/` and an empty `vendor/`:
 
 - Download the four `.crate` files above, check their SHA-256 against the list, and unpack each into `vendor/`
-  (`tar -xzf <name>-0.3.12.crate -C vendor`), then rename `vendor/<name>-0.3.12` to `vendor/<name>`.
+  (`tar -xzf <name>-0.3.0.crate -C vendor`), then rename `vendor/<name>-0.3.0` to `vendor/<name>`.
 - Clone `https://github.com/wsp-labs/gpui-agent`, check out `c9b8b6328877755685e1233b3770f78a68f2a5d1`, and copy its
   contents without `.git` into `vendor/gpui-agent/`.
 - From the scratch directory, apply the layers in this order (`--directory` names the tree, and running from the scratch
   directory keeps `git apply` from resolving paths against an enclosing repository):
 
 ```sh
-git apply --directory=vendor/gpui-pre patches/gpui/bridge/gpui-pre-0.3.12.patch
-git apply --directory=vendor/gpui-pre-linux patches/gpui/bridge/gpui-pre-linux-0.3.12.patch
-git apply --directory=vendor/gpui-pre-wgpu patches/gpui/bridge/gpui-pre-wgpu-0.3.12.patch
+git apply --directory=vendor/gpui patches/gpui/bridge/gpui-0.3.0.patch
+git apply --directory=vendor/gpui_platform_linux patches/gpui/bridge/gpui_platform_linux-0.3.0.patch
+git apply --directory=vendor/gpui_renderer_wgpu patches/gpui/bridge/gpui_renderer_wgpu-0.3.0.patch
 git apply --directory=vendor/gpui-agent patches/gpui/bridge/gpui-agent.patch
-git apply --directory=vendor/gpui-pre-wgpu patches/gpui/capture-alpha/gpui-pre-wgpu-0.3.12.patch
-git apply --directory=vendor/gpui-agent patches/gpui/gpui-agent/gpui-agent-crates-io.patch
-git apply --directory=vendor/gpui-agent patches/gpui/gpui-agent/gpui-agent-gpui-pre-0.3.12.patch
-git apply --directory=vendor/gpui-pre patches/gpui/native-key/gpui-pre-0.3.12.patch
-git apply --directory=vendor/gpui-pre-linux patches/gpui/native-key/gpui-pre-linux-0.3.12.patch
-git apply --directory=vendor/gpui-pre-macos patches/gpui/native-key/gpui-pre-macos-0.3.12.patch
-git apply --directory=vendor/gpui-pre patches/gpui/attachment-clipboard/gpui-pre-0.3.12.patch
-git apply --directory=vendor/gpui-pre-linux patches/gpui/attachment-clipboard/gpui-pre-linux-0.3.12.patch
-git apply --directory=vendor/gpui-pre-macos patches/gpui/attachment-clipboard/gpui-pre-macos-0.3.12.patch
-git apply --directory=vendor/gpui-pre patches/gpui/activation-token/gpui-pre-0.3.12.patch
-git apply --directory=vendor/gpui-pre-linux patches/gpui/activation-token/gpui-pre-linux-0.3.12.patch
-git apply --directory=vendor/gpui-pre-macos patches/gpui/frame-source/gpui-pre-macos-0.3.12.patch
+git apply --directory=vendor/gpui-agent patches/gpui/gpui-agent/gpui-agent-gpui-0.3.0.patch
+git apply --directory=vendor/gpui patches/gpui/native-key/gpui-0.3.0.patch
+git apply --directory=vendor/gpui_platform_linux patches/gpui/native-key/gpui_platform_linux-0.3.0.patch
+git apply --directory=vendor/gpui_platform_macos patches/gpui/native-key/gpui_platform_macos-0.3.0.patch
+git apply --directory=vendor/gpui patches/gpui/attachment-clipboard/gpui-0.3.0.patch
+git apply --directory=vendor/gpui_platform_linux patches/gpui/attachment-clipboard/gpui_platform_linux-0.3.0.patch
+git apply --directory=vendor/gpui_platform_macos patches/gpui/attachment-clipboard/gpui_platform_macos-0.3.0.patch
+git apply --directory=vendor/gpui patches/gpui/activation-token/gpui-0.3.0.patch
+git apply --directory=vendor/gpui_platform_linux patches/gpui/activation-token/gpui_platform_linux-0.3.0.patch
 git apply --directory=vendor/gpui-agent patches/gpui/gpui-agent/gpui-agent-lockfile.patch
-git apply --directory=vendor/gpui-pre-linux patches/gpui/no-kde-blur/gpui-pre-linux-0.3.12.patch
-git apply --directory=vendor/gpui-agent patches/gpui/no-kde-blur/gpui-agent-lockfile.patch
-git apply --directory=vendor/gpui-pre-linux patches/gpui/wayland-drop-position/gpui-pre-linux-0.3.12.patch
-git apply --directory=vendor/gpui-pre patches/gpui/modified-notices/gpui-pre-0.3.12.patch
-git apply --directory=vendor/gpui-pre-linux patches/gpui/modified-notices/gpui-pre-linux-0.3.12.patch
-git apply --directory=vendor/gpui-pre-wgpu patches/gpui/modified-notices/gpui-pre-wgpu-0.3.12.patch
-git apply --directory=vendor/gpui-pre-macos patches/gpui/modified-notices/gpui-pre-macos-0.3.12.patch
+git apply --directory=vendor/gpui_platform_linux patches/gpui/no-kde-blur/gpui_platform_linux-0.3.0.patch
+git apply --directory=vendor/gpui_platform_linux patches/gpui/wayland-drop-position/gpui_platform_linux-0.3.0.patch
+git apply --directory=vendor/gpui patches/gpui/modified-notices/gpui-0.3.0.patch
+git apply --directory=vendor/gpui_platform_linux patches/gpui/modified-notices/gpui_platform_linux-0.3.0.patch
+git apply --directory=vendor/gpui_renderer_wgpu patches/gpui/modified-notices/gpui_renderer_wgpu-0.3.0.patch
+git apply --directory=vendor/gpui_platform_macos patches/gpui/modified-notices/gpui_platform_macos-0.3.0.patch
 git apply --directory=vendor/gpui-agent patches/gpui/modified-notices/gpui-agent.patch
-git apply --directory=vendor/gpui-pre patches/gpui/hitbox-occlusion/gpui-pre-0.3.12.patch
-git apply --directory=vendor/gpui-pre patches/gpui/mixed-font-ellipsis/gpui-pre-0.3.12.patch
-git apply --directory=vendor/gpui-pre patches/gpui/zoomed-open/gpui-pre-0.3.12.patch
-git apply --directory=vendor/gpui-pre-macos patches/gpui/zoomed-open/gpui-pre-macos-0.3.12.patch
-git apply --directory=vendor/gpui-pre patches/gpui/reduce-motion-observer/gpui-pre-0.3.12.patch
-git apply --directory=vendor/gpui-pre patches/gpui/label-value/gpui-pre-0.3.12.patch
+git apply --directory=vendor/gpui patches/gpui/hitbox-occlusion/gpui-0.3.0.patch
+git apply --directory=vendor/gpui patches/gpui/mixed-font-ellipsis/gpui-0.3.0.patch
+git apply --directory=vendor/gpui patches/gpui/zoomed-open/gpui-0.3.0.patch
+git apply --directory=vendor/gpui_platform_macos patches/gpui/zoomed-open/gpui_platform_macos-0.3.0.patch
+git apply --directory=vendor/gpui patches/gpui/reduce-motion-observer/gpui-0.3.0.patch
+git apply --directory=vendor/gpui patches/gpui/label-value/gpui-0.3.0.patch
+git apply --directory=vendor/gpui_platform_macos patches/gpui/frame-source/gpui_platform_macos-0.3.0.patch
 ```
 
 - Remove `vendor/gpui-agent/docs/`, `vendor/gpui-agent/scripts/`, `vendor/gpui-agent/patches/` and
-  `vendor/gpui-pre/examples/image/black-cat-typing.gif`.
+  `vendor/gpui/examples/image/black-cat-typing.gif`.
 - `diff -r vendor/<tree> <checkout>/vendor/<tree>` prints nothing for each of the five trees (for `gpui-agent`, apart
   from a `target/` left by building its CLI in the checkout).
 
-The original sequence through `modified-notices` was checked end to end on 2026-11-14. The Linux tree was reproduced
-again with `wayland-drop-position` on 2026-11-19, and the core, Linux and macOS trees with the attachment-clipboard
-layer's read split on 2026-11-26. The 2026-11-13 comparison with the prototype recovered its trees by dropping Farhelm's
-later layers and the bridge layer's selected state, and adding its two measurement layers back to `gpui-pre`; a
-comparison now would also have to drop the attachment-clipboard layer's read split.
+The whole sequence was checked end to end this way on 2026-12-23, for all five trees.
 
 Layers touch overlapping files, so to check one layer by itself with `git apply --reverse --check`, first reverse every
 later layer in a disposable copy.
 
 ### Upgrading
 
-Upgrade only as a dedicated change, at a milestone, with GPUI Kit: Kit pins its gpui-pre exactly, so the two move
-together. Unpack the new crates twice, as `a/<name>` (as published) and `b/<name>`, apply each layer to `b` in order
-with `git apply`, and fix rejected hunks by hand; a three-way merge (`git apply -3` inside a scratch git repository
-holding the old pristine, old patched and new pristine trees) does most of it. Regenerate each patch in the documented
+Upgrade only as a dedicated change, at a milestone, with GPUI Kit: Kit pins its gpui exactly, so the two move together.
+Unpack the new crates twice, as `a/<name>` (as published) and `b/<name>`, apply each layer to `b` in order with
+`git apply`, and fix rejected hunks by hand; a three-way merge (`git apply -3` inside a scratch git repository holding
+the old pristine, old patched and new pristine trees) does most of it. Regenerate each patch in the documented
 application order, with `git diff --no-index --no-prefix a b` run where that tree's copies from before and after the
 layer sit as `a` and `b`, so the patch's paths start at the tree's root as `git apply --directory` expects
-(`git diff --no-index --no-prefix a/<name> b/<name>` puts `<name>/` into every path, and the result does not apply). The
-prototype's bump from 0.3.9 to 0.3.12 took about half an hour and found one silently non-compiling line from a three-way
-merge, so build every tree, on Linux and on a Mac, before trusting the result. Then update the checksums above, the
-version pins in the root `Cargo.toml`, and `THIRD_PARTY_NOTICES.md`.
+(`git diff --no-index --no-prefix a/<name> b/<name>` puts `<name>/` into every path, and the result does not apply). A
+three-way merge that reports no conflict can still leave code that does not compile (it happened on the way to 0.3.12,
+and the move to 0.3.0 broke a macOS call the merge had taken as it was), so build every tree, on Linux and on a Mac,
+before trusting the result. Check first whether the new version makes a layer unnecessary, starting with the ones above
+that name an upstream fix. Then update the checksums above, the version pins in the root `Cargo.toml`, and
+`THIRD_PARTY_NOTICES.md`.
 
 The bridge upgrades separately: copy the new upstream commit, re-apply the `gpui-agent` patches, refresh and re-record
 its lockfile patch, and update the commit here and in `THIRD_PARTY_NOTICES.md`.
 
 Bringing GPUI and Kit into the workspace moved a few existing dependencies in `Cargo.lock`, because their new dependents
 require newer versions: the `icu_*` crates from 2.3 to 2.4, with `tinystr`, `yoke`, `zerovec` and `zerovec-derive`
-(gpui-pre's `icu_segmenter` 2.4), `toml` from 0.8.2 to 0.8.23 and `toml_datetime` from 0.6.3 to 0.6.11 (Kit's
+(GPUI's `icu_segmenter` 2.4), `toml` from 0.8.2 to 0.8.23 and `toml_datetime` from 0.6.3 to 0.6.11 (Kit's
 `rust-i18n-support` needs `toml` 0.8.8 or newer), and `proc-macro-crate` from 2.0.2 to 2.0.0 (2.0.2 pins the older
-`toml_datetime`; `glib-macros` uses it). `cargo update --precise` refuses to keep any of the old versions.
+`toml_datetime`; `glib-macros` uses it). The move to 0.3.0 took `tokio` from 1.53.2 to 1.53.3 (GPUI's Linux backend
+moved to `oo7` 0.7, which turns on the `tracing` feature of `zbus` 6. That feature names zbus's optional `tokio`
+dependency, so the lockfile now lists it, at 1.53.3 or newer; no build of ours uses zbus with tokio).
+`cargo update --precise` refuses to keep any of the old versions.
 
 ### Running their tests
 
-The native-key, bridge, label value, hitbox-occlusion and motion preference tests of the core, outside the workspace
-like the terminal crates' tests (minutes, since it builds GPUI on its own; `.agents/validation.md` has the recorded
-form):
+The native-key, bridge, label value, hitbox-occlusion, motion preference, activation-token and mixed-font-ellipsis tests
+of the core, outside the workspace like the terminal crates' tests (minutes, since it builds GPUI on its own;
+`.agents/validation.md` has the recorded form):
 
 ```sh
-cargo test --locked --manifest-path vendor/gpui-pre/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test reduce_motion
+cargo test --locked --manifest-path vendor/gpui/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test reduce_motion --test activation_token --test mixed_font_ellipsis
 ```
 
 The attachment-clipboard layer's Wayland tests (flavor order of the text and payload reads, file lists, fallback and
-cancellation) are unit tests of the Linux tree. They run from the checkout root as a package of the workspace's graph,
-so that the tree builds against the patched core it needs (a few minutes the first time):
+cancellation), native-key's keypad and Shift test and the drop position test are unit tests of the Linux tree. They run
+from the checkout root as a package of the workspace's graph, so that the tree builds against the patched core it needs
+(a few minutes the first time):
 
 ```sh
-cargo test -p gpui-pre-linux --lib attachment_clipboard
+cargo test -p gpui_platform_linux --lib -- attachment_clipboard native_key_metadata motion_during_uri_read
 ```
+
+The macOS parts need a Mac, and nothing runs them automatically. On one, add `--test zoomed_open` to the core command
+above, and run the macOS tree's unit tests from `vendor/gpui_platform_macos/`. They cover native-key's duplicate
+modifier check and a payload clipboard read when there is no pasteboard:
+
+```sh
+cargo test --lib --features test-support,font-kit,runtime_shaders --config 'patch.crates-io.gpui.path="../gpui"'
+```
+
+That skips `attachment_clipboard_payload_priority_preserves_sync_behavior`, the only test of the order in which a macOS
+paste picks files, images and text. It is marked `#[ignore]` because it needs the pasteboard service of a logged-in
+desktop session; run it there by adding `-- --ignored attachment_clipboard_payload_priority`. The command changes the
+tree's `Cargo.lock` and leaves a `target/` in it, so undo both afterwards, or run it on a copy of `vendor/`.
+
+These have no test anywhere: the repeat flag native-key keeps on a forwarded macOS key-down, and its report of a key the
+macOS input method consumed. Both need real AppKit events.
+
+gpui's own library tests (`--lib`) do not compile from the tree here, because the published crate leaves out two fonts
+they include from the repository's `assets/fonts/`. To run them, copy the tree to `<scratch>/vendor/gpui` and that
+directory of `zed-industries/gpui` to `<scratch>/assets/fonts`.
 
 ### Staying out of the workspace's checks
 
@@ -1554,10 +1581,11 @@ The same rules as the terminal crates (above) apply, for the same reasons:
 
 - The root `Cargo.toml` lists all five trees under `workspace.exclude`, so workspace clippy, fmt, test and nextest runs
   never select them, and `-D warnings` applies only to members.
-- Dependents name GPUI by version (`gpui = { package = "gpui-pre", version = "=0.3.12" }`) and reach the trees only
-  through `[patch.crates-io]`, which `cargo fmt --all` does not follow. The bridge is the exception: the GUI will depend
-  on `gpui-agent/gpui/gpui-agent` by path, behind its automation feature, so `cargo fmt --all` would reach it once that
-  dependency exists; that crate's own workspace (`gpui-agent/gpui/Cargo.toml`) keeps it out of Farhelm's.
+- Dependents name GPUI by version (`gpui = "=0.3.0"`) and reach the trees only through `[patch.crates-io]`, which
+  `cargo fmt --all` does not follow. The bridge is the exception: the GUI depends on `gpui-agent/gpui/gpui-agent` by
+  path, behind its automation feature (`agent`), so `cargo fmt --all` formats that crate too. The `gpui-agent` layer
+  therefore keeps it formatted with Farhelm's toolchain; otherwise the tree would drift from its patches. The crate's
+  own workspace (`gpui-agent/gpui/Cargo.toml`) keeps it out of Farhelm's.
 - `dprint.json` excludes the five trees. This README and the patch files are still checked.
 - `scripts/check-test-sleeps.py` reads only `crates/` and `e2e/tests/`.
 - cargo-deny checks the vendored crates' declared licenses like any other dependency; its source ban does not apply to

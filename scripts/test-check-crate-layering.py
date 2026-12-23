@@ -54,14 +54,14 @@ class CrateLayeringTest(unittest.TestCase):
         self.assertEqual(checker.violations(meta, ROOT / "crates/gui"), [])
 
     def test_framework_free_gui_crate_reaching_gpui_fails(self):
-        """A crate under crates/gui/ that is not a GPUI app crate must not depend on gpui-pre, even through a build dep."""
+        """A crate under crates/gui/ that is not a GPUI app crate must not depend on gpui, even through a build dep."""
         meta = metadata(
             {"farhelm-grid-model": ROOT / "crates/gui/farhelm-grid-model"},
-            {"farhelm-grid-model": [("gpui-pre", "build")]},
+            {"farhelm-grid-model": [("gpui", "build")]},
         )
         problems = checker.violations(meta, ROOT / "crates/gui")
         self.assertEqual(len(problems), 1)
-        self.assertIn("farhelm-grid-model reaches gpui-pre", problems[0])
+        self.assertIn("farhelm-grid-model reaches gpui", problems[0])
         self.assertIn("only the GPUI app crates may depend on GPUI or GPUI Kit", problems[0])
 
     def test_framework_free_gui_crate_reaching_kit_fails(self):
@@ -79,8 +79,8 @@ class CrateLayeringTest(unittest.TestCase):
         meta = metadata(
             {"farhelm-gui": ROOT / "crates/gui/farhelm-gui", "farhelm-desktop": ROOT / "crates/farhelm-desktop"},
             {
-                "farhelm-gui": [("gpui-pre", None), ("gpui-component", None), ("gpui-base", None)],
-                "farhelm-desktop": [("farhelm-helm", None), ("gpui-pre", None)],
+                "farhelm-gui": [("gpui", None), ("gpui-component", None), ("gpui-base", None)],
+                "farhelm-desktop": [("farhelm-helm", None), ("gpui", None)],
             },
         )
         self.assertEqual(checker.violations(meta, ROOT / "crates/gui"), [])

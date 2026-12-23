@@ -98,8 +98,9 @@ impl Gesture {
     /// keyboard activation reports no modifiers, so it always opens.
     ///
     /// NOTE: Ctrl counts on every platform, as the old app's did, but on macOS GPUI's platform layer turns a Ctrl+left
-    /// press into a right press and drops the Ctrl before any element sees it (`vendor/gpui-pre-macos/src/window.rs`),
-    /// so a Ctrl-click never reaches a row there: Cmd-click is the Mac's toggle.
+    /// press into a right press and drops the Ctrl before any element sees it
+    /// (`vendor/gpui_platform_macos/src/window.rs`), so a Ctrl-click never reaches a row there: Cmd-click is the Mac's
+    /// toggle.
     pub(crate) fn from_modifiers(modifiers: &Modifiers) -> Gesture {
         if modifiers.shift {
             Gesture::Range

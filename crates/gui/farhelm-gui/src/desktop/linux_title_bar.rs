@@ -117,9 +117,9 @@ pub(crate) fn bar_height(window: &Window) -> Pixels {
 /// holds no content.
 ///
 /// NOTE: This mirrors `window_content_insets` (and the `client_frame_insets` it builds on) in GPUI Kit's
-/// `src/window_border.rs`, gpui-component 0.9.1, which Kit keeps `pub(crate)`. It takes the same inputs that function
+/// `src/window_border.rs`, gpui-component 1.1.0, which Kit keeps `pub(crate)`. It takes the same inputs that function
 /// reads from the window, so a Kit upgrade must be checked against that function: a changed shadow, border or tiling
-/// rule there puts dialogs, tooltips and the sidebar's room wrong here, and `tests.rs` pins the rule as of 0.9.1
+/// rule there puts dialogs, tooltips and the sidebar's room wrong here, and `tests.rs` pins the rule as of 1.1.0
 /// (`the_content_width_leaves_out_kits_frame_on_each_untiled_side` and the content area tests after it). Kit's public
 /// `window_paddings` gives the shadow part alone, but not the border: a side it pads by nothing may be tiled (no
 /// border) or carry a zero inset (a border), so the tiling is read here in any case.

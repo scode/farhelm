@@ -1,0 +1,92 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 20b7de5..b2a1b49 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -104,6 +104,11 @@ name = "mixed_font_ellipsis"
+ path = "tests/mixed_font_ellipsis.rs"
+ required-features = ["test-support"]
+ 
++[[test]]
++name = "zoomed_open"
++path = "tests/zoomed_open.rs"
++required-features = ["test-support"]
++
+ [[example]]
+ name = "a11y"
+ path = "examples/a11y.rs"
+diff --git a/src/platform.rs b/src/platform.rs
+index fd36788..76bdc32 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -2970,6 +2970,10 @@ pub struct WindowOptions {
+ pub struct WindowParams {
+     pub bounds: Bounds<Pixels>,
+ 
++    /// Zoom from the supplied restore bounds before the native window is shown.
++    #[cfg(target_os = "macos")]
++    pub open_zoomed: bool,
++
+     /// The titlebar configuration of the window
+     #[cfg_attr(feature = "wayland", allow(dead_code))]
+     pub titlebar: Option<TitlebarOptions>,
+diff --git a/src/window.rs b/src/window.rs
+index 5beb23d..8a4d38a 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -2022,6 +2022,8 @@ impl Window {
+             handle,
+             WindowParams {
+                 bounds: window_bounds.get_bounds(),
++                #[cfg(target_os = "macos")]
++                open_zoomed: matches!(window_bounds, WindowBounds::Maximized(_)),
+                 titlebar,
+                 kind,
+                 is_movable,
+@@ -2073,7 +2075,11 @@ impl Window {
+ 
+         match window_bounds {
+             WindowBounds::Fullscreen(_) => platform_window.toggle_fullscreen(),
+-            WindowBounds::Maximized(_) => platform_window.zoom(),
++            WindowBounds::Maximized(_) => {
++                // AppKit already zoomed before showing the window.
++                #[cfg(not(target_os = "macos"))]
++                platform_window.zoom();
++            }
+             WindowBounds::Windowed(_) => {}
+         }
+ 
+diff --git a/tests/zoomed_open.rs b/tests/zoomed_open.rs
+new file mode 100644
+index 0000000..d0403b5
+--- /dev/null
++++ b/tests/zoomed_open.rs
+@@ -0,0 +1,29 @@
++// Modified for Farhelm: added by the zoomed-open patch layer.
++//! Opening a maximized window on macOS, where the platform window zooms itself before it is shown.
++#![cfg(target_os = "macos")]
++
++use gpui::{
++    AppContext as _, Bounds, Empty, TestAppContext, WindowBounds, WindowOptions, point, px, size,
++};
++
++/// Why: AppKit's zoom is a toggle. If GPUI zoomed again after the platform window opened zoomed, a restored maximized
++/// window would come back at its ordinary size.
++///
++/// Specified: opening a maximized window never calls the platform window's `zoom`. The test window's `zoom` is
++/// unimplemented, so a call would panic. That AppKit zooms before the window appears is not covered.
++#[gpui::test]
++fn a_maximized_window_is_not_zoomed_a_second_time(cx: &mut TestAppContext) {
++    let bounds = Bounds::new(point(px(20.), px(30.)), size(px(800.), px(600.)));
++    let opened = cx.update(|cx| {
++        cx.open_window(
++            WindowOptions {
++                window_bounds: Some(WindowBounds::Maximized(bounds)),
++                ..Default::default()
++            },
++            |_, cx| cx.new(|_| Empty),
++        )
++    });
++    cx.run_until_parked();
++    let window = cx.foreground_executor().block_test(opened);
++    assert!(window.is_ok());
++}

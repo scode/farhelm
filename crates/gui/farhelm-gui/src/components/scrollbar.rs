@@ -299,13 +299,6 @@ struct SliderElement {
     painted: Rc<Cell<Option<Painted>>>,
 }
 
-impl IntoElement for SliderElement {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for SliderElement {
     type RequestLayoutState = ();
     type PrepaintState = Hitbox;

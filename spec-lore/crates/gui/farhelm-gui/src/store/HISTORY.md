@@ -30,3 +30,5 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-08 (R-51X61): decided that a completion closing its own subject (a successful save closing its dialog) does
   not ask whether the user moved on, settling the open question between I0141.4 and the code's own docs and behavior;
   source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-23 (R-QDXYX): maintainer decision: the undo history lost when a field turns read-only for a save is accepted,
+  rather than overriding GPUI Kit to keep it; source: the upgrade to GPUI Kit 1.1.0

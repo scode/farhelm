@@ -22,8 +22,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Element, ElementId, FocusHandle, GlobalElementId, Hitbox,
-    HitboxBehavior, InspectorElementId, IntoElement, LayoutId, Pixels, Point, Style, TextStyle,
-    Window, point, px, relative, size,
+    HitboxBehavior, InspectorElementId, LayoutId, Pixels, Point, Style, TextStyle, Window, point,
+    px, relative, size,
 };
 
 use super::columns::{Column, Measured, PADDING, fit};
@@ -411,14 +411,6 @@ pub(super) struct TableBlock {
 pub(super) struct BlockLayout {
     head: LayoutId,
     rail: Option<LayoutId>,
-}
-
-impl IntoElement for TableBlock {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for TableBlock {

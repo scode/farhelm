@@ -1,0 +1,147 @@
+diff --git a/src/pasteboard.rs b/src/pasteboard.rs
+index e9565b7..492e7ca 100644
+--- a/src/pasteboard.rs
++++ b/src/pasteboard.rs
+@@ -110,6 +110,48 @@ impl Pasteboard {
+         None
+     }
+ 
++    /// [`Self::read_payload`], or `Unavailable` when AppKit gave the app no pasteboard. A missing pasteboard is not an
++    /// empty one, so the caller gets an error it can tell apart from having nothing to paste.
++    pub fn read_payload_from(
++        pasteboard: Option<&Self>,
++    ) -> Result<Option<ClipboardItem>, gpui::ClipboardReadError> {
++        pasteboard
++            .ok_or(gpui::ClipboardReadError::Unavailable)?
++            .read_payload()
++    }
++
++    /// Payload paste preserves file priority but chooses an offered image before
++    /// its accompanying text flavor. The synchronous editor API keeps its old
++    /// text-first behavior. An offered image that cannot be read is an error;
++    /// silently falling back to its label would pretend the image was pasted.
++    pub fn read_payload(&self) -> Result<Option<ClipboardItem>, gpui::ClipboardReadError> {
++        #[expect(
++            deprecated,
++            reason = "Preserve the existing file-copy pasteboard format"
++        )]
++        let filenames = unsafe { self.inner.propertyListForType(NSFilenamesPboardType) };
++        if filenames
++            .as_ref()
++            .and_then(|filenames| filenames.downcast_ref::<NSArray>())
++            .is_some_and(|filenames| filenames.count() > 0)
++        {
++            return Ok(self.read());
++        }
++        let Some(types) = self.inner.types() else {
++            return Ok(None);
++        };
++        for format in ImageFormat::iter() {
++            let ut_type = UTType::from(format);
++            if types.containsObject(ut_type.inner()) {
++                return self
++                    .read_image(format)
++                    .map(Some)
++                    .ok_or(gpui::ClipboardReadError::UnsupportedContent);
++            }
++        }
++        Ok(self.read())
++    }
++
+     fn read_image(&self, format: ImageFormat) -> Option<ClipboardItem> {
+         let ut_type = UTType::from(format);
+ 
+@@ -310,6 +352,17 @@ mod tests {
+ 
+     use super::*;
+ 
++    /// Why: "the clipboard cannot be reached" and "the clipboard is empty" are different answers, and a caller can only
++    /// treat them differently if the read keeps them apart. Specified: reading a payload from no pasteboard is the
++    /// `Unavailable` error, not `Ok(None)`.
++    #[test]
++    fn attachment_clipboard_payload_without_a_pasteboard_is_unavailable() {
++        assert!(matches!(
++            Pasteboard::read_payload_from(None),
++            Err(gpui::ClipboardReadError::Unavailable)
++        ));
++    }
++
+     #[test]
+     fn test_string() {
+         let pasteboard = Pasteboard::unique();
+@@ -509,4 +562,52 @@ mod tests {
+                 .setData_forType(Some(&bytes), NSPasteboardTypeString);
+         }
+     }
++
++    /// An external mixed offer must paste encoded image bytes rather than its
++    /// text label. The old editor read stays text-first; adding file references
++    /// to that same offer restores file priority for payload-oriented paste.
++    #[test]
++    #[ignore = "requires a logged-in macOS pasteboard service; run explicitly on the GUI desktop"]
++    fn attachment_clipboard_payload_priority_preserves_sync_behavior() {
++        autoreleasepool(|_| unsafe {
++            let pasteboard = Pasteboard::unique();
++            #[expect(
++                deprecated,
++                reason = "Preserve the existing file-copy pasteboard format"
++            )]
++            let types = NSArray::from_slice(&[
++                NSPasteboardTypePNG,
++                NSPasteboardTypeString,
++                NSFilenamesPboardType,
++            ]);
++            pasteboard.inner.declareTypes_owner(&types, None);
++            let bytes = [1u8, 2, 3];
++            let data = NSData::with_bytes(&bytes);
++            pasteboard
++                .inner
++                .setData_forType(Some(&data), NSPasteboardTypePNG);
++            let text = NSData::with_bytes(b"image label");
++            pasteboard
++                .inner
++                .setData_forType(Some(&text), NSPasteboardTypeString);
++            assert!(
++                matches!(pasteboard.read().unwrap().entries.as_slice(), [ClipboardEntry::String(string)] if string.text == "image label")
++            );
++            assert!(
++                matches!(pasteboard.read_payload().unwrap().unwrap().entries.as_slice(), [ClipboardEntry::Image(image)] if image.format == ImageFormat::Png && image.bytes == bytes)
++            );
++            let paths =
++                NSArray::from_retained_slice(&[NSString::from_str("/file with spaces.png")]);
++            #[expect(
++                deprecated,
++                reason = "Preserve the existing file-copy pasteboard format"
++            )]
++            pasteboard
++                .inner
++                .setPropertyList_forType(&paths, NSFilenamesPboardType);
++            assert!(
++                matches!(pasteboard.read_payload().unwrap().unwrap().entries.first(), Some(ClipboardEntry::ExternalPaths(paths)) if paths.0.as_slice() == [PathBuf::from("/file with spaces.png")])
++            );
++        });
++    }
+ }
+diff --git a/src/platform.rs b/src/platform.rs
+index e8d35bb..812e796 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -1252,6 +1252,18 @@ impl Platform for MacPlatform {
+         state.general_pasteboard.as_ref()?.read()
+     }
+ 
++    /// Preserve AppKit thread ownership while exposing attachment flavor priority.
++    /// Task::ready does not make this native pasteboard access nonblocking. The
++    /// text read keeps the default, which is the synchronous text-first read.
++    fn read_from_clipboard_payload_async(
++        &self,
++    ) -> Task<Result<Option<ClipboardItem>, gpui::ClipboardReadError>> {
++        let state = self.0.lock();
++        Task::ready(Pasteboard::read_payload_from(
++            state.general_pasteboard.as_ref(),
++        ))
++    }
++
+     fn write_to_clipboard(&self, item: ClipboardItem) {
+         let state = self.0.lock();
+         if let Some(pasteboard) = &state.general_pasteboard {

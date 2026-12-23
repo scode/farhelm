@@ -530,15 +530,12 @@ fn hold<V: 'static>(period: Period, cx: &mut Context<V>) -> Clock {
 /// [`Clock`], or its text goes stale until something else redraws it.
 pub fn wall_now(cx: &App) -> SystemTime {
     // The scheduler's clock is the one GPUI's tests control (its `utc_now` advances with `advance_clock`); in the app
-    // it is chrono's reading of the system clock. Converting from chrono's type names no chrono item, so this crate
-    // takes no dependency for it.
-    let utc = cx
-        .background_executor()
+    // it is the system clock.
+    cx.background_executor()
         .scheduler_executor()
         .scheduler()
         .clock()
-        .utc_now();
-    SystemTime::from(utc)
+        .utc_now()
 }
 
 /// A task that waits `period` and runs `step`, again and again until `step` returns false: the shape the tick loop and

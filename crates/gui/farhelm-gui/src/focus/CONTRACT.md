@@ -366,7 +366,7 @@ mutably, which the handlers have.
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::session_shortcuts_ignore_a_focused_terminal_composition,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::session_shortcuts_ignore_a_composing_direct_agent_editor,
-test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::marked_text_left_in_an_unfocused_or_hidden_direct_agent_editor_blocks_no_shortcut
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_or_hiding_a_composing_direct_agent_editor_commits_the_text_and_blocks_no_shortcut
 
 ### R-XQ00Q: One physical-key table
 

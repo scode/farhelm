@@ -402,7 +402,7 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_shortcuts_do_nothing_with_only_the_main_terminal,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_inert_set_makes_every_terminal_and_the_strip_inert,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_shortcuts_leave_dialog_focus_and_terminal_composition_alone,
-test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::marked_text_left_in_an_unfocused_or_hidden_direct_agent_editor_blocks_no_shortcut,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_or_hiding_a_composing_direct_agent_editor_commits_the_text_and_blocks_no_shortcut,
 review
 
 ### R-R870F: The tab chords are consumed

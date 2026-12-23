@@ -6,19 +6,15 @@
 
 #[cfg(any(
     all(feature = "zed", feature = "gpui-pre-0-3-9"),
-    all(feature = "zed", feature = "gpui-pre-0-3-12"),
-    all(feature = "gpui-pre-0-3-9", feature = "gpui-pre-0-3-12")
+    all(feature = "zed", feature = "gpui-0-3-0"),
+    all(feature = "gpui-pre-0-3-9", feature = "gpui-0-3-0")
 ))]
 compile_error!(
-    "gpui-agent builds against one GPUI: enable one of `zed`, `gpui-pre-0-3-9`, `gpui-pre-0-3-12`"
+    "gpui-agent builds against one GPUI: enable one of `zed`, `gpui-pre-0-3-9`, `gpui-0-3-0`"
 );
-#[cfg(not(any(
-    feature = "zed",
-    feature = "gpui-pre-0-3-9",
-    feature = "gpui-pre-0-3-12"
-)))]
+#[cfg(not(any(feature = "zed", feature = "gpui-pre-0-3-9", feature = "gpui-0-3-0")))]
 compile_error!(
-    "gpui-agent needs a GPUI: enable the `zed`, `gpui-pre-0-3-9` or `gpui-pre-0-3-12` feature"
+    "gpui-agent needs a GPUI: enable the `zed`, `gpui-pre-0-3-9` or `gpui-0-3-0` feature"
 );
 
 mod compat;

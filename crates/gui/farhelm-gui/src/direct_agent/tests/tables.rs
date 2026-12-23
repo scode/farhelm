@@ -1292,3 +1292,98 @@ fn a_tall_heading_scrolls_away() {
         assert_eq!(h.place("B").top(), heading.top() - px(300.));
     });
 }
+
+/// Why this matters: GPUI keeps layout and text measurements from one frame to the next and reuses what it takes to be
+/// unchanged. The table lays its parts out through an element of its own, inside a list that measures its rows itself.
+/// If anything they depend on escaped GPUI's comparison, a table would keep the row heights or column places of an
+/// earlier text size or pane width, with text cut off or drawn over the next row.
+///
+/// Specified: with the real text system, a reply holding prose that wraps, a table that wraps its cells and one too
+/// wide for the pane is drawn, then taken through other text sizes and pane widths. Where it ends up, every element and
+/// every line of text is exactly where a pane that started at that size and width draws it. That holds at a smaller and
+/// a larger text size, and in a narrower and a wider pane.
+#[test]
+fn a_changed_text_size_or_width_leaves_no_old_layout_behind() {
+    let long =
+        "a sentence long enough to wrap in its column at every width this test uses ".repeat(3);
+    let text = format!(
+        "{long}\n\n| When | What |\n|---|---|\n| Mon | {long} |\n| Tue | short |\n\nbetween\n\n{}\n\nafter",
+        wide(3)
+    );
+    // Text size in points and pane width, by step. The last step is where the drawing is compared.
+    let drawn = |steps: &[(u8, f32)]| {
+        let mut places = Vec::new();
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.cx.simulate_resize(gpui::size(px(1600.), px(3000.)));
+            h.cx.update(|_, cx| {
+                h.pane.update(cx, |pane, cx| {
+                    pane.height = px(2900.);
+                    cx.notify();
+                })
+            });
+            // Before the transcript arrives, so a pane with one step has never drawn it any other way.
+            let set = |h: &mut Harness<'_>, (points, width): (u8, f32)| {
+                let step = points as i8 - h.read(|view, _| view.text_size()).points() as i8;
+                h.cx.update(|_, cx| text_size::step(step, cx));
+                h.pane_width(width);
+                h.present();
+            };
+            set(&mut h, steps[0]);
+            h.attach(snapshot(
+                vec![reply(&text), notice("after")],
+                None,
+                Vec::new(),
+            ));
+            h.present();
+            for &step in &steps[1..] {
+                set(&mut h, step);
+            }
+            assert_eq!(
+                h.read(|view, _| view.text_size()).points(),
+                steps[steps.len() - 1].0
+            );
+            places = test_support::frame(h.cx)
+                .into_iter()
+                .map(|node| {
+                    let texts: Vec<_> = node
+                        .texts
+                        .into_iter()
+                        .map(|text| (text.text, text.bounds))
+                        .collect();
+                    (node.element_id, node.label, node.bounds, texts)
+                })
+                .collect();
+        });
+        places
+    };
+    let default = crate::terminal::TextSize::DEFAULT.points();
+    for (points, width) in [
+        (default - 3, 700.),
+        (default + 6, 700.),
+        (default, 420.),
+        (default, 1300.),
+    ] {
+        let fresh = drawn(&[(points, width)]);
+        assert!(
+            fresh
+                .iter()
+                .any(|(_, label, ..)| label.as_deref() == Some("Title 1: cell2x1")),
+            "the premise: the whole reply is drawn"
+        );
+        let moved = drawn(&[
+            (default, 700.),
+            (default + 2, 900.),
+            (default - 1, 500.),
+            (points, width),
+        ]);
+        assert_eq!(
+            moved.len(),
+            fresh.len(),
+            "at {points} points and {width} pixels"
+        );
+        for (moved, fresh) in moved.iter().zip(&fresh) {
+            assert_eq!(moved, fresh, "at {points} points and {width} pixels");
+        }
+    }
+}

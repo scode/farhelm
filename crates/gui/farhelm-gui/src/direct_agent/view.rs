@@ -1645,13 +1645,6 @@ struct PlacedRow {
     ids: Rc<RefCell<Vec<gpui::LayoutId>>>,
 }
 
-impl IntoElement for PlacedRow {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl gpui::Element for PlacedRow {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -8323,6 +8316,7 @@ impl DirectAgentView {
         )
         .monospace()
         .line_text_size(self.metrics.font_size())
+        .ink(tone_color(Tone::Prompt))
         .on_escape_when_empty(move |_, cx| {
             escape
                 .update(cx, |view, cx| view.escape(cx))
@@ -8354,7 +8348,6 @@ impl DirectAgentView {
                     div()
                         .flex()
                         .flex_row()
-                        .text_color(tone_color(Tone::Prompt))
                         .child(
                             div()
                                 .flex_none()

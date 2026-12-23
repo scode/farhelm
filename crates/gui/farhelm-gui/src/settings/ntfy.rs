@@ -245,13 +245,20 @@ impl Form {
         }
     }
 
+    /// The token typed, without the blanks around it; empty when none was typed. The masked field
+    /// shows a blank copied along with the token as one more dot, and the helm would refuse the whole save for it. No
+    /// token holds a blank, so nothing the user meant is lost.
+    fn typed_token(&self) -> &str {
+        self.token.trim()
+    }
+
     /// The save the helm takes: an explicit clear sends `""`, a typed token replaces the saved one, and a blank field
     /// sends none, which the helm applies its same-server rule to (the module docs).
     fn save(&self) -> SaveSettings {
         let token = if self.clear {
             Some(String::new())
         } else {
-            Some(self.token.clone()).filter(|token| !token.is_empty())
+            Some(self.typed_token().to_owned()).filter(|token| !token.is_empty())
         };
         SaveSettings {
             enabled: self.enabled,
@@ -791,7 +798,8 @@ impl NtfyAlerts {
     /// server.
     fn token_will_clear(&self) -> bool {
         let form = self.form.value();
-        self.token_saved() && (form.clear || (self.server_changed() && form.token.is_empty()))
+        self.token_saved()
+            && (form.clear || (self.server_changed() && form.typed_token().is_empty()))
     }
 
     /// The line beside Send test, if the saved settings or unsaved edits would make a test mislead (see
@@ -979,7 +987,7 @@ impl NtfyAlerts {
         let edited = self.stored.as_ref().is_some_and(|stored| match field {
             Field::Server => form.server_url != stored.server_url,
             Field::Topic => form.topic != stored.topic,
-            Field::Token => !form.token.is_empty(),
+            Field::Token => !form.typed_token().is_empty(),
             // Compared as the helm will store it, so retyped spacing is not an edit.
             Field::Criteria => farhelm_proto::ntfy::normalize_blocked_criteria(&form.criteria)
                 .map_or(true, |normalized| {
@@ -1277,16 +1285,18 @@ impl Render for NtfyAlerts {
         } else {
             TOKEN_HELP
         };
-        let origin_hint =
-            (self.token_saved() && self.server_changed() && form.token.is_empty() && !form.clear)
-                .then(|| {
-                    choices::help(
-                        "Changing the server clears the saved token when you save",
-                        cx,
-                    )
-                    .id("ntfy-token-origin-hint")
-                    .debug_selector(|| "ntfy-token-origin-hint".to_owned())
-                });
+        let origin_hint = (self.token_saved()
+            && self.server_changed()
+            && form.typed_token().is_empty()
+            && !form.clear)
+            .then(|| {
+                choices::help(
+                    "Changing the server clears the saved token when you save",
+                    cx,
+                )
+                .id("ntfy-token-origin-hint")
+                .debug_selector(|| "ntfy-token-origin-hint".to_owned())
+            });
 
         // `.segmented-control` of `aria-pressed` buttons, as the old form drew the five priorities: each its own tab
         // stop, a press choosing it into the form and saving nothing.
@@ -1571,6 +1581,21 @@ mod tests {
         assert_eq!(form.save().token.as_deref(), Some("replacement"));
         form.clear = true;
         assert_eq!(form.save().token.as_deref(), Some(""));
+    }
+
+    /// Why this matters: a token is usually pasted, and a blank beside it is easily copied along. The user cannot see it
+    /// behind the mask, and the helm refuses a token holding one, so an untrimmed save would fail over text that looks
+    /// right.
+    ///
+    /// Specified: blanks around a typed token are not sent, and a field holding only blanks counts as blank, which
+    /// keeps the saved token.
+    #[test]
+    fn a_token_pasted_with_blanks_around_it_is_sent_without_them() {
+        let mut form = Form::over(&Settings::default());
+        form.token = " tk_pasted ".into();
+        assert_eq!(form.save().token.as_deref(), Some("tk_pasted"));
+        form.token = "  ".into();
+        assert_eq!(form.save().token, None);
     }
 
     /// Pin the switch's exact wording so adding a built-in or changing its coverage requires a deliberate

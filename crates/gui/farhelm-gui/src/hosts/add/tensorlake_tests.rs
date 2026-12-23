@@ -1004,35 +1004,37 @@ fn the_pricing_link_opens_tensorlakes_pricing_page(cx: &mut TestAppContext) {
 /// more line of the plan.
 ///
 /// Specified: over the callout's own bounds the palette's `warn_bg_dim` fill is painted, and an edge in `warn` that is
-/// three pixels on the left and nothing elsewhere. (GPUI paints a box's fill and its edges as two quads.)
+/// three pixels on the left and nothing elsewhere. (GPUI's elements paint a box's fill and its edges as two boxes.)
 #[gpui::test]
 fn the_billing_callout_has_the_warning_wash_and_edge(cx: &mut TestAppContext) {
     let (mut helm, cx) = filled_form(cx, false, Vec::new());
     confirm_plan(cx, &mut helm, "probe-1");
     let billing = crate::test_support::bounds(cx, "sandbox-billing");
     let palette = cx.update(|_, cx| crate::theme::palette(cx));
-    let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+    let (scale, boxes) = cx.update(|window, _| {
+        (
+            window.scale_factor(),
+            crate::test_support::painted_boxes(window),
+        )
+    });
     let wash = gpui::Background::from(crate::theme::color(palette.warn_bg_dim));
-    let own: Vec<_> = quads
+    let own: Vec<_> = boxes
         .iter()
-        .filter(|quad| quad.bounds == billing.scale(scale))
+        .filter(|painted| painted.bounds == billing.scale(scale))
         .collect();
     assert!(
-        own.iter().any(|quad| quad.background == wash),
+        own.iter().any(|painted| painted.fill == Some(wash)),
         "the callout's box paints the warning wash"
     );
-    let quad = own
+    let (_, widths) = own
         .iter()
-        .find(|quad| quad.border_color == crate::theme::color(palette.warn))
+        .filter_map(|painted| painted.edges)
+        .find(|(color, _)| *color == crate::theme::color(palette.warn))
         .expect("the callout's box paints an edge in the warning color");
-    assert_eq!(quad.border_widths.left, gpui::px(3.).scale(scale));
+    assert_eq!(widths.left, gpui::px(3.).scale(scale));
     let none = gpui::px(0.).scale(scale);
     assert!(
-        [
-            quad.border_widths.top,
-            quad.border_widths.right,
-            quad.border_widths.bottom
-        ] == [none; 3],
+        [widths.top, widths.right, widths.bottom] == [none; 3],
         "only the left edge"
     );
 }

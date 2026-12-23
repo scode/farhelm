@@ -9714,8 +9714,8 @@ fn recording_ranges_follow_edits_and_chip_removal(cx: &mut TestAppContext) {
     );
 }
 
-/// An input method can accept text without a change event. Enter must still
-/// move the fold past the user's new text, counting bytes even for one character.
+/// GPUI Kit reports no change while an input method composes, only once the text is accepted. Enter right after that
+/// must move the fold past the user's new text, counting bytes even for one character.
 #[gpui::test]
 fn a_recording_follows_text_accepted_by_unmarking(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -14168,10 +14168,10 @@ fn a_tunnel_open_refused_after_switching_away_shows_in_the_transcript_on_return(
 /// tunneled on those would disagree with a terminal (R-KJ5VF).
 ///
 /// Cmd+Control is left out on purpose. The Mac backend turns every Control-left press and release into a right-button
-/// event with Control cleared (`vendor/gpui-pre-macos/src/window.rs`), so on a real Mac that chord never reaches the
-/// view as a primary click: the test platform does no such translation, and an earlier version of this test claimed
-/// a Cmd+Control-click opened the address, which a Mac never does.
-/// [`the_tunnel_gesture_is_not_cmd_with_control`] covers the gesture rule for that chord directly, and
+/// event with Control cleared (`vendor/gpui_platform_macos/src/window.rs`), so on a real Mac that chord never reaches
+/// the view as a primary click: the test platform does no such translation, and an earlier version of this test claimed
+/// a Cmd+Control-click opened the address, which a Mac never does. [`the_tunnel_gesture_is_not_cmd_with_control`]
+/// covers the gesture rule for that chord directly, and
 /// [`a_secondary_click_with_cmd_on_an_offered_address_does_nothing`] covers what the Mac really delivers.
 ///
 /// Spec: on a Mac, with consent pushed, Cmd+Shift, Cmd+Option and Cmd+fn primary clicks, each on an address of its own
@@ -24203,14 +24203,13 @@ fn models_with(current: &str, choices: &[(&str, &str)]) -> SessionMeta {
     meta
 }
 
-/// Why: the gate review of this change. GPUI drops a scroll request on a list it has not laid out yet, so a menu opened
-/// fresh on a value command's long choices stayed at the top with the current choice below the fold, and Enter, now
-/// refusing a default out of view, took two presses to keep the setting. A fresh menu asks again once its list is laid
-/// out (R-51AQN).
+/// Why: a menu opened fresh on a value command's long choices once stayed at the top with the current choice below the
+/// fold, because GPUI dropped a scroll request on a list it had not laid out yet. Enter, refusing a default out of
+/// view, then took two presses to keep the setting (R-51AQN). GPUI now applies such a request in that first layout, and
+/// the menu relies on it.
 ///
 /// Spec: with thirty models `m00` to `m29` and `m25` current, `/model z` (no match, so the menu closes) and Backspace
-/// open the menu fresh over `/model `; the redraw its first frame asks for has `m25` wholly in view, and one Enter then
-/// sets `m25`.
+/// open the menu fresh over `/model `; its first frame already has `m25` wholly in view, and one Enter then sets `m25`.
 #[test]
 fn a_menu_opened_fresh_scrolls_its_default_into_view() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -24232,18 +24231,12 @@ fn a_menu_opened_fresh_scrolls_its_default_into_view() {
         keys(h.cx, "backspace");
         assert!(h.menu_open(), "the premise: Backspace opened a fresh menu");
         assert!(
-            !h.read(|view, _| view.drawn_in_view("/model "))
-                .unwrap()
-                .contains(&choice_row("m25")),
-            "the premise: the fresh menu's first frame left `m25` below the fold"
-        );
-        test_support::show_next_frame(h.cx);
-        assert!(
             h.read(|view, _| view.drawn_in_view("/model "))
                 .unwrap()
                 .contains(&choice_row("m25")),
-            "the redraw the first frame asked for scrolled `m25` into view"
+            "the fresh menu's first frame has `m25` in view"
         );
+        test_support::show_next_frame(h.cx);
         keys(h.cx, "enter");
         assert_eq!(h.sent(), [set_config("model", "m25")]);
     });

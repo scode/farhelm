@@ -2904,14 +2904,6 @@ pub(crate) fn popover_origin(
     origin
 }
 
-impl IntoElement for PlacedPopover {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for PlacedPopover {
     /// The child's layout when it is laid out with the window; `None` when it waits for prepaint (anchor width).
     type RequestLayoutState = Option<LayoutId>;
@@ -3071,14 +3063,6 @@ enum LateBox {
     /// The whole window, with the child centered across it on its bottom inset: the launch pill
     /// ([`show_launch_pill`]).
     WindowBottom,
-}
-
-impl IntoElement for PlacedLate {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for PlacedLate {
@@ -3278,14 +3262,6 @@ pub(crate) fn display_only_part(border: Pixels) -> impl IntoElement {
 struct RecordPainted {
     child: AnyElement,
     into: PaintedCovers,
-}
-
-impl IntoElement for RecordPainted {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for RecordPainted {

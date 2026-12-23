@@ -39,7 +39,7 @@ pub struct NativeKey<'a> {
     pub shift: bool,
 }
 
-/// The fields of GPUI 0.3.12 `KeyDownEvent` that affect input policy.
+/// The fields of GPUI 0.3.0 `KeyDownEvent` that affect input policy.
 ///
 /// There is no supplied DOM `code`, keyCode, AltGraph bit, or composing flag.
 /// The narrow vendored exposure supplies native position and original Shift.

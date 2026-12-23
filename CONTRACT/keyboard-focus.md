@@ -183,7 +183,7 @@ or status label named only for its field does not expose what it shows. The cite
 instance each of a consent question's title as its accessible name and a status line announced as a status. Every other
 surface is checked in review. The UI is behind here for some approval text (R-R42A3).
 
-enforced_by: test:vendor/gpui-pre/tests/driver_record.rs::a_plain_label_exposes_its_name_unless_it_sets_a_value,
+enforced_by: test:vendor/gpui/tests/driver_record.rs::a_plain_label_exposes_its_name_unless_it_sets_a_value,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_title_that_names_a_host_value_is_drawn_and_named_escaped,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::only_the_headers_copy_of_a_wait_line_is_announced, review
 

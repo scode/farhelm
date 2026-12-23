@@ -27,7 +27,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, Global, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, Render, Role, SharedString, Size,
-    StatefulInteractiveElement as _, Styled as _, TitlebarOptions, Window, WindowBounds,
+    StatefulInteractiveElement as _, Styled as _, Task, TitlebarOptions, Window, WindowBounds,
     WindowHandle, WindowOptions, div, px, size, uniform_list,
 };
 use gpui_component::Root;
@@ -62,11 +62,17 @@ struct Licenses(fn() -> String);
 
 impl Global for Licenses {}
 
-/// The open notices window, while there is one, so a second choice brings it forward. Its handle stays here after it
-/// closes; a closed window is noticed when its update fails, which is what a handle to a gone window answers.
-struct Open(WindowHandle<Root>);
+/// The notices window once one was asked for, so a second choice brings it forward instead of opening another.
+enum Asked {
+    /// GPUI is still opening it, which it does from a task. Held because dropping the task would cancel the window. A
+    /// choice made meanwhile does nothing: the window it asks for is on its way.
+    Opening { _task: Task<()> },
+    /// It opened. The handle stays here after the window closes; a closed window is noticed when its update fails,
+    /// which is what a handle to a gone window answers.
+    Open(WindowHandle<Root>),
+}
 
-impl Global for Open {}
+impl Global for Asked {}
 
 /// Keep the host's source of the notices for the windows [`open`] makes. Called once by the bootstrap, before the main
 /// window opens.
@@ -74,10 +80,15 @@ pub(crate) fn keep(licenses: fn() -> String, cx: &mut App) {
     cx.set_global(Licenses(licenses));
 }
 
-/// Bring the open notices window forward, or open one when there is none. Does nothing before the host's source of
-/// the text was kept, which the bootstrap does before any window exists.
+/// Bring the open notices window forward, or open one when there is none and none is on its way. Does nothing before
+/// the host's source of the text was kept, which the bootstrap does before any window exists.
 pub(crate) fn open(cx: &mut App) {
-    if let Some(&Open(handle)) = cx.try_global::<Open>()
+    let opened = match cx.try_global::<Asked>() {
+        Some(Asked::Opening { .. }) => return,
+        Some(&Asked::Open(handle)) => Some(handle),
+        None => None,
+    };
+    if let Some(handle) = opened
         && handle
             .update(cx, |_, window, _| window.activate_window())
             .is_ok()
@@ -89,19 +100,32 @@ pub(crate) fn open(cx: &mut App) {
         return;
     };
     let lines: Rc<[SharedString]> = wrap(&licenses()).into_iter().map(Into::into).collect();
-    match cx.open_window(options(cx), move |window, cx| {
+    let opening = cx.open_window(options(cx), move |window, cx| {
         let view = cx.new(|cx| NoticesView::new(lines, window, cx));
         cx.new(|cx| Root::new(view, window, cx))
-    }) {
-        Ok(handle) => cx.set_global(Open(handle)),
-        Err(error) => tracing::error!("the open-source notices window could not open: {error:#}"),
-    }
+    });
+    let task = cx.spawn(async move |cx| {
+        let opened = opening.await;
+        // Replacing the global drops this task from inside itself, which is safe: nothing is left for it to do.
+        cx.update(|cx| match opened {
+            Ok(handle) => cx.set_global(Asked::Open(handle)),
+            Err(error) => {
+                tracing::error!("the open-source notices window could not open: {error:#}");
+                // So the next choice tries again.
+                cx.remove_global::<Asked>();
+            }
+        });
+    });
+    cx.set_global(Asked::Opening { _task: task });
 }
 
 /// The notices window's handle while one was opened, for tests that drive it.
 #[cfg(test)]
 pub(crate) fn window(cx: &App) -> Option<gpui::AnyWindowHandle> {
-    cx.try_global::<Open>().map(|Open(handle)| (*handle).into())
+    match cx.try_global::<Asked>() {
+        Some(Asked::Open(handle)) => Some((*handle).into()),
+        Some(Asked::Opening { .. }) | None => None,
+    }
 }
 
 /// The narrowest the window may get: the wrapped text and its padding across, and a few lines down.
