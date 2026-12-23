@@ -39,7 +39,7 @@ use crate::operations::{OpKey, Work};
 use crate::session;
 use crate::settings::Refused;
 use crate::test_support::{
-    any_open, bounds, click, focused_id, frame, keys, select_all_text, settle,
+    any_open, bounds, click, focused_id, frame, keys, select_all_text, settle, show_next_frame,
 };
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
@@ -535,6 +535,50 @@ fn a_refused_permission_shows_the_stored_value_and_the_helms_words(cx: &mut Test
     assert!(label(cx, "host-yolo-without-asking-error").is_none());
 }
 
+/// Why this matters: these switches save as they are pressed and decide what agents may do on the host without asking.
+/// When the helm refuses a save, the switch goes back at once, and GPUI draws that before it handles the next key but
+/// shows it only afterwards. A Space pressed while the user still sees on means "turn it off", and must not send the
+/// request to turn it on again (R-DT3YT, R-TS3VJ).
+///
+/// Specified: with the YOLO switch shown on while its save is out, the helm refuses it. A Space sent before the restored
+/// off value is on screen sends nothing. A fresh Space afterwards sends the opposite of the off value on screen.
+#[gpui::test]
+fn a_permission_switch_ignores_a_press_until_its_value_is_on_screen(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    show(cx, Page::Permissions);
+    let yolo = "host-yolo-without-asking";
+    reach(cx, yolo);
+    keys(cx, "space");
+    let (id, _, _) = one_command(&mut helm);
+    show_next_frame(cx);
+    assert_eq!(
+        on(cx, yolo),
+        Some(true),
+        "the premise: on is on screen while it saves"
+    );
+    helm.reply(id, 409, Some(json!("refused")));
+    settle(cx);
+    assert_eq!(
+        on(cx, yolo),
+        Some(false),
+        "the premise: off is drawn again, not shown yet"
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some(yolo));
+
+    // Raw input: `keys` shows a frame first and would close the gap under test.
+    cx.simulate_keystrokes("space");
+    settle(cx);
+    assert!(
+        helm.commands().is_empty(),
+        "a press aimed at on asked for nothing"
+    );
+
+    keys(cx, "space");
+    let (_, path, body) = one_command(&mut helm);
+    assert_eq!(path, "/api/hosts/2/yolo-without-asking");
+    assert_eq!(body, json!({ "yolo_without_asking": true }));
+}
+
 // ---- Connection ------------------------------------------------------------------------------------------------------
 
 /// Why this matters: the destination is where Farhelm dials the host, and the old flow keeps a refused draft in place
@@ -694,6 +738,41 @@ fn tailscale_mode_waits_for_a_launch_and_uses_the_helm_value_after_refusal(
     settle(cx);
     assert_eq!(on(cx, switch), Some(true));
     assert_eq!(label(cx, "host-settings-tailscale-error"), None);
+}
+
+/// Why this matters: this switch decides how Farhelm checks the host's SSH key, and it draws whatever value the helm
+/// pushes, whenever that arrives. A Space pressed while the user still sees off means "turn it on", and must not turn it
+/// off because the new value was drawn a moment earlier (R-DT3YT, R-TS3VJ).
+///
+/// Specified: with the switch on screen as off, the helm pushes it on. A Space sent before that is on screen sends
+/// nothing. A fresh Space afterwards sends off, the opposite of the value on screen.
+#[gpui::test]
+fn the_tailscale_switch_ignores_a_press_until_its_value_is_on_screen(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    let switch = "host-settings-tailscale";
+    reach(cx, switch);
+    show_next_frame(cx);
+    assert_eq!(on(cx, switch), Some(false), "the premise: off is on screen");
+    push_build_box(&mut helm, |host| host.tailscale = true, cx);
+    assert_eq!(
+        on(cx, switch),
+        Some(true),
+        "the premise: on is drawn, not shown yet"
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some(switch));
+
+    // Raw input: `keys` shows a frame first and would close the gap under test.
+    cx.simulate_keystrokes("space");
+    settle(cx);
+    assert!(
+        helm.commands().is_empty(),
+        "a press aimed at off asked for nothing"
+    );
+
+    keys(cx, "space");
+    let (_, path, body) = one_command(&mut helm);
+    assert_eq!(path, "/api/hosts/2/tailscale");
+    assert_eq!(body, json!({ "tailscale": false }));
 }
 
 /// Why this matters: the alias is the name a host is shown under, and clearing it must be possible (the helm then names

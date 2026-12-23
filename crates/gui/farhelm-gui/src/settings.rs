@@ -182,6 +182,10 @@ pub(crate) use containers::check_container_hosts;
 /// The line saying why a press sent nothing, shared with the host settings dialog, whose saves share a host's key the way
 /// Settings' share the preference row's.
 pub(crate) use refused::Refused;
+
+/// The guarded switch that Settings draws its save-at-once preference switches with, shared with the host settings
+/// dialog, whose switches save at once too and can grant agents permissions on the host.
+pub(crate) use configured::presented_switch;
 use terminal::{LinkClick, TunnelConsent};
 
 /// Hands the helm's stored appearance to the theme, for the main view's subscription to the current UI session. It

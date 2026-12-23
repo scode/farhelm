@@ -40,7 +40,10 @@
 //!   sits on the card's heading while the host has a folder of its own. Its draft, refusal and saved line are the
 //!   field's own.
 //! - **Permissions.** Five switches in two cards (sessions and commands, then links), each saving its own stored value
-//!   at once on its own route, with help that explains the current behavior.
+//!   at once on its own route, with help that explains the current behavior. They and Connection's Tailscale switch are
+//!   [`presented_switch`]es: a refused save, an **Always allow** answered on an approval card or the host's adoption can
+//!   change the value under the user's hands, and a press must not then grant a permission or change how the host's key
+//!   is checked by flipping a value the user has not seen (R-DT3YT).
 //! - **Credentials.** On a host whose kind offers it ([`HostKind::offers_credentials`]: an ordinary SSH host), after
 //!   Permissions so Checkouts stays between Appearance and Permissions: the host's own GitHub token and Claude Code and
 //!   Codex None or API endpoint, saved together with the footer's Save ([`credentials`], whose module docs hold its
@@ -108,8 +111,8 @@ use super::offers::HostKind;
 use super::phase_dot_and_words;
 use crate::assets::{Icon, TERMINAL_FONT};
 use crate::components::{
-    Button, Checkbox, DialogFrame, HoverHelp, Role, TextInput, TextInputState, Tier,
-    scroll_from_controls, scroll_handle,
+    Button, DialogFrame, HoverHelp, Role, TextInput, TextInputState, Tier, scroll_from_controls,
+    scroll_handle,
 };
 use crate::drafts::{self, Draft, DraftInput};
 use crate::focus::{self, Mark, ReturnTo};
@@ -119,7 +122,7 @@ use crate::operations::{Command, OpKey, Outcome, Work};
 use crate::prompt::{self, ActionFrame, Answer, Question};
 use crate::session;
 use crate::settings::editing::{self, EditState};
-use crate::settings::{CheckoutField, FolderScope, Refused, card, frame};
+use crate::settings::{CheckoutField, FolderScope, Refused, card, frame, presented_switch};
 use crate::store::HelmStore;
 use crate::theme::{self, Palette, metrics};
 
@@ -1467,7 +1470,7 @@ impl Render for HostSettingsDialog {
             Some(view) => {
                 let kind = HostKind::of(&view);
                 let navigation = self.navigation(kind, window, cx);
-                let content = self.page_content(&view, kind, palette, cx);
+                let content = self.page_content(&view, kind, palette, window, cx);
                 let pane = frame::page_pane(
                     "host-settings-body",
                     self.page_heading(palette),
@@ -1721,13 +1724,14 @@ impl HostSettingsDialog {
         view: &HostView,
         kind: HostKind,
         palette: &Palette,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         match self.page {
-            Page::Connection => vec![self.connection(view, kind, palette, cx)],
+            Page::Connection => vec![self.connection(view, kind, palette, window, cx)],
             Page::Appearance => vec![self.appearance_section(view, palette, cx)],
             Page::Checkouts => vec![self.checkouts(cx)],
-            Page::Permissions => vec![self.permissions(view, palette, cx)],
+            Page::Permissions => vec![self.permissions(view, palette, window, cx)],
             Page::Tunnels => self
                 .tunnels
                 .iter()
@@ -1753,7 +1757,8 @@ impl HostSettingsDialog {
         view: &HostView,
         kind: HostKind,
         palette: &Palette,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let mut rows = Vec::new();
         if kind.edits_destination() {
@@ -1761,7 +1766,7 @@ impl HostSettingsDialog {
         }
         rows.push(self.field_row(Field::Alias, view, palette, cx));
         if kind.edits_destination() {
-            rows.push(self.tailscale_row(view, palette, cx));
+            rows.push(self.tailscale_row(view, palette, window, cx));
         }
         section(
             Page::Connection,
@@ -1770,8 +1775,15 @@ impl HostSettingsDialog {
     }
 
     /// The Tailscale switch as a full card row with its help, as Settings draws a switch. A refused toggle returns to
-    /// the pushed route and shows the reason on its own row.
-    fn tailscale_row(&self, view: &HostView, palette: &Palette, cx: &Context<Self>) -> AnyElement {
+    /// the pushed route and shows the reason on its own row; the switch takes no press until that route is on screen
+    /// ([`presented_switch`]), since the route decides how the host's SSH key is checked.
+    fn tailscale_row(
+        &self,
+        view: &HostView,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         const LABEL: &str = "Tailscale host";
         const HELP: &str = "Connect through Tailscale and verify the host's advertised SSH key instead of using \
                            ~/.ssh/known_hosts. Changing this setting reconnects the host.";
@@ -1782,18 +1794,18 @@ impl HostSettingsDialog {
             .gap(px(GROUP_GAP))
             .min_w_0()
             .child(
-                Checkbox::new(
+                presented_switch(
                     TAILSCALE_SWITCH,
                     LABEL,
-                    HoverHelp::tooltip(HELP),
-                    Role::Switch,
+                    HELP,
+                    Some(shown(&self.tailscale.draft, view.tailscale)),
+                    move |on, _, cx| {
+                        let _ = weak.update(cx, |dialog, cx| dialog.toggle_tailscale(on, cx));
+                    },
+                    window,
+                    cx,
                 )
-                .switch()
-                .checked(shown(&self.tailscale.draft, view.tailscale))
                 .focus(&self.tailscale.focus)
-                .on_toggle(move |on, _, cx| {
-                    let _ = weak.update(cx, |dialog, cx| dialog.toggle_tailscale(on, cx));
-                })
                 .content(card::switch_copy(LABEL, HELP, cx)),
             )
             .children(self.tailscale.draft.refusal().map(|refusal| {
@@ -2022,19 +2034,24 @@ impl HostSettingsDialog {
 
     /// Permissions, two cards: what agents may start and run on this host, then which links they may open. The
     /// switches keep [`Permission::ALL`]'s order across the two.
-    fn permissions(&self, view: &HostView, palette: &Palette, cx: &Context<Self>) -> AnyElement {
-        let group = |title: &'static str, permissions: &[Permission]| {
+    fn permissions(
+        &self,
+        view: &HostView,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut group = |title: &'static str, permissions: &[Permission]| {
+            let rows: Vec<_> = permissions
+                .iter()
+                .map(|&permission| self.permission_row(permission, view, palette, window, cx))
+                .collect();
             div()
                 .flex()
                 .flex_col()
                 .gap(px(8.))
                 .child(card::heading(title, None, None, cx))
-                .child(card::rows(
-                    permissions
-                        .iter()
-                        .map(|&permission| self.permission_row(permission, view, palette, cx)),
-                    cx,
-                ))
+                .child(card::rows(rows, cx))
                 .into_any_element()
         };
         section(
@@ -2054,13 +2071,16 @@ impl HostSettingsDialog {
     }
 
     /// One permission as a full card row: the switch with its title and help, then, after a refused save, the helm's
-    /// words, and the line saying why a press sent nothing.
+    /// words, and the line saying why a press sent nothing. The switch takes no press until its value is on screen
+    /// ([`presented_switch`]): a refused save puts the stored value back at once, and Space aimed at the refused one
+    /// would otherwise ask for the same permission again.
     fn permission_row(
         &self,
         permission: Permission,
         view: &HostView,
         palette: &Palette,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let switch_on = |permission: Permission| {
             shown(
@@ -2083,18 +2103,18 @@ impl HostSettingsDialog {
             .gap(px(GROUP_GAP))
             .min_w_0()
             .child(
-                Checkbox::new(
+                presented_switch(
                     permission.id(),
                     permission.label(),
-                    HoverHelp::tooltip(permission.tooltip()),
-                    Role::Switch,
+                    permission.tooltip(),
+                    Some(switch_on(permission)),
+                    move |on, _, cx| {
+                        let _ = weak.update(cx, |dialog, cx| dialog.toggle(permission, on, cx));
+                    },
+                    window,
+                    cx,
                 )
-                .switch()
-                .checked(switch_on(permission))
                 .focus(&switch.focus)
-                .on_toggle(move |on, _, cx| {
-                    let _ = weak.update(cx, |dialog, cx| dialog.toggle(permission, on, cx));
-                })
                 .content(card::switch_copy(
                     permission.label(),
                     permission.help(switch_on),

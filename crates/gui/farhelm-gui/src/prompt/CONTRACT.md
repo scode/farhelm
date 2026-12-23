@@ -181,7 +181,10 @@ The same rule (act on what was shown) starts at the control that asks the questi
 the question alone. Its handlers carry the drawn session key, row, skip preference and the parts of the environment's
 state that determine the command.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_permission_switch_ignores_a_press_until_its_value_is_on_screen,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::the_tailscale_switch_ignores_a_press_until_its_value_is_on_screen,
+review
 
 ### R-TS3VJ: Shown, not drawn
 
