@@ -252,8 +252,9 @@ second clippy run on floating stable is needed.
   and retained disks. The guest-only Swift helper separately needs SDK type-check and read-only runtime validation in an
   owned disposable guest. None establishes live release product checks. Report platform skips. Check Skydive reconnect
   guidance during automatic Linux updates with the same suite. Include the panel tests for assignment binding, explicit
-  fallback, interruption and trigger counts, monitor tests for warming Swift imports without UI, and the macOS Swift
-  type checks and recorded `CHECK_INPUT` test for click rejection from the validation inventory.
+  fallback, center press instructions, interruption and trigger counts, monitor tests for warming Swift imports
+  without UI, and the macOS Swift type checks and recorded `CHECK_INPUT` test for click rejection from the
+  validation inventory.
 - Terminal host and agent host coverage and mutation testing from `.agents/validation.md`
   (`cargo +nightly llvm-cov -p terminal-host --branch -- --test-threads=1`, and
   `RUST_TEST_THREADS=1 cargo mutants -p terminal-host` run the contained way that entry gives; the same with

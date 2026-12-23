@@ -1412,7 +1412,8 @@ systemd or SSH substrate ran.
   portable suite does not exercise that OS API. It also checks retained permission blocks and failure claims, release of
   fixtures with intact scoped evidence, a seeded Linux menu-test baseline, and Skydive reconnect guidance during
   automatic Linux updates. Formal panel tests cover assignment binding, explicit fallback, interruption and trigger
-  counts. Monitor tests check that warming the panel's Swift imports starts no UI and stops with the monitor.
+  counts. Assignment tests check deliberate center presses on the command and recovery buttons. Monitor tests
+  check that warming the panel's Swift imports starts no UI and stops with the monitor.
   On macOS type-check each guest Swift file separately with `swiftc -typecheck` and run
   `/usr/bin/swift -D CHECK_INPUT releasing/mac-vm-test/skydive_control.swift` through the recorder. The latter exercises
   click ordering and distinguishes filtered clicks from stale events without opening a window. Only a supervised

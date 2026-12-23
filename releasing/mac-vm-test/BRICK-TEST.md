@@ -87,6 +87,11 @@ Tart window lookup fails, follow the reconciliation notes in `releasing/mac-vm-t
 continuity": the guests may still be running. Preserve their foreground supervision and resolve GUI access instead of
 restarting guests or using the host's Farhelm.
 
+For Skydive, press the center of each floating panel button without modifiers for about 200 ms and release in
+place. In one supervised recovery, this worked on **Move panel**, then on **Use Terminal** in the opposite corner.
+We don't know why earlier clicks had no visible effect. Silence still requires a stop. See OPERATIONS.md,
+"Computer use and continuity", for the evidence needed before a handover.
+
 ## Supervised Skydive
 
 The same checks, order, release inputs, failure rules, authorizations and cleanup apply to both runners. For Skydive use
