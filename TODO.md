@@ -101,6 +101,30 @@ constraints and the larger designs that were rejected. Item numbers refer to it.
 
 ## Plan follow-ups
 
+- **Close remaining configuration-import generation-guard gaps on Add sandbox offers, recipe Delete, and custom-agent
+  launches.** Three small gaps remain outside the recipe-build import counter: an Add host sandbox offer can outlive a
+  configuration import and build from the pre-import recipe (and record its snapshot on an imported recipe of the same
+  name; also queued in `review_feedback_queue/trailing-add-sandbox-answer-survives-import.md`), a recipe Delete that
+  passed its initial check right before an import commits can delete an imported recipe of the same name, and launching
+  a custom agent in a new sandbox or container reads the custom agent definition just before recording the import
+  counter. Close these together (settling whether open Add sandbox offers should be discarded on import). From plan
+  `config-import-recipe-build-generation`.
+
+- **Adjust the refusal message when a link click arrives before its preview was shown whole.** Clicking a link whose
+  destination preview was covered by an approval card or clicked a frame too early currently shows
+  `"Can't open link: the full link preview isn't visible. Enlarge the window and hover again."` Enlarging the window
+  does not help when an overlay covered the preview or the click was simply too early; hovering again is enough. Give
+  the covered or too-early case wording that does not tell the user to enlarge the window, while keeping the
+  enlarge-window advice when the window really is too small to fit the preview. From plan
+  `tunnel-hint-covered-presentation-wait`.
+
+- **Put the additional-prompt count before the quoted prompt in two-line returned-prompt notes.** In the direct-agent
+  Restart note and the notes for prompts that could not return to the editor because the user was already typing, the
+  quoted first line currently precedes the count of additional prompts saved to prompt history, and two-line truncation
+  can hide the count completely when the first line is long. Reorder those notes so the count appears before the quoted
+  prompt (and consider counting all dropped in-flight prompts when a direct agent exits, matching the Restart note).
+  From plan `direct-agent-prompt-ids`.
+
 - **Fail a guarded `/clear` on lost output even before the model/effort request is sent.** After a guarded direct-agent
   `/clear` opens a new conversation and confirms guarded mode, losing agent output in the split second before Farhelm
   hands the follow-up model or effort request to the agent still lets `/clear` continue and deliver waiting prompts,
