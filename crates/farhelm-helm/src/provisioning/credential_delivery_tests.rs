@@ -2279,6 +2279,43 @@ async fn failed_claude_cleanup_still_removes_a_retired_launch_token() {
     assert_eq!(f.unknown_slots().await, (true, false));
 }
 
+/// Why it matters: the user has to repair the named agent's settings whether or not the launch file could be written,
+/// so a failed write must not hide that warning (R-5QXB1, R-RACCN).
+/// Specified: with Codex settled, Claude's cleanup failing and the launch file's write failing in the same pass, host
+/// details show both problems and so does a replacement of the token Claude uses. The launch file, Claude's settings
+/// stamp and both launch stamps stay as they were.
+#[farhelm_testtrace::test]
+async fn a_failed_launch_write_keeps_the_cleanup_warning() {
+    let both = "Claude recipe credential cleanup is pending (~/.claude/settings.json: unexpected end of JSON at \
+        line 1, column 1). could not install the managed launch credentials";
+    let f = Fixture::new(true).await;
+    let _lease = f.connected().await;
+    f.stamp_retired_claude().await;
+    let file = f.claude().await;
+    let before = f.delivery.read_record(&f.row).await.unwrap();
+    assert_eq!(before.claude, Some(EndpointStamp::Absent), "premise");
+    assert_eq!(f.unknown_slots().await, (true, false), "premise");
+    *f.backend.fail.lock().unwrap() = Some("wrote-agent-credentials".into());
+
+    f.delivery.connect(&f.row, &f.events).await;
+    assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(both));
+
+    f.replace("work", SECOND).await;
+    let failures = f
+        .delivery
+        .push("work", past_the_ssh_budget(), &f.events)
+        .await;
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].reason, both);
+    assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(both));
+
+    assert_eq!(f.claude().await, file);
+    let after = f.delivery.read_record(&f.row).await.unwrap();
+    assert_eq!(after.claude, before.claude);
+    assert_eq!(after.claude_environment, before.claude_environment);
+    assert_eq!(after.codex_environment, before.codex_environment);
+}
+
 /// Why it matters: after a take-over the launch file may hold the other helm's credentials, which must not stay active
 /// because this helm's settings cleanups fail (R-VFXDK).
 /// Specified: with both slots forgotten and both cleanups failing, a connection removes the file and leaves both slots
@@ -2476,7 +2513,8 @@ async fn backend_failures_leave_saved_values_and_safe_warnings() {
         (
             "create-directories",
             format!(
-                "could not prepare the folder for launch credentials — {}",
+                "Codex recipe credential cleanup is pending (could not prepare the agent settings folder — {0}). \
+                 could not prepare the folder for launch credentials — {0}",
                 diagnostic("create-directories")
             ),
         ),

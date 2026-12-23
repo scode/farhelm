@@ -1803,19 +1803,37 @@ impl CredentialDelivery {
                 Some(self.resolve_endpoint(bindings.codex, "Codex", owner).await)
             }
         };
-        let (next_guard, mut warnings) = match self
-            .apply_agent_environment(row, &transport, &mut record, claude, codex, guard)
+        let mut warnings = DeliveryReport {
+            claude_onboarding,
+            ..DeliveryReport::default()
+        };
+        let next_guard = match self
+            .apply_agent_environment(
+                row,
+                &transport,
+                &mut record,
+                claude,
+                codex,
+                &mut warnings,
+                guard,
+            )
             .await
         {
-            Ok(applied) => applied,
+            Ok(guard) => guard,
+            // The report travels with the failure: a legacy cleanup may have failed before the write did. The user
+            // still has to repair the named agent's settings, and a failed write doesn't change that (R-5QXB1,
+            // R-RACCN).
             Err(error) => {
                 return match self.step_failure(entry, &transport, error) {
-                    Some(reason) => Err(delivery_failure(reason)),
+                    Some(reason) => Err(DeliveryError {
+                        reason,
+                        unfinished_from: UnfinishedFrom::LaunchEnvironment,
+                        warnings,
+                    }),
                     None => Ok(None),
                 };
             }
         };
-        warnings.claude_onboarding = claude_onboarding;
         match self
             .apply_github_token(
                 row,
@@ -2203,6 +2221,10 @@ impl CredentialDelivery {
     /// A slot with no recorded stamp is written even when withheld: the file may still hold a retired login or another
     /// helm's credentials (R-VRQS8, R-VFXDK). It stays unknown (R-0FYHC), so each connection or push repeats the
     /// write until the cleanup succeeds.
+    ///
+    /// The caller owns `warnings`, so a cleanup that failed before the step did is still known when this returns an
+    /// error.
+    #[allow(clippy::too_many_arguments)]
     async fn apply_agent_environment(
         &self,
         row: &HostRow,
@@ -2210,28 +2232,23 @@ impl CredentialDelivery {
         record: &mut Record,
         claude: Result<Slot, String>,
         codex: Option<Result<Slot, String>>,
+        warnings: &mut DeliveryReport,
         mut guard: OwnedMutexGuard<()>,
-    ) -> Result<(OwnedMutexGuard<()>, DeliveryReport), StepError> {
+    ) -> Result<OwnedMutexGuard<()>, StepError> {
         let (claude, codex) = match (claude, codex.transpose()) {
             (Ok(claude), Ok(codex)) => (claude, codex),
             (claude, codex) => {
-                return Ok((
-                    guard,
-                    DeliveryReport {
-                        lookup_aborted: true,
-                        claude: claude.err(),
-                        codex: codex.err(),
-                        ..DeliveryReport::default()
-                    },
-                ));
+                warnings.lookup_aborted = true;
+                warnings.claude = claude.err();
+                warnings.codex = codex.err();
+                return Ok(guard);
             }
         };
         if codex.is_none() && record.codex_environment.is_some() {
             // A reconnect owns the next write to a previously installed combined snapshot. Setup has neither
             // verified the supervisor's protocol nor resolved the Codex entry to carry forward.
-            return Ok((guard, DeliveryReport::default()));
+            return Ok(guard);
         }
-        let mut warnings = DeliveryReport::default();
         let mut credentials = super::agent_endpoints::claude_environment(claude.endpoint);
         let mut claude_stamp = Some(claude.stamp);
         // `None` in the record means unknown file content, but in a new stamp it means withheld (R-5QXB1), so comparing
@@ -2301,7 +2318,7 @@ impl CredentialDelivery {
             warnings.synced = true;
         }
 
-        Ok((guard, warnings))
+        Ok(guard)
     }
 
     /// Clear only a settings file for which a prior Farhelm left a stamp. Record each success before attempting the

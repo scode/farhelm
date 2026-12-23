@@ -226,9 +226,6 @@ test:crates/gui/farhelm-gui/src/settings/recipes/draft_tests.rs::the_github_toke
 
 ### R-WFWGH: Gateways that need extra headers
 
-A gateway needing extra headers belongs under the None credential mode, with the image providing its complete
-credentials.
-
 enforced_by: review
 
 ### R-WTKZZ: An ordinary SSH host's Credentials section
@@ -380,6 +377,7 @@ test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_1
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_109_clears_an_unrecorded_claude_login_once_lookup_recovers,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::endpoint_lookup_failures_preserve_the_shared_file_and_fail_dependent_pushes,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::stamped_claude_cleanup_gates_only_its_launch_environment,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::failed_claude_cleanup_still_removes_a_retired_launch_token,
 review
 
 ### R-F1MV9: Agent credentials stay on the agent's host
