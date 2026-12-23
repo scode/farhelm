@@ -77,6 +77,13 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   [timing plan](efforts/direct-agent-experience.md#elapsed-time-beside-the-spinner). Effort:
   `efforts/direct-agent-experience.md`.
 
+- **Treat Farhelm's own approval cards as covering a direct agent's permission request.** When an agent asks Farhelm for
+  approval (to start a session, for example), its approval card renders over the top of the session without taking
+  focus. In a short window or with a tall permission request, the card can hide part or all of the direct agent's ask
+  bar while its 400 ms safety guard keeps running underneath, letting a keypress answer a request the user could not
+  see. Count an open approval card as covering the ask bar (restarting the 400 ms guard and per-option visibility check
+  once it clears, updating `R-N40W8` and `R-K1HWE`). From plan `ask-bar-covered-guard`.
+
 The entries below come from the
 [2026-12-22 improvement assessment](lore/2026-12-22-structural-improvement-assessment.md), which holds the evidence, the
 constraints and the larger designs that were rejected. Item numbers refer to it.
