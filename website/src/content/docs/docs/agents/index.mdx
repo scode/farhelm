@@ -7,7 +7,7 @@ sidebar:
 
 Farhelm launches and tracks coding agents across your Mac and remote hosts, along with plain shells, custom agents you register yourself, and arbitrary commands.
 
-**Codex** and **Claude Code** are first-class integrations: Farhelm reads their screens closely and treats detection gaps as bugs. The other built-in agents have varying levels of integration — some hook in automatically, a couple need a one-time opt-in in Settings for **Restart** to resume your conversation, and several rely on generic screen activity rather than agent-specific screen readers. **Antigravity (ACP)** is experimental: instead of showing Antigravity's terminal interface, Farhelm speaks its protocol and draws a transcript and prompt editor directly.
+**Codex** and **Claude Code** are first-class integrations: Farhelm reads their screens closely and treats detection gaps as bugs. The other built-in agents have varying levels of integration — some hook in automatically, a couple need a one-time opt-in in Settings for **Restart** to resume your conversation, and several rely on generic screen activity rather than agent-specific screen readers. **Antigravity (Farhelm)** is experimental: instead of showing Antigravity's terminal interface, Farhelm speaks its protocol and draws a transcript and prompt editor directly.
 
 Farhelm targets current releases of each agent (roughly up to two weeks after a newer version ships) and does not carry compatibility code for older agent versions.
 
@@ -23,7 +23,7 @@ Codex and Claude are highlighted as first-class integrations. Hover or focus any
       <th class="agent-matrix-t0"><a href="/docs/agents/codex/">Codex</a></th>
       <th class="agent-matrix-t0"><a href="/docs/agents/claude/">Claude</a></th>
       <th><a href="/docs/agents/antigravity/">Antigravity</a></th>
-      <th><a href="/docs/agents/antigravity/#antigravity-acp">Antigravity<br />(ACP)</a></th>
+      <th><a href="/docs/agents/antigravity/#antigravity-farhelm">Antigravity<br />(Farhelm)</a></th>
       <th><a href="/docs/agents/goose/">Goose</a></th>
       <th><a href="/docs/agents/omp/">OMP</a></th>
       <th><a href="/docs/agents/pi/">Pi</a></th>
@@ -86,14 +86,14 @@ Codex and Claude are highlighted as first-class integrations. Hover or focus any
       <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="Include any prompt arguments directly in your command.">—</span></td>
     </tr>
     <tr>
-      <th scope="row" class="agent-matrix-label"><span class="agent-matrix-cell agent-matrix-has agent-matrix-lab" tabindex="0" data-tip="Opt-in switch in Settings to skip the agent's folder-trust prompt on your Mac and remote hosts; automatic in container sessions and Tensorlake sandboxes.">Folder trust<span class="agent-matrix-i" aria-hidden="true">i</span></span></th>
+      <th scope="row" class="agent-matrix-label"><span class="agent-matrix-cell agent-matrix-has agent-matrix-lab" tabindex="0" data-tip="Opt-in switch in Settings to skip the agent's folder-trust prompt on your Mac, SSH hosts, and standalone Tensorlake sandboxes; automatic in container sessions and sandbox sessions.">Folder trust<span class="agent-matrix-i" aria-hidden="true">i</span></span></th>
       <td class="agent-matrix-t0"><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Applied in Farhelm's per-session profile; leaves your config.toml untouched. Shows a hint if Codex asks.">✓</span></td>
       <td class="agent-matrix-t0"><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Best-effort edit to ~/.claude.json at launch. Shows a hint if Claude asks.">◐</span></td>
       <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Passed per launch with --settings; leaves saved settings untouched. Shows a hint if Antigravity asks.">✓</span></td>
       <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-n" tabindex="0" data-tip="No folder trust setting needed.">—</span></td>
       <td><span class="agent-matrix-n">—</span></td>
       <td><span class="agent-matrix-n">—</span></td>
-      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Opt-in switch in Settings, automatic in container sessions and Tensorlake sandboxes. No hint band if Pi asks.">◐</span></td>
+      <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-p" tabindex="0" data-tip="Opt-in switch in Settings, automatic in container sessions and sandbox sessions. No hint band if Pi asks.">◐</span></td>
       <td><span class="agent-matrix-cell agent-matrix-has agent-matrix-y" tabindex="0" data-tip="Passed per launch with --trust-workspace; leaves saved settings untouched. Shows a hint if Muse asks.">✓</span></td>
       <td><span class="agent-matrix-n">—</span></td>
       <td><span class="agent-matrix-n">—</span></td>
@@ -235,7 +235,7 @@ Here is what **Guarded** runs on each agent that offers it:
 | [Codex](/docs/agents/codex/) | Workspace sandbox & automatic reviewer | `--approve-for-me`, plus a temporary per-session profile carrying the same settings for later `/new` or `/clear` conversations |
 | [Claude Code](/docs/agents/claude/) | Claude auto mode | `--permission-mode auto` |
 | [Antigravity](/docs/agents/antigravity/) | Antigravity auto mode | `--mode auto` (falls back to Antigravity's default mode if auto mode is unavailable) |
-| [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) | Antigravity auto mode | Set over the protocol at startup (no CLI flag) |
+| [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) | Antigravity auto mode | Set over the protocol at startup (no CLI flag) |
 | [Muse](/docs/agents/muse/) | Muse auto-review | `--permission-profile :auto-review` |
 | [Grok Build 2.x](/docs/agents/grok/) | Grok auto-review | `--permission-mode auto` |
 | [OMP](/docs/agents/omp/) | OMP write mode | `--approval-mode write` (auto-approves workspace edits, asks for everything else) |
@@ -260,14 +260,14 @@ Every non-shell row in the [session list](/docs/using/session-list/) displays a 
 - **Amber slashed shield**: launched in YOLO or Custom, a Command session marked YOLO, or an older agent session with no recorded mode.
 - **Amber question mark**: an older command session created before Farhelm classified permissions.
 
-Hover any shield to see the launch mode, what it means, and the exact command that started the session (for **Antigravity (ACP)**, the hover also lists the model, effort, and mode Farhelm requested over the protocol).
+Hover any shield to see the launch mode, what it means, and the exact command that started the session (for **Antigravity (Farhelm)**, the hover also lists the model, effort, and mode Farhelm requested over the protocol).
 
-For Claude Code, Muse, Grok Build 2.x (from the agent's status line), and **Antigravity (ACP)** (over its protocol), if a non-YOLO session switches to an unrestricted mode while running, Farhelm turns its green shield amber and adds **YOLO observed** to the row's hover summary for the rest of that run. This check is best effort and display-only — it never loosens a YOLO shield, and **Restart** or **Replace** clears it for the next run.
+For Claude Code, Muse, Grok Build 2.x (from the agent's status line), and **Antigravity (Farhelm)** (over its protocol), if a non-YOLO session switches to an unrestricted mode while running, Farhelm turns its green shield amber and adds **YOLO observed** to the row's hover summary for the rest of that run. This check is best effort and display-only — it never loosens a YOLO shield, and **Restart** or **Replace** clears it for the next run.
 
 ## Status, Restart, and folder trust
 
-For terminal agents, Farhelm reads status from the agent's screen on a best-effort basis. Status never blocks your typing, though Farhelm uses it for Restart and Suspend confirmations, idle sandbox suspension, and voice dictation auto-submission (see [Work in a session](/docs/using/work-in-a-session/)). **Antigravity (ACP)** reports running, waiting, and idle directly over its protocol instead.
+For terminal agents, Farhelm reads status from the agent's screen on a best-effort basis. Status never blocks your typing, though Farhelm uses it for Restart and Suspend confirmations, idle sandbox suspension, and voice dictation auto-submission (see [Work in a session](/docs/using/work-in-a-session/)). **Antigravity (Farhelm)** reports running, waiting, and idle directly over its protocol instead.
 
 **Restart** is offered only when Farhelm knows the session's exact conversation and can resume it; otherwise Farhelm leaves **Restart** unavailable and points you to **Replace** to start fresh in the same folder. See [Stop, restart, and resume](/docs/using/stop-restart-resume/) for how **Restart**, **Replace**, and **Clone** behave across runs.
 
-For agents that ask whether to trust a folder at startup (Codex, Claude Code, Antigravity, Muse, and Pi), [container sessions](/docs/agents/containerized-sessions/) and Tensorlake sandboxes grant trust automatically, while your Mac and remote hosts keep auto-trust off by default behind per-agent switches in Settings. Each agent's page covers how its trust setting works and any caveats.
+For agents that ask whether to trust a folder at startup (Codex, Claude Code, Antigravity, Muse, and Pi), [container sessions](/docs/agents/containerized-sessions/) and [sandbox sessions](/docs/using/tensorlake-sandboxes/#give-each-session-its-own-sandbox) grant trust automatically, while your Mac, SSH hosts, and standalone Tensorlake sandboxes added with **Add host** keep auto-trust off by default behind per-agent switches in Settings. Each agent's page covers how its trust setting works and any caveats.

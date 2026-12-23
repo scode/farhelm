@@ -49,9 +49,9 @@ everything Farhelm appends after it. For a wrapped session to behave normally:
 - **Keep the session environment intact.** Farhelm passes session markers and integration settings through the
   environment. Clearing the environment (for example with `env -i`) breaks
   [conversation tracking](/docs/how-it-works/agent-hook-injection/) and weakens process cleanup.
-- **Keep standard output clean for [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp).** Farhelm speaks the
-  agent protocol over the process's standard output, so anything your wrapper prints to stdout breaks startup. Write any
-  wrapper diagnostics to stderr instead.
+- **Keep standard output clean for [Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm).** Farhelm
+  speaks the agent protocol over the process's standard output, so anything your wrapper prints to stdout breaks
+  startup. Write any wrapper diagnostics to stderr instead.
 
 Two agent-specific details are worth knowing if you wrap [Codex](/docs/agents/codex/) or OpenCode:
 

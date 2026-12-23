@@ -42,10 +42,10 @@ enter a conversation ID to
 
 ## Folder trust
 
-On your Mac and remote SSH hosts, Claude asks whether you trust a folder the first time it opens there. While that
-question is on screen and Farhelm's trust switch is off, Farhelm shows a hint above the terminal pointing to
-**Settings** → **Agents** → **Claude Code**. See [Folder trust](/docs/using/start-a-session/#folder-trust) for how trust
-behaves across hosts and sandboxes.
+On your Mac, remote SSH hosts, and standalone Tensorlake sandboxes added with **Add host**, Claude asks whether you
+trust a folder the first time it opens there. While that question is on screen and Farhelm's trust switch is off,
+Farhelm shows a hint above the terminal pointing to **Settings** → **Agents** → **Claude Code**. See
+[Folder trust](/docs/using/start-a-session/#folder-trust) for how trust behaves across hosts and sandboxes.
 
 The **Answer Claude's "trust this folder?"** switch is off by default for two reasons:
 

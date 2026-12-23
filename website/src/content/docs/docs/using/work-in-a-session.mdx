@@ -1,13 +1,13 @@
 ---
 title: Work in a session
-description: Use the session terminal, open shell tabs beside the agent, dictate voice prompts, transfer files, open remote localhost links, and work in Antigravity (ACP) sessions.
+description: Use the session terminal, open shell tabs beside the agent, dictate voice prompts, transfer files, open remote localhost links, and work in Antigravity (Farhelm) sessions.
 sidebar:
   order: 4
 ---
 
 import Screenshot from '../../../../components/Screenshot.astro';
 
-Selecting a session in the [session list](/docs/using/session-list/) attaches directly to the agent's live terminal. There is no chat box or message wrapper between you and the agent: you type straight into the agent's own interface, and what you see is what it draws. (The one exception is the experimental [Antigravity (ACP)](#antigravity-acp-sessions) mode, which Farhelm draws itself.)
+Selecting a session in the [session list](/docs/using/session-list/) attaches directly to the agent's live terminal. There is no chat box or message wrapper between you and the agent: you type straight into the agent's own interface, and what you see is what it draws. (The one exception is the experimental [Antigravity (Farhelm)](#antigravity-farhelm-sessions) mode, which Farhelm draws itself.)
 
 Everything inside the session — the running agent, extra shell tabs, and at least 10,000 lines of scrollback — stays on the session's host. Closing Farhelm or dropping off the network does not stop the agent, and reconnecting picks up right where the screen left off. See [What survives what](/docs/how-it-works/what-survives-what/) for the full breakdown across disconnects, restarts, and reboots.
 
@@ -120,7 +120,7 @@ Localhost tunnels open links you explicitly click or approve; they do not automa
 
 On your Mac, you can dictate a prompt straight into a live agent session. Farhelm records from your microphone, encodes the audio in memory as `voice-<n>.wav`, uploads it to the session's host as an attachment, and passes a short preamble with the file so a model that understands audio can interpret it directly in the context of the session. Farhelm does no transcription and makes no new external network connection for dictation — if your model cannot listen to audio, use macOS dictation instead.
 
-With focus in a live agent terminal or an [Antigravity (ACP)](#antigravity-acp-sessions) prompt editor:
+With focus in a live agent terminal or an [Antigravity (Farhelm)](#antigravity-farhelm-sessions) prompt editor:
 
 - **Hold to talk**: Hold `Right Option` (for about a third of a second or longer), speak, and release to stop and send.
 - **Tap for hands-free**: Tap `Right Option` quickly to keep recording without holding the key, then tap it again or click **Send** when finished.
@@ -137,16 +137,16 @@ To **cancel** a recording without uploading anything:
 
 **How the prompt is submitted:**
 
-- **Terminal sessions**: Farhelm pastes the preamble and host path into the terminal and presses `Enter` only when the session's status is known and not **Waiting**, and you did not type or open a dialog while uploading. If the agent reads **Waiting**, Farhelm shows the uploaded path without typing anything; if status is unknown, it pastes the prompt and leaves `Enter` to you. Because terminal status detection is best effort, a missed permission question can still receive `Enter`.
-- **Antigravity (ACP)**: The recording attaches as a removable chip above the prompt editor and submits automatically only when the editor is empty and no permission request or other upload is active; otherwise it stays in your draft.
+- **Terminal sessions**: Farhelm pastes the preamble and host path into the terminal and presses `Enter` only when the session's status is known and not **Waiting**, and you did not type, open a dialog, or compose text with an input method while uploading. If the agent reads **Waiting**, Farhelm shows the uploaded path without typing anything; if status is unknown, it pastes the prompt and leaves `Enter` to you. Because terminal status detection is best effort, a missed permission question can still receive `Enter`.
+- **Antigravity (Farhelm)**: The recording attaches as a removable chip above the prompt editor and submits automatically only when the editor is empty and no permission request or other upload is active; otherwise it stays in your draft. Sent voice prompts fold in the transcript to show the recording name and duration; open one to see the dictation instruction and full path.
 
 An open recording keeps a [Tensorlake sandbox](/docs/using/tensorlake-sandboxes/) from idle auto-suspending until you send, cancel, or disconnect. If the sandbox is suspended manually or externally while you are recording, Farhelm discards the recording and tells you why.
 
 Customize the shortcut, default microphone, and preamble in [Settings → General → Voice](/docs/using/settings/#voice).
 
-## Antigravity (ACP) sessions
+## Antigravity (Farhelm) sessions
 
-[Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) is an experimental way to run Antigravity where Farhelm draws the session itself instead of showing a terminal UI. The main **Agent** tab shows a monospace transcript with collapsible tool and reasoning rows (adjacent reads and searches fold into a group, and long tool output, diffs, and thoughts open with an expandable preview), reply ages with exact local times on hover, elapsed durations for turns and tool calls, a sticky turn header showing the current operation and plan progress, and a prompt editor at the bottom.
+[Antigravity (Farhelm)](/docs/agents/antigravity/#antigravity-farhelm) is an experimental way to run Antigravity where Farhelm draws the session itself instead of showing a terminal UI. The main **Agent** tab shows a monospace transcript where a tinted band separates your prompts from replies, with one-line collapsible tool, thought, and voice-recording rows (adjacent reads and searches fold into a group, completed commands fold marked `exit unknown` while failed, cancelled, and rejected commands stay open, and long output, diffs, and thoughts open with an expandable preview), aligned horizontally scrollable tables with sticky column headers and **Copy table**, middle-shortened long paths, reply ages with exact local times on hover, elapsed durations for turns and tool calls, a single activity line pinned directly above the prompt editor (showing state or current action, plan progress, and turn time, with a moving spinner while sending or working, a steady amber mark when waiting for your answer, `Ready` between turns, and `Not connected` if the connection stops), and the prompt editor below it.
 
 Rendering, scrolling, selecting text, folding tool rows, and editing prompts all happen locally in Farhelm, while the agent itself runs on the session's host — so turns keep going across disconnects and Farhelm restarts. Terminal text size (`Cmd+Shift++` / `Cmd+Shift+-`) scales the transcript and editor together, clickable web links and printed file paths work the same as in a terminal (including downloads, `Cmd`-click opening, `Shift+Cmd`-click copying, and remote `Cmd`-click localhost tunnels), and any extra shell tabs you open beside the agent (`Cmd+T`) are ordinary terminal shells in the session's folder.
 
@@ -158,15 +158,15 @@ Type in the prompt editor and press `Enter` to send (`Shift+Enter` inserts a new
 
 You can paste or drop files and images into the session, or press `Cmd+Shift+V` to attach clipboard text as a file (pasting prefers a copied file or image over accompanying text). Instead of typing a host path into a terminal, each uploaded file appears as a removable chip above the editor and rides along with the next prompt, up to 32 attachments per prompt. Upload progress and errors appear in their own scrollable row between the transcript and the editor rather than covering recent output.
 
-Sent prompts go straight to a queue on the session's host (up to 16 waiting prompts or 128 KiB), so queued prompts survive switching sessions, disconnects, and Farhelm restarts. While the agent is starting or waiting on a permission prompt, new prompts wait in order in that queue. With Antigravity (ACP), sending a prompt while a turn is already running delivers it right away, ending the open turn there while any commands the agent left running carry into the new turn.
+Sent prompts go straight to a queue on the session's host (up to 16 waiting prompts or 128 KiB), so queued prompts survive switching sessions, disconnects, and Farhelm restarts. While the agent is starting or waiting on a permission prompt, new prompts wait in order in that queue. With Antigravity (Farhelm), sending a prompt while a turn is already running delivers it right away, ending the open turn there while any commands the agent left running carry into the new turn.
 
 With an empty editor (no text or attachments), press `Esc` to pull the newest waiting prompt — along with its attachments — back into the editor to revise it. When no prompt is waiting, pressing `Esc` with no text in the editor cancels the running turn. `Ctrl+C` clears a draft first, and a fresh `Ctrl+C` cancels the running turn.
 
 ### Slash commands
 
-Typing `/` at the start of a single-line prompt opens a command menu above the editor. Use `Up` and `Down` to move the highlight, `Tab` to complete a command into the editor, `Enter` to run it, and `Esc` to close the menu without clearing your draft or cancelling a turn.
+Typing `/` at the start of a single-line prompt opens a command menu above the activity line and editor. Use `Up` and `Down` to move the highlight, `Tab` to complete a command into the editor, `Enter` to run it, and `Esc` to close the menu without clearing your draft or cancelling a turn.
 
-The menu lists **Farhelm**'s built-in commands first (with Farhelm's mark) and commands advertised by **Antigravity (ACP)** below them (with its mark), each with an origin label so you can tell them apart even if both define the same name. If both offer `/clear`, typing `/clear` and pressing `Enter` runs Farhelm's built-in; pick or `Tab`-complete the agent's row if you want to send `/clear` to the agent instead. Any unrecognized `/command` is sent to the agent as a normal prompt.
+The menu lists **Farhelm**'s built-in commands first (with Farhelm's mark) and commands advertised by **Antigravity (Farhelm)** below them (with its mark), each with an origin label so you can tell them apart even if both define the same name. If both offer `/clear`, typing `/clear` and pressing `Enter` runs Farhelm's built-in; pick or `Tab`-complete the agent's row if you want to send `/clear` to the agent instead. Any unrecognized `/command` is sent to the agent as a normal prompt.
 
 Farhelm's built-in commands:
 

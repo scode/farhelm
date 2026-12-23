@@ -87,7 +87,7 @@ to the agent as a WAV attachment without external transcription):
   conversation not to notify always overrides this instruction.
 - **ntfy alerts**: Optional push alerts when a session waits for you or when an agent reports itself blocked. Turn on
   **Enable ntfy alerts**, choose which alerts to send (**Agent is waiting for an answer** covers questions and approvals
-  in Claude Code, Codex, Muse Code, and Antigravity (ACP) plus folder-trust prompts in Antigravity, while **Agent is
+  in Claude Code, Codex, Muse Code, and Antigravity (Farhelm) plus folder-trust prompts in Antigravity, while **Agent is
   blocked** starts off and handles blocked reports from any agent), and configure the server URL (`https://ntfy.sh` by
   default), topic, optional access token, priority, **Grace period** (default 10 seconds), and optional **Quiet hours**
   (in your helm machine's local time). Click **Save**, then use **Send test** to verify the saved configuration even
@@ -136,7 +136,9 @@ temporary copy forward). Files from a newer database schema are refused.
 **Replace configuration** (or **Import anyway**) replaces your active configuration completely rather than merging:
 
 - Your Mac's local host and any sessions running locally stay intact.
-- Remote SSH hosts are replaced with the ones in the file, and open remote-session tunnels close.
+- Remote SSH hosts are replaced with the ones in the file, and open remote-session tunnels close. If the file lists this
+  machine as a remote SSH host, Farhelm still imports the host but clears its permissions, credential choices, and
+  outbound tunnels so you can fix its address and re-enable them after connecting.
 - Remote SSH hosts still managed by your old machine show **Take over** in **Hosts** until you claim them here. See
   [Take over a host from another Farhelm](/docs/using/manage-hosts/#take-over-a-host-from-another-farhelm).
 
@@ -194,10 +196,10 @@ that you can delete explicitly.
 ### Recipes
 
 The helm-wide catalog of environment recipes used by [container sessions](/docs/agents/containerized-sessions/) and
-[Tensorlake sandboxes](/docs/using/tensorlake-sandboxes/#make-a-recipe): base image, Ubuntu packages, outbound tunnels,
-GitHub token, agent API endpoints, and (for Tensorlake-capable bases) CPU, memory, and disk size. Each recipe lists
-readiness separately for your **Tensorlake** account and each eligible container host, with **Build snapshot** and
-**Rebuild** actions.
+[Tensorlake sandboxes](/docs/using/tensorlake-sandboxes/#make-a-recipe): optional display label, base image, Ubuntu
+packages, outbound tunnels, GitHub token, agent API endpoints, and (for Tensorlake-capable bases) CPU, memory, and disk
+size. Each recipe lists readiness separately for your **Tensorlake** account and each eligible container host, with
+**Build snapshot** and **Rebuild** actions, along with the hosts currently using it.
 
 ### Tensorlake
 
@@ -213,14 +215,15 @@ have a page saying so.
 
 - **Folder trust**: [Claude](/docs/agents/claude/), [Codex](/docs/agents/codex/), [Muse](/docs/agents/muse/),
   [Pi](/docs/agents/pi/), and [Antigravity](/docs/agents/antigravity/) each have an off-by-default switch to trust
-  folders (or, for Pi, project settings and extensions) automatically when starting sessions on local and SSH hosts,
-  plus (except Pi) a switch to show or hide the trust hint above the terminal. See
-  [Folder trust](/docs/using/start-a-session/#folder-trust).
+  folders (or, for Pi, project settings and extensions) automatically when starting agent sessions on your Mac, SSH
+  hosts, and standalone Tensorlake sandboxes added with **Add host**, plus (except Pi) a switch to show or hide the
+  trust hint above the terminal. Sandbox sessions and container sessions trust their folders automatically regardless of
+  these switches. See [Folder trust](/docs/using/start-a-session/#folder-trust).
 - **Conversation hooks**: [Grok](/docs/agents/grok/) and [Antigravity](/docs/agents/antigravity/) have an opt-in switch
   to install persistent conversation hooks in the agent's configuration across all hosts so **Restart** can resume
   conversations, plus a switch for the hook setup prompt and hint.
-- **[Antigravity (ACP)](/docs/using/work-in-a-session/#antigravity-acp-sessions)**: Explains that the experimental
-  protocol integration needs no hook or folder-trust setup.
+- **[Antigravity (Farhelm)](/docs/using/work-in-a-session/#antigravity-farhelm-sessions)**: Explains that the
+  experimental protocol integration needs no hook or folder-trust setup.
 
 See [Agents](/docs/agents/) for per-agent behavior and setup details.
 
