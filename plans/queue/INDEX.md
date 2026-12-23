@@ -9,5 +9,5 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `lost-tool-details.md` — Refuse a direct agent's permission request after a broken protocol line or a tool message without a readable call ID, reusing tool_state_lost, and update R-2G0T3 and R-GB1W8. (after `acp-diff-non-string-text-reject.md`, `acp-max-open-tools-eviction-guard.md`)
 - [in-flight ae5311] `direct-agent-prompt-ids.md` — Give each prompt to a direct agent an ID that the supervisor's answers, queue and history name, and settle prompts in the app by it. (after `acp-gap-stale-tool-actions.md`, `direct-agent-host-loss.md`)
 - [in-flight 0ca4a9] `rename-antigravity-farhelm.md` — Rename Antigravity (ACP) to Antigravity (Farhelm) in UI, CLI output, and contracts.
-- [pending] `bulk-delete-open-tabs-confirm.md` — Make bulk Delete ask about open terminal tabs even when Skip session confirmations is on, updating R-PAD9D, R-CR7XB, R-0CP42, and R-BTHWQ.
+- [in-flight 3306f6] `bulk-delete-open-tabs-confirm.md` — Make bulk Delete ask about open terminal tabs even when Skip session confirmations is on, updating R-PAD9D, R-CR7XB, R-0CP42, and R-BTHWQ.
 - [pending] `direct-agent-compact-work-groups.md` — Fold routine agent work into one expandable row in the Farhelm interface. (after `direct-agent-prompt-ids.md`)
