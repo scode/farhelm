@@ -697,6 +697,12 @@ def task_for(run, pass_id, check_id, context, timeout=1200):
                    guest_python=settings['python'])
     build = managed_instructions if context.get('managed_operations') else instructions
     contract = build(check_id, pass_id, context.get('update_path'))
+    if check_id == 'window-drag' and any(row['tester']['check_id'] == check_id
+                                        for row in entry.get('readiness_retries', [])):
+        contract += ('\nThe previous diagnostic opened Recents with super+n while the preflight '
+                     'Searching “This Mac” window was still open. If the Finder comparison is needed '
+                     'and these are still the only two Finder windows, close only the redundant '
+                     'Recents window as directed above. Recheck the remaining Search window.')
     # Older releases may predate the model in their catalog. Their custom
     # model input lets the session still use the same explicit ID as the tester.
     if check_id in {'old-sessions', 'local-supervisor-agent', 'remote-supervisor-agent',

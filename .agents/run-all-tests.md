@@ -257,6 +257,7 @@ second clippy run on floating stable is needed.
   validation inventory.
   Check MCP metadata and client input responses through both the Restart click and its native rebind.
   Include completed HTTPS fallback and the one-time Finder preflight retry with retained failure evidence.
+  Check Finder reuse and rebinding, independent frame histories and the duplicate-window retry.
 - Terminal host and agent host coverage and mutation testing from `.agents/validation.md`
   (`cargo +nightly llvm-cov -p terminal-host --branch -- --test-threads=1`, and
   `RUST_TEST_THREADS=1 cargo mutants -p terminal-host` run the contained way that entry gives; the same with

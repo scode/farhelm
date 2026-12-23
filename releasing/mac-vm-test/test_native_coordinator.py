@@ -16,7 +16,9 @@ import unittest
 import zlib
 from unittest import mock
 
-from brick_test import Run, finder_preflight_images, pass_roles, rate_limited_without_actions, smoke
+from brick_test import Run, finder_preflight_images, pass_roles, rate_limited_without_actions, require_window_retry, smoke
+from window_geometry import image_metadata, select_frame
+from test_window_geometry import observation as window_inventory
 from checkpoint_contract import REMOTE_MAC_PASS
 from control import Refused
 from guest_workflow import CleanupPending
@@ -42,23 +44,88 @@ linkage and distinguish two retained observations, never a real dialog outcome.
 
 def finder_trace(captures):
     """Model the Finder-only turn, including both ends of every native call and its CLI wrapper."""
-    rows = fallback_prefix()
+    calls = []
+    for method in ('bind', 'prerequisites', 'getAXState', 'getScreenshot', 'getAXState',
+                   'click', 'getAXState', 'paste', 'getAXState', 'getScreenshot'):
+        args = {'operation': method} if method == 'prerequisites' else {'target': 'finder', 'method': method}
+        response = events(next(captures))[0]['item']['result'] if method == 'getScreenshot' else {'content': []}
+        calls.append((args, response, 'completed'))
+    return wrapped_trace(fallback_prefix(), calls)
+
+
+def wrapped_trace(rows, calls):
+    """Preserve the separate exec and MCP boundaries so an unmatched start is observable."""
     initial = {'id': 'item_1', 'type': 'tool_call', 'tool': 'exec'}
     rows.extend([{'type': 'item.started', 'item': initial}, {'type': 'item.completed', 'item': initial}])
-    for index, method in enumerate(('bind', 'prerequisites', 'getAXState', 'getScreenshot', 'getAXState',
-                                    'click', 'getAXState', 'paste', 'getAXState', 'getScreenshot')):
+    for index, (args, response, status) in enumerate(calls):
         wrapper = {'id': f'item_{2 + 2 * index}', 'type': 'tool_call', 'tool': 'exec'}
         call = {'id': f'item_{3 + 2 * index}', 'type': 'mcp_tool_call', 'server': 'cua_repl',
-                'tool': 'brick_ui', 'arguments': {'target': 'finder', 'method': method}}
-        if method == 'prerequisites':
-            call.update(tool='brick_action', arguments={'operation': method})
-        response = events(next(captures))[0]['item']['result'] if method == 'getScreenshot' else {'content': []}
+                'tool': 'brick_action' if 'operation' in args else 'brick_ui', 'arguments': args}
         rows.extend([{'type': 'item.started', 'item': wrapper},
                      {'type': 'item.started', 'item': dict(call, status='in_progress')},
-                     {'type': 'item.completed', 'item': dict(call, status='completed', result=response)},
+                     {'type': 'item.completed', 'item': dict(call, status=status, result=response)},
                      {'type': 'item.completed', 'item': wrapper}])
-    return rows + [{'type': 'item.completed', 'item': {'id': 'item_22', 'type': 'agent_message'}},
+    return rows + [{'type': 'item.completed', 'item': {'id': f'item_{2 + 2 * len(calls)}', 'type': 'agent_message'}},
                    {'type': 'turn.completed'}]
+
+
+def window_failure_files(envelope, *, click=11, moved=False, duplicate=True):
+    """Supply the complete stationary drag and ambiguous Finder failure, varying one premise at a time."""
+    calls, samples, captures = [], [], {}
+
+    def call(method, args=None, text='', target='farhelm', image=None, status='completed'):
+        """Attach each capture to its own call so a later image cannot establish the earlier state."""
+        arguments = {'operation': method} if args is None else {'target': target, 'method': method, 'args': args}
+        content = [{'type': 'text', 'text': text}]
+        if image:
+            content.append(image)
+        calls.append((arguments, {'content': content}, status))
+
+    agent = '11 container (selectable) fixture\nLocal\nCodex fixture'
+    call('prior_receipts')
+    call('bind', [], agent)
+    call('click', [click])
+    for n in range(3):
+        image = None
+        if n:
+            if n == 2:
+                call('drag', [[200, 20], [350, 120]])
+            captures[f'native-capture-{n:03d}.jpg'] = PNG
+            image = events(PNG)[0]['item']['result']['content'][0]
+            call('getAXStateAndScreenshot', [{'disableDiffing': True}], agent.replace('selectable', 'selected'),
+                 image=image)
+        windows = window_inventory()
+        if n == 2 and moved:
+            windows['windows'][0]['bounds']['X'] += 150
+        command = {'returncode': 0, 'stdout': json.dumps(windows)}
+        sample = {'frame': select_frame(windows, {101}), 'image': image_metadata(image, n) if image else None}
+        samples.append({'target': 'farhelm', 'observation': sample, 'command': command})
+        call('window_frame', text=json.dumps({'observation': sample}))
+    call('bind', [], 'standard window Searching “This Mac”', 'finder')
+    call('pressKey', ['super+n'], target='finder')
+    captures['native-capture-003.jpg'] = after_capture()
+    call('getAXStateAndScreenshot', [{'disableDiffing': True}], 'standard window Recents', 'finder',
+         events(after_capture())[0]['item']['result']['content'][0])
+    error = 'the original owned native window is absent or ambiguous'
+    call('finder_frame', text=error, status='failed')
+    rows = wrapped_trace([{'type': 'thread.started'}, {'type': 'turn.started'},
+                          {'type': 'item.completed', 'item': {'type': 'agent_message'}}], calls)
+    windows = window_inventory()
+    windows['windows'][1]['pid'] = 101
+    if not duplicate:
+        windows['windows'].pop()
+    receipts = {'managed-001-prior-receipts.json': {}, 'managed-007-window-command-farhelm.json': command,
+                'managed-008-window-frame.json': sample,
+                'managed-009-window-command-finder.json': {'returncode': 0, 'stdout': json.dumps(windows)},
+                'managed-window-frames.json': {'observations': samples}}
+    value = dict(result(envelope, 'automation-failure'), evidence=[*receipts, *captures])
+    execution = {'format': 1, 'status': 'automation-failure', 'exit_code': 0, 'cleanup_error': None,
+                 'error': 'managed action failed: RuntimeError: ' + error, 'unverified_result': value}
+    records = {'task.json': envelope, 'execution.json': execution, 'result.json': value,
+               'managed-failure.json': {'error': 'RuntimeError: ' + error}, 'final.txt': {'status': 'automation-failure'},
+               'managed-operations.json': {'completed': ['prior_receipts', 'window_frame'], 'receipts': list(receipts)},
+               **receipts}
+    return rows, {name: json.dumps(value).encode() for name, value in records.items()} | captures
 
 
 def provider_refusal():
@@ -1251,6 +1318,69 @@ No native product action occurs unless the caller asks for the unsafe case.
                                        'status': 'could-not-run', 'detail': error}
         self.run.save()
         return archive_path
+
+    def test_window_retry_requires_a_stationary_drag_on_the_selected_agent_and_two_finder_windows(self):
+        """A suffix of an AX id, a genuine move, or an unexplained refusal must leave the failure in place."""
+        rows, raw = window_failure_files(task())
+        require_window_retry(rows, raw)
+        for defect in ({'click': 1}, {'moved': True}, {'duplicate': False}):
+            with self.subTest(defect=defect), self.assertRaises(Refused):
+                require_window_retry(*window_failure_files(task(), **defect))
+        with self.assertRaises(Refused):
+            require_window_retry(rows[:-3] + rows[-2:], raw)
+
+    def test_window_retry_dispatches_only_the_last_check(self):
+        """Recovery must not repeat preflight, the agent turn, or the feedback send from an earlier pair."""
+        self.finish_preceding_pairs()
+        self.drive_pair('p0-installer-upgrade')
+        with self.run.locked():
+            self.run.cleanup('p0-installer-upgrade')
+        self.approve_feedback()
+        self.widen('full')
+        (self.run.directory / 'addendum.md').write_text('Check the window after both sessions are ready.')
+
+        def tester(controller, envelope, files):
+            """Fail only the last checkpoint, after ordinary native receipts are already retained."""
+            if envelope['check_id'] != 'window-drag':
+                return self.execute_fixture(controller, envelope, files)
+            rows, raw = window_failure_files(envelope)
+            raw['events.jsonl'] = '\n'.join(map(json.dumps, rows)).encode()
+            label = 'tester-' + envelope['attempt']
+            with tarfile.open(controller.directory / (label + '.tar'), 'w') as archive:
+                for name, data in raw.items():
+                    member = tarfile.TarInfo('./' + name)
+                    member.size = len(data)
+                    archive.addfile(member, io.BytesIO(data))
+            return label
+
+        with self.assertRaisesRegex(Refused, 'absent or ambiguous'):
+            self.drive_pair('fresh', tester)
+        with self.run.locked():
+            entry = self.run.selected('fresh')
+            self.assertEqual(set(entry['required']) - entry['results'].keys(), {'window-drag'})
+            attempt = entry['tester']['attempt']
+            entry['tester']['termination_observed'] = False
+            self.run.save()
+        with self.assertRaises(Refused):
+            self.run.retry_window('fresh')
+        with self.run.locked():
+            self.run.selected('fresh')['tester']['termination_observed'] = True
+            self.run.save()
+        self.run.retry_window('fresh')
+        self.seen.clear()
+        self.run.tester = self.execute_fixture
+        self.run.test('fresh', source=self.source)
+        replacement, = self.seen
+        self.assertEqual(replacement['check_id'], 'window-drag')
+        self.assertIn('redundant Recents', replacement['instructions'])
+        self.assertNotEqual(replacement['attempt'], attempt)
+        with self.run.locked():
+            entry = self.run.selected('fresh')
+            retry, = entry['readiness_retries']
+            self.assertEqual(retry['tester']['attempt'], attempt)
+            self.assertEqual(self.run.verdict(entry), 'pass')
+            (self.run.directory / retry['native']['events'].split('::')[0]).write_bytes(b'lost first attempt')
+            self.assertEqual(self.run.verdict(entry), 'could not run')
 
     def test_readiness_retry_preserves_failed_bytes_and_starts_a_fresh_checkpoint(self):
         """A proven pre-action failure can recover without relabeling or replaying its attempt."""

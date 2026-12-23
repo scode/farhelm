@@ -391,6 +391,10 @@ only receipt references and test observations, never authentication contents.
         # Receipt filenames belong to this attempt. Only the observations needed later go in pass state.
         self.continuity_receipts = None
         self.latest_images = {}
+        # Image sequence numbers start over in each tester turn. Mixing in
+        # earlier measurements would let the old S1 stand in for the new one.
+        self.window_measurements = {}
+        self.window_frames = []
         self.failure = None
         self.readiness_deferrals = []
 
@@ -899,7 +903,7 @@ twenty-reference evidence budget alongside the ten required native images.
         command = self.command(['/usr/bin/swift', str(Path(__file__).with_name('window_geometry.swift')),
                                 *[str(pid) for pid in sorted(process_ids)]], timeout=60)
         self.receipt('window-command-' + target, command)
-        previous = self.state.setdefault('window_measurements', {}).get(target)
+        previous = self.window_measurements.get(target)
         frame = select_frame(json.loads(command['stdout']), process_ids, previous['frame'] if previous else None)
         image = self.latest_images.get(target)
         observation = {'frame': frame, 'image': image, 'image_scale': calibrate(frame, image, previous),
@@ -907,11 +911,11 @@ twenty-reference evidence budget alongside the ten required native images.
                        'sampled_at': time.time()}
         if previous is not None:
             observation['delta'] = {key: frame[key] - previous['frame'][key] for key in ('x', 'y', 'width', 'height')}
-        history = self.state.setdefault('window_frames', [])
+        history = self.window_frames
         if len(history) >= 64:
             raise RuntimeError('native window observation trace exceeds its bound')
         history.append({'target': target, 'observation': observation, 'command': command})
-        self.state['window_measurements'][target] = observation
+        self.window_measurements[target] = observation
         filename = 'managed-window-frames.json'
         write_json(self.work / filename, {'format': 1, 'observations': history}, replace=True)
         if filename not in self.receipts:
