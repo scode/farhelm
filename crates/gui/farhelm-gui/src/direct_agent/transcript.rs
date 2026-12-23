@@ -819,14 +819,14 @@ impl Transcript {
         let mut doomed = Vec::new();
         let mut remaining = self.items.len();
         let mut bytes = self.bytes;
-        for index in 0..self.items.len() - 1 {
+        for (index, item) in self.items.iter().enumerate().take(self.items.len() - 1) {
             if remaining <= TRIM_ITEMS && bytes <= TRIM_BYTES {
                 break;
             }
             if kept.next_if_eq(&&index).is_some() {
                 continue;
             }
-            bytes -= item_bytes(&self.items[index]);
+            bytes -= item_bytes(item);
             remaining -= 1;
             doomed.push(index);
         }

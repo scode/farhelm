@@ -1,6 +1,6 @@
 # Keep local checks, CI and releases on the same compiler and Clippy.
 # Bump this version in a deliberate PR; rustup reads it from every subdirectory.
 [toolchain]
-channel = "1.99.1"
+channel = "1.100.1"
 profile = "minimal"
 components = ["clippy", "rustfmt"]
