@@ -14,6 +14,21 @@ Use [the animated turn](https://snippets.scode.org/s/agent-turn/) as the visual 
 decisions here take precedence over the demo. Keep pinned children deferred on Antigravity and omit child history. The
 recording, example agents and timings are illustrative.
 
+## What to call the two interfaces
+
+Use **Farhelm interface** when Farhelm draws the conversation and provides the editor. Use **terminal interface** when
+the agent runs its own UI in a terminal. Where the context already says Interface, the short labels are **Farhelm** and
+**Terminal**. The distinction is who provides the interface. It applies equally to ACP and an agent-specific SDK. Keep
+“direct agent” as engineering terminology.
+
+While the Farhelm interface is experimental, distinguish only that choice. Rename **Antigravity (ACP)** to **Antigravity
+(Farhelm)** as a standalone change. Introduce **Codex (Farhelm)** with Codex support. Leave the existing terminal
+choices named as they are. For example, the launcher would offer **Codex** and **Codex (Farhelm)** side by side. Keep
+the experimental indication visible.
+
+Defer a general terminology pass until the Farhelm interface leaves experimental status. Revisit where to show
+**Terminal** then. This decision leaves defaults, CLI selectors and saved launches alone.
+
 ## Visual redesign before Codex
 
 **Resumed 2026-12-21.** In real use, two short exchanges were dominated by turn labels, a protocol notice, the dictation
@@ -477,10 +492,9 @@ database to fill in the missing fact.
 
 ### What owns what
 
-Keep terminal Codex intact. Add a distinct experimental structured launch, proposed as **Codex (direct)** with
-`codex-direct` as its machine name. The existing `codex` selector still means the terminal. The user can have both open.
-They share model families and the Codex mark. They don't share a running agent, a transcript or a way of finding a
-conversation.
+Keep terminal Codex intact. Add a distinct experimental structured launch, **Codex (Farhelm)**, with `codex-direct` as
+its machine name. The existing `codex` selector still means the terminal. The user can have both open. They share model
+families and the Codex mark. They don't share a running agent, a transcript or a way of finding a conversation.
 
 | Owner                                                           | Work to plan                                                                                                                                                                                                                                                               |
 | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1132,8 +1146,8 @@ permission to offer subscription access.
   repackage, restrict the binary's login methods or resell usage. Choosing a supported credential for one SDK query and
   changing the user's installation look distinct to me. Review whether refusing to launch with another method would
   itself restrict built-in sign-in. Obtain any required commercial agreement before shipping. Start with a neutral text
-  label such as **Claude** in Agents with a separate direct-mode indicator. Clear branding before reusing a mark or
-  calling an SDK feature Claude Code.
+  label such as **Claude** in Agents with a separate **Farhelm** interface label. Clear branding before reusing a mark
+  or calling an SDK feature Claude Code.
 
 **Which supported interface?** Use the
 [TypeScript Agent SDK reference](https://code.claude.com/docs/en/agent-sdk/typescript) as the contract below. Unless
