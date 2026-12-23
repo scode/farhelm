@@ -89,6 +89,10 @@ landing monitor's checkout while that stack is being landed.
   while it runs stay local for the next push.
 - `backup --dest <dir>` is described under "Backup".
 
+A server error (HTTP 5xx or 429) or a broken connection is retried up to six times with growing waits, about a minute in
+all, so a short failure of the repository only makes a call slower. A push first checks whether the commit it sent
+arrived. A failure that lasts longer, a refused token, and a transfer that stalls for five minutes still exit 1.
+
 The tool needs git 2.32 or newer, and `backup` needs git 2.41 or newer. Each command checks the host's git before it
 reads a token or touches a clone, and refuses an older git with a message naming the version it found.
 

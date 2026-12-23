@@ -37,6 +37,10 @@
 //!    commit on the new head and retries, a bounded number of times. Slots write disjoint directories, so the rebuilt
 //!    commit is the same change on a newer base.
 //!
+//! Short failures of the remote are ridden out (`retry` module). A fetch is simply run again. A push whose connection
+//! failed may still have landed, so it goes through rule 4's loop: fetch, look for the sent commit on the remote, and
+//! send again only when it is not there.
+//!
 //! The remote's `main` must only move forward. A clone whose `HEAD` is not an ancestor of the fetched head (history
 //! rewritten, or the remote replaced) is refused rather than reset.
 //!
@@ -71,6 +75,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use super::Failure;
 use super::git::Git;
 use super::host::HostIdentity;
+use super::retry::{self, Retries};
 
 /// The branch every slot pushes to.
 const MAIN: &str = "refs/heads/main";
@@ -108,7 +113,8 @@ const HOLD_DIR: &str = "records-hold";
 pub enum PushOutcome {
     /// The named directories already match the remote head; nothing was committed or sent.
     NothingToPush,
-    /// This commit is now the remote's `main` and the clone's `HEAD`.
+    /// This commit is on the remote's `main` and in the clone's `HEAD`: usually as the head itself, or below another
+    /// slot's newer commit when it only turned out on a retry that the remote had taken it.
     Pushed(String),
 }
 
@@ -247,7 +253,7 @@ impl<'g> SlotClone<'g> {
         self.git
             .at(&self.root)
             .args(["fetch", "--quiet", "--prune", "--no-tags", "origin"])
-            .run()
+            .run_with_retries(Retries::new())
             .map_err(|f| f.context("fetching the records remote"))?;
         let old = self.resolve(MAIN)?;
         let new = self.resolve(REMOTE_MAIN)?;
@@ -443,8 +449,13 @@ impl<'g> SlotClone<'g> {
         let git_dir = self.root.join(".git");
         let index = git_dir.join(PUSH_INDEX);
         let mut last_rejection = String::new();
+        // Commits sent without a clear answer: each may be on the remote already, or still get there. All of them are
+        // kept, since a slow server can finish an earlier push after a later one was sent.
+        let mut unconfirmed: Vec<String> = Vec::new();
+        let mut retries = Retries::new();
+        let mut waited = true;
         for attempt in 0..MAX_PUSH_ATTEMPTS {
-            if attempt > 0 {
+            if !std::mem::take(&mut waited) {
                 std::thread::sleep(backoff(attempt));
             }
             self.sync(directories)?;
@@ -453,6 +464,13 @@ impl<'g> SlotClone<'g> {
                 self.check_record_dir(directory)?;
             }
             let base = self.resolve(MAIN)?;
+            if let Some(base) = &base {
+                for sent in &unconfirmed {
+                    if self.git.is_ancestor(&self.root, sent, base)? {
+                        return Ok(PushOutcome::Pushed(sent.clone()));
+                    }
+                }
+            }
             remove_if_present(&index)?;
             let tree = self.snapshot_tree(base.as_deref(), directories, &index);
             let tree = match tree {
@@ -500,6 +518,19 @@ impl<'g> SlotClone<'g> {
                 Sent::Raced(reason) => {
                     remove_if_present(&index)?;
                     last_rejection = reason;
+                }
+                Sent::Unclear(failure) => {
+                    remove_if_present(&index)?;
+                    if !retries.wait() {
+                        return Err(Failure::failed(format!(
+                            "{}{}",
+                            failure.message,
+                            retries.note()
+                        )));
+                    }
+                    waited = true;
+                    unconfirmed.push(commit);
+                    last_rejection = "the connection to the remote failed".to_string();
                 }
             }
         }
@@ -588,12 +619,19 @@ impl<'g> SlotClone<'g> {
         let stderr = String::from_utf8_lossy(&output.stderr);
         match raced_rejection(&stdout).or_else(|| remote_busy(&stderr)) {
             Some(reason) => Ok(Sent::Raced(reason)),
-            None => Err(Failure::failed(format!(
-                "{described} failed ({}): {} {}",
-                output.status,
-                stdout.trim(),
-                stderr.trim()
-            ))),
+            None => {
+                let failure = Failure::failed(format!(
+                    "{described} failed ({}): {} {}",
+                    output.status,
+                    stdout.trim(),
+                    stderr.trim()
+                ));
+                if retry::is_transient(&stderr) {
+                    Ok(Sent::Unclear(failure))
+                } else {
+                    Err(failure)
+                }
+            }
         }
     }
 
@@ -888,6 +926,8 @@ enum Sent {
     Accepted,
     /// Rejected because the remote moved since the fetch; the reason is git's, for the final error message.
     Raced(String),
+    /// The server or the connection failed in a way that may pass, so the remote may or may not have taken the commit.
+    Unclear(Failure),
 }
 
 /// Creates an empty clone for `slot` atomically: it is set up under a temporary name and renamed into place, so a
@@ -1095,12 +1135,7 @@ fn backoff(attempt: usize) -> std::time::Duration {
     let base = FIRST_BACKOFF_MS
         .saturating_mul(1u64 << exponent)
         .min(MAX_BACKOFF_MS);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| u64::from(d.subsec_nanos()))
-        .unwrap_or_default();
-    let jitter = nanos % (base / 2 + 1);
-    std::time::Duration::from_millis(base + jitter)
+    retry::with_jitter(std::time::Duration::from_millis(base))
 }
 
 #[cfg(test)]
@@ -1204,7 +1239,8 @@ mod tests {
         assert_eq!(raced_rejection("error: something else\n"), None);
     }
 
-    /// Artifacts' busy answer is retried; an unrelated hang-up is not, since nothing says retrying would help.
+    /// Artifacts' busy answer counts as a lost race (nothing was written, so it is sent again right away); a hang-up
+    /// without it does not, since the push may have landed.
     #[test]
     fn a_busy_remote_is_retried() {
         let busy = " remote: artifacts_git_receive_pack_busy\n\nfatal: the remote end hung up unexpectedly\n";
