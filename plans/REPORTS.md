@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`screen-reader-labels`](reports/screen-reader-labels.report.md) landed 2026-12-23 in #6000: Make plain labels readable by screen readers by default, including who is asking and Farhelm's own words on approval cards.
 - [`non-strict-loopback-mac-refusal`](reports/non-strict-loopback-mac-refusal.report.md) landed 2026-12-23 in #6009: Key macOS loopback locality gating, remote-host disclosure, and Cmd-click refusal off the parsed host (covering >4096-byte, port-0, and non-strict OSC 8 loopback links), keeping non-strict OSC 8 links clickable with full protection (Option A).
 - [`acp-gap-stale-tool-actions`](reports/acp-gap-stale-tool-actions.report.md) landed 2026-12-23 in #6002: Retire pre-gap running tool calls in AcpDriver::on_gap, introduce Option<ToolStateLoss> on AcpState persisted via checkpoint format 7, and update R-2G0T3, R-AE47K, and R-5B6V2.
 - [`exited-unusable-direct-agent-unknown`](reports/exited-unusable-direct-agent-unknown.report.md) landed 2026-12-23 in #6008: Report permanently refused non-Error direct-agent sessions as Unknown, distinguish authoritative Unknown on SessionInfo (per Option A1 / R-Y8JWQ) so helm's cache overwrites cached Exited, and reuse stopped_direct_refusal.
