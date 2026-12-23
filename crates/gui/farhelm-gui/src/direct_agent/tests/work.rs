@@ -2,8 +2,8 @@
 //!
 //! The approved interactive reference plays one 48-second turn: fifteen reads in bursts, thoughts between them, four
 //! commands of which one fails and is retried, and two subagent calls. [`Trace`] is that turn in the events the
-//! Farhelm interface really gets from Antigravity, with the reference's own clock. The screenshot scenes and the tests
-//! below read it from here, so a picture and the counts beside it can't drift apart.
+//! Farhelm interface really gets from Antigravity, with the reference's own clock. The screenshot scenes, the tests
+//! below and those of the work groups read it from here, so a picture and the counts beside it can't drift apart.
 //!
 //! Some things differ from the reference on purpose:
 //!
@@ -33,7 +33,7 @@ const FAILED_COMMAND: &str = "cat latest.log";
 
 /// The turn's start and end on the example's clock, in milliseconds.
 const START: u64 = 3_000;
-const END: u64 = 51_000;
+pub(crate) const END: u64 = 51_000;
 
 /// What happens in one example turn, each event with when it happens.
 pub(crate) struct Trace {
@@ -430,7 +430,7 @@ fn shape(t: &Transcript) -> String {
         .iter()
         .map(|item| match item {
             Item::Prompt { .. } => 'P',
-            Item::TurnStarted => 'S',
+            Item::TurnStarted { .. } => 'S',
             Item::Thought { .. } => 'T',
             Item::Reply { .. } => 'R',
             Item::Permission { .. } => 'A',

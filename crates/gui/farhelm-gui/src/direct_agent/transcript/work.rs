@@ -1,0 +1,1398 @@
+//! Which thoughts and tool calls belong together as one piece of work, and what its heading may say.
+//!
+//! A work group is an uninterrupted stretch of thoughts and tool calls. Everything else in the conversation ends one: a
+//! prompt, a reply, a permission's record, a notice (a hidden one too), lost output, a Restart, a turn's start or end
+//! and the agent's exit. Groups are a reading of the flat items, never a change to them, and are worked out afresh from
+//! the items at every layout. That keeps a live view, a reattached one and one whose oldest history was cut in
+//! agreement whenever they hold the same items, with no second record to keep in step.
+//!
+//! A heading only says what the retained items prove. A turn's time needs the start and the end of the same turn with
+//! nothing lost between them, and goes to one group. A call counts once however often its start was reported, in the
+//! group where it first shows. A failure stays counted when a later call succeeds, since nothing in the stream says
+//! that the one is a retry of the other. Counts cover the calls in that group alone.
+//!
+//! None of it asks which harness the agent is. A delegated task is an ordinary tool call here until a stream says more.
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::time::Duration;
+
+use farhelm_proto::direct_agent::{
+    NoticeKind, RESTART_SEPARATOR, StopReason, ToolKind, ToolOutcome,
+};
+
+use super::{Item, SlotFolds, ToolCall, Transcript, is_checkout_prep};
+
+/// The conversation's work, oldest first.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Work {
+    pub(super) groups: Vec<WorkGroup>,
+    /// The normal turn ends with neither work nor a reply to show, by item. Only these need a row of their own: any
+    /// other normal end shows in a group's heading or goes without saying. A turn that may have done something before
+    /// a cut or in lost output isn't among them. The line about what is missing speaks for it.
+    pub(super) empty_ends: Vec<usize>,
+}
+
+/// One stretch of work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct WorkGroup {
+    pub(super) items: Range<usize>,
+    /// What the user chose, or `None` while it is folded by default.
+    pub(super) open: Option<bool>,
+    pub(super) summary: Summary,
+}
+
+/// All a group's heading says. Two equal summaries read the same, so comparing them finds every change to a heading,
+/// including one a later item causes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Summary {
+    reads: usize,
+    searches: usize,
+    commands: usize,
+    /// Calls of every other kind.
+    others: usize,
+    /// How many of the calls above failed. A call the user rejected isn't one of them.
+    failed: usize,
+    failed_commands: usize,
+    /// The calls still without an outcome although their turn ended normally.
+    unfinished: usize,
+    /// The start of the stretch may be missing.
+    partial: bool,
+    /// There is a drawer to look into even if no call counts here, because it repeats one from an earlier group.
+    tools: bool,
+    /// The agent is thinking right now, and the group has nothing but thoughts. Beside a call the heading says nothing
+    /// of it, so it isn't set then.
+    thinking: bool,
+    span: Option<Span>,
+}
+
+/// The one time a heading can carry: how long the whole turn took, never the sum of its tools' times.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Span {
+    /// The group is all the work its turn did.
+    Worked(Duration),
+    /// The turn has other groups or lost its start, so the time needs saying whose it is.
+    Turn(Duration),
+}
+
+impl Summary {
+    /// Everything the heading says, on one line, whatever the pane has room for.
+    pub(super) fn text(&self) -> String {
+        std::iter::once(self.label())
+            .chain(self.failure())
+            .chain(self.trail())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    /// What the group is: its turn's time once that is known to be all there is to say, otherwise its counts.
+    pub(super) fn label(&self) -> String {
+        if let Some(Span::Worked(span)) = self.span {
+            return format!("Worked for {}", compact(span));
+        }
+        let mut parts: Vec<String> = [
+            (self.reads, "read", "reads"),
+            (self.searches, "search", "searches"),
+            (self.commands, "command", "commands"),
+            (self.others, "tool call", "tool calls"),
+        ]
+        .into_iter()
+        .filter(|(count, ..)| *count > 0)
+        .map(|(count, one, many)| counted(count, one, many))
+        .collect();
+        if parts.is_empty() {
+            parts.push(
+                match (self.tools, self.thinking) {
+                    (true, _) => "Tool details",
+                    (false, true) => "Thinking",
+                    (false, false) => "Thinking details",
+                }
+                .to_owned(),
+            );
+        }
+        if self.partial {
+            parts.push("partial".to_owned());
+        }
+        parts.join(" · ")
+    }
+
+    /// The failures, which the heading sets apart in color. Beside a turn's time the counts are gone, so it says what
+    /// failed. Beside the counts the number is enough.
+    pub(super) fn failure(&self) -> Option<String> {
+        if self.failed == 0 {
+            return None;
+        }
+        Some(match self.span {
+            Some(Span::Worked(_)) if self.failed == self.failed_commands => {
+                counted(self.failed, "failed command", "failed commands")
+            }
+            Some(Span::Worked(_)) => counted(self.failed, "failed call", "failed calls"),
+            Some(Span::Turn(_)) | None => format!("{} failed", self.failed),
+        })
+    }
+
+    /// What follows the failures. The turn's time comes last, so that a failure in this group alone doesn't read as
+    /// the whole turn's count.
+    pub(super) fn trail(&self) -> Option<String> {
+        let unfinished = (self.unfinished > 0).then(|| format!("{} unfinished", self.unfinished));
+        let turn = match self.span {
+            Some(Span::Turn(span)) => Some(format!("Turn {}", compact(span))),
+            Some(Span::Worked(_)) | None => None,
+        };
+        let parts: Vec<String> = unfinished.into_iter().chain(turn).collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
+
+    fn count(&mut self, call: &ToolCall, unfinished: bool) {
+        *match call.kind {
+            ToolKind::Read => &mut self.reads,
+            ToolKind::Search => &mut self.searches,
+            ToolKind::Execute => &mut self.commands,
+            ToolKind::Edit
+            | ToolKind::Delete
+            | ToolKind::Move
+            | ToolKind::Think
+            | ToolKind::Fetch
+            | ToolKind::Other => &mut self.others,
+        } += 1;
+        match call.outcome {
+            // The user said no, whatever the agent then reports for it.
+            Some(ToolOutcome::Failed) if !call.refused => {
+                self.failed += 1;
+                self.failed_commands += usize::from(call.kind == ToolKind::Execute);
+            }
+            None if unfinished => self.unfinished += 1,
+            _ => {}
+        }
+    }
+}
+
+fn counted(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+/// A finished turn's time for a line of prose (R-3WY57): `48s`, `1m 03s`, and without seconds from an hour up.
+fn compact(span: Duration) -> String {
+    let seconds = span.as_secs();
+    match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
+        (0, 0, seconds) => format!("{seconds}s"),
+        (0, minutes, seconds) => format!("{minutes}m {seconds:02}s"),
+        (hours, minutes, _) => format!("{hours}h {minutes:02}m"),
+    }
+}
+
+/// Whether `item` is work, which only thoughts and tool calls are.
+pub(super) fn is_work(item: &Item) -> bool {
+    matches!(item, Item::Thought { .. } | Item::Tool(_))
+}
+
+/// The turn the scan is inside.
+struct OpenTurn {
+    /// Its number, or `None` for what the oldest retained items belong to if their turn's start was cut.
+    turn: Option<u64>,
+    /// Its first group, once it has one.
+    first: usize,
+    replied: bool,
+}
+
+/// A call that counts, with the group it counts in and its latest report.
+struct Counted<'a> {
+    group: usize,
+    latest: &'a ToolCall,
+}
+
+impl Transcript {
+    /// Read the work groups off the items, with the choices `folds` holds for them. One pass over the items and one
+    /// over the calls, so the cost of a layout stays in proportion to what is retained.
+    pub(super) fn work(&self, folds: &SlotFolds) -> Work {
+        let items = &self.items;
+        let mut work = Work::default();
+        let mut calls: Vec<Counted> = Vec::new();
+        // The newest counted call under each ID of the run at hand. A Restart's new run can use the IDs again.
+        let mut by_id = HashMap::<&str, usize>::new();
+        // The groups up to here belong to turns that ended normally.
+        let mut ended = Vec::<Range<usize>>::new();
+        let mut last_loss = None;
+        let mut turn = self.earlier_omitted.then_some(OpenTurn {
+            turn: None,
+            first: 0,
+            replied: false,
+        });
+        // Startup notices are kept ahead of a cut, so the work right after them can have lost its start as well.
+        let mut leading = self.earlier_omitted;
+        let mut at = 0;
+        while at < items.len() {
+            if is_work(&items[at]) {
+                let (run, open) = folds.stretch(at, items.len(), |index| {
+                    items.get(index).is_some_and(is_work)
+                });
+                at = run.end;
+                let mut summary = Summary {
+                    partial: std::mem::take(&mut leading),
+                    ..Summary::default()
+                };
+                for item in &items[run.clone()] {
+                    let Item::Tool(call) = item else { continue };
+                    summary.tools = true;
+                    match by_id.get(call.id.as_str()) {
+                        Some(&first) if call.repeated => calls[first].latest = call,
+                        _ => {
+                            by_id.insert(&call.id, calls.len());
+                            calls.push(Counted {
+                                group: work.groups.len(),
+                                latest: call,
+                            });
+                        }
+                    }
+                }
+                work.groups.push(WorkGroup {
+                    items: run,
+                    open,
+                    summary,
+                });
+                continue;
+            }
+            leading &= is_checkout_prep(&items[at]);
+            match &items[at] {
+                Item::TurnStarted { turn: number } => {
+                    turn = Some(OpenTurn {
+                        turn: Some(*number),
+                        first: work.groups.len(),
+                        replied: false,
+                    });
+                }
+                Item::Reply { .. } => {
+                    if let Some(turn) = &mut turn {
+                        turn.replied = true;
+                    }
+                }
+                Item::TurnFinished {
+                    turn: number,
+                    stop_reason,
+                    elapsed,
+                    uncertain,
+                } => {
+                    if *uncertain {
+                        last_loss = Some(at);
+                    }
+                    // Another turn's end says nothing about this one, which may still be running.
+                    if let Some(open) =
+                        turn.take_if(|open| open.turn.is_none_or(|open| open == *number))
+                        && *stop_reason == StopReason::EndTurn
+                    {
+                        // The cut that took the start can have taken word of lost output with it. Only a time measured
+                        // over the whole turn then proves that nothing was lost.
+                        if open.turn.is_none() && elapsed.is_none() {
+                            last_loss = Some(at);
+                        }
+                        let segments = open.first..work.groups.len();
+                        let whole = segments.len() == 1 && open.turn.is_some();
+                        if segments.is_empty() {
+                            if open.turn.is_some() && !open.replied && !uncertain {
+                                work.empty_ends.push(at);
+                            }
+                        } else {
+                            work.groups[segments.end - 1].summary.span =
+                                elapsed.map(if whole { Span::Worked } else { Span::Turn });
+                        }
+                        ended.push(segments);
+                    }
+                }
+                Item::Gap { .. }
+                | Item::Notice {
+                    kind: NoticeKind::OutputLost,
+                    ..
+                } => last_loss = Some(at),
+                Item::Notice {
+                    kind: NoticeKind::Info,
+                    text,
+                } if text == RESTART_SEPARATOR => {
+                    by_id.clear();
+                    turn = None;
+                }
+                Item::Prompt { .. }
+                | Item::Permission { .. }
+                | Item::Notice { .. }
+                | Item::Exited { .. }
+                | Item::Thought { .. }
+                | Item::Tool(_) => {}
+            }
+            at += 1;
+        }
+        // A call without an outcome is only known to be unfinished while nothing that came later could have hidden its
+        // end: lost output, a running turn whose continuity is gone, or an agent that is.
+        let lost = self.closed() || self.turn.is_some_and(|turn| turn.uncertain);
+        let mut missing = vec![false; work.groups.len()];
+        for group in ended.into_iter().flatten() {
+            missing[group] =
+                !lost && last_loss.is_none_or(|loss| loss < work.groups[group].items.start);
+        }
+        for call in calls {
+            work.groups[call.group]
+                .summary
+                .count(call.latest, missing[call.group]);
+        }
+        if let Some(group) = work.groups.last_mut() {
+            // A thought with no turn running (loaded history can end in one) is only the last thing that came.
+            group.summary.thinking = self.thinking
+                && self.turn.is_some()
+                && !self.closed()
+                && !group.summary.tools
+                && group.items.end == items.len();
+        }
+        work
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use farhelm_proto::direct_agent::{
+        ActiveTurn, DirectAgentOutput as Event, DirectAgentPhase, PermissionOutcome, ToolBody,
+    };
+
+    use super::super::{FoldKey, MAX_ITEM_BYTES};
+    use super::*;
+    use crate::direct_agent::tests::work::{END, Trace};
+    use crate::direct_agent::tests::{snapshot, three_way_ask};
+
+    // ---- A conversation in few words --------------------------------------------------------------------------------
+
+    fn think(text: &str) -> Event {
+        Event::ThoughtDelta { text: text.into() }
+    }
+
+    fn start(id: &str, kind: ToolKind) -> Event {
+        Event::ToolCallStarted {
+            id: id.into(),
+            kind,
+            title: id.into(),
+            locations: vec![],
+            body: vec![],
+            started_at_ms: None,
+        }
+    }
+
+    fn finish(id: &str, outcome: ToolOutcome) -> Event {
+        Event::ToolCallFinished {
+            id: id.into(),
+            outcome,
+            body: None,
+            finished_at_ms: None,
+        }
+    }
+
+    /// A call that starts and completes with nothing in between.
+    fn done(id: &str, kind: ToolKind) -> [Event; 2] {
+        [start(id, kind), finish(id, ToolOutcome::Completed)]
+    }
+
+    fn failed(id: &str, kind: ToolKind) -> [Event; 2] {
+        [start(id, kind), finish(id, ToolOutcome::Failed)]
+    }
+
+    fn reply() -> Event {
+        Event::AssistantTextDelta {
+            text: "Done.".into(),
+            observed_at_ms: None,
+        }
+    }
+
+    fn prompt(text: &str) -> Event {
+        Event::UserPrompt {
+            text: text.into(),
+            attachments: vec![],
+            recordings: vec![],
+            prompt_id: None,
+        }
+    }
+
+    fn notice(kind: NoticeKind, text: &str) -> Event {
+        Event::Notice {
+            kind,
+            text: text.into(),
+        }
+    }
+
+    fn restart() -> Event {
+        notice(NoticeKind::Info, RESTART_SEPARATOR)
+    }
+
+    /// Turn `turn` starts at second `turn * 100`, so two turns never share a time.
+    fn begin(turn: u64) -> Event {
+        Event::TurnStarted {
+            turn,
+            started_at_ms: turn * 100_000,
+        }
+    }
+
+    /// Turn `turn` ends normally 48 seconds after its start.
+    fn end(turn: u64) -> Event {
+        stopped(turn, StopReason::EndTurn, Some(turn * 100_000 + 48_000))
+    }
+
+    fn stopped(turn: u64, stop_reason: StopReason, finished_at_ms: Option<u64>) -> Event {
+        Event::TurnFinished {
+            turn,
+            stop_reason,
+            finished_at_ms,
+        }
+    }
+
+    /// The user's rejection of the call `id`, asked for and answered in one go.
+    fn reject(id: &str) -> [Event; 2] {
+        [
+            Event::PermissionRequested(three_way_ask("ask", Some(id))),
+            Event::PermissionResolved {
+                request_id: "ask".into(),
+                outcome: PermissionOutcome::Selected {
+                    option_id: "o-no".into(),
+                },
+                resolved_at_ms: None,
+            },
+        ]
+    }
+
+    /// What the supervisor sends when it loses output without leaving a gap: a word to the viewers attached now, and a
+    /// notice for the history.
+    fn lose(turn: u64) -> [Event; 2] {
+        [
+            Event::TurnUncertain { turn },
+            notice(NoticeKind::OutputLost, "lost"),
+        ]
+    }
+
+    /// The events so far as a snapshot that kept them from `from` on, less what only the viewers attached at the time
+    /// get. `turn` is the running turn it names.
+    fn replay(events: &[Event], from: usize, turn: Option<ActiveTurn>) -> Event {
+        let kept = events[from..]
+            .iter()
+            .filter(|event| !matches!(event, Event::TurnUncertain { .. }))
+            .cloned()
+            .collect();
+        let Event::Snapshot(mut state) = snapshot(kept, turn, vec![]) else {
+            unreachable!()
+        };
+        state.earlier_omitted = from > 0;
+        Event::Snapshot(state)
+    }
+
+    // ---- A viewer with outer folds ----------------------------------------------------------------------------------
+
+    /// A transcript with choices about its work groups, held outside it until the view draws the groups. It keeps them
+    /// the way the transcript keeps its inner groups' choices, through the same [`SlotFolds`].
+    #[derive(Default)]
+    struct Viewer {
+        t: Transcript,
+        folds: SlotFolds,
+    }
+
+    impl Viewer {
+        fn live(events: impl IntoIterator<Item = Event>) -> Self {
+            let mut viewer = Self::default();
+            for event in events {
+                viewer.apply(event);
+            }
+            viewer
+        }
+
+        /// What another viewer attached to the same stream would show with the same choices.
+        fn reattached(&self, snapshot: Event) -> Self {
+            let mut viewer = Self::default();
+            viewer.t.apply(snapshot);
+            viewer.folds =
+                SlotFolds::rematched(self.folds.by_identity(&self.t.items), &viewer.t.items);
+            viewer.inherit();
+            viewer
+        }
+
+        fn apply(&mut self, event: Event) {
+            if matches!(event, Event::Snapshot(_)) {
+                *self = self.reattached(event);
+                return;
+            }
+            let before = self.t.occurrences.clone();
+            self.t.apply(event);
+            let left: HashSet<u64> = self.t.occurrences.iter().copied().collect();
+            let doomed: Vec<usize> = (0..before.len())
+                .filter(|&at| !left.contains(&before[at]))
+                .collect();
+            self.folds.trim(&doomed);
+            self.inherit();
+        }
+
+        fn inherit(&mut self) {
+            let items = &self.t.items;
+            self.folds
+                .inherit(0..items.len(), |at| items.get(at).is_some_and(is_work));
+        }
+
+        fn work(&self) -> Work {
+            self.t.work(&self.folds)
+        }
+
+        /// Open or close the group holding item `at`.
+        fn choose(&mut self, at: usize, open: bool) {
+            let group = self
+                .work()
+                .groups
+                .into_iter()
+                .find(|group| group.items.contains(&at));
+            self.folds.set(group.expect("a work item").items, open);
+        }
+
+        /// Every heading in full, each open group's behind a `+`.
+        fn headings(&self) -> Vec<String> {
+            self.work()
+                .groups
+                .iter()
+                .map(|group| {
+                    let open = if group.open == Some(true) { "+" } else { "" };
+                    format!("{open}{}", group.summary.text())
+                })
+                .collect()
+        }
+    }
+
+    fn headings(events: impl IntoIterator<Item = Event>) -> Vec<String> {
+        Viewer::live(events).headings()
+    }
+
+    // ---- Headings ---------------------------------------------------------------------------------------------------
+
+    /// Why: the design's own example is what the user approved, so its headings are the ones to get right.
+    ///
+    /// Spec: the example's one group counts its calls while the agent works, adds the failure once it happens and
+    /// keeps it when the retry succeeds, and settles on the turn's time at the turn's end and not at the answer.
+    /// Divided by a message and a decision, the two groups keep their own counts and the last one names the turn's
+    /// time. A turn that failed keeps its counts, and an answer without work has no heading at all.
+    #[test]
+    fn the_approved_examples_get_the_headings_they_were_approved_with() {
+        let at = |trace: Trace, seconds: u64| {
+            let mut viewer = Viewer::default();
+            viewer.apply(trace.snapshot(seconds * 1000));
+            viewer.headings()
+        };
+        let answer = || Trace::answer(1_000_000, false);
+        for (seconds, heading) in [
+            (4, "Thinking"),
+            (5, "1 read"),
+            (11, "7 reads"),
+            (16, "13 reads · 1 command"),
+            (23, "13 reads · 2 commands · 1 failed"),
+            (50, "15 reads · 4 commands · 2 tool calls · 1 failed"),
+            (51, "Worked for 48s · 1 failed command"),
+        ] {
+            assert_eq!(at(answer(), seconds), [heading], "at {seconds} s");
+        }
+        assert_eq!(at(answer(), 3), [""; 0], "a turn alone is no work");
+        assert_eq!(at(Trace::answer(1_000_000, true), 51), ["Worked for 48s"]);
+        let first = "3 reads · 1 command · 1 failed";
+        let split = || Trace::split(1_000_000);
+        assert_eq!(at(split(), 16), [first], "the request waits outside");
+        assert_eq!(at(split(), 30), [first, "1 command"]);
+        assert_eq!(at(split(), 51), [first, "1 command · Turn 48s"]);
+        assert_eq!(
+            at(Trace::failure(1_000_000), 24),
+            ["13 reads · 2 commands · 1 failed"]
+        );
+        let mut chat = Viewer::default();
+        chat.apply(Trace::chat(1_000_000).snapshot(END));
+        assert_eq!(chat.work(), Work::default());
+    }
+
+    /// Why: the heading is the only line a folded group leaves, so each part has to be right in number and wording.
+    ///
+    /// Spec: calls count by their kind in a fixed order, with everything that isn't a read, a search or a command in
+    /// the last count. Thoughts alone never carry a count or a time of their own. The settled heading names commands
+    /// only when nothing else failed.
+    #[test]
+    fn a_heading_counts_by_kind_and_names_what_failed() {
+        use ToolKind::*;
+        let kinds = [
+            Other, Execute, Search, Read, Edit, Delete, Move, Think, Fetch,
+        ];
+        let every: Vec<Event> = kinds
+            .iter()
+            .enumerate()
+            .flat_map(|(n, &kind)| done(&n.to_string(), kind))
+            .collect();
+        assert_eq!(
+            headings(every),
+            ["1 read · 1 search · 1 command · 6 tool calls"]
+        );
+        for (events, heading) in [
+            (
+                failed("a", Execute).to_vec(),
+                "Worked for 48s · 1 failed command",
+            ),
+            (failed("a", Edit).to_vec(), "Worked for 48s · 1 failed call"),
+            (
+                [failed("a", Execute), failed("b", Execute)].concat(),
+                "Worked for 48s · 2 failed commands",
+            ),
+            (
+                [failed("a", Execute), failed("b", Read)].concat(),
+                "Worked for 48s · 2 failed calls",
+            ),
+            (vec![think("a")], "Worked for 48s"),
+        ] {
+            let turn = [vec![begin(1)], events, vec![reply(), end(1)]].concat();
+            assert_eq!(headings(turn), [heading]);
+        }
+        assert_eq!(headings([think("a"), reply()]), ["Thinking details"]);
+        let cancelled = [start("a", Execute), finish("a", ToolOutcome::Cancelled)];
+        assert_eq!(headings(cancelled), ["1 command"]);
+    }
+
+    /// Why: `1m 3s` beside `1m 13s` reads as a slip, and nobody needs the seconds of an hour (R-3WY57).
+    ///
+    /// Spec: seconds alone below a minute, padded beside minutes, and left out from an hour up.
+    #[test]
+    fn a_settled_time_is_short_and_padded() {
+        for (seconds, words) in [
+            (0, "0s"),
+            (48, "48s"),
+            (59, "59s"),
+            (60, "1m 00s"),
+            (63, "1m 03s"),
+            (3_599, "59m 59s"),
+            (3_600, "1h 00m"),
+            (3_779, "1h 02m"),
+            (90_000, "25h 00m"),
+        ] {
+            assert_eq!(compact(Duration::from_secs(seconds)), words);
+        }
+        assert_eq!(compact(Duration::from_millis(999)), "0s");
+    }
+
+    /// Why: two groups on either side of something the user should see must never close up over it.
+    ///
+    /// Spec: every kind of item that isn't work divides the work around it, a notice that isn't drawn included.
+    #[test]
+    fn everything_but_work_divides_it() {
+        let read = |id| done(id, ToolKind::Read).to_vec();
+        for middle in [
+            vec![prompt("steer")],
+            vec![reply()],
+            reject("other").to_vec(),
+            vec![notice(NoticeKind::CheckoutPrep, "hidden once ready")],
+            vec![notice(NoticeKind::Warning, "careful")],
+            vec![notice(NoticeKind::OutputLost, "lost")],
+            vec![Event::OutputGap { omitted: None }],
+            vec![restart()],
+            vec![begin(1)],
+            vec![stopped(1, StopReason::EndTurn, None)],
+            vec![Event::Exited {
+                code: Some(0),
+                signal: None,
+            }],
+        ] {
+            let events = [read("a"), middle.clone(), read("b")].concat();
+            assert_eq!(headings(events), ["1 read", "1 read"], "{middle:?}");
+        }
+        let joined = [read("a"), vec![think("t")], read("b")].concat();
+        assert_eq!(headings(joined), ["2 reads"]);
+    }
+
+    // ---- Turns ------------------------------------------------------------------------------------------------------
+
+    /// Why: a time next to the wrong work is worse than none.
+    ///
+    /// Spec: only the end of the turn that was started settles its groups, only a normal one, and only with a time that
+    /// was measured. Work outside any turn gets none. Another turn's end leaves the running turn alone.
+    #[test]
+    fn a_turns_time_goes_to_its_own_work_or_nowhere() {
+        let work = || done("a", ToolKind::Read).to_vec();
+        let turn = |last: Event| [vec![begin(1)], work(), vec![last]].concat();
+        assert_eq!(headings(turn(end(1))), ["Worked for 48s"]);
+        assert_eq!(
+            headings(turn(stopped(1, StopReason::EndTurn, None))),
+            ["1 read"],
+            "no end time"
+        );
+        use StopReason::*;
+        for reason in [MaxTokens, MaxTurnRequests, Refusal, Cancelled, Error] {
+            let stop = stopped(1, reason, Some(148_000));
+            assert_eq!(headings(turn(stop)), ["1 read"], "{reason:?}");
+        }
+        assert_eq!(headings(turn(end(2))), ["1 read"], "another turn's end");
+        let late = [turn(end(1)), done("b", ToolKind::Read).to_vec()].concat();
+        assert_eq!(headings(late.clone()), ["Worked for 48s", "1 read"]);
+        let next = [late, vec![end(2)]].concat();
+        assert_eq!(headings(next), ["Worked for 48s", "1 read"]);
+        let another = [turn(end(2)), vec![end(1)]].concat();
+        assert_eq!(headings(another), ["Worked for 48s"], "still its own turn");
+        let interrupted = [
+            turn(begin(2)),
+            done("b", ToolKind::Search).to_vec(),
+            vec![end(2)],
+        ]
+        .concat();
+        assert_eq!(headings(interrupted), ["1 read", "Worked for 48s"]);
+    }
+
+    /// Why: a turn that ends with nothing to show for it must still say that it ended (R-P2FZ3).
+    ///
+    /// Spec: a normal end is empty with neither work nor a reply in its turn. A prompt, a notice or an answered request
+    /// doesn't count as either. An end whose start was cut or whose turn lost output is never called empty, since
+    /// what is missing may be what the turn did.
+    #[test]
+    fn only_a_turn_with_neither_work_nor_reply_ends_empty() {
+        let empty = |events: Vec<Event>| Viewer::live(events).work().empty_ends;
+        assert_eq!(empty(vec![begin(1), end(1)]), [1]);
+        assert_eq!(empty(vec![begin(1), prompt("more"), end(1)]), [2]);
+        let unmeasured = stopped(1, StopReason::EndTurn, None);
+        assert_eq!(empty(vec![begin(1), unmeasured]), [1]);
+        assert_eq!(empty(vec![begin(1), reply(), end(1)]), [0; 0]);
+        assert_eq!(empty(vec![begin(1), think("t"), end(1)]), [0; 0]);
+        let cancelled = stopped(1, StopReason::Cancelled, None);
+        assert_eq!(empty(vec![begin(1), cancelled]), [0; 0]);
+        let undated = || stopped(1, StopReason::EndTurn, None);
+        let gap = vec![begin(1), Event::OutputGap { omitted: None }, undated()];
+        assert_eq!(empty(gap), [0; 0]);
+        assert_eq!(
+            empty([vec![begin(1)], lose(1).to_vec(), vec![undated()]].concat()),
+            [0; 0]
+        );
+        let events = [begin(1), reply(), end(1)];
+        let mut cut = Viewer::default();
+        cut.apply(replay(&events, 2, None));
+        assert_eq!(cut.work().empty_ends, [0; 0]);
+    }
+
+    /// Why: the oldest history goes first, so a long turn loses its start while its end is still to come.
+    ///
+    /// Spec: work at the cut is marked partial and never claims to be all its turn did. A snapshot that names the
+    /// running turn still lets its end be measured, so the turn's last group carries the time. One cut after the turn
+    /// ended has no time to give. The cut work is never taken for the next turn's.
+    #[test]
+    fn a_cut_turn_keeps_its_counts_and_only_a_time_it_can_prove() {
+        let events = [
+            vec![begin(1)],
+            done("a", ToolKind::Read).to_vec(),
+            done("b", ToolKind::Read).to_vec(),
+            vec![reply()],
+            done("c", ToolKind::Execute).to_vec(),
+            vec![end(1)],
+        ]
+        .concat();
+        let running = ActiveTurn {
+            turn: 1,
+            started_at_ms: 100_000,
+            uncertain: false,
+        };
+        let last = events.len() - 1;
+        let mut during = Viewer::default();
+        during.apply(replay(&events[..last], 3, Some(running)));
+        assert_eq!(during.headings(), ["1 read · partial", "1 command"]);
+        during.apply(events[last].clone());
+        assert_eq!(
+            during.headings(),
+            ["1 read · partial", "1 command · Turn 48s"]
+        );
+        let mut one = Viewer::default();
+        one.apply(replay(&events[..last], 6, Some(running)));
+        one.apply(events[last].clone());
+        assert_eq!(one.headings(), ["1 command · partial · Turn 48s"]);
+        let mut after = Viewer::default();
+        after.apply(replay(&events, 3, None));
+        assert_eq!(after.headings(), ["1 read · partial", "1 command"]);
+        let next = [events, vec![prompt("next"), begin(2)]].concat();
+        let running = ActiveTurn {
+            turn: 2,
+            started_at_ms: 200_000,
+            uncertain: false,
+        };
+        let mut next_turn = Viewer::default();
+        next_turn.apply(replay(&next, 3, Some(running)));
+        next_turn.apply(end(2));
+        assert_eq!(next_turn.headings(), ["1 read · partial", "1 command"]);
+    }
+
+    /// Why: a local trim drops the oldest items too, but keeps the turn itself, so a long turn's time survives it.
+    ///
+    /// Spec: after a trim takes the turn's start and the first of its work, the group left counts what is left, is
+    /// partial, keeps the user's choice and carries the turn's time as the turn's.
+    #[test]
+    fn a_trim_leaves_a_partial_group_with_its_turns_time() {
+        let mut viewer = Viewer::live(
+            [
+                vec![begin(1), think(&"x".repeat(MAX_ITEM_BYTES))],
+                done("a", ToolKind::Read).to_vec(),
+            ]
+            .concat(),
+        );
+        viewer.choose(viewer.t.items.len() - 1, true);
+        assert_eq!(viewer.headings(), ["+1 read · partial"], "the thought went");
+        for event in done("b", ToolKind::Read) {
+            viewer.apply(event);
+        }
+        assert_eq!(viewer.headings(), ["+2 reads · partial"]);
+        viewer.apply(end(1));
+        assert_eq!(viewer.headings(), ["+2 reads · partial · Turn 48s"]);
+        // Notices kept ahead of the cut don't make the work after them whole.
+        let mut starting = Viewer::default();
+        let Event::Snapshot(mut state) = snapshot(vec![], None, vec![]) else {
+            unreachable!()
+        };
+        state.phase = DirectAgentPhase::Starting;
+        starting.apply(Event::Snapshot(state));
+        starting.apply(notice(NoticeKind::CheckoutPrep, "cloning"));
+        starting.apply(prompt(&"x".repeat(MAX_ITEM_BYTES)));
+        starting.apply(start("a", ToolKind::Read));
+        assert_eq!(
+            starting.t.items.len(),
+            2,
+            "the premise: only the prompt went"
+        );
+        assert_eq!(starting.headings(), ["1 read · partial"]);
+    }
+
+    /// Why: a normal end cancels what still runs, except when a new prompt takes over. Then the old call goes on, and
+    /// the settled heading would hide that it never reported back.
+    ///
+    /// Spec: a call without an outcome adds to the unfinished count once its turn ended normally, until it finishes. It
+    /// adds nothing while its turn runs, after an abnormal end, when output was lost since, when a running turn's
+    /// continuity is lost, live or as a snapshot tells it, or once the agent is gone. A turn that lost output before
+    /// the call started says nothing of it either, also to a viewer that attaches after the end. If a cut took the
+    /// turn's start, only the turn's measured time shows that nothing was lost.
+    #[test]
+    fn a_call_is_unfinished_only_while_nothing_can_have_hidden_its_end() {
+        let running = vec![begin(1), start("a", ToolKind::Execute)];
+        assert_eq!(headings(running.clone()), ["1 command"]);
+        let over = [running.clone(), vec![end(1)]].concat();
+        let shown = ["Worked for 48s · 1 unfinished"];
+        assert_eq!(headings(over.clone()), shown);
+        let after = |more: Vec<Event>| headings([over.clone(), more].concat());
+        assert_eq!(after(vec![prompt("next"), begin(2)]), shown);
+        assert_eq!(
+            after(vec![begin(2), finish("a", ToolOutcome::Failed)]),
+            ["Worked for 48s · 1 failed command"]
+        );
+        let settled = ["Worked for 48s"];
+        assert_eq!(
+            after(vec![begin(2), Event::TurnUncertain { turn: 2 }]),
+            settled
+        );
+        assert_eq!(
+            after(vec![
+                begin(2),
+                Event::TurnUncertain { turn: 2 },
+                stopped(2, StopReason::Cancelled, None)
+            ]),
+            settled
+        );
+        assert_eq!(after(vec![notice(NoticeKind::OutputLost, "lost")]), settled);
+        assert_eq!(after(vec![Event::OutputGap { omitted: None }]), settled);
+        assert_eq!(after(vec![restart()]), settled);
+        let gone = Event::Exited {
+            code: None,
+            signal: None,
+        };
+        assert_eq!(after(vec![gone]), settled);
+        let failed = Event::PhaseChanged {
+            phase: DirectAgentPhase::SessionLost,
+        };
+        assert_eq!(after(vec![failed]), settled);
+        let stop = stopped(1, StopReason::Cancelled, Some(148_000));
+        assert_eq!(headings([running, vec![stop]].concat()), ["1 command"]);
+        // A steering prompt can end a turn while a call that started after the loss still runs.
+        let lossy = [
+            vec![begin(1)],
+            lose(1).to_vec(),
+            vec![start("a", ToolKind::Execute)],
+            vec![stopped(1, StopReason::EndTurn, None), prompt("steer")],
+        ]
+        .concat();
+        assert_eq!(headings(lossy.clone()), ["1 command"]);
+        for (from, heading) in [(0, "1 command"), (3, "1 command · partial")] {
+            let mut late = Viewer::default();
+            late.apply(replay(&lossy, from, None));
+            assert_eq!(late.headings(), [heading], "cut at {from}");
+        }
+        let mut cut = Viewer::default();
+        let named = ActiveTurn {
+            turn: 1,
+            started_at_ms: 100_000,
+            uncertain: false,
+        };
+        cut.apply(replay(&over[..2], 1, Some(named)));
+        cut.apply(end(1));
+        assert_eq!(
+            cut.headings(),
+            ["1 command · partial · 1 unfinished · Turn 48s"]
+        );
+        // The snapshot's word for the running turn is all that is left of a loss whose notice was cut.
+        let next = [over, vec![begin(2)]].concat();
+        for (uncertain, heading) in [(false, shown), (true, settled)] {
+            let turn = ActiveTurn {
+                turn: 2,
+                started_at_ms: 200_000,
+                uncertain,
+            };
+            let mut viewer = Viewer::default();
+            viewer.apply(replay(&next, 0, Some(turn)));
+            assert_eq!(viewer.headings(), heading);
+            viewer.apply(end(2));
+            assert_eq!(viewer.headings(), heading, "and once that turn is over");
+        }
+    }
+
+    /// Why: after lost output nobody can say how long the turn took, or that the agent still thinks.
+    ///
+    /// Spec: a loss in the turn, with or without a notice, leaves its counts and no time, live and for a viewer that
+    /// attaches before the turn's end. `Thinking` is only ever said of the newest group, and only while a turn runs:
+    /// a thought that comes after the end, or ends a loaded history, is no sign that the agent is still at it.
+    #[test]
+    fn lost_output_takes_the_turns_time_and_the_thinking_with_it() {
+        let begun = vec![begin(1), think("hm")];
+        assert_eq!(headings(begun.clone()), ["Thinking"]);
+        let lost = [begun.clone(), vec![Event::TurnUncertain { turn: 1 }]].concat();
+        assert_eq!(headings(lost.clone()), ["Thinking details"]);
+        assert_eq!(
+            headings([lost, vec![end(1)]].concat()),
+            ["Thinking details"]
+        );
+        let turn = ActiveTurn {
+            turn: 1,
+            started_at_ms: 100_000,
+            uncertain: true,
+        };
+        let mut viewer = Viewer::default();
+        viewer.apply(replay(&begun, 0, Some(turn)));
+        viewer.apply(end(1));
+        assert_eq!(viewer.headings(), ["Thinking details"]);
+        let later = [begun, vec![reply(), think("again")]].concat();
+        assert_eq!(headings(later), ["Thinking details", "Thinking"]);
+        let after = [begin(1), reply(), end(1), think("late")];
+        assert_eq!(headings(after), ["Thinking details"]);
+        let mut loaded = Viewer::default();
+        loaded.apply(replay(&[prompt("before"), think("hm")], 0, None));
+        assert_eq!(loaded.headings(), ["Thinking details"]);
+        // A heading with counts says nothing of thinking, so it must not change with it.
+        let call = [vec![begin(1)], done("a", ToolKind::Read).to_vec()].concat();
+        let thinking = [call.clone(), vec![think("t")]].concat();
+        assert_eq!(
+            Viewer::live(call).work().groups[0].summary,
+            Viewer::live(thinking).work().groups[0].summary
+        );
+    }
+
+    // ---- Calls ------------------------------------------------------------------------------------------------------
+
+    /// Why: Antigravity's calls may be announced again while they run, and a heading that grew each time would
+    /// overstate the work.
+    ///
+    /// Spec: a running call counts once, where it first shows, with the outcome of its newest report. A group with
+    /// nothing but repeats says there are details. A start under the ID of a finished call is a new call, and so is one
+    /// after a Restart. A finish for a call that isn't there adds nothing.
+    #[test]
+    fn a_call_counts_once_where_it_first_shows() {
+        let run = || start("a", ToolKind::Execute);
+        let fails = || finish("a", ToolOutcome::Failed);
+        assert_eq!(
+            headings([run(), run(), fails(), fails()]),
+            ["1 command · 1 failed"]
+        );
+        assert_eq!(
+            headings([run(), prompt("steer"), run(), fails()]),
+            ["1 command · 1 failed", "Tool details"]
+        );
+        assert_eq!(
+            headings([run(), fails(), run()]),
+            ["2 commands · 1 failed"],
+            "an ID an older supervisor used twice"
+        );
+        assert_eq!(
+            headings([run(), restart(), run()]),
+            ["1 command", "1 command"]
+        );
+        assert_eq!(headings([begin(1), fails()]), [""; 0]);
+        // The first report was cut, so the call counts where it shows now.
+        let events = [run(), prompt("steer"), run(), fails()];
+        let mut cut = Viewer::default();
+        cut.apply(replay(&events, 2, None));
+        assert_eq!(cut.headings(), ["1 command · partial · 1 failed"]);
+    }
+
+    /// Why: a user who said no doesn't need an alarm about the call that then didn't run.
+    ///
+    /// Spec: a rejected call that is reported as failed isn't a failure, whether the user rejected it before its start,
+    /// while it ran or after it failed. The rejection holds within its own run. Once a cut took the user's answer, the
+    /// reported outcome counts.
+    #[test]
+    fn a_rejected_call_is_no_failure() {
+        let fails = || failed("a", ToolKind::Edit).to_vec();
+        let no = || reject("a").to_vec();
+        assert_eq!(headings([no(), fails()].concat()), ["1 tool call"]);
+        assert_eq!(headings([fails(), no()].concat()), ["1 tool call"]);
+        let during = [
+            vec![start("a", ToolKind::Edit)],
+            no(),
+            vec![finish("a", ToolOutcome::Failed)],
+        ];
+        assert_eq!(headings(during.concat()), ["1 tool call"]);
+        let again = [no(), fails(), vec![restart()], fails()].concat();
+        let shown = ["1 tool call", "1 tool call · 1 failed"];
+        assert_eq!(headings(again.clone()), shown);
+        let mut cut = Viewer::default();
+        cut.apply(replay(&again, 2, None));
+        assert_eq!(
+            cut.headings(),
+            ["1 tool call · partial · 1 failed", shown[1]]
+        );
+    }
+
+    /// Why: a call can fail after the next prompt went out, when its group is far up and nothing else in it changes.
+    ///
+    /// Spec: the late outcome changes the heading of the group the call is in, and only that one. The turn it belongs
+    /// to stays over.
+    #[test]
+    fn a_late_outcome_amends_the_group_the_call_is_in() {
+        let mut viewer = Viewer::live(
+            [
+                vec![begin(1), think("t"), start("a", ToolKind::Execute), end(1)],
+                vec![prompt("next"), begin(2), start("b", ToolKind::Read)],
+            ]
+            .concat(),
+        );
+        let before = viewer.work();
+        viewer.apply(finish("a", ToolOutcome::Failed));
+        let after = viewer.work();
+        assert_eq!(
+            viewer.headings(),
+            ["Worked for 48s · 1 failed command", "1 read"]
+        );
+        assert_ne!(before.groups[0].summary, after.groups[0].summary);
+        assert_eq!(before.groups[1], after.groups[1]);
+        viewer.apply(Event::ToolCallUpdated {
+            id: "a".into(),
+            title: None,
+            locations: None,
+            body: Some(vec![ToolBody::Text {
+                text: "more".into(),
+            }]),
+        });
+        assert_eq!(viewer.work(), after, "output alone changes no heading");
+    }
+
+    // ---- Choices ----------------------------------------------------------------------------------------------------
+
+    /// Why: a group the user opened must stay open while it grows, and through whatever takes part of it away
+    /// (R-W4Y0S). A choice about one piece of work must not open another.
+    ///
+    /// Spec: work added to an open group joins it, and work after a boundary doesn't. Any call or thought left after a
+    /// cut brings the choice back, a Restart later on or not. A thought cut from its turn names nothing to match, so it
+    /// starts folded.
+    #[test]
+    fn a_choice_follows_the_work_that_is_left() {
+        let mut events = vec![begin(1), think("t"), start("a", ToolKind::Read)];
+        let mut viewer = Viewer::live(events.clone());
+        viewer.choose(1, true);
+        let more = [
+            start("b", ToolKind::Read),
+            reply(),
+            start("c", ToolKind::Read),
+        ];
+        for event in more {
+            viewer.apply(event.clone());
+            events.push(event);
+        }
+        assert_eq!(viewer.headings(), ["+2 reads", "1 read"]);
+        for (from, headings) in [
+            (0, ["+2 reads", "1 read"]),
+            (2, ["+2 reads · partial", "1 read"]),
+            (3, ["+1 read · partial", "1 read"]),
+        ] {
+            let cut = viewer.reattached(replay(&events, from, None));
+            assert_eq!(cut.headings(), headings, "cut at {from}");
+        }
+
+        let mut thoughts = vec![begin(1), think("t"), reply()];
+        let mut viewer = Viewer::live(thoughts.clone());
+        viewer.choose(1, true);
+        // The new run numbers its turns from one again.
+        let again = Event::TurnStarted {
+            turn: 1,
+            started_at_ms: 900_000,
+        };
+        for event in [restart(), again, think("t")] {
+            viewer.apply(event.clone());
+            thoughts.push(event);
+        }
+        assert_eq!(viewer.headings(), ["+Thinking details", "Thinking"]);
+        let running = ActiveTurn {
+            turn: 1,
+            started_at_ms: 900_000,
+            uncertain: false,
+        };
+        let whole = viewer.reattached(replay(&thoughts, 0, Some(running)));
+        assert_eq!(whole.headings(), viewer.headings());
+        let orphan = viewer.reattached(replay(&thoughts, 1, Some(running)));
+        assert_eq!(
+            orphan.headings(),
+            ["Thinking details · partial", "Thinking"]
+        );
+    }
+
+    /// Why: calls saved by an older supervisor can share an ID, and a cut takes the oldest of them.
+    ///
+    /// Spec: matched from the newest end, each group keeps its own choice after the cut.
+    #[test]
+    fn a_reused_id_keeps_each_groups_own_choice_across_a_cut() {
+        let read = || done("a", ToolKind::Read).to_vec();
+        let events = [read(), vec![reply()], read(), vec![reply()], read()].concat();
+        let mut viewer = Viewer::live(events.clone());
+        viewer.choose(0, false);
+        viewer.choose(2, true);
+        assert_eq!(viewer.headings(), ["1 read", "+1 read", "1 read"]);
+        let cut = viewer.reattached(replay(&events, 3, None));
+        assert_eq!(cut.headings(), ["+1 read · partial", "1 read"]);
+    }
+
+    /// Why: a snapshot leaves out what was only said to viewers at the time, so two groups can come back side by side.
+    /// Joining an open one and one the user closed would undo one of the choices.
+    ///
+    /// Spec: neighbours with opposite choices stay two groups, each with its own heading. An undecided neighbour joins
+    /// the one it touches.
+    #[test]
+    fn opposite_choices_keep_neighbours_apart() {
+        let work = |id| done(id, ToolKind::Read).to_vec();
+        let refused = || Event::PromptRefused {
+            prompt_id: "p".into(),
+            text: "no".into(),
+        };
+        let apart = [vec![begin(1)], work("a"), vec![refused()], work("b")];
+        let mut viewer = Viewer::live(apart.concat());
+        viewer.choose(1, true);
+        let joined = [vec![begin(1)], work("a"), work("b"), vec![end(1)]].concat();
+        let rejoined = || replay(&joined, 0, None);
+        assert_eq!(
+            viewer.reattached(rejoined()).headings(),
+            ["+Worked for 48s"]
+        );
+        viewer.choose(3, false);
+        assert_eq!(
+            viewer.reattached(rejoined()).headings(),
+            ["+1 read", "1 read · Turn 48s"]
+        );
+    }
+
+    // ---- Any order of events ----------------------------------------------------------------------------------------
+
+    /// What the generator knows about one call, kept apart from the model.
+    struct Known {
+        id: String,
+        run: usize,
+        failed: bool,
+        running: bool,
+    }
+
+    /// Why: the examples above can't cover every order events arrive in, and a heading that depended on the way there
+    /// would change when the user reattaches.
+    ///
+    /// Spec: over several hundred short conversations with a fixed seed, after every event, a live viewer, one that
+    /// attached some time ago and one that attaches just then show the same groups with the same choices. Together the
+    /// headings count every call and every failure once, as told by a separate tally. No turn's time shows twice, and no
+    /// two neighbouring groups could have been one. Two viewers that both start from the same cut agree on everything
+    /// but what only the one that saw the turn end can know: its time and what it left unfinished.
+    #[test]
+    fn any_order_of_events_reads_the_same_live_and_replayed() {
+        // A small fixed generator, so a failure's seed is enough to repeat it.
+        struct Dice(u64);
+        impl Dice {
+            fn roll(&mut self, sides: usize) -> usize {
+                self.0 ^= self.0 << 13;
+                self.0 ^= self.0 >> 7;
+                self.0 ^= self.0 << 17;
+                usize::try_from(self.0 % sides as u64).unwrap()
+            }
+        }
+        for seed in 1..=300u64 {
+            let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let mut events = Vec::new();
+            let mut viewer = Viewer::default();
+            let mut known: Vec<Known> = Vec::new();
+            let mut rejected = HashSet::<(usize, String)>::new();
+            let (mut run, mut turns, mut ends) = (0, 0, 0);
+            let mut active: Option<ActiveTurn> = None;
+            let mut earlier: Option<Viewer> = None;
+            let mut cut: Option<(usize, Viewer)> = None;
+            for step in 0..40 {
+                let id = ["a", "b", "c", "d"][dice.roll(4)].to_owned();
+                let next = match dice.roll(17) {
+                    0..=3 => {
+                        let kinds = [ToolKind::Read, ToolKind::Execute, ToolKind::Edit];
+                        let running = known
+                            .iter()
+                            .any(|call| call.run == run && call.id == id && call.running);
+                        if !running {
+                            known.push(Known {
+                                id: id.clone(),
+                                run,
+                                failed: false,
+                                running: true,
+                            });
+                        }
+                        vec![start(&id, kinds[dice.roll(3)])]
+                    }
+                    4..=6 => {
+                        let failed = dice.roll(2) == 0;
+                        // Updates go to the newest call with the ID, an earlier run's too when there is no other.
+                        if let Some(call) = known.iter_mut().rfind(|call| call.id == id) {
+                            call.failed = failed;
+                            call.running = false;
+                        }
+                        vec![finish(
+                            &id,
+                            if failed {
+                                ToolOutcome::Failed
+                            } else {
+                                ToolOutcome::Completed
+                            },
+                        )]
+                    }
+                    7 | 8 => vec![think("t")],
+                    9 => vec![reply()],
+                    10 => vec![prompt("p")],
+                    11 => {
+                        rejected.insert((run, id.clone()));
+                        reject(&id).to_vec()
+                    }
+                    12 | 13 => {
+                        if let Some(turn) = active.take() {
+                            let at = (!turn.uncertain).then_some(turn.started_at_ms + 48_000);
+                            ends += usize::from(at.is_some());
+                            vec![stopped(turn.turn, StopReason::EndTurn, at)]
+                        } else {
+                            turns += 1;
+                            active = Some(ActiveTurn {
+                                turn: turns,
+                                started_at_ms: turns * 100_000,
+                                uncertain: false,
+                            });
+                            vec![begin(turns)]
+                        }
+                    }
+                    14 => {
+                        if let Some(turn) = &mut active {
+                            turn.uncertain = true;
+                        }
+                        vec![Event::OutputGap { omitted: Some(1) }]
+                    }
+                    15 => match &mut active {
+                        Some(turn) => {
+                            turn.uncertain = true;
+                            lose(turn.turn).to_vec()
+                        }
+                        None => vec![],
+                    },
+                    _ if dice.roll(3) == 0 => {
+                        run += 1;
+                        active = None;
+                        for call in &mut known {
+                            call.running = false;
+                        }
+                        vec![restart()]
+                    }
+                    _ => vec![notice(NoticeKind::Info, "n")],
+                };
+                for event in next {
+                    for viewer in [Some(&mut viewer), earlier.as_mut()].into_iter().flatten() {
+                        viewer.apply(event.clone());
+                    }
+                    if let Some((_, viewer)) = &mut cut {
+                        viewer.apply(event.clone());
+                    }
+                    events.push(event);
+                }
+                let groups = viewer.work().groups;
+                if !groups.is_empty() && dice.roll(4) == 0 {
+                    let group = &groups[dice.roll(groups.len())];
+                    // A choice about nothing but a thought of no known turn doesn't outlast a replay.
+                    let named = |item| super::super::identity(item).is_some();
+                    if viewer.t.items[group.items.clone()].iter().any(named) {
+                        let (item, open) = (group.items.start, dice.roll(2) == 0);
+                        viewer.choose(item, open);
+                        if let Some(earlier) = &mut earlier {
+                            earlier.choose(item, open);
+                        }
+                    }
+                }
+                let at = format!("seed {seed}, step {step}: {events:?}");
+                let work = viewer.work();
+                let fresh = viewer.reattached(replay(&events, 0, active));
+                assert_eq!(work, fresh.work(), "{at}");
+                if let Some(earlier) = &earlier {
+                    assert_eq!(work, earlier.work(), "attached earlier, {at}");
+                }
+                if let Some((from, cut)) = &cut {
+                    let known = |mut work: Work| {
+                        for group in &mut work.groups {
+                            group.summary.span = None;
+                            group.summary.unfinished = 0;
+                        }
+                        work
+                    };
+                    let mut fresh = Viewer::default();
+                    fresh.apply(replay(&events, *from, active));
+                    assert_eq!(
+                        known(cut.work()),
+                        known(fresh.work()),
+                        "cut at {from}, {at}"
+                    );
+                }
+                if dice.roll(12) == 0 {
+                    earlier = Some(fresh);
+                    let from = 1 + dice.roll(events.len().max(1));
+                    let mut viewer = Viewer::default();
+                    if from <= events.len() {
+                        viewer.apply(replay(&events, from, active));
+                        cut = Some((from, viewer));
+                    }
+                }
+
+                let sum = |of: fn(&Summary) -> usize| -> usize {
+                    work.groups.iter().map(|group| of(&group.summary)).sum()
+                };
+                let calls = sum(|s| s.reads + s.searches + s.commands + s.others);
+                assert_eq!(calls, known.len(), "{at}");
+                let failures = known
+                    .iter()
+                    .filter(|call| call.failed && !rejected.contains(&(call.run, call.id.clone())));
+                assert_eq!(sum(|s| s.failed), failures.count(), "{at}");
+                assert!(sum(|s| usize::from(s.span.is_some())) <= ends, "{at}");
+                for pair in work.groups.windows(2) {
+                    let apart = pair[0].items.end < pair[1].items.start;
+                    let opposite = pair[0].open.zip(pair[1].open).is_some_and(|(a, b)| a != b);
+                    assert!(apart || opposite, "{at}");
+                }
+            }
+        }
+    }
+
+    /// Why: how one item reads must not depend on which key its choice is kept under.
+    ///
+    /// Spec: only a call and a thought of a known turn have an identity that outlives a replay.
+    #[test]
+    fn only_calls_and_thoughts_of_a_known_turn_can_be_matched_again() {
+        let viewer = Viewer::live([
+            think("no turn"),
+            begin(1),
+            think("t"),
+            start("a", ToolKind::Read),
+            reply(),
+        ]);
+        let named: Vec<_> = viewer
+            .t
+            .items
+            .iter()
+            .filter_map(super::super::identity)
+            .collect();
+        assert_eq!(named.len(), 2);
+        assert!(matches!(named[0], FoldKey::Thought { turn: Some(_), .. }));
+        assert_eq!(named[1], FoldKey::Tool("a".into()));
+    }
+}
