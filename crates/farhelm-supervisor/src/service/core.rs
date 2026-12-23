@@ -14694,9 +14694,11 @@ impl Supervisor {
     /// launch with no terminal to probe refuses. When the screen showed
     /// no tabs, any open tab refuses, even beside a running agent the
     /// user agreed to stop. That Delete can still recover an unreadable
-    /// main terminal whose runtime knows the host process it adopted.
-    /// For a main placeholder, check what serves its socket now.
-    /// Uncertainty about any tab or recorded host still refuses.
+    /// main terminal whose handle knows the host process it adopted, also
+    /// after a re-adoption failed; what serves that terminal's socket now
+    /// is then neither checked nor touched. For a main startup placeholder,
+    /// which has no such process, check what serves its socket now.
+    /// Uncertainty about any tab or other recorded host still refuses.
     ///
     /// The listing alone misses recorded hosts no runtime holds. Delete
     /// ends those too, including an earlier generation's agent and a tab
@@ -14819,9 +14821,11 @@ impl Supervisor {
                 None,
             ));
         }
-        // A placeholder can still report unavailable long after the host
-        // starts answering. With consent to end the agent, let session_hosts
-        // settle its socket and count any tab there.
+        // A startup placeholder can still report unavailable long after the
+        // host starts answering. With consent to end the agent, let
+        // session_hosts settle its socket and count any tab there. A handle
+        // that knows its adopted process needs no answer either: Delete ends
+        // that process (`can_defer_main_probe`).
         if let Some(terminal) = entry.terminal.as_ref()
             && !can_defer_main_probe(guard, terminal)
         {

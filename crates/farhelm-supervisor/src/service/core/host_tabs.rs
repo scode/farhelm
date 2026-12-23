@@ -1237,7 +1237,8 @@ impl Supervisor {
     /// host. A readable matching tag is adopted as recovered; a failure
     /// leaves a placeholder with its new reason. A gone host leaves a
     /// finished handle for the reap rather than discarding the tab and
-    /// leaking its record or any process its old runtime adopted.
+    /// leaking its record, any process its old runtime adopted, or the child
+    /// it pinned.
     ///
     /// The caller holds the session's lifecycle claim throughout the probe
     /// and install. That socket was drawn for this tab's start, so a scan
@@ -1256,7 +1257,7 @@ impl Supervisor {
         };
         let placeholder = |reason, peer| HostTab::placeholder(&old.tab_id, socket, reason, peer);
         let gone = || HostTab {
-            host: HostTerminal::gone(socket, old.host.adopted_process()),
+            host: HostTerminal::gone(socket, Some(&old.host)),
             ..old.clone()
         };
         let replacement = match HostRegistry::scan(&self.state_dir, &scan).await {

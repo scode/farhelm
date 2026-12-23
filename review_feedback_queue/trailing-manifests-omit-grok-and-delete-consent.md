@@ -8,7 +8,8 @@ No shipped behavior is wrong today, but three module manifests omit product part
 `f677bd92fbe8e8a2e05117c293808c31e9ce5f61..fca597bcf592c2bdb32b49cc7ac4c7c090312381`, so `scripts/spec-for` does not
 route those rules to future changes: the helm session-list manifest omits `harness-grok`, `sessions-restart`, and
 `crates/farhelm-proto/src/launch` after adding `R-BW23J`, and the supervisor terminal-host and re-adoption manifests
-omit `destructive-consent` and `sessions-delete` after adding no-tabs Delete rules to `R-NNGTQ` and `R-6EKEX`.
+omit `sessions-delete` (and `hosts/CONTRACT.md` also `destructive-consent`) after adding no-tabs Delete rules to
+`R-NNGTQ` and `R-6EKEX`.
 
 ## Details
 
@@ -22,6 +23,10 @@ Rebase note: this originally extended `trailing-module-manifests-under-declare.m
 `crates/farhelm-supervisor/src/hosts/CONTRACT.md` (and the newly split
 `crates/farhelm-supervisor/src/hosts/terminal/CONTRACT.md`), and
 `crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md` still omit these parts and dependency.
+
+Narrowed 2026-12-22: `crates/farhelm-supervisor/src/hosts/terminal/CONTRACT.md` (where `R-NNGTQ` now lives) and
+`crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md` now carry `implements_rules = ["R-9BG71"]`, which
+settles their `destructive-consent` part. `sessions-delete` is still missing from both, and everything else here stands.
 
 ### session_list/CONTRACT.md omits harness-grok, sessions-restart, and crates/farhelm-proto/src/launch after adding R-BW23J
 
@@ -71,8 +76,9 @@ terminal-host or re-adoption code will miss those product contracts. Details:
   `python3 -B scripts/spec-for crates/farhelm-supervisor/src/hosts/terminal.rs crates/farhelm-supervisor/src/service/core/host_handover.rs`
   at `fca597bcf592c2bdb32b49cc7ac4c7c090312381`: neither `CONTRACT/destructive-consent.md` nor
   `CONTRACT/sessions-delete.md` is routed.
-- Fix: Add `"destructive-consent"` and `"sessions-delete"` to `implements` in both
-  `crates/farhelm-supervisor/src/hosts/CONTRACT.md` and
+- Fix: Add `"destructive-consent"` and `"sessions-delete"` to `implements` in
+  `crates/farhelm-supervisor/src/hosts/CONTRACT.md`, and `"sessions-delete"` in
+  `crates/farhelm-supervisor/src/hosts/terminal/CONTRACT.md` and
   `crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`, then run `python3 -B scripts/spec-for check`.
 
 ### Provenance

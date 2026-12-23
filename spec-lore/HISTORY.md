@@ -573,6 +573,13 @@ retired: R-CVE73
   the question opened with, so that a newer one is refused, or showing the change. R-MSEN9 names the gap as an exception
   (R-4DGJ9); source: triage outcome `trailing-bulk-modal-silently-switches-failed-run.md`, question 4, which said "bulk
   modals"; the `bulk-modal-failed-run-spec` plan names the three.
+- 2026-12-22 (R-9BG71): the maintainer chose that Delete and Replace of a session showing no shell tabs go ahead when
+  its main terminal has stopped answering, a failed reconnect included: they end the process Farhelm originally
+  connected to and leave whatever else answers there alone, also when Farhelm's record of starting the terminal is
+  missing. This is an exception to the maintainer's word-for-word confirmation of 2026-12-13 that unreadable recorded
+  hosts still refuse, which otherwise stands. Refusing when a different or unknown process answers there was rejected.
+  Accepted gap: if what answers there now is a shell tab, its shell keeps running after the session is gone (R-NNGTQ);
+  source: the maintainer's planning answers of 2026-12-22 for the `readoption-placeholder-adopted-process` plan.
 
 ## Keyboard focus rulebook
 

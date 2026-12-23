@@ -701,10 +701,12 @@ impl Supervisor {
     /// records: the session's Delete settles it by them, and the next
     /// startup ends it as superseded. Its runtime is stopped either way.
     async fn end_superseded_host(&self, session_id: &str, old: &HostTerminal) {
-        if old.is_placeholder() {
-            // A startup placeholder holds no runtime; Restart refuses an
-            // unreadable host before it gets here. Its records stay for
-            // Delete and the next startup.
+        if old.is_startup_placeholder() {
+            // A startup placeholder adopted no process to end; Restart
+            // refuses an unreadable host before it gets here. Its records
+            // stay for Delete and the next startup. A handle that kept its
+            // adopted process goes on: that process is ended below, never
+            // what serves the socket now.
             return;
         }
         match self
@@ -900,7 +902,7 @@ impl Supervisor {
                 new.socket().display()
             )),
         }
-        if let Some(old) = old.filter(|old| !old.is_placeholder()) {
+        if let Some(old) = old.filter(|old| !old.is_startup_placeholder()) {
             match self.end_launch_host(Some(old), old.socket(), id).await {
                 Ok(()) => self.remove_records_naming(id, old.socket()).await,
                 Err(why) => teardown.push(format!(

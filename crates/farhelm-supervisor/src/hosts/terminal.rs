@@ -1237,11 +1237,12 @@ impl From<ConnectError> for AdoptError {
 /// ([`Self::unavailable`]). An unreadable host ([`Liveness::Unavailable`])
 /// fails probes and provides no status evidence. An unconditional Delete
 /// can still end it. A Delete requiring only that no tabs be open can
-/// also end an adopted main terminal through its pinned host identity.
-/// For a main placeholder, that Delete checks what serves its socket
-/// now (R-NNGTQ). Attach's revalidation uses `PartialEq` (one runtime)
-/// to ask whether a session still has the terminal it resolved before
-/// taking its lock.
+/// also end an adopted main terminal through its pinned host identity,
+/// which a handle keeps through failed re-adoptions. For a main startup
+/// placeholder ([`Self::is_startup_placeholder`]), which has no such
+/// identity, that Delete checks what serves its socket now (R-NNGTQ).
+/// Attach's revalidation uses `PartialEq` (one runtime) to ask whether a
+/// session still has the terminal it resolved before taking its lock.
 #[derive(Clone)]
 pub struct HostTerminal {
     inner: Arc<Inner>,
@@ -1292,7 +1293,12 @@ struct Inner {
     /// The host process this runtime adopted, from the adoption's
     /// connection: see [`HostTerminal::adopted_process`].
     adopted: Option<HostProcess>,
-    /// Made by [`HostTerminal::unavailable`]: no runtime ever ran.
+    /// No runtime drives this handle: it was made by
+    /// [`HostTerminal::unavailable`], [`HostTerminal::unavailable_again`] or
+    /// [`HostTerminal::gone`]. That says nothing about the past. A handle a
+    /// failed re-adoption left had a runtime once, and keeps the process that
+    /// runtime adopted in `adopted`; only one with neither is a startup
+    /// placeholder ([`HostTerminal::is_startup_placeholder`]).
     placeholder: bool,
     /// The host's client tag, as its `Info` gave it at adoption, when this
     /// build reads it: what a host is for (`HostTerminal::tag`).
@@ -1995,13 +2001,21 @@ impl HostTerminal {
         Self::ended(socket, Liveness::Unavailable { reason, peer }, None, None)
     }
 
-    /// A host a retry found gone, retaining any process its earlier runtime
-    /// adopted. A missing socket alone does not prove that process ended:
-    /// a tab's close must still confirm it before removing the tab's record.
+    /// A host a retry found gone, retaining what `old`, the handle the retry
+    /// was for, knows of it: the process its runtime adopted and the child
+    /// that runtime pinned. A missing socket alone does not prove that
+    /// process ended: a tab's close must still confirm it before removing the
+    /// tab's record. The child can outlive its host too, so Delete still
+    /// takes it as a sweep root (R-KQHJK).
     /// This handle runs no terminal task and has no program screen.
     /// Like [`Self::unavailable`], it must be made within a tokio runtime.
-    pub fn gone(socket: &Path, adopted: Option<HostProcess>) -> HostTerminal {
-        Self::ended(socket, Liveness::Gone, adopted, None)
+    pub fn gone(socket: &Path, old: Option<&HostTerminal>) -> HostTerminal {
+        Self::ended(
+            socket,
+            Liveness::Gone,
+            old.and_then(HostTerminal::adopted_process),
+            old.map(HostTerminal::status).as_ref(),
+        )
     }
 
     /// A handle whose state is fixed at `liveness`, with no host and no
@@ -2016,6 +2030,18 @@ impl HostTerminal {
             Path::new("/nonexistent/fixed-test-host"),
             liveness,
             None,
+            None,
+        )
+    }
+
+    /// [`Self::gone`] for a tab whose runtime adopted `adopted`, for tests of
+    /// code that decides on that process alone.
+    #[cfg(test)]
+    pub(crate) fn gone_for_test(adopted: HostProcess) -> HostTerminal {
+        Self::ended(
+            Path::new("/nonexistent/fixed-test-host"),
+            Liveness::Gone,
+            Some(adopted),
             None,
         )
     }
@@ -2111,12 +2137,31 @@ impl HostTerminal {
     }
 
     /// Whether this handle stands in for a host no runtime drives, made by
-    /// [`Self::unavailable`] or [`Self::gone`], rather than an adopted runtime.
+    /// [`Self::unavailable`], [`Self::unavailable_again`] or [`Self::gone`],
+    /// rather than an adopted runtime.
     /// This describes how the handle was made, not whether re-adoption
     /// retries it: a runtime that ran may also become unavailable for a
     /// reason that passes ([`Liveness::may_readopt`]).
+    ///
+    /// Ask this when what matters is whether a live task drives the host.
+    /// Code that settles or ends the host asks
+    /// [`Self::is_startup_placeholder`] instead.
     pub fn is_placeholder(&self) -> bool {
         self.inner.placeholder
+    }
+
+    /// Whether this handle stands in for a host this supervisor has no
+    /// adopted process for ([`Self::adopted_process`]): the usual case is a
+    /// host a restarted supervisor never managed to adopt.
+    ///
+    /// This is what decides how the host is ended. A startup placeholder
+    /// leaves only the socket to go by, so whoever ends it must first settle
+    /// what serves that socket. A placeholder left by a failed re-adoption is
+    /// not one: it still knows the process its runtime adopted, and that
+    /// process alone is ended, because whatever serves the socket by now may
+    /// be a different host (R-FYA95).
+    pub fn is_startup_placeholder(&self) -> bool {
+        self.inner.placeholder && self.inner.adopted.is_none()
     }
 
     /// The host's client tag (what the host is for: a session's agent at a

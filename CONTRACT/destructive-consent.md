@@ -21,7 +21,8 @@ bulk bar and marks in the session-list part.
 - R-9BG71: Destructive requests carry the shown state as a precondition (verified no-tabs on Delete/Replace showing no
   tabs; same failed run on Stop/Delete/Replace for non-ended direct Errors), enforced in bulk and with confirmations
   skipped; Delete/Replace ended-agent and failed-run preconditions cover the displayed run (and unconfirmed launches)
-  without refusing verified unreachable leftover agent runs (warnings and Restart exception in detail).
+  without refusing verified unreachable leftover agent runs (warnings, the unanswering main terminal and the Restart
+  exception in detail).
 - R-T55JR: A destructive prompt names the processes that are still running and says which ones the action would stop; a
   tab Close's question names the shell and everything it started as a whole.
 - R-SBZ3E: A consent refusal deletes, replaces or stops nothing of the session's live agent or tabs (a Replace's new
@@ -120,7 +121,9 @@ Exception: as for a Restart with no prompt, an idle, waiting or unknown agent is
 A Delete or Replace that showed no open terminal tabs must refuse before teardown if any tab is open or the supervisor
 cannot verify that none are open, even if the agent was shown as running. This includes Replace with and applies to
 individual and bulk actions and when confirmations are skipped. A warning that explicitly covers all tabs still covers
-them.
+them. When the request may stop the agent, the session's own main terminal not answering doesn't refuse it, as long as
+the supervisor still knows which process it connected to there. That process is ended, and any other now serving the
+terminal is left alone (R-NNGTQ, R-FYA95).
 
 A directly integrated agent showing Error can still be running unless its listing reports that its agent has ended.
 While the agent is not shown as ended, Stop, session Delete and Replace (including Replace with) may stop that displayed
@@ -134,7 +137,8 @@ with, bulk actions, and skipped confirmations) guard the displayed current run (
 runtime) and open tabs, not verified unreachable leftover agent runs — earlier or half-started runs, or a run whose
 runtime was lost, in recorded hosts no runtime holds — which Delete and Replace verify fail-closed and stop
 automatically alongside leftover background jobs (R-A4QZ1). Foreign session tags, unreadable or corrupt launch records,
-refused socket directories, unreadable recorded hosts, and open terminal tabs still refuse before teardown.
+refused socket directories, unreadable recorded hosts (except the session's own main terminal when the request may stop
+the agent, as above), and open terminal tabs still refuse before teardown.
 
 A tab Close carries no such liveness precondition: its question says that closing kills the terminal's shell and every
 process it started, so the answer covers whatever runs in that tab at the click. What it must match is the tab
@@ -148,6 +152,7 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::marked_delete_sends_
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_guards_against_new_tabs_when_the_warning_names_only_the_agent,
 test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_tabs_only_confirmation_refuses_a_running_agent_but_closes_tabs,
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_guards_roots_and_ends_a_host_agent,
+test:crates/farhelm/tests/e2e/host_terminals.rs::a_delete_showing_no_tabs_ends_a_hung_host_after_a_failed_reconnect,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::stop_tab_consent_is_checked_for_host_tabs_and_for_an_ended_agent,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::ended_agent_stop_consent_refuses_a_restarted_host_agent,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::restarting_a_working_session_without_consent_is_refused_and_kills_nothing,

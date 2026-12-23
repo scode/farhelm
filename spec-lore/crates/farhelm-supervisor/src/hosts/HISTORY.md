@@ -64,3 +64,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   under R-JTD92, as it ends an unreadable terminal host. A foreign or unreadable agent-host tag still refuses every
   Delete before teardown; source: triage of `trailing-direct-agent-delete-cannot-signal-stopped-host`, plan
   direct-agent-supervisor-lifecycle, PR 01, spec review.
+- 2026-12-22 (R-NNGTQ): the rule said a process identity kept after a failed retry cannot identify what serves the
+  socket now, and so made a no-tabs Delete settle the socket. It no longer needs to know: Delete ends the process it
+  adopted and leaves the socket's current peer alone, which is what R-FYA95 asked for already. The maintainer accepted
+  the gap that comes with not looking: if that peer is a shell tab, its shell keeps running after the session is gone
+  (R-9BG71); source: triage of `trailing-readoption-placeholder-drops-adopted-process`, plan
+  `readoption-placeholder-adopted-process`.

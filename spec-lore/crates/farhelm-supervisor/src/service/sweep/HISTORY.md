@@ -75,6 +75,16 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 retired: R-PEZB3
 
+## Handles that kept their adopted process
+
+- 2026-12-22 (R-MARCS, R-JTD92, R-EEMBV, R-1P2ZG, R-FECXS): the rules said nothing about a handle whose runtime ended
+  after a failed reconnect, and the code took it for a startup placeholder: Delete settled its record and judged, or
+  signalled, whatever served the socket by then, against R-FYA95. Such a handle now counts as the runtime holding its
+  socket, for a terminal and a tab alike, so its record is not settled and the refusals over an unusable host or another
+  terminal's host don't apply to it. For a tab that reads gone, settling its record was what found a host still running,
+  so R-FECXS now says a guarded Delete refuses while that host may run; source: triage of
+  `trailing-readoption-placeholder-drops-adopted-process`, plan `readoption-placeholder-adopted-process`.
+
 ## Host records at startup
 
 - 2026-12-14 (R-CKFZJ): a record-only session's agent-host launch record had stayed for good, since the agent-host
