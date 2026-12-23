@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`launcher-sandbox-skip-live-state-spec`](reports/launcher-sandbox-skip-live-state-spec.report.md) landed 2026-12-23 in #5975: Update R-H5QV0 and R-EPZTY to state explicitly (with rationale) that enabling Create Tensorlake sandboxes without asking authorizes launching at the recipe's current saved size without pinning a pre-press preview.
 - [`add-host-sandbox-skip-size-spec`](reports/add-host-sandbox-skip-size-spec.report.md) landed 2026-12-23 in #5979: Update R-2BNDN and R-F21VA to state explicitly (with rationale) that enabling Create Tensorlake sandboxes without asking in Add host authorizes creating at the recipe's probed current saved size without pinning the form preview.
 - [`parked-direct-agent-escape-disarm`](reports/parked-direct-agent-escape-disarm.report.md) landed 2026-12-23 in #5992: Clear DirectAgentView::escape_frame in tab_hidden so Escape cannot act on an unshown frame after switching tabs or parking a session.
 - [`readoption-placeholder-adopted-process`](reports/readoption-placeholder-adopted-process.report.md) landed 2026-12-23 in #5983: Add HostTerminal::is_startup_placeholder() (placeholder && adopted.is_none()) for teardown/settlement sites, update R-6EKEX and R-NNGTQ, and add checkouts/trash to service/sweep/CONTRACT.md.
