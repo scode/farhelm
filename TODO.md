@@ -93,6 +93,15 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
+- **Reword the five launcher and template-editor messages that produce nested parentheses or `)'s` with
+  `Antigravity (Farhelm)`.** Five older patterns wrap the agent name in parentheses or append `'s`, giving awkward text
+  such as `"Model: gemini-… (Antigravity (Farhelm), past launch)"`, `"… (Antigravity (Farhelm) doesn't support …)"`,
+  `"Antigravity (Farhelm) (not supported)"`, and `"sent once, as Antigravity (Farhelm)'s first message"` (across
+  launcher search model rows, multi-agent launcher model rows, the permission-change notice when switching agents, the
+  template editor's unsupported mark, and the launcher prompt note). Reword all five cleanly across every agent—for
+  example using `·` separators (`"Model: gemini-… · Antigravity (Farhelm) · past launch"`), a dash in the permissions
+  notice, and `"sent once as the first message to Antigravity (Farhelm)"`. From plan `rename-antigravity-farhelm`.
+
 - **Close remaining configuration-import generation-guard gaps on Add sandbox offers, recipe Delete, and custom-agent
   launches.** Three small gaps remain outside the recipe-build import counter: an Add host sandbox offer can outlive a
   configuration import and build from the pre-import recipe (and record its snapshot on an imported recipe of the same
