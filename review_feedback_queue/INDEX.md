@@ -73,12 +73,6 @@ consequences.
   session, parked direct-agent sets are no longer pruned when deleted, retired, or entering recovery (borderline
   `high`/`other`).
 
-- [`trailing-replacement-run-drops-attachment-only-prompt.md`](trailing-replacement-run-drops-attachment-only-prompt.md)
-  — On a replacement run (`bind_run` at `direct_agent/view.rs:1449`), attachment-only prompts silently vanish if a prior
-  attachment-only prompt matches `reached_the_supervisor("")` or show a blank dangling `Unsent::Replaced` warning
-  (borderline `high`/`other`; `Sending`/other `Unsent` variants partially covered by
-  `direct-agent-surface-and-composer.md` PR 06/08).
-
 - [`trailing-adopted-unconfirmed-direct-agent-loses-host.md`](trailing-adopted-unconfirmed-direct-agent-loses-host.md) —
   When `ConfirmRunning` fails for an adopted unconfirmed direct agent (`service/status.rs:297`), the session stays
   `Unknown` after exit and loses its host address on Stop or launch errors.
@@ -111,11 +105,6 @@ consequences.
 - [`trailing-sweep-roots-misses-host-ended.md`](trailing-sweep-roots-misses-host-ended.md) — Guarded Delete still
   refuses a signal-ended tab whose aborted runtime reads unavailable because SessionHosts::sweep_roots misses
   !tab.host_ended (borderline `high`/`other`).
-
-- [`trailing-bind-run-single-prompt-reached-supervisor.md`](trailing-bind-run-single-prompt-reached-supervisor.md) —
-  `DirectAgentView::bind_run` still calls single-prompt `reached_the_supervisor` (`last_prompt()` / new-run `held()`),
-  leaking duplicate old-run prompts into the replacement run's editor (`R-A70GF`) and falsely dropping earlier delivered
-  prompts (borderline `high`/`other`).
 
 - [`trailing-escape-frame-reuse-across-reconnect-and-overlays.md`](trailing-escape-frame-reuse-across-reconnect-and-overlays.md)
   — `escape_frame` omits `self.connection` and clears on `stream_changed()` / `reconnecting()` / `inert`, letting Escape
@@ -631,10 +620,6 @@ consequences.
 - [`trailing-v3-golden-checkpoints-not-adopted.md`](trailing-v3-golden-checkpoints-not-adopted.md) — Format 3 golden
   blobs for /clear and Restart are never adopted by a runtime, leaving R-AE47K unsatisfied for the current format.
 
-- [`trailing-clear-undelivered-arms-expected-dispatch.md`](trailing-clear-undelivered-arms-expected-dispatch.md) —
-  `AcpDriver::drop_queued` emits `QueueUpdated` after warnings, leaving `expected_dispatch` armed after
-  `clear_undelivered` so retrying the dropped prompt stays stuck in `in_flight` and later returns falsely as `Refused`.
-
 - [`trailing-rehydrate-failed-discards-recovery-warnings.md`](trailing-rehydrate-failed-discards-recovery-warnings.md) —
   `Rehydrate::Failed` in `Core::apply` restores `set_aside` over `transcript` without re-emitting
   `repeat_recovery_warnings`, wiping lost-input warnings added during a mid-`session/load` reconnect (`R-650Q4`).
@@ -644,8 +629,9 @@ consequences.
   `old.carried_run().queued` warnings and reuses stale decision-time warnings (`R-ATSYP`/`R-ACCKR`).
 
 - [`trailing-closed-run-cutoff-retraction-maybe-sent.md`](trailing-closed-run-cutoff-retraction-maybe-sent.md) —
-  `DirectAgentView::settle_stale` routes closed-run `maybe_sent` cut-off retractions into open-run `Unsent::Named`
-  (asking to attach files again with no editor, and overwritten by `drop_unsendable` when `unknown` is non-empty).
+  `DirectAgentView::settle_stale` names a take-back it can't settle by ID (earlier rows trimmed, or a prompt saved
+  without an ID) in the open-run note even on a closed run, asking to attach files again with no editor, and
+  `drop_unsendable` overwrites that note when another prompt was cut off.
 
 - [`trailing-retracting-missing-before-clear.md`](trailing-retracting-missing-before-clear.md) — `Retracting` lacks
   `before_clear` tracking in `run_slash`, so this viewer's own `/clear` after Escape retraction followed by reconnect
@@ -693,11 +679,6 @@ consequences.
   `DirectAgentView::composer_pasted` calls `target.paste_via_kit` without checking `self.closed().is_some()` (or
   `self.inert`/`self.retired`), letting an async text paste arriving after closure and before the next redraw mutate and
   persist the hidden closed draft against `R-5W6NH`.
-
-- [`trailing-cutoff-retraction-text-only-collision.md`](trailing-cutoff-retraction-text-only-collision.md) —
-  `DirectAgentView::settle_stale` still checks cut-off retractions against `self.transcript.prompts()` (text only)
-  instead of `sent_prompts()`, so an earlier attachment-only prompt causes a retracted attachment-only prompt to route
-  to `maybe_sent` and drop its chips into prompt history (`R-A70GF`/`R-DBDAA` also still say "of its text").
 
 - [`trailing-screenshot-scenes-stale-5669-waits.md`](trailing-screenshot-scenes-stale-5669-waits.md) — Maintainer
   tooling: 15 scenes in `docs/gpui/screenshot-scenes.json` still wait (`--text`/`--gone`) on pre-`#5669` strings across
@@ -868,8 +849,8 @@ consequences.
   `safe_refusal: None`, dropping `SessionLimitRefusal` when temp cleanup also fails on a full SSH master.
 
 - [`trailing-closed-direct-agent-named-unsent-up-hint.md`](trailing-closed-direct-agent-named-unsent-up-hint.md) —
-  `DirectAgentView::prompt_warnings` (`direct_agent/view.rs:5791-5805`) still renders `(Up)` recall hints in
-  `Unsent::Named` notes after the editor closes.
+  `named_text` in `direct_agent/view.rs` still says `Up` in `Unsent::Named` notes about refused and taken-back prompts
+  after the editor closes.
 
 - [`trailing-hosts-panel-failure-target-stays-armed.md`](trailing-hosts-panel-failure-target-stays-armed.md) —
   `HostsPanel::follow_runs` (`hosts.rs:316-330`) keeps `failure_target` armed after a host settles into non-Connected
@@ -1133,9 +1114,9 @@ consequences.
   groups (`R-P2FZ3`).
 
 - [`trailing-output-gap-does-not-end-sending.md`](trailing-output-gap-does-not-end-sending.md) —
-  `DirectAgentView::output` (`direct_agent/view.rs:2398-2410`, `direct_agent/CONTRACT.md:514-515`) omits
-  `DirectAgentOutput::OutputGap` from the `in_flight.warned` arm while `acp.rs` emits `NoticeKind::OutputLost` only when
-  a turn is open, keeping `Sending` spinning across idle output gaps (`R-P2FZ3`, `R-F20D9`).
+  `DirectAgentView::output` ends `Sending` only on `NoticeKind::OutputLost`, not on `DirectAgentOutput::OutputGap`,
+  while `acp.rs` emits the notice only when a turn is open, keeping `Sending` spinning across idle output gaps
+  (`R-P2FZ3`, `R-F20D9`).
 
 - [`trailing-restart-with-wakes-host-shown-connected.md`](trailing-restart-with-wakes-host-shown-connected.md) —
   `SourceAction` (`launcher/view.rs:627`) omits the wake offer, so Restart with or Replace with pressed just as a

@@ -540,5 +540,15 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-22 (R-99F5K, R-NFHM0): a remote session's loopback address over 4096 bytes or on port 0 gets the same wait and
   hover as one a tunnel can carry, and its Cmd-click is refused. Before, it opened on this Mac with no hover; source:
   the maintainer's triage decision on outcome `trailing-non-strict-loopback-uri-bypasses-mac-refusal.md`.
+- 2026-12-23 (R-A70GF, R-DBDAA, R-F20D9): the maintainer chose to give each prompt an ID that the supervisor's answers
+  and history name, and the app settles by that ID alone. It used to match by text and attachments, which left four
+  accepted gaps: a lost prompt with the words of an earlier one read as delivered, another window's prompt with the same
+  words could settle one of ours, two alike could show the wrong way round, and a refused prompt stayed `sending…` until
+  something else settled it. Matching by content where an ID is missing was rejected, since it would keep those faults;
+  a cut-off take-back of a prompt saved before IDs is instead always named. The maintainer accepted that gap on
+  2026-12-22, and approved the words of the note after a Restart, which now says the agent restarted before confirming
+  the prompt, since a Restart can lose the row that would show the old run got it. This supersedes the 2026-12-22 entry
+  on `Sending`, which rested on a refusal that names no prompt: an unrelated warning no longer ends it. Source: plan
+  `direct-agent-prompt-ids`.
 
 retired: R-89Q4W

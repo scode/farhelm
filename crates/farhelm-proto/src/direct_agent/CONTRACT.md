@@ -234,8 +234,10 @@ event between them; a held prompt that goes to the agent leaves the held list by
 and one discarded or taken back leaves by a queue update alone. A held prompt and its `UserPrompt` each carry the ID the
 app gave the prompt (the supervisor's own for another agent's prompt, R-D4659), absent where R-QEZRK says. A refused
 prompt is named by a live-only message to the viewer that sent it. A viewer whose prompt's fate a reconnect cut off
-therefore finds it in the transcript or among the held prompts, and calls it unsent only when it is in neither
-(R-PXT0D). If a clear followed that send and neither shows it, its fate stays uncertain (R-A70GF).
+therefore looks for that ID in the transcript and among the held prompts. It never treats the prompt as unsent when the
+ID is in either, nor as delivered when it is in neither (R-PXT0D). In neither, it may still have been delivered: its row
+can have been trimmed, or be missing after a Restart (R-A70GF). If a clear followed that send and neither shows it, its
+fate stays uncertain (R-A70GF).
 
 A `session/load` replay (R-TK73X) carries the conversation's earlier prompts as `UserPrompt` events too, with no
 `TurnStarted` after them, and runs only while the phase is starting. No prompt goes to the agent before it is ready
@@ -249,6 +251,8 @@ enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_trans
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_six_golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_a_missing_send_out_of_an_empty_editor,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_lost_prompt_matching_earlier_history_comes_back,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_replacement_run_accounts_for_each_cut_off_prompt_by_id,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_phase_change,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_queue_update,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_prompt_refusal,

@@ -5729,19 +5729,19 @@ fn attach_direct_in(
     phase: farhelm_proto::direct_agent::DirectAgentPhase,
     run: [u8; 16],
 ) {
-    attach_direct_holding(window, agents, index, phase, run, &[]);
+    attach_direct_holding(window, agents, index, phase, run, Vec::new());
 }
 
-/// [`attach_direct_in`] with the supervisor holding `held` in its prompt queue, oldest first, ids counting from 1: what
-/// a snapshot shows of prompts the host queued, for the tests of a prompt the host already holds or one the user takes
-/// back.
+/// [`attach_direct_in`] with the supervisor holding `held` in its prompt queue, oldest first ([`queue`] builds it):
+/// what a snapshot shows of prompts the host queued, for the tests of a prompt the host already holds or one the user
+/// takes back.
 fn attach_direct_holding(
     window: &mut Window<'_>,
     agents: &OpenedAgents,
     index: usize,
     phase: farhelm_proto::direct_agent::DirectAgentPhase,
     run: [u8; 16],
-    held: &[&str],
+    held: Vec<farhelm_proto::direct_agent::QueuedPrompt>,
 ) {
     {
         let mut agents = agents.borrow_mut();
@@ -5755,7 +5755,7 @@ fn attach_direct_holding(
                 plan: Vec::new(),
                 turn: None,
                 pending_permissions: Vec::new(),
-                queued_prompts: queue(held, 1),
+                queued_prompts: held,
                 transcript: Vec::new(),
                 earlier_omitted: false,
             },
@@ -5844,6 +5844,29 @@ fn agent_says(
         }
     }
     settle(window.cx);
+}
+
+/// [`agent_says`] with answers to what the surface `view` sent: each prompt in them with the text of one of its prompts
+/// on their way carries that prompt's ID. No strong handle outlives the lookup, so the pane can still let the surface
+/// go.
+fn agent_answers(
+    window: &mut Window<'_>,
+    agents: &OpenedAgents,
+    index: usize,
+    view: &WeakEntity<crate::direct_agent::DirectAgentView>,
+    outputs: Vec<farhelm_proto::direct_agent::DirectAgentOutput>,
+) {
+    let outputs = {
+        let view = view.upgrade().expect("the surface is still held");
+        window.cx.update(|_, cx| {
+            let view = view.read(cx);
+            outputs
+                .into_iter()
+                .map(|output| crate::direct_agent::tests::answering(view, output))
+                .collect()
+        })
+    };
+    agent_says(window, agents, index, outputs);
 }
 
 /// The agent moving to ready, live.
@@ -5950,7 +5973,7 @@ fn still_holds(
 /// is left to settle. Nothing is sent again.
 #[gpui::test]
 fn a_prompt_on_its_way_settles_while_another_session_is_open(cx: &mut TestAppContext) {
-    let (mut window, agents, _) = sent_while_starting(cx);
+    let (mut window, agents, view) = sent_while_starting(cx);
 
     click(window.cx, "session-row-b");
     settle(window.cx);
@@ -5969,10 +5992,11 @@ fn a_prompt_on_its_way_settles_while_another_session_is_open(cx: &mut TestAppCon
         "a's stream stays attached while its prompt is on its way"
     );
 
-    agent_says(
+    agent_answers(
         &mut window,
         &agents,
         0,
+        &view,
         vec![queue_updated(&["first"], 1, None)],
     );
     assert_eq!(
@@ -6151,10 +6175,11 @@ fn returning_before_the_agent_is_ready_reuses_the_surface_and_its_stream(cx: &mu
         "the prompt is still on its way"
     );
 
-    agent_says(
+    agent_answers(
         &mut window,
         &agents,
         0,
+        &view,
         vec![queue_updated(&["first"], 1, None)],
     );
     assert!(
@@ -6217,7 +6242,7 @@ fn switching_back_during_a_send_settles_it_without_resending(cx: &mut TestAppCon
     click(window.cx, "session-row-a");
     settle(window.cx);
     assert_eq!(agents.borrow().len(), 1, "on the same stream");
-    agent_says(&mut window, &agents, 0, echo("first"));
+    agent_answers(&mut window, &agents, 0, &view, echo("first"));
     assert!(!still_holds(&mut window, &view), "the echo settled it");
     assert_eq!(
         sent_prompts(&agents, 0),
@@ -6241,6 +6266,13 @@ fn a_parked_surface_settles_after_a_reconnect_to_the_same_run(cx: &mut TestAppCo
         "the premise: a is parked, still attached"
     );
 
+    // The host's queue names the prompt by the ID this view sent it with, and only that settles it.
+    let mut held = queue(&["first"], 1);
+    held[0].prompt_id = window.cx.update(|_, cx| {
+        let view = view.upgrade().expect("the premise: a's surface is parked");
+        view.read(cx).in_flight_ids().pop()
+    });
+    assert!(held[0].prompt_id.is_some(), "the premise: on its way");
     agents.borrow_mut()[0].0.drop_link();
     settle(window.cx);
     attach_direct_holding(
@@ -6249,7 +6281,7 @@ fn a_parked_surface_settles_after_a_reconnect_to_the_same_run(cx: &mut TestAppCo
         0,
         farhelm_proto::direct_agent::DirectAgentPhase::Ready,
         FIRST_RUN,
-        &["first"],
+        held,
     );
     assert_eq!(sent_prompts(&agents, 0), Vec::<String>::new());
     assert!(
@@ -6366,10 +6398,11 @@ fn a_parked_surface_waits_behind_the_unavailable_card_and_returns_when_the_host_
     });
     assert_eq!(shown, view.entity_id(), "the parked surface comes back");
     assert_eq!(agents.borrow().len(), 1, "on the same stream");
-    agent_says(
+    agent_answers(
         &mut window,
         &agents,
         0,
+        &view,
         vec![queue_updated(&["first"], 1, None)],
     );
     assert!(
@@ -6406,9 +6439,11 @@ fn a_parked_surface_goes_when_its_session_does(cx: &mut TestAppContext) {
     assert_eq!(sent_prompts(&agents, 0), Vec::<String>::new());
 }
 
-/// R-A70GF names the first prompt a replacement run left unsent, and the note is the user's only trace of it: a
-/// parked surface released as soon as its work settled would take the note with it. The new run takes prompts, so the
-/// note lasts until the user's next send, and the release that follows is what keeps a parked set from outliving it.
+/// R-A70GF names the first prompt a replacement run left unconfirmed. That note, and the prompt history the prompt went
+/// to, are the surface's own: a parked surface released as soon as its work settled would take both with it. The new
+/// run takes prompts, so the note lasts until the user's next send, and the release that follows is what keeps a parked
+/// set from outliving it.
+///
 /// Specified: with "first" sent while a starts and b open, a's link drops and comes back to a snapshot naming another
 /// run that does not hold it; nothing is sent, the surface holds no submitted work but names the dropped prompt, and
 /// its stream stays attached. Opening a mounts that same surface, still naming it, and switching to b parks it again.
@@ -6480,7 +6515,7 @@ fn a_note_naming_a_dropped_prompt_parks_the_surface_until_the_next_send(cx: &mut
         );
     }
 
-    // Seen once is not enough on a run that takes prompts: the note still names the only copy of "first".
+    // Seen once is not enough on a run that takes prompts: the surface still holds the only copy of "first".
     click(window.cx, "session-row-b");
     settle(window.cx);
     assert_eq!(
@@ -6502,7 +6537,7 @@ fn a_note_naming_a_dropped_prompt_parks_the_surface_until_the_next_send(cx: &mut
         ["again"],
         "the premise: the new run takes the prompt"
     );
-    agent_says(&mut window, &agents, 0, echo("again"));
+    agent_answers(&mut window, &agents, 0, &view, echo("again"));
     {
         let view = view.upgrade().expect("shown");
         window.cx.update(|_, cx| {
@@ -6692,7 +6727,7 @@ fn a_pending_retraction_keeps_the_parked_surface_until_it_settles(cx: &mut TestA
         0,
         farhelm_proto::direct_agent::DirectAgentPhase::Ready,
         FIRST_RUN,
-        &["first"],
+        queue(&["first"], 1),
     );
     let set = window.set();
     let view = window.cx.update(|_, cx| {
@@ -6765,7 +6800,7 @@ fn a_note_naming_a_prompt_taken_back_beside_a_draft_keeps_the_surface(cx: &mut T
         0,
         farhelm_proto::direct_agent::DirectAgentPhase::Ready,
         FIRST_RUN,
-        &["first"],
+        queue(&["first"], 1),
     );
     let set = window.set();
     let view = window.cx.update(|_, cx| {

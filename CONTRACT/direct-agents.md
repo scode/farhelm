@@ -170,8 +170,8 @@ editor, and stays in place between turns. The pane has no other status header or
 permission request comes first, whether or not a turn is open. With an open turn the line then shows what the harness
 reports: the latest known unfinished tool action, then thinking if that is the current activity, and otherwise
 `Working`. A prompt submitted to an idle agent shows `Sending`, with no elapsed time, from the next frame until its turn
-starts, a permission request arrives, the host queues or refuses it, or the agent or the connection stops (an unrelated
-warning can end it early, R-A70GF). The spinner keeps moving through quiet stretches. A steady mark replaces it while a
+starts, a permission request arrives, the host queues or refuses it, or the agent or the connection stops (lost agent
+output can end it early, R-F20D9). The spinner keeps moving through quiet stretches. A steady mark replaces it while a
 request waits. The spinner stands still under reduced motion (R-XNP4W) and while the window is unfocused or hidden
 (R-4WW0S), and goes when the turn ends or the connection drops. Farhelm generates no summaries and carries no claim of
 current activity across missing output (R-F20D9).
@@ -364,11 +364,10 @@ otherwise what the user started is neither overwritten nor joined, and the promp
 prompt history (Up) as text, with a note saying how many attached files to add again. A press whose prompt already went
 to the agent does nothing and never cancels the turn, and so does a press while the newest prompt shown is still on its
 way to the host's queue (sent while the agent could not take it at once). A prompt the host refuses comes back the same
-way once a later prompt of the user's reaches the host; with none after it, it shows as `sending…` until the app
-reconnects, and Escape does nothing meanwhile, while Ctrl+C still cancels. When no prompt is shown queued or on its way
-to the queue, Escape with no text in the editor cancels the running turn, attachments or not, and can interrupt a turn
-even before it appears. Holding `Esc` or Ctrl+C in the editor acts once: each prompt taken back, draft cleared or turn
-cancelled needs a press of its own, while copying and typing keep their repeats.
+way at once. When no prompt is shown queued or on its way to the queue, Escape with no text in the editor cancels the
+running turn, attachments or not, and can interrupt a turn even before it appears. Holding `Esc` or Ctrl+C in the editor
+acts once: each prompt taken back, draft cleared or turn cancelled needs a press of its own, while copying and typing
+keep their repeats.
 
 The built-in `/clear` discards on the host alone (R-QHC43). It never recalls a prompt already taken for delivery, and
 later prompts follow whichever conversation it leaves. If a send predating the command appears neither sent nor held on
@@ -398,7 +397,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_retraction_meets_a_draf
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_retraction_with_files_meeting_a_draft_says_to_attach_them_again,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::files_added_meanwhile_keep_a_retraction_out_of_the_editor,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_refused_prompt_comes_back_once_a_later_one_settles,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_refused_prompt_alone_holds_escape_back_but_not_ctrl_c,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_dropped_refusal_holds_escape_back_but_not_ctrl_c,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_refused_prompt_comes_back_at_once,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_the_count_to_the_host,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_a_missing_send_out_of_an_empty_editor,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_discards_only_prompts_waiting_at_each_request,

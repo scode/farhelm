@@ -5,9 +5,9 @@ Reviewed commit: e763e73314dfed3b34be1545661db6afd67e1127
 ## TLDR
 
 If you press Escape to take back a queued prompt, the connection drops, and on reconnect the agent has already exited
-with a truncated transcript or an earlier prompt of the same text, Farhelm shows an open-session note telling you to
-"attach its N files again" on a closed surface that has no editor — or silently overwrites the note if another prompt
-was also in flight.
+with a truncated transcript, or the prompt was saved before prompts had IDs, Farhelm shows an open-session note telling
+you to "attach its N files again" on a closed surface that has no editor — or silently overwrites the note if another
+prompt was also in flight.
 
 ## Details
 
@@ -15,6 +15,9 @@ Bucket: `other`. From the trailing review of
 `eb65f30ac97ace103892d916d4adaabb1ef9858b..fd420b4433d26e7b688db05d842c1979532731c4` (run
 `eb3a347b-f6e7-4660-8130-28db9ff8cef3`, Antigravity CLI `agy -p`, `gemini-4-neon` at high effort under
 `persistent-review`). Source and contract analysis only.
+
+Narrowed 2026-12-23: the app now looks a prompt up by its ID, so an earlier prompt with the same text no longer leads
+here. What remains is a snapshot with earlier rows trimmed, and a prompt saved without an ID.
 
 ### DirectAgentView::settle_stale falls through to open-run Unsent::Named on closed maybe_sent retractions
 
@@ -34,8 +37,7 @@ specify that a closed run names a cut-off retraction as dropped.
 
 In `DirectAgentView::settle_stale` (`crates/gui/farhelm-gui/src/direct_agent/view.rs:1925-1977`), however, the
 `if self.closed().is_some()` branch (lines 1945-1951) handles only `never_sent`; `maybe_sent` (when `earlier_omitted()`
-is true or the prompt text appears in the transcript) falls through unconditionally to lines 1962-1976 even on a closed
-run:
+is true or the prompt has no ID) falls through unconditionally to lines 1962-1976 even on a closed run:
 
 1. When `unknown` is empty and `self.restore` is `None`, lines 1962-1973 push the prompt to `self.cleared` (unreachable
    because a closed surface has no editor) and set
