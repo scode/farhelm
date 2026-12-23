@@ -31,6 +31,9 @@ class Assignment(unittest.TestCase):
         self.assertEqual(re.findall(r'/Users/first/(?:trial|p2)/(\w+)', routine),
                          ['feed' if 'p2-feedback-send' in keys else 'install'])
         self.assertIn('click the matching panel button', routine)
+        # Recovery controls need the same deliberate press as the command itself.
+        self.assertIn('including Move panel and Use Terminal, press the center without modifiers', routine)
+        self.assertIn('hold for about 200 ms and release in place', routine)
         # A silent transport loss and an accepted but delayed operation can
         # look the same. Only the panel's positive rejection permits another press.
         self.assertIn('newly changes its button', routine)

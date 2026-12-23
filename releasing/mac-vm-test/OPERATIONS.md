@@ -338,6 +338,17 @@ Use the Tart binding and focus checks for Skydive. The input workarounds below d
 diagnostics. Never add unassigned commands to a running sequence. Guest-native binds apps directly inside the guest.
 Keep shared clipboard disabled in either mode.
 
+For Skydive's floating panel, press the center without modifiers for about 200 ms and release in place. On
+v0.48.0-rc.11, **upgrade** and **Use Terminal** gave no visible response after **seed**. The operator stopped.
+The coordinator checked the saved sequence twice. Both times the last success was the seed and nothing was in
+flight. In the assigned recovery a deliberate center press moved the panel to the opposite corner, then after
+two seconds another such press on **Use Terminal** handed control back. This doesn't establish why the earlier
+clicks went unanswered or which part of the recovery mattered.
+
+An unchanged panel still means stop and report. Never assume a click was lost. Moving the panel proves only
+that it moved. Switch to Terminal only on an assigned handover at a known idle boundary and require
+`TERMINAL READY` with the expected next command before continuing. Never repeat a possibly accepted action.
+
 Bind computer use to Tart's **specific Mac clone window**, checking its title before every interaction. Its
 accessibility tree describes the host window, not guest controls. Use screenshots for guest controls and verify each
 submission. Bring-up proved guest clicks, keyboard input and screenshot export. Permissions needed by the guest screen
