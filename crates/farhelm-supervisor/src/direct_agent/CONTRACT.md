@@ -454,6 +454,106 @@ path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v6/fall
 tag = "permanent"
 reason = "checkpoint format 6 golden's expected view (never regenerated)"
 
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/clear-configuring.blob"
+tag = "permanent"
+reason = "checkpoint format 7 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/clear-configuring.view.json"
+tag = "permanent"
+reason = "checkpoint format 7 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/clear-opening.blob"
+tag = "permanent"
+reason = "checkpoint format 7 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/clear-opening.view.json"
+tag = "permanent"
+reason = "checkpoint format 7 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/initial.blob"
+tag = "permanent"
+reason = "checkpoint format 7 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/initial.view.json"
+tag = "permanent"
+reason = "checkpoint format 7 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/mid-turn.blob"
+tag = "permanent"
+reason = "checkpoint format 7 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/mid-turn.view.json"
+tag = "permanent"
+reason = "checkpoint format 7 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/restart-carried.blob"
+tag = "permanent"
+reason = "checkpoint format 7 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/restart-carried.view.json"
+tag = "permanent"
+reason = "checkpoint format 7 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/restart-plan.blob"
+tag = "permanent"
+reason = "checkpoint format 7 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/restart-plan.view.json"
+tag = "permanent"
+reason = "checkpoint format 7 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/switched.blob"
+tag = "permanent"
+reason = "checkpoint format 7 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/switched.view.json"
+tag = "permanent"
+reason = "checkpoint format 7 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/pending.blob"
+tag = "permanent"
+reason = "checkpoint format 7 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/pending.view.json"
+tag = "permanent"
+reason = "checkpoint format 7 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/fallback.blob"
+tag = "permanent"
+reason = "checkpoint format 7 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/fallback.view.json"
+tag = "permanent"
+reason = "checkpoint format 7 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/after-gap.blob"
+tag = "permanent"
+reason = "checkpoint format 7 golden (permanent surface, never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/after-gap.view.json"
+tag = "permanent"
+reason = "checkpoint format 7 golden's expected view (never regenerated)"
+
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
@@ -517,11 +617,12 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   only once an accepted checkpoint holds it; warn on broken-stdin loss (which fails a start whose agent outlives it by
   five seconds), uncheckpointed loss after reconnect, and uncheckpointed live-core discards or retractions (detail).
 - R-2G0T3: Pending permission requests survive viewer disconnects and supervisor restarts with their fixed arrival
-  action and options independent of trimmed history; cancel oversize, unshowable, or gap-invalidated requests with a
-  notice, a stdout line dropped past 4 MiB counting as a gap unless it starts as a notification; a gap in a ready
-  session retires unanswered mode and setting changes with a warning, a switch to a mode that does not ask counting as
-  made (older checkpoints, title mismatch, and post-gap read in detail). Omit optional times before refusing an
-  otherwise admissible request for size.
+  action and options independent of trimmed history; cancel oversize, unshowable, or lost-tool-state/gap-invalidated
+  requests with a notice (an output gap retires pre-gap running calls and engages the persisted lost-tool-state guard
+  until the agent answers the then-open turn or `/clear` opens a fresh conversation; a stdout line dropped past 4 MiB
+  counts as a gap unless it starts as a notification); a gap in a ready session retires unanswered mode and setting
+  changes with a warning, a switch to a mode that does not ask counting as made (older checkpoints, title mismatch, and
+  post-gap read in detail). Omit optional times before refusing an otherwise admissible request for size.
 
 **The protocol**
 
@@ -658,18 +759,24 @@ renamed, retyped or removed, and a change that cannot keep that is a new format 
 golden blobs are adopted by a real runtime against a real host, not only decoded, and are never regenerated: a new
 format adds its own beside them.
 
-Format 6 is what this build writes. Its only addition to format 5's frozen state is the optional recording list
+Format 7 is what this build writes. Its only addition to format 6's frozen state is optional `tool_state_lost` on
+`AcpState` (R-2G0T3). Check field presence in raw JSON and refuse `tool_state_lost` under formats 1–6 even when null
+(R-HADPJ). Adopting formats 1–6 starts with `tool_state_lost` absent, unless the open turn is marked uncertain, which
+counts as an output gap and withholds approval of the requests waiting there (R-2G0T3). Accepted gap: they record no
+other loss.
+
+Format 6 is still read and adopted. Its only addition to format 5's frozen state is the optional recording list
 (R-Q6JN1) on each waiting prompt in `AcpState.queued`, in a frozen type of the driver's own (R-FTVTY). Under formats 1–5
 refuse even an empty or null list on a waiting prompt (R-HADPJ), and restore waiting prompts without recordings. The
 transcript's `UserPrompt` events and those in `set_aside` carry the list as a tolerant part. Drop it there when reading
 formats 1–5, and in any format when it can't be read or doesn't fit its prompt, and keep the prompt. On a waiting prompt
-under format 6, such a list makes the checkpoint unreadable (R-HADPJ).
+under formats 6–7, such a list makes the checkpoint unreadable (R-HADPJ).
 
 Format 5 is still read and adopted. Its only addition to format 4's frozen state is optional `requested_at_ms` on each
 `PermissionWait` in `AcpState.permissions`. Under formats 1–4 refuse even a null field of that name in a wait (R-HADPJ)
 and restore waits with unknown start times. In both the transcript and the copy set aside during a load (`set_aside`),
 clear `TurnFinished.finished_at_ms` to `None` when reading formats 1–4. Earlier writers could date old output at
-reconnect. Formats 5 and 6 keep the observations in the embedded events (R-FTVTY). Tool starts live only there. Even an
+reconnect. Formats 5–7 keep the observations in the embedded events (R-FTVTY). Tool starts live only there. Even an
 orderly stop takes no final checkpoint (R-4TAK1), so observations since the last checkpoint can disappear on adoption.
 Never date them again from the replay.
 
@@ -679,7 +786,7 @@ IDs from launch selectors, `AcpState`'s saved pair and pending fallback, and the
 in such a run is indistinguishable from the opening defaults, so only a new switch can save a pair for Restart.
 
 Check field presence in the raw JSON. Refuse format 4's fields in either `plan` or `driver` under a format 1–3 header,
-even when false or null. Refuse `open_tools` from formats 1 and 2 under formats 3–6. Override IDs in either object must
+even when false or null. Refuse `open_tools` from formats 1 and 2 under formats 3–7. Override IDs in either object must
 fit the stream's ID bound. Format 4's optional `accepted_at` on the driver requires a saved pair and cannot exceed the
 checkpoint's output offset. Its absence means zero. Violations make the checkpoint unreadable (R-HADPJ).
 
@@ -725,6 +832,11 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_five
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_five_golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_six_golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_six_blobs_match_the_golden_fixtures,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_seven_blobs_match_the_golden_fixtures,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_seven_golden_checkpoints_are_adopted,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_lost_tool_state_record_requires_format_seven,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_uncertain_turn_counts_as_lost_output,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_certain_turn_keeps_its_tool_calls,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::waiting_recordings_require_format_six_and_valid_metadata,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::transcript_recordings_require_format_six_and_valid_metadata,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::permission_times_require_format_five,
@@ -884,23 +996,31 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_the_ho
 Replay feeds every byte the host kept after the checkpoint through the protocol driver, so a permission request the
 host's journal retained is pending again after a restart. When the journal evicted output the checkpoint had not yet
 covered, the runtime knows it has a gap: a request it held may have been answered or withdrawn inside it, so it is
-withdrawn with a notice. A gap also makes the turn in progress uncertain: a cancel then ends it locally rather than
-waiting on an agent whose turn may have ended inside the gap. In a ready session, a gap also retires every mode or
-setting change the user asked for that the agent has not answered, with a warning that whether the agent made it is
-unknown: its answer may have been inside the gap, and while one waits a conversation clear is refused (R-BWGME), so an
-answer that never comes would refuse every later `/clear` until Restart. A late answer to a retired change is ignored by
-its ID, one read after the gap included (a reconnect's replayed tail, or the answer to a change not yet written when the
-gap came). A retired switch to a mode that does not ask therefore counts as made, with a second warning. The session
-records the last such mode ID as current (display as in R-3CZP5). The YOLO latch fires as if the agent had answered the
-retired switches in order, since it may have made them. A clear's setup steps follow R-BWGME instead. A stdout line the
-runtime drops for running past its 4 MiB bound can be lost output too: it may have been the answer a start or a
-conversation clear (R-BWGME) waits on, which would otherwise never come. Unless its first bytes show a notification (a
-JSON-RPC message with a method and no ID ahead of its payload), it is handled as a gap at that point in the stream,
-except that the transcript shows the warning that a message was ignored rather than a gap. A notification answers and
-asks nothing, so it gets only that warning: an agent's large update, which a `session/load` replays on every Restart,
-neither fails the start nor withdraws a pending request. A whole message that is the first line after lost output is
-still read, whatever it is (an answer a conversation clear waits for, R-BWGME, included), so it is not lost with the
-partial line before it.
+withdrawn with a notice. In a ready session, or while a conversation clear runs (R-BWGME), a gap also retires every
+pre-gap running tool call (clearing its kept action and reporting it cancelled without a finish time, R-5B6V2, R-MG4R6)
+and engages the lost-tool-state guard (persisted from checkpoint format 7, R-AE47K): any subsequent permission request
+whose call is not currently tracked as running (including one with no `toolCallId`) is cancelled at once with a warning
+naming the loss cause, while a call freshly started after the gap by `tool_call` proceeds normally. The guard survives a
+mid-turn superseding prompt (`TurnEnd::Superseded`, R-S4ME6), a cancel that ends the turn here before the agent answers,
+and an idle-session gap. It clears only when the agent answers the prompt of the turn that is open here when the answer
+arrives, or when `/clear` opens a fresh conversation (R-BWGME). A late answer to a turn already ended here is ignored
+(R-S4ME6), so after such a cancel, a superseding prompt or a loss in an idle session, a later turn's answer clears it. A
+gap also makes the turn in progress uncertain: a cancel then ends it locally rather than waiting on an agent whose turn
+may have ended inside the gap. In a ready session, a gap also retires every mode or setting change the user asked for
+that the agent has not answered, with a warning that whether the agent made it is unknown: its answer may have been
+inside the gap, and while one waits a conversation clear is refused (R-BWGME), so an answer that never comes would
+refuse every later `/clear` until Restart. A late answer to a retired change is ignored by its ID, one read after the
+gap included (a reconnect's replayed tail, or the answer to a change not yet written when the gap came). A retired
+switch to a mode that does not ask therefore counts as made, with a second warning. The session records the last such
+mode ID as current (display as in R-3CZP5). The YOLO latch fires as if the agent had answered the retired switches in
+order, since it may have made them. A clear's setup steps follow R-BWGME instead. A stdout line the runtime drops for
+running past its 4 MiB bound can be lost output too: it may have been the answer a start or a conversation clear
+(R-BWGME) waits on, which would otherwise never come. Unless its first bytes show a notification (a JSON-RPC message
+with a method and no ID ahead of its payload), it is handled as a gap at that point in the stream, except that the
+transcript shows the warning that a message was ignored rather than a gap. A notification answers and asks nothing, so
+it gets only that warning: an agent's large update, which a `session/load` replays on every Restart, neither fails the
+start nor withdraws a pending request. A whole message that is the first line after lost output is still read, whatever
+it is (an answer a conversation clear waits for, R-BWGME, included), so it is not lost with the partial line before it.
 
 Keep the exact action with each pending request across checkpoints, independent of transcript trimming. If an older
 checkpoint cannot establish the action, withhold approval and explain why. Every snapshot lists the pending requests
@@ -941,15 +1061,17 @@ is left out of the drawer's update.
 
 A request whose action cannot be held whole is answered cancelled at once, with a warning naming the cause: a tool call,
 or its ID, title, paths or content, given in a form Farhelm cannot read, a path the stream cannot carry, content it
-cannot show (a terminal, an image), more than 512 paths or parts, more than the bounds above, or a running call whose
-action was not kept, told apart from one with an earlier report Farhelm could not read or show. A title, paths or
-content given in a form Farhelm cannot read never counts as left out, though a null does: in a request it cancels the
-request, and in a `tool_call` or `tool_call_update` it leaves the call with no kept action. A request restored without
-its action (one adopted from a format 1 or 2 checkpoint, R-AE47K, kept its title alone) is listed with that title and
-its refusing options alone, and an answer that approves is refused; with no refusing option, all are listed and choosing
-any of them answers the request cancelled, with a warning, so the ask bar never waits on an answer that can only fail.
-The adoption that restores such a request from the older checkpoint adds a warning saying why it can only be refused, or
-why any answer cancels it, once: a later adoption of the state it leaves says nothing again.
+cannot show (a terminal, an image), more than 512 paths or parts, more than the bounds above, a running call whose
+action was not kept (told apart from one with an earlier report Farhelm could not read or show), or an unestablished
+call while the lost-tool-state guard is active (naming whether an output gap caused the loss). A title, paths or content
+given in a form Farhelm cannot read never counts as left out, though a null does: in a request it cancels the request,
+and in a `tool_call` or `tool_call_update` it leaves the call with no kept action. A request restored without its action
+(one adopted from a format 1 or 2 checkpoint, which kept its title alone, or from a format 3 to 6 one whose open turn is
+marked uncertain, whose details are dropped, R-AE47K) is listed with that title and its refusing options alone, and an
+answer that approves is refused; with no refusing option, all are listed and choosing any of them answers the request
+cancelled, with a warning, so the ask bar never waits on an answer that can only fail. The adoption that restores such a
+request from the older checkpoint adds a warning saying why it can only be refused, or why any answer cancels it, once:
+a later adoption of the state it leaves says nothing again.
 
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_pending_permission_survives_readoption,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_driver_answers_the_request_the_saved_one_held,
@@ -992,6 +1114,18 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_a_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_an_adopted_call_under_a_digest_shaped_id_is_cancelled,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_adopted_call_never_borrows_the_action_of_a_call_sharing_its_id,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::restored_calls_sharing_an_id_keep_separate_actions_within_the_budget,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::after_a_gap_only_a_call_started_since_can_be_asked_about,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_agents_answer_to_the_turn_ends_the_lost_output_guard,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_lost_output_guard_outlives_a_turn_ended_here,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_idle_gaps_guard_lasts_until_the_next_answer_or_a_clear,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_gap_that_ends_a_clear_leaves_the_old_conversation_guarded,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_gap_before_a_clear_is_sent_guards_only_the_old_conversation,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_lost_output_guard_survives_a_restore,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::each_kind_of_loss_is_named_in_the_warning,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_seven_golden_checkpoints_are_adopted,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_uncertain_turn_counts_as_lost_output,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_uncertain_turn_explains_a_request_without_details_once,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_certain_turn_keeps_its_tool_calls,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_adopted_without_its_action_offers_only_a_refusal,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_diff_reduced_to_what_is_drawn_draws_the_same,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_small_edit_to_a_large_file_reduces_to_the_changed_lines,

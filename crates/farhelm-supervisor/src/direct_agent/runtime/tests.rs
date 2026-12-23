@@ -7848,6 +7848,53 @@ async fn format_six_golden_checkpoints_are_adopted() {
     adopts_golden_settings(6).await;
 }
 
+/// Why: a supervisor can restart, for an update say, while the agent works
+/// on after losing output. The next one must go on cancelling requests
+/// about calls it cannot vouch for (R-2G0T3), without losing a request that
+/// is fine to answer.
+///
+/// Adopt every state as for format 6. A host started with format 7's golden
+/// `after-gap` checkpoint is adopted Waiting on the request it holds, about
+/// a call started after the loss. Its agent then asks about a call never
+/// reported: that is answered cancelled, as the agent's reply shows, with a
+/// warning naming the loss, and the golden's own request still waits with
+/// its command and both options.
+#[tokio::test(flavor = "multi_thread")]
+async fn format_seven_golden_checkpoints_are_adopted() {
+    adopts_golden_launches_and_clears(7).await;
+    adopts_golden_settings(7).await;
+
+    let after_gap = host(
+        r#"echo '{"jsonrpc":"2.0","id":"ask-new","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"unseen","title":"Run command"},"options":[{"optionId":"yes","name":"Yes","kind":"allow_once"},{"optionId":"no","name":"No","kind":"reject_once"}]}}'
+while IFS= read -r line; do
+  case "$line" in
+    *'"id":"ask-new"'*'"outcome":"cancelled"'*)
+      echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"told cancelled"}}}}' ;;
+  esac
+done"#,
+        golden_blob(7, "after-gap"),
+    )
+    .await;
+    let handle = DirectAgentHandle::start(after_gap.config.clone());
+    until_core(&handle, "the agent to hear its request cancelled", |core| {
+        said(&transcript_of(&core.snapshot())).contains("told cancelled")
+    })
+    .await;
+    assert_eq!(session(&handle.status()), SessionStatus::Waiting);
+    let (snapshot, _) = handle.attach().expect("attach");
+    assert!(transcript_of(&snapshot).iter().any(|event| matches!(event,
+        DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
+            if text.contains("after some of its output was lost"))));
+    let DirectAgentOutput::Snapshot(state) = snapshot else {
+        panic!("a snapshot")
+    };
+    let [request] = state.pending_permissions.try_into().expect("still waiting");
+    assert_eq!(request.title, "cargo test");
+    assert_eq!(request.options.len(), 2);
+    handle.close();
+    drop(after_gap.dir);
+}
+
 /// Format 5's accepted switch names the journal position of the reply.
 /// A launch checkpoint at offset zero would correctly fail adoption as
 /// a choice from the future. Give the host a prefix long enough for that

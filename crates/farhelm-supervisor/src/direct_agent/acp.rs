@@ -106,6 +106,12 @@
 //! the call reach its drawer, not the question already asked, so an answer
 //! always approves what the viewer was shown under that request's ID.
 //!
+//! When output is lost, the driver can no longer say what the agent's tool
+//! calls do: a call may have changed, ended or started in the lost part.
+//! [`AcpState::tool_state_lost`] records that, and until the agent answers a
+//! turn or `/clear` opens a fresh conversation, only a call the agent
+//! starts after the loss can be asked about.
+//!
 //! A checkpoint carries [`AcpState`] whole. That includes pending
 //! request IDs in both directions, the permission requests waiting
 //! for an answer (with the agent's own JSON-RPC IDs, so an
@@ -134,7 +140,7 @@ use serde_json::{Value, json};
 
 use super::QueuedPromptIds;
 use super::antigravity::AcpAdapter;
-use super::checkpoint::{FORMAT_V1, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6};
+use super::checkpoint::{FORMAT_V1, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7};
 use super::driver::{
     DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OutboundKind, Rehydrate,
     StepBound, held_prompt_label, is_false,
@@ -363,14 +369,15 @@ const STEP_BOUND: StepBound = StepBound {
 // ---- State --------------------------------------------------------------------
 
 /// The ACP driver's checkpointed state. Part of checkpoint formats 1 to
-/// 6: frozen within a format, so a field is never changed or removed,
+/// 7: frozen within a format, so a field is never changed or removed,
 /// and a new variant of one of its enums, or a new field, is a new format
 /// (`super::checkpoint`; format 2 added [`Phase::Clearing`] and
 /// [`Call::NewConversation`]; format 3 replaced `open_tools` with
 /// `run_tag`, `next_call` and `calls`. Format 4 added saved settings and
 /// the pending choice and fallback flags. Format 5 added a pending
 /// request's observation time. Format 6 added a waiting prompt's
-/// recordings, see [`state_fits_format`]). Fields of
+/// recordings. Format 7 added `tool_state_lost`, see
+/// [`state_fits_format`]). Fields of
 /// the stream's own types (`meta`, `plan`) are read tolerantly: a later
 /// stream format that cannot read an older one costs the advertised choices
 /// until the agent advertises them again, never the session.
@@ -462,9 +469,10 @@ pub(crate) struct AcpState {
     next_call: u64,
     /// The tool calls this run remembers, oldest first: each agent call
     /// instance's key and the stream ID minted for it (R-5B6V2). Holds the
-    /// running ones, for routing updates and for `end_turn` to report
-    /// cancelled, and the most recently ended ones, so a late update to a
-    /// call reported done still reaches it. Bounded by [`MAX_OPEN_TOOLS`]
+    /// running ones, for routing updates and for `end_turn` and
+    /// `lose_tool_state` to report cancelled, and the most recently ended
+    /// ones, so a late update to a call reported done still reaches it.
+    /// Bounded by [`MAX_OPEN_TOOLS`]
     /// ([`AcpDriver::remember_call`]). A `session/load` that finishes
     /// forgets the earlier run's calls its replay showed
     /// ([`AcpDriver::forget_replayed_calls`]), so only this run's own calls
@@ -472,6 +480,54 @@ pub(crate) struct AcpState {
     /// the replayed calls, and the restored driver forgets them the same way.
     #[serde(default)]
     calls: VecDeque<CallRef>,
+    /// Format 7. Farhelm lost track of what the agent's tool calls do, and
+    /// how. While set, a permission request about a call not remembered as
+    /// running is answered cancelled ([`AcpDriver::on_request`], R-2G0T3):
+    /// the lost part may have held the call's command, and a request can
+    /// leave that command out and give only a summary of it.
+    ///
+    /// Cleared only when the agent answers the open turn's prompt or
+    /// `/clear` opens a fresh conversation, never because a turn ended here
+    /// ([`AcpDriver::end_turn`]). The agent works on until it has read a
+    /// cancel, and a superseding prompt leaves its calls running, so either
+    /// can still be followed by a request about a call from before the loss.
+    ///
+    /// Not the same as [`Turn::uncertain`], which says whether the turn may
+    /// already be over and whether its times can be trusted. That is gone
+    /// with the turn, and a loss outside any turn never sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tool_state_lost: Option<ToolStateLoss>,
+}
+
+/// How Farhelm lost track of the agent's tool calls
+/// ([`AcpState::tool_state_lost`]), so that a cancelled request's warning can
+/// name the cause. Frozen with [`AcpState`] (format 7).
+///
+/// NOTE: Only `Gap` is set so far. The other two are part of the format from
+/// the start so that the changes which will set them need no further format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ToolStateLoss {
+    /// Output was lost ([`DirectAgentDriver::on_gap`]).
+    Gap,
+    /// A notification about a tool call was dropped for its length.
+    DroppedNotification,
+    /// More calls ran at once than the driver remembers
+    /// ([`MAX_OPEN_TOOLS`]), so it forgot one that was still running.
+    EvictedRunning,
+}
+
+impl ToolStateLoss {
+    /// Why a request is cancelled while this loss lasts, as
+    /// [`cancel_permission`] words it.
+    fn refusal(self) -> String {
+        let cause = match self {
+            Self::Gap => "after some of its output was lost",
+            Self::DroppedNotification => "after it sent a message too long for Farhelm to read",
+            Self::EvictedRunning => "after running more tools at once than Farhelm keeps track of",
+        };
+        format!("{cause}, and Farhelm cannot tell exactly what the request would allow")
+    }
 }
 
 /// One tool call instance the driver remembers ([`AcpState::calls`]).
@@ -489,8 +545,9 @@ struct CallRef {
     /// started; a call adopted from format 1 or 2 keeps the ID it was
     /// already shown under, its key.
     id: String,
-    /// The call has not ended: the agent has reported no final status and
-    /// its turn has not ended with it.
+    /// The call has not ended: the agent has reported no final status, its
+    /// turn has not ended with it, and no output was lost since it started
+    /// (`lose_tool_state`, after which the call may still run unseen).
     running: bool,
     /// What the call does, as the agent last reported it, whole: what a
     /// permission request about it that leaves a field out takes that
@@ -762,6 +819,8 @@ struct PermissionWait {
     /// refusal (R-2G0T3, [`approves`], [`permission_request`]), and the
     /// restore from format 1 or 2 says why ([`AcpDriver::explain_unkept`]).
     /// No released build wrote the format 3 kind, so it gets no warning.
+    /// Dropped, with a warning, for a request waiting in an uncertain turn
+    /// of a format 3 to 6 checkpoint ([`DirectAgentDriver::on_restored`]).
     ///
     /// Read as unknown when absent; an older format's request never holds
     /// it ([`state_fits_format`]).
@@ -1028,6 +1087,7 @@ impl AcpState {
             run_tag,
             next_call: 0,
             calls: VecDeque::new(),
+            tool_state_lost: None,
         }
     }
 }
@@ -3059,8 +3119,11 @@ impl AcpDriver {
         self.state.plan.clear();
         // The old conversation's calls are gone with it. The tag and the
         // count stay: an ID the viewers saw before the clear is never given
-        // to a call of the new conversation (R-5B6V2).
+        // to a call of the new conversation (R-5B6V2). Whatever was lost of
+        // the old calls no longer matters either: a request that names the
+        // old conversation is refused for that.
         self.state.calls.clear();
+        self.state.tool_state_lost = None;
         self.state.meta.commands.clear();
         let options_reported = result.config_options.is_some();
         self.apply_opening_config(result.config_options.as_deref(), true);
@@ -3312,20 +3375,10 @@ impl AcpDriver {
         let Some(turn) = self.state.turn.take() else {
             return;
         };
+        // NOTE: `tool_state_lost` stays as it is, however the turn ends: only
+        // the agent's own answer clears it (`on_response`).
         if how != TurnEnd::Superseded {
-            for call in self.state.calls.iter_mut().filter(|call| call.running) {
-                call.running = false;
-                call.action = None;
-                call.unshowable = false;
-                out.event(DirectAgentOutput::ToolCallFinished {
-                    id: call.id.clone(),
-                    // The turn ended, but we never saw this tool finish. It may
-                    // even have ended in a gap before a superseding prompt.
-                    finished_at_ms: None,
-                    outcome: ToolOutcome::Cancelled,
-                    body: None,
-                });
-            }
+            self.cancel_running_calls(out);
         }
         // The turn's own request is forgotten, so an answer the agent gives
         // it later (a superseded turn's `end_turn`, a cancelled uncertain
@@ -3496,6 +3549,10 @@ impl AcpDriver {
                 if self.state.turn.as_ref().map(|t| t.turn) != Some(turn) {
                     return;
                 }
+                // The agent is done with everything it asked about in this
+                // turn, an error included, so a later request is about a
+                // call this driver sees start or that the request brings.
+                self.state.tool_state_lost = None;
                 let reason = match result {
                     Ok(result) => stop_reason(parse::<PromptResult>(result).stop_reason.as_deref()),
                     Err(message) => {
@@ -3770,6 +3827,19 @@ impl AcpDriver {
         // ([`AcpDriver::forget_replayed_calls`]).
         let key = params.tool_call.tool_call_id.as_deref().map(tool_wire_id);
         let running = key.as_deref().and_then(|key| self.running_call(key));
+        // Without a loss, a call not running here is new, and the request
+        // says all there is to say about it. After one, the call's start or
+        // an update to it may be in the lost part, with a command this
+        // request leaves out or replaces by a summary, so nobody could be
+        // shown what an Allow approves (R-2G0T3). A request naming no call
+        // is no better: it may be about such a call too. A call the agent
+        // started after the loss is running and goes on below.
+        if running.is_none()
+            && let Some(loss) = self.state.tool_state_lost
+        {
+            cancel_permission(id, &loss.refusal(), out);
+            return;
+        }
         // A call a format 1 or 2 checkpoint left running is keyed by the ID
         // it was saved under, and an agent ID shaped like a digest
         // replacement now maps to a fresh digest, so a request naming such a
@@ -4100,10 +4170,11 @@ impl AcpDriver {
     //
     // One call is everything the agent reports about one call instance: from
     // the `tool_call` that starts it, under the agent's tool call ID, to the
-    // status that ends it (or its turn's end, `end_turn`). The agent's ID is
-    // only a label it may use again once the call ended, and a Restart's
-    // agent may number its calls as the earlier run's did, so the stream ID
-    // is minted per instance ([`mint_call_id`]) and never reused (R-5B6V2).
+    // status that ends it (or its turn's end, `end_turn`, or lost output,
+    // `lose_tool_state`). The agent's ID is only a label it may use again
+    // once the call ended, and a Restart's agent may number its calls as the
+    // earlier run's did, so the stream ID is minted per instance
+    // ([`mint_call_id`]) and never reused (R-5B6V2).
     // `calls` maps the agent's ID (as `tool_wire_id` keys it, so two of its
     // IDs never share an entry) to the instance it names now. A call's
     // updates, its ending and a permission request about it then reach that
@@ -4318,6 +4389,43 @@ impl AcpDriver {
                 && others.saturating_add(action.bytes) <= MAX_RETAINED_ACTION_BYTES
         });
         call.unshowable = unshowable && call.running && call.action.is_none();
+    }
+
+    /// Report every running call cancelled and stop treating it as running,
+    /// for calls whose ending was not seen: their turn ended, or output that
+    /// may have held it was lost.
+    ///
+    /// The finish carries no time, since nobody observed one (R-MG4R6). The
+    /// call stays remembered as ended, so an ending the agent reports later
+    /// still reaches its drawer, and a start under its agent ID is a new
+    /// call (R-5B6V2).
+    fn cancel_running_calls(&mut self, out: &mut Effects) {
+        for call in self.state.calls.iter_mut().filter(|call| call.running) {
+            call.running = false;
+            call.action = None;
+            call.unshowable = false;
+            out.event(DirectAgentOutput::ToolCallFinished {
+                id: call.id.clone(),
+                finished_at_ms: None,
+                outcome: ToolOutcome::Cancelled,
+                body: None,
+            });
+        }
+    }
+
+    /// Output was lost, so nothing known about the agent's tool calls holds
+    /// any more: a running one may have changed what it does, or ended and
+    /// given its ID to another, and others may have started. Drop the
+    /// running ones with their kept actions, and refuse requests about calls
+    /// the agent does not start from here on
+    /// ([`AcpState::tool_state_lost`], R-2G0T3).
+    ///
+    /// Keeping such a call running without its action would refuse requests
+    /// about it too, but a new call under the same agent ID would then take
+    /// its stream ID and drawer (R-5B6V2).
+    fn lose_tool_state(&mut self, out: &mut Effects) {
+        self.cancel_running_calls(out);
+        self.state.tool_state_lost = Some(ToolStateLoss::Gap);
     }
 
     /// Forget every call a finished `session/load` replayed, so that
@@ -4797,8 +4905,17 @@ impl DirectAgentDriver for AcpDriver {
             // `ClearSetup`), one at a time, so an unsent one of the waiting
             // request's kind is that request; other protocol traffic (an
             // answer to a request this client does not serve) never counts.
+            //
+            // The conversation being cleared can have calls running (an
+            // agent may start one between turns) and goes on when the clear
+            // is cut short, so what the driver knew of them is lost here as
+            // in a ready session. If `session/new` was still unsent and
+            // then succeeds, opening the new conversation forgets the loss.
+            // A loss during the setup that follows stays: it may have
+            // hidden the new conversation's own output.
             Phase::Clearing => {
                 self.withdraw_permissions(true, out);
+                self.lose_tool_state(out);
                 if !self.clear_request_unsent(unsent) {
                     self.clear_cut_short(plan, out);
                     self.send_queued(now_ms, out);
@@ -4817,6 +4934,7 @@ impl DirectAgentDriver for AcpDriver {
         // it may have been withdrawn in it: both are resolved now rather
         // than left hanging (R-VVYHG).
         self.withdraw_permissions(true, out);
+        self.lose_tool_state(out);
         self.retire_setting_changes(out);
         if let Some(turn) = self.state.turn.as_mut() {
             turn.uncertain = true;
@@ -4928,6 +5046,17 @@ impl DirectAgentDriver for AcpDriver {
     /// with its Allow missing and no reason. Only on the restore from the
     /// older format ([`AcpDriver::explain_unkept`]): the state written
     /// after it has no `open_tools`, which distinguishes those old states.
+    ///
+    /// An open turn that lost output before format 7 recorded what else that
+    /// cost is treated as losing it now (R-AE47K). The older state cannot
+    /// say which of its calls started after the loss, so all are dropped,
+    /// and a request waiting there may show an action from before it. A
+    /// restore can only tell viewers, not answer the agent, so such a
+    /// request stays, without its action and open to refusal only, with a
+    /// warning saying why. The next checkpoint has the loss recorded, which
+    /// keeps a later restore from saying so again. No format check is
+    /// needed: a format 7 state whose open turn is uncertain always has it
+    /// recorded, since the answer that clears the one ends the other.
     fn on_restored(&mut self, out: &mut Effects) {
         if self.state.phase == Phase::Ready && !self.conversation_fits() {
             self.drop_queued(&self.unsendable_conversation(), out);
@@ -4939,8 +5068,25 @@ impl DirectAgentDriver for AcpDriver {
                 .iter()
                 .filter(|wait| wait.details.is_none())
             {
-                let refusable = wait.options.iter().any(|option| !approves(&option.kind));
-                out.notice(NoticeKind::Warning, unkept_request_notice(refusable));
+                out.notice(
+                    NoticeKind::Warning,
+                    refusal_only_notice(DETAILS_NOT_SAVED, wait),
+                );
+            }
+        }
+        if self.state.tool_state_lost.is_none()
+            && self.state.turn.as_ref().is_some_and(|turn| turn.uncertain)
+        {
+            self.lose_tool_state(out);
+            for wait in &mut self.state.permissions {
+                // One without details to drop, from a format that kept none,
+                // was explained above.
+                if wait.details.take().is_some() {
+                    out.notice(
+                        NoticeKind::Warning,
+                        refusal_only_notice(DETAILS_OUTDATED, wait),
+                    );
+                }
             }
         }
     }
@@ -5087,14 +5233,20 @@ fn is_zero(position: &u64) -> bool {
 /// missing format 3 field, under format 3 or later; saved choices or their
 /// position before format 4, or a position without choices in any format;
 /// a permission request time before format 5, recordings before format 6,
-/// and under format 1 what only format 2 can hold ([`state_in_format_one`]).
+/// a lost-tool-state guard before format 7, and under format 1 what only
+/// format 2 can hold ([`state_in_format_one`]).
 /// State that does not read at all is [`AcpDriver::restore`]'s to refuse.
 pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String> {
     let has = |field: &str| saved.get(field).is_some();
     // Check presence before serde can turn an explicit null, zero or false
     // into the same state as an absent field. Serde accepts positional
     // structs too. Recordings are the third field of QueuedPrompt and the
-    // timestamp is the seventh field of PermissionWait.
+    // timestamp is the seventh field of PermissionWait. AcpState itself
+    // needs no positional check: an array has none of the named fields
+    // every format is required to hold below.
+    if format < FORMAT_V7 && has("tool_state_lost") {
+        return Err("a record of lost tool calls requires format 7".to_string());
+    }
     if format < FORMAT_V6
         && let Some(queue) = saved.get("queued").and_then(Value::as_array)
         && queue
@@ -5219,14 +5371,26 @@ fn cancel_permission(id: Value, refusal: &str, out: &mut Effects) {
     );
 }
 
-/// Why a pending request restored without its action (from a format 1 or
-/// 2 checkpoint, [`PermissionWait::details`]) cannot be approved, as the
-/// restore tells viewers ([`AcpDriver::on_restored`]): with a choice that
-/// refuses, it takes only a refusal; without one, any answer cancels it.
-fn unkept_request_notice(refusable: bool) -> String {
-    let why = "an earlier version of Farhelm saved a waiting permission request without the \
-               details of what it asks to do, so Farhelm cannot show them";
-    if refusable {
+/// Why a request from a format 1 or 2 checkpoint has no action
+/// ([`refusal_only_notice`]).
+const DETAILS_NOT_SAVED: &str = "an earlier version of Farhelm saved a waiting permission request \
+                                 without the details of what it asks to do, so Farhelm cannot show \
+                                 them";
+
+/// Why a request in an uncertain turn from a format 3 to 6 checkpoint has
+/// its action dropped ([`refusal_only_notice`]): the action may be one the
+/// lost output replaced.
+const DETAILS_OUTDATED: &str = "some of the agent's output was lost before Farhelm was updated, so \
+                                Farhelm can no longer show reliable details for a waiting \
+                                permission request";
+
+/// What a restore tells viewers about `wait`, a pending request it leaves
+/// without its action ([`PermissionWait::details`],
+/// [`AcpDriver::on_restored`]): `why`, and what can still be done with it.
+/// With a choice that refuses, it takes only a refusal; without one, any
+/// answer cancels it.
+fn refusal_only_notice(why: &str, wait: &PermissionWait) -> String {
+    if wait.options.iter().any(|option| !approves(&option.kind)) {
         format!("{why}, and the request can only be refused")
     } else {
         format!("{why}; the request offers no choice that refuses, so any answer cancels it")
@@ -5275,7 +5439,7 @@ fn fit_permissions<'a>(waits: impl Iterator<Item = &'a mut PermissionWait>) -> R
 }
 
 /// The request as viewers see it: with its whole action, or, for one
-/// without it (adopted from format 1 or 2, [`PermissionWait::details`]),
+/// without it (adopted from an older format, [`PermissionWait::details`]),
 /// with the title alone and only the options that refuse. Such a request
 /// takes no answer that approves (`RespondPermission`), so a viewer must
 /// never offer one: a choice that can only fail would leave the ask bar
@@ -5838,7 +6002,7 @@ enum CarriedChoice {
 /// conversation under a turn.
 ///
 /// Each check is a property every build that writes checkpoints keeps
-/// (formats 1 to 6, R-AE47K), so no session a running host holds is
+/// (formats 1 to 7, R-AE47K), so no session a running host holds is
 /// refused by it:
 ///
 /// - A turn opens only in a ready session: the launch prompt moves the

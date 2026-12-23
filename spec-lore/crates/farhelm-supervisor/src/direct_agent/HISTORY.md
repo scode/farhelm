@@ -327,6 +327,15 @@ cited rule; nothing here is a current rule.
   be approved on that. The saved mark that words the cancellation (`CallRef.unshowable`) now covers this too, and lasts
   until the agent gives the whole action again rather than until it gives new content; source: triage outcome
   `trailing-acp-malformed-tool-call-dropped.md`, plan acp-malformed-tool-call-field-parse.
+- 2026-12-22 (R-2G0T3, R-AE47K): Lost output now retires the running tool calls, and until the agent answers a turn or
+  `/clear` opens a new conversation, a permission request about a call not started since is cancelled. Until then a call
+  kept its action across the loss, so a request that left the command out could show an older one, or a bare summary for
+  a call started in the lost part, and still offer Allow. Checkpoint format 7 saves that state, with two more causes
+  that nothing sets yet. The maintainer confirmed saving it, and keeping it when a new prompt supersedes the turn, when
+  the user cancels an uncertain turn, and after a loss between turns. In each of those the agent may still ask about a
+  call from before the loss. Formats 1–6 only marked the turn uncertain. The maintainer chose to count that as lost
+  output on adoption and leave a request waiting there open to refusal only, since a restore can't answer the agent.
+  Source: triage outcome `trailing-acp-gap-keeps-stale-tool-actions.md`, plan acp-gap-stale-tool-actions.
 
 ## Direct-agent timing
 
