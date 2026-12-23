@@ -30,10 +30,15 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   gutter, each sent prompt on a full-width tinted band, collapsible tool, thought and recording rows (R-MQKCY) that take
   one line while folded, and one activity line pinned above the prompt editor with the agent's state or current
   operation, plan progress (`plan n/m`) and elapsed time. Its spinner moves while the agent works or a prompt is on its
-  way to an idle agent, and a steady mark stands in while a request waits (when nothing moves is in detail). Consecutive
-  successful reads and searches in a turn fold together. Manual folds stay put for retained thoughts, calls, groups and
-  recordings, even after a group loses its first members. A turn starts without a divider. A normal end shows its
-  duration when known. Other endings and a lost connection say what happened.
+  way to an idle agent, and a steady mark stands in while a request waits (when nothing moves is in detail). Each
+  uninterrupted stretch of thoughts and tool calls in a turn folds into one initially closed work-group row; inside an
+  open work group, consecutive successful reads and searches fold together. Manual folds stay put for retained thoughts,
+  calls, outer and inner groups, and recordings, even after a group loses its first members. A turn starts without a
+  divider. On a normal end, when the turn duration is known, a single uncut work group settles to
+  `Worked for <compact duration>` and split or cut-start work shows `Turn <compact duration>` on the last group
+  (otherwise counts or `Thinking details` remain); a plain reply with no work leaves no completion row, and a normal
+  stop known to have had neither work nor reply leaves a quiet `Turn complete` row (with compact duration when known,
+  e.g. `Turn complete · 4s`). Other endings and a lost connection say what happened.
 - R-MQKCY: A recording dictated into a prompt shows in the transcript as one line,
   `Voice prompt · <file name> · <m:ss>`. Opening it shows the instruction Farhelm inserted and the file's full path.
   Fold only an instruction Farhelm recorded inserting and the user left unedited. Everything else in the prompt stays
@@ -42,11 +47,15 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   viewer's local time on hover. Later work never makes an earlier reply younger. Show elapsed turn, tool and pending
   approval time separately, freezing each known span when it ends. Turn time includes waits and counts overlapping work
   once. Keep times the host retained on reattachment (checkpoint limits in detail), omit unknown times and never date
-  old output by replay, recovery or display time. Use the session age buckets for replies and `m:ss` or `h:mm:ss` for
-  both running and frozen spans. Show individual tool times inside expanded groups, with no group timer. Expose current
-  values and exact reply times on demand to assistive technology without announcing each tick. Omit spans with lost
-  continuity, unavailable starts, inverted completion times or tools first seen complete. Trimming a row alone never
-  invalidates a retained start. Clock skew and unusable clocks are covered in detail.
+  old output by replay, recovery or display time. Use the session age buckets for replies, compact spans (zero-padded
+  seconds under 1 hour and seconds omitted at 1 hour and above: `0s`, `48s`, `1m 00s`, `1m 03s`, `1h 02m`) for frozen
+  turn durations on settled work-group headers (`Worked for …`, `Turn …`) and quiet empty-turn completion rows
+  (`Turn complete · …`), and `m:ss` or `h:mm:ss` for running spans, individual tools, approval waits, and abnormal stop
+  rows. Outer work groups carry the turn's frozen elapsed time (never summed tool time); inner exploration groups have
+  no group timer and expanded drawers show each tool's own time. Expose current values and exact reply times on demand
+  to assistive technology without announcing each tick. Omit spans with lost continuity, unavailable starts, inverted
+  completion times or tools first seen complete. Trimming a row alone never invalidates a retained start. Clock skew and
+  unusable clocks are covered in detail.
 - R-0STE1: The surface shows connecting, starting, ready, or failed-to-start status with a distinct ready transition
   (`/clear` and lost connection in detail).
 - R-N40W8: A pending permission request pins above the editor showing the exact untruncated action and options; keys and
@@ -65,16 +74,17 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
   web link choice. A shortened path or differing label only toggles the full line (the drawer for a tool title). Name
-  the full path or target to assistive technology even when closed. A link moved under the pointer by either toggle
-  waits for pointer movement (whole-target and fold rules in detail). Keep an unfinished or unsupported inline
-  `[label](target)` literal, including the path. Copying gives what the surface shows, except that a folded row cut at
-  the pane's edge copies its whole line with long paths still shortened. Its links do nothing while it is cut. In a
-  table (R-PW8TS), copy the displayed spelling across all columns, including those outside the viewport. Separate
-  explicit cells with tabs and rows with newlines. Keep explicit empties, omit implicit trailing cells, syntax, padding
-  and wraps, and copy a surplus line as one escaped literal line. Selection keeps stats and visible times. Copy table
-  takes the completed table including headings without reply metadata. Neither includes a destination hidden behind a
-  closed label. Only fully visible table targets act. A link moved under the pointer by table layout or panning waits
-  for pointer movement too.
+  the full path or target to assistive technology even when closed. A link moved under the pointer by either toggle, or
+  by opening or closing a work group or an inner exploration group, waits for pointer movement (whole-target and fold
+  rules in detail). Keep an unfinished or unsupported inline `[label](target)` literal, including the path. Copying
+  gives what the surface shows, except that a folded row cut at the pane's edge copies its whole line with long paths
+  still shortened, and a folded or narrowed work-group header its full untruncated summary row with displayed timing
+  (never hidden bodies). A cut folded row's links do nothing. In a table (R-PW8TS), copy the displayed spelling across
+  all columns, including those outside the viewport. Separate explicit cells with tabs and rows with newlines. Keep
+  explicit empties, omit implicit trailing cells, syntax, padding and wraps, and copy a surplus line as one escaped
+  literal line. Selection keeps stats and visible times. Copy table takes the completed table including headings without
+  reply metadata. Neither includes a destination hidden behind a closed label. Only fully visible table targets act. A
+  link moved under the pointer by table layout or panning waits for pointer movement too.
 - R-PW8TS: Only assistant replies render pipe tables. Require a complete matching header and delimiter in one quote
   context outside code, never joining across blocks or gaps. Keep streaming tails visible, absent trailing values empty
   and surplus rows literal. A completed pipe-free line ends the table. Keep aligned columns at every width, wrapping
@@ -156,14 +166,26 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_shell_tab_runs_beside_a_direct
 ### R-P2FZ3: A local, terminal-styled surface
 
 Rendering, scrolling, selection, copying, folding and prompt editing happen in the desktop app, so none of them waits on
-the host. Only consecutive successful reads and searches within one turn group together. Opening the group shows each
-call with its own drawer. A fold the user changes stays as they left it. That includes the group fold for surviving
-members even if the start of the group drops out of the transcript, locally or on reattach (R-W4Y0S).
+the host. What the agent does between two things worth reading takes one row: every uninterrupted stretch of thoughts
+and tool calls folds into a work group that starts closed, so the prompt and the answer stay close together. Anything
+else ends the stretch and stays where it happened: a prompt, a reply (including a short one in the middle of a turn,
+since nothing marks it as progress), an answered permission request, a notice, lost output, a Restart, and a turn's
+start or end. A request that still waits is never inside a group. A failure shows on the closed row as an amber count.
+It neither opens the group nor turns the row red.
+
+Opening a work group shows its thoughts and calls in the order they happened, on the transcript's own scrollbar. Only
+there do consecutive successful reads and searches within one turn fold together. Opening that inner group shows each
+call with its own drawer. A fold the user changes stays as they left it, and closing the outer row changes nothing
+inside it. That includes both group folds for surviving members even if the start of the group drops out of the
+transcript, locally or on reattach (R-W4Y0S).
 
 A folded thought, tool, group or recording takes one line at every pane width. A line too long for the pane is cut at
-its edge and wraps in full once the row is open. No row marks where a turn starts. A turn that ends normally leaves one
-quiet row with its duration, or no row when the duration is unknown (R-3WY57). A cancelled, refused, limited or failed
-turn and a lost connection each say so in their own words.
+its edge and wraps in full once the row is open. A work group's row stays one line even then, shortened so that a
+failure stays readable (R-F20D9). No row marks where a turn starts. After a normal end the work's own row carries the
+turn's duration (R-3WY57), so there is no second row to say it is over. An answer that took no work needs none either. A
+turn that ends normally with neither work nor a reply leaves a quiet `Turn complete`, unless output was lost or its
+start is cut away, since what is missing may be what it did. A cancelled, refused, limited or failed turn and a lost
+connection each say so in their own words.
 
 The activity line sits outside the transcript, directly above the recording status, permission request, warnings and
 editor, and stays in place between turns. The pane has no other status header or turn clock. For a ready agent a pending
@@ -177,6 +199,10 @@ request waits. The spinner stands still under reduced motion (R-XNP4W) and while
 current activity across missing output (R-F20D9).
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::the_approved_examples_get_the_headings_they_were_approved_with,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::everything_but_work_divides_it,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::only_a_turn_with_neither_work_nor_reply_ends_empty,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/work.rs::choices_made_during_the_retry_outlast_the_turn_a_reattach_and_the_outer_row,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::recordings_keep_their_folds_and_scroll_anchors,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_reserves_room_for_the_count_clock_and_plan,
@@ -189,7 +215,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_drawer_copies_its_w
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_stat_disables_a_fully_visible_link,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_resolved_hour_long_wait_fits_at_maximum_zoom,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::folded_running_call_leaves_the_clock_visible_at_maximum_zoom,
-test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::turn_boundaries_only_draw_a_duration_or_an_exceptional_end,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::turn_boundaries_only_draw_an_empty_or_an_exceptional_end,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::exploration_stops_at_every_non_member,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::appended_members_remember_their_group_across_a_snapshot_cut,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_names_the_latest_action_across_prompts,
@@ -231,9 +257,10 @@ reads `<1m`, then whole minutes, hours or days rounded down. A future reply read
 Measure a turn from its start to its end, including time waiting for an answer. Two tools running for the same ten
 seconds add ten seconds to the turn. Measure each tool from its first start to its first finish. A repeated report of a
 running call doesn't restart it. A call first reported complete has no measured duration. Expanding a group shows each
-call's own time so a pause between reads doesn't count as time spent reading. Measure a permission wait from the request
-to its resolution. A gap can cause Farhelm to withdraw a request without the user answering it. Show that as a
-withdrawal.
+call's own time so a pause between reads doesn't count as time spent reading. The header of a finished turn's work says
+how long the turn took, waits included, and never how long the agent thought or its tools ran. Measure a permission wait
+from the request to its resolution. A gap can cause Farhelm to withdraw a request without the user answering it. Show
+that as a withdrawal.
 
 Use live supervisor observations (R-MG4R6). On reattach, including after a supervisor restart, keep the times the host
 retained. Observations outside the last checkpoint can be lost. Neither loading history nor catching up on old output
@@ -245,12 +272,13 @@ disappeared.
 A zero start (`started_at_ms == 0`) is unknown. A live start ahead of the viewer's clock reads `0:00`. If the viewer's
 clock is unusable (at or before the Unix epoch), omit reply ages and their hovers and all live counts. Frozen spans are
 independent of the viewer's clock. Omit them if either endpoint is missing or the end precedes the start. Equal known
-endpoints give `0:00`.
+endpoints give `0:00`, or `0s` where the span is compact.
 
 For each time, assistive technology can read what it measures and the current displayed value on demand (R-R6TZG). This
 includes live waits and elapsed work, frozen durations, relative reply ages and exact local reply times.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_settled_time_is_short_and_padded,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_turns_time_goes_to_its_own_work_or_nowhere,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_reply_ages_from_its_last_chunk_once_the_block_ends,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_same_cut_history_can_have_a_continuous_or_an_uncertain_turn,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_running_tool_keeps_its_first_start_and_first_finish,
@@ -422,8 +450,9 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::held_keys_still_copy_a_se
 
 Headings, emphasis, quotes and code blocks are styled within the monospace grid, and web links and file paths are
 clickable. A folded row copies its whole summary line with long paths still shortened, even where the pane's edge cuts
-it. An open row copies its content. The gutter and a quote's rule are never copied. While a folded row is cut, its links
-do nothing. They work once the row is open.
+it. A work group's row always copies its whole summary, also where a narrow pane shows a shorter one, and nothing the
+group holds. An open row copies its content. The gutter and a quote's rule are never copied. While a folded row is cut,
+its links do nothing. They work once the row is open.
 
 In a reply, `*word*` and `_word_` give italics at word boundaries. Inside square brackets that start no link, a lone `*`
 or `_` is text, since it is often part of an address or a subscript. Bold and code there still format. A quiet rule
@@ -434,12 +463,12 @@ and unfinished links show as written.
 When the label differs from the target, clicking it with or without modifiers reveals the line's full text. Each such
 target appears after its label. Clicking the line again anywhere but on a live link closes it. The line stays open
 through updates and reattachment. A growing line takes the fold of its new text, closed by default. A link that opening
-or closing a line or a tool call's drawer brings under the pointer can't be clicked until the pointer moves. The same
-goes for a link that a table's layout or panning moved there. In a table, only links, labels and shortened paths that
-are fully visible act. Clicking a link that is cut off there does nothing, not even close its line. A cut-off label or
-shortened path doesn't open its line, but a click on a cut-off label still closes an open one. Assistive technology gets
-the target with the label even while the line is closed. A web address or path shown in full follows the rules below. A
-`file://` address never opens, and Farhelm never treats it as the same file as a path.
+or closing a line, a tool call's drawer or a group brings under the pointer can't be clicked until the pointer moves.
+The same goes for a link that a table's layout or panning moved there. In a table, only links, labels and shortened
+paths that are fully visible act. Clicking a link that is cut off there does nothing, not even close its line. A cut-off
+label or shortened path doesn't open its line, but a click on a cut-off label still closes an open one. Assistive
+technology gets the target with the label even while the line is closed. A web address or path shown in full follows the
+rules below. A `file://` address never opens, and Farhelm never treats it as the same file as a path.
 
 A long path in a reply, attachment row or folded tool title keeps its start and its whole file name, with `…` in the
 middle. Resizing the pane leaves that spelling alone. Clicking it with or without modifiers reveals the full line just
@@ -489,6 +518,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::leaving_a_quote_ends
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_printed_url_keeps_its_underscores_on_click,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_label_discloses_its_escaped_target_without_opening_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::opening_and_closing_a_line_hold_back_the_link_under_the_pointer,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/work.rs::toggling_a_group_holds_back_the_link_it_moves,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/work.rs::a_narrow_heading_keeps_its_failures_and_copies_everything,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_shortened_path_discloses_before_its_first_check,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::approvals_and_literal_rows_keep_paths_exact,
 test:crates/gui/farhelm-gui/src/direct_agent/view.rs::shortening_respects_the_recognizers_limit_and_keeps_the_filename,

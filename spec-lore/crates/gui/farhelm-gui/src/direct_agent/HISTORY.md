@@ -555,5 +555,16 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   rather than the approval region's bounds, which would have tied this view to the region's layout and still missed a
   key pressed before the card's first frame. Source: the planning questions page of the `approval-cards-cover-ask-bar`
   plan.
+- 2026-12-23 (R-F20D9): with all work folded into one row, the maintainer chose to start running and completed drawers
+  closed inside it, edits and calls of unknown kind included, and to open what went wrong: failures, cancelled commands
+  and whatever the user refused, a rejected edit as much as a rejected command. This supersedes the 2026-12-22 defaults
+  for running commands. Those had to be open in a transcript that showed every call. Source: plan
+  `direct-agent-compact-work-groups`.
+- 2026-12-23 (R-Q76YA): opening work suspends following, because the next output would otherwise scroll away what the
+  user opened. A bare flag was rejected: the exact-bottom rule would set following again at once where the open work
+  ends at the bottom or everything fits, so the model remembers which group is being read. Source: the same plan.
+- 2026-12-23 (R-9AFFA, R-NZ6AQ): a selection survives a new summary on a work-group header above it. The header changes
+  with every call, so the older rule, where any change above drops the selection, made copying an error out of running
+  work nearly impossible. Source: executor decision after the code review in the same plan.
 
 retired: R-89Q4W

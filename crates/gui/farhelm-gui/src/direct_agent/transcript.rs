@@ -43,23 +43,29 @@
 //!
 //! ## Folding
 //!
-//! Successful reads and searches fold together until a non-member interrupts them. Grouping only affects layout.
-//! An expanded group exposes individual drawers, and opening one takes it out of the group. A thought starts folded
-//! to a dim one-line preview. A recording opens to its entire instruction and path (R-MQKCY).
+//! What the agent does between two things worth reading folds into one row: a stretch of thoughts and tool calls
+//! ([`work`]), under a heading that counts it and settles on the turn's time. Everything below happens inside it once
+//! the user opens it. A closed one is one row whatever it holds, so nothing inside it is laid out or can change the row
+//! count.
+//!
+//! Inside, successful reads and searches fold together until a non-member interrupts them. Grouping only affects
+//! layout. An expanded group exposes individual drawers, and opening one takes it out of the group. A thought starts
+//! folded to a dim one-line preview. A recording opens to its entire instruction and path (R-MQKCY).
 //! Tool and thought drawers preview [`DRAWER_LINES`] lines and can expand to every retained line.
 //! A tool call's header holds its title's first line, and the rest of the title (a command over several
 //! lines) leads the body, inside that cap. A drawer the user folded or opened keeps that state ([`Transcript::toggle`])
 //! even as its call finishes and through a reattach's rebuild, so the defaults never fight the user.
 //!
-//! Folding has a second level above that one: a stretch of thoughts and tool calls ([`work`]) can fold into one row,
-//! and everything in the paragraph above then happens inside it once it is open. Whatever counts, moves or anchors rows
-//! goes through both levels ([`Transcript::pieces`]). A closed one is one row whatever it holds, so nothing inside it is
-//! laid out or can change the row count. The two levels keep their choices apart, so opening the outer row shows the
-//! drawers as the user left them.
+//! Whatever counts, moves or anchors rows goes through both levels ([`Transcript::pieces`]). They keep their choices
+//! apart, so opening the outer row again shows the drawers as the user left them.
 //!
-//! A command stays open while it runs and folds once the harness reports that it completed. The stream carries no exit
-//! status, so the folded row says `exit unknown` instead of letting a quiet row pass for success (R-F20D9). A command
-//! the user refused starts open whatever the agent goes on to report for it ([`Transcript::refuse`]).
+//! The outer row is quiet, so a drawer inside it starts closed unless it holds what the user would look for there: a
+//! failure, a cancelled command, or a call they refused, whatever the agent goes on to report for that
+//! ([`Transcript::refuse`]). The stream carries no exit status, so a completed command's row says `exit unknown`
+//! instead of passing for success (R-F20D9).
+//!
+//! Opening work is how the user reads it, so the model also remembers which work that is ([`Transcript::inspecting`]).
+//! The view stops following new output for as long.
 //!
 //! ## The phase, runs and startup output
 //!
@@ -97,10 +103,10 @@
 //! the ask bar draws and answers it from that copy alone ([`Transcript::ask`], [`detail_rows`]). So output that trims away the call a request is about, before the bar
 //! first draws it or while the user reads it, changes neither what the bar shows nor what an answer approves (R-2G0T3).
 //!
-//! A fold changes the row count too, without anything arriving: a drawer the user opens adds its body's rows, a
-//! running read or command that finishes folds away its body by default, and a refusal that arrives after its command
-//! folded brings the body back. The model keeps the net rows such fold changes added ([`Transcript::fold_rows`]), so
-//! the view can take them out of its count of new rows as it takes a trim's.
+//! A fold changes the row count too, without anything arriving: a drawer the user opens adds its body's rows, and in
+//! open work a call that fails opens its drawer by default, as a refusal does that arrives after its call completed.
+//! The model keeps the net rows such fold changes added ([`Transcript::fold_rows`]), so the view can take them out of
+//! its count of new rows as it takes a trim's.
 //!
 //! Every change that can change the rows (an event, a fold) bumps [`Transcript::generation`], which is what the view
 //! keys its cache of laid-out rows by, so a frame that changed nothing here (a clock tick, a hover, a scroll) lays out
@@ -130,7 +136,8 @@ use super::table::{self, Align};
 
 mod work;
 
-use work::{Work, is_work};
+pub(super) use work::Summary;
+use work::is_work;
 
 /// How many body lines an open drawer shows before it says how many more there are: the design's "edits capped at ~12
 /// lines".
@@ -391,9 +398,9 @@ pub(crate) struct Transcript {
     /// The user's choices about work groups, on every member. Separate from `groups` because the same call is in one of
     /// each, and closing the outer one must leave the inner one as it was.
     work_folds: SlotFolds,
-    /// Whether each stretch of work folds into one row. Off until the view can draw that row, and then only the tests
-    /// of the counting turn it on.
-    fold_work: bool,
+    /// The work the user opened to read, marked on its members so that it stays the same work through a trim and a
+    /// rebuild, as `work_folds` does. Empty while they read none ([`Transcript::inspecting`]).
+    inspected: SlotFolds,
     /// Replay has no intermediate draws. Measure only live finishes and propagate group choices once after replay.
     replaying: bool,
     since_draw: SinceDraw,
@@ -496,6 +503,11 @@ impl SlotFolds {
 
     fn set(&mut self, run: Range<usize>, open: bool) {
         self.0.extend(run.map(|index| (index, open)));
+    }
+
+    /// Whether any item in `run` carries a choice.
+    fn touches(&self, run: &Range<usize>) -> bool {
+        run.clone().any(|index| self.0.contains_key(&index))
     }
 
     /// The item just added at `index` is a member and so belongs to the stretch before it, if there is one. With a
@@ -608,6 +620,8 @@ pub(super) struct TableRows {
 /// A layout as it is being built.
 #[derive(Default)]
 struct Laid {
+    /// The items that are the end of a turn with nothing to show, in order.
+    empty_ends: Vec<usize>,
     rows: Vec<Row>,
     positions: Vec<ItemRows>,
     tables: Tables,
@@ -720,8 +734,8 @@ impl Transcript {
     fn rebuild(&mut self, snapshot: DirectAgentSnapshot) {
         let choices = self.groups.by_identity(&self.items);
         let work_choices = self.work_folds.by_identity(&self.items);
+        let inspected = self.inspected.by_identity(&self.items);
         *self = Transcript {
-            fold_work: self.fold_work,
             folds: std::mem::take(&mut self.folds),
             tool_folds: std::mem::take(&mut self.tool_folds),
             replaying: true,
@@ -751,6 +765,17 @@ impl Transcript {
         self.work_folds = SlotFolds::rematched(work_choices, &self.items);
         self.work_folds
             .inherit(0..self.items.len(), |index| is_work_at(&self.items, index));
+        self.inspected = SlotFolds::rematched(inspected, &self.items);
+        // The members that couldn't be matched, or that came while this viewer was away, are being read as well. Its
+        // neighbors aren't: one with the opposite choice is a group of its own.
+        let read: Vec<_> = self
+            .pieces(0..self.items.len())
+            .map(|(piece, _)| piece)
+            .filter(|piece| self.inspected.touches(piece))
+            .collect();
+        for piece in read {
+            self.inspected.set(piece, true);
+        }
         self.groups = SlotFolds::rematched(choices, &self.items);
         self.inherit_groups(0..self.items.len());
         self.plan = snapshot.plan;
@@ -802,14 +827,15 @@ impl Transcript {
         // Count everything on both sides. What a cut changes doesn't end with the items it takes: a heading goes only
         // with the last of its members, however far down that is. This costs about what two layouts do, which the
         // slack between the bounds and what a trim leaves keeps rare. Neither side counts the marker as output.
-        let before = self.projected_len(0..self.items.len());
+        let before = self.output_len();
         remove_slots(Rc::make_mut(&mut self.since_draw.0), &doomed);
         remove_slots(&mut self.items, &doomed);
         remove_slots(&mut self.occurrences, &doomed);
         self.run_start -= doomed.partition_point(|&at| at < self.run_start);
         self.groups.trim(&doomed);
         self.work_folds.trim(&doomed);
-        let after = self.projected_len(0..self.items.len());
+        self.inspected.trim(&doomed);
+        let after = self.output_len();
         self.trimmed_rows = self
             .trimmed_rows
             .saturating_add_signed(row_delta(after, before));
@@ -893,6 +919,7 @@ impl Transcript {
         self.bytes += item_bytes(&item);
         if is_work(&item) {
             self.work_folds.join(self.items.len());
+            self.inspected.join(self.items.len());
         }
         self.items.push(item);
         self.occurrences.push(self.next_occurrence);
@@ -1276,7 +1303,7 @@ impl Transcript {
     /// `change`, keeping the model's byte count in step with what the call now holds.
     ///
     /// Among a call's own reports only a finish can change a drawer's default or join two exploration groups. The
-    /// user's refusal can change a command's default too ([`Transcript::refuse`]). Ordinary updates that add visible
+    /// user's refusal can change its default too ([`Transcript::refuse`]). Ordinary updates that add visible
     /// rows to the body count as new output.
     fn update_tool(&mut self, id: &str, finishes: bool, change: impl FnOnce(&mut ToolCall)) {
         let Some(index) = self.latest_tool(id) else {
@@ -1291,7 +1318,7 @@ impl Transcript {
     /// above the separator for as long as the transcript keeps them. A supervisor that carries a Restart's transcript
     /// already closes them before the separator, but a checkpoint written by an earlier build still holds them open
     /// (R-AE47K), so the view closes them too. Only the current run's rows are scanned: an earlier run's were closed at
-    /// its own separator. Cancelled information-gathering calls still fold individually.
+    /// its own separator.
     fn cancel_open_tools(&mut self) {
         for index in self.run_start.min(self.items.len())..self.items.len() {
             if matches!(&self.items[index], Item::Tool(call) if call.outcome.is_none()) {
@@ -1327,16 +1354,16 @@ impl Transcript {
         }
     }
 
-    /// The user answered call `id`'s permission request with a reject option, so its command starts open from now on
-    /// (R-F20D9). ACP doesn't say which outcome a refused call ends with, so one reported as completed must not fold
-    /// out of sight. Nothing takes a refusal back, not even a later request for the same call that is allowed: an open
-    /// drawer is the safe side.
+    /// The user answered call `id`'s permission request with a reject option, so its drawer starts open from now on
+    /// (R-F20D9). ACP doesn't say which outcome a refused call ends with, so one reported as completed must not pass
+    /// for one that ran. Nothing takes a refusal back, not even a later request for the same call that is allowed: an
+    /// open drawer is the safe side.
     ///
     /// Mark every drawer the call has in this run, and remember the ID for one that hasn't started yet. An earlier run's
     /// call under the same ID was another call.
     ///
-    /// The answer can arrive after the command completed and folded. The rows that brings back are a fold change, not
-    /// new output (R-Q76YA). A replay measures nothing, as with a finish ([`Transcript::rebuild`]).
+    /// The answer can arrive after the call completed, while its drawer is folded. The rows that brings back are a fold
+    /// change, not new output (R-Q76YA). A replay measures nothing, as with a finish ([`Transcript::rebuild`]).
     fn refuse(&mut self, id: &str) {
         let runs = if self.replaying {
             Vec::new()
@@ -1383,10 +1410,11 @@ impl Transcript {
     }
 
     /// The net rows that fold changes have added to [`Transcript::rows`] since the model was made, rebuilds included: a
-    /// drawer the user opened, folded or expanded, a group that formed or split, a finish or a refusal that changed a
-    /// default, and notices a phase change hid or showed again. Negative when more rows were folded away than
-    /// opened. The view takes it out of the rows it counts as appended, so opening a drawer reads as nothing new and a
-    /// read folding as it finishes, or startup output hiding once the agent is ready, hides nothing that arrives after.
+    /// drawer or work the user opened, folded or expanded, a group that formed or split, a finish or a refusal that
+    /// changed a default, and notices a phase change hid or showed again. Negative when more rows were folded away than
+    /// opened. The view takes it out of the rows it counts as appended, so opening a drawer reads as nothing new and
+    /// two reads joining as the second finishes, or startup output hiding once the agent is ready, hide nothing that
+    /// arrives after.
     pub(crate) fn fold_rows(&self) -> isize {
         self.fold_rows
     }
@@ -1546,11 +1574,16 @@ impl Transcript {
 
     // ---- Work groups -----------------------------------------------------------------------------------------------
 
-    /// Fold each stretch of work into one row from now on.
-    #[cfg(test)]
-    pub(super) fn folding_work(mut self) -> Self {
-        self.fold_work = true;
-        self
+    /// Whether the user is reading work they opened. Following new output would then take away what they opened it for
+    /// (R-Q76YA). It lasts until they close that work, open other work instead, or ask for the newest rows
+    /// ([`Transcript::stop_inspecting`]), and no longer than its last item is retained.
+    pub(super) fn inspecting(&self) -> bool {
+        !self.inspected.0.is_empty()
+    }
+
+    /// The user went back to the newest rows. The work they opened stays open.
+    pub(super) fn stop_inspecting(&mut self) {
+        self.inspected = SlotFolds::default();
     }
 
     /// Divide `range` at the edges of the work groups. A piece of a group says whether that group is open, and one
@@ -1560,7 +1593,7 @@ impl Transcript {
         &self,
         mut range: Range<usize>,
     ) -> impl Iterator<Item = (Range<usize>, Option<bool>)> + '_ {
-        let work = |index: usize| self.fold_work && is_work_at(&self.items, index);
+        let work = |index: usize| is_work_at(&self.items, index);
         std::iter::from_fn(move || {
             if range.is_empty() {
                 return None;
@@ -1595,16 +1628,26 @@ impl Transcript {
         Some((group, stretch))
     }
 
+    /// The fold of the work that the newest call `id` is part of, for a test to click on.
+    #[cfg(test)]
+    pub(super) fn work_of(&self, id: &str) -> Option<FoldKey> {
+        let at = self.latest_tool(id)?;
+        let mut groups = self.work().groups.into_iter();
+        let group = groups.find(|group| group.items.contains(&at))?;
+        Some(FoldKey::WorkGroup(self.occurrences[group.items.start]))
+    }
+
     // ---- Exploration groups ----------------------------------------------------------------------------------------
 
     /// Membership depends on adjacency in the flat transcript. A manually opened drawer always stands alone,
-    /// even between two groups the user opened.
+    /// even between two groups the user opened. So does a call the user refused, whose drawer starts open.
     fn member(&self, index: usize) -> Option<&ToolCall> {
         let Item::Tool(call) = self.items.get(index)? else {
             return None;
         };
         (matches!(call.kind, ToolKind::Read | ToolKind::Search)
             && call.outcome == Some(ToolOutcome::Completed)
+            && !call.refused
             && self.tool_folds.get(&call.id) != Some(&true))
         .then_some(call)
     }
@@ -1684,9 +1727,9 @@ impl Transcript {
     ///
     /// The clicked drawer's own drawn state decides, not any other drawer's under the key: with no choice made yet,
     /// drawers sharing a key can differ: only a call's latest drawer is updated, so a call whose start was reported
-    /// again can leave an earlier drawer open as running above its finished, folded read, and under R-5B6V2's exception
-    /// for calls a supervisor from before checkpoint format 3 wrote, a finished read can sit folded above a later
-    /// running call under the same `id`. Flipping another drawer's state would leave the clicked drawer as it was while
+    /// again and that then failed is open below its earlier drawer, which is folded as running. Under R-5B6V2's
+    /// exception for calls a supervisor from before checkpoint format 3 wrote, a failed call can also sit open above a
+    /// later one under the same `id`. Flipping another drawer's state would leave the clicked drawer as it was while
     /// opening or folding the other.
     ///
     /// Reply lines share a key when their source text is identical (R-Z6HX9). They open together
@@ -1713,7 +1756,14 @@ impl Transcript {
                 return;
             };
             let before = self.projected_len(stretch.clone());
+            if !drawn_open || self.inspected.touches(&group) {
+                self.stop_inspecting();
+            }
             self.work_folds.set(group, !drawn_open);
+            // All of what the click made one group is being read, also a neighbor that was open already.
+            if !drawn_open && let Some((opened, _)) = self.work_group(*first) {
+                self.inspected.set(opened, true);
+            }
             // A neighbor that had the opposite choice is now part of the same group, and so are the explorations on
             // either side of what divided them.
             self.inherit_groups(stretch.clone());
@@ -1813,11 +1863,8 @@ impl Transcript {
                 "Earlier transcript not shown",
             ));
         }
-        let work = if self.fold_work {
-            self.work()
-        } else {
-            Work::default()
-        };
+        let work = self.work();
+        laid.empty_ends = work.empty_ends;
         let mut at = 0;
         for group in work.groups {
             self.lay_out(at..group.items.start, None, &mut laid);
@@ -1825,15 +1872,18 @@ impl Transcript {
             let open = group.open == Some(true);
             let occurrence = self.occurrences[group.items.start];
             let heading = laid.rows.len();
-            laid.rows.push(
-                Row::app(Mark::Fold { open }, Tone::Dim, group.summary.text()).drawer(
+            let text = RowText::Work(group.summary);
+            laid.rows
+                .push(Row::with(Mark::Fold { open }, Tone::Dim, text).drawer(
                     FoldKey::WorkGroup(occurrence),
                     open,
                     occurrence,
-                ),
-            );
+                ));
             if open {
                 self.lay_out(group.items, Some(heading), &mut laid);
+                for row in &mut laid.rows[heading + 1..] {
+                    row.nested = true;
+                }
             } else {
                 let hidden = ItemRows::hidden(heading);
                 laid.positions
@@ -1856,6 +1906,7 @@ impl Transcript {
             rows,
             positions,
             tables,
+            empty_ends,
         } = laid;
         let mut at = range.start;
         while at < range.end {
@@ -1892,6 +1943,11 @@ impl Transcript {
                 if (heading.is_none() || open) && self.shown(index, item) {
                     let open = self.open(item).unwrap_or(false);
                     self.laid_out(index, open, rows, tables);
+                    if let Item::TurnFinished { elapsed, .. } = item
+                        && empty_ends.binary_search(&index).is_ok()
+                    {
+                        rows.push(Row::app(Mark::None, Tone::Dim, empty_end(*elapsed)));
+                    }
                     // Keep a line attached to its item when earlier groups open or leave the transcript.
                     // In a prompt with recordings each attachment contributes a contiguous run in chip
                     // order, at least its header or path. The first line always has offset zero in that run.
@@ -1928,9 +1984,15 @@ impl Transcript {
         }
     }
 
+    /// How many rows of output the whole layout has, which leaves out the cut marker.
+    fn output_len(&self) -> usize {
+        self.projected_len(0..self.items.len()) + self.work().empty_ends.len()
+    }
+
     /// How many rows layout makes of `range`, without building the text of a closed group. A piece of a work group
     /// counts its heading even when the first member is elsewhere. To measure a change inside a group that is one row
-    /// too many on both sides of it.
+    /// too many on both sides of it. The row of a turn that ended empty isn't counted, since it takes the whole turn to
+    /// know of it ([`Transcript::output_len`]).
     fn projected_len(&self, range: Range<usize>) -> usize {
         self.pieces(range)
             .map(|(piece, open)| match open {
@@ -2189,9 +2251,9 @@ impl Transcript {
                 elapsed,
                 ..
             } => match stop_reason {
-                // An ordinary finish needs a row only when there's a turn duration to show.
-                // The last reply can precede the finish by minutes if a command keeps running.
-                StopReason::EndTurn if elapsed.is_none() => {}
+                // An ordinary finish shows in the heading of the turn's work, and an answer without work needs no
+                // footer. Only the layout can tell that there was neither, and adds the row that then says so.
+                StopReason::EndTurn => {}
                 other => rows.push(
                     Row::app(Mark::None, stop_tone(*other), stop_words(*other))
                         .timed(elapsed.map(Timing::Turn)),
@@ -2231,20 +2293,20 @@ fn row_delta(before: usize, after: usize) -> isize {
     after.cast_signed() - before.cast_signed()
 }
 
-/// Whether a call's drawer is open until the user chooses otherwise (R-F20D9). Anything unfinished or failed is open.
+/// Whether a call's drawer is open, once the work around it is, until the user chooses otherwise (R-F20D9). Someone who
+/// opens the work wants the outline first, and next to that only what went wrong. The activity line already says what
+/// runs.
 ///
-/// A command folds on the harness's word that it completed, which is not a claim that it succeeded: the stream has no
-/// exit status, and the row says so ([`tool_stat`]). Never look for one in the title or the output (R-K9N6P). A
-/// cancelled command stays open, whereas a cancelled read or search folds, though it never joins a group.
+/// A completed command starts folded, which is not a claim that it succeeded: the stream has no exit status, and the
+/// row says so ([`tool_stat`]). Never look for one in the title or the output (R-K9N6P). A cancelled command can have
+/// done half its work, so it starts open. A cancelled read or edit has nothing more to show.
 fn default_open(call: &ToolCall) -> bool {
-    if matches!(call.outcome, None | Some(ToolOutcome::Failed)) {
-        return true;
-    }
-    match call.kind {
-        ToolKind::Read | ToolKind::Search | ToolKind::Fetch | ToolKind::Think => false,
-        ToolKind::Execute => call.refused || call.outcome != Some(ToolOutcome::Completed),
-        ToolKind::Edit | ToolKind::Delete | ToolKind::Move | ToolKind::Other => true,
-    }
+    call.refused
+        || match call.outcome {
+            None | Some(ToolOutcome::Completed) => false,
+            Some(ToolOutcome::Failed) => true,
+            Some(ToolOutcome::Cancelled) => call.kind == ToolKind::Execute,
+        }
 }
 
 /// The app's word before a tool call's title.
@@ -3056,6 +3118,15 @@ fn stop_words(reason: StopReason) -> &'static str {
     }
 }
 
+/// The line for a turn that ended normally with nothing to show for it, which says that it is over.
+fn empty_end(elapsed: Option<Duration>) -> String {
+    let words = stop_words(StopReason::EndTurn);
+    match elapsed {
+        Some(span) => format!("{words} · {}", work::compact(span)),
+        None => words.to_owned(),
+    }
+}
+
 /// How a turn's end line is colored.
 fn stop_tone(reason: StopReason) -> Tone {
     match reason {
@@ -3199,6 +3270,8 @@ pub(crate) struct Row {
     pub(crate) line: Option<(FoldKey, bool)>,
     /// Drawn one gutter further in for drawer bodies and reply quotes.
     pub(crate) indented: bool,
+    /// Part of open work, so the view sets it off from the conversation around it.
+    pub(super) nested: bool,
     /// The block the row is part of.
     pub(crate) block: Block,
 }
@@ -3221,6 +3294,8 @@ pub(crate) struct DrawerHead {
 pub(crate) enum RowText {
     /// The app's own words.
     App(String),
+    /// The heading of a stretch of work, in parts, since how much of it shows depends on the pane's width.
+    Work(Summary),
     /// Host or agent text, drawn escaped.
     Host(String),
     /// An attachment's host path, spaces and all. Only the whole of it may offer a link (R-NFHM0).
@@ -3248,6 +3323,7 @@ impl Row {
                 RowText::Markdown(runs) => hides_target(runs),
                 RowText::Cells { cells, .. } => cells.iter().any(|runs| hides_target(runs)),
                 RowText::App(_)
+                | RowText::Work(_)
                 | RowText::Host(_)
                 | RowText::Path(_)
                 | RowText::Recording { .. } => false,
@@ -3289,6 +3365,7 @@ impl Row {
             drawer: None,
             line: None,
             indented: false,
+            nested: false,
             block: Block::Text,
         }
     }
@@ -3428,8 +3505,25 @@ mod tests {
     }
 
     /// Inspect the timed rows in reading order, including repeated drawers and excluding folded members.
-    fn timings(t: &Transcript) -> Vec<Timing> {
-        t.rows().into_iter().filter_map(|row| row.timing).collect()
+    fn timings(t: &mut Transcript) -> Vec<Timing> {
+        inside(t).into_iter().filter_map(|row| row.timing).collect()
+    }
+
+    /// The rows with all work open and its own headings left out, for a test of what is inside work and not of how that
+    /// folds ([`work`] has those). It opens the work the way a click does, so calls that join later show too.
+    fn inside(t: &mut Transcript) -> Vec<Row> {
+        let work = |row: &Row| {
+            let head = row.drawer.clone()?;
+            matches!(head.key, FoldKey::WorkGroup(_)).then_some(head)
+        };
+        for head in t.rows().iter().filter_map(work) {
+            if !head.open {
+                t.toggle(&head.key, false);
+            }
+        }
+        let mut rows = t.rows();
+        rows.retain(|row| work(row).is_none());
+        rows
     }
 
     /// Use a stop with a visible record even when the measurement is missing.
@@ -3441,19 +3535,24 @@ mod tests {
         }
     }
 
-    /// Only rows the reader can see count as new output. A missing duration leaves no trace of
-    /// a normal end, but must never hide a cancellation, refusal, limit or error.
+    /// Why: an end the user can't see looks like a turn that still runs, and only rows the reader can see may count as
+    /// new output.
+    ///
+    /// Spec: a turn that ended normally with nothing to show has one quiet row, with its time if that is known. After a
+    /// reply it has none. A cancellation, refusal, limit or error always has one, whatever is known of its time. No
+    /// start has a row.
     #[test]
-    fn turn_boundaries_only_draw_a_duration_or_an_exceptional_end() {
+    fn turn_boundaries_only_draw_an_empty_or_an_exceptional_end() {
         use StopReason::*;
         for (reason, end, tone) in [
-            (EndTurn, None, None),
-            (EndTurn, Some(1010), Some(Tone::Dim)),
-            (MaxTokens, None, Some(Tone::Warning)),
-            (MaxTurnRequests, None, Some(Tone::Warning)),
-            (Cancelled, None, Some(Tone::Warning)),
-            (Refusal, None, Some(Tone::Error)),
-            (Error, None, Some(Tone::Error)),
+            (EndTurn, None, Tone::Dim),
+            (EndTurn, Some(1010), Tone::Dim),
+            (MaxTokens, None, Tone::Warning),
+            (MaxTurnRequests, None, Tone::Warning),
+            (Cancelled, None, Tone::Warning),
+            (Cancelled, Some(1010), Tone::Warning),
+            (Refusal, None, Tone::Error),
+            (Error, None, Tone::Error),
         ] {
             let mut t = Transcript::default();
             t.apply(DirectAgentOutput::TurnStarted {
@@ -3467,14 +3566,37 @@ mod tests {
                 finished_at_ms: end,
             });
             let rows = t.rows();
-            assert_eq!(rows.len(), usize::from(tone.is_some()));
-            assert_eq!(rows.first().map(|row| row.tone), tone);
-            assert_eq!(
-                rows.first().and_then(|row| row.timing),
-                end.map(|_| Timing::Turn(Duration::from_secs(1)))
-            );
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].tone, tone);
+            let span = end.map(|_| Timing::Turn(Duration::from_secs(1)));
+            if reason == EndTurn {
+                let words = ["Turn complete", "Turn complete · 1s"][usize::from(end.is_some())];
+                assert_eq!(texts(&rows), [words]);
+                assert_eq!(rows[0].timing, None, "the words say it");
+            } else {
+                assert_eq!(rows[0].timing, span);
+            }
             assert_eq!(t.fold_rows(), 0);
         }
+        let mut answered = Transcript::default();
+        for event in [
+            DirectAgentOutput::TurnStarted {
+                turn: 1,
+                started_at_ms: 10,
+            },
+            DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
+                text: "reply".into(),
+            },
+            DirectAgentOutput::TurnFinished {
+                turn: 1,
+                stop_reason: EndTurn,
+                finished_at_ms: Some(1010),
+            },
+        ] {
+            answered.apply(event);
+        }
+        assert_eq!(texts(&answered.rows()), ["reply"]);
     }
 
     /// A tool can keep a turn open long past the first answer. Each block ages from its own final
@@ -3492,17 +3614,17 @@ mod tests {
         });
         t.apply(delta(Some(5)));
         t.apply(delta(Some(9)));
-        assert!(timings(&t).is_empty());
+        assert!(timings(&mut t).is_empty());
         t.apply(read_call("a"));
-        assert_eq!(timings(&t), [Timing::Reply(9)]);
+        assert_eq!(timings(&mut t), [Timing::Reply(9)]);
         t.apply(delta(Some(14)));
         t.apply(delta(None));
         t.apply(read_call("b"));
         t.apply(delta(Some(22)));
-        assert_eq!(timings(&t), [Timing::Reply(9)]);
+        assert_eq!(timings(&mut t), [Timing::Reply(9)]);
         t.apply(cancelled_turn(Some(30)));
         assert_eq!(
-            timings(&t),
+            timings(&mut t),
             [
                 Timing::Reply(9),
                 Timing::Reply(22),
@@ -3602,7 +3724,7 @@ mod tests {
         let mut t = Transcript::default();
         t.apply(first.clone());
         t.apply(read_call("x"));
-        assert_eq!(timings(&t), [Timing::ToolStarted(100)]);
+        assert_eq!(timings(&mut t), [Timing::ToolStarted(100)]);
         t.apply(end(123));
         t.apply(DirectAgentOutput::ToolCallFinished {
             id: "x".into(),
@@ -3613,22 +3735,22 @@ mod tests {
         assert!(
             matches!(t.items().last(), Some(Item::Tool(call)) if call.outcome == Some(ToolOutcome::Failed))
         );
-        assert_eq!(timings(&t), [Timing::Tool(Duration::from_millis(23))]);
+        assert_eq!(timings(&mut t), [Timing::Tool(Duration::from_millis(23))]);
         t.apply(snapshot(vec![read_call("x"), end(123)]));
-        assert!(timings(&t).is_empty());
+        assert!(timings(&mut t).is_empty());
         t.apply(snapshot(vec![read_call("x"), finished("x")]));
-        assert!(timings(&t).is_empty(), "first reported complete");
+        assert!(timings(&mut t).is_empty(), "first reported complete");
         t.apply(snapshot(vec![first.clone(), finished("x"), end(123)]));
-        assert!(timings(&t).is_empty(), "undated finish came first");
+        assert!(timings(&mut t).is_empty(), "undated finish came first");
         t.apply(snapshot(vec![read_call("x"), first.clone(), end(123)]));
-        assert_eq!(timings(&t), [Timing::Tool(Duration::from_millis(23))]);
+        assert_eq!(timings(&mut t), [Timing::Tool(Duration::from_millis(23))]);
         t.apply(snapshot(vec![
             first.clone(),
             DirectAgentOutput::OutputGap { omitted: None },
             end(123),
         ]));
         assert!(
-            timings(&t).is_empty(),
+            timings(&mut t).is_empty(),
             "the call could have ended in the gap"
         );
         for loss in [
@@ -3645,7 +3767,7 @@ mod tests {
             });
             live.apply(first.clone());
             live.apply(loss);
-            assert!(timings(&live).is_empty());
+            assert!(timings(&mut live).is_empty());
         }
     }
 
@@ -3675,16 +3797,16 @@ mod tests {
         ];
         t.apply(snapshot(events.clone()));
         assert!(matches!(t.operation(), Operation::Tool { .. }));
-        assert!(timings(&t).contains(&Timing::ToolStarted(10)));
+        assert!(timings(&mut t).contains(&Timing::ToolStarted(10)));
         events.push(notice(NoticeKind::OutputLost, "lost"));
         t.apply(snapshot(events.clone()));
         assert_eq!(t.operation(), Operation::Working);
-        assert_eq!(timings(&t), [Timing::Tool(Duration::from_millis(10))]);
+        assert_eq!(timings(&mut t), [Timing::Tool(Duration::from_millis(10))]);
         events.push(timed("later"));
         t.apply(snapshot(events));
         assert!(matches!(t.operation(), Operation::Tool { call, more: 0 } if call.id == "later"));
         assert_eq!(
-            timings(&t),
+            timings(&mut t),
             [
                 Timing::Tool(Duration::from_millis(10)),
                 Timing::ToolStarted(10)
@@ -3707,7 +3829,10 @@ mod tests {
             },
             resolved_at_ms: Some(30),
         });
-        assert_eq!(timings(&live), [Timing::Waited(Duration::from_millis(15))]);
+        assert_eq!(
+            timings(&mut live),
+            [Timing::Waited(Duration::from_millis(15))]
+        );
         for (resolved_at_ms, expected) in [(Some(25), Some(10)), (Some(14), None), (None, None)] {
             let DirectAgentOutput::Snapshot(mut cut) = snapshot(vec![]) else {
                 unreachable!()
@@ -3741,7 +3866,7 @@ mod tests {
 
     /// Click the row the model actually offers, including the drawn state a late click carries back.
     fn toggle_row(transcript: &mut Transcript, index: usize) {
-        let head = transcript.rows()[index]
+        let head = inside(transcript)[index]
             .drawer
             .clone()
             .expect("clickable row");
@@ -3788,40 +3913,41 @@ mod tests {
         t.items().iter().filter_map(|item| t.open(item)).collect()
     }
 
-    /// Why: a finished command's output buried the reply it led to, because no harness says how the command exited and
-    /// it stayed open for lack of proof. Folding it must not turn into a claim that it succeeded, and nothing in the
-    /// title or output may change that (R-F20D9, R-K9N6P).
+    /// Why: no harness says how a command exited. Folding a finished one must not turn into a claim that it succeeded,
+    /// and nothing in the title or output may change that (R-F20D9, R-K9N6P).
     ///
     /// Spec: a completed command titled `exit 0` that printed `exit code: 0` is one row with the stat `1 line · exit
     /// unknown` in the ordinary tone, and its duration. Without output the stat is `exit unknown`. Opened, it shows
-    /// the output. One that failed, was cancelled, is running, or lost its finish to a gap, an exit or a Restart starts
-    /// open and never says `exit unknown`. A completed edit stays open without those words. Live and replayed agree.
+    /// the output. One that runs, or lost its finish to a gap or an exit, starts closed as well, and one that failed or
+    /// was cancelled, also by a Restart, starts open. None of them says `exit unknown`, and neither does a completed
+    /// edit. Live and replayed agree.
     #[test]
     fn a_completed_command_folds_and_says_its_exit_is_unknown() {
         for mut t in live_and_replayed(&[command("x"), ended("x", ToolOutcome::Completed)]) {
-            let rows = t.rows();
+            let rows = inside(&mut t);
             assert_eq!(texts(&rows), ["run exit 0"]);
             assert_eq!(rows[0].stat.as_deref(), Some("1 line · exit unknown"));
             assert_eq!(rows[0].tone, Tone::Tool);
             assert_eq!(rows[0].mark, Mark::Fold { open: false });
-            assert_eq!(timings(&t), [Timing::Tool(Duration::from_millis(10))]);
+            assert_eq!(timings(&mut t), [Timing::Tool(Duration::from_millis(10))]);
             toggle_row(&mut t, 0);
-            assert_eq!(texts(&t.rows()), ["run exit 0", "exit code: 0"]);
+            assert_eq!(texts(&inside(&mut t)), ["run exit 0", "exit code: 0"]);
         }
         let silent = [
             tool("x", ToolKind::Execute),
             ended("x", ToolOutcome::Completed),
         ];
-        for t in live_and_replayed(&silent) {
-            assert_eq!(t.rows()[0].stat.as_deref(), Some("exit unknown"));
+        for mut t in live_and_replayed(&silent) {
+            assert_eq!(inside(&mut t)[0].stat.as_deref(), Some("exit unknown"));
         }
-        for (rest, status) in [
-            (vec![], "running"),
-            (vec![ended("x", ToolOutcome::Failed)], "failed"),
-            (vec![ended("x", ToolOutcome::Cancelled)], "cancelled"),
+        for (rest, status, open) in [
+            (vec![], "running", false),
+            (vec![ended("x", ToolOutcome::Failed)], "failed", true),
+            (vec![ended("x", ToolOutcome::Cancelled)], "cancelled", true),
             (
                 vec![DirectAgentOutput::OutputGap { omitted: None }],
                 "running",
+                false,
             ),
             (
                 vec![DirectAgentOutput::Exited {
@@ -3829,32 +3955,32 @@ mod tests {
                     signal: None,
                 }],
                 "running",
+                false,
             ),
-            (vec![restarted()], "cancelled"),
+            (vec![restarted()], "cancelled", true),
         ] {
             let events: Vec<_> = std::iter::once(command("x")).chain(rest).collect();
-            for t in live_and_replayed(&events) {
-                assert_eq!(drawers(&t), [true], "{status}");
+            for mut t in live_and_replayed(&events) {
+                assert_eq!(drawers(&t), [open], "{status}");
                 assert_eq!(
-                    t.rows()[0].stat.as_deref(),
+                    inside(&mut t)[0].stat.as_deref(),
                     Some(format!("1 line · {status}").as_str())
                 );
             }
         }
-        for t in live_and_replayed(&[
+        for mut t in live_and_replayed(&[
             tool("e", ToolKind::Edit),
             ended("e", ToolOutcome::Completed),
         ]) {
-            assert_eq!(drawers(&t), [true], "other kinds keep their default");
-            assert_eq!(t.rows()[0].stat, None);
+            assert_eq!(drawers(&t), [false]);
+            assert_eq!(inside(&mut t)[0].stat, None);
         }
     }
 
-    /// Why: the new default folds a drawer that used to stay open, so it has to give way to the user's own choice as
-    /// every default does (R-W4Y0S).
+    /// Why: a default gives way to the user's own choice, whatever the call goes on to do (R-W4Y0S).
     ///
-    /// Spec: a command the user folded and opened again while it ran stays open when it completes, and one they opened
-    /// after it folded stays open too. Both survive a rebuild. One they folded while it ran stays folded when it fails.
+    /// Spec: a command the user opened while it ran stays open when it completes, and so does one they opened after
+    /// that. One they opened and folded again while it ran stays folded when it fails. All three survive a rebuild.
     #[test]
     fn a_manual_choice_outlasts_a_commands_completion_and_a_reattach() {
         let events = [
@@ -3868,14 +3994,14 @@ mod tests {
         let mut t = Transcript::default();
         t.apply(events[0].clone());
         toggle_row(&mut t, 0);
-        toggle_row(&mut t, 0);
         t.apply(events[1].clone());
         assert_eq!(drawers(&t), [true]);
         t.apply(events[2].clone());
         t.apply(events[3].clone());
-        assert_eq!(drawers(&t), [true, false], "the premise: it folded");
+        assert_eq!(drawers(&t), [true, false], "the premise: it starts closed");
         toggle_row(&mut t, 2);
         t.apply(events[4].clone());
+        toggle_row(&mut t, 4);
         toggle_row(&mut t, 4);
         t.apply(events[5].clone());
         assert_eq!(drawers(&t), [true, true, false]);
@@ -3916,14 +4042,15 @@ mod tests {
     }
 
     /// Why: ACP doesn't say which status a refused call ends with. An agent that reports a refused command as
-    /// completed would otherwise have it fold as though it ran (R-F20D9).
+    /// completed would otherwise have it pass for one that ran (R-F20D9).
     ///
-    /// Spec: with the answer before the command's start, between its start and finish, after its finish, and followed by
-    /// a repeated start, a command answered with either reject option has every drawer open, live and replayed. One
-    /// that was allowed, or whose request was withdrawn, folds on completion as any other. A refusal opens nothing but
-    /// a command, the user's own fold still wins, and a replay that lost the request goes by the reported outcome.
+    /// Spec: with the answer before the command's start, between its start and finish, after its finish, and followed
+    /// by a repeated start, a command answered with either reject option has every drawer open, live and replayed. One
+    /// that was allowed, or whose request was withdrawn, starts closed as any other. A refused read or edit opens as a
+    /// command does, and such a read isn't grouped with the ones that succeeded. The user's own fold still wins, and a
+    /// replay that lost the request goes by the reported outcome.
     #[test]
-    fn a_refused_command_stays_open_whatever_the_agent_reports() {
+    fn a_refused_call_starts_open_whatever_the_agent_reports() {
         let done = || ended("x", ToolOutcome::Completed);
         for (option, refused) in [
             (Some("reject"), true),
@@ -3946,7 +4073,6 @@ mod tests {
                     vec![refused],
                 ),
                 (
-                    // The first start's drawer never gets a finish of its own, so it is open either way.
                     vec![
                         command("x"),
                         ask_about_x(),
@@ -3954,7 +4080,7 @@ mod tests {
                         command("x"),
                         done(),
                     ],
-                    vec![true, refused],
+                    vec![refused, refused],
                 ),
                 (
                     vec![
@@ -3964,7 +4090,7 @@ mod tests {
                         command("x"),
                         done(),
                     ],
-                    vec![true, refused],
+                    vec![refused, refused],
                 ),
             ] {
                 for t in live_and_replayed(&events) {
@@ -3972,12 +4098,25 @@ mod tests {
                 }
             }
         }
-        let mut read = command("x");
-        if let DirectAgentOutput::ToolCallStarted { kind, .. } = &mut read {
-            *kind = ToolKind::Read;
+        for kind in [ToolKind::Read, ToolKind::Edit] {
+            let start = tool("x", kind);
+            for t in live_and_replayed(&[start, ask_about_x(), answer(Some("reject")), done()]) {
+                assert_eq!(drawers(&t), [true], "{kind:?}");
+            }
         }
-        for t in live_and_replayed(&[read, ask_about_x(), answer(Some("reject")), done()]) {
-            assert_eq!(drawers(&t), [false], "only a command's default changes");
+        let beside = [
+            tool("a", ToolKind::Read),
+            ended("a", ToolOutcome::Completed),
+            tool("x", ToolKind::Read),
+            ask_about_x(),
+            answer(Some("reject")),
+            done(),
+        ];
+        for mut t in live_and_replayed(&beside) {
+            let keys = inside(&mut t).into_iter().filter_map(|row| row.drawer);
+            let keys: Vec<_> = keys.map(|head| head.key).collect();
+            let alone = ["a", "x"].map(|id| FoldKey::Tool(id.into()));
+            assert_eq!(keys, alone, "it joins no other read");
         }
         let events = [command("x"), ask_about_x(), answer(Some("reject")), done()];
         for mut t in live_and_replayed(&events) {
@@ -3995,9 +4134,9 @@ mod tests {
     /// rows would announce something new to a reader who had scrolled up, and a replay counting them again would do it
     /// on every reattach (R-Q76YA).
     ///
-    /// Spec: with two drawers for the command `x`, both completed and folded, a live refusal opens both and leaves the
-    /// answer's own line as the only appended row. A rebuild from the same events changes neither the rows nor the fold
-    /// count.
+    /// Spec: with two drawers for the command `x` in open work, both completed and folded, a live refusal opens both
+    /// and leaves the answer's own line as the only appended row. A rebuild from the same events changes neither the
+    /// rows nor the fold count.
     #[test]
     fn a_late_refusal_opens_a_folded_command_without_new_output() {
         let done = || ended("x", ToolOutcome::Completed);
@@ -4015,6 +4154,7 @@ mod tests {
             t.apply(event.clone());
         }
         assert_eq!(drawers(&t), [false, false], "the premise: both folded");
+        inside(&mut t);
         let before = appended(&t);
         t.apply(events[5].clone());
         assert_eq!(drawers(&t), [true, true]);
@@ -4069,6 +4209,27 @@ mod tests {
         t.apply(prompt("p"));
         assert_eq!(drawers(&t), [false; 0], "the premise: the drawer went");
         assert!(t.refused.is_empty());
+    }
+
+    /// Why: a trim drops the choices about groups with their members, and it looks tidy to drop a drawer's with its item
+    /// too. A call that is still running can come back, though, and the user already said how they want to see it
+    /// (R-W4Y0S, R-9AFFA).
+    ///
+    /// Spec: the user opens a running call's drawer, and a trim takes it. When the agent reports the same call again, its
+    /// new drawer is open, while one that nobody touched starts closed.
+    #[test]
+    fn a_trim_keeps_the_choice_about_a_call_that_is_reported_again() {
+        let mut t = Transcript::default();
+        t.apply(command("x"));
+        t.apply(command("y"));
+        t.toggle(&FoldKey::Tool("x".into()), false);
+        assert_eq!(drawers(&t), [true, false], "the premise: only x is open");
+        while !drawers(&t).is_empty() {
+            t.apply(prompt("p"));
+        }
+        t.apply(command("x"));
+        t.apply(command("y"));
+        assert_eq!(drawers(&t), [true, false]);
     }
 
     /// Why: an older supervisor can use a call's ID again after a Restart (R-5B6V2). The command it then names isn't the
@@ -4160,7 +4321,7 @@ mod tests {
             events.extend([tool("b", ToolKind::Search), finished("b")]);
             let mut t = Transcript::default();
             t.apply(snapshot(events));
-            let labels = texts(&t.rows());
+            let labels = texts(&inside(&mut t));
             assert_eq!(labels.first().unwrap(), "read src/main.rs", "{middle:?}");
             assert_eq!(labels.last().unwrap(), "search b", "{middle:?}");
         }
@@ -4195,7 +4356,8 @@ mod tests {
             finished("d"),
         ];
         t.apply(snapshot(events.clone()));
-        assert_eq!(texts(&t.rows()), ["2 reads", "next", "2 reads"]);
+        assert_eq!(texts(&inside(&mut t)), ["2 reads", "next", "2 reads"]);
+        let folds = t.fold_rows();
         toggle_row(&mut t, 2);
         let expected = [
             "2 reads",
@@ -4204,10 +4366,10 @@ mod tests {
             "read src/main.rs",
             "read src/main.rs",
         ];
-        assert_eq!(texts(&t.rows()), expected);
-        assert_eq!(t.fold_rows(), 2);
+        assert_eq!(texts(&inside(&mut t)), expected);
+        assert_eq!(t.fold_rows(), folds + 2);
         t.apply(snapshot(events));
-        assert_eq!(texts(&t.rows()), expected);
+        assert_eq!(texts(&inside(&mut t)), expected);
     }
 
     /// The first group can disappear between draw and dispatch. Even with only one remaining match for
@@ -4227,18 +4389,18 @@ mod tests {
             read_call("b"),
             finished("b"),
         ]));
-        let rows = t.rows();
+        let rows = inside(&mut t);
         assert_eq!(rows.len(), 3);
         let first = rows[0].drawer.clone().unwrap();
         let second = rows[2].drawer.clone().unwrap();
         t.apply(prompt(&big));
-        let trimmed = t.rows();
+        let trimmed = inside(&mut t);
         assert_eq!(trimmed.len(), 3);
         assert_eq!(trimmed[1].drawer.as_ref(), Some(&second));
         t.toggle(&first.key, first.open);
-        assert_eq!(t.rows(), trimmed);
+        assert_eq!(inside(&mut t), trimmed);
         t.toggle(&second.key, second.open);
-        assert_eq!(t.rows().len(), 5);
+        assert_eq!(inside(&mut t).len(), 5);
     }
 
     /// An unfinished call can separate two groups long enough for the user to make opposite choices. Finishing
@@ -4248,27 +4410,32 @@ mod tests {
         let mut t = Transcript::default();
         for id in ["a", "b", "c", "d", "e"] {
             t.apply(tool(id, ToolKind::Read));
+            inside(&mut t);
             if id != "c" {
                 t.apply(finished(id));
             }
         }
-        assert_eq!(texts(&t.rows()), ["2 reads", "read c", "2 reads"]);
+        assert_eq!(texts(&inside(&mut t)), ["2 reads", "read c", "2 reads"]);
         toggle_row(&mut t, 2);
         toggle_row(&mut t, 2);
         toggle_row(&mut t, 0);
         t.apply(finished("c"));
         assert_eq!(
-            texts(&t.rows()),
+            texts(&inside(&mut t)),
             ["3 reads", "read a", "read b", "read c", "2 reads"]
         );
         toggle_row(&mut t, 3);
         assert_eq!(
-            texts(&t.rows()),
+            texts(&inside(&mut t)),
             ["2 reads", "read a", "read b", "read c", "2 reads"]
         );
         toggle_row(&mut t, 0);
-        assert_eq!(texts(&t.rows()), ["2 reads", "read c", "2 reads"]);
-        assert_eq!(t.rows().len().cast_signed() - t.fold_rows(), 5);
+        assert_eq!(texts(&inside(&mut t)), ["2 reads", "read c", "2 reads"]);
+        assert_eq!(
+            t.rows().len().cast_signed() - t.fold_rows(),
+            5,
+            "the work's heading, and each call that came once it was open"
+        );
     }
 
     /// A snapshot can lose every original member. Members that joined after the click still carry the choice,
@@ -4282,7 +4449,7 @@ mod tests {
             tool("b", ToolKind::Search),
             finished("b"),
         ]));
-        assert_eq!(texts(&t.rows()), ["1 read, 1 search"]);
+        assert_eq!(texts(&inside(&mut t)), ["1 read, 1 search"]);
         toggle_row(&mut t, 0);
         let suffix = vec![
             tool("c", ToolKind::Search),
@@ -4293,14 +4460,14 @@ mod tests {
         for event in suffix.clone() {
             t.apply(event);
         }
-        assert_eq!(t.rows().len(), 5);
+        assert_eq!(inside(&mut t).len(), 5);
         let DirectAgentOutput::Snapshot(mut cut) = snapshot(suffix) else {
             unreachable!()
         };
         cut.earlier_omitted = true;
         t.apply(DirectAgentOutput::Snapshot(cut));
         assert_eq!(
-            &texts(&t.rows())[1..],
+            &texts(&inside(&mut t))[1..],
             ["1 read, 1 search", "search c", "read d"]
         );
     }
@@ -4313,15 +4480,15 @@ mod tests {
         let first = thought(&"line\n".repeat(15));
         t.apply(first.clone());
         toggle_row(&mut t, 0);
-        assert_eq!(texts(&t.rows())[13], "… 2 more lines");
+        assert_eq!(texts(&inside(&mut t))[13], "… 2 more lines");
         toggle_row(&mut t, 13);
         let tail = thought("tail");
         t.apply(tail.clone());
-        assert_eq!(texts(&t.rows())[15], "tail");
+        assert_eq!(texts(&inside(&mut t))[15], "tail");
         t.apply(snapshot(vec![first, tail]));
-        assert_eq!(texts(&t.rows())[15], "tail");
+        assert_eq!(texts(&inside(&mut t))[15], "tail");
         toggle_row(&mut t, 16);
-        assert_eq!(texts(&t.rows())[13], "… 3 more lines");
+        assert_eq!(texts(&inside(&mut t))[13], "… 3 more lines");
     }
 
     /// An in-place finish leaves the preceding thought last on screen. The activity line must forget that thought,
@@ -4517,6 +4684,7 @@ mod tests {
                 RowText::App(text) | RowText::Host(text) | RowText::Path(text) => {
                     format!("{}{text}", row.prefix)
                 }
+                RowText::Work(summary) => summary.text(),
                 RowText::Recording { path, .. } => path.clone(),
                 RowText::Markdown(spans) => spans.iter().map(|span| span.text.as_str()).collect(),
                 RowText::Cells { cells, .. } => cells
@@ -4568,7 +4736,7 @@ mod tests {
         ] {
             let mut transcript = Transcript::default();
             transcript.apply(event);
-            assert_eq!(texts(&transcript.rows())[0], row);
+            assert_eq!(texts(&inside(&mut transcript))[0], row);
         }
     }
 
@@ -4628,187 +4796,143 @@ mod tests {
         );
     }
 
-    /// Why: the design opens running tools and folds finished reads; a drawer the user folded while its call ran must
-    /// not reopen when the call finishes, or the defaults would fight the user.
+    /// Why: a drawer the user opened or folded while its call ran must stay so when the call finishes, or the defaults
+    /// would fight the user.
     ///
-    /// Spec: a running read is open by default and folds when it finishes; a running edit the user folded stays folded
-    /// when it finishes, although a finished edit is open by default.
+    /// Spec: a read starts closed and stays so when it finishes. An edit the user opened while it ran stays open when
+    /// it completes, and one they opened and folded again stays folded when it fails, although a failure starts open.
     #[test]
     fn a_manual_fold_outlives_the_calls_finish() {
         let mut transcript = Transcript::default();
         transcript.apply(read_call("t1"));
-        assert_eq!(transcript.open(&transcript.items()[0]), Some(true));
+        assert_eq!(transcript.open(&transcript.items()[0]), Some(false));
         transcript.apply(finished("t1"));
         assert_eq!(transcript.open(&transcript.items()[0]), Some(false));
 
-        transcript.apply(DirectAgentOutput::ToolCallStarted {
-            started_at_ms: None,
-            id: "t2".into(),
-            kind: ToolKind::Edit,
-            title: "src/lib.rs".into(),
-            locations: Vec::new(),
-            body: Vec::new(),
-        });
-        transcript.toggle(&FoldKey::Tool("t2".into()), true);
+        transcript.apply(tool("t2", ToolKind::Edit));
+        transcript.toggle(&FoldKey::Tool("t2".into()), false);
         transcript.apply(finished("t2"));
-        let t2 = transcript.items()[1].clone();
-        assert_eq!(
-            transcript.open(&t2),
-            Some(false),
-            "folded while running, still folded"
-        );
+        assert_eq!(transcript.open(&transcript.items()[1]), Some(true));
+
+        transcript.apply(tool("t3", ToolKind::Edit));
+        transcript.toggle(&FoldKey::Tool("t3".into()), false);
+        transcript.toggle(&FoldKey::Tool("t3".into()), true);
+        transcript.apply(ended("t3", ToolOutcome::Failed));
+        assert_eq!(transcript.open(&transcript.items()[2]), Some(false));
     }
 
     /// Why: a drawer the user clicks must change, and stay as they left it (R-P2FZ3, R-W4Y0S). Drawers sharing a key
     /// can differ with no choice made yet: under R-5B6V2's exception for calls a supervisor from before checkpoint
-    /// format 3 wrote, a finished read can sit folded above a later running call under the same `id`. Taking the state
-    /// to flip from the earliest drawer with the key, a click that folds the running call opened the read above it
+    /// format 3 wrote, a finished read can sit folded above a later failed call under the same `id`. Taking the state
+    /// to flip from the earliest drawer with the key, a click that folds the failed call opened the read above it
     /// instead and left the clicked drawer open.
     ///
-    /// Spec: after a finished read `r1` and a new running read `r1`, the earlier drawer is drawn folded and the later
-    /// open; a click on the later one, with the state it was drawn in, folds both; a click on the later one again opens
-    /// both.
+    /// Spec: after a finished read `r1` and a new read `r1` that failed, the earlier drawer is drawn folded and the
+    /// later open; a click on the later one, with the state it was drawn in, folds both; a click on the later one again
+    /// opens both.
     #[test]
     fn a_click_flips_the_drawer_it_lands_on_under_a_reused_id() {
         let mut transcript = Transcript::default();
         transcript.apply(read_call("r1"));
         transcript.apply(finished("r1"));
         transcript.apply(read_call("r1"));
-        let heads = |transcript: &Transcript| -> Vec<DrawerHead> {
-            transcript
-                .rows()
+        transcript.apply(ended("r1", ToolOutcome::Failed));
+        let heads = |transcript: &mut Transcript| -> Vec<DrawerHead> {
+            inside(transcript)
                 .into_iter()
                 .filter_map(|row| row.drawer)
                 .collect()
         };
-        let opens = |transcript: &Transcript| -> Vec<bool> {
+        let opens = |transcript: &mut Transcript| -> Vec<bool> {
             heads(transcript).iter().map(|head| head.open).collect()
         };
         assert_eq!(
-            opens(&transcript),
+            opens(&mut transcript),
             [false, true],
-            "the premise: the finished read folded, the running one open"
+            "the premise: the finished read folded, the failed one open"
         );
-        let later = heads(&transcript)[1].clone();
+        let later = heads(&mut transcript)[1].clone();
         transcript.toggle(&later.key, later.open);
-        assert_eq!(opens(&transcript), [false, false], "the click folded it");
-        let later = heads(&transcript)[1].clone();
+        assert_eq!(
+            opens(&mut transcript),
+            [false, false],
+            "the click folded it"
+        );
+        let later = heads(&mut transcript)[1].clone();
         transcript.toggle(&later.key, later.open);
-        assert_eq!(opens(&transcript), [true, true], "and opened it again");
+        assert_eq!(opens(&mut transcript), [true, true], "and opened it again");
     }
 
     /// Why: the view's new-lines pill counts the rows appended since the reader left the bottom as the model's rows
     /// less the net rows fold changes added (R-Q76YA). A fold change must count exactly the rows it adds or takes away,
-    /// or a drawer opened above the reader reads as new output and a read folding as it finishes hides what arrives
-    /// next; and a body folded away as it arrives is nothing the reader can see, so it is not new either.
+    /// or a drawer opened above the reader reads as new output and one that folds hides what arrives next.
     ///
-    /// Spec: a running read's body growing from three lines to five is two new rows and no fold change; its finish with
-    /// a seven-line body folds it to its head and leaves the appended count (rows less fold rows) at six; opening it
-    /// shows eight rows and leaves the count at six. A second read of three lines, running and then finished with no
-    /// fold choice, folds as it finishes and makes the count ten; a rebuild from the same events leaves it at ten, the
-    /// second read's replayed finish folding nothing that was not already counted; a one-line reply after it makes the
-    /// count eleven.
+    /// Spec: in open work, a running read the user opened grows from three lines to five, which is two new rows and no
+    /// fold change, and to seven as it finishes, two more. Folding it leaves that count alone. A second read with three
+    /// lines is one new row while it runs closed, and none more when it fails, which opens it. A rebuild from the same
+    /// events changes nothing, and a one-line reply after it is one new row.
     #[test]
     fn fold_changes_are_counted_apart_from_new_rows() {
         let body = |lines: usize| {
-            Some(vec![ToolBody::Text {
+            vec![ToolBody::Text {
                 text: (1..=lines)
                     .map(|line| line.to_string())
                     .collect::<Vec<_>>()
                     .join("\n"),
-            }])
+            }]
         };
-        let appended = |t: &Transcript| t.rows().len().cast_signed() - t.fold_rows();
-        let events = vec![
-            DirectAgentOutput::ToolCallStarted {
-                started_at_ms: None,
-                id: "r1".into(),
-                kind: ToolKind::Read,
-                title: "the plan".into(),
-                locations: Vec::new(),
-                body: body(3).unwrap(),
-            },
+        let start = |id: &str| DirectAgentOutput::ToolCallStarted {
+            started_at_ms: None,
+            id: id.into(),
+            kind: ToolKind::Read,
+            title: "the plan".into(),
+            locations: Vec::new(),
+            body: body(3),
+        };
+        let end = |id: &str, outcome, lines| DirectAgentOutput::ToolCallFinished {
+            finished_at_ms: None,
+            id: id.into(),
+            outcome,
+            body: Some(body(lines)),
+        };
+        let counts = |t: &Transcript| {
+            let rows = t.rows().len().cast_signed();
+            (rows, rows - t.fold_rows())
+        };
+        let events = [
+            start("r1"),
             DirectAgentOutput::ToolCallUpdated {
                 id: "r1".into(),
                 title: None,
                 locations: None,
-                body: body(5),
+                body: Some(body(5)),
             },
-            DirectAgentOutput::ToolCallFinished {
-                finished_at_ms: None,
-                id: "r1".into(),
-                outcome: ToolOutcome::Completed,
-                body: body(7),
-            },
+            end("r1", ToolOutcome::Completed, 7),
+            start("r2"),
+            end("r2", ToolOutcome::Failed, 3),
         ];
-        let mut transcript = Transcript::default();
-        transcript.apply(events[0].clone());
-        assert_eq!(
-            transcript.rows().len(),
-            4,
-            "the premise: the running read is open"
-        );
-        transcript.apply(events[1].clone());
-        assert_eq!(
-            (transcript.rows().len(), transcript.fold_rows()),
-            (6, 0),
-            "a running call's new lines are new rows"
-        );
-        transcript.apply(events[2].clone());
-        assert_eq!(
-            transcript.rows().len(),
-            1,
-            "the premise: the finished read folded"
-        );
-        assert_eq!(appended(&transcript), 6);
-        transcript.toggle(&FoldKey::Tool("r1".into()), false);
-        assert_eq!(
-            transcript.rows().len(),
-            8,
-            "the premise: opened, with its whole body"
-        );
-        assert_eq!(appended(&transcript), 6, "opening it adds nothing new");
-        let untoggled = [
-            DirectAgentOutput::ToolCallStarted {
-                started_at_ms: None,
-                id: "r2".into(),
-                kind: ToolKind::Read,
-                title: "the notes".into(),
-                locations: Vec::new(),
-                body: body(3).unwrap(),
-            },
-            DirectAgentOutput::ToolCallFinished {
-                finished_at_ms: None,
-                id: "r2".into(),
-                outcome: ToolOutcome::Completed,
-                body: None,
-            },
-        ];
-        for event in untoggled.clone() {
-            transcript.apply(event);
-        }
-        assert_eq!(
-            transcript.rows().len(),
-            9,
-            "the premise: the second read folded as it finished"
-        );
-        assert_eq!(appended(&transcript), 10);
-        transcript.apply(snapshot(events.into_iter().chain(untoggled).collect()));
-        assert_eq!(
-            transcript.rows().len(),
-            9,
-            "the premise: the rebuild lays out the same rows"
-        );
-        assert_eq!(
-            appended(&transcript),
-            10,
-            "nor does a rebuild of the same events"
-        );
-        transcript.apply(DirectAgentOutput::AssistantTextDelta {
+        let mut t = Transcript::default();
+        t.apply(events[0].clone());
+        assert_eq!(counts(&t), (1, 1), "closed, it is one row");
+        toggle_row(&mut t, 0);
+        assert_eq!(counts(&t), (5, 1), "opening it adds nothing new");
+        t.apply(events[1].clone());
+        assert_eq!(counts(&t), (7, 3), "a running call's new lines are new");
+        t.apply(events[2].clone());
+        assert_eq!(counts(&t), (9, 5));
+        toggle_row(&mut t, 0);
+        assert_eq!(counts(&t), (2, 5), "folding it hides nothing");
+        t.apply(events[3].clone());
+        assert_eq!(counts(&t), (3, 6));
+        t.apply(events[4].clone());
+        assert_eq!(counts(&t), (6, 6), "the failure opened its drawer");
+        t.apply(snapshot(events.to_vec()));
+        assert_eq!(counts(&t), (6, 6), "nor does a rebuild of the same events");
+        t.apply(DirectAgentOutput::AssistantTextDelta {
             observed_at_ms: None,
             text: "done".into(),
         });
-        assert_eq!(appended(&transcript), 11, "a reply after it is one new row");
+        assert_eq!(counts(&t), (7, 7), "a reply after it is one new row");
     }
 
     /// Why: the supervisor sends a permission request's diff without the identical lines around its change
@@ -4940,7 +5064,8 @@ mod tests {
                 body: body.clone(),
             });
             transcript.apply(finished("e1"));
-            let rows = transcript.rows();
+            toggle_row(&mut transcript, 0);
+            let rows = inside(&mut transcript);
             assert_eq!(rows[0].stat.as_deref(), Some(stat), "{old:?} -> {new:?}");
             // The drawer's body and the ask bar's details alike: the path, then each changed line after its sign.
             let mut expected = vec!["Makefile".to_owned()];
@@ -5191,7 +5316,9 @@ mod tests {
             }],
         });
         transcript.apply(finished("e1"));
-        let rows = transcript.rows();
+        toggle_row(&mut transcript, 0);
+        let folds = transcript.fold_rows();
+        let rows = inside(&mut transcript);
         assert_eq!(rows[0].stat.as_deref(), Some("+20 −0"));
         assert_eq!(rows.len(), 1 + DRAWER_LINES + 1);
         assert_eq!(
@@ -5199,11 +5326,11 @@ mod tests {
             Some("… 9 more lines")
         );
         toggle_row(&mut transcript, 13);
-        assert_eq!(texts(&transcript.rows())[21], "+ line 19");
-        assert_eq!(transcript.fold_rows(), 9);
+        assert_eq!(texts(&inside(&mut transcript))[21], "+ line 19");
+        assert_eq!(transcript.fold_rows(), folds + 9);
         toggle_row(&mut transcript, 22);
-        assert_eq!(transcript.rows(), rows);
-        assert_eq!(transcript.fold_rows(), 0);
+        assert_eq!(inside(&mut transcript), rows);
+        assert_eq!(transcript.fold_rows(), folds);
     }
 
     /// Why: the activity line shows the plan's progress (`plan n/m`), and the composer queues prompts only while a turn
@@ -5708,7 +5835,12 @@ mod tests {
             locations: Vec::new(),
             body: Vec::new(),
         });
-        assert_eq!(texts(&transcript.rows()), ["run make", "rm -rf build"]);
+        assert_eq!(texts(&inside(&mut transcript)), ["run make"]);
+        toggle_row(&mut transcript, 0);
+        assert_eq!(
+            texts(&inside(&mut transcript)),
+            ["run make", "rm -rf build"]
+        );
 
         let mut transcript = Transcript::default();
         let output: String = (0..12).map(|n| format!("out {n}\n")).collect();
@@ -5720,7 +5852,8 @@ mod tests {
             locations: Vec::new(),
             body: vec![ToolBody::Text { text: output }],
         });
-        let rows = transcript.rows();
+        toggle_row(&mut transcript, 0);
+        let rows = inside(&mut transcript);
         let shown = texts(&rows);
         assert_eq!(rows.len(), 1 + DRAWER_LINES + 1, "{shown:?}");
         assert_eq!(shown[0], "run printf 'first line'");
@@ -5741,7 +5874,7 @@ mod tests {
             body: Vec::new(),
         });
         transcript.apply(finished("r1"));
-        assert_eq!(texts(&transcript.rows()), ["read cat a.txt"]);
+        assert_eq!(texts(&inside(&mut transcript)), ["read cat a.txt"]);
     }
 
     /// Why: R-Z6HX9 draws a reply's markdown, and the copy holds what was drawn, so the model must drop exactly the
@@ -6182,7 +6315,7 @@ mod tests {
     /// reported a read started twice whose finish closed only the later drawer, then the separator and a new run's open
     /// read, leaves the earlier run's open calls (the first drawer of the twice-started read included) cancelled, its
     /// finished reads completed and the new run's read still running. The byte count still matches the items, and
-    /// the cancelled reads fold individually, so only the running read shows its body.
+    /// no read shows its body, not even in open work.
     #[test]
     fn a_restart_closes_the_earlier_runs_open_tool_calls() {
         let edit = |id: &str| DirectAgentOutput::ToolCallStarted {
@@ -6229,11 +6362,11 @@ mod tests {
             transcript.items().iter().map(item_bytes).sum::<usize>(),
             "the byte count follows the closed calls"
         );
-        let rows = texts(&transcript.rows());
+        let rows = texts(&inside(&mut transcript));
         assert_eq!(
             rows.iter().filter(|row| row.contains("fn main")).count(),
-            1,
-            "only the new run's running read shows its body: {rows:?}"
+            0,
+            "{rows:?}"
         );
     }
 
@@ -6453,11 +6586,12 @@ mod tests {
             transcript.apply(DirectAgentOutput::PermissionRequested(request.clone()));
             transcript
         };
-        for transcript in [waiting, live] {
+        for mut transcript in [waiting, live] {
             let ask = transcript.ask().expect("the request waits");
             assert_eq!(ask, &request);
             assert_eq!(texts(&detail_rows(ask)), ["/work/b.rs"]);
-            let rows = texts(&transcript.rows());
+            toggle_row(&mut transcript, 0);
+            let rows = texts(&inside(&mut transcript));
             for earlier_row in ["/work/a.rs", "- old", "+ earlier run"] {
                 assert!(
                     rows.iter().any(|row| row == earlier_row),

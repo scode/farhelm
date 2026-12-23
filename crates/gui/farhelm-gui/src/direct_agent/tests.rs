@@ -38,7 +38,7 @@ use gpui::{
     px,
 };
 
-use super::transcript::Tone;
+use super::transcript::{DrawerHead, FoldKey, Tone};
 use super::view::{
     ACTIVITY_CONNECTING, ACTIVITY_ENDED, ACTIVITY_FAILED, ACTIVITY_LINE_ID, ACTIVITY_LOST,
     ACTIVITY_NOT_CONNECTED, ACTIVITY_READY, ACTIVITY_STARTING, ASK_BAR_ID, ASK_DETAILS_ID,
@@ -417,6 +417,29 @@ impl Harness<'_> {
         self.read(|view, _| view.transcript().rows())
     }
 
+    /// Open all work as a click on each heading does, for a test of what is inside it and not of how it folds. The
+    /// headings stay, one row above what each holds. Opening work stops following the newest rows (`tests/work.rs` has
+    /// that), so a view that was at the bottom goes back there and follows again.
+    fn open_work(&mut self) {
+        let (offset, max) = self.scroll();
+        let view = self.view.clone();
+        self.cx.update(|_, cx| {
+            view.update(cx, |view, cx| {
+                let closed = view.transcript().rows().into_iter().filter_map(|row| {
+                    let work = |head: &DrawerHead| matches!(head.key, FoldKey::WorkGroup(_));
+                    row.drawer.filter(|head| work(head) && !head.open)
+                });
+                for head in closed.collect::<Vec<_>>() {
+                    view.toggle_drawer(&head, cx);
+                }
+                if offset <= -max {
+                    view.show_newest(cx);
+                }
+            });
+        });
+        settle(self.cx);
+    }
+
     /// Locate the drawer by its occurrence in the current model, even where two starts share an ID.
     fn click_drawer(&mut self, row: usize) {
         let id = super::view::control_id(
@@ -671,6 +694,8 @@ fn prompts_prose_and_diffs_are_drawn_escaped(cx: &mut TestAppContext) {
         None,
         Vec::new(),
     ));
+    h.open_work();
+    h.click_drawer(4);
     let (texts, labels) = h.painted();
     for (what, strings) in [("painted", &texts), ("named", &labels)] {
         assert!(
@@ -5242,11 +5267,11 @@ fn check_prompt_rows(h: &mut Harness<'_>, rows: usize) {
 
 // ---- Folding, the end, the catch-up --------------------------------------------------------------------------------
 
-/// Why: the defaults open and fold drawers as calls run and finish; a fold the user chose must not be undone by the
+/// Why: the default for a drawer can change as its call finishes; a fold the user chose must not be undone by the
 /// call finishing (R-P2FZ3, "a fold the user changes stays as they left it").
 ///
-/// Spec: a running edit's drawer is open; a press on its head folds it to one row; the call finishing, whose default
-/// for an edit is open, leaves it folded.
+/// Spec: in open work, a running edit the user opened and folded again is one row. It fails, which would open it by
+/// default, and it is still one row.
 #[gpui::test]
 fn a_drawer_the_user_folded_stays_folded_when_its_call_finishes(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -5264,25 +5289,18 @@ fn a_drawer_the_user_folded_stays_folded_when_its_call_finishes(cx: &mut TestApp
         None,
         Vec::new(),
     ));
-    let open = h.rows();
-    assert_eq!(
-        open.len(),
-        4,
-        "the running edit is open: its head and three lines"
-    );
-    let head = open
-        .iter()
-        .position(|row| row.drawer.is_some())
-        .expect("the edit heads a drawer");
-    h.click_drawer(head);
-    assert_eq!(h.rows().len(), 1, "folded to its head");
+    h.open_work();
+    h.click_drawer(1);
+    assert_eq!(h.rows().len(), 5, "both heads and three lines");
+    h.click_drawer(1);
+    assert_eq!(h.rows().len(), 2, "folded to its head");
     h.send(DirectAgentOutput::ToolCallFinished {
         finished_at_ms: None,
         id: "e1".into(),
-        outcome: ToolOutcome::Completed,
+        outcome: ToolOutcome::Failed,
         body: None,
     });
-    assert_eq!(h.rows().len(), 1, "still folded after it finished");
+    assert_eq!(h.rows().len(), 2, "still folded after it failed");
 }
 
 /// Why: an agent that exits leaves its transcript to read (R-0HQSX); the surface should say so calmly and stop offering
@@ -10100,20 +10118,21 @@ fn a_drag_across_rows_copies_what_they_show(cx: &mut TestAppContext) {
         text: "It **works**".into(),
     };
     h.attach(snapshot(vec![read, done, reply], None, Vec::new()));
+    h.open_work();
     let rows = h.rows();
     assert_eq!(
         rows.len(),
-        2,
-        "the premise: the read is folded to one row: {rows:?}"
+        3,
+        "the premise: the read is folded to one row below its work's heading: {rows:?}"
     );
     let writes = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
-    let from = test_support::center(h.cx, "direct-agent-select-0");
-    let to = test_support::center(h.cx, "direct-agent-select-1");
+    let from = test_support::center(h.cx, "direct-agent-select-1");
+    let to = test_support::center(h.cx, "direct-agent-select-2");
     h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
     h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
     settle(h.cx);
-    let stat = rows[0].stat.clone().unwrap_or_default();
+    let stat = rows[1].stat.clone().unwrap_or_default();
     let copied = h.cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(
         copied.as_deref(),
@@ -10183,12 +10202,12 @@ fn sealing_a_reply_preserves_the_selected_text(cx: &mut TestAppContext) {
     assert_ne!(count(&mut h), before);
 }
 
-/// Why: R-9AFFA and R-NZ6AQ: a selection is a range of row indices, so when rows above it change (a drawer folds as its
-/// call finishes) the same indices name other rows, and a copy would hold text the user never selected. The selection
+/// Why: R-9AFFA and R-NZ6AQ: a selection is a range of row indices, so when rows above it change (a drawer opens as
+/// its call fails) the same indices name other rows, and a copy would hold text the user never selected. The selection
 /// must go instead.
 ///
-/// Spec: with a running read call (open, its body shown) above a two-line reply, a drag across the reply's rows copies
-/// them, and the copy key copies them again; once the call finishes and folds, the copy key writes nothing.
+/// Spec: with a running read call in open work above a two-line reply, a drag across the reply's rows copies them, and
+/// the copy key copies them again; once the call fails and opens, the copy key writes nothing.
 #[gpui::test]
 fn a_selection_goes_when_the_rows_above_it_change(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -10208,8 +10227,8 @@ fn a_selection_goes_when_the_rows_above_it_change(cx: &mut TestAppContext) {
     };
     h.attach(snapshot(vec![read, reply], None, Vec::new()));
     h.choose();
+    h.open_work();
     let rows = h.rows().len();
-    assert!(rows > 3, "the premise: the running read is open");
     let count = |h: &mut Harness<'_>| h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
     let from = h.row_bounds("one").center();
     let to = h.row_bounds("two").center();
@@ -10229,10 +10248,10 @@ fn a_selection_goes_when_the_rows_above_it_change(cx: &mut TestAppContext) {
     h.send(DirectAgentOutput::ToolCallFinished {
         finished_at_ms: None,
         id: "t1".into(),
-        outcome: ToolOutcome::Completed,
+        outcome: ToolOutcome::Failed,
         body: None,
     });
-    assert!(h.rows().len() < rows, "the premise: the read folded");
+    assert!(h.rows().len() > rows, "the premise: the read opened");
     h.copy_key();
     assert_eq!(
         count(&mut h),
@@ -10700,6 +10719,7 @@ fn a_shortened_tool_path_opens_its_drawer() {
             *body = vec![ToolBody::Text { text: path.into() }];
         }
         h.attach(snapshot(vec![call, read_finished("audio")], None, vec![]));
+        h.open_work();
         let (painted, names) = h.painted();
         assert!(names.contains(&format!("read {path}")));
         assert!(
@@ -10707,14 +10727,14 @@ fn a_shortened_tool_path_opens_its_drawer() {
                 .iter()
                 .any(|line| line.contains("/wor…/voice-1.wav"))
         );
-        let at = h.link_point(0, 0);
+        let at = h.link_point(1, 0);
         h.rest_on(at);
         h.click_with(at, cmd());
-        assert!(h.rows()[0].drawer.as_ref().unwrap().open);
-        assert!(h.read(|view, _| view.links.on_link(0, at)));
+        assert!(h.rows()[1].drawer.as_ref().unwrap().open);
+        assert!(h.read(|view, _| view.links.on_link(1, at)));
         h.click_at(at);
         assert!(h.transfers.take().is_empty());
-        let to = h.link_point(1, 0);
+        let to = h.link_point(2, 0);
         drag_rows(&mut h, at, to);
         let copied = h.clipboard_text().unwrap();
         assert!(
@@ -10802,6 +10822,7 @@ fn approvals_and_literal_rows_keep_paths_exact(cx: &mut TestAppContext) {
         turn_one(),
         vec![ask],
     ));
+    h.open_work();
     let (painted, _) = h.painted();
     assert!(test_support::drawn(h.cx, ASK_BAR_ID));
     assert!(
@@ -11522,8 +11543,8 @@ fn a_trim_keeps_a_scrolled_up_readers_rows_and_counts_only_new_ones(cx: &mut Tes
     );
 }
 
-/// A read call `id` whose body is five numbered lines, running: its drawer is open while it runs and folds by default
-/// once it finishes, so its finish takes five rows away. Its title holds no path, so a click on its head is a fold,
+/// A read call `id` whose body is five numbered lines, running: its drawer starts closed and stays so once it finishes,
+/// so opening it is what adds five rows. Its title holds no path, so a click on its head is a fold,
 /// never a link's.
 fn running_read(id: &str) -> DirectAgentOutput {
     DirectAgentOutput::ToolCallStarted {
@@ -11544,6 +11565,16 @@ fn read_finished(id: &str) -> DirectAgentOutput {
         finished_at_ms: None,
         id: id.into(),
         outcome: ToolOutcome::Completed,
+        body: None,
+    }
+}
+
+/// The call `id` failing, its body unchanged.
+fn call_failed(id: &str) -> DirectAgentOutput {
+    DirectAgentOutput::ToolCallFinished {
+        finished_at_ms: None,
+        id: id.into(),
+        outcome: ToolOutcome::Failed,
         body: None,
     }
 }
@@ -11624,8 +11655,8 @@ fn an_upward_wheel_over_a_short_transcript_keeps_following(cx: &mut TestAppConte
 /// not new; counted, the pill would announce a diff's lines as new output the moment it opened, and pressing it would
 /// jump away from what was just opened.
 ///
-/// Spec: scrolled to the top of a finished read's folded drawer and a 100-line reply, opening the drawer adds its five
-/// body rows and draws no pill; a three-line notice after it reads `↓ 3 new lines`.
+/// Spec: scrolled to the top of open work with a finished read's folded drawer and a 100-line reply, opening the drawer
+/// adds its five body rows and draws no pill; a three-line notice after it reads `↓ 3 new lines`.
 #[gpui::test]
 fn opening_a_drawer_above_a_scrolled_up_reader_is_not_new_output(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -11634,39 +11665,46 @@ fn opening_a_drawer_above_a_scrolled_up_reader_is_not_new_output(cx: &mut TestAp
         None,
         Vec::new(),
     ));
+    h.open_work();
     h.wheel(100_000.);
     settle(h.cx);
     let (top, _) = h.scroll();
     assert_eq!(top, px(0.), "the premise: scrolled to the top");
     let folded = h.rows().len();
-    h.click_drawer(0);
+    h.click_drawer(1);
     assert_eq!(h.rows().len(), folded + 5, "the premise: the drawer opened");
     assert_eq!(h.pill(), None, "opening a drawer is no new output");
     h.send(three_line_notice());
     assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
 }
 
-/// Why: R-Q76YA: a running read's drawer is open and folds by default when the call finishes, taking its body's rows
-/// away while the reader is scrolled up. Counted as a change in total rows, that loss cancelled the output arriving
-/// after it, and the pill vanished while new rows sat below the reader.
+/// Why: R-Q76YA: in open work a read joins the finished one before it as it finishes, which takes a row away while the
+/// reader is scrolled up. Counted as a change in total rows, such a loss cancelled the output arriving after it, and
+/// the pill vanished while new rows sat below the reader.
 ///
-/// Spec: with a 100-line reply and a running read of five body lines, scrolled up a page, the read finishing folds it
-/// to its head, and a three-line notice after that reads `↓ 3 new lines`.
+/// Spec: with a 100-line reply and open work of a finished and a running read, scrolled up a page, the second read
+/// finishing folds the two into one row, and a three-line notice after that reads `↓ 3 new lines`.
 #[gpui::test]
-fn a_call_folding_as_it_finishes_leaves_the_pill_counting_what_arrives(cx: &mut TestAppContext) {
+fn reads_joining_as_one_finishes_leave_the_pill_counting_what_arrives(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(
-        vec![long_reply(100), running_read("r1")],
+        vec![
+            long_reply(100),
+            running_read("r1"),
+            read_finished("r1"),
+            running_read("r2"),
+        ],
         None,
         Vec::new(),
     ));
+    h.open_work();
     h.choose();
     keys(h.cx, "shift-pageup");
     let (up, max) = h.scroll();
     assert!(up > -max, "the premise: scrolled up");
     let open = h.rows().len();
-    h.send(read_finished("r1"));
-    assert_eq!(h.rows().len(), open - 5, "the premise: the read folded");
+    h.send(read_finished("r2"));
+    assert_eq!(h.rows().len(), open - 1, "the premise: the reads joined");
     h.send(three_line_notice());
     assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
 }
@@ -11688,33 +11726,34 @@ fn running_command(id: &str, title: &str, lines: usize) -> DirectAgentOutput {
     }
 }
 
-/// Why: R-Q76YA and R-F20D9: a command folds when it completes, often while the user has scrolled up to read an
-/// earlier answer. The rows it takes away are above their eyes, so losing them would drag the text they are reading up
-/// the pane, and counting them would hide the output that arrives next.
+/// Why: R-Q76YA and R-F20D9: in open work a command opens when it fails, which can happen while the user reads
+/// something further down. The rows it adds are above their eyes, so they would push the text they are reading down the
+/// pane, and counting them would announce output that isn't new.
 ///
-/// Spec: with a running command of 20 output lines above a 100-line reply, scrolled up so the command is out of view
-/// above, the command completing folds it to one row. The reply line at the top of the pane stays at the same height
-/// and no pill appears. A three-line notice after it reads `↓ 3 new lines`.
+/// Spec: with a running command of 20 output lines in open work above a 100-line reply, scrolled up so the command is
+/// out of view above, the command failing opens it. The reply line at the top of the pane stays at the same height and
+/// no pill appears. A three-line notice after it reads `↓ 3 new lines`.
 #[gpui::test]
-fn a_command_folding_above_a_scrolled_up_reader_moves_and_counts_nothing(cx: &mut TestAppContext) {
+fn a_command_opening_above_a_scrolled_up_reader_moves_and_counts_nothing(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(
         vec![running_command("c1", "make", 20), long_reply(100)],
         None,
         Vec::new(),
     ));
+    h.open_work();
     h.choose();
     keys(h.cx, "shift-pageup");
     let (up, max) = h.scroll();
     assert!(up > -max, "the premise: scrolled up");
     let (line, top) = h.first_line_seen();
-    assert!(!h.paints("out 12"), "the premise: the command is above");
+    assert!(!h.paints("run make"), "the premise: the command is above");
     let open = h.rows().len();
-    h.send(read_finished("c1"));
+    h.send(call_failed("c1"));
     assert_eq!(
         h.rows().len(),
-        open - 13,
-        "the premise: the preview and its toggle folded"
+        open + 13,
+        "the premise: the preview and its toggle opened"
     );
     assert_eq!(h.first_line_seen(), (line, top));
     assert_eq!(h.pill(), None);
@@ -11771,26 +11810,33 @@ fn a_reattach_after_a_trim_keeps_the_pill_count(cx: &mut TestAppContext) {
 }
 
 /// Why: R-Q76YA: a fold or a resize moves the offset within a frame, as GPUI clamps it to the shorter content, and that
-/// is not the user scrolling. Read as one, a call folding at the bottom as it finishes would stop a reader following
-/// the newest rows, and the next output would slide in below them. Two rules keep it so, and each covers for the other
-/// here: the offset is compared with where the last frame left it after the clamp, and a reader found exactly at the
-/// bottom follows again. Only with both gone does this test fail.
+/// is not the user scrolling. Read as one, a call joining a group at the bottom as it finishes would stop a reader
+/// following the newest rows, and the next output would slide in below them. Two rules keep it so, and each covers for
+/// the other here: the offset is compared with where the last frame left it after the clamp, and a reader found exactly
+/// at the bottom follows again. Only with both gone does this test fail.
 ///
-/// Spec: following the bottom of a 100-line reply and a running read of five body lines, the read finishing folds it,
-/// and a three-line notice after that still leaves the transcript at its bottom with no pill.
+/// Spec: following the bottom of a 100-line reply and open work of a finished and a running read, the second read
+/// finishing folds the two into one row, and a three-line notice after that still leaves the transcript at its bottom
+/// with no pill.
 #[gpui::test]
 fn a_fold_at_the_bottom_while_following_keeps_following(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(
-        vec![long_reply(100), running_read("r1")],
+        vec![
+            long_reply(100),
+            running_read("r1"),
+            read_finished("r1"),
+            running_read("r2"),
+        ],
         None,
         Vec::new(),
     ));
+    h.open_work();
     let (offset, max) = h.scroll();
     assert_eq!(offset, -max, "the premise: it follows the bottom");
     let open = h.rows().len();
-    h.send(read_finished("r1"));
-    assert_eq!(h.rows().len(), open - 5, "the premise: the read folded");
+    h.send(read_finished("r2"));
+    assert_eq!(h.rows().len(), open - 1, "the premise: the reads joined");
     let (_, folded) = h.scroll();
     assert!(
         folded < max,
@@ -11806,23 +11852,29 @@ fn a_fold_at_the_bottom_while_following_keeps_following(cx: &mut TestAppContext)
 /// They then see the newest row, and if following stayed off the next output would slide in below them behind a pill
 /// for a scroll they never made. Exactly at the bottom, following resumes, as End or a scroll down there would ask.
 ///
-/// Spec: with a 100-line reply and a running read of five body lines, a 3 px upward wheel turn stops following; the
-/// read finishing folds it and clamps the transcript to its bottom; a three-line notice after that is followed to the
-/// bottom with no pill.
+/// Spec: with a 100-line reply and open work of a finished and a running read, a 3 px upward wheel turn stops
+/// following; the second read finishing folds the two into one row and clamps the transcript to its bottom; a
+/// three-line notice after that is followed to the bottom with no pill.
 #[gpui::test]
 fn a_clamp_to_the_exact_bottom_resumes_following(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(
-        vec![long_reply(100), running_read("r1")],
+        vec![
+            long_reply(100),
+            running_read("r1"),
+            read_finished("r1"),
+            running_read("r2"),
+        ],
         None,
         Vec::new(),
     ));
+    h.open_work();
     let (bottom, _) = h.scroll();
     h.wheel(3.);
     settle(h.cx);
     let (offset, _) = h.scroll();
     assert_eq!(offset, bottom + px(3.), "the premise: scrolled up 3 px");
-    h.send(read_finished("r1"));
+    h.send(read_finished("r2"));
     let (offset, max) = h.scroll();
     assert_eq!(
         offset, -max,
@@ -12037,10 +12089,10 @@ fn a_shorter_ready_snapshot_keeps_a_scrolled_up_readers_count(cx: &mut TestAppCo
 /// appended count then fell below zero, a clamp held it at zero, and live output after the reattach drew no pill
 /// until it made up the shortfall.
 ///
-/// Spec: with the agent starting, a checkout notice, ten finished fetches (folded) and a 40-line reply, scrolled to the
-/// top; opening all ten drawers adds 50 rows and draws no pill. The link drops and the reattach's ready snapshot holds
-/// the notice (hidden) and a 40-line reply alone, with no pill; the reader is still scrolled up, and a one-line notice
-/// after it reads `↓ 1 new line`.
+/// Spec: with the agent starting, a checkout notice, ten finished fetches (folded, in open work) and a 40-line reply,
+/// scrolled to the top; opening all ten drawers adds 50 rows and draws no pill. The link drops and the reattach's ready
+/// snapshot holds the notice (hidden) and a 40-line reply alone, with no pill; the reader is still scrolled up, and a
+/// one-line notice after it reads `↓ 1 new line`.
 #[gpui::test]
 fn live_output_after_a_shorter_ready_snapshot_counts_at_once(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -12059,6 +12111,7 @@ fn live_output_after_a_shorter_ready_snapshot_counts_at_once(cx: &mut TestAppCon
         DirectAgentPhase::Starting,
         snapshot(transcript, None, Vec::new()),
     ));
+    h.open_work();
     h.wheel(100_000.);
     settle(h.cx);
     let (top, max) = h.scroll();
@@ -12070,7 +12123,10 @@ fn live_output_after_a_shorter_ready_snapshot_counts_at_once(cx: &mut TestAppCon
         .rows()
         .iter()
         .enumerate()
-        .filter_map(|(index, row)| row.drawer.as_ref().map(|_| index))
+        .filter_map(|(index, row)| {
+            let head = row.drawer.as_ref()?;
+            matches!(head.key, FoldKey::Tool(_)).then_some(index)
+        })
         .collect::<Vec<_>>();
     assert_eq!(heads.len(), 10, "the premise: ten drawers");
     let folded = h.rows().len();
@@ -12114,10 +12170,10 @@ fn live_output_after_a_shorter_ready_snapshot_counts_at_once(cx: &mut TestAppCon
 /// opens must not open another call's, and the drawers a call has because the agent reported its start again must
 /// fold and open together. Neither counts as new output: the rows a fold opens are not rows that arrived.
 ///
-/// Spec: scrolled to the top of a read `r1` whose start was reported twice (its first drawer still drawn running and
-/// open, its second finished and folded), a finished read `r2`, folded, and a 100-line reply: opening `r2` opens only
-/// it (five body rows); folding `r1`'s first drawer takes its five rows away; opening it again opens both of `r1`'s
-/// drawers (ten rows); none of that draws a pill, and a three-line notice after it reads `↓ 3 new lines`.
+/// Spec: scrolled to the top of open work with a read `r1` whose start was reported twice (its first drawer still
+/// drawn running, its second finished), more open work with a finished read `r2`, and a 100-line reply: opening `r2`
+/// opens only it (five body rows); opening `r1`'s first drawer opens both of `r1`'s drawers (ten rows), and folding it
+/// folds both; none of that draws a pill, and a three-line notice after it reads `↓ 3 new lines`.
 #[gpui::test]
 fn distinct_calls_fold_apart_and_a_reported_again_call_folds_as_one(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -12126,7 +12182,7 @@ fn distinct_calls_fold_apart_and_a_reported_again_call_folds_as_one(cx: &mut Tes
             running_read("r1"),
             running_read("r1"),
             read_finished("r1"),
-            // A hidden startup notice still separates the two finished calls.
+            // A hidden startup notice still divides the work.
             checkout_prep("Preparing"),
             running_read("r2"),
             read_finished("r2"),
@@ -12135,25 +12191,27 @@ fn distinct_calls_fold_apart_and_a_reported_again_call_folds_as_one(cx: &mut Tes
         None,
         Vec::new(),
     ));
+    h.open_work();
     h.wheel(100_000.);
     settle(h.cx);
     let (top, _) = h.scroll();
     assert_eq!(top, px(0.), "the premise: scrolled to the top");
     let start = h.rows().len();
 
-    h.click_drawer(7);
+    h.click_drawer(4);
     assert_eq!(h.rows().len(), start + 5, "only r2 opened");
     assert_eq!(h.pill(), None, "opening a drawer is no new output");
 
-    h.click_drawer(0);
-    assert_eq!(h.rows().len(), start, "r1's running drawer folded");
-    h.click_drawer(0);
+    h.click_drawer(1);
     assert_eq!(
         h.rows().len(),
-        start + 10,
+        start + 15,
         "both of r1's drawers opened, r2 still open"
     );
     assert_eq!(h.pill(), None, "opening drawers is no new output");
+    h.click_drawer(1);
+    assert_eq!(h.rows().len(), start + 5, "both of r1's drawers folded");
+    assert_eq!(h.pill(), None);
     h.send(three_line_notice());
     assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
 }
@@ -12249,7 +12307,8 @@ fn a_drawers_head_says_what_a_click_does(cx: &mut TestAppContext) {
         None,
         Vec::new(),
     ));
-    let at = test_support::center(h.cx, "direct-agent-drawer-0");
+    h.open_work();
+    let at = test_support::center(h.cx, "direct-agent-drawer-1");
     h.rest_on(at);
     advance(h.cx, crate::layers::HOVER_DELAY);
     assert_eq!(
@@ -28399,14 +28458,9 @@ fn a_cut_stat_disables_a_fully_visible_link() {
             text: vec!["line"; 1000].join("\n"),
         }];
         h.attach(snapshot(vec![read], None, vec![]));
-        h.cx.update(|_, cx| {
-            h.view.update(cx, |view, cx| {
-                let drawer = view.transcript().rows()[0].drawer.clone().unwrap();
-                view.toggle_drawer(&drawer, cx);
-            })
-        });
+        h.open_work();
         h.present();
-        assert!(h.read(|view, _| view.links.link_point(0, 0)).is_some());
+        assert!(h.read(|view, _| view.links.link_point(1, 0)).is_some());
         h.minimum_pane();
         let lines = h.painted().0;
         assert!(
@@ -28421,8 +28475,8 @@ fn a_cut_stat_disables_a_fully_visible_link() {
                 .any(|s| s.starts_with('…') && s.ends_with("running")),
             "{lines:?}"
         );
-        assert!(h.read(|view, _| view.links.link_point(0, 0)).is_none());
-        h.click_drawer(0);
+        assert!(h.read(|view, _| view.links.link_point(1, 0)).is_none());
+        h.click_drawer(1);
         assert!(
             h.painted()
                 .0
@@ -28461,6 +28515,7 @@ fn narrow_folded_command(seconds: u64, duration: &str) {
             *finished_at_ms = Some(1_000 + seconds * 1_000);
         }
         h.attach(snapshot(vec![command, done], None, vec![]));
+        h.open_work();
         h.minimum_pane();
         assert_eq!(
             h.read(|view, _| view.text_size()),
@@ -28498,7 +28553,7 @@ fn narrow_folded_command(seconds: u64, duration: &str) {
             shown(&|text| text == duration);
             let row = frame
                 .iter()
-                .find(|node| {
+                .rfind(|node| {
                     node.element_id
                         .as_ref()
                         .is_some_and(|id| id.starts_with(super::view::SELECTION_ID))
@@ -28535,14 +28590,15 @@ fn a_commands_status_is_named_folded_and_open(cx: &mut TestAppContext) {
         None,
         Vec::new(),
     ));
+    h.open_work();
+    let call = |row: &super::transcript::Row| {
+        let head = row.drawer.as_ref()?;
+        matches!(head.key, FoldKey::Tool(_)).then_some(head.open)
+    };
     let mut seen = Vec::new();
     for _ in 0..2 {
         let rows = h.rows();
-        seen.push(
-            rows.iter()
-                .filter_map(|row| row.drawer.as_ref().map(|head| head.open))
-                .collect::<Vec<_>>(),
-        );
+        seen.push(rows.iter().filter_map(call).collect::<Vec<_>>());
         let nodes = test_support::frame(h.cx);
         for name in [
             "2 lines · exit unknown",
@@ -28561,12 +28617,12 @@ fn a_commands_status_is_named_folded_and_open(cx: &mut TestAppContext) {
         }
         // Flip all three from the bottom up, so a drawer's row is still where it was when its turn comes.
         for (index, row) in rows.iter().enumerate().rev() {
-            if row.drawer.is_some() {
+            if call(row).is_some() {
                 h.click_drawer(index);
             }
         }
     }
-    assert_eq!(seen, [[false, true, true], [true, false, false]]);
+    assert_eq!(seen, [[false, true, false], [true, false, true]]);
 }
 
 /// The approval wait is longer than a tool clock. It must fit beside the answer even
@@ -28615,16 +28671,15 @@ fn a_resolved_hour_long_wait_fits_at_maximum_zoom() {
 }
 
 /// A running call has both a stat and a clock. Even at maximum zoom the clock must fit
-/// and neither the title nor the count may grow a second line after a manual fold.
+/// and neither the title nor the count may grow a second line.
 #[test]
 fn folded_running_call_leaves_the_clock_visible_at_maximum_zoom() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
         let now = h.pin_timing();
         h.attach(snapshot(vec![timed_read("a", now - 65_000)], None, vec![]));
-        // At full zoom the five output lines scroll the open title out of reach.
-        h.click_drawer(0);
-        assert!(h.rows()[0].drawer.as_ref().is_some_and(|d| !d.open));
+        h.open_work();
+        assert!(h.rows()[1].drawer.as_ref().is_some_and(|d| !d.open));
         h.minimum_pane();
         h.cx.update(|_, cx| text_size::step(14, cx));
         settle(h.cx);
@@ -28640,7 +28695,7 @@ fn folded_running_call_leaves_the_clock_visible_at_maximum_zoom() {
         assert!(time.visible_bounds.size.width + px(0.5) >= time.bounds.size.width);
         let row = frame
             .iter()
-            .find(|node| {
+            .rfind(|node| {
                 node.element_id
                     .as_ref()
                     .is_some_and(|id| id.starts_with(super::view::SELECTION_ID))
@@ -28648,7 +28703,7 @@ fn folded_running_call_leaves_the_clock_visible_at_maximum_zoom() {
             .expect("folded row")
             .bounds;
         assert!(row.size.height < height * 2., "{row:?}");
-        assert!(h.rows()[0].drawer.as_ref().is_some_and(|d| !d.open));
+        assert!(h.rows()[1].drawer.as_ref().is_some_and(|d| !d.open));
     });
 }
 
@@ -28679,13 +28734,14 @@ fn a_cut_drawer_copies_its_whole_line_and_offers_no_links() {
             None,
             vec![],
         ));
-        assert_eq!(h.rows().len(), 2);
+        h.open_work();
+        assert_eq!(h.rows().len(), 3);
         let folded = h.row_bounds(&title);
         let drawn = h.painted().0;
         let cut = drawn.iter().find(|line| line.contains(url)).unwrap();
         assert!(cut.ends_with('…'), "{cut:?}");
         assert!(!cut.replace("<U+202E>", "").contains('<'), "{cut:?}");
-        assert!(h.read(|view, _| view.links.link_point(0, 0)).is_none());
+        assert!(h.read(|view, _| view.links.link_point(1, 0)).is_none());
         h.drag_rows(&title, "line 1");
         assert_eq!(
             h.cx.read_from_clipboard().and_then(|item| item.text()),
@@ -28694,11 +28750,11 @@ fn a_cut_drawer_copies_its_whole_line_and_offers_no_links() {
                 title.replace(path, "/wor…/voice-1.wav")
             ))
         );
-        h.click_drawer(0);
+        h.click_drawer(1);
         assert!(h.row_bounds(&title).size.height > folded.size.height);
-        let on = h.link_point(0, 0);
+        let on = h.link_point(1, 0);
         h.rest_on(on);
-        assert!(h.points_at(0));
+        assert!(h.points_at(1));
         h.click_at(on);
         assert_eq!(h.cx.opened_url().as_deref(), Some("https://example.com/"));
     });
@@ -28720,7 +28776,8 @@ fn a_group_copies_only_the_disclosed_rows(cx: &mut TestAppContext) {
         None,
         Vec::new(),
     ));
-    assert_eq!(h.rows().len(), 2);
+    h.open_work();
+    assert_eq!(h.rows().len(), 3);
     h.drag_rows("2 reads", "line 1");
     assert_eq!(
         h.cx.read_from_clipboard()
@@ -28728,8 +28785,8 @@ fn a_group_copies_only_the_disclosed_rows(cx: &mut TestAppContext) {
             .as_deref(),
         Some("2 reads\nline 1")
     );
-    h.click_drawer(0);
-    assert_eq!(h.rows().len(), 4);
+    h.click_drawer(1);
+    assert_eq!(h.rows().len(), 5);
     let writes = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
     h.copy_key();
     assert_eq!(
@@ -28771,6 +28828,8 @@ fn drawer_ids_follow_the_call_across_regrouping(cx: &mut TestAppContext) {
         None,
         vec![],
     ));
+    h.open_work();
+    h.click_drawer(2);
     let ids = |h: &mut Harness<'_>, prefix: &str| {
         test_support::frame(h.cx)
             .into_iter()
@@ -28779,8 +28838,8 @@ fn drawer_ids_follow_the_call_across_regrouping(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()
     };
     let before = [DRAWER_ID, SELECTION_ID].map(|prefix| ids(&mut h, prefix));
-    assert_eq!(before[0].len(), 3);
-    assert_eq!(before[1].len(), 5);
+    assert_eq!(before[0].len(), 4);
+    assert_eq!(before[1].len(), 6);
     for controls in &before {
         assert_eq!(
             controls
@@ -28790,12 +28849,12 @@ fn drawer_ids_follow_the_call_across_regrouping(cx: &mut TestAppContext) {
             controls.len()
         );
     }
-    h.click_drawer(0);
+    h.click_drawer(1);
     for (prefix, previous) in [DRAWER_ID, SELECTION_ID].into_iter().zip(before) {
         let after = ids(&mut h, prefix);
         assert_eq!(after.len(), previous.len() + 2);
-        assert_ne!(after[0], after[1], "group and first member");
-        assert_eq!(&after[3..], &previous[1..]);
+        assert_ne!(after[1], after[2], "group and first member");
+        assert_eq!(&after[4..], &previous[2..]);
     }
 }
 
@@ -28822,11 +28881,12 @@ fn collapsing_a_body_keeps_the_following_reply_in_place(cx: &mut TestAppContext)
         None,
         vec![],
     ));
+    h.open_work();
     h.wheel(100_000.);
     settle(h.cx);
-    h.click_drawer(0);
+    h.click_drawer(1);
     assert!(h.paints("… 4 more lines"));
-    h.click_drawer(13);
+    h.click_drawer(14);
     let top = test_support::bounds(h.cx, super::view::TRANSCRIPT_ID).top();
     let dy = top - h.row_bounds("body 13").center().y;
     h.wheel(f32::from(dy));
@@ -28834,7 +28894,7 @@ fn collapsing_a_body_keeps_the_following_reply_in_place(cx: &mut TestAppContext)
     let line = h.row_bounds("body 13");
     assert!(line.top() <= top && line.bottom() > top);
     let reply = h.row_bounds("line 1").top();
-    h.click_drawer(17);
+    h.click_drawer(18);
     assert!(h.paints("… 4 more lines"));
     assert_eq!(h.row_bounds("line 1").top(), reply);
 }
@@ -28855,8 +28915,9 @@ fn a_command_copies_only_the_visible_body(cx: &mut TestAppContext) {
         }],
     };
     h.attach(snapshot(vec![command, read_finished("x")], None, vec![]));
-    h.click_drawer(0);
-    assert_eq!(h.rows().len(), 14);
+    h.open_work();
+    h.click_drawer(1);
+    assert_eq!(h.rows().len(), 15);
     h.drag_rows("last", "… 1 more line");
     assert_eq!(
         h.cx.read_from_clipboard()
@@ -28864,8 +28925,8 @@ fn a_command_copies_only_the_visible_body(cx: &mut TestAppContext) {
             .as_deref(),
         Some("last\n… 1 more line")
     );
-    h.click_drawer(13);
-    assert_eq!(h.rows().len(), 15);
+    h.click_drawer(14);
+    assert_eq!(h.rows().len(), 16);
     h.drag_rows("last", "Show first 12 lines");
     assert_eq!(
         h.cx.read_from_clipboard()
@@ -28873,16 +28934,16 @@ fn a_command_copies_only_the_visible_body(cx: &mut TestAppContext) {
             .as_deref(),
         Some("last\ntail\nShow first 12 lines")
     );
-    h.click_drawer(14);
-    assert_eq!(h.rows().len(), 14);
+    h.click_drawer(15);
+    assert_eq!(h.rows().len(), 15);
     let writes = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
     h.copy_key();
     assert_eq!(
         h.cx.update(|_, cx| crate::components::clipboard_writes(cx)),
         writes
     );
-    h.click_drawer(0);
-    assert_eq!(h.rows().len(), 1);
+    h.click_drawer(1);
+    assert_eq!(h.rows().len(), 2);
     h.send(long_reply(1));
     h.drag_rows("run command", "line 1");
     assert_eq!(
@@ -28922,6 +28983,7 @@ fn a_ready_frame_expansion_preserves_the_reader_and_count(cx: &mut TestAppContex
             vec![],
         ),
     ));
+    h.open_work();
     let build = h
         .rows()
         .iter()
@@ -28992,11 +29054,12 @@ fn ready_regrouping_and_a_partial_group_trim_keep_the_reader_in_place(cx: &mut T
         DirectAgentPhase::Starting,
         snapshot(events, None, vec![]),
     ));
+    h.open_work();
     h.wheel(100_000.);
     settle(h.cx);
     assert!(h.paints("3 reads"));
-    h.click_drawer(3);
-    assert_eq!(h.rows()[4].stat.as_deref(), Some("1 line"));
+    h.click_drawer(4);
+    assert_eq!(h.rows()[5].stat.as_deref(), Some("1 line"));
     // Return to the bottom and scroll back into the long reply. This keeps the lower group's finish below
     // the viewport regardless of how tall the text above the reply turned out to be.
     h.wheel(-100_000.);
@@ -29016,10 +29079,10 @@ fn ready_regrouping_and_a_partial_group_trim_keep_the_reader_in_place(cx: &mut T
     assert_eq!(h.read(|view, _| view.transcript().trimmed_rows()), 1);
     let rows = h.rows();
     assert_eq!(
-        rows[1].text,
+        rows[2].text,
         super::transcript::RowText::App("2 reads".into())
     );
-    assert!(rows[1].drawer.as_ref().unwrap().open);
+    assert!(rows[2].drawer.as_ref().unwrap().open);
     assert_eq!(
         rows[rows.len() - 2].text,
         super::transcript::RowText::App("2 reads".into())
@@ -29686,6 +29749,7 @@ fn elapsed_work_and_reply_age_are_readable_without_announcing_ticks(cx: &mut Tes
         }),
         vec![request],
     ));
+    h.open_work();
     h.choose();
     assert!(h.editor_focused());
     h.check_times(&[
@@ -29730,18 +29794,17 @@ fn elapsed_work_and_reply_age_are_readable_without_announcing_ticks(cx: &mut Tes
     assert_eq!(h.clock_handles(), (0, 1));
     advance(h.cx, crate::ticker::CLOCK_PERIOD);
     h.check_times(&[
-        ("1:11", "Turn duration 1:11"),
         ("0:23", "Tool duration 0:23"),
         ("waited 0:04", "Approval waited 0:04"),
         ("1m", &format!("Reply age 1m · {stamp}")),
     ]);
-    h.drag_rows("I will check", "Turn complete");
+    h.drag_rows("I will check", "asked: Run make → Reject");
     assert_eq!(
         h.cx.read_from_clipboard()
             .and_then(|item| item.text())
             .as_deref(),
         Some(
-            "I will check  1m\nread the plan  5 lines  0:23\nasked: Run make → Reject  waited 0:04\nTurn complete  1:11"
+            "I will check  1m\nWorked for 1m 11s\nread the plan  5 lines  0:23\nasked: Run make → Reject  waited 0:04"
         )
     );
     let age = h.row_bounds(&format!("Reply age 1m · {stamp}"));
@@ -29770,6 +29833,7 @@ fn a_clock_tick_preserves_the_selection_and_copy_uses_the_displayed_times(cx: &m
         None,
         vec![],
     ));
+    h.open_work();
     h.choose();
     assert!(h.editor_focused());
     h.drag_rows("The plan", "read the plan");
@@ -29780,7 +29844,7 @@ fn a_clock_tick_preserves_the_selection_and_copy_uses_the_displayed_times(cx: &m
     };
     assert_eq!(
         copied(&mut h),
-        "The plan  <1m\nread the plan  5 lines · running  0:09"
+        "The plan  <1m\n1 read\nread the plan  5 lines · running  0:09"
     );
     let generation = h.read(|view, _| view.transcript().generation());
     assert_eq!(h.clock_handles(), (1, 0), "the tool alone needs seconds");
@@ -29801,7 +29865,7 @@ fn a_clock_tick_preserves_the_selection_and_copy_uses_the_displayed_times(cx: &m
     h.copy_key();
     assert_eq!(
         copied(&mut h),
-        "The plan  1m\nread the plan  5 lines · running  0:10"
+        "The plan  1m\n1 read\nread the plan  5 lines · running  0:10"
     );
 }
 
@@ -29866,6 +29930,7 @@ fn an_inactive_surface_switches_between_one_clock_and_none(cx: &mut TestAppConte
     assert_eq!(h.clock_handles(), (0, 1), "only the reply can still tick");
     assert!(!h.activity_painted().contains(':'));
     h.send(timed_read("live", now + 28_000));
+    h.open_work();
     h.present();
     h.check_times(&[("0:03", "Tool elapsed 0:03")]);
     h.helm.break_channel();
@@ -29920,6 +29985,7 @@ fn running_counts_stop_with_the_stream_and_reply_ages_go_on(cx: &mut TestAppCont
                 .map(|kind| labels.iter().any(|label| label.starts_with(kind)))
         };
         h.attach(working());
+        h.open_work();
         assert_eq!(counts(&mut h), [true; 3], "the premise");
         assert_eq!(h.clock_handles(), (1, 0), "the premise");
         if reconnects {
@@ -30048,7 +30114,8 @@ fn only_disclosed_reads_show_their_durations(cx: &mut TestAppContext) {
         None,
         vec![],
     ));
-    assert_eq!(h.rows().len(), 2);
+    h.open_work();
+    assert_eq!(h.rows().len(), 3);
     assert!(
         !h.painted()
             .1
@@ -30062,7 +30129,7 @@ fn only_disclosed_reads_show_their_durations(cx: &mut TestAppContext) {
             .unwrap()
     };
     assert_eq!(copied(&mut h), "2 reads\nline 1");
-    h.click_drawer(0);
+    h.click_drawer(1);
     h.check_times(&[
         ("0:05", "Tool duration 0:05"),
         ("0:07", "Tool duration 0:07"),
@@ -30171,19 +30238,20 @@ pub(crate) fn open_line(view: &Entity<DirectAgentView>, source: &str, cx: &mut g
     });
 }
 
-/// Stage an expanded call without depending on where the pane wraps its title.
+/// Open the work that call `id` is part of, as a click on its heading does.
+pub(crate) fn open_work(view: &Entity<DirectAgentView>, id: &str, cx: &mut gpui::App) {
+    let work = view
+        .read(cx)
+        .transcript()
+        .work_of(id)
+        .expect("a call by that ID");
+    open_drawer(view, |key| *key == work, cx);
+}
+
+/// Stage an expanded call without depending on where the pane wraps its title. The work around it has to be open.
 pub(crate) fn open_tool(view: &Entity<DirectAgentView>, id: &str, cx: &mut gpui::App) {
     let tool = super::transcript::FoldKey::Tool(id.into());
     open_drawer(view, |key| *key == tool, cx);
-}
-
-/// Stage the first expanded group of reads and searches. A screenshot has no other name for it.
-pub(crate) fn open_first_group(view: &Entity<DirectAgentView>, cx: &mut gpui::App) {
-    open_drawer(
-        view,
-        |key| matches!(key, super::transcript::FoldKey::Group(_)),
-        cx,
-    );
 }
 
 /// The screenshot must expand the recording itself even if a tool mentions the same file.

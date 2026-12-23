@@ -45,7 +45,7 @@ pub(super) struct WorkGroup {
 /// All a group's heading says. Two equal summaries read the same, so comparing them finds every change to a heading,
 /// including one a later item causes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Summary {
+pub(crate) struct Summary {
     reads: usize,
     searches: usize,
     commands: usize,
@@ -77,7 +77,7 @@ enum Span {
 
 impl Summary {
     /// Everything the heading says, on one line, whatever the pane has room for.
-    pub(super) fn text(&self) -> String {
+    pub(in crate::direct_agent) fn text(&self) -> String {
         std::iter::once(self.label())
             .chain(self.failure())
             .chain(self.trail())
@@ -86,20 +86,39 @@ impl Summary {
     }
 
     /// What the group is: its turn's time once that is known to be all there is to say, otherwise its counts.
-    pub(super) fn label(&self) -> String {
+    pub(in crate::direct_agent) fn label(&self) -> String {
         if let Some(Span::Worked(span)) = self.span {
             return format!("Worked for {}", compact(span));
         }
-        let mut parts: Vec<String> = [
+        let counts = [
             (self.reads, "read", "reads"),
             (self.searches, "search", "searches"),
             (self.commands, "command", "commands"),
             (self.others, "tool call", "tool calls"),
-        ]
-        .into_iter()
-        .filter(|(count, ..)| *count > 0)
-        .map(|(count, one, many)| counted(count, one, many))
-        .collect();
+        ];
+        self.labelled(
+            counts
+                .into_iter()
+                .filter(|(count, ..)| *count > 0)
+                .map(|(count, one, many)| counted(count, one, many))
+                .collect(),
+        )
+    }
+
+    /// [`Summary::label`] with one count in place of several, for a pane too narrow for them. It is the same label
+    /// where there is nothing to add up.
+    pub(in crate::direct_agent) fn short_label(&self) -> String {
+        let counts = [self.reads, self.searches, self.commands, self.others];
+        if matches!(self.span, Some(Span::Worked(_)))
+            || counts.iter().filter(|&&count| count > 0).count() < 2
+        {
+            return self.label();
+        }
+        self.labelled(vec![counted(counts.iter().sum(), "call", "calls")])
+    }
+
+    /// `parts`, or words for a group that counts nothing, and whether the start is missing.
+    fn labelled(&self, mut parts: Vec<String>) -> String {
         if parts.is_empty() {
             parts.push(
                 match (self.tools, self.thinking) {
@@ -118,22 +137,25 @@ impl Summary {
 
     /// The failures, which the heading sets apart in color. Beside a turn's time the counts are gone, so it says what
     /// failed. Beside the counts the number is enough.
-    pub(super) fn failure(&self) -> Option<String> {
-        if self.failed == 0 {
-            return None;
-        }
+    pub(in crate::direct_agent) fn failure(&self) -> Option<String> {
+        let short = self.short_failure()?;
         Some(match self.span {
             Some(Span::Worked(_)) if self.failed == self.failed_commands => {
                 counted(self.failed, "failed command", "failed commands")
             }
             Some(Span::Worked(_)) => counted(self.failed, "failed call", "failed calls"),
-            Some(Span::Turn(_)) | None => format!("{} failed", self.failed),
+            Some(Span::Turn(_)) | None => short,
         })
+    }
+
+    /// The least that still says something failed, in words and not just in color.
+    pub(in crate::direct_agent) fn short_failure(&self) -> Option<String> {
+        (self.failed > 0).then(|| format!("{} failed", self.failed))
     }
 
     /// What follows the failures. The turn's time comes last, so that a failure in this group alone doesn't read as
     /// the whole turn's count.
-    pub(super) fn trail(&self) -> Option<String> {
+    pub(in crate::direct_agent) fn trail(&self) -> Option<String> {
         let unfinished = (self.unfinished > 0).then(|| format!("{} unfinished", self.unfinished));
         let turn = match self.span {
             Some(Span::Turn(span)) => Some(format!("Turn {}", compact(span))),
@@ -172,7 +194,7 @@ fn counted(count: usize, one: &str, many: &str) -> String {
 }
 
 /// A finished turn's time for a line of prose (R-3WY57): `48s`, `1m 03s`, and without seconds from an hour up.
-fn compact(span: Duration) -> String {
+pub(super) fn compact(span: Duration) -> String {
     let seconds = span.as_secs();
     match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
         (0, 0, seconds) => format!("{seconds}s"),
@@ -481,17 +503,9 @@ mod tests {
 
     // ---- A viewer ---------------------------------------------------------------------------------------------------
 
-    /// A transcript that folds its work.
+    #[derive(Default)]
     struct Viewer {
         t: Transcript,
-    }
-
-    impl Default for Viewer {
-        fn default() -> Self {
-            Self {
-                t: Transcript::default().folding_work(),
-            }
-        }
     }
 
     impl Viewer {
@@ -511,6 +525,7 @@ mod tests {
             viewer.t.next_occurrence = self.t.next_occurrence;
             viewer.t.groups = SlotFolds(self.t.groups.0.clone());
             viewer.t.work_folds = SlotFolds(self.t.work_folds.0.clone());
+            viewer.t.inspected = SlotFolds(self.t.inspected.0.clone());
             viewer.t.folds = self.t.folds.clone();
             viewer.t.tool_folds = self.t.tool_folds.clone();
             viewer.apply(snapshot);
@@ -519,6 +534,18 @@ mod tests {
 
         fn apply(&mut self, event: Event) {
             self.t.apply(event);
+        }
+
+        /// The open group the user is reading. All of it is marked, and nothing outside it. A mark on only some of its
+        /// members would go with them while the group is still there.
+        fn being_read(&self) -> Option<Range<usize>> {
+            let pieces = self.t.pieces(0..self.t.items.len());
+            let mut read = pieces.filter(|(piece, _)| self.t.inspected.touches(piece));
+            let (group, open) = read.next()?;
+            assert_eq!(open, Some(true), "only open work is read");
+            assert!(group.clone().all(|at| self.t.inspected.0.contains_key(&at)));
+            assert!(read.next().is_none(), "one group at a time");
+            Some(group)
         }
 
         fn work(&self) -> Work {
@@ -569,6 +596,7 @@ mod tests {
     fn read_row(row: &Row) -> String {
         let text = match &row.text {
             RowText::App(text) | RowText::Host(text) | RowText::Path(text) => text.clone(),
+            RowText::Work(summary) => summary.text(),
             RowText::Recording { path, .. } => path.clone(),
             RowText::Markdown(spans) => spans.iter().map(|span| span.text.as_str()).collect(),
             RowText::Cells { .. } => unreachable!("no tables here"),
@@ -1490,6 +1518,54 @@ mod tests {
         assert_eq!(viewer.rows()[2..7], inside);
     }
 
+    /// Why: someone who opens the work wants its outline, and next to that only what went wrong. Anything else that
+    /// starts open buries both again (R-F20D9).
+    ///
+    /// Spec: in work the user opened, a call that runs or completed starts closed, and one that failed or that they
+    /// refused starts open, whatever its kind and whatever the agent reports for the refused one. A cancelled command
+    /// starts open and any other cancelled call closed. A thought starts closed. The heading stays closed for all of
+    /// them until it is clicked.
+    #[test]
+    fn only_what_went_wrong_starts_open_inside_open_work() {
+        use ToolKind::*;
+        let every = [
+            Read, Search, Execute, Edit, Delete, Move, Think, Fetch, Other,
+        ];
+        for kind in every {
+            for (outcome, refused, open) in [
+                (None, false, false),
+                (Some(ToolOutcome::Completed), false, false),
+                (Some(ToolOutcome::Failed), false, true),
+                (Some(ToolOutcome::Cancelled), false, kind == Execute),
+                (None, true, true),
+                (Some(ToolOutcome::Completed), true, true),
+                (Some(ToolOutcome::Failed), true, true),
+                (Some(ToolOutcome::Cancelled), true, true),
+            ] {
+                let mut events = vec![think("plan"), start("x", kind)];
+                events.extend(outcome.map(|outcome| finish("x", outcome)));
+                if refused {
+                    events.extend(reject("x"));
+                }
+                let mut viewer = Viewer::live(events);
+                let heads = |viewer: &Viewer| -> Vec<bool> {
+                    let rows = viewer.t.rows().into_iter();
+                    rows.filter_map(|row| row.drawer)
+                        .map(|head| head.open)
+                        .collect()
+                };
+                assert_eq!(heads(&viewer), [false], "{kind:?} {outcome:?}");
+                let work = viewer.t.rows()[0].drawer.clone().unwrap();
+                viewer.t.toggle(&work.key, work.open);
+                assert_eq!(
+                    heads(&viewer),
+                    [true, false, open],
+                    "{kind:?} {outcome:?}, refused: {refused}"
+                );
+            }
+        }
+    }
+
     /// Where the row at `top` went, and whether another one stands in for it.
     fn place(from: &SinceDraw, to: &SinceDraw, top: usize) -> Option<(usize, usize, bool)> {
         let place = from.survivor(to, top)?;
@@ -1673,15 +1749,61 @@ mod tests {
             ]
         );
         assert_eq!(viewer.appended(), appended);
+        assert_eq!(viewer.being_read(), Some(0..4), "the click made it one");
+    }
+
+    /// Why: a snapshot cut can take the only work that was there when the user opened it. If that ended the reading,
+    /// the next output would scroll away work that is still open (R-Q76YA).
+    ///
+    /// Spec: opened at its first thought, the group is being read with every call that joins it. It still is after a
+    /// trim or a snapshot cut takes that thought, and no longer once a cut takes the last call. A neighbor the user
+    /// closed isn't read.
+    #[test]
+    fn work_is_read_for_as_long_as_any_of_it_is_left() {
+        let read = |id| done(id, ToolKind::Read).to_vec();
+        let opening = [begin(1), think("first")];
+        let calls = [read("a"), read("b")].concat();
+        let events = [opening.to_vec(), calls.clone()].concat();
+        let opened = |first: Event| {
+            let mut viewer = Viewer::live(vec![begin(1), first]);
+            viewer.choose(1, true);
+            for event in &calls {
+                viewer.apply(event.clone());
+            }
+            assert_eq!(viewer.being_read(), Some(1..4));
+            viewer
+        };
+        let viewer = opened(think("first"));
+        for (cut, left) in [(0, Some(1..4)), (2, Some(0..2)), (4, Some(0..1)), (6, None)] {
+            let cut = viewer.reattached(replay(&events, cut, None));
+            assert_eq!(cut.being_read(), left);
+        }
+
+        let mut trimmed = opened(think(&"x".repeat(MAX_ITEM_BYTES - 1_000)));
+        trimmed.apply(prompt(&"x".repeat(2_000)));
+        assert!(trimmed.t.earlier_omitted());
+        assert_eq!(trimmed.being_read(), Some(0..2));
+
+        let refused = Event::PromptRefused {
+            prompt_id: "p".into(),
+            text: "no".into(),
+        };
+        let mut viewer = Viewer::live([read("a"), vec![refused], read("b")].concat());
+        viewer.choose(2, false);
+        viewer.choose(0, true);
+        viewer.apply(replay(&calls, 0, None));
+        assert_eq!(viewer.headings(), ["+1 read", "1 read"]);
+        assert_eq!(viewer.being_read(), Some(0..1));
     }
 
     /// Why: the new-lines pill is rows less folds less cuts (R-Q76YA). With two levels, a mistake in any one path
     /// shows up only in some order of clicks and events, and then stays in the count.
     ///
     /// Spec: over a hundred short conversations with a fixed seed and a click on a random disclosure after most
-    /// events, with calls reported again elsewhere, IDs used twice and calls the user refused among them, the counted rows are the rows drawn, a click adds none and turns the drawer it hit, and an event never
-    /// takes any away. Each item's recorded rows are its own. A viewer that attaches with the same choices draws the
-    /// same rows.
+    /// events, with calls reported again elsewhere, IDs used twice and calls the user refused among them, the counted
+    /// rows are the rows drawn, a click adds none and turns the drawer it hit, and an event never takes any away. Each
+    /// item's recorded rows are its own. A viewer that attaches with the same choices draws the same rows and reads the
+    /// same work, all of it.
     #[test]
     fn clicks_at_both_levels_never_count_as_output() {
         for seed in 1..=100u64 {
@@ -1769,12 +1891,7 @@ mod tests {
                 }
                 let layout = viewer.t.layout();
                 let items = viewer.t.items.len();
-                assert_eq!(
-                    viewer.t.projected_len(0..items),
-                    layout.rows.len(),
-                    "{}",
-                    at()
-                );
+                assert_eq!(viewer.t.output_len(), layout.rows.len(), "{}", at());
                 assert_eq!(layout.positions.0.len(), items, "{}", at());
                 for (index, drawn) in layout.positions.0.iter().enumerate() {
                     let item = viewer.t.occurrences[index];
@@ -1791,6 +1908,7 @@ mod tests {
                 }
                 let fresh = viewer.reattached(replay(&events, 0, active));
                 assert_eq!(viewer.rows(), fresh.rows(), "{}", at());
+                assert_eq!(viewer.being_read(), fresh.being_read(), "{}", at());
             }
         }
     }

@@ -2237,6 +2237,19 @@ retired: R-0TFT7
   its answers, so a refused prompt comes back at once. It used to stay `sending…` until a later prompt or a reconnect,
   and any warning ended `Sending`, because a refusal didn't say which prompt it meant. Source: plan
   `direct-agent-prompt-ids`.
+- 2026-12-23 (R-P2FZ3): the maintainer chose to fold everything a direct agent does between two things worth reading
+  into one closed row, after an interactive comparison (<https://snippets.scode.org/s/farhelm-work-groups/>). A turn
+  with twenty calls had put its answer screens below its question. The row takes the turn's time when it ends, which
+  replaces the completion row, and only a turn with neither work nor a reply still gets one (`Turn complete`). This
+  supersedes the 2026-12-21 choice to group only consecutive successful reads and searches, which still holds inside an
+  open group. Every reply block stays outside, since the protocol has no mark for progress text and guessing from
+  wording was rejected. Source: plan `direct-agent-compact-work-groups`.
+- 2026-12-23 (R-3WY57): in the same plan the maintainer chose compact times for finished turns (`48s`, `1m 03s`,
+  `1h 02m`), since they stand in a line of words. This supersedes the 2026-12-20 choice of `m:ss` for them. Running
+  clocks, tools, approval waits and abnormal ends keep it.
+- 2026-12-23 (R-Z6HX9): the 2026-12-21 exception for copying a cut folded row now also covers a work group's header,
+  which copies its whole summary where a narrow pane shortens it. The hold on a link that a toggle moves covers groups
+  of both levels. Both follow from the earlier choices. Source: the same plan.
 
 ## Agent CLI
 

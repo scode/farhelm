@@ -13,22 +13,22 @@ reason = "module file beside its directory"
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "Nine rules cover the set, stream, escaping, queue, transcript defaults, text size and tunnels. R-F20D9 also covers startup and R-99F5K the tunnel hover. Their details, the recovery and command exceptions for /clear and the enforcing tests take the file to about 53 KB."
+reason = "Nine rules cover the set, stream, escaping, queue, transcript defaults, text size and tunnels. R-F20D9 also covers startup and R-99F5K the tunnel hover. Their details, the recovery and command exceptions for /clear and the enforcing tests take the file to about 55 KB."
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "R-A70GF's summary names when the note over a put-back prompt retires, and that setting changes leave the other notes, beside how a prompt in flight settles; with the other 8 rule summaries it comes to about 4.2 KB, over the 2.5 KB cap; left for summary maintenance"
+reason = "R-A70GF's summary names when the note over a put-back prompt retires, and that setting changes leave the other notes, beside how a prompt in flight settles; with the other 8 rule summaries it comes to about 5.2 KB, over the 2.5 KB cap; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "size"
-reason = "13 rules across queue, transcript, focus, slash menu, keys, attachments, drafts, copy and links. The slash menu's lifecycle, the two link paths, taking a queued prompt back and when an interrupt can go out before a turn's start each need their own reasoning. With the enforcing tests they take the file to about 95 KB. Splitting the file would separate the send, retraction and interrupt rules from the transcript state they read."
+reason = "13 rules across queue, transcript, focus, slash menu, keys, attachments, drafts, copy and links. The slash menu's lifecycle, the two link paths, taking a queued prompt back and when an interrupt can go out before a turn's start each need their own reasoning. With the enforcing tests they take the file to about 100 KB. Splitting the file would separate the send, retraction and interrupt rules from the transcript state they read."
 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "R-NFHM0's summary names the held-back display and the raised refusal as well as cross-style recognition and the undisturbed press; with the other 12 rule summaries it comes to about 5.3 KB, over the 3.0 KB cap; left for summary maintenance"
+reason = "R-NFHM0's summary names the held-back display and the raised refusal as well as cross-style recognition and the undisturbed press; with the other 12 rule summaries it comes to about 8.0 KB, over the 3.0 KB cap; left for summary maintenance"
 +++
 
 # Direct-agent surface: contract
@@ -63,17 +63,26 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   press closes the menu, the view is remade or a history walk closes a hidden menu never authorizes `/clear` in its
   place), or answers a waiting request when empty; Shift+Enter breaks the line unless dictation takes it (R-6VHWT). The
   key hint names the menu's keys while it is drawn.
-- R-F20D9: By default fold thoughts, recordings in prompts (R-MQKCY), completed or cancelled read/search/fetch/think
-  calls and completed commands, except refused ones and documented nonzero exits. A completed command without a
-  documented exit status says `exit unknown` and never suggests success. Group only adjacent successful reads and
-  searches within a turn. Manually opened calls break the group (R-W4Y0S). Other calls stay open. Click to expand or
-  collapse a 12-line preview. A folded row takes one line, cut with `…`, and shows its whole first title line once open.
-  A turn's start draws no row. Answered asks leave one line, queued/`sending…` rows show host-queued and in-flight
-  prompts, startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line. While
-  connected, the activity line above the editor shows a ready agent's waiting request, else a running turn's current
-  operation, else `Sending` for a prompt on its way to an idle agent, on one line, else `● Ready`. Shrink permission
-  details before scrolling options to keep the draft visible. For R-3WY57's reply ages and live and frozen turn, tool
-  and approval times, use one shared clock at a time and expose values on demand (detail).
+- R-F20D9: Fold each uninterrupted stretch of thoughts and tool calls in a turn into one initially closed work-group row
+  showing live counts (or `Thinking` / `Tool details`) and an inline amber failure count, settling on a matching normal
+  turn end with a known duration to `Worked for <compact>` for a single uncut group or `Turn <compact>` on the last
+  group of a split or cut-start turn (keeping counts or `Thinking details` when duration is unknown or thought-only is
+  no longer current, `N unfinished` when a call remains open without lost continuity, and `partial` on a cut leading
+  segment), with narrow-width degradation (total -> ellipsize -> `N failed`). Inside an open work group, group
+  consecutive successful reads and searches (manually opened calls break the group, R-W4Y0S); start running and
+  completed drawers (including commands, edits, and generic tools) closed and start confirmed failures, documented
+  nonzero exits, user-rejected tools (both commands and non-command tools), and cancelled commands open (with refusal
+  precedence over Failed and exclusion from failure count while rejection evidence survives). Thoughts and recordings in
+  prompts (R-MQKCY) start folded. A completed command without a documented exit status says `exit unknown` and never
+  suggests success. Click to expand or collapse a 12-line preview. A folded row takes one line, cut with `…`, and shows
+  its whole first title line once open. A turn's start draws no row. Plain replies without work leave no normal footer;
+  a normal stop known to have had neither work nor reply leaves a quiet `Turn complete` row (with compact duration when
+  known). Answered asks leave one line, queued/`sending…` rows show host-queued and in-flight prompts, startup notices
+  hide on ready/lost, and closed surfaces replace the editor with a calm status line. While connected, the activity line
+  above the editor shows a ready agent's waiting request, else a running turn's current operation, else `Sending` for a
+  prompt on its way to an idle agent, on one line, else `● Ready`. Shrink permission details before scrolling options to
+  keep the draft visible. For R-3WY57's reply ages and live and frozen turn, tool and approval times, use one shared
+  clock at a time and expose values on demand (detail).
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
@@ -466,31 +475,60 @@ test:tests.rs::off_a_mac_a_remote_snapshot_still_offers_no_tunnel
 
 ### R-F20D9: What the transcript shows by default
 
-Running and failed calls stay open by default. A completed or cancelled read, search, fetch or think call folds to its
-header and stats. Cancelled calls never group.
+A work group is a maximal run of adjacent thoughts and tool calls, even a single one, whatever their kind and whether or
+not they finished. Every other item ends it and stays outside: a prompt (steering and recordings included), a reply
+block, an answered request, a notice (a hidden one too), a gap, a Restart separator, a turn's start or finish and an
+exit. A request that still waits is no item at all (R-N40W8). An update or a finish amends the drawer where the call
+started and never moves work past an answer or a later prompt. A queued or sent prompt makes no group.
 
-A command stays open while it runs and when it failed, was cancelled or refused, or has a documented nonzero exit. It
-counts as refused once the user answers its permission request with a reject option, whatever the harness reports
+While it works, the header counts the distinct calls the segment retains, in this order and without zeroes: reads,
+searches, commands, and everything else as tool calls (`13 reads · 2 commands`). With only thoughts it says `Thinking`
+while one is the running turn's newest activity, and `Thinking details` after that. A call reported started again before
+it finished is one call, counted where it first shows with its latest outcome. A segment with nothing but such repeats
+says `Tool details`. IDs are matched within one run, so a Restart's repeated IDs are other calls.
+
+Failures follow in amber, and never in color alone: `1 failed` beside counts, and beside a turn's time
+`1 failed command`, or `N failed calls` unless all of them are commands. A retry that works doesn't take the failure
+back. A documented nonzero exit is a failure. A refusal and a cancellation are not, and a call the user refused doesn't
+count even if the harness reports that it failed.
+
+Settle on the end that names the running turn, never on the first text or on silence. One group that holds all of the
+turn's work and that no cut touched then reads `Worked for 48s`. If something divided the work, or the turn's start is
+cut away, each group keeps its own counts and failures and the last one adds `Turn 48s`. Without a time that surely
+belongs to the turn (R-3WY57), or when the turn didn't end normally, the counts stay as they are and any explicit stop
+row says how it ended. A call still open at a normal end adds `N unfinished` until it finishes or the agent is gone,
+unless output may have been lost. A first group whose beginning is cut away says `partial`. Work outside any known turn
+gets no time.
+
+In a pane too narrow for all of it, first replace several counts with one (`21 calls`), then cut that label with `…`,
+then shorten the failures to `N failed`, and last cut what follows them (`N unfinished`, `Turn 48s`). The accessible
+name always says everything, with whether the group is open.
+
+Inside an open group a thought and a call each have a drawer, and only what the user would look for there starts open: a
+confirmed failure, a documented nonzero exit, a call the user refused (a rejected edit as much as a rejected command)
+and a cancelled command. A running or completed call starts closed whatever its kind, and so does any other cancelled
+one. Cancelled calls never group.
+
+A call counts as refused once the user answers its permission request with a reject option, whatever the harness reports
 afterwards and whether the call's start came before or after the answer (R-5B6V2). On replay, if the retained transcript
-no longer holds the request, the reported outcome decides. Any other command folds once the harness reports that it
-completed, including on replay from an older checkpoint. A finish missing after a gap is not completion. Without a
-documented exit status the row says `exit unknown`. Only a documented zero exit with successful completion may show
-success. Neither the title nor the output is evidence of status (R-K9N6P). All other calls stay open.
+no longer holds the request, the reported outcome decides. A finish missing after a gap is not completion. Without a
+documented exit status the row of a completed command says `exit unknown`. Only a documented zero exit with successful
+completion may show success. Neither the title nor the output is evidence of status (R-K9N6P).
 
 When a folded command's count and status don't fit their share of the row, cut the line count first. `exit unknown` and
 the duration stay readable down to a 720×560 window at the default text size.
 
-Group two or more adjacent completed reads and searches in a single turn under one folded count of reads and searches,
-without quoting targets. Any intervening item, turn boundary, Restart, gap or manually opened call breaks the group. A
+Inside an open work group, put two or more adjacent completed reads and searches under one folded count of reads and
+searches, without quoting targets. Any intervening item, a refused call and a manually opened call break the group. A
 lone call, a fetch and a think call each keep their own row. Opening a group reveals the individual drawers with their
 usual links and fold choices (R-W4Y0S).
 
 A thought starts folded from its first chunk to a dim first-line preview with its line count. A folded thought, call or
-group takes one line at every pane width, cut with `…` if needed. Shorten long paths in a folded tool title first
-(R-Z6HX9). Every open drawer initially shows up to 12 body lines. Its header wraps to show the title's whole first line.
-Any remaining title lines lead the body and count toward the 12. Clicking `… N more lines` shows the whole retained
-body, including paths, output and the changed lines of inline edits (R-BGGMT). The same control returns to the preview.
-Both toggles count as folds for selection and copying (R-NZ6AQ).
+group takes one line at every pane width, cut with `…` if needed. A work group's header stays one line when it is open.
+Shorten long paths in a folded tool title first (R-Z6HX9). Every open drawer initially shows up to 12 body lines. Its
+header wraps to show the title's whole first line. Any remaining title lines lead the body and count toward the 12.
+Clicking `… N more lines` shows the whole retained body, including paths, output and the changed lines of inline edits
+(R-BGGMT). The same control returns to the preview. Both toggles count as folds for selection and copying (R-NZ6AQ).
 
 A recording starts folded to its line. The `sending…` and queued rows name a prompt as R-MQKCY says and don't open. Take
 the file name from the last component of its host path in every state, since the name its chip showed doesn't survive a
@@ -543,13 +581,16 @@ Show each completed reply block's age (R-3WY57) with the session list's buckets 
 help via `components::with_hover_help`. Use `local_time::stamp` with whole Unix seconds and the viewer's zone read once
 per draw (R-SAQ39, R-Y3VKS).
 
-Show elapsed turn time on the running activity line and freeze it on the completion row. A normal end without a known
-duration leaves no row. A cancelled, refused, limited or failed turn always leaves one, in its own words and color. A
-turn's start draws no row, so it never counts as a new line (R-Q76YA). Show each tool's time on its drawer, including
-inside an expanded group, with no group timer. The ask bar shows `waiting` with the time since the request and the
-one-line answer or withdrawal shows `waited` with the frozen duration. Use `m:ss` or `h:mm:ss` throughout. Apply
-R-3WY57's omissions for unavailable times, backwards endpoints, lost continuity and calls first seen complete. A trim
-matters only if it costs a needed observation. Ticks leave the highlighted answer and the 400 ms guard alone (R-K1HWE).
+Show elapsed turn time on the running activity line and freeze it on the turn's work, as above. A normal end leaves a
+row of its own only when the turn has neither work nor a reply to show: a quiet `Turn complete`, with the time if it is
+known. A turn that lost output or whose start is cut away gets none, since what is missing may be what it did. A
+cancelled, refused, limited or failed turn always leaves one, in its own words and color. A turn's start draws no row,
+so it never counts as a new line (R-Q76YA). Show each tool's time on its drawer, including inside an expanded
+exploration group, which has no timer. The ask bar shows `waiting` with the time since the request and the one-line
+answer or withdrawal shows `waited` with the frozen duration. Use R-3WY57's compact spans on work groups and
+`Turn complete`, and `m:ss` or `h:mm:ss` everywhere else. Apply R-3WY57's omissions for unavailable times, backwards
+endpoints, lost continuity and calls first seen complete. A trim matters only if it costs a needed observation. Ticks
+leave the highlighted answer and the 400 ms guard alone (R-K1HWE).
 
 Hold one `ticker::Clock` for the view (R-6JJR1, R-S3PJN). Use `every_second` while showing any running count (a
 listening dictation's included, R-EF4P7), refreshing reply ages with it. Otherwise use the 30-second `clock` while
@@ -568,13 +609,23 @@ CPU core even over a short transcript, and four took nothing measurable beyond t
 Closing (R-0HQSX): once the agent has ended, could not be set up to take prompts or lost its connection, a calm line
 replaces the prompt editor and says which of the three happened, without blame and without promising a way back.
 
-enforced_by: test:transcript.rs::an_answered_ask_leaves_one_record_line,
-test:tests.rs::waiting_recordings_name_the_users_text_first, test:tests.rs::a_recording_copies_only_what_it_discloses,
-test:tests.rs::a_shortened_tool_path_opens_its_drawer,
+enforced_by: test:transcript/work.rs::the_approved_examples_get_the_headings_they_were_approved_with,
+test:transcript/work.rs::a_heading_counts_by_kind_and_names_what_failed,
+test:transcript/work.rs::everything_but_work_divides_it,
+test:transcript/work.rs::a_cut_turn_keeps_its_counts_and_only_a_time_it_can_prove,
+test:transcript/work.rs::a_call_is_unfinished_only_while_nothing_can_have_hidden_its_end,
+test:transcript/work.rs::a_call_counts_once_where_it_first_shows,
+test:transcript/work.rs::a_rejected_call_is_no_failure,
+test:transcript/work.rs::only_a_turn_with_neither_work_nor_reply_ends_empty,
+test:transcript/work.rs::only_what_went_wrong_starts_open_inside_open_work,
+test:tests/work.rs::a_narrow_heading_keeps_its_failures_and_copies_everything,
+test:tests/work.rs::a_heading_names_its_state_counts_and_failures,
+test:transcript.rs::an_answered_ask_leaves_one_record_line, test:tests.rs::waiting_recordings_name_the_users_text_first,
+test:tests.rs::a_recording_copies_only_what_it_discloses, test:tests.rs::a_shortened_tool_path_opens_its_drawer,
 test:tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
 test:tests.rs::a_cut_stat_disables_a_fully_visible_link, test:tests.rs::a_resolved_hour_long_wait_fits_at_maximum_zoom,
 test:tests.rs::folded_running_call_leaves_the_clock_visible_at_maximum_zoom,
-test:transcript.rs::turn_boundaries_only_draw_a_duration_or_an_exceptional_end,
+test:transcript.rs::turn_boundaries_only_draw_an_empty_or_an_exceptional_end,
 test:tests.rs::elapsed_work_and_reply_age_are_readable_without_announcing_ticks,
 test:tests.rs::an_inactive_surface_switches_between_one_clock_and_none,
 test:tests.rs::a_recording_beside_reply_ages_shares_the_one_second_clock,
@@ -604,7 +655,7 @@ test:tests.rs::a_startup_ask_fits_beside_both_draft_warnings,
 test:tests.rs::a_startup_ask_fits_beside_both_draft_warnings_while_recording,
 test:tests.rs::ask_oversized_answer_stays_readable_without_blocking_the_other_answers,
 test:transcript.rs::a_completed_command_folds_and_says_its_exit_is_unknown,
-test:transcript.rs::a_refused_command_stays_open_whatever_the_agent_reports,
+test:transcript.rs::a_refused_call_starts_open_whatever_the_agent_reports,
 test:tests.rs::a_narrow_folded_command_cuts_its_line_count_before_its_status,
 test:tests.rs::a_commands_status_is_named_folded_and_open,
 test:transcript.rs::a_restart_closes_the_earlier_runs_open_tool_calls,

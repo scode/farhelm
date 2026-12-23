@@ -330,22 +330,29 @@
 //! still growing at the bottom stays in view too. Reaching the bottom sets it (a wheel, the scroll keys, End), as do
 //! the `↓ N new lines` pill and sending a prompt, and so does finding the reader exactly at the bottom, where a fold or
 //! a resize can clamp them; any upward scroll the user makes clears it, however small, and the transcript then stays
-//! put while the pill counts the rows appended since the reader left the bottom. The user's scrolling is told from the
-//! frame's own by comparing the scroll offset at each draw with where the last frame left it (GPUI clamps the offset
-//! and applies a scroll to the bottom after the view renders, so a canvas drawn after the transcript records it); a
-//! fold's clamp or a resize moves the offset within a frame, before that record, so neither reads as the user
-//! scrolling. GPUI's wheel handler does not clamp, so the offset is clamped before the comparison: an upward wheel over
-//! a transcript too short to scroll moves nothing and must not read as a scroll up.
+//! put while the pill counts the rows appended since the reader left the bottom.
+//!
+//! Opening a stretch of work clears it as well, since the next output would otherwise take away what the user opened
+//! it for. Until they close that work, being at the bottom without having gone there says nothing about what they want
+//! to see: the open work can end exactly there, or the whole transcript can fit. So only an act of theirs sets
+//! `following` again ([`Transcript::inspecting`]). Rows that arrive in sight are still not new to them, and since only
+//! the finished layout shows whether they are, the pill waits a frame for its answer in that one case ([`Tail`]).
+//!
+//! The user's scrolling is told from the frame's own by comparing the scroll offset at each draw with where the last
+//! frame left it (GPUI clamps the offset and applies a scroll to the bottom after the view renders, so a canvas drawn
+//! after the transcript records it); a fold's clamp or a resize moves the offset within a frame, before that record, so
+//! neither reads as the user scrolling. GPUI's wheel handler does not clamp, so the offset is clamped before the
+//! comparison: an upward wheel over a transcript too short to scroll moves nothing and must not read as a scroll up.
 //!
 //! The pill counts appended rows, not the change in total rows, since the total also moves when nothing arrived. The
 //! model trims its oldest items now and then (see the transcript model's "Bounds and the view's cache"), and a fold
-//! adds or removes a drawer's body (the user's, a read or command folding as it finishes, or a late refusal opening
-//! one), as a phase change does the startup notices it hides or shows again; the count adds back the rows trims dropped
-//! and takes out the rows fold changes added. To keep a scrolled-up reader's place across folds and trims, the model
-//! matches each item's old row range with its current one. The first surviving visible row anchors the scroll offset
-//! using both frames' actual layouts, so a newly expanded body can wrap to any height, and so can a table whose columns
-//! changed. A table's delimiter stops being a row once it is complete, so it doesn't count before that either. A
-//! snapshot's rebuild replaces every row, and a reattach's snapshot can bring back rows a trim had dropped, so the
+//! adds or removes a drawer's body or a whole stretch of work (the user's, or a failure or a late refusal opening a
+//! drawer), as a phase change does the startup notices it hides or shows again; the count adds back the rows trims
+//! dropped and takes out the rows fold changes added. To keep a scrolled-up reader's place across folds and trims, the
+//! model matches each item's old row range with its current one. The first surviving visible row anchors the scroll
+//! offset using both frames' actual layouts, so a newly expanded body can wrap to any height, and so can a table whose
+//! columns changed. A table's delimiter stops being a row once it is complete, so it doesn't count before that either.
+//! A snapshot's rebuild replaces every row, and a reattach's snapshot can bring back rows a trim had dropped, so the
 //! count is rebased as the snapshot is applied: the rows counted as new just before it are still counted after it,
 //! whether or not a frame was drawn in between (the view goes on receiving output while a shell tab or another session
 //! is in front). Rows that arrived while detached and come back in the snapshot cannot be told from the rest of it, so
@@ -357,10 +364,11 @@
 //! generation: an event or a fold) and kept between frames, so a frame that changes nothing there (a clock tick, a
 //! hover, a scroll, which GPUI redraws the view for by itself) recognizes no links and lays out no markdown again. A
 //! change still makes every row again from the whole model, but a row equal to the row at the same index before keeps
-//! its sentence and link targets, so only the rows that differ (while a reply streams, the last one) have their
-//! sentences built and their links found again. The elements themselves are still made every frame, one per row; the
-//! model's own bound keeps their number in check. The cache holds timestamps and finished spans. Formatting them
-//! at draw time lets the clock advance without changing which rows the reader selected.
+//! its sentence and link targets, so only the rows that differ (while a reply streams, the last one, and while the
+//! agent works, the heading that counts it) have their sentences built and their links found again. The elements
+//! themselves are still made every frame, one per row; the model's own bound keeps their number in check. The cache
+//! holds timestamps and finished spans. Formatting them at draw time lets the clock advance without changing which rows
+//! the reader selected.
 //!
 //! A table's columns are not in it. They depend on the pane and the text size too, and [`super::grid`] keeps what it
 //! has measured by table instead, so neither a resize nor a pan rebuilds a row.
@@ -417,8 +425,8 @@ use super::pan::{TableId, Wheel};
 use super::slash::{self, Entry, Run, Shown, Slash};
 use super::table::Align;
 use super::transcript::{
-    Block, Layout, Mark, Operation, Row, RowText, Span, TableRows, Timing, Tone, Transcript,
-    detail_rows, layout_lines, tool_word,
+    Block, Layout, Mark, Operation, Row, RowText, Span, Summary, TableRows, Timing, Tone,
+    Transcript, detail_rows, layout_lines, tool_word,
 };
 use crate::actions::{self, THIS_PLATFORM};
 use crate::assets::TERMINAL_FONT;
@@ -845,6 +853,9 @@ pub(crate) const HELD_SUFFIX: &str = "  queued";
 /// A drawer head's hover help (R-4J7VJ: every clickable control says what it does).
 pub(crate) const DRAWER_HELP: &str = "Show or hide details";
 
+/// The hover help of the row a stretch of work folds into.
+pub(crate) const WORK_HELP: &str = "Show or hide thoughts and tool calls";
+
 /// The transcript's scroll stop's accessible name.
 pub(crate) const TRANSCRIPT_STOP_LABEL: &str = "Transcript";
 
@@ -881,6 +892,14 @@ pub(crate) const ASK_KEYS_ID: &str = "direct-agent-ask-keys";
 pub(crate) const CHIP_ID: &str = "direct-agent-chip";
 pub(crate) const CHIPS_ID: &str = "direct-agent-chips";
 pub(crate) const SELECTION_ID: &str = "direct-agent-select";
+/// The parts of a work group's heading, each with a suffix and its row.
+pub(crate) const WORK_ID: &str = "direct-agent-work";
+
+/// What stands between the parts of a work group's heading ([`Summary::text`]).
+const WORK_DOT: &str = " · ";
+
+/// The fewest characters a cut heading keeps of what the group is: enough to tell `Worked for …` from a count.
+const WORK_NAME_CHARS: f32 = 8.;
 
 /// A group heading shares its first member's occurrence. A preview toggle shares its drawer's.
 /// Keep these controls distinct when a preceding fold moves them to new rows.
@@ -1277,6 +1296,26 @@ impl RowSentence {
             .collect();
         texts.join("\t")
     }
+}
+
+/// Whether `before` and `after` are the heading of the same work, as open as it was. What it says changes with every
+/// call while the agent works, and the user may be selecting something in that work.
+fn only_reworded(before: &Row, after: &Row) -> bool {
+    matches!(
+        (&before.text, &after.text),
+        (RowText::Work(_), RowText::Work(_))
+    ) && before.drawer == after.drawer
+}
+
+/// What [`DirectAgentView::follow_tail`] decides for a frame.
+struct Tail {
+    /// The pill's count.
+    new_lines: usize,
+    /// What to hold in place, if the reader isn't following.
+    anchor: Option<ReaderAnchor>,
+    /// Rows arrived below work the user is reading, where the last frame still showed everything. This is how much had
+    /// been appended with them. If they fit in this frame too, the reader has seen them, and if not, they are new.
+    unsettled: Option<isize>,
 }
 
 /// The reader's first surviving row in the new layout, and its top in the last one.
@@ -4157,8 +4196,17 @@ impl DirectAgentView {
     /// transcript's stop and a table's have to leave out what is in place of rows too, as [`Self::page`] does. The
     /// component layer, which handles them, doesn't know about headings, so this takes them while there is one or a
     /// scrollbar, and leaves them to it otherwise.
+    ///
+    /// End is the component layer's too, but at the bottom it moves nothing, and then nobody could tell that the user
+    /// asked for the newest rows. So it is noted here, where only a key meant for the transcript arrives. The editor's
+    /// End never does.
     fn page_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let up = match event.keystroke.key.as_str() {
+            "end" if !event.keystroke.modifiers.modified() => {
+                self.jump = true;
+                cx.notify();
+                return;
+            }
             "pageup" => true,
             "pagedown" => false,
             // On any other control in the transcript, Space presses it.
@@ -5584,8 +5632,9 @@ impl DirectAgentView {
     }
 
     /// Lay the transcript's rows out again if the model changed since they were (see "The row cache" in the module
-    /// docs). A selection survives only while every row up to its last is what it was: rows above it that changed (a
-    /// fold, a dropped oldest item) would leave it naming other rows than the ones the user selected.
+    /// docs). A selection survives only while its rows are what they were and still have the same indices. Any change
+    /// above it is taken to have moved them (a fold, a dropped oldest item), except that a work group's heading can say
+    /// something else without moving anything ([`only_reworded`]).
     ///
     /// A row equal to the row at the same index before keeps its sentence and link targets. The links
     /// refer to that index even when the control itself has a stable id. A trim shifts every index and
@@ -5605,16 +5654,25 @@ impl DirectAgentView {
             tables,
             pending,
         } = self.transcript.layout();
-        // A reply gains an age when the next item arrives. Timing has no bearing on row identity or
-        // sentence layout, so normalize it on the outgoing cache before both comparisons below.
+        // A reply gains an age when the next item arrives. That has no bearing on what the user selected or on the
+        // sentence, so normalize it on the outgoing cache before both comparisons below. Any other time belongs to
+        // something that ended or changed, and then the row is another one to them.
         if let Some(old) = &mut self.cache {
             for (before, after) in old.rows.iter_mut().zip(&rows) {
-                before.timing = after.timing;
+                if matches!(after.timing, Some(Timing::Reply(_))) {
+                    before.timing = after.timing;
+                }
             }
         }
         if let (Some(selection), Some(old)) = (self.selection, &self.cache) {
-            let last = *selection.rows().end();
-            if rows.get(..=last).is_none() || old.rows.get(..=last) != rows.get(..=last) {
+            let (first, last) = selection.rows().into_inner();
+            let unmoved = old.rows.len().min(rows.len()) > last
+                && old.rows[first..=last] == rows[first..=last]
+                && old.rows[..first]
+                    .iter()
+                    .zip(&rows)
+                    .all(|(before, after)| before == after || only_reworded(before, after));
+            if !unmoved {
                 self.selection = None;
             }
         }
@@ -5944,6 +6002,7 @@ fn sentence(id: ElementId, index: usize, row: &Row) -> (HostSentence, Vec<LinkTa
     let open = row.line.as_ref().is_some_and(|(_, open)| *open);
     sentence = match &row.text {
         RowText::App(words) => sentence.text(words.clone()),
+        RowText::Work(summary) => sentence.text(summary.text()),
         // The basename by itself could resolve to an unrelated file in the session's directory,
         // so the header never goes through link recognition (R-NFHM0).
         RowText::Recording { path, duration_ms } => {
@@ -6253,6 +6312,111 @@ impl DirectAgentView {
         .into_any_element()
     }
 
+    /// A work group's heading, on one line open or closed, so that opening it moves nothing but what follows it.
+    ///
+    /// The failures have to stay readable in the narrowest pane at the largest text, so everything else gives way to
+    /// them: several counts become one, then the name of the group is cut, then the failures say only how many. What
+    /// comes after them goes last of all. The row's accessible name and a copy of it always say everything.
+    fn work_title(&self, index: usize, summary: &Summary) -> AnyElement {
+        let metrics = self.metrics;
+        let label = [summary.label(), summary.short_label()];
+        let failure = summary.failure().zip(summary.short_failure());
+        let trail = summary.trail();
+        canvas(
+            move |bounds, window, cx| {
+                let room = bounds.size.width;
+                let measure = |text: &str| {
+                    terminal_width(
+                        window,
+                        text.to_owned().into(),
+                        metrics.font_size(),
+                        gpui::FontWeight::NORMAL,
+                    )
+                };
+                let dot = measure(WORK_DOT);
+                let after = |text: Option<&String>| text.map_or(px(0.), |text| dot + measure(text));
+                let trail_width = after(trail.as_ref());
+                let [long, short] = &label;
+                let fits = |label: &str, failed: Option<&String>| {
+                    measure(label) + after(failed) + trail_width <= room
+                };
+                let whole = failure.as_ref().map(|(whole, _)| whole);
+                let label = if fits(long, whole) { long } else { short }.clone();
+                // Below this much of its name nobody could tell what the group is, so the failures give way first.
+                let least = measure(&label).min(metrics.char_width() * WORK_NAME_CHARS);
+                let failed = failure.as_ref().map(|(whole, brief)| {
+                    if least + after(Some(whole)) + trail_width <= room {
+                        whole.clone()
+                    } else {
+                        brief.clone()
+                    }
+                });
+                let failed_width = after(failed.as_ref());
+                let trail_width = trail_width.min((room - failed_width - least).max(px(0.)));
+                let name_width = measure(&label)
+                    .min(room - failed_width - trail_width)
+                    .max(px(0.));
+                let part = |text: String, width: Pixels| {
+                    div()
+                        .flex_none()
+                        .w(width)
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(text)
+                };
+                let mut line = div()
+                    .flex()
+                    .size_full()
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .font_family(TERMINAL_FONT)
+                    .text_color(tone_color(Tone::Dim))
+                    .text_size(metrics.font_size())
+                    .line_height(metrics.line_height())
+                    .child(
+                        part(label, name_width)
+                            .debug_selector(move || format!("{WORK_ID}-name-{index}")),
+                    )
+                    .when_some(failed, |line, failed| {
+                        line.child(div().flex_none().child(WORK_DOT)).child(
+                            div()
+                                .flex_none()
+                                .debug_selector(move || format!("{WORK_ID}-failed-{index}"))
+                                .text_color(tone_color(Tone::Warning))
+                                .child(failed),
+                        )
+                    })
+                    .when_some(trail.filter(|_| trail_width > dot), |line, trail| {
+                        line.child(
+                            part(format!("{WORK_DOT}{trail}"), trail_width)
+                                .debug_selector(move || format!("{WORK_ID}-trail-{index}")),
+                        )
+                    })
+                    .into_any_element();
+                line.layout_as_root(
+                    size(
+                        AvailableSpace::Definite(bounds.size.width),
+                        AvailableSpace::Definite(bounds.size.height),
+                    ),
+                    window,
+                    cx,
+                );
+                line.prepaint_at(bounds.origin, window, cx);
+                line
+            },
+            |_, mut line, window, cx| line.paint(window, cx),
+        )
+        .w_full()
+        .h(metrics.line_height())
+        .into_any_element()
+    }
+
+    /// Go to the newest rows and follow them again, also from work the user is reading. That work stays open.
+    pub(super) fn show_newest(&mut self, cx: &mut Context<Self>) {
+        self.jump = true;
+        cx.notify();
+    }
+
     /// A click carries the state the reader saw. Output can arrive before the next frame and move that row.
     pub(super) fn toggle_drawer(
         &mut self,
@@ -6260,6 +6424,11 @@ impl DirectAgentView {
         cx: &mut Context<Self>,
     ) {
         self.transcript.toggle(&drawer.key, drawer.open);
+        if matches!(drawer.key, super::transcript::FoldKey::WorkGroup(_))
+            && self.transcript.inspecting()
+        {
+            self.following = false;
+        }
         cx.notify();
     }
 
@@ -6314,13 +6483,17 @@ impl DirectAgentView {
             .drawer
             .as_ref()
             .filter(|head| matches!(head.key, super::transcript::FoldKey::Recording(_)));
-        // A recording's control announces the sentence with its disclosure state, and a line's the sentence alone.
+        // These draw something other than their sentence, so the control announces it, with its disclosure state.
+        let named = recording.is_some() || matches!(row.text, RowText::Work(_));
+        // A recording's control announces the sentence, and so does a line's.
         let title_sentence = if recording.is_some() || disclosure.is_some() {
             sentence.clone().named_by_parent()
         } else {
             sentence.clone()
         };
-        let title = if folded {
+        let title = if let RowText::Work(summary) = &row.text {
+            self.work_title(index, summary)
+        } else if folded {
             self.folded_title(
                 title_sentence,
                 color,
@@ -6467,6 +6640,7 @@ impl DirectAgentView {
                         super::transcript::FoldKey::Group(_) => {
                             "Show or hide individual tool calls".into()
                         }
+                        super::transcript::FoldKey::WorkGroup(_) => WORK_HELP.into(),
                         _ => DRAWER_HELP.into(),
                     };
                     let id = control_id(DRAWER_ID, &drawer);
@@ -6475,8 +6649,8 @@ impl DirectAgentView {
                     let head = activate_on_click(
                         div()
                             .id(ElementId::Name(id.clone()))
-                            .when_some(recording, |head, state| {
-                                let suffix = if state.open {
+                            .when(named, |head| {
+                                let suffix = if drawer.open {
                                     ", expanded"
                                 } else {
                                     ", collapsed"
@@ -6500,7 +6674,12 @@ impl DirectAgentView {
                                 // No selection to drop: the guard above returned while there was one. A selection made
                                 // later is checked against the changed rows by `refresh_rows`. The row's own drawn state
                                 // goes with the key, so the click flips the drawer it landed on.
-                                if matches!(drawer.key, super::transcript::FoldKey::Tool(_)) {
+                                if matches!(
+                                    drawer.key,
+                                    super::transcript::FoldKey::Tool(_)
+                                        | super::transcript::FoldKey::Group(_)
+                                        | super::transcript::FoldKey::WorkGroup(_)
+                                ) {
                                     view.links.line_toggled(event.position(), cx);
                                 }
                                 view.toggle_drawer(&drawer, cx);
@@ -6549,10 +6728,24 @@ impl DirectAgentView {
         let selected = self
             .selected_rows()
             .is_some_and(|selected| selected.contains(&index));
+        // What open work holds hangs off its heading by a thin line that goes on through the gaps between its rows.
+        // One cell is all it takes, because a narrow pane has few to spare.
+        let step = self.metrics.char_width();
         div()
             .id(row_id(SELECTION_ID, row))
             .debug_selector(move || format!("{SELECTION_ID}-{index}"))
             .pt(gap)
+            .when(row.nested, |line| {
+                line.relative().pl(step).child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(px(PANE_PADDING) + (step / 2.).floor())
+                        .w(px(1.))
+                        .bg(tone_color(Tone::Dim).opacity(0.55)),
+                )
+            })
             .when(selected, |line| {
                 line.bg(theme::color(theme::TERMINAL.ansi[4]).opacity(0.35))
             })
@@ -8376,9 +8569,12 @@ impl DirectAgentView {
     /// Otherwise return a surviving visible row to anchor the next layout. A snapshot replaces the old positions,
     /// so even a first ready snapshot hiding notices leaves the offset alone (R-Q76YA).
     ///
+    /// While the user reads work they opened, finding them at the bottom doesn't start following. They have to go
+    /// there.
+    ///
     /// While following it scrolls to the bottom on every frame, not only when rows were added: a reply streaming into
     /// its last row grows that row by wrapping, which adds no row, and would otherwise slide below the view.
-    fn follow_tail(&mut self, rows: usize) -> (usize, Option<ReaderAnchor>) {
+    fn follow_tail(&mut self, rows: usize) -> Tail {
         // Compared as plain numbers: GPUI orders `Pixels` totally, which puts -0 below +0, and its clamp leaves -0 at
         // the top of a transcript that cannot scroll, so a +0 there would read as a scroll up of nothing.
         //
@@ -8393,13 +8589,15 @@ impl DirectAgentView {
             self.following = false;
         } else if offset < last && offset - bottom <= FOLLOW_SLACK {
             self.following = true;
-        } else if offset <= bottom {
-            // Exactly at the bottom, with no slack: a fold or a resize clamped the reader there, or End or a scroll
-            // down found them already there. They see the newest row, so the next one must not slide in below them.
+            self.transcript.stop_inspecting();
+        } else if offset <= bottom && !self.transcript.inspecting() {
+            // Exactly at the bottom, with no slack: a fold or a resize clamped the reader there, or a scroll down
+            // found them already there. They see the newest row, so the next one must not slide in below them.
             self.following = true;
         }
         if std::mem::take(&mut self.jump) {
             self.following = true;
+            self.transcript.stop_inspecting();
         }
         let anchor = self.cache.as_ref().and_then(|cache| {
             let previous = self.transcript.mark_drawn(cache.positions.clone());
@@ -8442,7 +8640,14 @@ impl DirectAgentView {
             self.scroll.scroll_to_bottom();
             self.seen_end = self.appended(rows);
         }
-        (self.unread(rows), anchor)
+        let new_lines = self.unread(rows);
+        // Not following at the bottom means that the user is reading work there.
+        let in_sight = !self.following && offset <= bottom && new_lines > 0;
+        Tail {
+            new_lines: if in_sight { 0 } else { new_lines },
+            anchor,
+            unsettled: in_sight.then(|| self.appended(rows)),
+        }
     }
 
     /// The pill's count: the rows appended since the reader last saw the bottom, given that the model lays out as
@@ -8619,7 +8824,11 @@ impl Render for DirectAgentView {
             .cache
             .as_ref()
             .map_or(0, |cache| cache.rows.len() - usize::from(cache.pending));
-        let (new_lines, anchor) = self.follow_tail(row_count);
+        let Tail {
+            new_lines,
+            anchor,
+            unsettled,
+        } = self.follow_tail(row_count);
         let experimental = self.experimental.then(|| {
             self.line(
                 Mark::Notice.glyph(),
@@ -8889,6 +9098,13 @@ impl Render for DirectAgentView {
                 .absolute()
                 .bottom(px(4.))
                 .right(px(PANE_PADDING))
+                // A button lets a click through to what is behind it. Here that is often a heading the user has open,
+                // and going to the newest rows must not fold it. The wheel still scrolls the transcript.
+                .block_mouse_except_scroll()
+                // The button's own fill is see-through, and an open heading's failure count is often right behind it.
+                // Without a backing of its own the two texts are drawn into each other.
+                .rounded(theme::metrics::RADIUS_SM)
+                .bg(theme::color(theme::TERMINAL.background))
                 .child(
                     Button::new(
                         NEW_LINES_ID,
@@ -8903,10 +9119,7 @@ impl Render for DirectAgentView {
                     .tier(Tier::Neutral)
                     .compact()
                     .on_click(move |_, _, cx| {
-                        let _ = view.update(cx, |view, cx| {
-                            view.jump = true;
-                            cx.notify();
-                        });
+                        let _ = view.update(cx, |view, cx| view.show_newest(cx));
                     }),
                 )
         });
@@ -8939,6 +9152,22 @@ impl Render for DirectAgentView {
             canvas(
                 move |_, window, cx| {
                     drawn_offset.set(scroll.offset().y);
+                    if let Some(appended) = unsettled {
+                        // As plain numbers, like `follow_tail`'s own check. In a transcript that can't scroll one of
+                        // these can be -0, and if the two checks disagree, each frame asks for another without end.
+                        let bottom = -f32::from(scroll.max_offset().y);
+                        let in_sight = f32::from(scroll.offset().y) <= bottom;
+                        let view = view.clone();
+                        window.defer(cx, move |_, cx| {
+                            let _ = view.update(cx, |view, cx| {
+                                if in_sight {
+                                    view.seen_end = appended;
+                                } else {
+                                    cx.notify();
+                                }
+                            });
+                        });
+                    }
                     // The rows are made before the pane is laid out, so the tables were given the last frame's width.
                     if has_tables && scroll.bounds().size.width != room {
                         window.defer(cx, move |_, cx| {

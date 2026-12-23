@@ -1139,11 +1139,6 @@ consequences.
   `"The Tensorlake account is unavailable."` when the initial places read fails with no retained rows (`R-KJ5VF`,
   `R-BVTTT`).
 
-- [`trailing-refused-read-search-folds-and-groups.md`](trailing-refused-read-search-folds-and-groups.md) —
-  `Transcript::member` and non-`Execute` `default_open` (`direct_agent/transcript.rs:1242-1250,1790-1799`) ignore
-  `self.refused`, folding refused `Read`/`Search` calls reported as `Completed` and collapsing them into exploration
-  groups (`R-P2FZ3`).
-
 - [`trailing-output-gap-does-not-end-sending.md`](trailing-output-gap-does-not-end-sending.md) —
   `DirectAgentView::output` ends `Sending` only on `NoticeKind::OutputLost`, not on `DirectAgentOutput::OutputGap`,
   while `acp.rs` emits the notice only when a turn is open, keeping `Sending` spinning across idle output gaps
