@@ -71,6 +71,11 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   inspection and completion. Keep answers and anything needing attention visible. Compare the real pane with the
   reference at both widths, including after reattachment. Effort: `efforts/direct-agent-experience.md`.
 
+- **Move total turn time next to the pinned working indicator.** Show `Working (1m 5s)` in the Farhelm interface. Add
+  the current tool's elapsed time beside its title after five seconds. No breakdown or new hover. Follow the
+  [timing plan](efforts/direct-agent-experience.md#elapsed-time-beside-the-spinner). Effort:
+  `efforts/direct-agent-experience.md`.
+
 - **Rename Antigravity (ACP) to Antigravity (Farhelm).** Use the new display name throughout the UI and in
   human-readable CLI output. Update the display-name contract and tests. Keep the experimental marking, existing CLI
   selectors, saved launches and ACP behavior intact. Leave Antigravity (TUI) and all other terminal names alone. See
