@@ -114,7 +114,9 @@
 //! length in a ready session is such a loss too, since it may have been a
 //! tool call message, but a milder one: the calls running then go on, and
 //! can be asked about again once the agent has given their whole action
-//! again.
+//! again. Forgetting a running call to make room for another
+//! ([`AcpDriver::remember_call`]) is the mildest: what is known of the calls
+//! still remembered holds, so they can be asked about as before.
 //!
 //! A checkpoint carries [`AcpState`] whole. That includes pending
 //! request IDs in both directions, the permission requests waiting
@@ -487,8 +489,8 @@ pub(crate) struct AcpState {
     /// Format 7. Farhelm lost track of what the agent's tool calls do, and
     /// how. While set, a permission request about a call not remembered as
     /// running is answered cancelled ([`AcpDriver::on_request`], R-2G0T3):
-    /// the lost part may have held the call's command, and a request can
-    /// leave that command out and give only a summary of it.
+    /// what was lost or forgotten may have held the call's command, and a
+    /// request can leave that command out and give only a summary of it.
     ///
     /// Cleared only when the agent answers the open turn's prompt or
     /// `/clear` opens a fresh conversation, never because a turn ended here
@@ -505,10 +507,8 @@ pub(crate) struct AcpState {
 
 /// How Farhelm lost track of the agent's tool calls
 /// ([`AcpState::tool_state_lost`]), so that a cancelled request's warning can
-/// name the cause. Frozen with [`AcpState`] (format 7).
-///
-/// NOTE: Nothing sets `EvictedRunning` yet. It is part of the format from the
-/// start so that the change which will set it needs no further format.
+/// name the cause. Frozen with [`AcpState`] (format 7). A later loss replaces
+/// an earlier one's cause: either is reason enough to cancel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum ToolStateLoss {
@@ -518,7 +518,8 @@ enum ToolStateLoss {
     /// its length ([`DirectAgentDriver::on_dropped`]).
     DroppedNotification,
     /// More calls ran at once than the driver remembers
-    /// ([`MAX_OPEN_TOOLS`]), so it forgot one that was still running.
+    /// ([`MAX_OPEN_TOOLS`]), so it forgot one that was still running
+    /// ([`AcpDriver::remember_call`]).
     EvictedRunning,
 }
 
@@ -3835,9 +3836,10 @@ impl AcpDriver {
         let running = key.as_deref().and_then(|key| self.running_call(key));
         // Without a loss, a call not running here is new, and the request
         // says all there is to say about it. After one, the call's start or
-        // an update to it may be in the lost part, with a command this
-        // request leaves out or replaces by a summary, so nobody could be
-        // shown what an Allow approves (R-2G0T3). A request naming no call
+        // an update to it may be in the lost part, or the call may be one
+        // this driver forgot while it ran, with a command this request
+        // leaves out or replaces by a summary, so nobody could be shown
+        // what an Allow approves (R-2G0T3). A request naming no call
         // is no better: it may be about such a call too. A call the agent
         // started after the loss is running and goes on below.
         if running.is_none()
@@ -4215,6 +4217,12 @@ impl AcpDriver {
     /// runs does the oldest running one go, as the running list's oldest
     /// did before format 3. A call forgotten that way is not reported
     /// cancelled when its turn ends, and its later messages show nowhere.
+    ///
+    /// In a ready session it is also recorded as lost
+    /// ([`AcpState::tool_state_lost`], R-2G0T3). A request about it would
+    /// otherwise pass for one about a new call, and show only what the
+    /// request itself says. The calls still remembered keep their actions,
+    /// since nothing about them was lost.
     fn remember_call(&mut self, key: String, running: bool) -> usize {
         let id = mint_call_id(self.state.run_tag, self.state.next_call);
         // Never wraps, which would mint an ID viewers saw: restore bounds
@@ -4227,7 +4235,17 @@ impl AcpDriver {
                 .iter()
                 .position(|call| !call.running)
                 .unwrap_or(0);
-            self.state.calls.remove(evict);
+            let evicted = self.state.calls.remove(evict);
+            // The phase leaves out a `session/load`'s replay, which runs in
+            // `Phase::Opening`: the calls it reports are the earlier run's
+            // and are forgotten once it finishes
+            // ([`AcpDriver::forget_replayed_calls`]), so a long conversation
+            // would otherwise have every Restart refuse its first requests
+            // (R-A6JEC). It leaves out a running clear as well, as for a
+            // dropped notification ([`DirectAgentDriver::on_dropped`]).
+            if self.state.phase == Phase::Ready && evicted.is_some_and(|call| call.running) {
+                self.state.tool_state_lost = Some(ToolStateLoss::EvictedRunning);
+            }
         }
         self.state.calls.push_back(CallRef {
             key,

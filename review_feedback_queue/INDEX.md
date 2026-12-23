@@ -13,10 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-acp-max-open-tools-eviction-forgets-action.md`](trailing-acp-max-open-tools-eviction-forgets-action.md) —
-  Evicting a running call past `MAX_OPEN_TOOLS` (`direct_agent/acp.rs:2981`) forgets its `CallAction`, so a subsequent
-  `session/request_permission` treats it as a fresh call with empty details and allows approval.
-
 - [`trailing-acp-permission-ignores-raw-input-meta.md`](trailing-acp-permission-ignores-raw-input-meta.md) — ACP
   permission requests ignore `rawInput` and `_meta` (`direct_agent/acp.rs:3970`), hiding arguments sent only there
   before Allow; retained after `DR3` `DISAGREE` because `R-2G0T3` states what is ignored without stating why.

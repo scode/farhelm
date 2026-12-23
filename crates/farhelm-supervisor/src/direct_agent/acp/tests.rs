@@ -10872,10 +10872,10 @@ fn the_lost_output_guard_survives_a_restore() {
     assert!(unseen_call_can_be_asked_about(&mut agent, "answered"));
 }
 
-/// Why: the format holds a cause no code sets yet, so that the change that
-/// will set it needs no new format. A later supervisor's checkpoint can
-/// reach this one with it, and the user must not be told of lost output that
-/// never was (R-2G0T3).
+/// Why: a cancelled request's warning is all the user learns of why Farhelm
+/// would not ask them, and the cause has to survive a supervisor restart for
+/// that. They must not be told of lost output when a message was too long, or
+/// when too many tools ran at once (R-2G0T3).
 ///
 /// Specified: a state saved with each cause restores, and a request about
 /// an unseen call is cancelled with a warning naming that cause and no
@@ -11139,4 +11139,243 @@ fn a_notification_dropped_during_a_load_guards_nothing() {
     agent.answer("session/load", json!({}));
     assert_eq!(agent.driver.state.phase, Phase::Ready, "premise: loaded");
     assert!(unseen_call_held_or_refused(&mut agent, "unseen", TOO_LONG));
+}
+
+/// What the warning says of a request cancelled because a running call was
+/// forgotten to make room for another.
+const TOO_MANY: &str = "after running more tools at once than Farhelm keeps track of";
+
+/// The agent's `tool_call` for `id`, titled and filled with a command of its
+/// own, with the given `status`.
+fn started(id: &str, status: &str) -> Value {
+    let command = format!("run {id}");
+    json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": command,
+            "kind": "execute", "status": status, "content": [ text_part(&command) ] })
+}
+
+/// Start `t0` and as many more calls as it takes for the driver to forget it
+/// while it runs: `t1` to `t256` are the ones it still remembers.
+fn forget_running_t0(agent: &mut Agent) {
+    for n in 0..=MAX_OPEN_TOOLS {
+        agent.update(started(&format!("t{n}"), "in_progress"));
+    }
+    assert_eq!(
+        agent.driver.running_call(&tool_wire_id("t0")),
+        None,
+        "premise: t0 is forgotten"
+    );
+    let calls = &agent.driver.state.calls;
+    assert_eq!(calls.len(), MAX_OPEN_TOOLS, "premise: full");
+    assert!(calls.iter().all(|call| call.running), "premise: all run");
+}
+
+/// Why: the triage of `trailing-acp-max-open-tools-eviction-forgets-action`.
+/// The driver forgets its oldest running call once more run than it
+/// remembers. A request about that call then passed for one about a new call,
+/// so it showed only its own short title and could be allowed with the command
+/// on screen nowhere (R-N40W8, R-2G0T3). Nothing was lost about the other
+/// calls, though, so refusing requests about those would cancel approvals the
+/// user can judge.
+///
+/// Specified: with the list full of running calls no loss is recorded. One
+/// more call forgets `t0`, saying nothing and leaving every other call's kept
+/// action as it was. A request naming `t0` is then cancelled naming the
+/// cause, whether it gives a title alone or everything, as is one about no
+/// call. Requests about the oldest and the newest call still remembered are
+/// held showing those calls' own commands. Once the agent starts `t0` again
+/// it can be asked about under a new stream ID.
+#[test]
+fn a_request_about_a_running_call_the_driver_forgot_is_cancelled() {
+    let mut agent = resumable();
+    agent.input(prompt("go")).expect("prompt");
+    for n in 0..MAX_OPEN_TOOLS {
+        agent.update(started(&format!("t{n}"), "in_progress"));
+    }
+    assert_eq!(agent.driver.state.tool_state_lost, None, "nothing lost yet");
+    let before: Vec<CallRef> = agent.driver.state.calls.iter().cloned().collect();
+    assert_eq!(before.len(), MAX_OPEN_TOOLS, "premise: full");
+    assert!(
+        before
+            .iter()
+            .all(|call| call.running && call.action.is_some()),
+        "premise: all run and are known"
+    );
+
+    let from = agent.events.len();
+    let last = format!("t{MAX_OPEN_TOOLS}");
+    agent.update(started(&last, "in_progress"));
+    assert_eq!(
+        tool_events(&events_since(&agent, from))
+            .iter()
+            .map(|(kind, _)| *kind)
+            .collect::<Vec<_>>(),
+        ["start"],
+        "only the new call shows"
+    );
+    assert!(warnings(&agent).is_empty(), "{:?}", warnings(&agent));
+    assert_eq!(
+        agent.driver.state.tool_state_lost,
+        Some(ToolStateLoss::EvictedRunning)
+    );
+    let after: Vec<CallRef> = agent.driver.state.calls.iter().cloned().collect();
+    assert_eq!(after[..MAX_OPEN_TOOLS - 1], before[1..]);
+
+    for (id, call) in [
+        ("summary", json!({ "toolCallId": "t0", "title": "Run" })),
+        (
+            "whole",
+            json!({ "toolCallId": "t0", "title": "run t0", "locations": [],
+                    "content": [ text_part("run t0") ] }),
+        ),
+        ("unnamed", json!({ "title": "Run" })),
+    ] {
+        let (from, warned) = (agent.events.len(), warnings(&agent).len());
+        agent.line(ask(id, call));
+        assert!(answered_cancelled(&agent, id), "{id}");
+        assert_eq!(requests_shown(&events_since(&agent, from)), [], "{id}");
+        let warnings = warnings(&agent);
+        assert_eq!(warnings.len(), warned + 1, "{id}: {warnings:?}");
+        assert!(warnings[warned].contains(TOO_MANY), "{id}: {warnings:?}");
+    }
+
+    let shown = |agent: &mut Agent, id: &str, call: &str| {
+        let from = agent.events.len();
+        agent.line(ask(id, json!({ "toolCallId": call })));
+        let [request] = requests_shown(&events_since(agent, from))
+            .try_into()
+            .expect("held");
+        assert_eq!(request.title, format!("run {call}"));
+        request.tool_call.expect("the request names its call")
+    };
+    assert_eq!(shown(&mut agent, "oldest", "t1"), before[1].id);
+    assert_eq!(
+        shown(&mut agent, "newest", &last),
+        after[MAX_OPEN_TOOLS - 1].id
+    );
+    agent.update(started("t0", "in_progress"));
+    assert_ne!(shown(&mut agent, "again", "t0"), before[0].id);
+}
+
+/// Why: the driver also remembers calls that ended, for their late updates,
+/// and forgets those first. A request under an ended call's agent ID is about
+/// a new call anyway, so forgetting one loses nothing. Were it to count, any
+/// turn with a few hundred tool calls would end up refusing its requests
+/// (R-2G0T3).
+///
+/// Specified: with one running call and the rest of the list ended, more
+/// calls start than the list holds, each ending before the next. No loss is
+/// recorded, a request about a forgotten ended call is held as a new call's,
+/// and one about the running call shows its command.
+#[test]
+fn forgetting_an_ended_call_guards_nothing() {
+    let mut agent = resumable();
+    agent.input(prompt("go")).expect("prompt");
+    agent.update(started("long", "in_progress"));
+    for n in 0..=MAX_OPEN_TOOLS {
+        agent.update(started(&format!("t{n}"), "completed"));
+    }
+    assert_eq!(agent.driver.state.calls.len(), MAX_OPEN_TOOLS);
+    assert_eq!(
+        agent.driver.newest_call(&tool_wire_id("t0")),
+        None,
+        "premise: t0 is forgotten"
+    );
+    assert_eq!(agent.driver.state.tool_state_lost, None);
+    let from = agent.events.len();
+    agent.line(ask("ended", json!({ "toolCallId": "t0", "title": "make" })));
+    agent.line(ask("running", json!({ "toolCallId": "long" })));
+    let titles: Vec<_> = requests_shown(&events_since(&agent, from))
+        .into_iter()
+        .map(|request| request.title)
+        .collect();
+    assert_eq!(titles, ["make", "run long"]);
+}
+
+/// Why: a prompt sent mid-turn supersedes the turn while the agent's calls go
+/// on (R-S4ME6), and a supervisor can restart while they do (R-AE47K). The
+/// agent may ask about the forgotten call after either, so neither may end
+/// the guard. The agent's answer does, since it is then done with what it
+/// asked about (R-2G0T3).
+///
+/// Specified: with `t0` forgotten in turn 1, a request about an unseen call is
+/// cancelled once turn 2 supersedes it, after a save and restore, and after
+/// turn 1's late answer. A call still remembered can be asked about in the
+/// restored driver, showing its command. Once turn 2 is answered, a request
+/// about an unseen call is held.
+#[test]
+fn the_guard_after_a_forgotten_call_lasts_until_the_turns_answer() {
+    let answer =
+        |id: Value| json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } });
+    let held = |agent: &mut Agent, id: &str| unseen_call_held_or_refused(agent, id, TOO_MANY);
+
+    let mut agent = resumable();
+    agent.input(prompt("one")).expect("prompt");
+    let first = agent.expect_request("session/prompt");
+    forget_running_t0(&mut agent);
+    agent.input(prompt("two")).expect("prompt");
+    let second = agent.expect_request("session/prompt");
+    assert_ne!(
+        first, second,
+        "premise: the second turn superseded the first"
+    );
+    assert!(!held(&mut agent, "superseded"));
+
+    let saved = agent.driver.save();
+    assert_eq!(saved["tool_state_lost"], "evicted_running");
+    agent.driver =
+        AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).expect("restores");
+    assert!(!held(&mut agent, "restored"));
+    let from = agent.events.len();
+    agent.line(ask("tracked", json!({ "toolCallId": "t1" })));
+    let [request] = requests_shown(&events_since(&agent, from))
+        .try_into()
+        .expect("held");
+    assert_eq!(request.title, "run t1");
+    // `held` looks at whichever request waits, so leave none waiting.
+    agent
+        .input(DirectAgentInput::RespondPermission {
+            request_id: request.request_id,
+            option_id: "o0".to_string(),
+        })
+        .expect("the tracked call can be allowed");
+
+    agent.line(answer(first));
+    assert!(!held(&mut agent, "late"));
+    agent.line(answer(second));
+    assert!(held(&mut agent, "answered"));
+}
+
+/// Why: `session/load` replays the whole conversation on every Restart, and a
+/// call it shows without an ending stays running until the load finishes. A
+/// long conversation can hold more of those than the driver remembers. They
+/// are the earlier run's calls, so were they to count, every Restart of that
+/// conversation would refuse its first turn's requests (R-A6JEC, R-2G0T3).
+///
+/// Specified: a load replays more unfinished calls than the driver remembers.
+/// No loss is recorded then or once the load is answered, and a request about
+/// an unseen call is held afterwards.
+#[test]
+fn a_replay_with_more_running_calls_than_are_kept_guards_nothing() {
+    let mut agent = Agent::new(continuing(false));
+    agent.begin();
+    agent.answer(
+        "initialize",
+        json!({ "agentCapabilities": { "loadSession": true } }),
+    );
+    agent.expect_request("session/load");
+    for n in 0..=MAX_OPEN_TOOLS {
+        agent.line(update_in("c-42", started(&format!("t{n}"), "in_progress")));
+    }
+    assert_eq!(
+        agent.driver.running_call(&tool_wire_id("t0")),
+        None,
+        "premise: t0 is forgotten"
+    );
+    assert_eq!(agent.driver.state.calls.len(), MAX_OPEN_TOOLS);
+    assert_eq!(agent.driver.state.phase, Phase::Opening, "still loading");
+    assert_eq!(agent.driver.state.tool_state_lost, None);
+    agent.answer("session/load", json!({}));
+    assert_eq!(agent.driver.state.phase, Phase::Ready, "premise: loaded");
+    assert_eq!(agent.driver.state.tool_state_lost, None);
+    assert!(unseen_call_held_or_refused(&mut agent, "unseen", TOO_MANY));
 }
