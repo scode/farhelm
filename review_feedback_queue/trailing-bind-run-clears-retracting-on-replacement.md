@@ -10,7 +10,7 @@ note, no editor restore, and no prompt-history entry.
 
 ## Details
 
-Bucket: `other`. From the trailing review of
+Bucket: `highest` (raised from `other` 2026-12-23; see the last section). From the trailing review of
 `eb65f30ac97ace103892d916d4adaabb1ef9858b..fd420b4433d26e7b688db05d842c1979532731c4` (run
 `eb3a347b-f6e7-4660-8130-28db9ff8cef3`, Antigravity CLI `agy -p`, `gemini-4-neon` at high effort under
 `persistent-review`). Source and contract analysis only.
@@ -52,3 +52,28 @@ Trailing code review of `eb65f30ac97ace103892d916d4adaabb1ef9858b..fd420b4433d26
 `persistent-review`.
 
 - `gui-direct-agent-tests/f5` (finding), group `gui-direct-agent-tests`, findings log line 5
+
+### Extended by the trailing review through e734645f
+
+From the trailing review of `02a74e952997cc98d1e886eb6f45f1ea7fd79321..e734645f07093eba5de0e895f525f62ace42e65b` (run
+`49f55b64-44ef-47fe-afb9-c8dfd78b50e8`, Claude Code `claude -p`, `claude-opus-5-6` at medium effort under
+`persistent-review`). Source and contract analysis only; line numbers are at `e734645f07093eba5de0e895f525f62ace42e65b`.
+
+Reviewer records `gui-prompts/l1` and `prompt-ids/f2`: still present, now at `direct_agent/view.rs:3048`, and it doesn't
+need a dropped connection. The supervisor takes the prompt off the queue at once but withholds the confirmation until a
+checkpoint holds it (`direct_agent/runtime.rs:3527`). `restart_may_close` (`service/core/direct_agents.rs:983`) does not
+consider an unsaved removal, so a Restart in that window closes the run and the confirmation is never sent.
+`carried_run` (`runtime.rs:2321`) no longer has the prompt, so no warning names it. `retire` has the same effect when
+the host goes away.
+
+c7807bec1 (#6028) now sends every other cut-off prompt to the prompt history and counts it, but left this one out,
+although the take-back now carries the prompt ID that would settle it. The comment that "the supervisor names" what the
+run held is untrue here. `R-A70GF` is silent on a pending take-back, and `R-ACCKR` covers only prompts the run still
+holds.
+
+Fix: in `bind_run`, unless `has_prompt` finds the take-back's ID, push its text to `cleared` and name or count it in the
+note. Naming a prompt the supervisor also names is harmless.
+
+Moved from `other` to `highest`. The bucket rests on a submitted prompt's text being lost with no copy. If the exemption
+for something the user can recreate in a moment covers prompts, it is `high`. One reviewer suggested each of those, and
+an independent check found it ambiguous, so the higher bucket is recorded.

@@ -70,3 +70,20 @@ Trailing code review of `eb65f30ac97ace103892d916d4adaabb1ef9858b..fd420b4433d26
 
 - `gui-direct-agent-view/f2` (finding), group `gui-direct-agent-view`, findings log line 2
 - `gui-direct-agent-tests/f4` (finding, duplicate), group `gui-direct-agent-tests`, findings log line 4
+
+### Extended by the trailing review through e734645f
+
+From the trailing review of `02a74e952997cc98d1e886eb6f45f1ea7fd79321..e734645f07093eba5de0e895f525f62ace42e65b` (run
+`49f55b64-44ef-47fe-afb9-c8dfd78b50e8`, Claude Code `claude -p`, `claude-opus-5-6` at medium effort under
+`persistent-review`). Source and contract analysis only; line numbers are at `e734645f07093eba5de0e895f525f62ace42e65b`.
+
+Reviewer record `gui-prompts/l2`: still present, now at `direct_agent/view.rs:2967`, and c7807bec1 (#6028) added an
+outcome. The branch now calls `name_in_history` (`view.rs:2980-2993`). When a note about an earlier returned prompt is
+still up (`Others`, `Named`, `Restored` or `Replaced`), that note only raises its count. Before, the branch always
+replaced the note with one naming this prompt. The history can't be opened on an ended agent, so the user is not shown
+which prompt was lost. Its text is kept in `cleared`.
+
+`a_cut_off_retraction_that_may_have_gone_is_named_not_put_back` covers a closed run only with the whole transcript shown
+and no earlier note. Test a closed run with a cut snapshot, with and without an earlier note.
+
+The bucket stays `other`: the text is a prompt the user withdrew, and the app still holds it.

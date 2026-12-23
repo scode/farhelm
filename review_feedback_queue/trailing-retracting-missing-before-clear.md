@@ -10,7 +10,7 @@ the empty editor as if it had never been sent — even if it already ran before 
 
 ## Details
 
-Bucket: `other`. From the trailing review of
+Bucket: `high` (raised from `other` 2026-12-23; see the last section). From the trailing review of
 `eb65f30ac97ace103892d916d4adaabb1ef9858b..fd420b4433d26e7b688db05d842c1979532731c4` (run
 `eb3a347b-f6e7-4660-8130-28db9ff8cef3`, Antigravity CLI `agy -p`, `gemini-4-neon` at high effort under
 `persistent-review`). Source and contract analysis only.
@@ -59,3 +59,18 @@ Trailing code review of `eb65f30ac97ace103892d916d4adaabb1ef9858b..fd420b4433d26
 
 - `gui-direct-agent-view/f4` (finding), group `gui-direct-agent-view`, findings log line 9
 - `gui-direct-agent-tests/f6` (finding, duplicate), group `gui-direct-agent-tests`, findings log line 10
+
+### Extended by the trailing review through e734645f
+
+From the trailing review of `02a74e952997cc98d1e886eb6f45f1ea7fd79321..e734645f07093eba5de0e895f525f62ace42e65b` (run
+`49f55b64-44ef-47fe-afb9-c8dfd78b50e8`, Claude Code `claude -p`, `claude-opus-5-6` at medium effort under
+`persistent-review`). Source and contract analysis only; line numbers are at `e734645f07093eba5de0e895f525f62ace42e65b`.
+
+Reviewer record `gui-prompts/l3`: still present. `run_slash` (`direct_agent/view.rs:4805-4811`) marks only `in_flight`,
+`Retracting` (`view.rs:1030-1043`) still has no such field, and `settle_stale` (`view.rs:2937-2949`) takes the
+never-sent arm. Looking prompts up by ID (c7807bec1, #6028) did not close it, because the new conversation's snapshot is
+whole and lacks the ID.
+
+Moved from `other` to `high`. The app says that a prompt the agent already ran was not received, and Enter runs it a
+second time, the same consequence as `trailing-cutoff-prompt-note-claims-not-received.md`. The narrow timing is not a
+reason for a lower bucket. It takes the user's own Enter, so it is not `highest`.

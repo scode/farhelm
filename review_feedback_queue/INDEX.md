@@ -35,8 +35,9 @@ consequences.
 
 - [`trailing-bulk-replace-loses-unpublished-conversation.md`](trailing-bulk-replace-loses-unpublished-conversation.md) —
   After a supervisor restart, if a direct agent's host dies while its output is replayed
-  (`direct_agent/runtime.rs:3940`), bulk Replace sees no conversation and deletes a resumable session (two faults;
-  `R-XJFA6` may accept it; borderline, elevated from reviewer's `other`).
+  (`direct_agent/runtime.rs:3940`), bulk Replace sees no conversation and deletes a resumable session (or, after a
+  failed Delete that ended the host, `KnownRun` forgets it, `:2800`; two faults; `R-XJFA6` may accept it; borderline,
+  elevated from reviewer's `other`).
 
 - [`trailing-enter-clear-acts-on-unseen-reconnect.md`](trailing-enter-clear-acts-on-unseen-reconnect.md) —
   `Slash::in_view` (`direct_agent/slash.rs:1592`) never checks the connection, so Enter on `/clear` right after a
@@ -46,6 +47,35 @@ consequences.
 - [`trailing-clear-click-admitted-under-reconnect-card.md`](trailing-clear-click-admitted-under-reconnect-card.md) —
   `Slash::shown_over` (`direct_agent/slash.rs:1733`) accepts a frame drawn while the reconnect card still covered the
   new conversation, so a click as the card lifts can run `/clear` on it (the letter of `R-51AQN` is met; borderline).
+
+- [`trailing-ambiguous-restart-loses-transcript.md`](trailing-ambiguous-restart-loses-transcript.md) — After a failed
+  Restart that can't be confirmed cleaned up (`service/core/direct_agents.rs:4056`), the session loses sight of its
+  transcript and queued prompts, and the next Restart ends the host that still holds them, without a word.
+
+- [`trailing-closed-run-discards-later-in-flight-prompts.md`](trailing-closed-run-discards-later-in-flight-prompts.md) —
+  `DirectAgentView::drop_unsendable` names only the first unanswered prompt when a direct agent ends; the others are
+  neither counted nor kept in the prompt history (`direct_agent/view.rs:3092`).
+
+- [`trailing-reattach-snapshot-before-old-link-removed.md`](trailing-reattach-snapshot-before-old-link-removed.md) —
+  After a helm restart or a redialed host link, input on the old connection is accepted after the new snapshot is taken
+  (`service/handlers.rs:1891`): a prompt runs after being handed back as not received, and a take-back loses its text.
+
+- [`trailing-old-checkpoint-output-gap-ignored.md`](trailing-old-checkpoint-output-gap-ignored.md) — When a session from
+  an older build is adopted, `on_restored` (`direct_agent/acp.rs:5236`) ignores the `OutputGap` its saved transcript can
+  hold, so Allow can be offered on outdated details; `R-AE47K` accepts this on the untrue ground that no loss was
+  recorded.
+
+- [`trailing-bulk-replace-skipped-confirm-closes-tabs.md`](trailing-bulk-replace-skipped-confirm-closes-tabs.md) — With
+  Skip session confirmations on, the marked bar's Restart/Replace ends open terminal tabs on one click
+  (`session_list/bulk.rs:488`), while Delete now always asks; `R-HEN3Y` and `R-CR7XB` describe this without a reason.
+
+- [`trailing-bind-run-clears-retracting-on-replacement.md`](trailing-bind-run-clears-retracting-on-replacement.md) —
+  `DirectAgentView::bind_run` unconditionally clears `self.retracting = None` on replacement runs, silently losing a
+  prompt if the host retracted it before Restart (so Restart emits no dropped-prompt warning).
+
+- [`trailing-multiple-before-clear-in-flight-dropped.md`](trailing-multiple-before-clear-in-flight-dropped.md) —
+  Multiple prompts in flight before `/clear` drop `before_clear[1..]` from `UNCERTAIN_ID` and `self.cleared`, and
+  `direct_agent/tests.rs:9441` enshrines that omission.
 
 ## High priority: material UX degradation
 
@@ -199,6 +229,22 @@ consequences.
   Retry, or a click after a key-triggered dirty draw hit a shifted recipe (`R-G9KB0`, `R-YT23K`, `R-B0KFE`;
   `possible_cover`: `R-5NHH8`, `R-XRNS6`; retained after `DR4` `DISAGREE`; borderline `high`/`other`, elevated from
   reviewer's `other`).
+
+- [`trailing-reopened-runtime-lost-prompt-unwarned.md`](trailing-reopened-runtime-lost-prompt-unwarned.md) — A runtime
+  reopened after a failed Delete or Restart never compares the closed run's queue with the checkpoint it adopts
+  (`direct_agent/runtime.rs:4110`), so a prompt the host had not saved vanishes without the warning `R-650Q4` requires.
+
+- [`trailing-cutoff-prompt-note-claims-not-received.md`](trailing-cutoff-prompt-note-claims-not-received.md) — After a
+  reconnect whose snapshot omits earlier rows, a prompt the agent may have run returns to the editor as "not received"
+  (`direct_agent/view.rs:596`, `:2997`), inviting a second run; `R-A70GF` and `R-6A50T` disagree about it.
+
+- [`trailing-broken-line-permission-request-unanswered.md`](trailing-broken-line-permission-request-unanswered.md) — A
+  `session/request_permission` or an answer on a line that does not parse is skipped like a notification
+  (`direct_agent/acp.rs:4722`), so the agent waits forever while the session shows Working.
+
+- [`trailing-retracting-missing-before-clear.md`](trailing-retracting-missing-before-clear.md) — `Retracting` lacks
+  `before_clear` tracking in `run_slash`, so this viewer's own `/clear` after Escape retraction followed by reconnect
+  can put a pre-`/clear` prompt back into the empty editor with `UNSENT_TEXT`.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
@@ -627,19 +673,8 @@ consequences.
 - [`trailing-closed-run-cutoff-retraction-maybe-sent.md`](trailing-closed-run-cutoff-retraction-maybe-sent.md) —
   `DirectAgentView::settle_stale` names a take-back it can't settle by ID (earlier rows trimmed, or a prompt saved
   without an ID) in the open-run note even on a closed run, asking to attach files again with no editor, and
-  `drop_unsendable` overwrites that note when another prompt was cut off.
-
-- [`trailing-retracting-missing-before-clear.md`](trailing-retracting-missing-before-clear.md) — `Retracting` lacks
-  `before_clear` tracking in `run_slash`, so this viewer's own `/clear` after Escape retraction followed by reconnect
-  can put a pre-`/clear` prompt back into the empty editor with `UNSENT_TEXT`.
-
-- [`trailing-multiple-before-clear-in-flight-dropped.md`](trailing-multiple-before-clear-in-flight-dropped.md) —
-  Multiple prompts in flight before `/clear` drop `before_clear[1..]` from `UNCERTAIN_ID` and `self.cleared`, and
-  `direct_agent/tests.rs:9441` enshrines that omission.
-
-- [`trailing-bind-run-clears-retracting-on-replacement.md`](trailing-bind-run-clears-retracting-on-replacement.md) —
-  `DirectAgentView::bind_run` unconditionally clears `self.retracting = None` on replacement runs, silently losing a
-  prompt if the host retracted it before Restart (so Restart emits no dropped-prompt warning).
+  `drop_unsendable` overwrites that note when another prompt was cut off. With an earlier note up, the prompt is only
+  counted and its text never shown.
 
 - [`trailing-escape-retracts-during-empty-history-walk.md`](trailing-escape-retracts-during-empty-history-walk.md) —
   `DirectAgentView::escape` omits `self.history.is_none()`, so pressing Escape on an empty attachment-only history entry
@@ -1183,3 +1218,56 @@ consequences.
 - [`trailing-add-sandbox-answer-survives-import.md`](trailing-add-sandbox-answer-survives-import.md) —
   `start_tensorlake_add` (`tensorlake_add.rs:1057`) does not check for an import, so if the app loses its connection
   during one, an Add sandbox answer can record the old recipe's snapshot on the imported recipe of the same name.
+
+- [`trailing-raw-input-approval-spec-conflict.md`](trailing-raw-input-approval-spec-conflict.md) — `R-2G0T3` accepts
+  approvals that don't show parameters found only in `rawInput` or `_meta`, but the governing product rule `R-N40W8`
+  still promises the exact action, and the ask bar doesn't say anything was left out.
+
+- [`trailing-refused-host-unknown-product-spec-conflict.md`](trailing-refused-host-unknown-product-spec-conflict.md) — A
+  session whose agent host is refused for good now lists as Unknown even after a recorded exit, but `R-CZ0W6` and
+  `R-4MQ7F` still promise the known status is kept.
+
+- [`trailing-bulk-replace-refused-host-generic-error.md`](trailing-bulk-replace-refused-host-generic-error.md) —
+  `check_bulk_replace` answers a permanently refused agent host with "couldn't verify … try again"
+  (`service/core.rs:14654`), which never helps, while Stop, Restart and Delete name the cause and the way out.
+
+- [`trailing-retired-run-single-change-test-gap.md`](trailing-retired-run-single-change-test-gap.md) —
+  `retiring_a_run_publishes_its_final_status_with_the_link` (`direct_agent/runtime/tests.rs:2760`) would also pass if
+  the gone link and the final status arrived in two changes.
+
+- [`trailing-lost-refusals-count-toward-queue-limit.md`](trailing-lost-refusals-count-toward-queue-limit.md) — Large
+  prompts whose refusals were dropped stay in flight and count in `queue_would_refuse` (`direct_agent/view.rs:3387`), so
+  the app refuses a prompt an idle agent would take, contradicting `R-A70GF`.
+
+- [`trailing-mapped-loopback-link-opens-mac-server.md`](trailing-mapped-loopback-link-opens-mac-server.md) —
+  `loopback_port` (`farhelm-grid-model/src/links.rs:120`) does not count `[::ffff:127.0.0.1]` as loopback, so a remote
+  session's link in that form opens on the Mac with no wrong-machine warning.
+
+- [`trailing-linux-remote-loopback-link-unwarned.md`](trailing-linux-remote-loopback-link-unwarned.md) —
+  `Tunnels::destination` opens every loopback link directly off a Mac (`terminal/tunnels.rs:569`), also for remote
+  sessions, and the new test's stated reason for that is untrue on Linux.
+
+- [`trailing-skipped-delete-of-refused-host-shows-no-status.md`](trailing-skipped-delete-of-refused-host-shows-no-status.md)
+  — A session whose agent host is refused for good shows a blank status (`session_list/status.rs:324`), so with Skip
+  session confirmations on, one click deletes it and ends an agent nothing said might still run.
+
+- [`trailing-launcher-search-farhelm-picks-antigravity.md`](trailing-launcher-search-farhelm-picks-antigravity.md) —
+  Since the rename to "Antigravity (Farhelm)", launcher searches such as `helm` or `farhelm` preselect that agent ahead
+  of matching folders and hide the session-name row (`launcher/search.rs:510`).
+
+- [`trailing-antigravity-prompt-after-bare-delimiter.md`](trailing-antigravity-prompt-after-bare-delimiter.md) —
+  `prepare_launch` appends `--prompt-interactive=` after the user's own `--` (`service/core.rs:16113`), so an
+  Antigravity session with a bare `--` in Custom flags likely doesn't get its first message (vendor handling
+  unverified).
+
+- [`trailing-restart-resends-custom-operands.md`](trailing-restart-resends-custom-operands.md) — Resume commands now
+  carry the user's words after `--` (`launches.rs:707`), so each Restart likely submits them again, and Muse's resume
+  may refuse them (vendor handling unverified).
+
+- [`trailing-host-length-test-path-echo-check.md`](trailing-host-length-test-path-echo-check.md) —
+  `host_values_over_the_length_limit_are_refused_everywhere` (`farhelm-helm/src/store.rs:23507`) searches for `xx`,
+  which its path fixture never contains, so an error echoing a path would pass.
+
+- [`trailing-refused-host-exited-after-supervisor-restart.md`](trailing-refused-host-exited-after-supervisor-restart.md)
+  — The permanent refusal of an agent host is kept only in memory, so after a supervisor restart its session lists as
+  Exited again (`service/status.rs:331`) and Uninstall stops refusing for as long as the host hangs.
