@@ -3,7 +3,7 @@
  * Runs the product council's members, checks decision records, and lists the decision log.
  *
  *     scripts/product-council.ts round <run-dir> [--commit <rev>]
- *     scripts/product-council.ts draft <run-dir> <question> <short-name>
+ *     scripts/product-council.ts draft <run-dir> <question>[,<question>...] <short-name>
  *     scripts/product-council.ts check
  *     scripts/product-council.ts list [--all]
  *
@@ -316,11 +316,15 @@ const quoted = (answer: Answer) => answer.text.replace(/^## .*\n+/, "").replaceA
  * Starts a record with everything that is copied rather than written: the header and the members' exact answers.
  *
  * The chair writes the rest. Its sections are left empty, which `check` refuses, so an unfinished record can't land.
+ *
+ * Several questions share a record when they are judged as one, such as everything left over from one landed plan.
+ * Their answers are grouped by question, so a reader can compare the members on each.
  */
-async function draft(dir: string, question: string, short: string) {
+async function draft(dir: string, questions: string[], short: string) {
   const seats: Seat[] = JSON.parse(await read(`${COUNCIL}/seats.json`));
   const answers: string[] = [];
-  for (const { seat } of seats) {
+  for (const [question, { seat }] of questions.flatMap((q) => seats.map((s) => [q, s] as const))) {
+    const label = questions.length > 1 ? `${question}: ${seat}` : seat;
     const given: Answer[] = [];
     for (let n = 1; n <= MAX_ROUNDS && await exists(`${dir}/round-${n}-${seat}.md`); n++) {
       const asked = questionIds(await read(n === 1 ? `${dir}/brief.md` : `${dir}/debate-${n}.md`));
@@ -328,8 +332,8 @@ async function draft(dir: string, question: string, short: string) {
       if (answer) given.push(answer);
     }
     if (given.length === 0) throw new Error(`member ${seat} has no answer to ${question}`);
-    answers.push(`### ${seat}, first answer\n\n${quoted(given[0])}`);
-    if (given.length > 1) answers.push(`### ${seat}, final answer\n\n${quoted(given.at(-1)!)}`);
+    answers.push(`### ${label}, first answer\n\n${quoted(given[0])}`);
+    if (given.length > 1) answers.push(`### ${label}, final answer\n\n${quoted(given.at(-1)!)}`);
   }
   const now = new Date();
   const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
@@ -427,12 +431,14 @@ if (import.meta.main) {
   const args = parseArgs(Deno.args, { string: ["commit"], boolean: ["all"] });
   const [command, dir] = args._.map(String);
   if (command === "round" && dir) await round(resolve(dir), args.commit);
-  else if (command === "draft" && args._.length === 4) await draft(resolve(dir), String(args._[2]), String(args._[3]));
+  else if (command === "draft" && args._.length === 4) {
+    await draft(resolve(dir), String(args._[2]).split(","), String(args._[3]));
+  }
   else if (command === "check") await check();
   else if (command === "list") await list(args.all);
   else {
     console.error(
-      "usage: product-council.ts round <run-dir> [--commit <rev>] | draft <run-dir> <question> <short-name> | check | list [--all]",
+      "usage: product-council.ts round <run-dir> [--commit <rev>] | draft <run-dir> <question>[,<question>...] <short-name> | check | list [--all]",
     );
     Deno.exit(2);
   }

@@ -508,8 +508,12 @@ class ReviewPage(unittest.TestCase):
             summaries = root / "summaries.json"
             summaries.write_text(json.dumps(plans), encoding="utf-8")
             efforts_file = root / "efforts.json"
+            council = root / "council.json"
+            council.write_text(json.dumps({
+                key: {"unavailable": "a model failed"} for key in ("effort:bigger",)
+            }), encoding="utf-8")
             args = argparse.Namespace(parts=[summaries], efforts=None, out=root / "page.html",
-                                      monitor_status="ok", total="2", note="")
+                                      monitor_status="ok", total="2", note="", council=council)
             ctx = landing.Ctx(root, "o/n")
             with self.assertRaisesRegex(landing.Refusal, "effort bigger: include an effort summary via --efforts"):
                 landing.cmd_review_page(ctx, args)
@@ -583,8 +587,12 @@ class ReviewPage(unittest.TestCase):
             efforts_file.write_text(json.dumps({
                 "bigger": {"recommendation": "Both parts landed; move to wave 2."}
             }), encoding="utf-8")
+            council = root / "council.json"
+            council.write_text(json.dumps({
+                key: {"unavailable": "a model failed"} for key in ("effort:bigger",)
+            }), encoding="utf-8")
             args = argparse.Namespace(parts=[summaries], efforts=efforts_file, out=root / "page.html",
-                                      monitor_status="ok", total="2", note="")
+                                      monitor_status="ok", total="2", note="", council=council)
             ctx = landing.Ctx(root, "o/n")
             self.assertEqual(
                 landing.review_efforts(ctx, ["part-a", "part-b"]),
@@ -710,7 +718,10 @@ class ReviewPage(unittest.TestCase):
             out = root / "page.html"
 
             summaries.write_text("{not valid json", encoding="utf-8")
-            args = argparse.Namespace(parts=[summaries], efforts=None, out=out, monitor_status="ok", total="1", note="")
+            council = root / "council.json"
+            council.write_text("{}", encoding="utf-8")
+            args = argparse.Namespace(parts=[summaries], efforts=None, out=out, monitor_status="ok", total="1", note="",
+                                      council=council)
             with self.assertRaisesRegex(landing.Refusal, "invalid JSON in summaries"):
                 landing.cmd_review_page(ctx, args)
 
@@ -733,6 +744,84 @@ class ReviewPage(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 landing.cmd_review_page(ctx, args)
             self.assertTrue(out.is_file())
+
+    def test_the_council_opinion_has_its_own_picker_after_each_decision(self):
+        """The council's opinion is only there to be judged, so nothing about it may pass for the maintainer's decision.
+
+        Specified: `cmd_review_page` puts one council block after the approve picker of each plan that has leftovers
+        and after the effort picker, with its own `council:` picker offering agree, partly and disagree and never
+        approve; shows each item's outcome; copies the members' answers from the decision record, without the review
+        section after them; escapes all of it; and shows an entry without an opinion as such, with nothing to pick. A
+        clean plan gets no block, and an entry for one is refused, since the council must not be run for it. Also
+        refused: a plan with leftovers or an effort without an entry, an unknown outcome, and a record that cannot be
+        read or holds no answers.
+        """
+        opinion = {
+            "record": "record.md",
+            "items": [{"about": "The <gap>", "outcome": "tentative", "opinion": "Leave <it>."}],
+            "why": "Rare & mild.",
+            "differed": "They didn't.",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / "plans/queue").mkdir(parents=True)
+            (root / "plans/queue/INDEX.md").touch()
+            (root / "plans/queue/a.md").write_text("## Effort\n\n`efforts/big.md`\n", encoding="utf-8")
+            (root / "plans/queue/b.md").write_text("# B\n", encoding="utf-8")
+            (root / "efforts").mkdir()
+            (root / "efforts/big.md").write_text("# Big\n\nStatus: open\n", encoding="utf-8")
+            (root / "plans/reports").mkdir()
+            for slug in ("a", "b", "clean"):
+                (root / f"plans/reports/{slug}.report.md").write_text("r", encoding="utf-8")
+            (root / "plans/REPORTS.md").write_text(
+                "".join(f"- [`{s}`](reports/{s}.report.md) landed 2026-10-01 in #1: done\n" for s in ("a", "b", "clean")),
+                encoding="utf-8",
+            )
+            (root / "record.md").write_text(
+                "# T\n\n## Why\n\nw\n\n## Members' answers\n\n### Q1: A, first answer\n\n<said>\n\n"
+                "## Maintainer review\n\nafterword\n", encoding="utf-8")
+            (root / "s.json").write_text(json.dumps(
+                [dict(slug=s, prs=[1], summary="s", done="d", leftovers=[{"text": t} for t in texts])
+                 for s, texts in (("a", ["x"]), ("b", ["y"]), ("clean", []))]), encoding="utf-8")
+            (root / "e.json").write_text('{"big": {"recommendation": "go on"}}', encoding="utf-8")
+            args = argparse.Namespace(parts=[root / "s.json"], efforts=root / "e.json", out=root / "page.html",
+                                      monitor_status="ok", total="2", note="", council=root / "c.json")
+
+            def build(council: object) -> str:
+                args.council.write_text(json.dumps(council), encoding="utf-8")
+                args.out.unlink(missing_ok=True)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    landing.cmd_review_page(landing.Ctx(root, "o/n"), args)
+                return args.out.read_text(encoding="utf-8")
+
+            good = {"a": opinion, "b": {"unavailable": "seat <C> failed"}, "effort:big": opinion}
+            page = build(good)
+            self.assertEqual(re.findall(r'data-pick="([^"]+)"', page),
+                             ["a", "council:a", "effort:big", "council:effort:big", "b", "clean"])
+            block = page[page.index('data-pick="council:a"'):]
+            self.assertEqual(re.findall(r'data-value="(\w+)"', block)[:3], ["agree", "partly", "disagree"])
+            self.assertEqual(page.count('data-value="approve"'), 3)
+            for text in ("The &lt;gap&gt;", "Leave &lt;it&gt;.", "Rare &amp; mild.", "&lt;said&gt;",
+                         '<span class="badge amber">tentative</span>', "seat &lt;C&gt; failed"):
+                self.assertIn(text, page)
+            self.assertNotIn("afterword", page)
+
+            (root / "empty.md").write_text("# T\n", encoding="utf-8")
+            bad_item = {**opinion, "items": [{**opinion["items"][0], "outcome": "sure"}]}
+            for council, message in (
+                (None, "--council must be a JSON object"),
+                ({"a": opinion, "b": opinion}, r"missing: \['effort:big'\]"),
+                ({**good, "zed": opinion}, r"not expected: \['zed'\]"),
+                ({**good, "clean": opinion}, r"not expected: \['clean'\]"),
+                ({**good, "a": bad_item}, "outcome must be one of"),
+                ({**good, "a": {**opinion, "items": []}}, "items must be a non-empty list"),
+                ({**good, "a": {"items": opinion["items"]}}, "expected the fields"),
+                ({**good, "a": {**opinion, "record": "gone.md"}}, "cannot read the council record"),
+                ({**good, "a": {**opinion, "record": "empty.md"}}, "no members' answers"),
+            ):
+                with self.subTest(message), self.assertRaisesRegex(landing.Refusal, message):
+                    build(council)
+                self.assertFalse(args.out.exists())
 
     def test_interleaved_effort_and_standalone_plans_group_by_oldest_plan(self):
         """Landed plans from one effort often interleave with standalone plans or another effort in `REPORTS.md`.

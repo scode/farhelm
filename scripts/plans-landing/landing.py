@@ -876,6 +876,9 @@ def _group_review_plans(
 EFFORT_SUMMARY_KEYS = frozenset({"recommendation", "status", "proposed_todos"})
 PLAN_SUMMARY_KEYS = frozenset({"slug", "prs", "summary", "done", "leftovers"})
 LEFTOVER_KEYS = frozenset({"text", "decision_needed"})
+COUNCIL_KEYS = frozenset({"record", "items", "why", "differed"})
+COUNCIL_ITEM_KEYS = frozenset({"about", "outcome", "opinion"})
+COUNCIL_BADGES = {"confident": "green", "tentative": "amber", "deadlocked": "red"}
 
 
 def _load_json(path: pathlib.Path, label: str) -> object:
@@ -1016,6 +1019,89 @@ def _validate_effort_summaries(
     return validated
 
 
+def _validate_council(council: object, expected: list[str], records: dict[str, str]) -> dict[str, dict]:
+    """Validate that `--council` has an entry for exactly the plans with leftovers and the efforts on this page.
+
+    `expected` holds those plan slugs and `effort:<effort-slug>` keys. A clean plan leaves nothing to decide, so the
+    council is not asked about it and an entry for one is refused. A plan the council did not get to must say so with
+    `{"unavailable": reason}`: leaving it out would look as if the council had nothing to say. Each valid entry gains
+    `answers`, the members' own words cut from its decision record, so the page shows them unedited.
+    """
+    if not isinstance(council, dict):
+        raise Refusal("--council must be a JSON object keyed by plan slug or effort:<effort-slug>")
+    if set(council) != set(expected):
+        missing, extra = sorted(set(expected) - set(council)), sorted(set(council) - set(expected))
+        raise Refusal(f"--council does not match this page; missing: {missing}, not expected: {extra}")
+
+    def text(where: str, value: object) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise Refusal(f"council {where} must be a non-empty string")
+        return value.strip()
+
+    validated: dict[str, dict] = {}
+    for key, entry in council.items():
+        if not isinstance(entry, dict):
+            raise Refusal(f"council {key}: must be a JSON object")
+        if set(entry) == {"unavailable"}:
+            validated[key] = {"unavailable": text(f"{key}: unavailable", entry["unavailable"])}
+            continue
+        if set(entry) != COUNCIL_KEYS:
+            raise Refusal(f"council {key}: expected the fields {', '.join(sorted(COUNCIL_KEYS))}, or only unavailable")
+        items = entry["items"]
+        if not isinstance(items, list) or not items:
+            raise Refusal(f"council {key}: items must be a non-empty list")
+        for item in items:
+            if not isinstance(item, dict) or set(item) != COUNCIL_ITEM_KEYS:
+                raise Refusal(f"council {key}: each item needs exactly {', '.join(sorted(COUNCIL_ITEM_KEYS))}")
+            if item["outcome"] not in COUNCIL_BADGES:
+                raise Refusal(f"council {key}: outcome must be one of {', '.join(COUNCIL_BADGES)}")
+        record = text(f"{key}: record", entry["record"])
+        _, found, answers = records.get(record, "").partition("\n## Members' answers\n")
+        if not found or not answers.strip():
+            raise Refusal(f"council {key}: no members' answers in the record {record}")
+        validated[key] = {
+            "items": [{
+                "about": text(f"{key}: about", item["about"]),
+                "outcome": item["outcome"],
+                "opinion": text(f"{key}: opinion", item["opinion"]),
+            } for item in items],
+            "why": text(f"{key}: why", entry["why"]),
+            "differed": text(f"{key}: differed", entry["differed"]),
+            "answers": answers.partition("\n## ")[0].strip(),
+        }
+    return validated
+
+
+def _render_council(key: str, entry: dict) -> str:
+    """Render the product council's opinion on one plan or effort, with a feedback picker of its own.
+
+    Nothing acts on this block (reviewing.md, "The council's opinion"). It comes after the maintainer's own picker so
+    that their decision isn't led by it. The `council:` prefix keeps the picker's id apart from plan slugs and
+    `effort:` pickers, so agreeing with the council can never be read as an approval.
+    """
+    e = html.escape
+    title = '<span class="title">Council\'s opinion (changes nothing)</span>'
+    if "unavailable" in entry:
+        return f'<div class="callout">{title}<p>No opinion on this one: {e(entry["unavailable"])}</p></div>'
+    items = "".join(
+        f'<li><strong>{e(i["about"])}</strong> <span class="badge {COUNCIL_BADGES[i["outcome"]]}">{i["outcome"]}</span>'
+        f'<br>{e(i["opinion"])}</li>'
+        for i in entry["items"]
+    )
+    name = key.removeprefix("effort:")
+    return (
+        f'<div class="callout">{title}<ul>{items}</ul>'
+        f'<p><strong>Why:</strong> {e(entry["why"])}</p>'
+        f'<p><strong>Where the members differed:</strong> {e(entry["differed"])}</p>'
+        f'<details><summary>The members\' full answers</summary><pre>{e(entry["answers"])}</pre></details>'
+        f'<div data-pick="council:{e(key)}" data-label="Council on {e(name)}" '
+        'data-placeholder="What did the council get right or wrong? (optional)">'
+        '<span data-value="agree">Agree</span>'
+        '<span data-value="partly">Partly</span>'
+        '<span data-value="disagree">Disagree</span></div></div>'
+    )
+
+
 def _split_leftovers(plan: dict) -> tuple[list[dict], list[dict]]:
     """Separate leftovers that require a maintainer decision from routine FYI notes."""
     decisions = [lo for lo in plan["leftovers"] if lo["decision_needed"]]
@@ -1135,7 +1221,9 @@ def effort_picker(repo: str, effort: str, title: str, summary: dict) -> str:
 
 def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: str, total: str, note: str,
                 *, efforts: dict[str, tuple[str, str]],
-                effort_summaries: dict[str, dict] | None = None) -> str:
+                effort_summaries: dict[str, dict] | None = None,
+                council: dict[str, dict] | None = None,
+                council_records: dict[str, str] | None = None) -> str:
     """The review page's body fragment (reviewing.md, "Reviewing the plans").
 
     Multi-plan pages open with an "At a glance" summary table linking to each plan with Clean / FYI / Decision badges.
@@ -1144,8 +1232,12 @@ def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: s
     effort decision block (`effort:<effort-slug>` picker).
 
     The reviewer supplies the plan summaries and one effort summary per effort via `--efforts`. The checkout supplies
-    the effort links keyed by plan, so omitting an effort summary cannot silently drop a decision from the page. Every
-    string from a report or a summary is HTML-escaped; only the page's own markup is not.
+    the effort links keyed by plan, so omitting an effort summary cannot silently drop a decision from the page.
+
+    `council` holds the product council's opinion per plan with leftovers and per effort, and `council_records` the text
+    of the decision records it names. `None` leaves the council off the page; the command line always asks for it.
+
+    Every string from a report, a summary or the council is HTML-escaped; only the page's own markup is not.
     """
     validated_plans = _validate_plans(plans)
     for plan in validated_plans:
@@ -1156,6 +1248,10 @@ def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: s
     grouped = _group_review_plans(validated_plans, efforts)
     efforts_present = {effort[0]: effort[1] for effort, _ in grouped if effort is not None}
     validated_efforts = _validate_effort_summaries(efforts_present, effort_summaries)
+    opinions: dict[str, dict] = {}
+    if council is not None:
+        keys = [p["slug"] for p in validated_plans if p["leftovers"]] + [f"effort:{slug}" for slug in efforts_present]
+        opinions = _validate_council(council, keys, council_records or {})
 
     e = html.escape
     has_efforts = bool(efforts_present)
@@ -1168,13 +1264,19 @@ def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: s
         "decision, or leaves the effort open as-is with no new TODOs if none is settled."
         if has_efforts else ""
     )
+    council_help = (
+        "<p>The boxes marked <strong>Council's opinion</strong> show what the product council would have said. Nothing "
+        "acts on them, or on what you pick there. Your answers are logged to improve the council. Leave one blank to "
+        "skip it.</p>"
+        if opinions else ""
+    )
     parts = [
         "<h1>Landed plans to review</h1>",
         f"<p>The {len(validated_plans)} oldest of {e(total)} landed plans awaiting review, oldest first{order_note}.</p>",
         f'<div class="tldr">{tldr}'
         "<p>Pick <strong>Approve</strong> on each plan you want to close (its work stays on main). Write in a plan's "
         "box for a follow-up, TODO, or question; leave a plan untouched to keep it for later."
-        f"{effort_help}</p></div>",
+        f"{effort_help}</p>{council_help}</div>",
     ]
     if len(validated_plans) > 1:
         parts.extend(_render_overview_table(grouped))
@@ -1183,6 +1285,8 @@ def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: s
         if effort is None:
             plan = group_plans[0]
             parts.extend(_render_plan(repo, plan, reports[plan["slug"]], "h2"))
+            if plan["slug"] in opinions:
+                parts.append(_render_council(plan["slug"], opinions[plan["slug"]]))
         else:
             effort_slug, title = effort
             effort_summary = validated_efforts[effort_slug]
@@ -1201,7 +1305,11 @@ def review_page(plans: list[dict], reports: dict[str, str], repo: str, status: s
             parts.append(f'<p class="muted">{lead}</p>')
             for plan in group_plans:
                 parts.extend(_render_plan(repo, plan, reports[plan["slug"]], "h3"))
+                if plan["slug"] in opinions:
+                    parts.append(_render_council(plan["slug"], opinions[plan["slug"]]))
             parts.append(effort_picker(repo, effort_slug, title, effort_summary))
+            if opinions:
+                parts.append(_render_council(f"effort:{effort_slug}", opinions[f"effort:{effort_slug}"]))
         parts.append("<hr>")
     return "\n".join(parts) + "\n"
 
@@ -1232,10 +1340,23 @@ def cmd_review_page(ctx: Ctx, args) -> None:
         except OSError as err:
             raise Refusal(f"{slug}: cannot read report {report_path}: {err}") from err
     efforts = review_efforts(ctx, [p["slug"] for p in validated_plans])
+
+    # Only the records are read here. `review_page` checks the shape, so anything malformed is left for it to refuse.
+    council = _load_json(pathlib.Path(args.council), "--council")
+    if not isinstance(council, dict):
+        raise Refusal("--council must be a JSON object keyed by plan slug or effort:<effort-slug>")
+    council_records: dict[str, str] = {}
+    for entry in council.values():
+        name = entry.get("record") if isinstance(entry, dict) else None
+        if isinstance(name, str):
+            try:
+                council_records[name.strip()] = (ctx.checkout / name.strip()).read_text(encoding="utf-8")
+            except OSError as err:
+                raise Refusal(f"cannot read the council record {name}: {err}") from err
     args.out.write_text(
         review_page(
             validated_plans, reports, ctx.repo, args.monitor_status, args.total, args.note,
-            efforts=efforts, effort_summaries=effort_summaries,
+            efforts=efforts, effort_summaries=effort_summaries, council=council, council_records=council_records,
         ),
         encoding="utf-8",
     )
@@ -1296,6 +1417,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--note", default="", help="one more sentence for the page's summary box")
     p.add_argument("--efforts", type=pathlib.Path,
                    help="JSON object keyed by effort slug with {recommendation, status?, proposed_todos?}")
+    p.add_argument("--council", type=pathlib.Path, required=True,
+                   help="JSON object keyed by the slug of each plan with leftovers and by effort:<slug>, with "
+                        "{record, items, why, differed} or {unavailable}; records are paths in the checkout")
     p.add_argument("parts", nargs="+", metavar="SUMMARIES_JSON")
     return parser
 

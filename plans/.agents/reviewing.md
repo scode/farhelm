@@ -73,8 +73,9 @@ refreshes, `website/AGENTS.md`, "Regular changes do not edit docs pages"), stale
 refreshes, what the landing already fixed, flakes already recorded, caveats that are design choices the maintainer
 already made, and notes that something was not tried on a real Mac or in the real desktop app, unless the untried case
 is particular or risky. A leftover that a later commit verifiably resolved may say so beside it. Then the full report,
-collapsed; then a picker with an "approve" choice and a free-text field. Use the plan's slug as its stable picker id.
-The summary and the leftovers are the session's own clarified restatement of what the report and its Landing section
+collapsed; then a picker with an "approve" choice and a free-text field; then, unless the plan is clean, the product
+council's opinion, with a picker of its own ("The council's opinion" below). Use the plan's slug as its stable picker
+id. The summary and the leftovers are the session's own clarified restatement of what the report and its Landing section
 raise (verified against the code or diffs whenever the report is unclear), never unrelated new review findings. The
 skill's Submit and wait mechanism collects the choices, comments and suggestions.
 
@@ -109,6 +110,8 @@ Act on each submission:
 - a comment with an instruction is that instruction, whether or not "approve" is selected: a follow-up, a TODO.md entry
   (in the bucket `plans/AGENTS.md`, "Follow-up TODO entries", names, unless the maintainer names another), a spec or
   review-queue edit, a question to answer, or anything else it asks for;
+- a `council:` pick, and anything written in its box, is feedback on the council ("The council's opinion" below). It is
+  never an approval, an instruction or an effort decision;
 - an unselected report without a comment means the maintainer did not get to it. Leave it for later. It is never a
   follow-up or a rejection.
 
@@ -178,6 +181,49 @@ merged PRs, ask whether a revert is wanted. A landed plan cannot be abandoned: i
 follow-up. Before abandonment note any effort link and what already landed. In the source PR preserve that link if
 returning the step to unplanned, or settle the brief with the maintainer if dropping it. A follow-up may have no TODO
 left. Verify the result with `python3 -B scripts/todo-picker.py check`.
+
+## The council's opinion
+
+Every landed plan on the page that has leftovers, and every effort, comes with what the product council would have said
+about it (`product-council/AGENTS.md`). The maintainer asked for this on 2026-12-23 to see how the council does on real
+plans and to tell it where it's wrong. For now that is all it is for. Nobody acts on it, however confident it is. It
+never changes what the page says about a plan, what you recommend, which leftovers count as decisions, or what happens
+to a plan.
+
+Finish your own summaries, leftovers and effort recommendations first. Then put these questions to the council,
+following `product-council/.agents/convening.md`, with your clone's `main` as the commit:
+
+- for each plan with leftovers, one question per leftover on the page, FYIs and called-for decisions alike: what should
+  happen with it? Usual options are leaving it for good, fixing it now, and planning it as a follow-up;
+- for each of those plans, one more: now that this has landed, does anything else need to happen? This is where the
+  council can bring up something in the report that you left out;
+- for each effort, what to do next: continue (with what), reconsider, pause or finish.
+
+Skip the council for a clean plan, one with no called-for decisions and no FYIs. The maintainer doesn't want it asked
+when there is nothing to decide. If that leaves no questions at all, `council.json` is `{}`.
+
+Otherwise tell the maintainer that the page waits for the council. A brief covers one plan, or a few small ones, up to
+eight questions. Run at most three briefs at a time. Point members at the plan, its report and its commits on main
+(their copy has no remote). The reports contain the executor's and the monitor's recommendations, so say in the brief
+that those are one agent's view, and leave your own out.
+
+Write one record per plan you asked about and one per effort, with `draft` and all of its questions, in your clone.
+"Asked by" is `landed-plan review of <slug>`. Then write `council.json` for `landing.py review-page`
+(`scripts/plans-landing/README.md` gives the shape). The page has the same reader as the rest of it, so say each opinion
+plainly and start with what the user would get. If the council disagrees with something you wrote, leave both. If it
+shows that you got a fact wrong, check it yourself and correct the fact.
+
+When the council stops because a model is missing, tell the maintainer which one and how it failed, and go on with the
+review. Give the plans it didn't finish an `unavailable` entry with the reason.
+
+The picker offers agree, partly and disagree. Blank means not reviewed. When something written in a council box also
+asks for work to be done, ask on the page whether it is meant as an instruction before doing it. In a one-at-a-time
+walkthrough, give the council's opinion after the maintainer has decided on the plan, and ask what they think of it.
+
+When the review ends, record their answers per `product-council/.agents/reviewing.md`, "Recording the review", and land
+all the records in one PR (`product-council/AGENTS.md`, "The log"), including the ones they didn't get to. Do this
+before you delete your clone, and also when the review is cut short. Then go through that file's "Improving the
+principles and the process". A plan that comes back for review after a follow-up gets a new record.
 
 ## Reviewing an effort
 

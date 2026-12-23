@@ -82,7 +82,9 @@ the outcome from the final answers, per `product-council/AGENTS.md`, "Outcomes".
 
 Write one file per question, `product-council/decisions/<YYYY-MM-DD>-<short-name>.md`. Start it with
 `scripts/product-council.ts draft <run-dir> <question> <short-name>`, which fills in the header and the members' exact
-answers. The finished file looks like this:
+answers. Questions that will be judged as one can share a record: name them all, separated by commas. In a shared record
+every part covers each question in turn, Decision gives each its own outcome, and the `Outcome` line is the least
+certain of them. The finished file looks like this:
 
 ```
 # <the question, in the user's terms>

@@ -119,7 +119,7 @@ directory, `<slug>` a plan, `<claim>` the id `claim` prints.
 
 From a plain git clone of your own (never an executor's or the monitor's checkout), on a fresh `origin/main`:
 
-- `landing.py --checkout <clone> review-page --out <dir>/page.html --monitor-status '<status line>' --total <n> [--efforts <efforts.json>] <summaries.json>...`
+- `landing.py --checkout <clone> review-page --out <dir>/page.html --monitor-status '<status line>' --total <n> --council <council.json> [--efforts <efforts.json>] <summaries.json>...`
   builds the review page's body fragment for the `interactive-artifact` skill from the readers' summaries (JSON arrays
   of `{slug, prs, summary, done, leftovers: [{text, decision_needed}]}`) and the reports in the clone. Multi-plan pages
   open with an "At a glance" summary table (plan jump links, effort, Clean/FYI/decision badges, and summary); inside
@@ -132,7 +132,11 @@ From a plain git clone of your own (never an executor's or the monitor's checkou
   `python3 -B scripts/todo-picker.py efforts --review <slug>...`, groups effort-linked plans up front under an effort
   heading (preserving oldest-first order within each effort and ordering effort groups and standalone plans by their
   oldest plan), and places one consolidated effort decision block (`effort:<effort-slug>` picker) after the effort's
-  plan(s).
+  plan(s). `--council` maps the slug of every plan with leftovers and every `effort:<effort-slug>` on the page to the
+  product council's opinion, `{record, items: [{about, outcome, opinion}], why, differed}`, or to
+  `{unavailable: <reason>}`. `record` is the decision record's path in the clone, from which the page copies the
+  members' answers, and `outcome` is `confident`, `tentative` or `deadlocked`. The texts are shown as written, so use no
+  Markdown. Each opinion gets its own `council:<key>` picker after the plan's or effort's own, and nothing acts on it.
 - `landing.py --checkout <clone> approve <slug>...` runs `queue approve` for each, from a fresh `origin/main` each time,
   and stops at the first failure. For linked plans first land the brief update per `plans/.agents/reviewing.md`. The
   command checks for the `## Review of <plan-slug>` heading. Check the contents against the current report yourself.
