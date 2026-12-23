@@ -1,21 +1,5 @@
 # Triage outcomes
 
-## trailing-moved-default-refusal-retires-on-pre-refusal-frame.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on `main` (`649b5362`) by source inspection. `Slash::moved_default_held` and `Slash::in_view`
-  (`crates/gui/farhelm-gui/src/direct_agent/slash.rs:1550-1598`) ignore `frame.refusals == self.refusals.get()`, so when
-  an agent swaps the default away and restores it before the refusal frame is acknowledged, `"Choose again"` retires
-  against the old pre-refusal frame and Enter sends while the screen still displays the swapped command and refusal
-  note.
-- Decision: Maintainer chose "Fix all 5 slash-menu guards" on Q3 (`fix spec+code` for this item): require a post-refusal
-  presented frame before retiring a moved-default refusal (matching relisted explicit picks) and align `R-51AQN`.
-- Completion criteria: Require `frame.refusals == self.refusals.get()` in `Slash::moved_default_held` (and while
-  `moved_default` is active in `in_view` / `submit` / `complete_slash`), update
-  `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` (`R-51AQN`) so moved-default recovery requires a frame drawn
-  after the refusal and presented on screen, and add a GPUI regression test.
-- Execution: planned in `plans/queue/slash-moved-default-pre-refusal-frame.md`
-
 ## trailing-acp-gap-keeps-stale-tool-actions.md
 
 - Outcome: `fix spec+code`

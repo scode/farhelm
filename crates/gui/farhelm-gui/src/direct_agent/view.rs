@@ -2360,7 +2360,7 @@ impl DirectAgentView {
     /// cannot tell this apart, since a frame from before the refusal can draw the same highlight.
     #[cfg(test)]
     pub(crate) fn shown_since_refusal(&self, draft: &str, row: &SharedString) -> bool {
-        self.slash.shown_again(draft, row)
+        self.slash.shown_again(draft, Some(row))
     }
 
     /// The rows the open menu's latest shown frame for `draft` had wholly in view, for tests: what lets Enter run the
@@ -3425,10 +3425,10 @@ impl DirectAgentView {
             cx.notify();
             return;
         }
-        // Past the gate, Enter acts on what is on screen (a shown frame drew this default, or the user chose a row), so
-        // a moved default's note has had its answer. Drop its marker now rather than when a run succeeds: a refusal
-        // further on (not connected, not ready, too many files) must not leave "Choose again" standing beside its own
-        // note.
+        // Past the gate, Enter acts on what is on screen (a shown frame drew this default, or drew the menu empty, or
+        // the user chose a row), so a moved default's note has had its answer. Drop its marker now rather than when a
+        // run succeeds: a refusal further on (not connected, not ready, too many files) must not leave "Choose again"
+        // standing beside its own note.
         self.slash.moved_default = None;
         // An agent command whose name Farhelm wrote (Tab's completion or a put-back prompt) is still the user's pick
         // once the menu has closed over it, as most such completions close it: Enter sends it as a click on its row
@@ -4832,7 +4832,8 @@ impl DirectAgentView {
 
     /// Put up the note asking the user to choose again, after Enter refused a pick as no longer shown (or either key
     /// a moved default), and date it against the shown frames ([`slash::Slash::note_refusal`]) so that only a frame
-    /// shown after it can count as showing that pick back ([`Self::refused_pick_unshown`]).
+    /// drawn after it and shown can count as showing that row back ([`Self::refused_pick_unshown`],
+    /// [`slash::Slash::in_view`]).
     fn refuse_pick_gone(&mut self) {
         self.clear_refusal = Some(PICK_GONE_TEXT);
         self.slash.note_refusal();
@@ -4852,7 +4853,14 @@ impl DirectAgentView {
     /// about: the key was aimed at a command that is no longer the one it would act on, and a silent no-op reads as a
     /// lost key. That gets the choose-again note, held up past the next draw by the marker
     /// ([`slash::Slash::moved_default`]). A default merely scrolled away is still the row the user saw highlighted, so
-    /// bringing it back is answer enough (R-51AQN).
+    /// bringing it back is answer enough (R-51AQN). So is the note already up when the only shown frame of the default,
+    /// new or restored, is from before the refusal: the key does nothing more, and a frame drawn since and shown lets
+    /// the next one act.
+    ///
+    /// With no row left to highlight there is no default to act on, and Enter reads the draft as typed. After such a
+    /// refusal that too waits for a frame drawn since and shown: the agent can withdraw the refused row at once, and
+    /// Enter would send the fragment in the editor, attached files included, while the screen still asks the user to
+    /// choose again.
     ///
     /// Tab needs this as much as Enter. Its completion turns the default into the user's own pick, or into a draft no
     /// frame has shown yet, and either gets an Enter in the same frame past this check.
@@ -4861,7 +4869,11 @@ impl DirectAgentView {
             return false;
         }
         let Some(row) = shown.selected().map(slash::row_id) else {
-            return false;
+            let held = self.slash.moved_default_unanswered(&shown.draft, None);
+            if held {
+                cx.notify();
+            }
+            return held;
         };
         if self.slash.in_view(&shown.draft, &row) {
             return false;
@@ -4891,7 +4903,7 @@ impl DirectAgentView {
                 .slash
                 .highlighted
                 .as_ref()
-                .is_some_and(|picked| !self.slash.shown_again(draft, picked))
+                .is_some_and(|picked| !self.slash.shown_again(draft, Some(picked)))
     }
 
     /// Plain Tab in the editor while the menu is open: put the highlighted row's completion in the editor (R-Y35VV's
@@ -8852,10 +8864,10 @@ impl Render for DirectAgentView {
         //
         // A refused moved default ([`slash::Slash::moved_default`]) holds no pick of the user's, so "nothing
         // highlighted" would retire its note at once, in the frame meant to show it. While its marker stands the note
-        // stays, until the live default is the row the user saw again and a shown frame drew it so (the menu asks for
-        // the draw that sees this once it admits that frame, [`slash::SlashMenu::recorder`]). The marker lives
-        // only beside its note: whatever else replaced or cleared the note (a command run, an edit, an arrow) takes
-        // it too.
+        // stays, until the live default is the row the user saw again (or no row again, if they saw none) and a frame
+        // drawn after the refusal, and shown, drew it so (the menu asks for the draw that sees this once it admits that
+        // frame, [`slash::SlashMenu::recorder`]). The marker lives only beside its note: whatever else replaced or
+        // cleared the note (a command run, an edit, an arrow) takes it too.
         if self.clear_refusal == Some(PICK_GONE_TEXT) {
             let shown_open = self.slash_shown_open(window, cx);
             let live_default = shown_open
@@ -8878,7 +8890,7 @@ impl Render for DirectAgentView {
                     shown_open
                         .as_ref()
                         .is_some_and(|shown| shown.selected().is_some())
-                        && self.slash.shown_again(&text, picked)
+                        && self.slash.shown_again(&text, Some(picked))
                 });
             let completion_back = self.slash.completed.as_ref().is_none_or(|completed| {
                 !completed.intact(&text) || completed.run(&text, self.transcript.meta()).is_some()

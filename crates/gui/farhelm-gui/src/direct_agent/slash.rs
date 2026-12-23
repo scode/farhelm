@@ -1248,10 +1248,10 @@ pub(crate) struct Slash {
     /// How many times a key has refused a row of the open menu as no longer shown, asking the user to choose again
     /// ([`Slash::note_refusal`]). Every menu frame is stamped with this count when it is drawn ([`Frame::refusals`]),
     /// so a shown frame tells by its own stamp whether it was drawn after the latest refusal, which is what a refused
-    /// pick needs to count as shown again ([`Slash::shown_again`]). The stamp dates the draw, not the moment the frame
-    /// was admitted as shown: a frame drawn before the refusal and admitted after it still carries the older count. A
-    /// new cell for every menu opened, starting at zero, since every frame a new menu draws postdates a refusal made
-    /// before it opened. Shared with the menu's view, which stamps its frames ([`SlashMenu::recorder`]).
+    /// pick or moved default needs to count as shown again ([`Slash::shown_again`]). The stamp dates the draw, not the
+    /// moment the frame was admitted as shown: a frame drawn before the refusal and admitted after it still carries the
+    /// older count. A new cell for every menu opened, starting at zero, since every frame a new menu draws postdates a
+    /// refusal made before it opened. Shared with the menu's view, which stamps its frames ([`SlashMenu::recorder`]).
     refusals: Rc<Cell<u64>>,
     /// The number of the open menu's current placement: where its rows stand in the window, for which draft. It goes up
     /// whenever a frame draws the rows anywhere else than the frame drawn before it ([`SlashMenu::recorder`]) or leaves
@@ -1291,10 +1291,10 @@ pub(crate) struct Slash {
     /// The default highlight Enter or Tab refused because it moved after the frame on screen ([`MovedDefault`]): the
     /// agent replaced or reordered its commands, or moved a value command's current choice, before a frame drawing the
     /// new default went up, so the user saw another row highlighted. While it stands, the view keeps up the note asking
-    /// them to choose again (R-51AQN), which would otherwise go at the next draw for want of a pick of theirs. It
-    /// goes with whatever moves or drops the highlight ([`Slash::close`], [`Slash::follow`], [`Slash::lose`], an edit,
-    /// an arrow, Tab, a click) and once the live default is again the row the user saw
-    /// ([`Slash::moved_default_held`]), so it never outlives the draft and menu it was refused over.
+    /// them to choose again (R-51AQN), which would otherwise go at the next draw for want of a pick of theirs. It goes
+    /// with whatever moves or drops the highlight ([`Slash::close`], [`Slash::follow`], [`Slash::lose`], an edit, an
+    /// arrow, Tab, a click) and once the live default is again the row the user saw and a frame drawn since the refusal
+    /// has shown it ([`Slash::moved_default_held`]), so it never outlives the draft and menu it was refused over.
     pub(crate) moved_default: Option<MovedDefault>,
     /// The agent command name Farhelm last wrote into the draft (Tab's completion, or the leading name of a prompt that
     /// went out and was recalled or put back, [`put_back`]), while the draft still bears it out. Unlike the highlight
@@ -1537,25 +1537,29 @@ impl Slash {
         self.refusals.set(self.refusals.get() + 1);
     }
 
-    /// Whether a frame drawn after Enter's last choose-again refusal ([`Slash::note_refusal`]), and shown, drew `row`
-    /// highlighted for `draft`: the test for a pick Enter refused as gone, which the agent has listed again, being back
-    /// on screen (R-51AQN, R-TS3VJ). The agent listing it, or a draw listing it, is not enough, and neither is a frame
-    /// drawn before the refusal that drew it highlighted: such a frame can still be the latest admitted while a newer
-    /// one, showing the note over a menu without the row, is already on screen (its admission refused because the
-    /// agent relisted the row before its callback), or the menu was hidden for want of room in between, which records
-    /// nothing and can let the older frame's pending callback admit it after the refusal. Requiring the shown frame's
-    /// own stamp ([`Frame::refusals`]) to be the current count answers all of these alike, at the cost of one more
-    /// Enter in the case where the screen did still show the older frame.
+    /// Whether a frame drawn after the last choose-again refusal ([`Slash::note_refusal`]), and shown, drew `row`
+    /// highlighted for `draft`: the test for a pick Enter refused as gone, which the agent has listed again, and for
+    /// the default the user saw before a refused one took its place, being back on screen (R-51AQN, R-TS3VJ). The agent
+    /// listing it, or a draw listing it, is not enough, and neither is a frame drawn before the refusal that drew it
+    /// highlighted: such a frame can still be the latest admitted while a newer one, showing the note over a menu
+    /// without the row, is already on screen (its admission refused because the agent relisted the row before its
+    /// callback), or the menu was hidden for want of room in between, which records nothing and can let the older
+    /// frame's pending callback admit it after the refusal. Requiring the shown frame's own stamp ([`Frame::refusals`])
+    /// to be the current count answers all of these alike, at the cost of one more Enter in the case where the screen
+    /// did still show the older frame.
     ///
     /// "Shown" is as exact as the admission is ([`Frames`]): a frame drawn after the refusal that a redraw hiding the
     /// menu replaced before it went up is still admitted, so the pick counts as shown though only the hidden menu was
     /// on screen. That needs a resize to hide the menu within a frame of the refusal's redraw and another to bring it
     /// back before the next key.
-    pub(crate) fn shown_again(&self, draft: &str, row: &SharedString) -> bool {
+    ///
+    /// `None` asks the same of a menu that highlights nothing, which the agent leaves open by withdrawing the last
+    /// matching row: a moved default refused over that view has no row to wait for ([`MovedDefault::seen`]).
+    pub(crate) fn shown_again(&self, draft: &str, row: Option<&SharedString>) -> bool {
         self.presented.0.borrow().as_ref().is_some_and(|frame| {
             frame.refusals == self.refusals.get()
                 && frame.rows.draft == draft
-                && frame.rows.highlighted.as_ref() == Some(row)
+                && frame.rows.highlighted.as_ref() == row
         })
     }
 
@@ -1580,6 +1584,11 @@ impl Slash {
     /// current choice, say): Enter may refuse the row the user saw but never run another in its place (R-2TZ5M). A frame
     /// for another draft says nothing, so with none for `draft` at all (nothing drawn since the edit, which a real key
     /// never meets, as GPUI draws first) the row counts as in view: early input acts as delivered (R-5NHH8).
+    ///
+    /// While a refused moved default stands over `draft` ([`Slash::moved_default`]), the shown frame must also have
+    /// been drawn after the refusal ([`Frame::refusals`]). The agent can put the first default back before the frame
+    /// with the note is admitted as shown. The frame from before the refusal then still matches the live default, while
+    /// the screen may show the note over the other row, and Enter would send past it.
     pub(crate) fn in_view(&self, draft: &str, row: &SharedString) -> bool {
         let in_view = |frames: &Frames, highlighted: bool| {
             frames
@@ -1592,15 +1601,36 @@ impl Slash {
                         && (!highlighted || frame.rows.highlighted.as_ref() == Some(row))
                 })
         };
-        in_view(&self.presented, true) && in_view(&self.drawn, false)
+        in_view(&self.presented, true)
+            && in_view(&self.drawn, false)
+            && !self.moved_default_unanswered(draft, Some(row))
+    }
+
+    /// Whether a refused moved default ([`Slash::moved_default`]) stands over `draft` and no frame drawn since the
+    /// refusal, and shown, has drawn the live default `live` highlighted, or no row with `None`
+    /// ([`Slash::shown_again`]). Until one has, the screen can still say "Choose again" over other rows, so Enter and
+    /// Tab may not act on a default the agent put back, and Enter may not read the draft as typed once the agent has
+    /// withdrawn every row (R-51AQN). Unlike [`Slash::moved_default_held`] it does not ask whether the row is the one
+    /// the user saw: once the screen has caught up, whatever it shows is what a key acts on (R-DT3YT).
+    pub(crate) fn moved_default_unanswered(
+        &self,
+        draft: &str,
+        live: Option<&SharedString>,
+    ) -> bool {
+        self.moved_default
+            .as_ref()
+            .is_some_and(|moved| moved.draft == draft)
+            && !self.shown_again(draft, live)
     }
 
     /// Why no key acts on the default `live` over `draft` when [`Slash::in_view`] says no: `Some` when it moved since
-    /// the frame on screen, which drew another row highlighted (or none), and `None` when it is only out of view (that
-    /// frame drew it highlighted, or no frame for `draft` has gone up yet, so nothing on screen showed another row).
-    /// The two get different answers (R-51AQN): a moved default is refused with a note asking the user to choose
-    /// again, since what they saw highlighted is not what the key would act on (R-2TZ5M), while one the wheel scrolled
-    /// away is brought back into view without a word, the row the user saw being still the one a key will act on.
+    /// the frame on screen, which drew another row highlighted (or none), and `None` when that frame drew it
+    /// highlighted (it is only out of view, or a refusal's note is still up and the only shown frame of this default,
+    /// new or restored, is from before that refusal) or no frame for `draft` has gone up yet, so nothing on screen
+    /// showed another row. The two get different answers (R-51AQN): a moved default is refused with a note asking the
+    /// user to choose again, since what they saw highlighted is not what the key would act on (R-2TZ5M), while one the
+    /// wheel scrolled away is brought back into view without a word, the row the user saw being still the one a key
+    /// will act on.
     pub(crate) fn moved_default_over(
         &self,
         draft: &str,
@@ -1614,21 +1644,18 @@ impl Slash {
     }
 
     /// Whether a refused moved default ([`Slash::moved_default`]) still stands over `draft`, with `live` the row the
-    /// live rows highlight by default now. It stands until the live default is again the row the user saw and a shown
-    /// frame for `draft` has drawn that row highlighted, that is until Enter would run the row the user saw. A shown
-    /// frame of the new default does not end it: Enter then runs that default (R-DT3YT, on what is now on screen), and
-    /// running it ends the note with the draft, but the note itself must not vanish in the very frame it first goes up
-    /// in, which is a frame showing the new default.
+    /// live rows highlight by default now. It stands until the live default is again the row the user saw and a frame
+    /// drawn after the refusal, and shown, has drawn that row highlighted ([`Slash::shown_again`]), that is until Enter
+    /// would run the row the user saw. A user who saw no row highlighted waits the same way for a frame with none. The
+    /// frame from before the refusal drew the same too, but it does not count: the note would go in the draw that
+    /// restores the row, before the user could see either. A shown frame of the new default does not end it: Enter then
+    /// runs that default (R-DT3YT, on what is now on screen), and running it ends the note with the draft, but the note
+    /// itself must not vanish in the very frame it first goes up in, which is a frame showing the new default.
     pub(crate) fn moved_default_held(&self, draft: &str, live: Option<&SharedString>) -> bool {
         self.moved_default
             .as_ref()
             .filter(|moved| moved.draft == draft)
-            .is_some_and(|moved| {
-                let shown_again = self.presented.0.borrow().as_ref().is_some_and(|frame| {
-                    frame.rows.draft == draft && frame.rows.highlighted.as_ref() == live
-                });
-                moved.seen.as_ref() != live || !shown_again
-            })
+            .is_some_and(|moved| moved.seen.as_ref() != live || !self.shown_again(draft, live))
     }
 
     /// The ids of the rows the latest shown frame for `draft` had wholly in view, for tests; `None` when no frame for
@@ -1799,8 +1826,8 @@ pub(crate) struct Frame {
     viewport: Bounds<Pixels>,
     /// [`Slash::refusals`] when the frame was drawn. A frame drawn after a refusal differs from every frame drawn
     /// before it even when it draws the same rows, so the recorder never takes it for a repeat and always learns when
-    /// it is shown, and a shown frame tells by this alone whether it can show a refused pick back
-    /// ([`Slash::shown_again`]).
+    /// it is shown, and a shown frame tells by this alone whether it can show a refused pick or a restored default
+    /// back ([`Slash::shown_again`]).
     refusals: u64,
     /// [`Slash::placement`] for this frame. Like the refusal stamp it is part of the comparison with the last frame, so a
     /// menu whose rows are back where the shown frame has them, after moving or being hidden, still learns when it is
@@ -2017,11 +2044,10 @@ impl SlashMenu {
     /// come from the same state of the view.
     ///
     /// Every admission redraws the [`DirectAgentView`]. Its render retires a note once the frame on screen agrees with it
-    /// again (R-51AQN: a moved default's note ends when a shown frame draws the seen row highlighted again, a relisted
-    /// pick's when a frame drawn after the refusal and shown draws it highlighted), and a frame going up is not itself
-    /// a change GPUI redraws for, so without this the note stood until unrelated input or output redrew the window. A
-    /// turn's once-a-second redraw adds nothing to this: its menu frame repeats the one recorded, asks for no callback,
-    /// and so admits nothing.
+    /// again (R-51AQN: a moved default's note and a relisted pick's both end when a frame drawn after the refusal and
+    /// shown draws the row highlighted again), and a frame going up is not itself a change GPUI redraws for, so without
+    /// this the note stood until unrelated input or output redrew the window. A turn's once-a-second redraw adds
+    /// nothing to this: its menu frame repeats the one recorded, asks for no callback, and so admits nothing.
     fn recorder(
         &self,
         rows: Rows,
@@ -2071,9 +2097,9 @@ impl SlashMenu {
             // drawn but not to the shown one still asks: the callback below can have refused that frame (the wheel
             // moved first, even past an edge the redraw clamps back), and a redraw equal to it is then the only frame
             // left to admit it. Skipping it left the shown frame stale for good, and Enter refusing a default in plain
-            // view. The refusal stamp is part of the comparison: the frame that shows a refused pick back can draw the
-            // same rows as one from before the refusal (a menu hidden for want of room, then shown again unchanged),
-            // and taking it for a repeat left the note up and Enter refusing a pick in view.
+            // view. The refusal stamp is part of the comparison: the frame that shows a refused pick or a restored
+            // default back can draw the same rows as one from before the refusal (a menu hidden for want of room, then
+            // shown again unchanged), and taking it for a repeat left the note up and Enter refusing a row in view.
             if drawn.0.borrow().as_ref() == Some(&frame)
                 && presented.0.borrow().as_ref() == Some(&frame)
             {
@@ -2132,13 +2158,13 @@ impl SlashMenu {
                 *shown = Some(admitted);
                 drop(shown);
                 // GPUI draws only a window something changed, and nothing else changes when a frame goes up: without
-                // this the view never re-reads the record, and a note it retires on a shown frame stays beside a row
-                // it no longer applies to until unrelated input or output redraws the window. Every admission asks,
-                // not only one that changes the shown draft or highlight: a relisted pick's note also ends on a shown
-                // frame stamped after its refusal ([`Slash::shown_again`]), which can repeat the highlight of a frame
-                // from before the refusal. The redraw does not loop: the menu frame it draws repeats this
-                // one, so it either asks nothing more (equal to both records) or, after a wheel-narrowed admission,
-                // admits that frame whole once, and the redraw for that is equal to both.
+                // this the view never re-reads the record, and a note it retires on a shown frame stays beside a row it
+                // no longer applies to until unrelated input or output redraws the window. Every admission asks, not
+                // only one that changes the shown draft or highlight: a relisted pick's or a restored default's note
+                // also ends on a shown frame stamped after its refusal ([`Slash::shown_again`]), which can repeat the
+                // highlight of a frame from before the refusal. The redraw does not loop: the menu frame it draws
+                // repeats this one, so it either asks nothing more (equal to both records) or, after a wheel-narrowed
+                // admission, admits that frame whole once, and the redraw for that is equal to both.
                 let _ = view.update(cx, |_, cx| cx.notify());
             });
         }
