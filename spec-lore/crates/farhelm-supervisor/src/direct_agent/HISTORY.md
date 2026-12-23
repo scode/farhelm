@@ -358,6 +358,12 @@ cited rule; nothing here is a current rule.
   the approved guard covers a live ready session. The maintainer confirmed the guard at triage and the wording at
   planning (2026-12-22). Source: triage outcome `trailing-acp-max-open-tools-eviction-forgets-action.md`, plan
   acp-max-open-tools-eviction-guard.
+- 2026-12-23 (R-2G0T3): the rule now says why a permission request's `rawInput` and `_meta` are ignored, and accepts
+  that what an agent puts only there is not shown before Allow. It already said they never count, but the reason was
+  only in a code comment, so a review could not tell an accepted gap from an oversight. No behavior changes. The
+  maintainer confirmed recording the reason and the gap at triage (2026-12-22), instead of showing those fields or
+  cancelling such requests. Source: triage outcome `trailing-acp-permission-ignores-raw-input-meta.md`, plan
+  acp-raw-input-meta-spec-rationale.
 
 ## Direct-agent timing
 

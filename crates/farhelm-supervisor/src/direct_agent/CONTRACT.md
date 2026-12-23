@@ -626,8 +626,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   not while a conversation clear runs, clears kept actions and engages the lost-tool-state guard alongside its warning;
   evicting a running call past 256 there also engages it, keeping the remaining tracked calls' actions intact); a gap in
   a ready session retires unanswered mode and setting changes with a warning, a switch to a mode that does not ask
-  counting as made (older checkpoints, title mismatch, and post-gap read in detail). Omit optional times before refusing
-  an otherwise admissible request for size.
+  counting as made (older checkpoints, title mismatch, post-gap read, and ignored `rawInput` and `_meta` in detail).
+  Omit optional times before refusing an otherwise admissible request for size.
 
 **The protocol**
 
@@ -1067,10 +1067,13 @@ A request carries the whole action it asks about beside its options: the title, 
 command), as the agent gave them, except that a diff drops identical lines around its change as R-BGGMT sets out, and
 never cut to the transcript's event bound, so a viewer needs nothing from the transcript, whose copy of the call may be
 cut or trimmed away. Only the display fields ACP defines count (the title, content and locations); `rawInput` and
-`_meta` never do. A field the request leaves out is what the agent last reported for that call while it runs (for the
-title, the call's own title, below); the driver keeps each running call's action whole for this, at most 256 KiB for one
-call and 512 KiB for all of them, and a call past either keeps none. So a whole-file diff of a large file fits when its
-change is small, and one whose kept lines pass the bounds is cancelled.
+`_meta` never do. `rawInput` has an agent-private schema that Farhelm cannot render faithfully (R-K9N6P), and `_meta`
+carries vendor metadata routinely sent alongside standard display fields, so a request that carries either is not
+cancelled for it. Accepted gap: action parameters placed solely in `rawInput` or `_meta` (without appearing in the
+title, content or locations) are not shown before Allow. A field the request leaves out is what the agent last reported
+for that call while it runs (for the title, the call's own title, below); the driver keeps each running call's action
+whole for this, at most 256 KiB for one call and 512 KiB for all of them, and a call past either keeps none. So a
+whole-file diff of a large file fits when its change is small, and one whose kept lines pass the bounds is cancelled.
 
 A call's own title is the one the agent's `tool_call` and `tool_call_update` messages last gave it, or, for a call no
 such message has given a non-empty title (one a request started, say), the first title a held request gives it, since
