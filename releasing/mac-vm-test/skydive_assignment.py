@@ -298,6 +298,10 @@ The first helper runs immediately. For each later helper, “run” means click 
 once at that step. No Terminal switches needed. Wait out Busy and read each result before continuing. Require OK
 unless another signal is named. Complete ends helper work only. Use Move panel if it covers a control.
 Stop if the panel disappears unexpectedly, takes focus or shows a different assignment or step.
+Click the center without modifiers, beyond double-click speed. Only if a single click newly changes its button
+to “Not sent ·” with the same step, without Busy, wait two seconds. Recheck title, focus, assignment and
+that exact rejection, then click that button once more. Never repeat the preceding gesture or product action.
+Stop on a second rejection or uncertainty. An unchanged button alone is not proof of rejection.
 
 {actions}{fallback_paths(pair, checks, local + ('/p2' if p2 else '/trial'))}
 
