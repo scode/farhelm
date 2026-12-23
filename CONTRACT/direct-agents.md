@@ -28,17 +28,18 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 
 - R-P2FZ3: The surface is local and terminal-styled: flat monospace rows in the terminal palette, a 2-cell status
   gutter, each sent prompt on a full-width tinted band, collapsible tool, thought and recording rows (R-MQKCY) that take
-  one line while folded, and one activity line pinned above the prompt editor with the agent's state or current
-  operation, plan progress (`plan n/m`) and elapsed time. Its spinner moves while the agent works or a prompt is on its
-  way to an idle agent, and a steady mark stands in while a request waits (when nothing moves is in detail). Each
-  uninterrupted stretch of thoughts and tool calls in a turn folds into one initially closed work-group row; inside an
-  open work group, consecutive successful reads and searches fold together. Manual folds stay put for retained thoughts,
-  calls, outer and inner groups, and recordings, even after a group loses its first members. A turn starts without a
-  divider. On a normal end, when the turn duration is known, a single uncut work group settles to
-  `Worked for <compact duration>` and split or cut-start work shows `Turn <compact duration>` on the last group
-  (otherwise counts or `Thinking details` remain); a plain reply with no work leaves no completion row, and a normal
-  stop known to have had neither work nor reply leaves a quiet `Turn complete` row (with compact duration when known,
-  e.g. `Turn complete · 4s`). Other endings and a lost connection say what happened.
+  one line while folded, and one activity line pinned above the prompt editor showing the agent's state with the open
+  turn's elapsed time beside it (labeled `turn` while waiting), the current operation, the selected unfinished tool
+  call's elapsed time beside its title after five seconds, and plan progress (`plan n/m`). Its spinner moves while the
+  agent works or a prompt is on its way to an idle agent, and a steady mark stands in while a request waits (when
+  nothing moves is in detail). Each uninterrupted stretch of thoughts and tool calls in a turn folds into one initially
+  closed work-group row; inside an open work group, consecutive successful reads and searches fold together. Manual
+  folds stay put for retained thoughts, calls, outer and inner groups, and recordings, even after a group loses its
+  first members. A turn starts without a divider. On a normal end, when the turn duration is known, a single uncut work
+  group settles to `Worked for <compact duration>` and split or cut-start work shows `Turn <compact duration>` on the
+  last group (otherwise counts or `Thinking details` remain); a plain reply with no work leaves no completion row, and a
+  normal stop known to have had neither work nor reply leaves a quiet `Turn complete` row (with compact duration when
+  known, e.g. `Turn complete · 4s`). Other endings and a lost connection say what happened.
 - R-MQKCY: A recording dictated into a prompt shows in the transcript as one line,
   `Voice prompt · <file name> · <m:ss>`. Opening it shows the instruction Farhelm inserted and the file's full path.
   Fold only an instruction Farhelm recorded inserting and the user left unedited. Everything else in the prompt stays
@@ -50,12 +51,14 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   old output by replay, recovery or display time. Use the session age buckets for replies, compact spans (zero-padded
   seconds under 1 hour and seconds omitted at 1 hour and above: `0s`, `48s`, `1m 00s`, `1m 03s`, `1h 02m`) for frozen
   turn durations on settled work-group headers (`Worked for …`, `Turn …`) and quiet empty-turn completion rows
-  (`Turn complete · …`), and `m:ss` or `h:mm:ss` for running spans, individual tools, approval waits, and abnormal stop
-  rows. Outer work groups carry the turn's frozen elapsed time (never summed tool time); inner exploration groups have
-  no group timer and expanded drawers show each tool's own time. Expose current values and exact reply times on demand
-  to assistive technology without announcing each tick. Omit spans with lost continuity, unavailable starts, inverted
-  completion times or tools first seen complete. Trimming a row alone never invalidates a retained start. Clock skew and
-  unusable clocks are covered in detail.
+  (`Turn complete · …`), whole seconds rounded down in unpadded units with none dropped (`0s`, `59s`, `1m 5s`,
+  `1h 0m 0s`, `25h 0m 0s`) for the pinned activity line's turn time and its tool call time, which shows from 6 seconds,
+  and `m:ss` or `h:mm:ss` for tool drawers, approval waits, and abnormal stop rows. Outer work groups carry the turn's
+  frozen elapsed time (never summed tool time); inner exploration groups have no group timer and expanded drawers show
+  each tool's own time. Expose current values and exact reply times on demand to assistive technology without announcing
+  each tick. Omit spans with lost continuity, unavailable starts, inverted completion times or tools first seen
+  complete. Trimming a row alone never invalidates a retained start. Clock skew and unusable clocks are covered in
+  detail.
 - R-0STE1: The surface shows connecting, starting, ready, or failed-to-start status with a distinct ready transition
   (`/clear` and lost connection in detail).
 - R-N40W8: A pending permission request pins above the editor showing the exact untruncated action and options; keys and
@@ -190,13 +193,24 @@ connection each say so in their own words.
 The activity line sits outside the transcript, directly above the recording status, permission request, warnings and
 editor, and stays in place between turns. The pane has no other status header or turn clock. For a ready agent a pending
 permission request comes first, whether or not a turn is open. With an open turn the line then shows what the harness
-reports: the latest known unfinished tool action, then thinking if that is the current activity, and otherwise
-`Working`. A prompt submitted to an idle agent shows `Sending`, with no elapsed time, from the next frame until its turn
-starts, a permission request arrives, the host queues or refuses it, or the agent or the connection stops (lost agent
-output can end it early, R-F20D9). The spinner keeps moving through quiet stretches. A steady mark replaces it while a
-request waits. The spinner stands still under reduced motion (R-XNP4W) and while the window is unfocused or hidden
-(R-4WW0S), and goes when the turn ends or the connection drops. Farhelm generates no summaries and carries no claim of
-current activity across missing output (R-F20D9).
+reports: the latest known unfinished tool action, then thinking if that is the current activity, and otherwise `Working`
+alone.
+
+The turn's elapsed time comes right after the status, where the user already looks for the spinner: `Working (1m 5s)`,
+then `Working (1m 5s) · run cargo test` or `Working (1m 5s) · Thinking`. When it is unknown the action follows `Working`
+directly. A waiting request says what the time is of, `Waiting for your answer · turn 1m 42s`, since the ask bar shows
+how long the request itself has waited. Without a known time, or between turns, `turn` goes too. No second turn clock
+stands at the right edge. A tool call that has been open for six seconds or more shows its own time after its title,
+`run cargo test (38s)`, so a slow command stands out. In a pane too narrow for all of it the line shortens, and can
+leave the tool time out (R-F20D9). The line never times sending, thinking, working or silence. The last three have no
+reliable start to measure from. While a request waits, the tool action and its time make way for it.
+
+A prompt submitted to an idle agent shows `Sending`, with no elapsed time, from the next frame until its turn starts, a
+permission request arrives, the host queues or refuses it, or the agent or the connection stops (lost agent output can
+end it early, R-F20D9). The spinner keeps moving through quiet stretches. A steady mark replaces it while a request
+waits. The spinner stands still under reduced motion (R-XNP4W) and while the window is unfocused or hidden (R-4WW0S),
+and goes when the turn ends or the connection drops. Farhelm generates no summaries and carries no claim of current
+activity across missing output (R-F20D9).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::the_approved_examples_get_the_headings_they_were_approved_with,
@@ -205,6 +219,9 @@ test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::only_a_turn_wit
 test:crates/gui/farhelm-gui/src/direct_agent/tests/work.rs::choices_made_during_the_retry_outlast_the_turn_a_reattach_and_the_outer_row,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::recordings_keep_their_folds_and_scroll_anchors,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/pinned_time.rs::one_turn_reads_as_the_approved_frames,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/pinned_time.rs::a_waiting_request_labels_the_turns_time,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/pinned_time.rs::a_narrow_line_keeps_the_time_the_counts_and_the_plan,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_reserves_room_for_the_count_clock_and_plan,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_stays_directly_above_the_prompt_controls,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_to_an_idle_agent_reads_sending_until_its_turn_starts,
@@ -256,11 +273,13 @@ reads `<1m`, then whole minutes, hours or days rounded down. A future reply read
 
 Measure a turn from its start to its end, including time waiting for an answer. Two tools running for the same ten
 seconds add ten seconds to the turn. Measure each tool from its first start to its first finish. A repeated report of a
-running call doesn't restart it. A call first reported complete has no measured duration. Expanding a group shows each
-call's own time so a pause between reads doesn't count as time spent reading. The header of a finished turn's work says
-how long the turn took, waits included, and never how long the agent thought or its tools ran. Measure a permission wait
-from the request to its resolution. A gap can cause Farhelm to withdraw a request without the user answering it. Show
-that as a withdrawal.
+running call doesn't restart it. A call first reported complete has no measured duration. The time beside the pinned
+activity line's current tool call is that call's own, from 6,000 ms on: an older call carried into a newer turn shows
+its real age, not the turn's, and calls that run at the same time are never summed. When a newer report puts another
+call on the line, the time changes with it. Expanding a group shows each call's own time so a pause between reads
+doesn't count as time spent reading. The header of a finished turn's work says how long the turn took, waits included,
+and never how long the agent thought or its tools ran. Measure a permission wait from the request to its resolution. A
+gap can cause Farhelm to withdraw a request without the user answering it. Show that as a withdrawal.
 
 Use live supervisor observations (R-MG4R6). On reattach, including after a supervisor restart, keep the times the host
 retained. Observations outside the last checkpoint can be lost. Neither loading history nor catching up on old output
@@ -269,10 +288,11 @@ drops the original rows. Tool times depend on the bounded history. If the start 
 Once lost output makes a turn uncertain, omit its time through completion even if the gap notice itself has since
 disappeared.
 
-A zero start (`started_at_ms == 0`) is unknown. A live start ahead of the viewer's clock reads `0:00`. If the viewer's
-clock is unusable (at or before the Unix epoch), omit reply ages and their hovers and all live counts. Frozen spans are
-independent of the viewer's clock. Omit them if either endpoint is missing or the end precedes the start. Equal known
-endpoints give `0:00`, or `0s` where the span is compact.
+A zero start (`started_at_ms == 0`) is unknown. A live start ahead of the viewer's clock reads `0:00` (or `0s` on the
+pinned activity line, where a future tool start stays below the five-second threshold and omits its time). If the
+viewer's clock is unusable (at or before the Unix epoch), omit reply ages and their hovers and all live counts. Frozen
+spans are independent of the viewer's clock. Omit them if either endpoint is missing or the end precedes the start.
+Equal known endpoints give `0:00`, or `0s` where the span is compact.
 
 For each time, assistive technology can read what it measures and the current displayed value on demand (R-R6TZG). This
 includes live waits and elapsed work, frozen durations, relative reply ages and exact local reply times.
@@ -283,6 +303,12 @@ test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_reply_ages_from_it
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_same_cut_history_can_have_a_continuous_or_an_uncertain_turn,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_running_tool_keeps_its_first_start_and_first_finish,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_withdrawn_approval_can_time_the_wait_across_a_cut,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/pinned_time.rs::the_turns_time_keeps_every_unit_unpadded,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/pinned_time.rs::a_tool_calls_time_starts_at_six_whole_seconds,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/pinned_time.rs::only_a_usable_start_counts,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/pinned_time.rs::the_time_follows_the_call_the_line_names,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/pinned_time.rs::lost_output_takes_the_times_until_a_new_start,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/pinned_time.rs::time_away_is_part_of_both_times,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::elapsed_work_and_reply_age_are_readable_without_announcing_ticks,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::only_disclosed_reads_show_their_durations, review
 

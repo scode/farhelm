@@ -566,5 +566,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-23 (R-9AFFA, R-NZ6AQ): a selection survives a new summary on a work-group header above it. The header changes
   with every call, so the older rule, where any change above drops the selection, made copying an error out of running
   work nearly impossible. Source: executor decision after the code review in the same plan.
+- 2026-12-23 (R-F20D9): with the turn's time beside the status, a pane too narrow for everything drops `Working` before
+  the tool call's time, and that before it shrinks the text. The spinner and the time already say that the agent works,
+  while the counts, the plan and the turn's time are what the user came to read. This supersedes the 2026-12-22 fit,
+  which cut the action and then shrank the text. Keeping eight columns of the action rather than five is an executor
+  decision, matching the shortest readable name of a work group. Source: `efforts/direct-agent-experience.md` ("Elapsed
+  time beside the spinner"), plan `direct-agent-pinned-turn-time`.
 
 retired: R-89Q4W

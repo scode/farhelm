@@ -80,9 +80,10 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   known). Answered asks leave one line, queued/`sending…` rows show host-queued and in-flight prompts, startup notices
   hide on ready/lost, and closed surfaces replace the editor with a calm status line. While connected, the activity line
   above the editor shows a ready agent's waiting request, else a running turn's current operation, else `Sending` for a
-  prompt on its way to an idle agent, on one line, else `● Ready`. Shrink permission details before scrolling options to
-  keep the draft visible. For R-3WY57's reply ages and live and frozen turn, tool and approval times, use one shared
-  clock at a time and expose values on demand (detail).
+  prompt on its way to an idle agent, on one line, else `● Ready`, with the open turn's time beside its status and a
+  selected tool call's time after five seconds (detail). Shrink permission details before scrolling options to keep the
+  draft visible. For R-3WY57's reply ages and live and frozen turn, tool and approval times, use one shared clock at a
+  time and expose values on demand (detail).
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
@@ -563,13 +564,31 @@ running turn.
   calls, so a repeated start neither counts twice nor resurfaces after a finish. An output gap or other lost-continuity
   signal (`OutputLost`, `TurnUncertain`, R-MG4R6) invalidates earlier activity until fresh evidence arrives. Count the
   other distinct unfinished calls as `(+N more)`. A tool announcement alone establishes neither execution nor
-  parallelism. Truncate the action as needed so the count, elapsed clock and `plan n/m` fit even at the pane's 320 px
-  floor. If the action would still disappear, reduce the activity line's text size. The turn number is only in the
-  accessible name.
+  parallelism. The turn number is only in the accessible name.
 - Show `Thinking` only while a thought is the open turn's newest activity. A reply, gap or later tool event, including
   an update or finish applied in place to an earlier row, ends that indication. Plan updates and ordinary notices don't
   interrupt a thought.
-- With only the open turn known, show `Working`.
+- With only the open turn known, show `Working` alone.
+
+Draw a running turn's line from the left edge as status, turn time, action, tool time, `(+N more)` and `· plan n/m`,
+with `Working` before every action: `⠴ Working (1m 38s) · run cargo test (38s) (+2 more) · plan 3/7`. While a request
+waits it reads `◆ Waiting for your answer · turn 1m 42s · plan 3/7`. Leave out what isn't known, with its parentheses or
+`· turn`, so an unlabeled tool time never takes the turn time's place (`Working · run cargo test (6s)`). The tool time
+is that of the call the line names (R-3WY57), from 6,000 ms on.
+
+The line keeps one fixed height and everything on it stays readable down to the pane's 320 px floor and up to the
+largest text size. First end a long action with `…`, keeping its first few letters. If that isn't enough, give up in
+this order:
+
+1. Shorten the status beside the turn's time: drop `Working` (`⠹ (1m 5s) · run …`), or shorten the request to
+   `◆ Waiting · turn 1m 42s`. Keep the words when the turn's time is unknown, or the line would start with a stray
+   separator.
+2. Leave out the tool time.
+3. Reduce the line's text size in whole points, down to the smallest supported.
+
+Choose among them by measured text, with room for the widest time in the current units (`59s`, `59m 59s`, and
+`9h 59m 59s` with as many hour digits as the time has), so ticking seconds don't switch the form back and forth. The
+accessible name keeps the full words throughout.
 
 With no turn and no waiting request, show `Sending` while a prompt sent on this attachment is on its way to the agent
 rather than its queue, or a prompt's echo has arrived without its turn. Go by the queue the supervisor last reported,
@@ -581,23 +600,26 @@ Show each completed reply block's age (R-3WY57) with the session list's buckets 
 help via `components::with_hover_help`. Use `local_time::stamp` with whole Unix seconds and the viewer's zone read once
 per draw (R-SAQ39, R-Y3VKS).
 
-Show elapsed turn time on the running activity line and freeze it on the turn's work, as above. A normal end leaves a
-row of its own only when the turn has neither work nor a reply to show: a quiet `Turn complete`, with the time if it is
-known. A turn that lost output or whose start is cut away gets none, since what is missing may be what it did. A
+Show elapsed turn time beside the activity line's status and freeze it on the turn's work, as above. A normal end leaves
+a row of its own only when the turn has neither work nor a reply to show: a quiet `Turn complete`, with the time if it
+is known. A turn that lost output or whose start is cut away gets none, since what is missing may be what it did. A
 cancelled, refused, limited or failed turn always leaves one, in its own words and color. A turn's start draws no row,
 so it never counts as a new line (R-Q76YA). Show each tool's time on its drawer, including inside an expanded
 exploration group, which has no timer. The ask bar shows `waiting` with the time since the request and the one-line
 answer or withdrawal shows `waited` with the frozen duration. Use R-3WY57's compact spans on work groups and
-`Turn complete`, and `m:ss` or `h:mm:ss` everywhere else. Apply R-3WY57's omissions for unavailable times, backwards
-endpoints, lost continuity and calls first seen complete. A trim matters only if it costs a needed observation. Ticks
-leave the highlighted answer and the 400 ms guard alone (R-K1HWE).
+`Turn complete`, its unpadded units for both times on the activity line, and `m:ss` or `h:mm:ss` everywhere else. Apply
+R-3WY57's omissions for unavailable times, backwards endpoints, lost continuity and calls first seen complete. A trim
+matters only if it costs a needed observation. Ticks leave the highlighted answer and the 400 ms guard alone (R-K1HWE).
 
 Hold one `ticker::Clock` for the view (R-6JJR1, R-S3PJN). Use `every_second` while showing any running count (a
-listening dictation's included, R-EF4P7), refreshing reply ages with it. Otherwise use the 30-second `clock` while
-showing ages. Count running turns, tools and approval waits only while the stream is live, since the view can't learn of
-their end otherwise. Reply ages go on. Hold neither clock for frozen durations alone, once retired, or while the surface
-is hidden or parked. Give each time an accessible label with its kind and current value, including the exact local time
-alongside a reply age. Keep ticks out of live announcements (R-R6TZG).
+listening dictation's included, R-EF4P7), refreshing reply ages with it. A dated call on the activity line needs it from
+its start, before its time shows: with the turn uncertain, the work folded and motion reduced, nothing else draws the
+frame that first shows it. An unknown start doesn't. Otherwise use the 30-second `clock` while showing ages. Count
+running turns, tools and approval waits only while the stream is live, since the view can't learn of their end
+otherwise. Reply ages go on. Hold neither clock for frozen durations alone, once retired, or while the surface is hidden
+or parked. Give each time an accessible label with its kind and current value, including the exact local time alongside
+a reply age. On the activity line those are `Turn elapsed 1m 5s` and `Current tool elapsed 6s`, apart from the line's
+own name. Keep ticks out of live announcements (R-R6TZG).
 
 The activity line's dots step with the shared running pulse, four a second. Hold its handle only while the line of a
 live, drawn and not inert surface is working with no request waiting or shows `Sending`. The reconnect card holds its
@@ -636,6 +658,18 @@ test:tests.rs::a_stopped_stream_reads_not_connected_until_the_user_reconnects,
 test:tests.rs::a_closed_agent_keeps_its_own_words_after_the_stream_stops,
 test:tests.rs::only_disclosed_reads_show_their_durations,
 test:tests.rs::the_activity_line_names_the_latest_action_across_prompts,
+test:tests/pinned_time.rs::one_turn_reads_as_the_approved_frames,
+test:tests/pinned_time.rs::a_tool_calls_time_appears_after_five_seconds_by_itself,
+test:tests/pinned_time.rs::only_a_usable_start_counts,
+test:tests/pinned_time.rs::the_time_follows_the_call_the_line_names,
+test:tests/pinned_time.rs::lost_output_takes_the_times_until_a_new_start,
+test:tests/pinned_time.rs::a_waiting_request_labels_the_turns_time,
+test:tests/pinned_time.rs::both_times_go_when_the_turn_or_the_stream_ends,
+test:tests/pinned_time.rs::the_drawer_and_the_line_time_a_call_apart,
+test:tests/pinned_time.rs::a_narrow_line_keeps_the_time_the_counts_and_the_plan,
+test:tests/pinned_time.rs::a_narrow_line_without_the_turns_time_keeps_working,
+test:tests/pinned_time.rs::odd_titles_leave_the_rest_of_the_line_whole,
+test:tests/pinned_time.rs::ticking_never_changes_the_lines_form,
 test:tests.rs::the_activity_line_reserves_room_for_the_count_clock_and_plan,
 test:tests.rs::the_activity_line_stays_directly_above_the_prompt_controls,
 test:tests.rs::a_prompt_to_an_idle_agent_reads_sending_until_its_turn_starts,

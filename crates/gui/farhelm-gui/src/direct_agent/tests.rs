@@ -55,6 +55,7 @@ use crate::terminal::{CellMetrics, text_size};
 use crate::test_support::{self, advance, click, keys, settle};
 use crate::{focus, root};
 
+mod pinned_time;
 mod tables;
 pub(crate) mod work;
 
@@ -26574,8 +26575,8 @@ fn the_startup_state_and_catch_up_line_reach_assistive_technology(cx: &mut TestA
     );
     let drawn = h.activity_painted();
     assert!(
-        drawn.starts_with(&moving("Working · plan 1/2 ")) && drawn.contains(':'),
-        "the premise: elapsed time follows the operation and plan: {drawn:?}"
+        drawn.starts_with(&moving("Working (")) && drawn.ends_with("s) · plan 1/2"),
+        "the premise: elapsed time follows the status: {drawn:?}"
     );
     advance(h.cx, Duration::from_secs(2));
     assert_ne!(h.activity_painted(), drawn, "the drawn time ticked");
@@ -26669,9 +26670,10 @@ fn the_activity_line_names_the_latest_action_across_prompts(cx: &mut TestAppCont
     assert_eq!(name(&mut h), "Turn 2 · read");
 }
 
-/// A long title can push the clock and plan out of the pane. At the pane floor the default text size still
-/// fits. Even at the largest setting the whole suffix stays visible. Widening restores the chosen size
-/// in the same frame. Only the accessible name carries the turn number, even with room to spare.
+/// A long title can push the count and plan out of the pane, and used to take the clock with them. At the pane floor
+/// the turn's clock, the start of the action and the whole suffix stay in view, side by side, at the default text size
+/// and at the largest. Widening restores the chosen size in the same frame. Only the accessible name carries the turn
+/// number, even with room to spare.
 #[test]
 fn the_activity_line_reserves_room_for_the_count_clock_and_plan() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -26725,26 +26727,16 @@ fn the_activity_line_reserves_room_for_the_count_clock_and_plan() {
             test_support::bounds(h.cx, ACTIVITY_LINE_ID).size.width,
             px(320.)
         );
-        let cell = h.read(|view, cx| {
-            assert_eq!(view.text_size(), crate::terminal::TextSize::DEFAULT);
-            CellMetrics::measure(view.text_size(), cx)
-                .unwrap()
-                .char_width()
-        });
+        h.read(|view, _| assert_eq!(view.text_size(), crate::terminal::TextSize::DEFAULT));
         let ordinary =
             crate::session_list::tests::texts_within(&test_support::frame(h.cx), ACTIVITY_LINE_ID);
-        assert!(
-            ordinary
-                .iter()
-                .any(|line| line.text.starts_with(&moving("read")))
-        );
+        assert!(ordinary.iter().any(|line| line.text.starts_with("read")));
         let tail = ordinary
             .iter()
             .find(|line| line.text.contains("(+1 more)"))
             .unwrap();
         assert!(tail.text.ends_with(" · plan 0/1"));
         assert!(tail.visible_bounds.size.width + px(0.5) >= tail.bounds.size.width);
-        assert!((tail.bounds.size.width - cell * tail.text.chars().count() as f32).abs() <= px(2.));
         h.cx.update(|_, cx| text_size::step(14, cx));
         settle(h.cx);
         assert_eq!(
@@ -26764,17 +26756,18 @@ fn the_activity_line_reserves_room_for_the_count_clock_and_plan() {
             .find(|line| line.text.contains("(+1 more)"))
             .unwrap();
         assert!(suffix.text.ends_with(" · plan 0/1"));
-        let clock = texts.iter().find(|line| line.text.contains(':')).unwrap();
-        assert!(suffix.bounds.right() <= clock.bounds.left() + px(1.));
-        assert!((clock.bounds.right() - (activity.right() - px(8.))).abs() <= px(1.));
+        let spinner = &texts[0];
+        let clock = texts.iter().find(|line| line.text == " (0s)").unwrap();
+        assert!((clock.bounds.left() - spinner.bounds.right()).abs() <= px(1.));
         assert!(clock.visible_bounds.size.width + px(0.5) >= clock.bounds.size.width);
         assert!(suffix.bounds.right() <= activity.right());
         assert!(suffix.bounds.left() > activity.left());
         assert!(suffix.visible_bounds.size.width + px(0.5) >= suffix.bounds.size.width);
         let action = texts
             .iter()
-            .find(|line| line.text.starts_with(&moving("rea")))
+            .find(|line| line.text.starts_with("rea"))
             .unwrap();
+        assert!(action.bounds.left() >= clock.bounds.right() - px(1.));
         assert!(action.visible_bounds.right() <= suffix.bounds.left() + px(1.));
         assert_eq!(action.bounds.top(), suffix.bounds.top());
 
@@ -26786,10 +26779,7 @@ fn the_activity_line_reserves_room_for_the_count_clock_and_plan() {
         });
         let wide =
             crate::session_list::tests::texts_within(&test_support::frame(h.cx), ACTIVITY_LINE_ID);
-        assert!(
-            wide.iter()
-                .any(|line| line.text.starts_with(&moving("read")))
-        );
+        assert_eq!(wide[0].text, moving("Working"));
         let restored = wide
             .iter()
             .find(|line| line.text.contains("(+1 more)"))
@@ -26984,7 +26974,7 @@ fn a_prompt_sent_mid_turn_hands_over_without_standing_still(cx: &mut TestAppCont
     h.choose();
     let working = h.activity_painted();
     assert!(working.starts_with(&moving("Working")), "{working:?}");
-    assert!(working.contains("0:10"), "the premise: {working:?}");
+    assert!(working.contains("(10s)"), "the premise: {working:?}");
     h.submit("steer");
     assert_eq!(h.sent(), [send_prompt("steer")]);
     assert_eq!(
@@ -27379,7 +27369,7 @@ fn a_stopped_stream_reads_not_connected_until_the_user_reconnects(cx: &mut TestA
                 });
                 let shown = h.activity_painted();
                 assert!(
-                    shown.contains("plan 0/1") && shown.ends_with("0:10"),
+                    shown.contains("(10s)") && shown.ends_with("plan 0/1"),
                     "the premise: a plan and a clock to lose: {shown:?}"
                 );
                 stalled(h);
@@ -29753,7 +29743,7 @@ fn elapsed_work_and_reply_age_are_readable_without_announcing_ticks(cx: &mut Tes
     h.choose();
     assert!(h.editor_focused());
     h.check_times(&[
-        ("1:10", "Turn elapsed 1:10"),
+        ("1m 10s", "Turn elapsed 1m 10s"),
         ("0:22", "Tool elapsed 0:22"),
         ("waiting 0:03", "Approval waiting 0:03"),
         ("<1m", &format!("Reply age <1m · {stamp}")),
@@ -29763,7 +29753,7 @@ fn elapsed_work_and_reply_age_are_readable_without_announcing_ticks(cx: &mut Tes
     keys(h.cx, "down down");
     advance(h.cx, Duration::from_secs(1) - ASK_GUARD);
     h.check_times(&[
-        ("1:11", "Turn elapsed 1:11"),
+        ("1m 11s", "Turn elapsed 1m 11s"),
         ("0:23", "Tool elapsed 0:23"),
         ("waiting 0:04", "Approval waiting 0:04"),
         ("1m", &format!("Reply age 1m · {stamp}")),
@@ -29928,8 +29918,10 @@ fn an_inactive_surface_switches_between_one_clock_and_none(cx: &mut TestAppConte
     h.send(DirectAgentOutput::TurnUncertain { turn: 2 });
     h.present();
     assert_eq!(h.clock_handles(), (0, 1), "only the reply can still tick");
-    assert!(!h.activity_painted().contains(':'));
+    assert!(h.activity_painted().ends_with("Working"));
     h.send(timed_read("live", now + 28_000));
+    h.present();
+    assert_eq!(h.clock_handles(), (1, 0), "a call nobody opened counts too");
     h.open_work();
     h.present();
     h.check_times(&[("0:03", "Tool elapsed 0:03")]);

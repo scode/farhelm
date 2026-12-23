@@ -58,6 +58,8 @@ pub(super) enum Frame {
     Reads,
     Approval,
     VoiceApproval,
+    /// The approved command is still running, long enough for the activity line to show its time beside the turn's.
+    Running,
     Failure,
     Edit,
     Reply,
@@ -631,6 +633,7 @@ fn quota(frame: Frame, now: u64) -> Event {
         Frame::Parallel => 19,
         Frame::Reads => 24,
         Frame::Approval | Frame::VoiceApproval | Frame::VoiceQueued => 29,
+        Frame::Running => 41,
         Frame::Failure => 49,
         Frame::Edit => 58,
         Frame::Reply => 80,

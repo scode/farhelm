@@ -2250,6 +2250,11 @@ retired: R-0TFT7
 - 2026-12-23 (R-Z6HX9): the 2026-12-21 exception for copying a cut folded row now also covers a work group's header,
   which copies its whole summary where a narrow pane shortens it. The hold on a link that a toggle moves covers groups
   of both levels. Both follow from the earlier choices. Source: the same plan.
+- 2026-12-23 (R-P2FZ3, R-3WY57): the maintainer chose to put the turn's time right after `Working`, because at the right
+  edge of the pinned line it was too easy to miss, and to show the current tool call's own time once it exceeds five
+  seconds. Both use unpadded units (`1m 5s`) on that line only. This supersedes the 2026-12-22 placement and, for that
+  line, the 2026-12-20 choice of `m:ss`. A breakdown of the turn and a new hover were rejected. Source:
+  `efforts/direct-agent-experience.md` ("Elapsed time beside the spinner"), plan `direct-agent-pinned-turn-time`.
 
 ## Agent CLI
 

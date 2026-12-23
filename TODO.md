@@ -44,11 +44,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   real pane to the frozen scenes and exercise the live probe shapes with fixtures. Effort:
   `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-antigravity-questions.md`.
 
-- **Move total turn time next to the pinned working indicator.** Show `Working (1m 5s)` in the Farhelm interface. Add
-  the current tool's elapsed time beside its title after five seconds. No breakdown or new hover. Follow the
-  [timing plan](efforts/direct-agent-experience.md#elapsed-time-beside-the-spinner). Effort:
-  `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-pinned-turn-time.md`.
-
 ## Plan follow-ups
 
 - **Reword the five launcher and template-editor messages that produce nested parentheses or `)'s` with
