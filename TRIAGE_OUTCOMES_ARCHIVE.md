@@ -60988,3 +60988,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `vwolzmkr`, bookmark
   `plan/exited-unusable-direct-agent-unknown/01-exited-refused-unknown`,
   [#6008](https://github.com/scode/farhelm/pull/6008/changes).
+
+## trailing-agent-launch-env-card-omits-size-and-prepare.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed on `main` (`649b5362`) by source inspection. `ApprovalAction::LaunchEnvironment`
+  (`crates/farhelm-proto/src/approvals.rs`, `crates/farhelm-helm/src/agent_requests.rs:4844-4905`,
+  `crates/gui/farhelm-gui/src/approvals/model.rs:502-543`) omits the bound Tensorlake sandbox CPU/memory/disk size and
+  conditional billed snapshot preparation that `Allow` authorizes as the user's sole confirmation (`R-VC2HW`), even
+  though the helm already binds `CreationScope`.
+- Decision: Maintainer chose "Show size & preparation on agent approval cards (#49); document current-recipe size for
+  skip switches (#50, #51)" on Q10 (`fix spec+code` for this item): carry and display the bound machine size and
+  conditional billed preparation on agent `LaunchEnvironment` approval cards and update `R-GHTWC`.
+- Completion criteria: Carry the bound sandbox size and conditional billed preparation scope on
+  `ApprovalAction::LaunchEnvironment` (bumping/splitting the card tag if needed per `R-YKJJ5` so older UIs cannot
+  approve without showing it), render both clearly in `crates/gui/farhelm-gui/src/approvals/model.rs`, update
+  `CONTRACT/agent-cli-environments.md` (`R-GHTWC`), add protocol/helm/GUI tests, and run the user-facing text review per
+  `AGENTS.md`.
+- Execution: Fixed as decided. Change `ltvxlqproqqy`, bookmark
+  `plan/agent-launch-env-card-size-prepare/01-agent-env-card-size-prepare`,
+  [#5993](https://github.com/scode/farhelm/pull/5993/changes).

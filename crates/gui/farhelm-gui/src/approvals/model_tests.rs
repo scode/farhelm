@@ -9,8 +9,10 @@ use farhelm_proto::approvals::{
     ApprovalAction, ApprovalAnswer, ApprovalLaunchKind, ApprovalSession, HostFieldChange,
     LaunchVerb, PendingApproval, QuickLaunchCard, TemplateKeyCard, TemplateShortcutCard,
 };
+use farhelm_proto::environment::{CreationOwnership, CreationScope};
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
 use farhelm_proto::launcher::{TemplateDestination, TemplateFields, TemplateNameKind};
+use farhelm_proto::recipes::RecipeSize;
 use farhelm_proto::{
     AgentKind, CommandLaunch, DeleteGuard, LaunchHarness, LaunchPermission, LaunchSelection, Place,
     SessionLaunch, SessionRef,
@@ -46,6 +48,30 @@ fn unknown(id: &str) -> ApprovalSession {
         host_name: None,
         launch_kind: None,
     }
+}
+
+/// What the helm sends for a new environment from a recipe sized for Tensorlake, whichever `place` it goes to.
+fn environment_scope(place: Place) -> CreationScope {
+    CreationScope::new(
+        "dev",
+        place,
+        CreationOwnership::Session,
+        Some(RecipeSize {
+            cpus: 2,
+            memory_gb: 4,
+            disk_gb: 20,
+        }),
+    )
+}
+
+/// The fact that discloses the billed preparation of [`environment_scope`]'s sandbox.
+fn preparation() -> Fact {
+    Fact::Composed(
+        "preparation",
+        "If Farhelm needs to prepare a snapshot, Tensorlake bills for a temporary sandbox using 2 CPUs, 4 GB memory \
+         and up to 20 GB disk. Farhelm won't build a missing snapshot."
+            .into(),
+    )
 }
 
 /// A waiting request from `host` asking for `action`, from a session titled "asker".
@@ -695,15 +721,16 @@ fn named_launch_cards_show_the_full_conversation_with_prompt_and_wrapper() {
 
 /// An agent's environment-launch card names the recipe, where the new machine goes (a Tensorlake sandbox, or a
 /// container on a named host), the consequence the launcher's own footer states (billing for Tensorlake), the
-/// destination and the launch; a clone also names the copied session. Why: this card is the creation confirmation,
-/// and the user's Allow is only informed if it says a machine will be created and what it costs.
+/// destination and the launch; a clone also names the copied session. A Tensorlake card also shows the machine's size
+/// and the billed snapshot preparation that Allow covers. A container card shows neither, even for a recipe that has a
+/// sandbox size (R-GHTWC). Why: this card is the creation confirmation, and the user's Allow is only informed if it
+/// says a machine will be created, how big it is and what it costs.
 #[test]
 fn an_environment_launch_card_names_the_new_machine_and_its_cost() {
     let launch = command("agent --go", false, None);
     let sandbox = ApprovalAction::LaunchEnvironment {
         verb: LaunchVerb::Create,
-        recipe: "dev".into(),
-        place: Place::TensorlakeAccount,
+        scope: environment_scope(Place::TensorlakeAccount),
         place_name: None,
         cwd: "~".into(),
         repo: None,
@@ -720,6 +747,11 @@ fn an_environment_launch_card_names_the_new_machine_and_its_cost() {
             |fact| matches!(fact, Fact::Words("what this does", text) if text.contains("bills"))
         )
     );
+    assert!(rows.contains(&Fact::Composed(
+        "machine size",
+        "2 CPUs · 4 GB memory · 20 GB disk".into()
+    )));
+    assert!(rows.contains(&preparation()));
     assert!(rows.contains(&value("folder", "~")));
     assert!(rows.contains(&boxed("command", "agent --go")));
     assert!(rows.contains(&boxed("initial prompt", "start here")));
@@ -736,8 +768,7 @@ fn an_environment_launch_card_names_the_new_machine_and_its_cost() {
 
     let container = ApprovalAction::LaunchEnvironment {
         verb: LaunchVerb::Clone,
-        recipe: "dev".into(),
-        place: Place::PodmanHost(3),
+        scope: environment_scope(Place::PodmanHost(3)),
         place_name: Some("build-box".into()),
         cwd: String::new(),
         repo: Some("acme/web".into()),
@@ -771,7 +802,13 @@ fn an_environment_launch_card_names_the_new_machine_and_its_cost() {
         summary(&container),
         "Copy a session into a new sandbox or container"
     );
-    assert_eq!(kind(&container), "launch_environment");
+    assert!(
+        !rows
+            .iter()
+            .any(|fact| ["machine size", "preparation"].contains(&fact.key())),
+        "a container has no sandbox size and no billed preparation, although its scope allows preparing an image"
+    );
+    assert_eq!(kind(&container), "launch_environment_v2");
 }
 
 // ---- Lifecycle cards ------------------------------------------------------------------------------------------------
@@ -2044,8 +2081,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
         (
             ApprovalAction::LaunchEnvironment {
                 verb: LaunchVerb::Create,
-                recipe: "dev".into(),
-                place: Place::TensorlakeAccount,
+                scope: environment_scope(Place::TensorlakeAccount),
                 place_name: None,
                 cwd: "~".into(),
                 repo: None,
@@ -2063,6 +2099,8 @@ fn every_kind_shows_exactly_the_old_cards_content() {
                     "Allow creates a new Tensorlake sandbox for this session. It bills while running; Suspend stops \
                      CPU and memory billing, and deleting its last session removes the sandbox and its files.",
                 ),
+                Fact::Composed("machine size", "2 CPUs · 4 GB memory · 20 GB disk".into()),
+                preparation(),
                 value("folder", "~"),
                 Fact::Words("title", "generated"),
                 chip_of(&plain),
@@ -2077,8 +2115,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
         (
             ApprovalAction::LaunchEnvironment {
                 verb: LaunchVerb::Clone,
-                recipe: "dev".into(),
-                place: Place::PodmanHost(3),
+                scope: environment_scope(Place::PodmanHost(3)),
                 place_name: Some("build-box".into()),
                 cwd: String::new(),
                 repo: Some("acme/web".into()),

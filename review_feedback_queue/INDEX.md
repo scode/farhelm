@@ -31,11 +31,6 @@ consequences.
   and permanently brick the desktop UI, plus decode_templates skips manifest/field invariants (borderline
   `highest`/`high`).
 
-- [`trailing-agent-launch-env-card-omits-size-and-prepare.md`](trailing-agent-launch-env-card-omits-size-and-prepare.md)
-  — `ApprovalAction::LaunchEnvironment` (`agent_requests.rs:4844-4905`, `approvals/model.rs:502-543`) omits the bound
-  sandbox CPU/memory/disk size and conditional billed snapshot preparation that `Allow` authorizes (`R-623VR`,
-  `R-VC2HW`; `possible_cover`: `R-GHTWC`; borderline `highest`/`high`).
-
 - [`trailing-session-switch-keeps-shell-tab-link-press.md`](trailing-session-switch-keeps-shell-tab-link-press.md) —
   `SessionPane::park` calls `tab_hidden` only on the direct agent's view, so a link press held in a shell tab survives a
   session switch and a later release can open an OSC 8 or tunnel link without a preview, the session-switch counterpart

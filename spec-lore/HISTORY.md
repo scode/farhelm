@@ -9,6 +9,12 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-22 (R-GHTWC, R-YKJJ5): the maintainer chose to show the sandbox size and the possible billed snapshot
+  preparation on an agent's new-environment approval card, beside the billing, Suspend and Delete text it already had.
+  Allow is the only confirmation for such a launch, and the card used to name neither. The pricing link and the idle
+  timeouts stay off the card. One new card kind covers sandboxes and containers, so a window that can't show the new
+  facts can't approve either; source: triage outcome `trailing-agent-launch-env-card-omits-size-and-prepare.md` and the
+  planning questions of the `agent-launch-env-card-size-prepare` plan
 - 2026-12-22 (R-N40W8, R-K1HWE): the maintainer chose to start the permission guard, and the check that each option was
   shown in full, only from an uncovered view in an active window. Both used to run underneath a reconnect card, a dialog
   or a dimmed view, in an inactive window and behind another tab or session. A key pressed just as the request came into

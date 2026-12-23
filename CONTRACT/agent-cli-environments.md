@@ -81,11 +81,14 @@ new-environment card.
 
 - R-4DZPF: Every agent request that creates a new environment shows its own card with only Allow and Deny, whatever the
   requesting host's permissions say.
-- R-GHTWC: The new-environment card names the recipe and where the environment is created, and says a Tensorlake sandbox
-  bills while it runs.
+- R-GHTWC: The new-environment card names the recipe and where the environment is created; for a Tensorlake sandbox it
+  shows the bound machine size (CPU, memory, disk), bills-while-running and Suspend/last-session Delete consequences,
+  and possible billed snapshot preparation (without building a missing snapshot); unbilled container cards omit size,
+  billing, and preparation wording.
 - R-VC2HW: The card's Allow is the creation confirmation, with no separate Tensorlake billing question even when
   automatic creation is off; Deny creates nothing.
-- R-YKJJ5: The new-environment card is a card kind an older UI cannot decode.
+- R-YKJJ5: The new-environment card uses a card kind an older UI cannot decode, including UIs predating bound size and
+  conditional billed preparation disclosure.
 - R-9C0RS: The YOLO rule judges a new-environment launch by the new environment host's defaults, which allow YOLO, so it
   refuses none of them.
 - R-003Z9: After Allow, the helm runs the same launch task as the launcher, with named progress in the host's attention
@@ -310,10 +313,16 @@ enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::environment_launche
 
 ### R-GHTWC: What the new-environment card shows
 
-The place is Tensorlake or the container host. Otherwise the card shows what any launch card shows (R-PQBQ7).
+The place is Tensorlake or the container host. Otherwise the card shows what any launch card shows (R-PQBQ7). For a
+Tensorlake sandbox, the card shows the exact bound machine size (CPU, memory, and disk) enforced at admission, states
+that the sandbox bills while running and explains Suspend and last-session Delete consequences, and discloses that
+Farhelm may use a billed temporary sandbox at those limits to prepare a snapshot if needed (without building a missing
+software snapshot, R-8N38Y). Unbilled container places show neither machine size nor billing/preparation wording.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::an_environment_launch_card_names_the_new_machine_and_its_cost
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::an_environment_launch_card_names_the_new_machine_and_its_cost,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::every_kind_shows_exactly_the_old_cards_content,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_allow_refuses_a_changed_size_even_with_skip_enabled
 
 ### R-VC2HW: Allow is the creation confirmation
 
@@ -324,7 +333,9 @@ test:crates/farhelm-helm/src/agent_requests.rs::an_allowed_environment_launch_ru
 
 ### R-YKJJ5: Older UIs cannot show the card
 
-The card is a distinct kind.
+Every new-environment launch (Tensorlake sandbox or container) uses a distinct card kind that windows from before bound
+machine size and conditional billed preparation disclosure cannot decode, so an older UI fails closed rather than
+offering Allow without showing them.
 
 enforced_by: test:crates/farhelm-proto/src/approvals.rs::environment_launch_cards_fail_an_older_decoder_and_force_allow
 

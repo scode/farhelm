@@ -324,6 +324,8 @@ pub(crate) mod tensorlake_add {
 /// Add host and New sandbox explain the same scope in the same words.
 /// The launcher owns its inline answers and setup owns the numbered plan
 /// and Copy plan. Neither consults the live catalog to word a question.
+/// An agent's approval card takes only the size and the work from here: its
+/// shorter consequence is [`ProviderUi::agent_launch_consequence`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CreationSummary {
     /// Raw name from the offer. Render it as host text in either question.

@@ -159,7 +159,8 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
   environment's home or its own checkout of the source's repository.
 - R-TQM8X: Before showing an environment launch's card the helm checks the place's cached availability and the
   launcher's validation, so the user is not asked to approve a launch those checks would refuse.
-- R-XRQAT: An environment launch's card is `ApprovalAction::LaunchEnvironment`, which `requires_direct_allow` and which
+- R-XRQAT: An environment launch's card is `ApprovalAction::LaunchEnvironment`, carrying the admission `CreationScope`
+  under the `launch_environment_v2` wire kind tag for all new-environment cards, which `requires_direct_allow` and which
   an older UI fails to decode.
 - R-4K56R: An agent's environment launch answer waits for the launch task's result.
 - R-GX2TV: The helm bounds its wait for an approved environment launch's task to `ENVIRONMENT_LAUNCH_WAIT` (thirty
@@ -624,10 +625,14 @@ test:crates/farhelm-helm/src/agent_requests.rs::a_recipe_that_cannot_run_there_i
 
 ### R-XRQAT: The environment launch card
 
-Beyond R-YKJJ5 (the new-environment card is a kind an older UI cannot decode): the older UI fails to decode it with the
-rest of its approval list.
+Beyond R-YKJJ5 (the new-environment card uses a kind an older UI cannot decode): `ApprovalAction::LaunchEnvironment`
+carries the exact `CreationScope` passed to admission (R-6CE4M) under the single wire kind tag `launch_environment_v2`
+for both Tensorlake sandboxes and Podman containers, so an older UI decoding `launch_environment` fails to decode the
+approval list rather than offering Allow without showing bound machine size and conditional billed preparation.
 
-enforced_by: test:crates/farhelm-proto/src/approvals.rs::environment_launch_cards_fail_an_older_decoder_and_force_allow
+enforced_by: test:crates/farhelm-proto/src/approvals.rs::environment_launch_cards_fail_an_older_decoder_and_force_allow,
+test:crates/farhelm-helm/src/agent_requests.rs::environment_launches_always_ask_and_deny_creates_nothing,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_allow_refuses_a_changed_size_even_with_skip_enabled
 
 ### R-4K56R: The answer is the launch's result
 

@@ -419,6 +419,16 @@ fn row(card: &Card, fact: &Fact, narrow: bool, palette: &Palette) -> AnyElement 
         .into_any_element()
 }
 
+/// The app's own words in a fact's value, as a label named with the row's own label: a bare string is in no accessibility
+/// tree, and these rows include what Allow costs (R-R6TZG, R-VC2HW).
+fn own_words(id: SharedString, label: &str, words: SharedString) -> impl IntoElement + use<> {
+    div()
+        .id(ElementId::Name(id))
+        .role(Role::Label)
+        .aria_label(format!("{label}: {words}"))
+        .child(words)
+}
+
 /// A fact's value, laid out as its shape says.
 fn value(card: &Card, fact: &Fact, palette: &Palette) -> AnyElement {
     let id = SharedString::from(format!("approval-{}-fact-{}", card.id, fact.key()));
@@ -440,20 +450,15 @@ fn value(card: &Card, fact: &Fact, palette: &Palette) -> AnyElement {
         // The app's own words, sentence-cased as the old card showed them ("Generated", "None"). The old card set them
         // in italics; they stay upright here because the app bundles no italic face (a recorded deviation), and asking
         // for one would let the platform substitute another family.
-        //
-        // They are a label named with the row's own label, since a bare string is in no accessibility tree and these rows
-        // include what Allow costs (R-R6TZG, R-VC2HW).
         Fact::Words(_, words) => {
-            let words = SharedString::from(sentence_case(words));
-            let shown = div()
-                .id(ElementId::Name(id))
-                .role(Role::Label)
-                .aria_label(format!("{}: {words}", fact.label()))
-                .child(words);
+            let shown = own_words(id, &fact.label(), sentence_case(words).into());
             match fact.shape() {
                 Shape::Chip => chip(shown, false, palette),
                 Shape::OneLine | Shape::WrappedMono | Shape::Wrapped => shown.into_any_element(),
             }
+        }
+        Fact::Composed(_, words) => {
+            own_words(id, &fact.label(), words.clone().into()).into_any_element()
         }
         Fact::Identity(_, raw) => identity(raw).into_any_element(),
         Fact::CopyIdentity(_, raw) => div()

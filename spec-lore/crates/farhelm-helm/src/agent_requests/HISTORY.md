@@ -61,3 +61,11 @@ together with the dormant helm path (R-H5FSH, R-JPYRV, R-4WWN3, R-04TZ5, R-VH0PT
 - 2026-12-12 (R-Y95TV): the `grok-build` plan added a second launch type with the same Grok integration kind. The kind
   alone could no longer tell an agent which launch the session used. Keeping `grok` for rows with only a kind avoids
   presenting an earlier session as a unified one.
+
+## New-environment approval cards
+
+- 2026-12-22 (R-XRQAT): the maintainer chose one new kind tag, `launch_environment_v2`, for every new-environment card.
+  The first tag, `launch_environment`, named the recipe and the place but not the size or the billed preparation, and a
+  window that knew it would have ignored a scope added to it. No card is sent under the old tag any more; source: triage
+  outcome `trailing-agent-launch-env-card-omits-size-and-prepare.md` and the planning questions of the
+  `agent-launch-env-card-size-prepare` plan

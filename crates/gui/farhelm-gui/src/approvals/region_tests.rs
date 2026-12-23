@@ -512,8 +512,16 @@ fn every_kind() -> Vec<PendingApproval> {
         },
         ApprovalAction::LaunchEnvironment {
             verb: LaunchVerb::Create,
-            recipe: "dev".into(),
-            place: farhelm_proto::Place::TensorlakeAccount,
+            scope: farhelm_proto::environment::CreationScope::new(
+                "dev",
+                farhelm_proto::Place::TensorlakeAccount,
+                farhelm_proto::environment::CreationOwnership::Session,
+                Some(farhelm_proto::recipes::RecipeSize {
+                    cpus: 2,
+                    memory_gb: 4,
+                    disk_gb: 20,
+                }),
+            ),
             place_name: None,
             cwd: folder.clone(),
             repo: None,

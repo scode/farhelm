@@ -251,15 +251,21 @@ pub enum ApprovalAction {
     /// so it always needs the user's own Allow ([`Self::requires_direct_allow`])
     /// and its own tag makes an older UI fail to decode the whole approval
     /// list rather than offer Allow on a card it cannot show as a new machine.
-    /// The UI words the provider-specific parts (billing, what Suspend
-    /// keeps) from `place`, never from text the helm sends.
+    /// The tag is `launch_environment_v2` because UIs that know
+    /// `launch_environment` can't show the machine size or the billed
+    /// preparation that Allow covers. A new tag makes them refuse the card
+    /// whatever fields the two shapes share (R-YKJJ5).
+    /// The UI words the provider-specific parts (size, billing, what Suspend
+    /// keeps) from `scope`, never from text the helm sends.
+    #[serde(rename = "launch_environment_v2")]
     LaunchEnvironment {
         verb: LaunchVerb,
-        /// The recipe the environment is built from.
-        recipe: String,
-        /// Where it will be created. A container place's host is the helm's
-        /// registry id; `place_name` is that host's display name.
-        place: crate::Place,
+        /// Exactly what Allow authorizes: the recipe, the place, the machine
+        /// size and the billed work. The helm admits the launch against this
+        /// same value, so the card can't describe anything else (R-6CE4M).
+        scope: crate::environment::CreationScope,
+        /// The display name of a container place's host, which `scope` names
+        /// only by the helm's registry ID.
         place_name: Option<String>,
         /// The folder inside the new environment, or the folder a managed
         /// checkout will be cloned to once it exists (named by `repo`).
@@ -671,12 +677,17 @@ mod tests {
 
     /// Spec: an agent's request for a new sandbox or container travels under
     /// its own kind tag, which a UI from before it cannot decode, and always
-    /// needs a direct Allow (R-YKJJ5, R-4DZPF).
+    /// needs a direct Allow (R-YKJJ5, R-4DZPF). That includes a UI that knows
+    /// the first new-environment tag, for sandboxes and containers alike.
     ///
     /// Why: the card is the creation confirmation for a new machine, and for
     /// Tensorlake a bill. An older UI that decoded it as an ordinary launch
     /// card would offer Allow and Always allow on a card that never says a
-    /// machine will be created, and no host setting may approve it.
+    /// machine will be created, and no host setting may approve it. One that
+    /// decoded it as the first new-environment card would drop the machine
+    /// size and the billed preparation without a word. The card is checked
+    /// with the first card's own fields added, so the tag alone has to stop
+    /// that UI, not a field that happens to be missing.
     #[test]
     fn environment_launch_cards_fail_an_older_decoder_and_force_allow() {
         #[derive(serde::Deserialize)]
@@ -685,33 +696,58 @@ mod tests {
             Launch {},
             LaunchWithPrompt {},
             LaunchWithAgentWrapper {},
+            #[expect(dead_code, reason = "only whether they decode matters")]
+            LaunchEnvironment {
+                recipe: String,
+                place: crate::Place,
+            },
         }
-        let card = super::ApprovalAction::LaunchEnvironment {
-            verb: super::LaunchVerb::Create,
-            recipe: "dev".into(),
-            place: crate::Place::PodmanHost(3),
-            place_name: Some("build-box".into()),
-            cwd: "~".into(),
-            repo: None,
-            title: None,
-            source: None,
-            prompt: None,
-            launch: crate::SessionLaunch::Command(crate::CommandLaunch {
-                custom_agent: None,
-                command: "true".into(),
-                agent: None,
-                yolo: false,
-                resume: None,
-            }),
+        let size = crate::recipes::RecipeSize {
+            cpus: 2,
+            memory_gb: 4,
+            disk_gb: 20,
         };
-        let value = serde_json::to_value(&card).unwrap();
-        assert_eq!(value["kind"], "launch_environment");
-        assert_eq!(
-            serde_json::from_value::<super::ApprovalAction>(value.clone()).unwrap(),
-            card
-        );
-        assert!(serde_json::from_value::<OlderAction>(value).is_err());
-        assert!(card.requires_direct_allow());
+        for place in [crate::Place::TensorlakeAccount, crate::Place::PodmanHost(3)] {
+            let card = super::ApprovalAction::LaunchEnvironment {
+                verb: super::LaunchVerb::Create,
+                scope: crate::environment::CreationScope::new(
+                    "dev",
+                    place,
+                    crate::environment::CreationOwnership::Session,
+                    Some(size),
+                ),
+                place_name: place.host().map(|_| "build-box".into()),
+                cwd: "~".into(),
+                repo: None,
+                title: None,
+                source: None,
+                prompt: None,
+                launch: crate::SessionLaunch::Command(crate::CommandLaunch {
+                    custom_agent: None,
+                    command: "true".into(),
+                    agent: None,
+                    yolo: false,
+                    resume: None,
+                }),
+            };
+            let value = serde_json::to_value(&card).unwrap();
+            assert_eq!(value["kind"], "launch_environment_v2");
+            assert_eq!(
+                serde_json::from_value::<super::ApprovalAction>(value.clone()).unwrap(),
+                card
+            );
+            let mut with_old_fields = value;
+            with_old_fields["recipe"] = "dev".into();
+            with_old_fields["place"] = serde_json::to_value(place).unwrap();
+            let mut under_old_tag = with_old_fields.clone();
+            under_old_tag["kind"] = "launch_environment".into();
+            assert!(
+                serde_json::from_value::<OlderAction>(under_old_tag).is_ok(),
+                "premise: under its own tag the older UI ignores the scope"
+            );
+            assert!(serde_json::from_value::<OlderAction>(with_old_fields).is_err());
+            assert!(card.requires_direct_allow());
+        }
     }
 
     /// Spec: host add, edit and remove cards travel under their own kind tags,

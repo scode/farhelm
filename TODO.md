@@ -98,9 +98,6 @@ constraints and the larger designs that were rejected. Item numbers refer to it.
   reading of the session. Unsaved model and effort choices and the last error output must survive. Stop, Delete and
   Restart must keep reaching the process Farhelm adopted. Items 4 and 7. Plan: `plans/queue/direct-agent-host-loss.md`.
 
-- **Show what an environment launch approval covers.** The card must show the sandbox size and any billed snapshot build
-  or preparation that Allow authorizes. Item 6. Plan: `plans/queue/agent-launch-env-card-size-prepare.md`.
-
 - **Give each prompt to a direct agent an ID.** Answers and history then name the prompt they mean, so a lost prompt
   can't look delivered and a refused one can't stay on `sending…`. Do this after the two direct agent entries above and
   before the direct Codex driver. Item 16. Plan: `plans/queue/direct-agent-prompt-ids.md`.
