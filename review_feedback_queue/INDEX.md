@@ -55,6 +55,39 @@ consequences.
   session switch and a later release can open an OSC 8 or tunnel link without a preview, the session-switch counterpart
   of #5954 (borderline `highest`/`other`, elevated from reviewer's `other`).
 
+- [`trailing-permission-switch-held-press-flips.md`](trailing-permission-switch-held-press-flips.md) —
+  `presented_switch` (`settings/configured.rs:158`) reads the value to send at mouse release, so a press begun on "on"
+  and released after the switch goes "off" grants the permission again; #5991 closed only the keyboard half (`R-NX2GG`
+  may accept it).
+
+- [`trailing-reworded-question-held-press-confirms.md`](trailing-reworded-question-held-press-confirms.md) —
+  `Prompt::answer` (`prompt.rs:839`) compares the wording at mouse release, so a press begun on a bulk Stop, Delete or
+  Stop and suspend question confirms the reworded one, for example one that now also ends shell tabs; only code comments
+  accept this.
+
+- [`trailing-approval-card-covers-permission-ask.md`](trailing-approval-card-covers-permission-ask.md) — `ask_uncovered`
+  (`direct_agent/view.rs:3934`) ignores Farhelm's approval cards, so Enter or `y` can approve an agent's request hidden
+  behind a tall card; `R-N40W8`'s list of covers omits the cards (overlap computed from layout constants, not observed).
+
+- [`trailing-permission-option-off-window-counts-shown.md`](trailing-permission-option-off-window-counts-shown.md) —
+  `RenderedAsk::whole` (`direct_agent/view.rs:1410`) compares an option only with its list, so with a wide sidebar in a
+  small window a key can approve a request whose answers are outside the window (older than the range; elevated from
+  reviewer's `other`).
+
+- [`trailing-bulk-replace-loses-unpublished-conversation.md`](trailing-bulk-replace-loses-unpublished-conversation.md) —
+  After a supervisor restart, if a direct agent's host dies while its output is replayed
+  (`direct_agent/runtime.rs:3940`), bulk Replace sees no conversation and deletes a resumable session (two faults;
+  `R-XJFA6` may accept it; borderline, elevated from reviewer's `other`).
+
+- [`trailing-enter-clear-acts-on-unseen-reconnect.md`](trailing-enter-clear-acts-on-unseen-reconnect.md) —
+  `Slash::in_view` (`direct_agent/slash.rs:1592`) never checks the connection, so Enter on `/clear` right after a
+  reconnect clears a conversation not shown yet and discards its queued prompts; #5999 refuses the same by click
+  (`R-5NHH8` may accept it).
+
+- [`trailing-clear-click-admitted-under-reconnect-card.md`](trailing-clear-click-admitted-under-reconnect-card.md) —
+  `Slash::shown_over` (`direct_agent/slash.rs:1733`) accepts a frame drawn while the reconnect card still covered the
+  new conversation, so a click as the card lifts can run `/clear` on it (the letter of `R-51AQN` is met; borderline).
+
 ## High priority: material UX degradation
 
 - [`trailing-grok-enrichment-overwrites-resumable.md`](trailing-grok-enrichment-overwrites-resumable.md) —
@@ -1204,3 +1237,49 @@ consequences.
 - [`trailing-r-53q3v-omits-refusal-wait.md`](trailing-r-53q3v-omits-refusal-wait.md) — Spec text: `R-53Q3V` still says a
   fresh Enter on a refused answer retries at once, without the wait for the refusal to be shown that #5941 added
   (`R-VMEW7`).
+
+- [`trailing-guarded-clear-trusts-mode-before-gap.md`](trailing-guarded-clear-trusts-mode-before-gap.md) —
+  `clear_cut_short` (`direct_agent/acp.rs:4800`) lets a Guarded `/clear` go on when output is lost before its model or
+  effort step is sent, so a held prompt can go out on a permission mode reported before the loss.
+
+- [`trailing-upgraded-checkpoint-keeps-misread-approval-details.md`](trailing-upgraded-checkpoint-keeps-misread-approval-details.md)
+  — `restore` (`direct_agent/acp.rs:1514`) trusts tool details saved before #5959 and #5963 fixed how they are read, so
+  a question carried across the update can still show a wrong edit or an older command.
+
+- [`trailing-stop-guard-passes-failed-direct-launch.md`](trailing-stop-guard-passes-failed-direct-launch.md) — Stop's
+  ended-agent guard (`service/handlers.rs:930`) passes for a failed direct launch whose host may still exist, against
+  `R-JGQCF`, `R-Y0HXW` and `R-2ABHP`; no route to a running agent was found.
+
+- [`trailing-enter-sends-fragment-when-default-withdrawn.md`](trailing-enter-sends-fragment-when-default-withdrawn.md) —
+  When an agent withdraws the highlighted slash command just before Enter and nothing else matches
+  (`direct_agent/view.rs:4871`), the unfinished text and attached files are sent as a prompt (`R-51AQN` is unclear,
+  `R-5NHH8` may accept it).
+
+- [`trailing-wider-pane-moves-panned-table-links.md`](trailing-wider-pane-moves-panned-table-links.md) —
+  `Tables::columns_moved` (`direct_agent/grid.rs:368`) compares column widths but not the pan, so a link that a wider
+  pane slides under a still pointer can be clicked at once, against `R-NFHM0` and `R-Z6HX9`.
+
+- [`trailing-pinned-heading-threshold-jump.md`](trailing-pinned-heading-threshold-jump.md) — Whether table titles are
+  pinned is decided twice from differently rounded heights (`direct_agent/view.rs:8691`), so on a fractional scale a
+  heading of exactly a quarter of the view can make the transcript jump on each redraw.
+
+- [`trailing-sideways-swipe-test-cannot-scroll.md`](trailing-sideways-swipe-test-cannot-scroll.md) — Test gap:
+  `a_sideways_swipe_pans_one_table` (`direct_agent/tests/tables.rs:168`) asserts that the transcript stays put, but its
+  content seems to fit on screen, so the check cannot fail (sizes estimated, not measured).
+
+- [`trailing-status-lines-read-twice.md`](trailing-status-lines-read-twice.md) — Since #6000, about 20 status, alert and
+  note lines (such as `launcher/view/placement.rs:289`) expose the same sentence twice to screen readers; the plan chose
+  this for status regions on purpose, and nobody has listened to it.
+
+- [`trailing-records-retries-outlast-a-minute.md`](trailing-records-retries-outlast-a-minute.md) — Maintainer tooling:
+  the records retries (`xtask/src/records/backup.rs:216`, `retry.rs`) bound only the waits, so a server that hangs keeps
+  a command, and its slot's lock, busy for 8 minutes or more instead of about one.
+
+- [`trailing-hung-shell-tab-blocks-close-and-delete.md`](trailing-hung-shell-tab-blocks-close-and-delete.md) — When a
+  session's agent has ended and a shell tab's host hangs, closing the tab says to delete the session and Delete refuses
+  because of the tab (`service/core.rs:14897`); a session that cannot restart is stuck until the host answers (older
+  than the range).
+
+- [`trailing-add-sandbox-answer-survives-import.md`](trailing-add-sandbox-answer-survives-import.md) —
+  `start_tensorlake_add` (`tensorlake_add.rs:1057`) does not check for an import, so if the app loses its connection
+  during one, an Add sandbox answer can record the old recipe's snapshot on the imported recipe of the same name.
