@@ -91,14 +91,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   see. Count an open approval card as covering the ask bar (restarting the 400 ms guard and per-option visibility check
   once it clears, updating `R-N40W8` and `R-K1HWE`). From plan `ask-bar-covered-guard`.
 
-The entries below come from the
-[2026-12-22 improvement assessment](lore/2026-12-22-structural-improvement-assessment.md), which holds the evidence, the
-constraints and the larger designs that were rejected. Item numbers refer to it.
-
-- **Refuse a direct agent's permission request when its details were lost.** The user could otherwise be asked to allow
-  a command or edit shown with old or missing details. Measure how often agents ask before reporting the tool, since
-  some legitimate requests will be refused too. Item 2. Plan: `plans/queue/lost-tool-details.md`.
-
 ## Plan follow-ups
 
 - **Close remaining configuration-import generation-guard gaps on Add sandbox offers, recipe Delete, and custom-agent

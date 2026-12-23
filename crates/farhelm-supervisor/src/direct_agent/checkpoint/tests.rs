@@ -47,6 +47,28 @@ pub(crate) fn stdout(core: &mut Core, bytes: &[u8], now: u64) {
     core.on_output(offset, Stream::Stdout, bytes, now);
 }
 
+/// Finish the half line of stdout that [`mid_turn_core`] and every golden
+/// mid-turn checkpoint end in, as an update Farhelm has no use for, so a test
+/// can feed whole lines after it.
+///
+/// NOTE: A bare newline would not do. It would leave a line that starts as a
+/// JSON object and does not parse, which costs the running calls their kept
+/// actions and has requests about unseen calls refused (R-2G0T3).
+fn finish_half_line(core: &mut Core, now: u64) {
+    core.take_fresh();
+    stdout(
+        core,
+        b"ate\",\"params\":{\"sessionId\":\"conv-1\",\"update\":\
+          {\"sessionUpdate\":\"session_info_update\"}}}\n",
+        now,
+    );
+    let fresh = core.take_fresh();
+    assert!(
+        fresh.is_empty(),
+        "premise: the finished line says nothing: {fresh:?}"
+    );
+}
+
 fn stderr(core: &mut Core, bytes: &[u8], now: u64) {
     let offset = core.offset();
     core.on_output(offset, Stream::Stderr, bytes, now);
@@ -2226,9 +2248,7 @@ fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
         snapshot.pending_permissions[0].tool_call.as_deref(),
         Some("call-1")
     );
-    // The golden ends in half a line of stdout; end it before the update.
-    stdout(&mut core, b"\n", 2_000);
-    core.take_fresh();
+    finish_half_line(&mut core, 2_000);
     stdout(
         &mut core,
         &line(json!({ "jsonrpc": "2.0", "method": "session/update",
@@ -2362,9 +2382,7 @@ fn a_request_about_a_call_running_across_adoption_is_cancelled() {
     let adopted = pending(&core);
     assert_eq!(adopted.len(), 1, "premise: the adopted request");
     assert_eq!(adopted[0].tool_call.as_deref(), Some("call-1"));
-    // The golden ends in half a line of stdout; end it before the request.
-    stdout(&mut core, b"\n", 2_000);
-    core.take_fresh();
+    finish_half_line(&mut core, 2_000);
     stdout(
         &mut core,
         &line(json!({ "jsonrpc": "2.0", "id": "ask-new",
@@ -2879,9 +2897,7 @@ fn finishes(core: &Core) -> Vec<(Option<u64>, farhelm_proto::direct_agent::ToolO
 /// must say that lost output is why.
 fn unseen_call_is_held(core: &mut Core) -> bool {
     let waiting = snapshot_of(core).pending_permissions.len();
-    // The goldens end in half a line of stdout.
-    stdout(core, b"\n", 2_000);
-    core.take_fresh();
+    finish_half_line(core, 2_000);
     stdout(
         core,
         &line(json!({ "jsonrpc": "2.0", "id": "ask-new",

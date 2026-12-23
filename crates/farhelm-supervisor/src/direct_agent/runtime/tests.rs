@@ -6107,7 +6107,8 @@ fn an_overlong_update_mid_turn_keeps_the_waiting_question() {
 ///
 /// Specified: mid-turn, an overlong `tool_call` for `t1` warns that a message
 /// was ignored. A request naming `t1` with a title alone is then answered
-/// cancelled at once, never waits, and warns that the message was too long.
+/// cancelled at once, never waits, and warns that its details may have been
+/// in a message that was too large.
 #[test]
 fn a_request_about_an_overlong_tool_call_is_cancelled() {
     let mut core = ready_core();
@@ -6161,7 +6162,10 @@ fn a_request_about_an_overlong_tool_call_is_cancelled() {
     );
     let said = warnings(&fresh);
     assert_eq!(said.len(), 1, "{said:?}");
-    assert!(said[0].contains("a message too long"), "{said:?}");
+    assert!(
+        said[0].contains("a message that was too large or damaged"),
+        "{said:?}"
+    );
 }
 
 /// Why: review of the overlong-reply fix. A piece of stdout that crosses

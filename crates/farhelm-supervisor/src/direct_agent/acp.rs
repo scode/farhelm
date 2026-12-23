@@ -110,9 +110,12 @@
 //! calls do: a call may have changed, ended or started in the lost part.
 //! [`AcpState::tool_state_lost`] records that, and until the agent answers a
 //! turn or `/clear` opens a fresh conversation, only a call the agent
-//! starts after the loss can be asked about. A notification dropped for its
-//! length in a ready session is such a loss too, since it may have been a
-//! tool call message, but a milder one: the calls running then go on, and
+//! starts after the loss can be asked about. A message Farhelm has to
+//! ignore in a ready session is such a loss too when it may have been a tool
+//! call message: a notification dropped for its length, a JSON object cut
+//! short or otherwise broken, a tool call message that does not say which
+//! call it is about. That is a milder loss
+//! ([`AcpDriver::lose_kept_actions`]): the calls running then go on, and
 //! can be asked about again once the agent has given their whole action
 //! again. Forgetting a running call to make room for another
 //! ([`AcpDriver::remember_call`]) is the mildest: what is known of the calls
@@ -514,8 +517,15 @@ pub(crate) struct AcpState {
 enum ToolStateLoss {
     /// Output was lost ([`DirectAgentDriver::on_gap`]).
     Gap,
-    /// A notification, which may have been about a tool call, was dropped for
-    /// its length ([`DirectAgentDriver::on_dropped`]).
+    /// A message Farhelm had to ignore may have reported a tool call. It was
+    /// a notification dropped for its length
+    /// ([`DirectAgentDriver::on_dropped`]), a line that starts as a JSON
+    /// object but does not parse ([`DirectAgentDriver::on_line`]), or a tool
+    /// call message without a readable call ID ([`AcpDriver::on_update`]).
+    /// R-2G0T3 gives all three the same effect.
+    ///
+    /// NOTE: The name is from when only the first counted. Checkpoints hold
+    /// it, so it stays.
     DroppedNotification,
     /// More calls ran at once than the driver remembers
     /// ([`MAX_OPEN_TOOLS`]), so it forgot one that was still running
@@ -526,13 +536,24 @@ enum ToolStateLoss {
 impl ToolStateLoss {
     /// Why a request is cancelled while this loss lasts, as
     /// [`cancel_permission`] words it.
-    fn refusal(self) -> String {
-        let cause = match self {
-            Self::Gap => "after some of its output was lost",
-            Self::DroppedNotification => "after it sent a message too long for Farhelm to read",
-            Self::EvictedRunning => "after running more tools at once than Farhelm keeps track of",
-        };
-        format!("{cause}, and Farhelm cannot tell exactly what the request would allow")
+    fn refusal(self) -> &'static str {
+        match self {
+            Self::Gap => {
+                "after some of its output was lost, and Farhelm cannot tell exactly what the \
+                 request would allow"
+            }
+            // Must be true of every message this cause covers. Which one it
+            // was is not saved, and a notice usually said so when the
+            // message was ignored.
+            Self::DroppedNotification => {
+                "about a tool call whose details may have been in a message that was too large or \
+                 damaged"
+            }
+            Self::EvictedRunning => {
+                "after running more tools at once than Farhelm keeps track of, and Farhelm cannot \
+                 tell exactly what the request would allow"
+            }
+        }
     }
 }
 
@@ -564,8 +585,8 @@ struct CallRef {
     /// ended (a request then names a new call), the agent reported
     /// something of it the stream cannot carry ([`CallRef::unshowable`]),
     /// it was adopted from format 1 or 2, which kept no actions, keeping
-    /// it would pass [`MAX_RETAINED_ACTION_BYTES`], or a notification that
-    /// may have changed it was dropped ([`AcpDriver::lose_kept_actions`]).
+    /// it would pass [`MAX_RETAINED_ACTION_BYTES`], or a message that may
+    /// have changed it was ignored ([`AcpDriver::lose_kept_actions`]).
     ///
     /// Written only when set, and read as unknown when absent, so a format
     /// 3 state from before calls kept their actions reads as knowing none.
@@ -1186,6 +1207,10 @@ struct ToolCallFields {
     /// know, and [`Supplied::of`] refuses the message for it. An unreadable
     /// `kind` or `status` does not count: neither is part of what a user
     /// approves.
+    ///
+    /// An unreadable ID matters here only for a permission request. A
+    /// `tool_call` or `tool_call_update` without a readable one names no
+    /// call to apply the rest to ([`AcpDriver::on_update`]).
     malformed: bool,
 }
 
@@ -3868,7 +3893,7 @@ impl AcpDriver {
         if running.is_none()
             && let Some(loss) = self.state.tool_state_lost
         {
-            cancel_permission(id, &loss.refusal(), out);
+            cancel_permission(id, loss.refusal(), out);
             return;
         }
         // A call a format 1 or 2 checkpoint left running is keyed by the ID
@@ -3916,11 +3941,11 @@ impl AcpDriver {
         // A running call whose action the driver did not keep (past the
         // bounds on kept actions, holding a field Farhelm cannot read or
         // content the stream cannot show, adopted from a format 1 or 2
-        // checkpoint, or running when a notification was dropped) is never
-        // asked about, even by a request that gives every field: the driver
-        // does not know the call's own title then, so it cannot tell whether
-        // the request's title hides a command the user would then approve
-        // unseen (below).
+        // checkpoint, or running when a message about it may have been
+        // ignored) is never asked about, even by a request that gives every
+        // field: the driver does not know the call's own title then, so it
+        // cannot tell whether the request's title hides a command the user
+        // would then approve unseen (below).
         // The agent's own update giving the call's whole action makes it
         // known again.
         let base = match running.map(|index| &self.state.calls[index]) {
@@ -4036,7 +4061,7 @@ impl AcpDriver {
                 // from a repeated start (R-5B6V2).
                 let index =
                     if params.tool_call.content.is_some() || params.tool_call.locations.is_some() {
-                        self.start_tool(&params.tool_call, out)
+                        self.start_tool(key, &params.tool_call, out)
                     } else {
                         self.remember_call(key, true)
                     };
@@ -4119,11 +4144,23 @@ impl AcpDriver {
                     _ => {}
                 }
             }
-            "tool_call" => {
-                self.start_tool(&ToolCallFields::read(update), out);
-            }
-            "tool_call_update" => {
-                self.update_tool(ToolCallFields::read(update), out);
+            "tool_call" | "tool_call_update" => {
+                let fields = ToolCallFields::read(update);
+                let Some(key) = fields.tool_call_id.as_deref().map(tool_wire_id) else {
+                    // It says what some call does, and not which, so a drawer
+                    // of its own could show a running call twice and a
+                    // guess could change the wrong one. Every call it may
+                    // have been about is one a request could then show
+                    // wrongly (R-2G0T3).
+                    self.lose_kept_actions();
+                    self.unhandled(&format!("{kind} without a readable ID"), out);
+                    return;
+                };
+                if kind == "tool_call" {
+                    self.start_tool(key, &fields, out);
+                } else {
+                    self.update_tool(&key, fields, out);
+                }
             }
             "plan" => {
                 let entries = update
@@ -4268,7 +4305,7 @@ impl AcpDriver {
             // ([`AcpDriver::forget_replayed_calls`]), so a long conversation
             // would otherwise have every Restart refuse its first requests
             // (R-A6JEC). It leaves out a running clear as well, as for a
-            // dropped notification ([`DirectAgentDriver::on_dropped`]).
+            // message Farhelm ignores ([`AcpDriver::lose_kept_actions`]).
             if self.state.phase == Phase::Ready && evicted.is_some_and(|call| call.running) {
                 self.state.tool_state_lost = Some(ToolStateLoss::EvictedRunning);
             }
@@ -4284,7 +4321,8 @@ impl AcpDriver {
     }
 
     /// Show a call the agent started (`tool_call`), or the call a permission
-    /// request brought with its content or paths.
+    /// request brought with its content or paths. `key` is the agent's ID for
+    /// it, as [`tool_wire_id`] fits it.
     ///
     /// A start under the ID of a call still running is that call again, not
     /// a second one, and keeps its stream ID: the agent cannot tell two
@@ -4306,8 +4344,7 @@ impl AcpDriver {
     /// call gives neither endpoint of a measurable span (R-MG4R6).
     ///
     /// Returns the call's index.
-    fn start_tool(&mut self, fields: &ToolCallFields, out: &mut Effects) -> usize {
-        let key = tool_wire_id(fields.tool_call_id.as_deref().unwrap_or(""));
+    fn start_tool(&mut self, key: String, fields: &ToolCallFields, out: &mut Effects) -> usize {
         let outcome = tool_outcome(fields.status.as_deref());
         let running = self.running_call(&key);
         let repeated = running.is_some();
@@ -4342,11 +4379,12 @@ impl AcpDriver {
         index
     }
 
-    /// Apply a `tool_call_update` to the newest call under its ID, running or
-    /// ended: an ending stops it running; anything else changes what it
-    /// shows. An update for a call this run does not remember (forgotten
-    /// past [`MAX_OPEN_TOOLS`], ended before a format 1 or 2 checkpoint
-    /// was adopted, or replayed by a `session/load` that has finished,
+    /// Apply a `tool_call_update` to the newest call under its ID (`key`, as
+    /// [`tool_wire_id`] fits it), running or ended: an ending stops it
+    /// running; anything else changes what it shows. An update for a call
+    /// this run does not remember (forgotten past [`MAX_OPEN_TOOLS`], ended
+    /// before a format 1 or 2 checkpoint was adopted, or replayed by a
+    /// `session/load` that has finished,
     /// [`AcpDriver::forget_replayed_calls`]) goes nowhere: no drawer is
     /// known to be its call, and sending it under another call's ID is
     /// what R-5B6V2 rules out.
@@ -4356,10 +4394,9 @@ impl AcpDriver {
     /// does; an update that gives none of them leaves it be. One that gives
     /// a field Farhelm cannot read leaves the call keeping no action, even
     /// when that is all it gives.
-    fn update_tool(&mut self, fields: ToolCallFields, out: &mut Effects) {
-        let key = tool_wire_id(fields.tool_call_id.as_deref().unwrap_or(""));
+    fn update_tool(&mut self, key: &str, fields: ToolCallFields, out: &mut Effects) {
         let outcome = tool_outcome(fields.status.as_deref());
-        let Some(index) = self.newest_call(&key) else {
+        let Some(index) = self.newest_call(key) else {
             return;
         };
         let call = &mut self.state.calls[index];
@@ -4479,17 +4516,31 @@ impl AcpDriver {
         self.state.tool_state_lost = Some(ToolStateLoss::Gap);
     }
 
-    /// A notification was dropped for its length in a ready session. It may
-    /// have started a call or changed what a running one does, so no running
-    /// call's kept action can be trusted, and requests about calls the agent
-    /// does not start from here on are refused
-    /// ([`AcpState::tool_state_lost`], R-2G0T3).
+    /// Farhelm had to ignore a message that may have been about a tool call,
+    /// and cannot say which ([`ToolStateLoss::DroppedNotification`] lists
+    /// them). In a ready session, it may have started a call or changed what
+    /// a running one does, so no running call's kept action can be trusted,
+    /// and requests about calls the agent does not start from here on are
+    /// refused ([`AcpState::tool_state_lost`], R-2G0T3).
     ///
     /// Unlike after lost output ([`AcpDriver::lose_tool_state`]) the running
     /// calls stay running: only one message is missing, so what the agent
     /// says of them next still reaches their drawers, and an update giving a
-    /// call's whole action makes it one that can be asked about again.
+    /// call's whole action makes it one that can be asked about again. For
+    /// the same reason nothing else the driver waits on is settled here.
+    ///
+    /// In any other phase this does nothing. That leaves out a
+    /// `session/load`'s replay, which runs in [`Phase::Opening`]: the calls
+    /// it reports are the earlier run's, and are forgotten once it finishes
+    /// ([`AcpDriver::forget_replayed_calls`]).
+    ///
+    /// NOTE: Unlike for lost output, that leaves out a running clear as well
+    /// (R-2G0T3). If the clear then fails, the old conversation goes on
+    /// unguarded, perhaps with a call the ignored message was about.
     fn lose_kept_actions(&mut self) {
+        if self.state.phase != Phase::Ready {
+            return;
+        }
         for call in self.state.calls.iter_mut().filter(|call| call.running) {
             call.action = None;
             call.unshowable = false;
@@ -4666,7 +4717,19 @@ impl DirectAgentDriver for AcpDriver {
         self.omit_replay_time(out);
         let message = match serde_json::from_slice::<Value>(line) {
             Ok(Value::Object(message)) => message,
-            _ => {
+            Ok(_) => {
+                self.noise(line, out);
+                return;
+            }
+            Err(_) => {
+                // One bad character anywhere fails the whole line: a diff
+                // that holds half of an emoji (`\ud83d` alone) is enough. So
+                // a line that starts as an object may have been a tool call
+                // message, and what it said is gone (R-2G0T3). A banner or a
+                // log line does not start as one, and costs nothing.
+                if line.trim_ascii_start().starts_with(b"{") {
+                    self.lose_kept_actions();
+                }
                 self.noise(line, out);
                 return;
             }
@@ -5043,17 +5106,8 @@ impl DirectAgentDriver for AcpDriver {
         }
         // It may have been a tool call message, though (a whole-file diff is
         // what makes one this long), and the head does not reliably reach
-        // far enough to say. The phase leaves out a `session/load`'s replay,
-        // which runs in `Phase::Opening`: the calls it reports are the
-        // earlier run's, and are forgotten once it finishes
-        // ([`AcpDriver::forget_replayed_calls`]).
-        //
-        // NOTE: Unlike for a gap, it leaves out a running clear as well
-        // (R-2G0T3). The old conversation may then go on with a call that the
-        // dropped message was about.
-        if self.state.phase == Phase::Ready {
-            self.lose_kept_actions();
-        }
+        // far enough to say.
+        self.lose_kept_actions();
     }
 
     fn on_end(&mut self, now_ms: u64, out: &mut Effects) {

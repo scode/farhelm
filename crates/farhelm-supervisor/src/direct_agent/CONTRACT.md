@@ -632,12 +632,13 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   action and options independent of trimmed history; cancel oversize, unshowable, or lost-tool-state/gap-invalidated
   requests with a notice (an output gap retires pre-gap running calls and engages the persisted lost-tool-state guard
   until the agent answers the then-open turn or `/clear` opens a fresh conversation; a stdout line dropped past 4 MiB
-  counts as a gap unless it starts as a notification, and a live notification dropped past 4 MiB in a ready session, but
-  not while a conversation clear runs, clears kept actions and engages the lost-tool-state guard alongside its warning;
-  evicting a running call past 256 there also engages it, keeping the remaining tracked calls' actions intact); a gap in
-  a ready session retires unanswered mode and setting changes with a warning, a switch to a mode that does not ask
-  counting as made (older checkpoints, title mismatch, post-gap read, and ignored `rawInput` and `_meta` in detail).
-  Omit optional times before refusing an otherwise admissible request for size.
+  counts as a gap unless it starts as a notification, and in a ready session, but not while a conversation clear runs, a
+  live notification dropped past 4 MiB, a broken JSON line or a tool message without a readable call ID clears kept
+  actions and engages the lost-tool-state guard alongside its warning; evicting a running call past 256 there also
+  engages it, keeping the remaining tracked calls' actions intact); a gap in a ready session retires unanswered mode and
+  setting changes with a warning, a switch to a mode that does not ask counting as made (older checkpoints, title
+  mismatch, post-gap read, and ignored `rawInput` and `_meta` in detail). Omit optional times before refusing an
+  otherwise admissible request for size.
 
 **The protocol**
 
@@ -648,7 +649,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   continues by resume or load or fails (uncontinuable runs capture nothing new and withdraw Restart of that launch;
   unusable or >128 B opening IDs fail; load replay, superseded changes and answer order in detail).
 - R-GB1W8: Unhandled agent updates show once as a dim notice, unhandled agent requests are refused, and non-protocol
-  output is noticed a few times then skipped (detail).
+  output is noticed a few times then skipped, though a broken JSON line can make later permission requests be cancelled
+  (R-2G0T3; detail).
 - R-3CZP5: Switching to an unrestricted mode latches YOLO for the run (kept across `/clear`); a Guarded launch that
   cannot be guarded fails before the first turn or cleared conversation's first (detail).
 - R-BWGME: `/clear` on a ready run always discards held prompts, reporting their counts once a checkpoint holds the
@@ -1110,6 +1112,15 @@ parts is cancelled. A request about a running call whose action was not kept is 
 until the agent's own update gives the call's whole action again: the driver does not know the call's own title then, so
 it cannot tell whether the request's title hides it.
 
+A `tool_call`, or a `tool_call_update` for a call the driver remembers, whose title, paths or body cannot be read in
+full leaves that call's action not kept. In a ready session, outside a `session/load`, and not while a conversation
+clear runs (R-BWGME), two more messages have the effect of a notification dropped past 4 MiB, since the driver cannot
+tie them to a call: a line that starts as a JSON object but does not parse, and a tool message without a readable call
+ID. After them no running call's action is kept, and a request that names no running call is answered cancelled, with a
+warning, since its call's start may be what was lost. Accepted gap: an update for a call the driver never saw start is
+ignored, readable or not, so while the lost-tool-state guard is off a request about that call shows only what the
+request gives.
+
 The "exact current action" is the one the request was asked with, fixed when it arrives. A later update to the call
 reaches its drawer in the transcript, never the pending request or the option an answer picks; a request about the call
 after that one is answered shows the call as last reported. A field a request repeats as the driver kept it for its call
@@ -1117,18 +1128,18 @@ is left out of the drawer's update.
 
 A request whose action cannot be held whole is answered cancelled at once, with a warning naming the cause: a tool call,
 or its ID, title, paths or content, given in a form Farhelm cannot read, a path the stream cannot carry, content it
-cannot show (a terminal, an image), more than 512 paths or parts, more than the bounds above, a running call whose
-action was not kept (told apart from one with an earlier report Farhelm could not read or show), or an unestablished
-call while the lost-tool-state guard is active (naming whether an output gap, a dropped oversized notification, or an
-evicted running call caused the loss). A title, paths or content given in a form Farhelm cannot read never counts as
-left out, though a null does: in a request it cancels the request, and in a `tool_call` or `tool_call_update` it leaves
-the call with no kept action. A request restored without its action (one adopted from a format 1 or 2 checkpoint, which
-kept its title alone, or from a format 3 to 6 one whose open turn is marked uncertain, whose details are dropped,
-R-AE47K) is listed with that title and its refusing options alone, and an answer that approves is refused; with no
-refusing option, all are listed and choosing any of them answers the request cancelled, with a warning, so the ask bar
-never waits on an answer that can only fail. The adoption that restores such a request from the older checkpoint adds a
-warning saying why it can only be refused, or why any answer cancels it, once: a later adoption of the state it leaves
-says nothing again.
+cannot show (a terminal, an image, a diff whose new text is missing or not text, or whose old text is neither text nor
+null), more than 512 paths or parts, more than the bounds above, a running call whose action was not kept (told apart
+from one with an earlier report Farhelm could not read or show), or an unestablished call while the lost-tool-state
+guard is active (naming whether an output gap, a message that was too large or damaged, or an evicted running call
+caused the loss). A title, paths or content given in a form Farhelm cannot read never counts as left out, though a null
+does: in a request it cancels the request, and in a `tool_call` or `tool_call_update` it leaves the call with no kept
+action. A request restored without its action (one adopted from a format 1 or 2 checkpoint, which kept its title alone,
+or from a format 3 to 6 one whose open turn is marked uncertain, whose details are dropped, R-AE47K) is listed with that
+title and its refusing options alone, and an answer that approves is refused; with no refusing option, all are listed
+and choosing any of them answers the request cancelled, with a warning, so the ask bar never waits on an answer that can
+only fail. The adoption that restores such a request from the older checkpoint adds a warning saying why it can only be
+refused, or why any answer cancels it, once: a later adoption of the state it leaves says nothing again.
 
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_pending_permission_survives_readoption,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_driver_answers_the_request_the_saved_one_held,
@@ -1186,6 +1197,11 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_a_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::forgetting_an_ended_call_guards_nothing,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_guard_after_a_forgotten_call_lasts_until_the_turns_answer,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_replay_with_more_running_calls_than_are_kept_guards_nothing,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_unreadable_message_engages_the_lost_tool_guard,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_unreadable_message_leaves_everything_else_alone,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_tool_message_without_an_id_shows_one_notice,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_with_an_unreadable_call_id_is_cancelled,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::output_that_is_not_json_keeps_requests_working,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_request_about_an_overlong_tool_call_is_cancelled,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_seven_golden_checkpoints_are_adopted,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_uncertain_turn_counts_as_lost_output,
@@ -1338,19 +1354,22 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_initial_prompt_
 `usage_update` and `session_info_update` are routine updates Farhelm has no use for. They are consumed without a notice
 and without checking their fields. A notice already in a transcript stays.
 
-Output on the protocol stream that is not a protocol message is noticed a few times and otherwise skipped. A reply
-naming a request id but carrying neither a result nor an error (a null result is a result) is such output: it answers
-nothing, so the request it names stays pending until a real reply comes, a setup step such as Guarded's mode switch
-(R-3CZP5) included. A request whose id is too long, or not a string or number, is dropped with a warning and no reply,
-which would copy it (R-PS4ZX); a permission request with an overlong option id or kind is answered cancelled, with a
-notice.
+Output on the protocol stream that is not a protocol message is noticed a few times and otherwise skipped, except that a
+line that starts as a JSON object but does not parse can also make later permission requests be cancelled, as can a tool
+message without a readable call ID, which is noticed once per kind (R-2G0T3). A reply naming a request id but carrying
+neither a result nor an error (a null result is a result) is such output: it answers nothing, so the request it names
+stays pending until a real reply comes, a setup step such as Guarded's mode switch (R-3CZP5) included. A request whose
+id is too long, or not a string or number, is dropped with a warning and no reply, which would copy it (R-PS4ZX); a
+permission request with an overlong option id or kind is answered cancelled, with a notice.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::updates_map_onto_the_stream_and_unknown_ones_show_once,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::noise_is_noticed_a_few_times_and_unknown_requests_are_refused,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::requests_with_unbounded_ids_are_refused,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_mode_reply_with_neither_result_nor_error_confirms_nothing_at_startup,
-test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_mode_reply_with_neither_result_nor_error_confirms_nothing_after_a_clear
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_mode_reply_with_neither_result_nor_error_confirms_nothing_after_a_clear,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_tool_message_without_an_id_shows_one_notice,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::output_that_is_not_json_keeps_requests_working
 
 ### R-3CZP5: The YOLO latch and Guarded
 
