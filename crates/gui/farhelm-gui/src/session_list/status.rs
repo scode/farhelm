@@ -7,7 +7,7 @@
 //! waiting a triangle, idle with new output a filled diamond, plain idle a ring), so the list can be read without
 //! telling hues apart. The word still reaches assistive technology, through the row's description. An ended session
 //! keeps its words visible instead (an exit code, a stop annotation, a launch failure's detail are facts a mark cannot
-//! carry), on a line of their own under the title. `Unknown` is plumbing, not a status, and draws nothing at all.
+//! carry), on a line of their own under the title. `Unknown` has no mark or words of its own, so it draws nothing at all.
 //!
 //! A compact row has no line to spare, so there an ended status is a mark too, one shape per way a session ends
 //! ([`EndedGlyph`]: stopped, exited, interrupted, error), with the complete wording as its words and hover help; and a

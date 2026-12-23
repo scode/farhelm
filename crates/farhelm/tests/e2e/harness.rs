@@ -3133,6 +3133,7 @@ mod tests {
             terminal_missing: false,
             screen_yolo: false,
             claude_trust_prompt: false,
+            unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
             parent: None,

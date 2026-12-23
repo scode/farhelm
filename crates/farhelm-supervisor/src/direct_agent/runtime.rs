@@ -2381,7 +2381,34 @@ pub(crate) enum Link {
     /// Nothing serves the socket: the host ended.
     Gone,
     /// The runtime was closed.
-    Closed,
+    Closed {
+        /// Whether it had refused its host for good before that
+        /// (`Unavailable` with `stopped` set). Closing the runtime does not
+        /// tell anyone more about that host, so the session keeps the
+        /// refusal's authoritative Unknown ([`DirectStatus::refused_for_good`],
+        /// R-N0Z5E) instead of falling back to the exit its record holds.
+        refused: bool,
+    },
+}
+
+impl Link {
+    /// Whether this is a host refused for good, or a runtime closed after
+    /// it refused one.
+    fn refused_for_good(&self) -> bool {
+        match self {
+            Self::Unavailable { stopped, .. } => stopped.is_some(),
+            Self::Closed { refused } => *refused,
+            Self::Connecting | Self::Connected | Self::Gone => false,
+        }
+    }
+
+    /// The link of a runtime closed while this was its link. Every close
+    /// goes through here, so none can forget a permanent refusal.
+    fn closed(&self) -> Self {
+        Self::Closed {
+            refused: self.refused_for_good(),
+        }
+    }
 }
 
 /// Why a runtime stopped trying its host for good, sorted by what the user
@@ -2484,30 +2511,31 @@ impl DirectStatus {
                 run_id,
                 ..
             } if core.is_none_or(|core| core.run_id == run_id) => run_id,
-            Link::Connecting | Link::Unavailable { .. } | Link::Closed => None,
+            Link::Connecting | Link::Unavailable { .. } | Link::Closed { .. } => None,
         }
     }
 
     /// Whether the agent is running (`Some(true)`), known ended
     /// (`Some(false)`), or cannot be told (`None`): the one liveness answer
-    /// every lifecycle operation, the session list's `agent_ended` and the
-    /// status watch read, so none of them can disagree about a run.
+    /// every lifecycle operation, the session list (whether a witnessed exit
+    /// still counts, and `agent_ended`), the exit observer and the status
+    /// watch read, so none of them can disagree about a run.
     ///
     /// A witnessed exit survives a transient loss of the host. Once the
-    /// runtime refuses a host for good ([`Self::stopped_for_good`]), that
-    /// exit still counts for the observer and the launch's hold wait, but
-    /// this answers `None`: the host it refused may be another run's, or this
-    /// one's under a checkpoint it cannot read, so it may still be running
-    /// (R-BQ832, R-1PMHJ).
+    /// runtime refuses a host for good ([`Self::refused_for_good`]), that
+    /// exit still settles the launch's hold wait, but this answers `None`:
+    /// the host it refused may be another run's, or this one's under a
+    /// checkpoint it cannot read, so it may still be running (R-BQ832,
+    /// R-1PMHJ).
     ///
     /// A closed runtime answers `None` too, whatever exit its core holds
-    /// (R-N0Z5E): its link no longer says whether it had refused its host.
+    /// (R-N0Z5E): it no longer reads its host.
     pub(crate) fn agent_running(&self) -> Option<bool> {
         match (&self.link, &self.core) {
             (Link::Gone, _) => Some(false),
             // Ahead of the exit, which both can still hold in their core.
             (
-                Link::Closed
+                Link::Closed { .. }
                 | Link::Unavailable {
                     stopped: Some(_), ..
                 },
@@ -2537,12 +2565,24 @@ impl DirectStatus {
             | Link::Connecting
             | Link::Connected
             | Link::Gone
-            | Link::Closed => None,
+            | Link::Closed { .. } => None,
         }
     }
 
+    /// Whether the runtime refused its host for good, including one closed
+    /// since. The session then reads authoritative Unknown over everything
+    /// but an Error (R-N0Z5E, `service::status::session_status`), and the
+    /// session list tells the helm so
+    /// (`farhelm_proto::SessionInfo::unknown_authoritative`).
+    /// [`Self::stopped_for_good`] is the narrower question a refusal asks:
+    /// it needs the cause, which a closed runtime no longer holds.
+    pub(crate) fn refused_for_good(&self) -> bool {
+        self.link.refused_for_good()
+    }
+
     /// The session's status (`CONTRACT.md`, R-N0Z5E). An `Error` says the
-    /// agent ended only on [`Self::agent_running`]'s authoritative answer.
+    /// agent ended only on [`Self::agent_running`]'s authoritative answer,
+    /// and a witnessed exit counts only while that answer rests on it.
     pub(crate) fn session_status(&self) -> SessionStatus {
         if let Some(core) = &self.core {
             if let Some(detail) = &core.error {
@@ -2552,7 +2592,9 @@ impl DirectStatus {
                     agent_ended: self.agent_running() == Some(false),
                 };
             }
-            if let Some(exit) = core.exit {
+            if let Some(exit) = core.exit
+                && self.agent_running() == Some(false)
+            {
                 return SessionStatus::Exited {
                     exit_code: exit.code,
                 };
@@ -2567,7 +2609,7 @@ impl DirectStatus {
         // (`service::core::direct_agents::listed_status`, R-MQYER).
         match (&self.link, &self.core) {
             (Link::Gone, _) => SessionStatus::Exited { exit_code: None },
-            (Link::Connecting | Link::Unavailable { .. } | Link::Closed, _)
+            (Link::Connecting | Link::Unavailable { .. } | Link::Closed { .. }, _)
             | (Link::Connected, None) => SessionStatus::Unknown,
             (Link::Connected, Some(core)) => {
                 if core.waiting {
@@ -3127,10 +3169,11 @@ impl DirectAgentHandle {
     ) -> Result<(), Box<ClosingReading>> {
         let mut guard = self.shared.state.lock().expect("direct agent state lock");
         let state = &mut *guard;
+        let published = self.shared.status.borrow().link.clone();
         let link = if state.closed {
-            Link::Closed
+            published.closed()
         } else {
-            self.shared.status.borrow().link.clone()
+            published
         };
         let reading = ClosingReading {
             status: DirectStatus {
@@ -3294,9 +3337,10 @@ impl DirectAgentHandle {
                     queued: core.driver.queued_prompts(),
                     ..nothing
                 },
-                Link::Connecting | Link::Connected | Link::Unavailable { .. } | Link::Closed => {
-                    core.carried_run()
-                }
+                Link::Connecting
+                | Link::Connected
+                | Link::Unavailable { .. }
+                | Link::Closed { .. } => core.carried_run(),
             },
             Some(core) => core.carried_run(),
             // A core dropped with its host (gone, or refused for good)
@@ -3327,7 +3371,7 @@ fn unserved_link(link: &Link) -> String {
             ..
         } => format!("the agent's host cannot be read right now ({reason}); attach again shortly"),
         Link::Gone => "the agent's host is gone".to_string(),
-        Link::Connecting | Link::Connected | Link::Closed => {
+        Link::Connecting | Link::Connected | Link::Closed { .. } => {
             "the agent's host is still being adopted; attach again shortly".to_string()
         }
     }
@@ -3439,7 +3483,7 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
     let mut warned_refusal: Option<String> = None;
     loop {
         if is_closed(&shared) {
-            set_link(&shared, Link::Closed);
+            set_closed(&shared);
             return;
         }
         // The socket directory is checked before every connection, the
@@ -3461,7 +3505,7 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
         };
         match ended {
             Ended::Closed => {
-                set_link(&shared, Link::Closed);
+                set_closed(&shared);
                 return;
             }
             Ended::Gone => {
@@ -3488,8 +3532,10 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
                 // its viewers end now rather than wait on events that never
                 // come, and later attaches are refused (R-05KGH, R-ZE9PQ).
                 // The published status keeps the core's last report, which
-                // holds the run's YOLO latch (R-3CZP5) and any exit or error
-                // already recorded; the link makes the rest read Unknown.
+                // holds the run's YOLO latch (R-3CZP5), any error already
+                // recorded, and any witnessed exit for the launch's hold wait
+                // (R-PZH2F). The refusal makes everything but an error read
+                // authoritative Unknown, after a close too (R-N0Z5E).
                 // The link moves first, so an attach that comes between is
                 // refused with this reason rather than told to retry.
                 set_link(
@@ -3502,7 +3548,7 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
                 );
                 drop_core_and_viewers(&shared);
                 wait_closed(&shared).await;
-                set_link(&shared, Link::Closed);
+                set_closed(&shared);
                 return;
             }
             Ended::Refused(reason) => {
@@ -3607,6 +3653,13 @@ fn set_link(shared: &Shared, link: Link) {
         status.link = link;
         changed
     });
+}
+
+/// Publish that the runtime is closed, keeping a permanent refusal
+/// ([`Link::closed`]).
+fn set_closed(shared: &Shared) {
+    let closed = shared.status.borrow().link.closed();
+    set_link(shared, closed);
 }
 
 /// What a test runs inside a publish, given the runtime's shared state

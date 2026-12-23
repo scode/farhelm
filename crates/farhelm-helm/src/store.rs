@@ -1847,7 +1847,7 @@ impl CachedRow {
     /// Retain a previously sampled status when a listing has no fresh evidence.
     /// This existing merge changes no references, so admission remains valid.
     pub(crate) fn retain_status(&mut self, previous: &SessionStatus) {
-        self.info.status = crate::session_cache::merged_status(previous, self.info.status.clone());
+        self.info.status = crate::session_cache::merged_status(previous, &self.info);
     }
 }
 
@@ -1957,9 +1957,10 @@ pub fn status_key(status: &SessionStatus) -> &'static str {
 ///
 /// `unknown` is accepted even though it must never RENDER (see
 /// `SessionStatus::Unknown`'s own docs): the value can exist in the cache
-/// while a session waits for its first classification, and
-/// a filter that could not name it would leave those rows unreachable
-/// rather than merely unbadged. Refusing an unrecognized word — rather
+/// while a session waits for its first classification, or for as long as
+/// its supervisor refuses the agent's host for good, and a filter that
+/// could not name it would leave those rows unreachable rather than merely
+/// unbadged. Refusing an unrecognized word — rather
 /// than matching nothing — is what turns a typo into a 400 the user can
 /// read instead of an empty list they will believe.
 pub fn parse_status_key(text: &str) -> Option<&'static str> {
@@ -10397,20 +10398,23 @@ impl HelmStore {
                 let mut entry = entry.into_info();
                 // A reloaded supervisor can identify a live terminal before
                 // its sampler has enough evidence to classify the agent.
-                // `Unknown` carries no newer status claim, so keep this
+                // That `Unknown` carries no newer status claim, so keep this
                 // host's last answer until a definite observation arrives.
+                // An `Unknown` for a host the supervisor refused for good is
+                // such an observation, marked so, and replaces the row's
+                // status like any other (R-PR742).
                 // Only this field is retained; the rest of the fresh row
                 // still replaces the old one. A corrupt old payload offers
                 // no status to retain and is replaced normally.
                 //
                 // This is `crate::session_cache::merged_status`'s rule, with
-                // the `Unknown` test done first so a definite status costs no
-                // decode of the stored row.
-                if entry.status == SessionStatus::Unknown
+                // its test done first so any other status costs no decode of
+                // the stored row.
+                if entry.has_provisional_unknown_status()
                     && let Some((_, stored)) = previous.get(&entry.id)
                     && let Ok(old) = serde_json::from_str::<SessionInfo>(stored)
                 {
-                    entry.status = crate::session_cache::merged_status(&old.status, entry.status);
+                    entry.status = crate::session_cache::merged_status(&old.status, &entry);
                 }
                 let json = serde_json::to_string(&entry).context("serializing cached session")?;
                 // A row that was already stored EXACTLY as it is being
@@ -10575,8 +10579,9 @@ impl HelmStore {
                     // no refresh can land between "what did we know" and "what do
                     // we now record". A mutation's reply is authoritative about
                     // everything except liveness and the activity stamp — see
-                    // `crate::session_cache::merge_cached_session` for why `Unknown`
-                    // must not erase a definite status, why the previous value is
+                    // `crate::session_cache::merge_cached_session` for why a
+                    // provisional `Unknown` must not erase a definite status,
+                    // why the previous value is
                     // kept even at the cost of being briefly stale, and why a
                     // reply may only push `last_activity_at` forward. The same
                     // helper serves the in-memory cache, so the two shapes cannot
@@ -11851,6 +11856,7 @@ mod tests {
             terminal_missing: false,
             screen_yolo: false,
             claude_trust_prompt: false,
+            unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
             parent: None,
@@ -15230,6 +15236,7 @@ mod tests {
                         terminal_missing: false,
                         screen_yolo: false,
                         claude_trust_prompt: false,
+                        unknown_authoritative: false,
                         workspace_trust_prompt: false,
                         creation_seq: None,
                         ..session("b100", 10)
@@ -26200,6 +26207,76 @@ mod tests {
         );
     }
 
+    /// Why: a session whose agent host the supervisor refused for good used
+    /// to keep the `Exited` this cache held from before, and with it a Delete
+    /// the supervisor refuses, because the merge that protects a status from
+    /// a not-yet-classified reply cannot tell the two unknowns apart by
+    /// their word (R-PR742). Both writers have to honour the mark: a listing
+    /// replaces the whole cache, a rename's reply one row (R-DGZFS).
+    ///
+    /// Specified, for each writer: an authoritative `Unknown` replaces a
+    /// cached `Exited` and is stored with its mark; a definite status later
+    /// replaces it and clears the mark; a provisional `Unknown` after that
+    /// keeps the definite status, still without a mark.
+    #[farhelm_testtrace::test]
+    async fn an_authoritative_unknown_replaces_a_cached_exit_through_both_writers() {
+        for listing in [true, false] {
+            let (_dir, store) = fresh_store().await;
+            let host = host_with_identity(&store, "refused@host", "refused-identity").await;
+            let row = |status: SessionStatus, unknown_authoritative: bool| SessionInfo {
+                status,
+                unknown_authoritative,
+                ..session("s1", 100)
+            };
+            let exited = SessionStatus::Exited { exit_code: Some(0) };
+            store
+                .replace_host_sessions(
+                    host,
+                    "refused-identity",
+                    admitted_rows(host, vec![row(exited.clone(), false)]),
+                    false,
+                )
+                .await
+                .expect("cache the exit");
+            for (incoming, expected) in [
+                (
+                    row(SessionStatus::Unknown, true),
+                    (SessionStatus::Unknown, true),
+                ),
+                (row(exited.clone(), false), (exited.clone(), false)),
+                (row(SessionStatus::Unknown, false), (exited.clone(), false)),
+            ] {
+                if listing {
+                    store
+                        .replace_host_sessions(
+                            host,
+                            "refused-identity",
+                            admitted_rows(host, vec![incoming.clone()]),
+                            false,
+                        )
+                        .await
+                        .expect("record a listing");
+                } else {
+                    store
+                        .remember_session(host, "refused-identity", &admitted_row(host, &incoming))
+                        .await
+                        .expect("record a reply");
+                }
+                let cached = store
+                    .cached_session(host, "s1")
+                    .await
+                    .expect("read the cache")
+                    .expect("the row is cached");
+                assert_eq!(
+                    (cached.status, cached.unknown_authoritative),
+                    expected,
+                    "listing: {listing}, incoming: {:?}",
+                    incoming.status
+                );
+            }
+        }
+    }
+
     /// The wholesale-replacement contract stress-tested across a SHRINKING
     /// sequence — several rows, then a smaller non-empty set, then an
     /// EMPTY set — asserting exact contents after each step. An
@@ -26922,6 +26999,7 @@ mod tests {
                             terminal_missing: false,
                             screen_yolo: false,
                             claude_trust_prompt: false,
+                            unknown_authoritative: false,
                             workspace_trust_prompt: false,
                             title: "keeper".to_string(),
                             ..session("good-1", 500)
@@ -26930,6 +27008,7 @@ mod tests {
                             terminal_missing: false,
                             screen_yolo: false,
                             claude_trust_prompt: false,
+                            unknown_authoritative: false,
                             workspace_trust_prompt: false,
                             title: "keeper".to_string(),
                             ..session("undecodable", 400)
@@ -26938,6 +27017,7 @@ mod tests {
                             terminal_missing: false,
                             screen_yolo: false,
                             claude_trust_prompt: false,
+                            unknown_authoritative: false,
                             workspace_trust_prompt: false,
                             title: "keeper".to_string(),
                             ..session("mislabelled", 300)

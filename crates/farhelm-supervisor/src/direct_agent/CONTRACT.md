@@ -590,8 +590,10 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 **Status**
 
 - R-N0Z5E: Status comes from the runtime (Waiting, Running, Idle, Exited, Error on setup/protocol/guard failure even
-  after exit; Unknown until adopted and while connecting, reconnecting or refused for good (a gone host reads Exited),
-  unless an exit or failure is already recorded; Stop while starting, `agent_ended`, and R-BDDCN precedence in detail).
+  after exit; Unknown until adopted and while connecting or reconnecting unless an exit or failure is already recorded,
+  or while closed without permanent refusal unless a durable exit or failure is recorded, and authoritative Unknown once
+  refused for good unless Error applies (a gone host reads Exited); Stop while starting, `agent_ended`, and R-BDDCN
+  precedence in detail).
 - R-KS6WW: `terminal_missing` is set once nothing serves the agent's host or no runtime runs for it.
 - R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting stderr, unless the run already failed;
   stderr closing is not; while starting, up to 40 nonblank stderr lines show as checkout-preparation notices, and
@@ -603,8 +605,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-AE47K: Every checkpoint format, a launch's initial one included, stays readable by every later supervisor; each
   format keeps golden blobs adopted under test.
 - R-HADPJ: Refuse an unreadable checkpoint (one a newer supervisor wrote, or a malformed, truncated or hostile blob)
-  without a panic and leave its host untouched (Unknown unless prior reading or R-BDDCN applies); an unreadable or
-  unfittable event in a readable checkpoint becomes one notice, never a silent gap.
+  without a panic and leave its host untouched (authoritative Unknown unless Error applies under R-BDDCN); an unreadable
+  or unfittable event in a readable checkpoint becomes one notice, never a silent gap.
 - R-PS4ZX: Checkpoints stay under the 16 MiB slot (shedding oldest transcript past 2 MiB / 8192 events, retaining a
   bounded current-run startup-notice prefix while starting or failed, and fitting tool events before keeping; meta and
   plan updates are cut live and not kept); unwritten agent messages are bounded too, refusing new input (except a
@@ -673,12 +675,19 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 ### R-N0Z5E: Status
 
-The runtime's status takes the precedence terminals' does, with R-BDDCN's exception for its own failure report, so an
-exit keeps the stop annotation and exit code the session's record holds. A runtime that cannot adopt a host has no fresh
-status to report. Without a previous reading or a settled outcome the session shows Unknown. Only a runtime connected to
-its host can say what the agent is doing: one that is connecting, catching up, reconnecting, refused its host for good
-or closed reads Unknown even while it keeps the core it served before, so the session list changes when the connection
-does; an exit or failure that core already recorded still shows.
+The runtime's status takes the precedence terminals' does, with R-BDDCN's two direct-agent exceptions, so an ordinary
+exit keeps the stop annotation and exit code the session's record holds. A runtime still connecting or reconnecting has
+no fresh status to report, so without a previous reading or a settled outcome the session shows provisional Unknown.
+Only a runtime connected to its host can say what the agent is doing: one that is connecting, catching up, reconnecting
+or closed (without a permanent refusal) reads provisional Unknown even while it keeps the core it served before, so the
+session list changes when the connection does, while a recorded failure, a durable exit, or (while not closed) an exit
+that core witnessed still shows. A closed runtime's own core exit is unattributed per R-1PMHJ, so only a durable exit
+still shows.
+
+Once a runtime refuses its host for good, including after it is later closed, it reads authoritative Unknown even over a
+previous cached reading, a witnessed exit, or a durably recorded non-Error outcome (Exited or Interrupted; R-BDDCN,
+R-PR742). Only Error still shows: from the durable record, a runtime failure report not yielded to a user Stop, or a
+cached launch error, with `agent_ended` false per R-CF6Z6.
 
 Error is the product's Error for a directly integrated agent (R-NDD3T, R-158VX): the run could not open its protocol
 session (a failed start, including a startup message lost to a stdin the agent closed while staying alive, R-650Q4) or
@@ -707,6 +716,9 @@ enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::s
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_core_reads_unknown_unless_its_host_is_connected,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::closing_a_runtime_that_refused_its_host_never_reports_its_agent_ended,
 test:crates/farhelm-supervisor/src/service/core/direct_agents.rs::losing_the_host_alone_changes_the_listing,
+test:crates/farhelm-supervisor/src/service/core/direct_agents.rs::a_permanent_refusal_alone_changes_the_listing,
+test:crates/farhelm-supervisor/src/service/status.rs::a_host_refused_for_good_lists_as_an_authoritative_unknown,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_host_s_guarded_delete_names_the_delete_that_works,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_clear_starts_an_empty_transcript_and_stays_idle,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_agent_ending_while_clearing_is_an_ordinary_exit,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_failed_run_ignores_a_late_answer_to_its_startup_requests,
@@ -856,11 +868,12 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_one_
 
 ### R-HADPJ: An unreadable checkpoint is left alone
 
-A newer supervisor may have written it, and the agent may still be working. The runtime reports no new agent status
-(R-N0Z5E), sends the host no input, writes no checkpoint over it and never shuts it down. The host's tag can still
-identify the launch for an explicit Delete (R-KMFRF, R-JGQCF). Restored blobs are untrusted (R-N3SAM, R-VTYRT, R-4QTDA):
-a malformed, truncated or hostile blob is refused without a panic, and an event inside it that this build cannot read,
-or cannot fit to the event bound (R-PS4ZX), becomes one notice while the rest are kept, never a silent gap.
+A newer supervisor may have written it, and the agent may still be working. The runtime reports authoritative Unknown
+unless an Error outcome applies (R-N0Z5E, R-BDDCN), sends the host no input, writes no checkpoint over it and never
+shuts it down. The host's tag can still identify the launch for an explicit Delete (R-KMFRF, R-JGQCF). Restored blobs
+are untrusted (R-N3SAM, R-VTYRT, R-4QTDA): a malformed, truncated or hostile blob is refused without a panic, and an
+event inside it that this build cannot read, or cannot fit to the event bound (R-PS4ZX), becomes one notice while the
+rest are kept, never a silent gap.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unreadable_checkpoint_leaves_the_host_alone,

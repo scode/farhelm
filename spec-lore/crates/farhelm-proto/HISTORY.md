@@ -229,5 +229,10 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   start under the same agent ID afterwards gets a new `id`. It used to rejoin the older call's drawer, though the lost
   part could have ended that call and given its ID to another. No message changed, so the protocol version stays.
   Source: triage outcome `trailing-acp-gap-keeps-stale-tool-actions.md`, plan acp-gap-stale-tool-actions.
+- 2026-12-22 (R-8F034, R-BHMV9, R-62WE3): Protocol 113 adds `SessionInfo.unknown_authoritative`. An older helm would
+  ignore it and keep a cached Exited over an agent that may still run, so the hello refuses it. The maintainer chose
+  marking the unknown on the wire so that provisional unknowns keep protecting cached statuses; source: the maintainer's
+  triage of `trailing-exited-unusable-direct-agent-delete-deadlock` and planning answers of 2026-12-22 for the
+  `exited-unusable-direct-agent-unknown` plan.
 
 retired: R-DPFP7

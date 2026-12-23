@@ -50,7 +50,10 @@
 //! permits launch evidence (a stop-annotated exit fences it out); then a
 //! live terminal, which no non-error stored outcome may override; then,
 //! with no terminal to ask, the stored outcome, which beats the blanket
-//! exited-unknown fallback. A host that cannot be read
+//! exited-unknown fallback. A directly integrated agent adds two rungs just
+//! below the recorded error (R-BDDCN): its runtime's own failure report, then
+//! a host the runtime refused for good, which reads as unknown over every
+//! outcome further down. A host that cannot be read
 //! ([`TerminalEvidence::Unattributed`]) sits beside that ladder rather than
 //! on it: nothing is inferred or recorded from it, and an unsettled outcome
 //! reads as unknown. `session_status` and `observe_entry` carry the two
@@ -170,9 +173,18 @@ fn entry_evidence_with_direct(
 /// whose agent has not exited is a live one. Anything else (connecting,
 /// a host that cannot be read, a closed runtime) concludes nothing, as an
 /// unreadable terminal host does.
+///
+/// A witnessed exit stops counting once the runtime refused its host for
+/// good or was closed ([`DirectStatus::agent_running`]): the agent answering
+/// there now may be running, so neither the observer nor the listing may
+/// conclude an end from it (R-1PMHJ). The launch's hold wait wants that exit
+/// all the same, and reads it from the core itself
+/// (`Supervisor::hold_settled`, R-PZH2F).
 pub(crate) fn direct_evidence(status: &crate::direct_agent::DirectStatus) -> TerminalEvidence {
     use crate::direct_agent::runtime::Link;
-    if let Some(exit) = status.core.as_ref().and_then(|core| core.exit) {
+    if let Some(exit) = status.core.as_ref().and_then(|core| core.exit)
+        && status.agent_running() == Some(false)
+    {
         return TerminalEvidence::Owned(OwnedTerminal {
             dead: true,
             exit_code: exit.code,
@@ -185,7 +197,7 @@ pub(crate) fn direct_evidence(status: &crate::direct_agent::DirectStatus) -> Ter
             exit_code: None,
         }),
         (Link::Connected, None)
-        | (Link::Connecting | Link::Unavailable { .. } | Link::Closed, _) => {
+        | (Link::Connecting | Link::Unavailable { .. } | Link::Closed { .. }, _) => {
             TerminalEvidence::Unattributed
         }
     }
@@ -240,6 +252,16 @@ pub(crate) fn direct_evidence(status: &crate::direct_agent::DirectStatus) -> Ter
 /// A directly integrated agent's runtime stands in for the terminal
 /// ([`direct_evidence`]), and the runtime's own failure report ranks just
 /// below rule 1: it is a fact about this launch, like the sentinel.
+///
+/// Next below both is a host the runtime refused for good
+/// ([`DirectStatus::refused_for_good`], R-BDDCN): the session is `Unknown`,
+/// with no annotation, over a live reading, a witnessed exit and even a
+/// durably recorded `Exited` or `Interrupted`. Those describe a run that may
+/// not be the one now behind the socket, and Stop, Restart and a Delete that
+/// needs the agent ended all refuse such a host; a row reading `Exited` would
+/// offer exactly the Delete that is refused, with no way to agree to stop the
+/// agent. [`entry_info_with_direct`] marks that `Unknown` authoritative, so
+/// the helm drops the `Exited` it had cached.
 ///
 /// ## Which live status (PLAN_M6_75.md item 2)
 ///
@@ -296,6 +318,13 @@ fn session_status(
             },
             None,
         );
+    }
+    // Rests on the runtime alone, ahead of the record and of any evidence:
+    // no outcome short of Error survives a permanent refusal.
+    if !matches!(&*recorded, LastOutcome::Error { .. })
+        && direct.is_some_and(DirectStatus::refused_for_good)
+    {
+        return (SessionStatus::Unknown, None);
     }
     let live = match entry_evidence_with_direct(entry, direct) {
         TerminalEvidence::Owned(state) => Some(state),
@@ -692,6 +721,10 @@ pub(super) fn entry_info_with_direct(
         info.status = status;
         info.annotation = annotation;
     }
+    // Decided from the final status: an Error above replaces the refusal's
+    // Unknown, and must not carry the mark.
+    info.unknown_authoritative =
+        info.status == SessionStatus::Unknown && direct.is_some_and(DirectStatus::refused_for_good);
     // A dead terminal can retain its last rendered question. It is no longer a
     // live opportunity to answer, so do not advertise the checkout setting.
     info.claude_trust_prompt &= info.status.is_live();
@@ -1780,7 +1813,7 @@ mod tests {
         let exited_then_closed = entry(
             direct,
             LastOutcome::Running,
-            Some((Link::Closed, Some(core(true, report)))),
+            Some((Link::Closed { refused: false }, Some(core(true, report)))),
             false,
         );
         assert!(!ended(
@@ -1834,6 +1867,153 @@ mod tests {
             true,
         );
         assert!(!ended(&terminal, "a terminal agent's recorded error"));
+    }
+
+    /// Why: once its runtime refuses a direct agent's host for good, Stop,
+    /// Restart and a Delete that needs the agent ended all refuse the
+    /// session, because an agent may still run there. A row that kept
+    /// showing `Exited` offered exactly that Delete, with no way to agree to
+    /// end a running agent, so the session could not be deleted; Uninstall
+    /// meanwhile counted the agent as ended. The row must read Unknown over
+    /// everything it remembers, and say that this Unknown is final, or the
+    /// helm keeps the `Exited` it had cached (R-BDDCN, R-PR742).
+    ///
+    /// Specified, for a refused runtime and for one closed after it refused:
+    /// - whatever the record holds (running, a pending Stop, an exit with its
+    ///   code and annotation, or a reboot's Interrupted), and whether or not
+    ///   the runtime witnessed an exit, the row is Unknown, marked
+    ///   authoritative, with no annotation, and not known ended; so is one
+    ///   whose only report is the early end a user's Stop explains;
+    /// - a durable, runtime-reported or cached launch error still lists as
+    ///   that Error, without the mark and without claiming the agent ended.
+    ///
+    /// A runtime still connecting, or closed without a refusal, marks
+    /// nothing, and the record's exit still shows.
+    #[farhelm_testtrace::test]
+    fn a_host_refused_for_good_lists_as_an_authoritative_unknown() {
+        use crate::direct_agent::checkpoint::ExitV1;
+        use crate::direct_agent::driver::DriverPhase;
+        use crate::direct_agent::runtime::{CoreStatus, Link, Stopped};
+        use crate::direct_agent::{DirectAgentHandle, DirectStatus};
+
+        let core = |exited: bool, error: Option<&str>, ended_before_opening: bool| CoreStatus {
+            run_id: None,
+            phase: DriverPhase::Ready,
+            turn: None,
+            waiting: false,
+            exit: exited.then_some(ExitV1 {
+                code: Some(3),
+                signal: None,
+            }),
+            error: error.map(str::to_string),
+            last_activity_ms: 0,
+            conversation: None,
+            yolo_latched: false,
+            ended_before_opening,
+        };
+        let entry = |recorded: LastOutcome, link: &Link, core: Option<CoreStatus>| {
+            let mut entry = entry_with(None, recorded);
+            entry.info.agent_kind = AgentKind::AntigravityAcp;
+            entry.direct = Some(DirectAgentHandle::reporting(DirectStatus {
+                link: link.clone(),
+                core,
+            }));
+            entry
+        };
+        let stopped = LastOutcome::Exited {
+            exit_code: Some(0),
+            annotation: Some("stopped by user".to_string()),
+        };
+        let refusals = [
+            Link::Unavailable {
+                reason: "the host cannot be used".into(),
+                stopped: Some(Stopped::Unusable),
+                run_id: None,
+            },
+            Link::Closed { refused: true },
+        ];
+        for link in &refusals {
+            for recorded in [
+                LastOutcome::Launching,
+                LastOutcome::Running,
+                LastOutcome::StopRequested,
+                LastOutcome::Exited {
+                    exit_code: Some(3),
+                    annotation: None,
+                },
+                stopped.clone(),
+                LastOutcome::Interrupted,
+            ] {
+                for core in [
+                    None,
+                    Some(core(false, None, false)),
+                    Some(core(true, None, false)),
+                ] {
+                    let what = format!("{recorded:?} with {core:?} on {link:?}");
+                    let shown = entry_info(&entry(recorded.clone(), link, core));
+                    assert_eq!(shown.status, SessionStatus::Unknown, "{what}");
+                    assert!(shown.unknown_authoritative, "{what}");
+                    assert_eq!(shown.annotation, None, "{what}");
+                    assert!(!shown.agent_known_ended(), "{what}");
+                }
+            }
+            let early_end = Some(core(true, Some("ended before it opened"), true));
+            let shown = entry_info(&entry(stopped.clone(), link, early_end));
+            assert_eq!(shown.status, SessionStatus::Unknown, "{link:?}");
+            assert!(shown.unknown_authoritative, "{link:?}");
+
+            let durable = entry(
+                LastOutcome::Error {
+                    detail: "the launch failed".into(),
+                },
+                link,
+                None,
+            );
+            let reported = entry(
+                LastOutcome::Running,
+                link,
+                Some(core(true, Some("the agent closed its output"), false)),
+            );
+            let cached = entry(LastOutcome::Running, link, None);
+            *cached.run.launch_error.lock().expect("launch-error mutex") =
+                Some(super::super::launch_artifacts::LaunchError {
+                    detail: "checkout preparation failed".into(),
+                    inferred: false,
+                });
+            for (what, failed) in [
+                ("durable", durable),
+                ("reported by the runtime", reported),
+                ("cached", cached),
+            ] {
+                let shown = entry_info(&failed);
+                assert!(
+                    matches!(
+                        shown.status,
+                        SessionStatus::Error {
+                            agent_ended: false,
+                            ..
+                        }
+                    ),
+                    "an error {what} on {link:?}: {:?}",
+                    shown.status
+                );
+                assert!(!shown.unknown_authoritative, "an error {what} on {link:?}");
+            }
+        }
+
+        for link in [Link::Connecting, Link::Closed { refused: false }] {
+            let unread = entry_info(&entry(LastOutcome::Running, &link, None));
+            assert_eq!(unread.status, SessionStatus::Unknown, "{link:?}");
+            assert!(!unread.unknown_authoritative, "{link:?}");
+            let ended = entry_info(&entry(stopped.clone(), &link, None));
+            assert_eq!(
+                ended.status,
+                SessionStatus::Exited { exit_code: Some(0) },
+                "{link:?}"
+            );
+            assert!(!ended.unknown_authoritative, "{link:?}");
+            assert_eq!(ended.annotation.as_deref(), Some("stopped by user"));
+        }
     }
 
     /// Why: everything that asks whether an agent still runs reads this

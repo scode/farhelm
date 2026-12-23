@@ -41,8 +41,9 @@ Rules for changing the session cache, the list builder (`crates/farhelm-helm/src
   never moves backward.
 - R-FPCJ7: Old helm cache JSON without the work-start field is not migrated: its decode default and the creation-time
   fallback apply until an authoritative refresh.
-- R-DGZFS: A mutation reply's `unknown` status never overwrites a definite one in the cache, including the failed run's
-  identity on a direct Error.
+- R-DGZFS: A mutation reply's provisional `unknown` status never overwrites a definite one in the cache, including the
+  failed run's identity on a direct Error; an authoritative `unknown` from a permanently refused host replaces the prior
+  status (R-PR742).
 - R-2WM17: A write that keeps a definite status over `unknown` wakes that host's refresh, after the write's epoch bump.
 
 **Building the list**
@@ -275,14 +276,18 @@ without the field keeps its serde default and the creation-time fallback until a
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::effective_work_start_falls_back_stably_and_saturates, review
 
-### R-DGZFS: Unknown never overwrites a definite status
+### R-DGZFS: A provisional unknown never overwrites a definite status
 
-This applies when recording a mutation reply. List and rename replies compute fresh terminal liveness; create and
-restart replies' `unknown` means "not yet known" (the terminal exists but the agent's exec inside it has not been
-observed), not "not running". Keeping a direct Error also keeps the failed run that produced it. Substituting the
+This applies when recording a mutation reply. Create replies and a terminal's Restart reply always carry a provisional
+`unknown`: it means "not yet known" (the terminal exists but the agent's exec inside it has not been observed), not "not
+running". List and rename replies, and a direct agent's Restart reply, compute a fresh status, which can be a
+provisional `unknown` too, as while a direct agent's new runtime is still connecting (R-N0Z5E). No provisional `unknown`
+overwrites a definite status or a direct Error's failed run; only the authoritative `unknown` of a direct agent whose
+host was refused for good does. Keeping a direct Error also keeps the failed run that produced it. Substituting the
 identity of a Restart's new run could authorize stopping that run from the previous one's Error.
 
-enforced_by: test:crates/farhelm-helm/src/session_cache.rs::unknown_keeps_the_previous_status_and_definite_replaces_it,
+enforced_by: test:crates/farhelm-helm/src/session_cache.rs::only_a_provisional_unknown_keeps_the_previous_status,
+test:crates/farhelm-helm/src/store.rs::an_authoritative_unknown_replaces_a_cached_exit_through_both_writers,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_reply_carrying_unknown_never_erases_a_known_status
 
 ### R-2WM17: Keeping a definite status wakes the refresh

@@ -119,6 +119,12 @@ cited rule; nothing here is a current rule.
   (R-1PMHJ). That adoption is the starting supervisor's first adoption of the run, so it may clear the YOLO latch as the
   startup reload's would have; a host a runtime of this supervisor already drove keeps its latch. The rule's wording
   names both first adoptions; no change for any other runtime; source: plan agent-run-cleanup, PR 02, and its review.
+- 2026-12-22 (R-N0Z5E, R-HADPJ, R-05KGH, R-1PMHJ): A runtime that refused its host for good used to go on showing an
+  exit it had witnessed or the record held. The app's Delete for an Exited row promises that no agent runs, which the
+  supervisor refused with advice to try again, so the session could not be deleted, while Uninstall counted its agent as
+  ended. Such a session now lists as an Unknown marked authoritative, whose Delete asks first; the exit still settles
+  the launch's hold wait; source: the maintainer's triage of `trailing-exited-unusable-direct-agent-delete-deadlock` and
+  planning answers of 2026-12-22 for the `exited-unusable-direct-agent-unknown` plan.
 
 ## Delete
 

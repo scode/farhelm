@@ -7866,6 +7866,7 @@ impl Supervisor {
                         terminal_missing: false,
                         screen_yolo: false,
                         claude_trust_prompt: false,
+                        unknown_authoritative: false,
                         workspace_trust_prompt: false,
                         parent: row.parent,
                         id: row.id,
@@ -8569,24 +8570,26 @@ impl Supervisor {
                 status,
                 stop_closed,
             } => {
-                use super::status::{OwnedTerminal, TerminalEvidence, direct_evidence};
                 // The hold protects this launch. Its witnessed exit
                 // settles the wait even if a later reconnect refused
-                // the host and Stop can't act on it. A closed runtime
-                // settles it only when its launch failed or its session
-                // was deleted: one the stop itself closed at publication
-                // (`publishable_direct`) leaves its agent and host
-                // running, so its mark is still waited for (R-PZH2F).
+                // the host and Stop can't act on it, or the runtime has
+                // closed, so it is read from the core rather than as
+                // evidence of how the session stands
+                // (`status::direct_evidence`, which drops it then). A
+                // closed runtime without an exit settles it only when its
+                // launch failed or its session was deleted: one the stop
+                // itself closed at publication (`publishable_direct`)
+                // leaves its agent and host running, so its mark is still
+                // waited for (R-PZH2F).
                 let status = status.borrow().clone();
-                let closed_by_launch = status.link == crate::direct_agent::runtime::Link::Closed
-                    && !stop_closed.load(std::sync::atomic::Ordering::SeqCst);
+                let closed_by_launch = matches!(
+                    status.link,
+                    crate::direct_agent::runtime::Link::Closed { .. }
+                ) && !stop_closed.load(std::sync::atomic::Ordering::SeqCst);
                 return crate::session_hold::read_mark(&hold.held).is_some()
                     || closed_by_launch
-                    || matches!(
-                        direct_evidence(&status),
-                        TerminalEvidence::Absent
-                            | TerminalEvidence::Owned(OwnedTerminal { dead: true, .. })
-                    );
+                    || status.host_missing()
+                    || status.core.is_some_and(|core| core.exit.is_some());
             }
         };
         let sessions = self.sessions.lock().await;
@@ -11211,6 +11214,7 @@ impl Supervisor {
                     terminal_missing,
                     screen_yolo: false,
                     claude_trust_prompt: false,
+                    unknown_authoritative: false,
                     workspace_trust_prompt: false,
                     parent: row.parent,
                     restart_offer: snapshot.restart_offer(
@@ -12229,6 +12233,7 @@ impl Supervisor {
             terminal_missing: false,
             screen_yolo: false,
             claude_trust_prompt: false,
+            unknown_authoritative: false,
             workspace_trust_prompt: false,
             parent,
             id: id.clone(),
@@ -14387,6 +14392,7 @@ impl Supervisor {
             terminal_missing: false,
             screen_yolo: false,
             claude_trust_prompt: false,
+            unknown_authoritative: false,
             workspace_trust_prompt: false,
             parent: entry.info.parent.clone(),
             id: entry.info.id.clone(),
@@ -14731,8 +14737,9 @@ impl Supervisor {
     /// `Err` is usually a failed check. The exceptions refuse with a
     /// [`RequestError`] whose message is whole, way out included, which the
     /// caller passes on rather than wording it as a reason: a direct agent's
-    /// retrying runtime ([`direct_agents::retrying_host_refusal`]), a host
-    /// its runtime found is not the session's
+    /// runtime that cannot say whether the agent ended, retrying or refused
+    /// for good ([`direct_agents::unreadable_direct_delete_refusal`]), and a
+    /// host its runtime found is not the session's
     /// ([`direct_agents::undeletable_direct_host`]).
     pub(crate) async fn still_alive_for_delete(
         &self,
@@ -14855,32 +14862,18 @@ impl Supervisor {
                         None,
                     ));
                 }
-                // A retrying runtime refuses as Stop and Restart refuse it,
-                // naming a socket directory that holds it back (R-0GZCQ).
-                // That refusal is a whole message, with its own way out, so
-                // it is the request's error rather than a reason the caller
-                // words around.
-                None if direct_agents::direct_runtime_retrying(&status) => {
+                // Worded as Stop and Restart word it: a retrying runtime's
+                // refusal names a socket directory that holds it back, and
+                // one that refused its host for good names the cause and
+                // the way out (R-0GZCQ). Either is a whole message, so it is
+                // the request's error rather than a reason the caller words
+                // around.
+                None => {
                     return Err(RequestError::new(
                         ErrorKind::Conflict,
-                        direct_agents::retrying_host_refusal(
-                            direct.socket(),
-                            "this session's",
-                            "nothing was deleted",
-                        ),
+                        direct_agents::unreadable_direct_delete_refusal(&status, direct.socket()),
                     )
                     .into());
-                }
-                // A runtime that stopped trying its host for good.
-                None => {
-                    return Ok((
-                        Some(
-                            "this session's agent host cannot be read right now, so its agent \
-                             may still be running"
-                                .to_string(),
-                        ),
-                        None,
-                    ));
                 }
             }
         }
@@ -15389,7 +15382,7 @@ impl Supervisor {
                         ));
                     }
                     crate::direct_agent::runtime::Link::Gone
-                    | crate::direct_agent::runtime::Link::Closed => {
+                    | crate::direct_agent::runtime::Link::Closed { .. } => {
                         return Err(restart_first());
                     }
                     crate::direct_agent::runtime::Link::Unavailable { reason, .. } => {
@@ -16567,6 +16560,7 @@ impl Supervisor {
             terminal_missing: false,
             screen_yolo: false,
             claude_trust_prompt: false,
+            unknown_authoritative: false,
             workspace_trust_prompt: false,
             parent: row.parent.clone(),
             id: row.id.clone(),
@@ -21362,6 +21356,7 @@ pub(crate) mod tests {
                 terminal_missing: false,
                 screen_yolo: false,
                 claude_trust_prompt: false,
+                unknown_authoritative: false,
                 workspace_trust_prompt: false,
                 agent_kind: farhelm_proto::AgentKind::Generic,
                 parent: None,

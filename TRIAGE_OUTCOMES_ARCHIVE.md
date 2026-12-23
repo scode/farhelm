@@ -60960,3 +60960,31 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `yyzyvuoy`, bookmark
   `plan/acp-gap-stale-tool-actions/01-acp-gap-tool-state-guard`,
   [#6002](https://github.com/scode/farhelm/pull/6002/changes).
+
+## trailing-exited-unusable-direct-agent-delete-deadlock.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed on `main` (`649b5362`) by source inspection. When an `Exited` direct-agent session's host enters
+  `Link::Unavailable { stopped: Some(Stopped::NewerCheckpoint | Stopped::Unusable), .. }`,
+  `DirectStatus::agent_running()` returns `None` (`R-1PMHJ`), yet `direct_evidence`, `DirectStatus::session_status`, and
+  `session_status` keep listing `SessionStatus::Exited`. Consequently: (1) GUI Delete sends `DeleteGuard::NothingAlive`
+  / `AgentEnded` and permanently deadlocks at `crates/farhelm-supervisor/src/service/core.rs:14815-14825` with a false
+  "cannot be read right now … try again" message while Stop/Restart tell the user to delete; (2) single Replace creates
+  a duplicate session before failing to delete the old one; and (3) `SessionInfo::agent_known_ended()` returns `true`
+  for `Exited`, allowing host Uninstall (`require_no_running_sessions`) over a permanently refused host. Current specs
+  contradict each other (`R-N0Z5E` says a recorded exit still shows after permanent refusal, while `R-1PMHJ` says that
+  exit cannot satisfy Delete's ended guard and `R-0GZCQ` requires actionable refusals).
+- Decision: Maintainer chose "Best code & semantics for each: explicit SQLite column for #8 + report `Unknown` for #28"
+  on Q5 (`fix spec+code` for this item): report a permanently refused Exited direct-agent session as
+  `SessionStatus::Unknown` so the session list, Delete, Replace, and Uninstall all agree from one truthful status,
+  replace the false "try again" refusal with a concrete permanent cause, and update the governing specs.
+- Completion criteria: When a direct-agent runtime has `stopped_for_good().is_some()` and there is no `Error` outcome,
+  report `SessionStatus::Unknown` instead of `SessionStatus::Exited` (so Uninstall refuses and GUI Delete/Replace
+  request unconditional consent), update `crates/farhelm-supervisor/src/service/core.rs:14815-14825` so a guarded Delete
+  against a permanently refused direct host returns an actionable refusal naming the permanent cause rather than "cannot
+  be read right now … try again", update `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` (`R-N0Z5E`) and
+  `crates/farhelm-supervisor/src/service/status/CONTRACT.md` to remove the spec contradiction, and add tests covering
+  status listing, Uninstall refusal, and Delete/Replace on an `Exited` + permanently refused direct-agent session.
+- Execution: Fixed as decided. Change `vwolzmkr`, bookmark
+  `plan/exited-unusable-direct-agent-unknown/01-exited-refused-unknown`,
+  [#6008](https://github.com/scode/farhelm/pull/6008/changes).

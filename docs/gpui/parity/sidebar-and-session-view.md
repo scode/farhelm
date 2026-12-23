@@ -1328,7 +1328,7 @@ crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs):
   orchestrator on 2026-11-16): every listed row has a host, and the sidebar always hands the question one
   (`launcher::entry::ask_yolo_for_replace`).
 - `restart-keeps-a-badge-on-screen-throughout`: the helm keeps the last definite status through a restart,
-  crates/farhelm-helm/src/session_cache.rs `unknown_keeps_the_previous_status_and_definite_replaces_it` and
+  crates/farhelm-helm/src/session_cache.rs `only_a_provisional_unknown_keeps_the_previous_status` and
   crates/farhelm-helm/src/store.rs `provisional_refresh_keeps_status_until_a_definite_reply`; the window draws what it
   is pushed.
 - `a restart prompt that drifted to an exited agent no longer consents to a stop`: the frozen question, a deviation

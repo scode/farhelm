@@ -94,6 +94,7 @@ pub(crate) fn session(id: &str, created_at: i64) -> SessionInfo {
         terminal_missing: false,
         screen_yolo: false,
         claude_trust_prompt: false,
+        unknown_authoritative: false,
         workspace_trust_prompt: false,
         agent_kind: farhelm_proto::AgentKind::Generic,
         parent: None,

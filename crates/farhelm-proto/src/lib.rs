@@ -296,7 +296,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// remembered launcher defaults never travel here: the helm resolves them
 /// into a concrete launch bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_112` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_113` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -307,7 +307,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 112;
+pub const PROTOCOL_VERSION: u32 = 113;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -881,9 +881,10 @@ pub enum SessionStatus {
     /// claiming a live status there would itself be a fabricated liveness
     /// claim. List and rename replies ask the agent's terminal afresh whether
     /// its program still runs (its terminal host) and read the supervisor's
-    /// cached classification. Create
-    /// and restart replies instead use this placeholder: "not yet known", not
-    /// "known to be running".
+    /// cached classification. A directly integrated agent's restart reply
+    /// computes its status the same way. Create replies and a terminal
+    /// agent's restart reply instead use this placeholder: "not yet known",
+    /// not "known to be running".
     ///
     /// ## Internal/compat vocabulary: this variant MUST NEVER RENDER
     ///
@@ -900,9 +901,11 @@ pub enum SessionStatus {
     /// other:
     ///
     /// - **Restart** never surfaces it at all: the helm's merge rule
-    ///   (farhelm-helm's `session_cache::merged_status`) refuses to let an `Unknown` overwrite a
-    ///   status it already knows definitely, so the prior classification
-    ///   stays on screen across the gap.
+    ///   (farhelm-helm's `session_cache::merged_status`) refuses to let a
+    ///   provisional `Unknown` overwrite a status it already knows
+    ///   definitely, so the prior classification stays on screen across the
+    ///   gap. The one `Unknown` that does overwrite is a finding, not a gap
+    ///   ([`SessionInfo::unknown_authoritative`]).
     /// - **Create** has no prior definite status to hold, so the client
     ///   shows NO STATUS BADGE until the first classified status arrives
     ///   (the old Dioxus GUI rendered no badge element at all for this
@@ -914,6 +917,10 @@ pub enum SessionStatus {
     /// whole of what can honestly be said. The badge's ABSENCE is what
     /// makes the gap harmless at any length — which is precisely why the
     /// never-render rule, not a latency bound, is the contract.
+    ///
+    /// The authoritative `Unknown` gets no badge of its own either, for as
+    /// long as the supervisor refuses the host. Only a question that depends
+    /// on it, such as Delete's, says that the status is unknown.
     #[default]
     Unknown,
     /// The agent is alive and appears to be working — the baseline live
@@ -1391,6 +1398,22 @@ pub struct SessionInfo {
     /// field is never additive: it needs a protocol bump.
     #[serde(default)]
     pub status: SessionStatus,
+    /// Whether an `Unknown` [`Self::status`] is a finding rather than a gap
+    /// (R-8F034). `true` only on a listed `Unknown` whose directly
+    /// integrated agent's host the supervisor has refused for good: it will
+    /// never learn more about that agent, which may still be running, so
+    /// this `Unknown` replaces whatever status the helm had cached. Every
+    /// other `Unknown` is provisional, and the helm keeps the last status it
+    /// knew until a definite one arrives (`farhelm-helm`'s
+    /// `session_cache::merged_status`). Without the distinction a cached
+    /// `Exited` stayed on screen for good, and its Delete and Replace asked
+    /// for an ended agent the supervisor could not vouch for.
+    ///
+    /// Read it through [`Self::has_provisional_unknown_status`]. It says
+    /// nothing on any other status, where it is always `false`. Cached rows
+    /// from before protocol 113 omit it and read as provisional.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unknown_authoritative: bool,
     /// User-legible qualifier shown alongside an `Exited` status — R-ZKTPS's
     /// "A user stop yields Exited with an annotation". A bare
     /// optional string, not a coded enum, for the same
@@ -1620,6 +1643,14 @@ impl SessionInfo {
             },
             status => status.has_ended(),
         }
+    }
+
+    /// Whether the status only says that the supervisor has not classified
+    /// the session yet, so a definite status already known for it still
+    /// stands. `false` for every definite status, and for the `Unknown` the
+    /// supervisor means as its answer ([`Self::unknown_authoritative`]).
+    pub fn has_provisional_unknown_status(&self) -> bool {
+        self.status == SessionStatus::Unknown && !self.unknown_authoritative
     }
 
     /// The activity stamp to DISPLAY by and to compare seen state against:
@@ -6364,6 +6395,7 @@ mod tests {
             terminal_missing: false,
             screen_yolo: false,
             claude_trust_prompt: false,
+            unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: crate::AgentKind::Generic,
             parent: None,
@@ -6544,6 +6576,44 @@ mod tests {
         assert_eq!(DeleteGuard::for_session(&row), DeleteGuard::AgentEnded);
     }
 
+    /// Why: the helm caches these rows across upgrades and keeps a cached
+    /// status against an `Unknown` unless the mark says otherwise
+    /// (R-8F034). A row from before the mark must therefore decode as
+    /// provisional, or an upgraded helm would drop good statuses, and an
+    /// unmarked row must encode as it always did.
+    ///
+    /// Specified: a row with no `unknown_authoritative` decodes as a
+    /// provisional Unknown and encodes without the field; a marked Unknown
+    /// survives the round trip, is not provisional, and does not count its
+    /// agent as ended, so its Delete promises nothing about the agent; a
+    /// definite status is never provisional.
+    #[farhelm_testtrace::test]
+    fn an_authoritative_unknown_is_marked_and_an_unmarked_one_is_provisional() {
+        let mut row: SessionInfo = serde_json::from_value(serde_json::json!({
+            "id": "s", "title": "demo", "cwd": "/work", "invocation": "agent",
+            "launch": SessionLaunch::plain_command("agent"),
+            "agent_kind": "antigravity-acp",
+            "status": { "state": "unknown" }
+        }))
+        .expect("a row from before the mark decodes");
+        assert!(row.has_provisional_unknown_status());
+        let encoded = serde_json::to_value(&row).expect("encode");
+        assert!(encoded.get("unknown_authoritative").is_none(), "{encoded}");
+
+        row.unknown_authoritative = true;
+        let encoded = serde_json::to_value(&row).expect("encode");
+        assert_eq!(encoded["unknown_authoritative"], true);
+        let decoded: SessionInfo = serde_json::from_value(encoded).expect("decode");
+        assert_eq!(decoded, row);
+        assert!(!decoded.has_provisional_unknown_status());
+        assert!(!decoded.agent_known_ended());
+        assert_eq!(DeleteGuard::for_session(&decoded), DeleteGuard::NoTabs);
+
+        row.unknown_authoritative = false;
+        row.status = SessionStatus::Exited { exit_code: Some(0) };
+        assert!(!row.has_provisional_unknown_status());
+    }
+
     /// Why: a stopped, failed direct agent used to keep blocking Uninstall
     /// and keep Delete asking whether to stop it, because no listing could
     /// say its process was gone. `agent_ended` says so; this pins how it
@@ -6708,6 +6778,7 @@ mod tests {
             terminal_missing: false,
             screen_yolo: false,
             claude_trust_prompt: false,
+            unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: crate::AgentKind::Generic,
             parent: None,
@@ -7167,6 +7238,9 @@ mod tests {
     /// sample would read its absence as proof that the shell is idle.
     /// Version 112 counts recordings toward the prompt queue budget. An older
     /// peer would ignore them and disagree about whether the next prompt fits.
+    /// Version 113 marks the `Unknown` of an agent host refused for good as
+    /// authoritative. An older helm would ignore the mark and keep showing a
+    /// cached `Exited`, whose Delete the supervisor then refuses.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -7177,8 +7251,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_112() {
-        assert_eq!(PROTOCOL_VERSION, 112);
+    fn protocol_version_is_pinned_at_113() {
+        assert_eq!(PROTOCOL_VERSION, 113);
     }
 
     /// Discovery is a read-only relay with a fixed reply tag and only the fields needed to choose
@@ -8728,6 +8802,7 @@ mod tests {
             terminal_missing: false,
             screen_yolo: false,
             claude_trust_prompt: false,
+            unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind,
             id: "s1".to_string(),
@@ -8968,6 +9043,7 @@ mod tests {
             terminal_missing: false,
             screen_yolo: false,
             claude_trust_prompt: false,
+            unknown_authoritative: false,
             workspace_trust_prompt: false,
             parent: None,
             id: "s1".to_string(),
@@ -9030,6 +9106,7 @@ mod tests {
             terminal_missing: false,
             screen_yolo: false,
             claude_trust_prompt: false,
+            unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: crate::AgentKind::Generic,
             parent: None,
@@ -9184,6 +9261,7 @@ mod tests {
             terminal_missing: false,
             screen_yolo: false,
             claude_trust_prompt: false,
+            unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: crate::AgentKind::Generic,
             id: "s1".to_string(),
@@ -9231,6 +9309,7 @@ mod tests {
             terminal_missing: false,
             screen_yolo: false,
             claude_trust_prompt: false,
+            unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: crate::AgentKind::Generic,
             id: "s1".to_string(),
@@ -9275,6 +9354,7 @@ mod tests {
             terminal_missing: false,
             screen_yolo: false,
             claude_trust_prompt: false,
+            unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: crate::AgentKind::Generic,
             parent: None,
@@ -9320,6 +9400,7 @@ mod tests {
             terminal_missing: false,
             screen_yolo: false,
             claude_trust_prompt: false,
+            unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: crate::AgentKind::Generic,
             parent: None,
@@ -10031,6 +10112,7 @@ mod tests {
                 terminal_missing: false,
                 screen_yolo: false,
                 claude_trust_prompt: false,
+                unknown_authoritative: false,
                 workspace_trust_prompt: false,
                 agent_kind: crate::AgentKind::Generic,
                 parent: None,
@@ -10253,6 +10335,7 @@ mod tests {
                 terminal_missing: false,
                 screen_yolo: false,
                 claude_trust_prompt: false,
+                unknown_authoritative: false,
                 workspace_trust_prompt: false,
                 agent_kind: crate::AgentKind::Generic,
                 parent: None,
@@ -10402,6 +10485,7 @@ mod tests {
                         terminal_missing: false,
                         screen_yolo: false,
                         claude_trust_prompt: false,
+                        unknown_authoritative: false,
                         workspace_trust_prompt: false,
                         agent_kind: crate::AgentKind::Generic,
                         parent: None,
@@ -11021,6 +11105,7 @@ mod tests {
                 terminal_missing: false,
                 screen_yolo: false,
                 claude_trust_prompt: false,
+                unknown_authoritative: false,
                 workspace_trust_prompt: false,
                 agent_kind: crate::AgentKind::Generic,
                 parent: None,

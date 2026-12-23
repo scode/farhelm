@@ -8455,7 +8455,8 @@ if gate.exists():
     /// ended session, while one whose agent may still run must not.
     ///
     /// Spec: planning refuses with a 409 naming, by title, every session
-    /// that has not ended (an unknown status counts, and so does a directly
+    /// that has not ended (an unknown status counts, the final one of an
+    /// agent host refused for good included, and so does a directly
     /// integrated agent's Error unless the listing says its agent ended) and
     /// every session with a live terminal tab, even if its agent ended; an
     /// ended session with no tabs (a terminal agent's Error, and a direct
@@ -8502,6 +8503,14 @@ if gate.exists():
                 // a tab still open.
                 direct("eta", failed(true), 0),
                 direct("theta", failed(true), 1),
+                // A direct agent whose host was refused for good. It listed
+                // as Exited until its Unknown was made final, and uninstall
+                // passed over an agent that may still run.
+                {
+                    let mut refused = direct("iota", SessionStatus::Unknown, 0);
+                    refused.unknown_authoritative = true;
+                    refused
+                },
             ],
             false,
         )
@@ -8515,6 +8524,7 @@ if gate.exists():
             "\"gamma\"",
             "\"epsilon\"",
             "\"theta\"",
+            "\"iota\"",
         ] {
             assert!(refusal.contains(counted), "{refusal}");
         }

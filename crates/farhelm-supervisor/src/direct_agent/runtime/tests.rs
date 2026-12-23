@@ -2489,9 +2489,15 @@ fn a_start_whose_input_breaks_fails_unless_the_agent_ends() {
 /// and since the status word did not change with the link, the list was
 /// not even told to look again (R-N0Z5E, `service/CONTRACT.md` R-MQYER).
 ///
+/// An exit the core witnessed survives a lost connection, but not a refusal
+/// for good or a close: the agent behind the socket then may not be the one
+/// that exited (R-1PMHJ).
+///
 /// Specified: the same idle core reads Idle while connected and Unknown
-/// while connecting, reconnecting, unusable or closed; an exit the core
-/// already recorded still reads Exited whatever the link.
+/// while connecting, reconnecting, unusable or closed. A core holding an
+/// exit reads Exited while connected, connecting or reconnecting, and
+/// Unknown once unusable or closed. A recorded failure reads Error on every
+/// link.
 #[test]
 fn a_core_reads_unknown_unless_its_host_is_connected() {
     let status = |link: Link, core: &Core| {
@@ -2508,12 +2514,13 @@ fn a_core_reads_unknown_unless_its_host_is_connected() {
     };
     let idle = idle_with_history();
     assert_eq!(status(Link::Connected, &idle), SessionStatus::Idle);
-    for link in [
-        Link::Connecting,
-        unavailable(None),
+    let retrying = [Link::Connecting, unavailable(None)];
+    let finished = [
         unavailable(Some(Stopped::NewerCheckpoint)),
-        Link::Closed,
-    ] {
+        Link::Closed { refused: false },
+        Link::Closed { refused: true },
+    ];
+    for link in retrying.iter().chain(&finished) {
         assert_eq!(
             status(link.clone(), &idle),
             SessionStatus::Unknown,
@@ -2523,21 +2530,30 @@ fn a_core_reads_unknown_unless_its_host_is_connected() {
 
     let mut exited = idle_with_history();
     exited.on_exited(ChildExit::Code(0), 10);
-    assert_eq!(
-        status(unavailable(None), &exited),
-        SessionStatus::Exited { exit_code: Some(0) }
-    );
+    for link in [Link::Connected].iter().chain(&retrying) {
+        assert_eq!(
+            status(link.clone(), &exited),
+            SessionStatus::Exited { exit_code: Some(0) },
+            "{link:?}"
+        );
+    }
+    for link in &finished {
+        assert_eq!(
+            status(link.clone(), &exited),
+            SessionStatus::Unknown,
+            "{link:?}"
+        );
+    }
 
     let mut failed = idle_with_history();
     failed.on_stream_closed(Stream::Stdout, 10);
     failed.settle_closed_output(10 + CLOSED_OUTPUT_GRACE_MS);
-    assert!(
-        matches!(
-            status(unavailable(Some(Stopped::NewerCheckpoint)), &failed),
-            SessionStatus::Error { .. }
-        ),
-        "a recorded failure still shows"
-    );
+    for link in &finished {
+        assert!(
+            matches!(status(link.clone(), &failed), SessionStatus::Error { .. }),
+            "a recorded failure still shows: {link:?}"
+        );
+    }
 }
 
 /// Why: a session whose agent can continue no conversation is not offered
@@ -3272,7 +3288,7 @@ fn a_restart_carries_the_prompts_still_held() {
     )];
     assert_eq!(held(core.carried_run()), expected);
     let handle = DirectAgentHandle::reporting(DirectStatus {
-        link: Link::Closed,
+        link: Link::Closed { refused: false },
         core: None,
     });
     handle.shared.state.lock().expect("state").core = Some(core);
@@ -3314,15 +3330,21 @@ fn a_restart_carries_the_prompts_still_held() {
 /// `close_if` reads a closed runtime the same way, and must not let a
 /// Restart go on to stop anything on that exit (R-BQ832).
 ///
+/// The refusal itself must outlive the close too: the session's record can
+/// hold an exit of its own, which would show again as soon as nothing said
+/// the host had been refused.
+///
 /// Specified: with a witnessed exit in its core, a runtime that refused its
-/// host for good cannot tell whether its agent runs, neither before it is
-/// closed nor in `close_if`'s reading and the published status afterwards.
+/// host for good cannot tell whether its agent runs and says the host was
+/// refused, both before it is closed and in `close_if`'s reading and the
+/// published status afterwards.
 #[test]
 fn closing_a_runtime_that_refused_its_host_never_reports_its_agent_ended() {
     let cannot_tell = |status: &DirectStatus| {
         let core = status.core.as_ref().expect("the premise: a core");
         assert!(core.exit.is_some(), "the premise: it holds the exit");
         assert_eq!(status.agent_running(), None, "{:?}", status.link);
+        assert!(status.refused_for_good(), "{:?}", status.link);
     };
     let mut core = idle_with_history();
     core.on_exited(ChildExit::Code(1), 10);
@@ -3343,10 +3365,10 @@ fn closing_a_runtime_that_refused_its_host_never_reports_its_agent_ended() {
     let reading = handle
         .close_if(|reading| reading.status.agent_running() == Some(false))
         .expect_err("a closed runtime's exit is not its agent's end");
-    assert_eq!(reading.status.link, Link::Closed);
+    assert_eq!(reading.status.link, Link::Closed { refused: true });
     cannot_tell(&reading.status);
     // What the runtime's task publishes once it notices the close (`run`).
-    set_link(&handle.shared, Link::Closed);
+    set_closed(&handle.shared);
     cannot_tell(&handle.status());
 }
 
@@ -8010,7 +8032,10 @@ async fn a_saved_switch_cannot_be_ahead_of_its_checkpoint() {
 ///
 /// Specified: the runtime reports the host unavailable without retrying,
 /// as one a newer Farhelm wrote (a format past this build's); the host
-/// still runs its child and still holds its original checkpoint.
+/// still runs its child and still holds its original checkpoint. Once
+/// closed, the runtime's task publishes a closed link that still says the
+/// host was refused, so the session goes on reading Unknown rather than
+/// whatever its record holds (R-N0Z5E).
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unreadable_checkpoint_leaves_the_host_alone() {
     let host = host(
@@ -8034,6 +8059,11 @@ async fn an_unreadable_checkpoint_leaves_the_host_alone() {
     assert_eq!(info.checkpoint_seq, 1, "its checkpoint was not replaced");
     assert_eq!(info.child_exit, None, "its child still runs");
     handle.close();
+    until(&handle, "the task to notice the close", |status| {
+        matches!(status.link, Link::Closed { .. })
+    })
+    .await;
+    assert!(handle.status().refused_for_good());
     drop(host.dir);
 }
 

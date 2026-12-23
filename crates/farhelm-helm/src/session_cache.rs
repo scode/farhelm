@@ -113,16 +113,15 @@ pub fn eviction_victim<'a>(
 }
 
 /// The status a recorded session should end up with, given what the helm
-/// already knew and what a mutation's reply just said.
+/// already knew and what a listing or a mutation's reply just said.
 ///
-/// `Unknown` NEVER overwrites a definite status, and that one rule is the
-/// whole function.
+/// A PROVISIONAL `Unknown` never overwrites a definite status, and that one
+/// rule is the whole function.
 ///
 /// The asymmetry is the protocol's, not this helm's invention.
-/// `SessionStatus::Unknown`'s own contract is explicit that `ListSessions`
-/// is the only reply computing a REAL answer, and that everywhere else the
-/// value means "not yet known" rather than "known not to be running" — so a
-/// restart's or a create's reply carries `Unknown` deliberately, because at
+/// `SessionStatus::Unknown`'s own contract is explicit that the value means
+/// "not yet known" rather than "known not to be running". A create's reply,
+/// or a terminal agent's restart reply, carries it deliberately, because at
 /// the instant it is built the terminal exists but the agent's own `exec`
 /// inside it has not been observed. Claiming liveness there would be a
 /// fabrication; the supervisor is right to refuse it.
@@ -142,10 +141,18 @@ pub fn eviction_victim<'a>(
 /// had before mutations were recorded at all, and it is strictly better
 /// than the alternative: stale-but-definite is a claim the helm can defend,
 /// and `unknown` is the absence of one.
-pub fn merged_status(previous: &SessionStatus, incoming: SessionStatus) -> SessionStatus {
-    match incoming {
-        SessionStatus::Unknown => previous.clone(),
-        definite => definite,
+///
+/// The exception is an `Unknown` the supervisor marks authoritative
+/// (`SessionInfo::unknown_authoritative`, R-PR742): it has refused the
+/// agent's host for good, so no later refresh will compute a better answer
+/// and "briefly stale" would be forever. There the `Unknown` is the truth,
+/// and the cached status is what must go: a kept `exited` offers a Delete
+/// that promises nothing is running, which the supervisor keeps refusing.
+pub fn merged_status(previous: &SessionStatus, incoming: &SessionInfo) -> SessionStatus {
+    if incoming.has_provisional_unknown_status() {
+        previous.clone()
+    } else {
+        incoming.status.clone()
     }
 }
 
@@ -169,7 +176,9 @@ pub fn merged_status(previous: &SessionStatus, incoming: SessionStatus) -> Sessi
 /// replies and drains race and nothing orders them. (`terminal_missing`
 /// is not merged: it is taken from the reply as it is, so a successful
 /// Restart's reply clears it even when its status is Unknown and the
-/// previous status is kept.)
+/// previous status is kept.) Nor is `unknown_authoritative`: it describes
+/// the reply's own status, and a reply that sets it never borrows the
+/// previous one.
 ///
 /// So the timestamps' value is carried forward monotonically: a reply may push it
 /// forward, never back. `0` is the field's "unknown" (an old sender omits
@@ -185,7 +194,7 @@ pub fn merged_status(previous: &SessionStatus, incoming: SessionStatus) -> Sessi
 /// hand; writing a synthesized value into the cache would make a guess
 /// indistinguishable from an observation for every later merge.
 pub fn merge_cached_session(previous: &SessionInfo, incoming: &mut SessionInfo) {
-    incoming.status = merged_status(&previous.status, incoming.status.clone());
+    incoming.status = merged_status(&previous.status, incoming);
     incoming.last_activity_at = previous.last_activity_at.max(incoming.last_activity_at);
     incoming.last_work_started_at = previous
         .last_work_started_at
@@ -225,26 +234,48 @@ mod tests {
         assert_eq!(rows, [(20, "c"), (10, "a"), (10, "b")]);
     }
 
-    /// Spec: an `Unknown` status never replaces a definite one, and any
-    /// definite status replaces whatever was there.
+    /// Spec: a provisional `Unknown` never replaces a definite status, an
+    /// authoritative one always does, and any definite status replaces
+    /// whatever was there.
     ///
     /// A mutation's reply can carry `Unknown` as a placeholder rather than an
     /// observation (see `SessionStatus`); recording it erased a known status
     /// in the list, which is the regression [`merged_status`] exists to
     /// prevent. Keeping an Error also keeps the identity that qualified
     /// consent for it, even when a Restart was the operation that replied.
+    /// The authoritative `Unknown` is the opposite regression: keeping the
+    /// status it replaces left a session reading `Exited` for good over an
+    /// agent that may still run (R-PR742).
     #[farhelm_testtrace::test]
-    fn unknown_keeps_the_previous_status_and_definite_replaces_it() {
+    fn only_a_provisional_unknown_keeps_the_previous_status() {
+        let reply = |status: SessionStatus| SessionInfo {
+            status,
+            ..crate::rest_harness::session("s1", 100)
+        };
+        let authoritative = SessionInfo {
+            unknown_authoritative: true,
+            ..reply(SessionStatus::Unknown)
+        };
         let running = SessionStatus::Running;
-        assert_eq!(merged_status(&running, SessionStatus::Unknown), running);
+        assert_eq!(
+            merged_status(&running, &reply(SessionStatus::Unknown)),
+            running
+        );
         let error = SessionStatus::Error {
             detail: "session failed".into(),
             failed_run: Some(farhelm_proto::FailedRun::Id([1; 16])),
             agent_ended: false,
         };
-        assert_eq!(merged_status(&error, SessionStatus::Unknown), error);
+        assert_eq!(merged_status(&error, &reply(SessionStatus::Unknown)), error);
         let exited = SessionStatus::Exited { exit_code: Some(0) };
-        assert_eq!(merged_status(&running, exited.clone()), exited);
+        assert_eq!(merged_status(&running, &reply(exited.clone())), exited);
+        for previous in [running, error, exited] {
+            assert_eq!(
+                merged_status(&previous, &authoritative),
+                SessionStatus::Unknown,
+                "{previous:?}"
+            );
+        }
     }
 
     /// The helm's small byte bound must agree with public reference parsing,

@@ -28,6 +28,11 @@ nothing here is a current rule.
 - 2026-12-12 (R-BW23J): the `grok-build` plan made the helm withdraw, on read, a cached Resume offer whose stored launch
   fails the restart-compatibility check, so a host that was offline through the upgrade does not show an old Grok row as
   resumable; the landing's spec review recorded the rule, which the plan had added without one.
+- 2026-12-22 (R-PR742, R-DGZFS): the merge kept a cached status against every `unknown`, so a session whose agent host
+  the supervisor refused for good would have stayed Exited in the list even once the supervisor reported `unknown`; the
+  rule now covers only provisional unknowns, and one marked authoritative replaces the cached status; source: the
+  maintainer's triage of `trailing-exited-unusable-direct-agent-delete-deadlock` and planning answers of 2026-12-22 for
+  the `exited-unusable-direct-agent-unknown` plan.
 
 ## Viewer-state tables
 
