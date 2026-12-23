@@ -29,7 +29,8 @@ in the crate's `README.md` and has no rules here yet.
 - R-PZBP1: `TerminalLink::file_path` names a file only for a printed path, never for a program's hyperlink of any
   scheme.
 - R-458GX: `web_target` admits only http and https; the terminal acts on a program's hyperlink only through it: a plain
-  click opens its parsed serialization, and a Mac tunnel click hands the helm the target as received.
+  click opens its parsed serialization, and a Mac tunnel click hands the helm the target as received. `loopback_port`
+  judges the parsed host; `tunnel_port` whether the raw link can be tunneled.
 - R-V6974: A run is unseen when it has something to draw and its WCAG contrast against its background is below 1.35:1
   (dim text modeled as a half-alpha blend of encoded sRGB): printed URL detection blanks it and hyperlink identity
   leaves it out.
@@ -106,8 +107,15 @@ hands the helm the hyperlink's target as received, the same bytes `tunnel_port` 
 opens only the rewritten tunnel URL (R-CBPTF). A hyperlink of any other scheme is still returned by the model, since its
 cells stay owned, but it is not actionable.
 
+Whether a link points at loopback and whether a tunnel can carry it are two questions. `loopback_port` answers the first
+for any target `web_target` returned, by its parsed host (R-RN9SB's set), and reports port 0 as 0. `tunnel_port` answers
+the second from the raw link: it must also be strictly written, at most 4096 bytes long, and not on port 0. So
+`tunnel_port` returning nothing doesn't mean a link is safe to open on this Mac (R-47Y29).
+
 enforced_by: test:tests/paths.rs::program_hyperlinks_name_no_file_whatever_their_scheme,
-test:tests/links.rs::prose_detection_and_native_browser_scheme_boundary, review
+test:tests/links.rs::prose_detection_and_native_browser_scheme_boundary,
+test:tests/links.rs::tunnel_ports_are_offered_only_for_normalized_loopback_and_wildcard_hosts,
+test:tests/links.rs::loopback_is_judged_by_the_parsed_host_even_where_no_tunnel_can_go, review
 
 ### R-V6974: Unseen ink
 

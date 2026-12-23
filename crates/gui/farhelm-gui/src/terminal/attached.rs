@@ -243,8 +243,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use farhelm_grid_model::{
-    ExitState, GridOutput, LinkKind, Position, Selection, SelectionMode, TerminalLink, tunnel_port,
-    web_target,
+    ExitState, GridOutput, LinkKind, Position, Selection, SelectionMode, TerminalLink, web_target,
 };
 use farhelm_helm_client::terminal::{
     Attachment, AttachmentLease, ReconnectStatus, StreamState, TerminalAttach, TerminalEvent,
@@ -2723,11 +2722,16 @@ struct LinkPress {
     file_held_back: bool,
 }
 
+/// Whether `link` is held to the strict rule for printed addresses (the grid model's `web_target`): a printed one is, a
+/// program's hyperlink may spell its target in any way that parses.
+fn is_printed(link: &TerminalLink) -> bool {
+    link.kind == LinkKind::Text
+}
+
 /// The web address a click on `link` opens: a printed address by the strict rule for text, a program's hyperlink by
 /// its parsed scheme (the grid model's `web_target`). `None` for anything else, which a click never opens.
 fn link_web_target(link: &TerminalLink) -> Option<String> {
-    let plain = link.kind == LinkKind::Text;
-    web_target(&link.uri, plain).map(|url| url.to_string())
+    web_target(&link.uri, is_printed(link)).map(|url| url.to_string())
 }
 
 impl AttachedTerminal {
@@ -2862,11 +2866,11 @@ impl AttachedTerminal {
     /// (R-MMYJW) unless the link choice leaves clicks to the program. A link that has a destination display (a
     /// program's hyperlink, or a printed address with a tunnel hint) opens only while that display is fully visible
     /// and has been on screen; otherwise the click is refused, and says why at the top of the terminal. On a Mac, both
-    /// loopback clicks need the helm's answer before mouse down. Cmd alone on a link offered a tunnel at the press
-    /// opens it through one ([`super::tunnels`]) instead of as printed. A click on a file link (a printed path) goes to
-    /// its host check instead ([`super::files`]), whatever the link choice, and never reaches the browser. A program's
-    /// hyperlink that is not a web address is never pressed here: the view finds no link over it
-    /// ([`TerminalView::link_at`]).
+    /// loopback clicks need the helm's answer before mouse down. Cmd alone on a remote loopback link opens it through a
+    /// tunnel ([`super::tunnels`]) instead of as printed, or is refused when no tunnel can carry the link (R-47Y29). A
+    /// click on a file link (a printed path) goes to its host check instead ([`super::files`]), whatever the link
+    /// choice, and never reaches the browser. A program's hyperlink that is not a web address is never pressed here: the
+    /// view finds no link over it ([`TerminalView::link_at`]).
     fn link_released(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(press) = self.link_press.take() else {
             return;
@@ -2930,32 +2934,36 @@ impl AttachedTerminal {
         let Some(target) = link_web_target(&press.link) else {
             return;
         };
-        let current = self
-            .tunnels
+        let current = self.destination(&press.link, cx);
+        let route =
+            press
+                .destination
+                .admit(current, press.visibility, event.modifiers, self.platform);
+        match route {
+            // The link as printed: the helm rewrites it to the tunnel's local address.
+            Ok(tunnels::Route::Tunnel) => {
+                let mark = Mark::take(cx);
+                let uri = press.link.uri.clone();
+                self.tunnels
+                    .update(cx, |tunnels, cx| tunnels.open(uri, &mark, window, cx));
+            }
+            Ok(tunnels::Route::Browser) => cx.open_url(&target),
+            Err(reason) => {
+                self.refusal = Some(reason.into());
+                self.refusal_waits_for_hover = true;
+                self.refusal_target = Some(RefusalTarget::Link(press.link));
+                // The refusal takes the file status line's place, as it took the old app's one message's.
+                self.files.update(cx, |files, cx| files.clear_status(cx));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Where the session's tunnels say `link` leads ([`Tunnels::destination`]), whatever the link choice.
+    fn destination(&self, link: &TerminalLink, cx: &App) -> tunnels::Destination {
+        self.tunnels
             .read(cx)
-            .destination(&press.link.uri, self.platform, cx);
-        if let Err(reason) = press.destination.check(current, press.visibility) {
-            self.refusal = Some(reason.into());
-            self.refusal_waits_for_hover = true;
-            self.refusal_target = Some(RefusalTarget::Link(press.link));
-            // The refusal takes the file status line's place, as it took the old app's one message's.
-            self.files.update(cx, |files, cx| files.clear_status(cx));
-            cx.notify();
-            return;
-        }
-        // Cmd and nothing else, on a link the display offered a tunnel for: through the tunnel, with the link as
-        // printed (the helm rewrites it to the tunnel's local address). Anything else opens the link as it is, on this
-        // Mac, which the hint says too.
-        if matches!(press.destination, tunnels::Destination::Remote(_))
-            && tunnels::is_open_gesture(event.modifiers, self.platform)
-        {
-            let mark = Mark::take(cx);
-            let uri = press.link.uri.clone();
-            self.tunnels
-                .update(cx, |tunnels, cx| tunnels.open(uri, &mark, window, cx));
-            return;
-        }
-        cx.open_url(&target);
+            .destination(&link.uri, is_printed(link), self.platform, cx)
     }
 }
 
@@ -2967,13 +2975,13 @@ const DISCLOSURE_OFFSET_X: f32 = 12.;
 const DISCLOSURE_ABOVE: f32 = 4.;
 const DISCLOSURE_BELOW: f32 = 12.;
 
-/// The destination display of the link the pointer rests on: a program's hyperlink, a printed address offered a
-/// tunnel, or a file link whose host check found a downloadable file or one over the download limit
+/// The destination display of the link the pointer rests on: a program's hyperlink, a printed address with a tunnel
+/// hint, or a file link whose host check found a downloadable file or one over the download limit
 /// ([`super::files`]).
 struct Disclosure {
-    /// The link it is for: a program's hyperlink, a printed address offered a tunnel, or a file link.
+    /// The link it is for: a program's hyperlink, a printed address with a tunnel hint, or a file link.
     link: TerminalLink,
-    /// The tunnel hint it ends with, for a remote host's loopback link on a Mac.
+    /// The tunnel hint it ends with, for a remote host's loopback link on a Mac, whether or not a tunnel can carry it.
     hint: Option<HostSentence>,
     /// Where the pointer was when it opened, which it stays anchored by while the pointer rests on the link.
     at: Point<Pixels>,
@@ -2996,7 +3004,7 @@ struct Disclosure {
 impl AttachedTerminal {
     /// The hovered link when it gets a destination display, with the tunnel hint the display ends with: a program's
     /// hyperlink to a web address always, since its text need not resemble where it goes; a printed web address only
-    /// when the session's tunnels offer it a hint (a remote host's loopback address on a Mac), since otherwise what it
+    /// when the session's tunnels give it a hint (a remote host's loopback address on a Mac), since otherwise what it
     /// shows is what opens. A file link needs a host check that found a downloadable file, or one over the download
     /// limit, before it gets a disclosure ([`super::files`]).
     fn disclosed_link(&self, cx: &App) -> Option<(TerminalLink, Option<HostSentence>)> {
@@ -3049,13 +3057,13 @@ impl AttachedTerminal {
     }
 
     /// Ask for the session's tunnels the first time the pointer rests on a loopback link on a Mac, which is when the
-    /// offer first depends on them. The read goes out after this frame: the owner is drawing.
+    /// hover and its clicks first depend on them. The read goes out after this frame: the owner is drawing.
     fn request_tunnels(&mut self, cx: &mut Context<Self>) {
         let loopback = self
             .committed
             .as_ref()
             .and_then(|view| view.read(cx).hovered_link())
-            .is_some_and(|link| tunnel_port(&link.uri).is_some());
+            .is_some_and(|link| tunnels::loopback_link(&link.uri, is_printed(link)).is_some());
         tunnels::follow_loopback_hover(&self.tunnels, loopback, self.platform, cx);
     }
 
@@ -3151,15 +3159,12 @@ impl AttachedTerminal {
         tunnels::pill(&self.tunnels, window, cx)
     }
 
-    /// The tunnel hint `link` gets in its destination display, if the session's tunnels offer one for it.
+    /// The tunnel hint `link` gets in its destination display, if the session's tunnels give it one.
     fn tunnel_hint(&self, link: &TerminalLink, cx: &App) -> Option<HostSentence> {
         if LinkClick::current(cx) == LinkClick::Program {
             return None;
         }
-        self.tunnels
-            .read(cx)
-            .destination(&link.uri, self.platform, cx)
-            .hint()
+        self.destination(link, cx).hint()
     }
 
     /// Decide the tunnel offer, the file opening hint and the opening modifier for `platform` instead of this
@@ -4161,10 +4166,7 @@ impl AttachedTerminal {
                     .is_some_and(|cell| view.read(cx).web_link_was_painted(event.position, cell))
         });
         self.link_press = admitted.map(|link| LinkPress {
-            destination: self
-                .tunnels
-                .read(cx)
-                .destination(&link.uri, self.platform, cx),
+            destination: self.destination(&link, cx),
             file_held_back: self
                 .held_back_file
                 .as_ref()

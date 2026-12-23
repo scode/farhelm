@@ -322,8 +322,8 @@ too, which finds a pointer-blocking cover in the frame before and a display-only
 
 A blocked web link click is refused with an explanation whichever of these it was (R-7RPY1). A file click is refused
 with one when the display was clipped or covered, presented or not (R-FAJVX), and stays silent when it only had yet to
-be presented (R-M5XPE). A printed web link can open without a display (R-2VP7A). A file over the download limit has no
-click to refuse (R-HS80C).
+be presented (R-M5XPE). A printed web link can open without a display (R-2VP7A), except a loopback one in a remote
+session on macOS, tunnelable or not (R-SZ05K). A file over the download limit has no click to refuse (R-HS80C).
 
 enforced_by: test:attached/tests.rs::a_click_whose_destination_is_not_fully_visible_is_refused,
 test:attached/tests.rs::a_real_approval_card_covering_the_link_panel_refuses_the_click,

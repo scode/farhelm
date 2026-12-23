@@ -110,29 +110,6 @@
   `AGENTS.md`.
 - Execution: planned in `plans/queue/agent-launch-env-card-size-prepare.md`
 
-## trailing-non-strict-loopback-uri-bypasses-mac-refusal.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on `main` (`649b5362`) by source inspection. `Tunnels::destination`
-  (`crates/gui/farhelm-gui/src/terminal/tunnels.rs:517-536`) classifies loopback links solely via strict `tunnel_port`
-  (`<= 4096` raw bytes, `plain == true`), while OSC 8 disclosure/opening uses lenient `web_target(_, false)` and printed
-  URLs allow >4096-byte strings that normalize shorter. Non-strict OSC 8 loopback URIs (e.g.,
-  `" http://localhost:5173/admin"`, `"http:localhost:5173/admin"`) and >4096-byte printed loopback URLs therefore bypass
-  Mac locality refusal and remote-host warnings and open local Mac loopback even on Cmd-click.
-- Decision: Maintainer chose "Fix spec & code: key Mac loopback protection off the parsed host" on Q11
-  (`fix spec+code`): apply Mac locality gating, remote-host warnings, and Cmd-click protection to every actionable link
-  whose parsed destination host is loopback (never silently opening local Mac loopback on Cmd-click), and update the
-  governing specs.
-- Completion criteria: Separate loopback destination classification (from the parsed `Url` host in `R-RN9SB`'s set) from
-  strict raw tunnelability (`tunnel_port`) so every actionable loopback link waits for known session locality on macOS,
-  shows remote-host disclosure/warning in remote sessions, and refuses Cmd-click with an explanation instead of opening
-  local Mac loopback when its raw URI cannot be tunneled (or rejects non-strict OSC 8 spellings). Update
-  `CONTRACT/open-url-and-tunnels.md` (`R-47Y29`), `crates/gui/farhelm-gui/src/terminal/CONTRACT.md` (`R-SZ05K`),
-  `crates/gui/farhelm-grid-model/CONTRACT.md` (`R-458GX`), `crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md`
-  (`R-99F5K`), and `crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md` (`R-NFHM0`), and add
-  grid-model/terminal/direct-agent tests.
-- Execution: planned in `plans/queue/non-strict-loopback-mac-refusal.md`
-
 ## trailing-exited-unusable-direct-agent-delete-deadlock.md
 
 - Outcome: `fix spec+code`

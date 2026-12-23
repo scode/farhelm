@@ -75,9 +75,10 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   and approval times, use one shared clock at a time and expose values on demand (detail).
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
-- R-99F5K: Beyond R-Z6HX9/R-EAST9: on macOS, remote loopback links require visible tunnel hover at press (a click
-  without it is refused with the terminal's explanation), Cmd-click tunnels with consent while other clicks open
-  locally, and tunnel failures show in the terminal's notice unless inert (local/non-Mac exclusions in detail).
+- R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
+  hover presented, visible and uncovered at press (a click without it is refused with the terminal's explanation),
+  Cmd-click tunnels with consent or is refused when no tunnel can carry the link, other clicks open locally, and tunnel
+  failures show in the terminal's notice unless inert (local/non-Mac exclusions in detail).
 
 ## Rules
 
@@ -424,15 +425,18 @@ address (R-RN9SB's set) offers the terminal's tunnel (R-EAST9). In the Mac app, 
 destination display with its tunnel hint (R-2VP7A): the host and port, Cmd-click to open it through a tunnel, and that a
 plain click opens it on this Mac. A display already open takes the hint's new words when the tunnels are read again. Cmd
 with no other modifier opens the address through the session's tunnel, asking R-Z0J91's first-tunnel consent; any other
-click opens it as printed, on this Mac. Either happens only once that display was visible to read; a click while it was
-not is refused with the terminal's explanation. A failed tunnel read, open or close shows in the terminal's tunnel
-notice over the top of the transcript (R-14Z7Z), not drawn while the surface is inert. A local session's loopback
-address gets no such hover and no tunnel, as R-RN9SB gives it no offer, and neither does any address outside the Mac
-app.
+click opens its parsed serialization on this Mac. Either happens only once that display was presented on screen, fully
+visible and uncovered; a click while it was not is refused with the terminal's explanation. An address no tunnel can
+carry (over 4096 bytes, or on port 0) gets the same wait and display, whose hint says that no tunnel can open it and
+Cmd-click won't, and its Cmd-click is refused with the terminal's explanation (R-47Y29, R-SZ05K). A failed tunnel read,
+open or close shows in the terminal's tunnel notice over the top of the transcript (R-14Z7Z), not drawn while the
+surface is inert. A local session's loopback address gets no such hover and no tunnel, as R-RN9SB gives it no offer, and
+neither does any address outside the Mac app.
 
 enforced_by: test:tests.rs::a_remote_loopback_address_offers_a_tunnel_and_a_plain_click_opens_it_here,
 test:tests.rs::a_cmd_click_asks_the_warning_then_opens_the_tunnel_through_the_helm,
 test:tests.rs::with_consent_a_cmd_click_opens_at_once_and_a_refusal_shows_until_dismissed,
+test:tests.rs::a_shorter_serialization_cannot_qualify_an_overlong_link_for_a_tunnel,
 test:tests.rs::cmd_with_another_modifier_opens_the_address_as_printed,
 test:tests.rs::a_remote_loopback_click_is_refused_while_its_display_is_not_visible,
 test:tests.rs::a_remote_loopback_cmd_click_is_refused_while_its_display_is_not_visible,

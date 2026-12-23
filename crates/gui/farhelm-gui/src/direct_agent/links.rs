@@ -20,9 +20,10 @@
 //!   ([`tunnels::follow_loopback_hover`]), and the hover shows the terminal's destination display ([`DisclosureView`])
 //!   with the terminal's tunnel hint ([`Tunnels::destination`]). It names the host and port, offers ⌘-click to open
 //!   through a tunnel and says a plain click opens the address on this Mac. The terminal's tunnel gesture
-//!   ([`tunnels::is_open_gesture`], Cmd alone) goes through [`Tunnels::open`] with its first-tunnel warning.
+//!   ([`tunnels::Destination::admit`], Cmd alone) goes through [`Tunnels::open`] with its first-tunnel warning.
 //!   Both clicks require a successful tunnel read and, for a remote session, a hint that has reached the screen and is
-//!   fully visible at the press.
+//!   fully visible at the press. An address no tunnel can carry (too long, or on port 0) gets the same wait and display,
+//!   whose hint says so, and its ⌘-click is refused (R-47Y29).
 //!   A failed tunnel action shows in the terminal's notice ([`tunnels::notice_line`]), which the view stacks under
 //!   this module's message line.
 //! - **A file path is a terminal's file link.** Hovering one checks it on the session's host; only a downloadable
@@ -49,7 +50,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use farhelm_grid_model::{LinkDisclosure, LinkKind, text_links, tunnel_port, web_target};
+use farhelm_grid_model::{LinkDisclosure, LinkKind, text_links, web_target};
 use farhelm_helm_client::Transfers;
 use farhelm_input_mapping::Platform;
 use gpui::{
@@ -514,10 +515,13 @@ impl TranscriptLinks {
 
     /// The session's shared destination for a web link, or `Direct` for a path whose click uses the file check.
     /// A transcript has no program to own a click, so the terminal's link-click choice never withholds an offer
-    /// here (R-XVKZJ).
+    /// here (R-VSRPH). Every web address in one is printed text, so all are held to that strict spelling.
     fn destination(&self, target: &LinkTarget, cx: &App) -> tunnels::Destination {
         match target {
-            LinkTarget::Web(url) => self.tunnels.read(cx).destination(url, self.platform, cx),
+            LinkTarget::Web(url) => self
+                .tunnels
+                .read(cx)
+                .destination(url, true, self.platform, cx),
             LinkTarget::File(_) | LinkTarget::Label => tunnels::Destination::Direct,
         }
     }
@@ -607,7 +611,7 @@ impl TranscriptLinks {
     /// address ([`tunnels::follow_loopback_hover`]). Leaving a path drops its check.
     pub(super) fn follow_hover(&self, cx: &mut Context<DirectAgentView>) {
         let loopback = self.hover.as_ref().is_some_and(
-            |hover| matches!(&hover.target, LinkTarget::Web(url) if tunnel_port(url).is_some()),
+            |hover| matches!(&hover.target, LinkTarget::Web(url) if tunnels::loopback_link(url, true).is_some()),
         );
         tunnels::follow_loopback_hover(&self.tunnels, loopback, self.platform, cx);
         let wanted = self
@@ -1299,9 +1303,9 @@ impl TranscriptLinks {
     }
 
     /// The primary button came up over row `row`. A release on the pressed link, near the press, is a click: a web
-    /// address opens as printed, except that the tunnel gesture on a remote loopback address offered a tunnel opens it
-    /// through one (either only once its display was in full view at the press), and a path goes to the file links'
-    /// judgement ([`FileLinks::clicked`]); either refusal shows over the transcript.
+    /// address opens as printed, except that the tunnel gesture on a remote loopback address opens it through a tunnel,
+    /// or is refused when no tunnel can carry it (either click only once its display was in full view at the press), and
+    /// a path goes to the file links' judgement ([`FileLinks::clicked`]); any refusal shows over the transcript.
     pub(super) fn released(
         &mut self,
         row: usize,
@@ -1326,25 +1330,29 @@ impl TranscriptLinks {
         match press.target {
             LinkTarget::Label => {}
             LinkTarget::Web(url) => {
-                if let Err(reason) = press.destination.check(current, press.visibility) {
-                    self.refuse(reason, held, cx);
-                    // The refusal takes the file status line's place, as in a terminal: the newer of the two shows.
-                    self.files.update(cx, |files, cx| files.clear_status(cx));
-                    return;
-                }
-                // Give the helm the same printed bytes that qualified for the tunnel offer (R-EAST9).
-                if matches!(press.destination, tunnels::Destination::Remote(_))
-                    && tunnels::is_open_gesture(modifiers, self.platform)
-                {
-                    let mark = Mark::take(cx);
-                    self.tunnels
-                        .update(cx, |tunnels, cx| tunnels.open(url, &mark, window, cx));
-                    return;
-                }
-                // Every other click opens the parsed serialization, also shown in full when there's an offer.
-                // This always parses because `linked` keeps only text the same strict check accepted.
-                if let Some(target) = web_target(&url, true) {
-                    cx.open_url(target.as_str());
+                let route =
+                    press
+                        .destination
+                        .admit(current, press.visibility, modifiers, self.platform);
+                match route {
+                    // Give the helm the same printed bytes that qualified for the tunnel offer (R-EAST9).
+                    Ok(tunnels::Route::Tunnel) => {
+                        let mark = Mark::take(cx);
+                        self.tunnels
+                            .update(cx, |tunnels, cx| tunnels.open(url, &mark, window, cx));
+                    }
+                    // Every other click opens the parsed serialization, also shown in full when there's a display.
+                    // This always parses because `linked` keeps only text the same strict check accepted.
+                    Ok(tunnels::Route::Browser) => {
+                        if let Some(target) = web_target(&url, true) {
+                            cx.open_url(target.as_str());
+                        }
+                    }
+                    Err(reason) => {
+                        self.refuse(reason, held, cx);
+                        // The refusal takes the file status line's place, as in a terminal: the newer of the two shows.
+                        self.files.update(cx, |files, cx| files.clear_status(cx));
+                    }
                 }
             }
             LinkTarget::File(link) => {

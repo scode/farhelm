@@ -1,7 +1,7 @@
 +++
 summary = "A session terminal: the uncached renderer owning its grid model, the attached stream and its local fault restart, the tab strip, file and web link displays and clicks, file copy and download, attachments (uploads), tunnels, text size and frame color."
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-input-mapping","crates/gui/farhelm-gui/src/voice"]
-wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
+wire_depends = ["crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
 implements = ["terminal-core","terminal-links","file-links","attachments","open-url-and-tunnels","session-view","keyboard-focus","desktop-chrome-and-ui","destructive-consent","sessions-delete","sessions-lifecycle","helm-connection","terminal-tabs","direct-agents","security"]
 implements_rules = ["R-VQKYV","R-B37QE","R-SD8RV","R-G048R","R-ZAXXN","R-9VCZC","R-6VHWT","R-EF4P7","R-2P4J5","R-MC1DX","R-D30DP","R-4MQ7F","R-3N5WK","R-8XZ82"]
 
@@ -91,10 +91,10 @@ hovers and clicks) is in `INTERNALS.md`.
 
 - R-8CCXS: A panel clamped over its pointer hides until the pointer changes cells; a click there gets "not visible",
   except on a file over the download limit, which stays silent.
-- R-SZ05K: On macOS, tunnelable loopback links Farhelm handles (R-VSRPH) require known session locality unchanged from
-  mouse down through release and, in remote sessions, a remote-host display that is fully visible and uncovered after
-  having been presented on screen that way (re-arming if clipped or covered, R-E8249); a click without that is refused
-  with an explanation (scope in detail).
+- R-SZ05K: On macOS, links Farhelm handles (R-VSRPH) whose parsed host is loopback, tunnelable or not, require known
+  session locality unchanged from mouse down through release and, in remote sessions, a remote-host display fully
+  visible and uncovered after being presented on screen that way (re-arming if clipped or covered, R-E8249); a click
+  without that, or in a remote session a Cmd-click on one no tunnel can carry (R-47Y29), is refused with an explanation.
 
 ## Rules
 
@@ -275,18 +275,18 @@ test:files/tests.rs::a_held_back_over_limit_panel_refuses_nothing
 
 ### R-SZ05K: A loopback click needs a known destination at mouse down
 
-This covers clicks Farhelm handles on R-RN9SB addresses that pass the tunnel URL checks. The session's tunnel list says
-whether it is local or remote. Until the first successful read, a terminal or a direct agent's transcript refuses plain
-and Cmd-clicks with an explanation. An answer after mouse down is too late.
+Beyond R-47Y29: `Destination::admit` (`tunnels.rs`) decides for both surfaces. Locality comes from the session's tunnel
+list, unknown until its first successful read.
 
-For a remote session the display must name the host and port (R-EAST9) and have been presented whole, again after a
-frame clips or covers it (R-E8249). A different destination at release, a changed hint host included, is refused with an
-explanation.
+For a remote session the display must name the host and port, offer a tunnel or say there is none, and have been
+presented whole, again after a frame clips or covers it (R-E8249). A changed destination or hint host at release is
+refused.
 
 enforced_by: test:attached/tests.rs::a_loopback_click_needs_a_successful_tunnel_read,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_loopback_click_needs_a_successful_tunnel_read,
 test:attached/tests.rs::a_tunnel_offer_arriving_mid_click_does_not_turn_it_into_a_tunnel,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_tunnel_reply_after_a_transcript_press_cannot_authorize_the_click,
+test:attached/tests.rs::a_loopback_link_no_tunnel_can_carry_warns_and_refuses_a_cmd_click,
 test:attached/tests.rs::a_tunnel_offer_needs_its_hint_in_the_painted_osc_panel,
 test:attached/tests.rs::both_clicks_need_the_first_tunnel_hint_to_have_been_shown,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::both_clicks_need_the_first_tunnel_hint_to_have_been_shown,

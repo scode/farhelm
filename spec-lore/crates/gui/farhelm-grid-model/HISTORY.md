@@ -10,3 +10,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   the same limit; source: I0366.3
 - undated (R-XZPGE): the old client also joined rows a program filled and ended with CR LF; the recorded oracle of its
   answers now guards only the safety direction; source: I0371.3, I0371.7
+
+## Decisions
+
+- 2026-12-22 (R-458GX): `loopback_port` was split out of `tunnel_port`. The terminal had taken "no tunnel" to mean "not
+  loopback", which let links the helm would refuse to tunnel open on the wrong machine; source: the maintainer's triage
+  decision on outcome `trailing-non-strict-loopback-uri-bypasses-mac-refusal.md`.

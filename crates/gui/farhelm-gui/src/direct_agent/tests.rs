@@ -12317,29 +12317,77 @@ fn a_tunnel_at_the_printed_byte_limit_needs_the_whole_encoded_display() {
     }
 }
 
-/// **Why** Resolving `..` can shrink a URL enough to offer a tunnel the helm would refuse.
+/// **Why** Resolving `..` can shrink a URL enough to offer a tunnel the helm would refuse. And an address the helm
+/// refuses still names the remote host's loopback, so opening it here without a word reaches the wrong machine
+/// (R-47Y29).
 ///
-/// **Spec** A 4097-byte address with a short serialization gets no tunnel offer. An ordinary click
-/// still opens the parsed browser target.
+/// **Spec** A 4097-byte address with a short serialization, and one on port 0, get no tunnel offer in a remote session.
+/// Until the helm answers, neither click opens them. Then the hover names the port and host and says no tunnel can open
+/// the link, a press before that hover reached the screen is refused, Cmd-click is refused with its own explanation,
+/// and a plain click opens the parsed address on this Mac. No click asks for consent or sends the helm anything,
+/// though consent is already given.
 #[test]
 fn a_shorter_serialization_cannot_qualify_an_overlong_link_for_a_tunnel() {
-    crate::launcher::view_tests::with_real_text_system(|cx| {
-        let mut h = harness(cx);
-        h.on_a_mac();
-        let printed = format!("http://localhost:5173/{}/../end", "€".repeat(1356));
-        assert_eq!(printed.len(), 4097);
-        let on = h.reply_printing(&[&printed])[0];
-        h.rest_on(on);
-        assert!(h.points_at(0));
-        assert!(h.helm.commands().is_empty());
-        assert_eq!(h.hint(), None);
-        h.click_at(on);
-        assert_eq!(
-            h.cx.opened_url().as_deref(),
-            Some("http://localhost:5173/end")
-        );
-        assert!(h.helm.commands().is_empty());
-    });
+    let overlong = format!("http://localhost:5173/{}/../end", "€".repeat(1356));
+    assert_eq!(overlong.len(), 4097);
+    for (printed, port, opens) in [
+        (overlong.as_str(), 5173, "http://localhost:5173/end"),
+        ("http://localhost:0/", 0, "http://localhost:0/"),
+    ] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.on_a_mac();
+            h.tunnel_consent(true);
+            let on = h.reply_printing(&[printed])[0];
+            // Leaving the link ends a refusal's hold on it, so the next hover shows the display again.
+            let away = gpui::point(px(PANE.0 / 2.), px(PANE.1 - 4.));
+
+            for modifiers in [Modifiers::none(), cmd()] {
+                h.rest_on(on);
+                assert!(h.points_at(0));
+                assert_eq!(h.hint(), None);
+                h.click_with(on, modifiers);
+                assert!(
+                    h.refusal()
+                        .is_some_and(|words| words.contains("whether the session is on this Mac"))
+                );
+                h.rest_on(away);
+                assert!(!h.points_at(0), "the premise: the pointer left the link");
+            }
+            // Also shows that neither refused click sent anything: the read is the only command there may be.
+            h.answer_tunnel_read(true);
+
+            h.rest_on(on);
+            assert_eq!(
+                h.hint(),
+                Some(format!(
+                    "This is port {port} on build-box, not on this Mac. Farhelm can't open this link through a \
+                     tunnel, so ⌘-click won't open it. A plain click opens it on this Mac."
+                ))
+            );
+            h.assert_early_press_refused(on, Modifiers::none());
+            h.rest_on(away);
+
+            h.rest_on(on);
+            test_support::show_next_frame(h.cx);
+            assert_eq!(h.hover_visibility(), Ok(()));
+            h.click_with(on, cmd());
+            assert_eq!(
+                h.refusal().as_deref(),
+                Some(crate::terminal::tunnels::NO_TUNNEL)
+            );
+            assert!(h.cx.debug_bounds("prompt").is_none());
+            assert_eq!(h.helm.commands(), []);
+            assert_eq!(h.cx.opened_url(), None);
+            h.rest_on(away);
+
+            h.rest_on(on);
+            test_support::show_next_frame(h.cx);
+            h.click_at(on);
+            assert_eq!(h.cx.opened_url().as_deref(), Some(opens));
+            assert_eq!(h.helm.commands(), []);
+        });
+    }
 }
 
 /// **Why** A loopback address cut short at a style change could offer a tunnel to the wrong port.

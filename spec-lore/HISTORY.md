@@ -1994,6 +1994,14 @@ retired: R-0TFT7
   R-6D18Q's summary keeps the R-47Y29 clause approved on 2026-12-12 beside the new wording; source: the maintainer's
   triage decision of 2026-12-12 (outcome `trailing-tunnel-gesture-summary.md`), with the rule wording approved in the
   `tunnels-and-transcript-links` plan's planning answers of 2026-12-13.
+- 2026-12-22 (R-47Y29, R-EAST9, R-2VP7A): the maintainer decided that the Mac app's loopback protection goes by a link's
+  parsed host, so it covers every link that opens on loopback and not only those a tunnel can carry. Before, a program's
+  hyperlink written loosely (`http:localhost:5173`), an address over 4096 bytes and one on port 0 counted as ordinary
+  links, and a Cmd-click meant for the remote host silently opened this Mac's own server. Asked whether to stop making
+  loosely written hyperlinks clickable instead, the maintainer chose to keep them clickable with the full protection
+  (R-017WP unchanged), and approved R-47Y29's summary word for word; source: the maintainer's triage decision on outcome
+  `trailing-non-strict-loopback-uri-bypasses-mac-refusal.md`, and the planning answers of 2026-12-22 for the
+  `non-strict-loopback-mac-refusal` plan.
 - 2026-12-13 (R-AHMF8, R-TMZS8, R-ZED3J, R-VPWKV, R-EM332, R-V0VJX, R-T7RS3, R-ANJE2, R-Q6EV7, R-75ND8): Codex 0.177
   deprecated the `-c` overrides Farhelm used for each launch's hooks, effort, workspace trust and custom endpoint. The
   maintainer approved carrying them in a temporary Farhelm-named per-session profile in `$CODEX_HOME` that Codex layers

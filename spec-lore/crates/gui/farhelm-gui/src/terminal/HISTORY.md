@@ -57,3 +57,7 @@ retired: R-0P8MA
 - 2026-12-22 (R-E8249, R-PZMVY, R-SZ05K): only a presentation that shows the display whole ends its wait, and a frame
   that clips or covers it starts the wait again, where any first presentation used to end it for good; source: the
   maintainer's triage decision on outcome `trailing-tunnel-hint-presentation-clears-while-covered.md`.
+- 2026-12-22 (R-SZ05K, R-E8249): the known-destination rule covers every link whose parsed host is loopback, where it
+  used to cover only links that passed the tunnel URL checks, so the rest opened on this Mac even with Cmd held. A link
+  no tunnel can carry stays clickable, and its display says so; source: the maintainer's triage decision on outcome
+  `trailing-non-strict-loopback-uri-bypasses-mac-refusal.md`.

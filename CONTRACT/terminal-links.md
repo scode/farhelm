@@ -75,8 +75,8 @@ open-url-and-tunnels part.
   clipped or covered); a click (or a Cmd-click tunnel open) without that is refused with an explanation.
 - R-5V0FF: A hover too large to show beside the pointer is held back until the pointer moves to another cell, so a click
   on the link is refused.
-- R-2VP7A: Plain printed URLs need no hover disclosure, because what is shown is what opens (apart from the
-  remote-localhost tunnel hint).
+- R-2VP7A: Plain printed URLs need no hover disclosure, because what is shown is what opens (apart from the Mac
+  remote-localhost disclosure, R-47Y29, R-EAST9).
 
 **Warnings about the link text**
 
@@ -321,7 +321,9 @@ enforced_by: review
 
 ### R-2VP7A: Printed URLs need no disclosure
 
-The tunnel hint is in the open-url-and-tunnels part.
+In the Mac app, a printed loopback address in a remote session does get one, whether or not it can be tunneled: what is
+shown opens on this Mac, not on the host that printed it. That disclosure is in the open-url-and-tunnels part (R-47Y29,
+R-EAST9).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_printed_web_address_hovers_and_opens_on_a_click
