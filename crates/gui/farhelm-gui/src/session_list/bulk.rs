@@ -18,9 +18,11 @@
 //!   bar's Stop leaves it out with no line said and its mark left alone (it was never the batch's), and the bar draws
 //!   no Stop while every mark shown is one ([`super::marking`]). The bar's Delete takes it like any other mark. The old
 //!   app's bar did the same.
-//! - **Ask once, or not at all.** The question opens when any target would ask on its own row (a Stop with terminal
-//!   tabs, a Delete of anything alive), unless Skip session confirmations is on ([`super::menu::skips_questions`]);
-//!   an environment Delete always asks ("Environment sessions" below). Otherwise the batch starts at the press.
+//! - **Ask once, or not at all.** The question opens when any target the batch would act on would ask on its own row,
+//!   by the same policy ([`super::stop::asks`], [`super::delete::asks_row`]): a Stop with terminal tabs or a Delete of
+//!   anything alive, unless Skip session confirmations is on ([`super::menu::skips_questions`]), and always a Delete of
+//!   a session with open terminal tabs (R-PAD9D) or of an environment session ("Environment sessions" below, R-KZ5JW).
+//!   A row left out of the batch never makes the rest ask. Otherwise the batch starts at the press (R-BTHWQ).
 //!   Opening the question counts as a marking choice.
 //! - **The question's answer authorizes only what it drew.** One row per target (environment sessions: below) with its
 //!   status, title, full host, what the action does, and for a Delete the managed checkout's line. Confirming runs the
@@ -255,8 +257,6 @@ pub(super) struct Target {
     managed: bool,
     /// The precondition the request carries, frozen from the same row.
     guard: Guard,
-    /// Whether this target's own row would ask before acting, Skip session confirmations aside.
-    asks: bool,
     /// For a Delete of a session in a disposable environment, the environment Delete it gets, with its lane as the
     /// hosts read at draw time picked it (the module docs' "Environment sessions"); `None` for an ordinary session and
     /// for every Stop. Kept through every reword, so the answer sends the lane its row said.
@@ -329,7 +329,7 @@ impl Target {
     ) -> Target {
         let local = row_marks::locality(row, collections) == Some(Locality::Local);
         let status = Status::of(row);
-        let (consequence, guard, asks) = match (action, &environment) {
+        let (consequence, guard) = match (action, &environment) {
             // An environment session's Stop also says what plain Stop leaves running there, as the old bulk row added
             // the provider's Stop help (not the row question's Stop and suspend note: the batch offers no such answer).
             (Lifecycle::Stop, _) => (
@@ -340,19 +340,15 @@ impl Target {
                     None => stop::consequence(row),
                 },
                 Guard::Stop(stop::guard(row)),
-                stop::asks(row, false),
             ),
-            // Both environment lanes always ask and cover all tabs. Session Delete still requires the failed run.
+            // Both environment lanes cover all tabs. Session Delete still requires the failed run.
             (Lifecycle::Delete, Some(asked)) => (
                 asked.lane_consequence().to_owned(),
                 Guard::Delete(delete::guard(row)),
-                true,
             ),
-            (Lifecycle::Delete, None) => (
-                delete::consequence(row),
-                Guard::Delete(delete::guard(row)),
-                !delete::shows_nothing_alive(row),
-            ),
+            (Lifecycle::Delete, None) => {
+                (delete::consequence(row), Guard::Delete(delete::guard(row)))
+            }
         };
         Target {
             key: key.to_owned(),
@@ -366,7 +362,6 @@ impl Target {
                 && environment.is_none()
                 && row.info.working_copy.is_some(),
             guard,
-            asks,
             environment,
         }
     }
@@ -907,7 +902,6 @@ pub(super) const MIXED_STOP_EXCLUSIONS: &str = "Each marked session needs Stop a
 pub(super) struct DrawnAction {
     store: EntityId,
     targets: Vec<DrawnTarget>,
-    skips_questions: bool,
 }
 
 /// A row refused when the bar drew stays out even if its environment reconnects before the press.
@@ -915,6 +909,10 @@ pub(super) struct DrawnAction {
 struct DrawnTarget {
     target: Target,
     exclusion: Option<Exclusion>,
+    /// Whether acting on this row asks first, with Skip session confirmations as this frame read it. It belongs to the
+    /// press rather than to [`Target`]: a question already open rewords its targets as the store changes, and by then
+    /// whether to ask has been settled.
+    asks: bool,
 }
 
 /// Why a bulk action skips a row. Deletion rules out both actions. An unresolved host or a requirement
@@ -980,13 +978,14 @@ impl Target {
 }
 
 impl DrawnAction {
-    /// Capture the guards, environment lanes and confirmation preference from the store that supplied this frame.
+    /// Capture the guards, the environment lanes and whether each row asks from the store that supplied this frame.
     pub(super) fn capture(
         action: Lifecycle,
         shown: &[String],
         store: EntityId,
         collections: &Collections,
     ) -> Self {
+        let skips_questions = menu::skips_questions(collections);
         let targets = shown
             .iter()
             .filter_map(|key| {
@@ -1000,15 +999,24 @@ impl DrawnAction {
                             .and_then(Environment::deleting)
                             .map(|deleting| Exclusion::Deleting(deleting.help)),
                     };
-                    DrawnTarget { target, exclusion }
+                    let asks = match action {
+                        Lifecycle::Stop => stop::asks(row, skips_questions),
+                        Lifecycle::Delete => delete::asks_row(
+                            row,
+                            target.environment.is_some(),
+                            skips_questions,
+                            false,
+                        ),
+                    };
+                    DrawnTarget {
+                        target,
+                        exclusion,
+                        asks,
+                    }
                 })
             })
             .collect();
-        Self {
-            store,
-            targets,
-            skips_questions: menu::skips_questions(collections),
-        }
+        Self { store, targets }
     }
 
     /// Both controls stay enabled for one eligible target. When no press is possible, the help has to
@@ -1031,7 +1039,8 @@ impl DrawnAction {
 }
 
 impl SessionList {
-    /// Use the presented bar's targets and consent to ask or run at once. An environment Delete always asks.
+    /// Use the presented bar's targets and consent to ask or run at once: the batch asks when any row it would act on
+    /// asked in that frame ([`DrawnTarget`]'s `asks`), and a row left out of it, then or now, has no say.
     /// A reset invalidates the press, and a second press queued behind a question leaves that question in charge.
     /// The question returns focus to what held it when it opened ([`ask_bulk`](SessionList::ask_bulk)), so a marked
     /// menu that asks closes itself first.
@@ -1051,6 +1060,7 @@ impl SessionList {
         }
         // Prefer current advice but never add a row the presented frame excluded.
         let mut targets = Vec::with_capacity(drawn.targets.len());
+        let mut asks = false;
         for row in &drawn.targets {
             let target = &row.target;
             let refusal = match action {
@@ -1062,15 +1072,14 @@ impl SessionList {
             if let Some(reason) = refusal.or(row.exclusion) {
                 reason.explain(target, cx);
             } else {
+                asks |= row.asks;
                 targets.push(target.clone());
             }
         }
         if targets.is_empty() {
             return;
         }
-        // An environment Delete is never skipped, so a batch holding one always asks (the old `needs_confirmation`).
-        let must_ask = targets.iter().any(|target| target.environment.is_some());
-        if !must_ask && (drawn.skips_questions || !targets.iter().any(|target| target.asks)) {
+        if !asks {
             self.run_batch(
                 targets
                     .into_iter()

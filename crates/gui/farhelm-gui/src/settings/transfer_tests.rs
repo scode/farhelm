@@ -973,11 +973,11 @@ fn searching_for_a_locked_opt_in_shows_it_without_moving_focus_later(cx: &mut Te
 
 /// R-0CP42 and R-HXPNJ: Skip session confirmations never skips the configuration import question, and its help must
 /// say so, or someone who turned it on could expect an import to replace everything without asking. Its exception for
-/// open terminal tabs has to be as narrow as the behavior (R-PAD9D): the switch does skip the question for a bulk
-/// Delete, so help that promised one for every session with open tabs would lead someone into losing running terminals
-/// without being asked. The words "a single" were once lost in a copy edit, which is why they are pinned. Specified: in
-/// both states the switch's help names config imports and limits the open-tabs exception to deleting a single session,
-/// and searching the import words finds the switch.
+/// open terminal tabs has to be as wide as the behavior (R-PAD9D): every Delete of a session with open tabs asks, a
+/// bulk one included, and help that said "a single session" would tell someone that a bulk Delete closes their
+/// terminals unasked. Specified: in both states the switch's help names config imports and says that deleting a session
+/// with open terminal tabs still asks, without limiting that to a single session, and searching the import words finds
+/// the switch.
 #[gpui::test]
 fn the_skip_confirmations_help_names_configuration_import(cx: &mut TestAppContext) {
     for on in [false, true] {
@@ -987,7 +987,11 @@ fn the_skip_confirmations_help_names_configuration_import(cx: &mut TestAppContex
             "help with the switch {on}: {help}"
         );
         assert!(
-            help.contains("Deleting a single session with open terminal tabs"),
+            help.contains("Deleting a session with open terminal tabs"),
+            "help with the switch {on}: {help}"
+        );
+        assert!(
+            !help.contains("a single session"),
             "help with the switch {on}: {help}"
         );
     }

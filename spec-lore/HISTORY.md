@@ -618,6 +618,12 @@ retired: R-CVE73
   hosts still refuse, which otherwise stands. Refusing when a different or unknown process answers there was rejected.
   Accepted gap: if what answers there now is a shell tab, its shell keeps running after the session is gone (R-NNGTQ);
   source: the maintainer's planning answers of 2026-12-22 for the `readoption-placeholder-adopted-process` plan.
+- 2026-12-22 (R-PAD9D, R-CR7XB, R-0CP42, R-BTHWQ): the maintainer reversed the exception that let a bulk Delete of
+  marked sessions follow Skip session confirmations when a session has open terminal tabs. Every Delete the user presses
+  for such a session now asks, so that the policy does not depend on where Delete was pressed (R-KJ5VF); bulk Stop still
+  closes tabs unasked with the switch on. This supersedes "a single session" in the 2026-12-13 R-0CP42 entry above; the
+  rest of that entry stands. Source: the maintainer's planning answers of 2026-12-22, which confirmed the four rule
+  texts word for word, for the `bulk-delete-open-tabs-confirm` plan.
 
 ## Keyboard focus rulebook
 

@@ -572,8 +572,8 @@ linux/settings-search-custom-agents--dark.png 7fce018f3bef1ea0897d3a790b2f268989
 linux/settings-search-custom-agents--light.png d87cc3c43caf190fc1b0e37353c417683f8028ab
 linux/settings-search-empty--dark.png 75f49fa6c896dee09dff77927cf94aa2d5479db9
 linux/settings-search-empty--light.png d12769a9b8f7090d2acb96050d5e312f63d4751b
-linux/settings-sessions--dark.png fbab8de1fbb15ef9cb49018978f43c261fce0a14
-linux/settings-sessions--light.png 3f0cad95bdb5efefd39fc4d98670d81ac94ee8b2
+linux/settings-sessions--dark.png 35c8f536774feb40b02c4cf3de7e9e224632e14b
+linux/settings-sessions--light.png ca3aa8afe56e3c0197a26a3ccb4f111cd1d50504
 linux/settings-tensorlake--dark.png 97c0e2620324b222b580915eba2edb4756a1cb25
 linux/settings-tensorlake--light.png 1415da0ea57c169cd75a1c1e5a80a0d2c91031e0
 linux/settings-tensorlake-end--dark.png d9003fe443ebb153f6d96791b9fa3307c286da0d

@@ -450,6 +450,31 @@ fn a_right_press_on_a_marked_row_opens_the_marked_menu_with_lifecycle_actions(
     );
 }
 
+/// The marked menu's Delete is the bar's (R-3VDST: "each acting as the bar's control does"), so it must not be a way
+/// around the open-tabs question (R-PAD9D). Specified: with Skip session confirmations on and a (one open tab) and b
+/// (none) marked, the marked menu's Delete closes the menu, asks about both sessions and sends nothing.
+#[gpui::test]
+fn the_marked_menus_delete_asks_about_open_tabs_with_confirmations_skipped(
+    cx: &mut TestAppContext,
+) {
+    let (mut fake, _list, cx) =
+        open_list(cx, snapshot(&[(session("a"), 1), (session("b"), 0)], true));
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    requests(&mut fake);
+    let at = on_row(cx, "b");
+    right_press(cx, at);
+    assert!(drawn(cx, MENU_ID), "premise: the marked menu opened");
+
+    test_support::click(cx, MENU_DELETE_ID);
+    test_support::settle(cx);
+    assert!(!drawn(cx, MENU_ID), "choosing closed the menu");
+    for row in ["prompt", "bulk-target-a", "bulk-target-b"] {
+        assert!(drawn(cx, row), "{row}");
+    }
+    assert_eq!(requests(&mut fake), [], "nothing before the answer");
+}
+
 /// R-3VDST: "A right press or Shift+F10 on an unmarked row opens that row's own menu and leaves the marks as they are";
 /// this test covers the right press, which goes through the same opening as the key. The
 /// plan's decision: the marks are the user's deliberate choice, and a press on another row asks about that row. Only

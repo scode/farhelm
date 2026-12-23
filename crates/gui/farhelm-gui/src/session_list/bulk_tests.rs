@@ -874,15 +874,22 @@ fn a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks(cx: &mut 
     }
 }
 
-/// Why this matters: R-CR7XB: Skip session confirmations "skips session row, header and bulk Stop, session row and bulk
-/// Delete", and each runs "with consent from the state shown by that render"; the old spec's "direct Delete skips the
-/// live question". Specified: with Skip on, Stop of a (one tab) and b asks nothing and sends a's Stop with no
-/// precondition. Delete of a and b asks nothing and can end tabs only on a. The second request must carry b's
-/// own guard even though it waited for a.
+/// Why this matters: R-CR7XB: the switch skips "session row, header and bulk Stop; session row and bulk Delete", and
+/// each runs "with consent from the state shown by that render"; the old spec's "direct Delete skips the live
+/// question". Open tabs are where the two part ways: bulk Stop still closes them unasked, while a bulk Delete of a
+/// session that has one asks (R-PAD9D, the tests below), so the Delete here is of sessions without any. Specified: with
+/// Skip on, Stop of a (one tab) and b asks nothing and sends a's Stop with no precondition. Delete of b (running) and c
+/// (ended), neither with a tab, asks nothing; b's request refuses a tab opened since, and c's, though it waited for b,
+/// carries c's own guard.
 #[gpui::test]
 fn skip_session_confirmations_runs_bulk_stop_and_delete_unasked(cx: &mut TestAppContext) {
-    let (mut fake, _list, cx) =
-        open_list(cx, snapshot(&[(session("a"), 1), (session("b"), 0)], true));
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(
+            &[(session("a"), 1), (session("b"), 0), (ended("c"), 0)],
+            true,
+        ),
+    );
     requests(&mut fake);
     mark(cx, &["session-row-a", "session-row-b"]);
     test_support::click(cx, STOP_ID);
@@ -898,17 +905,177 @@ fn skip_session_confirmations_runs_bulk_stop_and_delete_unasked(cx: &mut TestApp
     done(&mut fake, &b[0]);
     test_support::settle(cx);
 
-    mark(cx, &["session-row-a", "session-row-b"]);
+    mark(cx, &["session-row-b", "session-row-c"]);
     test_support::click(cx, DELETE_ID);
     test_support::settle(cx);
     assert!(!drawn(cx, "prompt"));
-    let a = fake.commands();
-    assert_eq!(owned(&a), [delete("/api/sessions/a")]);
-    done(&mut fake, &a[0]);
+    let b = fake.commands();
+    assert_eq!(
+        owned(&b),
+        [delete("/api/sessions/b?refuse_if_tabs_open=true")]
+    );
+    done(&mut fake, &b[0]);
     test_support::settle(cx);
     assert_eq!(
         owned(&lifecycle(fake.commands()).0),
+        [delete("/api/sessions/c?only_if_nothing_alive=true")]
+    );
+}
+
+/// With Skip on and `row`, which has one open tab, the only mark, the bar's Delete asks, naming the tab, and sends
+/// nothing; Confirm then sends `path`, which carries the guard of the row as it was asked about.
+fn one_marked_session_with_a_tab_asks(row: Fixture, path: &str, cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(row, 1)], true));
+    requests(&mut fake);
+    mark(cx, &["session-row-a"]);
+    assert_eq!(count(cx).as_deref(), Some("1 marked"), "the premise");
+
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    assert_eq!(question_rows(cx), ["a"], "asked, though skipped");
+    let consequence = label_of(cx, "bulk-target-consequence-a").unwrap_or_default();
+    assert!(
+        consequence.starts_with("1 terminal tab is still open"),
+        "{consequence}"
+    );
+    assert!(
+        sent_deletes(&mut fake).is_empty(),
+        "nothing before the answer"
+    );
+
+    show_next_frame(cx);
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    assert_eq!(owned(&sent_deletes(&mut fake)), [delete(path)]);
+}
+
+/// Why this matters: R-PAD9D: deleting a session with an open terminal tab always asks, whichever control the Delete
+/// comes from, so that one click cannot end the session and every tab with it. A single mark is the closest a bulk
+/// Delete comes to the row's own, and the two once disagreed. Specified: [`one_marked_session_with_a_tab_asks`] for a
+/// running session, whose confirmed Delete is unconditional because the question named everything it ends.
+#[gpui::test]
+fn with_confirmations_skipped_deleting_one_marked_running_session_with_a_tab_asks(
+    cx: &mut TestAppContext,
+) {
+    one_marked_session_with_a_tab_asks(session("a"), "/api/sessions/a", cx);
+}
+
+/// Why this matters: the tab is what the user could lose, so an ended agent does not make the Delete safe to skip
+/// (R-PAD9D covers every state). Specified: [`one_marked_session_with_a_tab_asks`] for an ended session, whose
+/// confirmed Delete still refuses if an agent runs after all.
+#[gpui::test]
+fn with_confirmations_skipped_deleting_one_marked_ended_session_with_a_tab_asks(
+    cx: &mut TestAppContext,
+) {
+    one_marked_session_with_a_tab_asks(ended("a"), "/api/sessions/a?only_if_agent_ended=true", cx);
+}
+
+/// Why this matters: one session with an open tab makes the whole batch ask (R-BTHWQ), and the answer authorizes only
+/// the rows the question lists (R-G7ACS), so the question has to list the sessions that would have gone unasked too.
+/// Specified: with Skip on and a (running, two tabs), b (a failed direct agent, one tab), c (running, no tab) and d
+/// (ended, no tab) marked, Delete asks once about all four, naming the open tabs on a's and b's rows only; Cancel sends
+/// nothing and keeps the four marks; asked again and confirmed, each session's Delete goes out in turn with its own
+/// row's guard.
+#[gpui::test]
+fn with_confirmations_skipped_one_session_with_tabs_makes_a_bulk_delete_ask_about_all(
+    cx: &mut TestAppContext,
+) {
+    let run = "ab".repeat(16);
+    let (mut fake, list, cx) = open_list(
+        cx,
+        snapshot(
+            &[
+                (session("a"), 2),
+                (session("b").failed_direct(&run), 1),
+                (session("c"), 0),
+                (ended("d"), 0),
+            ],
+            true,
+        ),
+    );
+    requests(&mut fake);
+    mark(
+        cx,
+        &[
+            "session-row-a",
+            "session-row-b",
+            "session-row-c",
+            "session-row-d",
+        ],
+    );
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    assert_eq!(question_rows(cx), ["a", "b", "c", "d"]);
+    for (key, tabs) in [
+        ("a", Some("2 terminal tabs are still open")),
+        ("b", Some("1 terminal tab is still open")),
+        ("c", None),
+        ("d", None),
+    ] {
+        let consequence =
+            label_of(cx, &format!("bulk-target-consequence-{key}")).unwrap_or_default();
+        match tabs {
+            Some(tabs) => assert!(consequence.starts_with(tabs), "{key}: {consequence}"),
+            None => assert!(
+                !consequence.is_empty() && !consequence.contains("terminal tab"),
+                "{key}: {consequence}"
+            ),
+        }
+    }
+
+    test_support::click(cx, "prompt-cancel");
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"));
+    assert!(sent_deletes(&mut fake).is_empty(), "Cancel deletes nothing");
+    for key in ["a", "b", "c", "d"] {
+        assert!(stored(&list, key, cx), "{key} keeps its mark");
+    }
+
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    show_next_frame(cx);
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    let failed_run = format!("/api/sessions/b?failed_run={run}");
+    for path in [
+        "/api/sessions/a",
+        &failed_run,
+        "/api/sessions/c?refuse_if_tabs_open=true",
+        "/api/sessions/d?only_if_nothing_alive=true",
+    ] {
+        let sent = sent_deletes(&mut fake);
+        assert_eq!(owned(&sent), [delete(path)]);
+        done(&mut fake, &sent[0]);
+        test_support::settle(cx);
+    }
+    assert!(sent_deletes(&mut fake).is_empty(), "each was sent once");
+}
+
+/// Why this matters: a row the batch leaves out cannot lose its tabs to it, so asking about the rest on its account
+/// would bring back the question the user turned off, over a list that doesn't even show the session with the tab
+/// (R-PAD9D). Specified: with Skip on, a (one tab) on a sandbox being deleted and running b without a tab on another
+/// host, both marked, Delete asks nothing, sends b's Delete alone and leaves the reason on a's row.
+#[gpui::test]
+fn a_left_out_sessions_tabs_do_not_make_a_bulk_delete_ask(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, deleting(None));
+    let (mut fake, cx) = open_environment(
+        cx,
+        &[(session("a"), 1), (session("b").host(1), 0)],
+        true,
+        &host,
+    );
+    toggle(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"), "the premise");
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"), "a's tab is not at stake");
+    assert_eq!(
+        owned(&sent_deletes(&mut fake)),
         [delete("/api/sessions/b?refuse_if_tabs_open=true")]
+    );
+    assert_eq!(
+        label_of(cx, "session-outcome-a").as_deref(),
+        Some("Delete: This session's sandbox is being deleted, so its actions are unavailable")
     );
 }
 
@@ -1015,8 +1182,100 @@ fn marked_stop_refuses_a_drawn_but_unpresented_action(cx: &mut TestAppContext) {
     assert_eq!(commands[0].body, Some(stop_body(false, false)));
 }
 
-/// Put the same marked row's tab-list update in the live store without advancing the bar's presentation.
+/// Whether to ask comes from the bar the user saw, like the rest of the press's consent (R-MSEN9). A tab that closes
+/// just before the press must not turn a Delete that would have asked into one that runs at once. With Skip on and
+/// a's one tab gone from the store but still in the presented bar, Delete asks and sends nothing.
+#[gpui::test]
+fn marked_delete_asks_about_a_drawn_tab_that_has_since_closed(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(session("a"), 1)], true));
+    requests(&mut fake);
+    mark(cx, &["session-row-a"]);
+    show_next_frame(cx);
+    let position = test_support::center(cx, DELETE_ID);
+
+    cx.update(|window, cx| {
+        change_tabs_before_marked_action(1, 0, cx);
+        test_support::click_before_redraw(position, window, cx);
+    });
+    test_support::settle(cx);
+    assert_eq!(question_rows(cx), ["a"]);
+    assert!(lifecycle(fake.commands()).0.is_empty());
+}
+
+/// The other half of the case above: the bar has been redrawn without a's tab but that frame is not on screen yet, so
+/// the press belongs to neither frame and does nothing. Once the frame is shown, a press runs at once (Skip is on)
+/// and still refuses a tab opened since.
+#[gpui::test]
+fn marked_delete_waits_for_the_frame_that_drops_a_closed_tab(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(session("a"), 1)], true));
+    requests(&mut fake);
+    mark(cx, &["session-row-a"]);
+    show_next_frame(cx);
+    let position = test_support::center(cx, DELETE_ID);
+
+    cx.update(|window, cx| {
+        change_tabs_before_marked_action(1, 0, cx);
+        window.draw(cx).clear(cx);
+        test_support::click_before_redraw(position, window, cx);
+    });
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"));
+    assert!(lifecycle(fake.commands()).0.is_empty());
+
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"));
+    assert_eq!(
+        owned(&lifecycle(fake.commands()).0),
+        [delete("/api/sessions/a?refuse_if_tabs_open=true")]
+    );
+}
+
+/// Why this matters: with Skip on, the open tab is the only reason this question exists, so once the tab closes it
+/// would be tempting to run the Delete or drop the question. Neither is the user's answer: a changed target rewords
+/// the question in place and never dispatches (R-G7ACS). Specified: with the question open over running a and its one
+/// tab, a listing without the tab leaves the question open with focus still on Confirm, drops the tab from a's
+/// consequence and sends nothing; confirming the reworded question sends a's Delete with the no-tabs precondition.
+#[gpui::test]
+fn a_bulk_delete_question_outlives_the_tab_it_was_asked_about(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(session("a"), 1)], true));
+    requests(&mut fake);
+    mark(cx, &["session-row-a"]);
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    assert_eq!(question_rows(cx), ["a"], "the premise");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("prompt-confirm"),
+        "the premise"
+    );
+
+    push(&mut fake, &["a"], &[(session("a"), 0)], cx);
+    assert_eq!(question_rows(cx), ["a"], "still asked");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    assert_eq!(
+        label_of(cx, "bulk-target-consequence-a").as_deref(),
+        Some("Still running — deleting kills the agent:")
+    );
+    assert!(sent_deletes(&mut fake).is_empty(), "nobody answered");
+
+    show_next_frame(cx);
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    assert_eq!(
+        owned(&sent_deletes(&mut fake)),
+        [delete("/api/sessions/a?refuse_if_tabs_open=true")]
+    );
+}
+
+/// Open a's first tab in the live store without advancing the bar's presentation.
 fn add_tab_before_marked_action(cx: &mut gpui::App) {
+    change_tabs_before_marked_action(0, 1, cx);
+}
+
+/// Put marked row a's tab-list update, `from` tabs to `to`, in the live store without advancing the bar's
+/// presentation.
+fn change_tabs_before_marked_action(from: usize, to: usize, cx: &mut gpui::App) {
     let store = session::current_store(cx).unwrap();
     let tab_count = |cx: &gpui::App| {
         store
@@ -1028,12 +1287,12 @@ fn add_tab_before_marked_action(cx: &mut gpui::App) {
             .tabs
             .len()
     };
-    assert_eq!(tab_count(cx), 0);
+    assert_eq!(tab_count(cx), from);
     let mut changes = change(listing_meta(&["a"], 1, false), &[], &[]);
-    changes.upsert.push(entry(&session("a"), 1));
+    changes.upsert.push(entry(&session("a"), to));
     let changes = decode_changes(changes).unwrap();
     store.update(cx, |store, cx| store.apply(&changes, cx));
-    assert_eq!(tab_count(cx), 1);
+    assert_eq!(tab_count(cx), to);
 }
 
 /// The same agent failing twice in a row can leave the bulk Delete question word for word unchanged. The
