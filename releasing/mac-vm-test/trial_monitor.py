@@ -8,11 +8,13 @@ cached managed state, which could undo another process's launch log selection.
 
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, suppress
 import json
 import os
 from pathlib import Path
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import time
@@ -170,6 +172,35 @@ class History:
         self.last[source] = value, now
 
 
+@contextmanager
+def warm_panel(identity):
+    """Populate Swift's module cache while the assignment is on its way.
+
+    The monitor and Terminal run as the same guest user. Importing AppKit
+    exercises the cold compiler path without creating an application or
+    reading the assignment. Leave the real launch and all checks to Terminal
+    even if this speculative import fails or is still running.
+    """
+    child = None
+    if 'task_id' in identity:  # Only formal Skydive assignments use the panel.
+        with suppress(OSError, subprocess.SubprocessError):
+            # Avoid invoking the command-line tools installer on an incomplete fixture.
+            subprocess.run(['/usr/bin/xcode-select', '-p'], check=True, timeout=2,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            child = subprocess.Popen(['/usr/bin/swift', '-e', 'import AppKit'],
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        yield child
+    finally:
+        if child and child.poll() is None:
+            # Stop the compiler too if the Swift driver spawned one. The
+            # unreaped session leader still pins this process group.
+            with suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
+            child.wait(timeout=2)
+
+
 def watch(root, identity, alias):
     """A slow Linux query must not hide a Mac restart. Keep at most one in flight.
 
@@ -179,7 +210,7 @@ def watch(root, identity, alias):
     with (root / 'events').open('xb') as stream:
         history = History(stream, identity)
         try:
-            with ThreadPoolExecutor(max_workers=1) as worker:
+            with ThreadPoolExecutor(max_workers=1) as worker, warm_panel(identity) as compiler:
                 remote = None
                 next_remote = last = time.monotonic()
                 while not (root / 'stop').exists():
@@ -188,6 +219,10 @@ def watch(root, identity, alias):
                         history.emit('mac', 'gap', {'seconds': now - last})
                     last = now
                     history.sample('mac', lambda: local(Path.home()), now)
+                    if compiler and (code := compiler.poll()) is not None:
+                        # Record the first sample observing completion, without compiler output.
+                        history.emit('panel-import', 'change', {'exit': code})
+                        compiler = None
                     if remote and remote.done():
                         history.sample('linux', remote.result, now)
                         remote = None

@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import shlex
+import signal
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -173,3 +174,37 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(result['linux']['recent'], [['supervisor', 'timeout']])
             self.assertEqual(result['desktop'], 'unavailable')
             self.assertNotIn('secret', json.dumps(result))
+
+    def test_skydive_warms_only_the_import(self):
+        """A cold Swift cache can delay every clone. Never start the panel or wait for it here."""
+        with patch.object(monitor.subprocess, 'run') as tools, patch.object(monitor.subprocess, 'Popen') as spawn:
+            with monitor.warm_panel(PAIR) as trial:
+                self.assertIsNone(trial)
+            tools.assert_not_called()
+            spawn.assert_not_called()
+            with monitor.warm_panel(dict(PAIR, task_id='formal')) as child:
+                self.assertIs(child, spawn.return_value)
+                self.assertEqual(spawn.call_args.args[0], ['/usr/bin/swift', '-e', 'import AppKit'])
+                self.assertTrue(spawn.call_args.kwargs['start_new_session'])
+                child.wait.assert_not_called()
+                child.poll.return_value = 0
+            child.wait.assert_not_called()
+
+    def test_warmup_interruption(self):
+        """Early export must retire a slow compiler, even when sampling raised."""
+        with (patch.object(monitor.subprocess, 'run'), patch.object(monitor.subprocess, 'Popen') as spawn,
+              patch.object(monitor.os, 'killpg') as kill):
+            child = spawn.return_value
+            child.poll.return_value = None
+            with self.assertRaises(OverflowError), monitor.warm_panel(dict(PAIR, task_id='formal')):
+                raise OverflowError
+            kill.assert_called_once_with(child.pid, signal.SIGKILL)
+            child.wait.assert_called_once_with(timeout=2)
+
+    def test_missing_tools(self):
+        """An incomplete fixture must never trigger the developer tools installer to warm the cache."""
+        with (patch.object(monitor.subprocess, 'run', side_effect=OSError),
+              patch.object(monitor.subprocess, 'Popen') as spawn,
+              monitor.warm_panel(dict(PAIR, task_id='formal')) as child):
+            self.assertIsNone(child)
+            spawn.assert_not_called()

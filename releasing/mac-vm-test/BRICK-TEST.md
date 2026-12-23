@@ -219,6 +219,9 @@ These count helper invocations, excluding the shell and agent tests themselves. 
 clicks. Without extra actions the addendum receipt shares the preceding checkpoint. Stable adds updater discovery, one
 Terminal launch and four clicks with the usual pre-promotion override (three if already promoted). The override also
 adds one click per historical upgrade that uses it. Check panel startup time and any panel errors in the private export.
+While the assignment is in transit the guest monitor asks Swift to import AppKit to warm its compiler cache. This
+opens no window and runs no panel code. The first sample to see it finish records a `panel-import` event and exit
+code. A missing or failed import leaves the same Terminal launch and evidence requirements in place.
 Compare observed triggers, exchanges, waits and elapsed times with the retained rc.8 evidence. That run has no
 supervision marks. Report the new supervision time separately. Check focus during dialogs, zoom and relaunch. Neither
 focus behavior nor savings are established by offline tests.
