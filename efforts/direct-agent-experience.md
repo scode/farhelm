@@ -2740,3 +2740,16 @@ to the maintainer before planning it.
   maintainer then starts using these sessions as their daily driver and decides what comes next from that. They want the
   basic experience in good shape before more agents get this view, since each one is likely to make later changes to the
   experience more expensive.
+
+## Review of direct-agent-pinned-turn-time
+
+- **Landed PR:** [#6050](https://github.com/scode/farhelm/pull/6050/changes).
+- **What was learned:** The turn's time now sits beside "Working", and a tool call that has been open for six seconds
+  shows its own time. Everything this needed was already in what the session sends the desktop app, so other agents can
+  get the same line if they report when turns and calls start. In the narrowest pane (320 px), with a plan showing, the
+  text can change size during a turn, by calculation from 14 points to about 12 or 11. The maintainer leaves that alone,
+  because such a small window is outside reasonable use and not worth much complexity. When several calls run at once,
+  the call's time can jump as the line switches between them. Whether that is distracting is still to be seen in real
+  use.
+- **Decision (2026-12-23):** **Continue**, the same decision as for direct-agent-compact-work-groups above, with no new
+  steps.
