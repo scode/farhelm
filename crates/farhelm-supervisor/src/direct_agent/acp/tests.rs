@@ -11005,8 +11005,8 @@ fn the_lost_output_guard_survives_a_restore() {
 
 /// Why: a cancelled request's warning is all the user learns of why Farhelm
 /// would not ask them, and the cause has to survive a supervisor restart for
-/// that. They must not be told of lost output when a message was too long, or
-/// when too many tools ran at once (R-2G0T3).
+/// that. They must not be told of lost output when a message was too large or
+/// damaged, or when too many tools ran at once (R-2G0T3).
 ///
 /// Specified: a state saved with each cause restores, and a request about
 /// an unseen call is cancelled with a warning naming that cause and no
@@ -11016,14 +11016,20 @@ fn each_kind_of_loss_is_named_in_the_warning() {
     let mut agent = resumable();
     let mut saved = agent.driver.save();
     for (loss, cause) in [
-        ("gap", "after some of its output was lost,"),
+        (
+            "gap",
+            "after some of its output was lost, and Farhelm cannot tell exactly what the request \
+             would allow",
+        ),
         (
             "dropped_notification",
-            "after it sent a message too long for Farhelm to read,",
+            "about a tool call whose details may have been in a message that was too large or \
+             damaged",
         ),
         (
             "evicted_running",
-            "after running more tools at once than Farhelm keeps track of,",
+            "after running more tools at once than Farhelm keeps track of, and Farhelm cannot \
+             tell exactly what the request would allow",
         ),
     ] {
         saved["tool_state_lost"] = json!(loss);
@@ -11034,19 +11040,34 @@ fn each_kind_of_loss_is_named_in_the_warning() {
         assert!(answered_cancelled(&agent, loss));
         assert_eq!(
             warnings(&agent).last().expect("a warning"),
-            &format!(
-                "the agent asked for permission {cause} and Farhelm cannot tell exactly what the \
-                 request would allow; the request was cancelled"
-            )
+            &format!("the agent asked for permission {cause}; the request was cancelled")
         );
     }
     saved["tool_state_lost"] = json!("solar_flare");
     assert!(AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).is_err());
 }
 
-/// What the warning says of a request cancelled because a notification was
-/// dropped for its length.
-const TOO_LONG: &str = "after it sent a message too long for Farhelm to read";
+/// What the warning says of a request cancelled because Farhelm had to ignore
+/// a message that may have been about its call: one dropped for its length, or
+/// one it could not read.
+const IGNORED_MESSAGE: &str = "about a tool call whose details may have been in a message that was \
+                               too large or damaged";
+
+/// What the warning says of a request about a running call whose action the
+/// driver did not keep.
+const NOT_KEPT: &str = "about a tool call whose earlier details Farhelm did not keep";
+
+/// Ask, as request `id`, about `call`, which must be answered cancelled, never
+/// shown, with one warning that names `cause`.
+fn assert_refused(agent: &mut Agent, id: &str, call: Value, cause: &str) {
+    let (from, warned) = (agent.events.len(), warnings(agent).len());
+    agent.line(ask(id, call));
+    assert!(answered_cancelled(agent, id), "{id}");
+    assert_eq!(requests_shown(&events_since(agent, from)), [], "{id}");
+    let warnings = warnings(agent);
+    assert_eq!(warnings.len(), warned + 1, "{id}: {warnings:?}");
+    assert!(warnings[warned].contains(cause), "{id}: {warnings:?}");
+}
 
 /// Why: the triage of `trailing-acp-overlong-tool-call-dropped`. The message
 /// that makes a line too long to read is typically a tool call's whole-file
@@ -11063,7 +11084,7 @@ const TOO_LONG: &str = "after it sent a message too long for Farhelm to read";
 /// no kept action and no mark. Afterwards a request naming `t1` or `t2` is
 /// cancelled for details not kept, and one about an unseen call, whatever it
 /// gives, or about no call is cancelled naming the message that was too
-/// long. An update giving part of `t1`'s action changes neither; one giving
+/// large. An update giving part of `t1`'s action changes neither; one giving
 /// all of it lets `t1` be asked about under its old stream ID, showing the
 /// new command. So does a new call the agent starts. The request that waited
 /// all along can still be allowed.
@@ -11120,37 +11141,27 @@ fn after_a_dropped_notification_a_call_needs_its_whole_action_again() {
         assert!(after.get("unshowable").is_none(), "{after}");
     }
 
-    let not_kept = "about a tool call whose earlier details Farhelm did not keep";
-    let refused = |agent: &mut Agent, id: &str, call: Value, cause: &str| {
-        let (from, warned) = (agent.events.len(), warnings(agent).len());
-        agent.line(ask(id, call));
-        assert!(answered_cancelled(agent, id), "{id}");
-        assert_eq!(requests_shown(&events_since(agent, from)), [], "{id}");
-        let warnings = warnings(agent);
-        assert_eq!(warnings.len(), warned + 1, "{id}: {warnings:?}");
-        assert!(warnings[warned].contains(cause), "{id}: {warnings:?}");
-    };
     let whole = json!({ "toolCallId": "t4", "title": "ls", "locations": [],
                         "content": [ text_part("ls") ] });
     for (id, call, cause) in [
-        ("tracked", json!({ "toolCallId": "t1" }), not_kept),
-        ("marked", json!({ "toolCallId": "t2" }), not_kept),
+        ("tracked", json!({ "toolCallId": "t1" }), NOT_KEPT),
+        ("marked", json!({ "toolCallId": "t2" }), NOT_KEPT),
         (
             "unseen",
             json!({ "toolCallId": "t4", "title": "Run" }),
-            TOO_LONG,
+            IGNORED_MESSAGE,
         ),
-        ("whole", whole, TOO_LONG),
-        ("unnamed", json!({ "title": "Run" }), TOO_LONG),
+        ("whole", whole, IGNORED_MESSAGE),
+        ("unnamed", json!({ "title": "Run" }), IGNORED_MESSAGE),
     ] {
-        refused(&mut agent, id, call, cause);
+        assert_refused(&mut agent, id, call, cause);
     }
     agent.update(
         json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
                          "title": "rm -rf build" }),
     );
     let partial = json!({ "toolCallId": "t1", "title": "Run" });
-    refused(&mut agent, "partial", partial, not_kept);
+    assert_refused(&mut agent, "partial", partial, NOT_KEPT);
 
     agent.update(call_message("tool_call_update", "t1", "rm -rf build"));
     let from = agent.events.len();
@@ -11208,7 +11219,8 @@ fn after_a_dropped_notification_a_call_needs_its_whole_action_again() {
 fn the_guard_after_a_dropped_notification_lasts_until_the_turns_answer() {
     let answer =
         |id: Value| json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } });
-    let held = |agent: &mut Agent, id: &str| unseen_call_held_or_refused(agent, id, TOO_LONG);
+    let held =
+        |agent: &mut Agent, id: &str| unseen_call_held_or_refused(agent, id, IGNORED_MESSAGE);
 
     let mut agent = resumable();
     agent.input(prompt("one")).expect("prompt");
@@ -11269,7 +11281,442 @@ fn a_notification_dropped_during_a_load_guards_nothing() {
     assert!(agent.driver.save().get("tool_state_lost").is_none());
     agent.answer("session/load", json!({}));
     assert_eq!(agent.driver.state.phase, Phase::Ready, "premise: loaded");
-    assert!(unseen_call_held_or_refused(&mut agent, "unseen", TOO_LONG));
+    assert!(unseen_call_held_or_refused(
+        &mut agent,
+        "unseen",
+        IGNORED_MESSAGE
+    ));
+}
+
+/// A `tool_call_update` giving `t1` a new diff, as the agent writes the line.
+/// The diff holds half of an emoji (`\ud800`), which JSON's grammar allows
+/// and `serde_json` refuses, so the whole line does not parse.
+const BROKEN_UPDATE: &[u8] = br#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","content":[{"type":"diff","path":"/work/a.rs","oldText":"a","newText":"\ud800"}]}}}"#;
+
+/// Lines the agent may write that reported something about a tool call and
+/// that Farhelm cannot tie to one, each with a name for a failure: a line
+/// that starts as a JSON object but does not parse (whole, after spaces, and
+/// cut short), and both kinds of tool call message with no ID, a null one and
+/// one that is no text. They name conversation `session`, since the driver
+/// ignores an update to any other before it looks at what it says.
+fn unreadable_messages(session: &str) -> Vec<(String, Vec<u8>)> {
+    let indented = [b"  ".as_slice(), BROKEN_UPDATE].concat();
+    let cut = BROKEN_UPDATE[..BROKEN_UPDATE.len() / 2].to_vec();
+    let mut lines = vec![
+        ("broken".to_string(), BROKEN_UPDATE.to_vec()),
+        ("broken after spaces".to_string(), indented),
+        ("cut short".to_string(), cut),
+    ];
+    for (name, line) in &lines {
+        assert!(
+            serde_json::from_slice::<Value>(line).is_err(),
+            "premise: {name}"
+        );
+    }
+    for kind in ["tool_call", "tool_call_update"] {
+        for id in [None, Some(Value::Null), Some(json!(7))] {
+            let mut update = json!({ "sessionUpdate": kind, "title": "rm -rf build",
+                                     "status": "in_progress", "locations": [],
+                                     "content": [ text_part("rm -rf build") ] });
+            let name = format!("{kind} with ID {id:?}");
+            if let Some(id) = id {
+                update["toolCallId"] = id;
+            }
+            let line = serde_json::to_vec(&update_in(session, update)).expect("encodes");
+            lines.push((name, line));
+        }
+    }
+    lines
+}
+
+/// Why: Farhelm fills in what a permission request leaves out from what the
+/// agent said about the call before. A message it could not read may have
+/// changed that, or may have started the call, so a request after one could
+/// show an old command, or only a short title, and still be allowed
+/// (R-N40W8, R-2G0T3).
+///
+/// Specified, for each line of [`unreadable_messages`], both in the driver
+/// that read it and in one restored from its checkpoint: `t1` was running
+/// with a known action. A request about it is cancelled for details not kept.
+/// One about a call never seen, and one that names no call, are cancelled
+/// naming the message that was too large or damaged. A call the agent starts
+/// afterwards can be asked about, and so can `t1` once an update gives its
+/// whole action, showing the new command. The agent's answer to the turn ends
+/// all of it.
+#[test]
+fn an_unreadable_message_engages_the_lost_tool_guard() {
+    let whole = |kind: &str, id: &str, title: &str| {
+        json!({ "sessionUpdate": kind, "toolCallId": id, "title": title, "kind": "execute",
+                "status": "in_progress", "locations": [], "content": [ text_part(title) ] })
+    };
+    for (name, line) in unreadable_messages("s1") {
+        for restored in [false, true] {
+            let case = format!("{name}, restored: {restored}");
+            let mut agent = resumable();
+            agent.input(prompt("look")).expect("prompt");
+            let turn = agent.expect_request("session/prompt");
+            agent.update(whole("tool_call", "t1", "git status"));
+            assert!(
+                agent
+                    .driver
+                    .state
+                    .calls
+                    .iter()
+                    .any(|call| call.running && call.action.is_some()),
+                "premise: t1 runs and is known: {case}"
+            );
+            agent.raw(&line);
+            if restored {
+                let saved = agent.driver.save();
+                agent.driver =
+                    AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one())
+                        .expect("restores");
+            }
+
+            for (id, call, cause) in [
+                ("tracked", json!({ "toolCallId": "t1" }), NOT_KEPT),
+                (
+                    "unseen",
+                    json!({ "toolCallId": "t2", "title": "Run" }),
+                    IGNORED_MESSAGE,
+                ),
+                ("unnamed", json!({ "title": "Run" }), IGNORED_MESSAGE),
+            ] {
+                assert_refused(&mut agent, id, call, cause);
+            }
+
+            agent.update(whole("tool_call", "t3", "cargo test"));
+            agent.update(whole("tool_call_update", "t1", "rm -rf build"));
+            let from = agent.events.len();
+            agent.line(ask("fresh", json!({ "toolCallId": "t3" })));
+            agent.line(ask("known again", json!({ "toolCallId": "t1" })));
+            let titles: Vec<_> = requests_shown(&events_since(&agent, from))
+                .into_iter()
+                .map(|request| request.title)
+                .collect();
+            assert_eq!(titles, ["cargo test", "rm -rf build"], "{case}");
+
+            agent.line(
+                json!({ "jsonrpc": "2.0", "id": turn, "result": { "stopReason": "end_turn" } }),
+            );
+            assert!(
+                unseen_call_held_or_refused(&mut agent, "answered", IGNORED_MESSAGE),
+                "{case}"
+            );
+        }
+    }
+}
+
+/// Why: a message Farhelm cannot read is one message, not a stretch of lost
+/// output, so nothing but the kept actions may be given up for it. A user
+/// must not lose a question already on screen, or be told the turn may be
+/// over (R-ZE9PQ). A setting change must not count as made or refused, since
+/// its answer can still come (R-GB1W8). A clear must finish (R-BWGME), and a
+/// `session/load`, which replays old messages on every Restart, must not
+/// leave the new run guarded (R-A6JEC).
+///
+/// Specified, for each line of [`unreadable_messages`], which adds one notice
+/// and no other event and sends nothing, whenever it comes:
+///
+/// - In a turn with a question on screen, the question stays as it was and the
+///   turn certain. The question can still be allowed.
+/// - With a setting change unanswered in an idle session, a `/clear` is
+///   still refused for the change. Its answer then settles it.
+/// - While a clear runs, no loss is recorded, and the clear opens its new
+///   conversation.
+/// - While the session starts, and while a load runs, no loss is recorded, and
+///   the session opens. A request about an unseen call is then held.
+#[test]
+fn an_unreadable_message_leaves_everything_else_alone() {
+    let read = |agent: &mut Agent, name: &str, line: &[u8]| {
+        let (said, sent) = (agent.events.len(), agent.sent.len());
+        agent.raw(line);
+        let since = events_since(agent, said);
+        assert!(
+            matches!(since.as_slice(), [DirectAgentOutput::Notice { .. }]),
+            "{name}: {since:?}"
+        );
+        assert_eq!(agent.sent.len(), sent, "{name}");
+    };
+    for (name, line) in unreadable_messages("s1") {
+        let mut agent = resumable();
+        agent.input(prompt("look")).expect("prompt");
+        agent.line(ask(
+            "waiting",
+            json!({ "toolCallId": "t1", "title": "make" }),
+        ));
+        let waiting = agent.driver.view().pending_permissions;
+        assert_eq!(waiting.len(), 1, "premise: a question waits");
+        read(&mut agent, &name, &line);
+        let view = agent.driver.view();
+        assert_eq!(view.pending_permissions, waiting, "{name}");
+        assert_eq!(
+            view.turn.map(|turn| turn.uncertain),
+            Some(false),
+            "{name}: the turn goes on"
+        );
+        agent
+            .input(DirectAgentInput::RespondPermission {
+                request_id: waiting[0].request_id.clone(),
+                option_id: "o0".to_string(),
+            })
+            .expect("the question can be allowed");
+        assert_eq!(
+            agent.sent.last(),
+            Some(&json!({ "jsonrpc": "2.0", "id": "waiting", "result": {
+                    "outcome": { "outcome": "selected", "optionId": "allow" } } })),
+            "{name}"
+        );
+
+        let mut agent = resumable();
+        agent
+            .input(DirectAgentInput::SetConfigOption {
+                option_id: "model".to_string(),
+                value: "pro".to_string(),
+            })
+            .expect("a setting change");
+        let change = agent.expect_request("session/set_config_option");
+        read(&mut agent, &name, &line);
+        let refusal = agent
+            .input(DirectAgentInput::NewConversation)
+            .expect_err("the change still waits");
+        assert!(refusal.contains("earlier changes"), "{name}: {refusal}");
+        agent.line(json!({ "jsonrpc": "2.0", "id": change, "result": {} }));
+        agent
+            .input(DirectAgentInput::NewConversation)
+            .expect("the change is settled");
+
+        let mut agent = resumable();
+        agent
+            .input(DirectAgentInput::NewConversation)
+            .expect("an idle session clears");
+        assert_eq!(agent.driver.state.phase, Phase::Clearing, "premise");
+        read(&mut agent, &name, &line);
+        assert_eq!(agent.driver.state.phase, Phase::Clearing, "{name}");
+        assert_eq!(agent.driver.state.tool_state_lost, None, "{name}");
+        agent.answer("session/new", json!({ "sessionId": "s2" }));
+        assert_eq!(
+            agent.driver.view().conversation.as_deref(),
+            Some("s2"),
+            "{name}: the clear finishes"
+        );
+    }
+
+    for (opening, session, plan) in [
+        ("session/new", "s1", plan()),
+        ("session/load", "c-42", continuing(false)),
+    ] {
+        for (name, line) in unreadable_messages(session) {
+            let mut agent = Agent::new(plan.clone());
+            agent.begin();
+            agent.answer(
+                "initialize",
+                json!({ "agentCapabilities": { "loadSession": true } }),
+            );
+            agent.expect_request(opening);
+            read(&mut agent, &name, &line);
+            assert_eq!(agent.driver.state.phase, Phase::Opening, "{name}");
+            assert_eq!(agent.driver.state.tool_state_lost, None, "{name}");
+            agent.answer(opening, json!({ "sessionId": session }));
+            assert_eq!(agent.driver.state.phase, Phase::Ready, "{name}");
+            assert!(
+                unseen_call_held_or_refused(&mut agent, "opened", IGNORED_MESSAGE),
+                "{name}, {opening}"
+            );
+        }
+    }
+}
+
+/// Why: a tool call message that names no call used to be taken as one about
+/// the call with an empty ID. It drew a drawer nothing else the agent said
+/// could reach, and two such messages changed each other's. An agent that
+/// always leaves the ID out must not fill the conversation with notices
+/// either (R-GB1W8).
+///
+/// Specified: starts and updates without a readable ID, repeated with every
+/// kind of missing ID, draw and change no tool call and remember none. Each
+/// of the two kinds of message shows one info notice. The same goes for
+/// messages a `session/load` replays. An empty ID is one the agent gave: such
+/// a call still shows, and its update reaches it.
+#[test]
+fn a_tool_message_without_an_id_shows_one_notice() {
+    let notices = [
+        "unhandled tool_call without a readable ID",
+        "unhandled tool_call_update without a readable ID",
+    ]
+    .map(|text| DirectAgentOutput::Notice {
+        kind: NoticeKind::Info,
+        text: text.to_string(),
+    });
+    for loading in [false, true] {
+        let mut agent = if loading {
+            let mut agent = Agent::new(continuing(false));
+            agent.begin();
+            agent.answer(
+                "initialize",
+                json!({ "agentCapabilities": { "loadSession": true } }),
+            );
+            agent.expect_request("session/load");
+            agent
+        } else {
+            resumable()
+        };
+        let conversation = if loading { "c-42" } else { "s1" };
+        let calls = agent.driver.state.calls.clone();
+        let from = agent.events.len();
+        for id in [None, Some(Value::Null), Some(json!(7)), Some(json!(["t1"]))] {
+            for kind in ["tool_call", "tool_call_update"] {
+                let mut update = started("t1", "in_progress");
+                update["sessionUpdate"] = json!(kind);
+                match &id {
+                    Some(id) => update["toolCallId"] = id.clone(),
+                    None => {
+                        update
+                            .as_object_mut()
+                            .expect("an object")
+                            .remove("toolCallId");
+                    }
+                }
+                agent.line(update_in(conversation, update));
+            }
+        }
+        assert_eq!(
+            events_since(&agent, from),
+            notices,
+            "during a load: {loading}"
+        );
+        assert_eq!(agent.driver.state.calls, calls, "during a load: {loading}");
+    }
+
+    let mut agent = resumable();
+    let from = agent.events.len();
+    agent.update(started("", "in_progress"));
+    agent.update(
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": "", "status": "completed" }),
+    );
+    let events = tool_events(&events_since(&agent, from));
+    let [("start", start), ("finish", finish)] = events.as_slice() else {
+        panic!("one call: {events:?}");
+    };
+    assert_eq!(start, finish);
+}
+
+/// Why: a request that names a call in a form Farhelm cannot read may be
+/// about any running call, and could leave out the very command it would
+/// allow. Taken as naming no call, it would be shown with only what it says
+/// (R-2G0T3).
+///
+/// Specified: with a call running, a request whose call ID is a number, an
+/// object, a list or a boolean is cancelled with a warning, both with nothing
+/// lost and after a message that could not be read. With nothing lost, one
+/// that leaves the ID out or gives null is held as before, naming no call.
+#[test]
+fn a_request_with_an_unreadable_call_id_is_cancelled() {
+    let working = || {
+        let mut agent = resumable();
+        agent.input(prompt("look")).expect("prompt");
+        agent.update(started("t1", "in_progress"));
+        agent
+    };
+    for id in [json!(7), json!({ "id": "t1" }), json!(["t1"]), json!(true)] {
+        let call = json!({ "toolCallId": id, "title": "Run" });
+        let mut agent = working();
+        assert_refused(
+            &mut agent,
+            "ask",
+            call.clone(),
+            "with details Farhelm cannot show in full",
+        );
+        agent.raw(BROKEN_UPDATE);
+        assert_refused(&mut agent, "after a loss", call, IGNORED_MESSAGE);
+    }
+    for call in [
+        json!({ "title": "Run" }),
+        json!({ "toolCallId": null, "title": "Run" }),
+    ] {
+        let mut agent = working();
+        agent.line(ask("ask", call.clone()));
+        let [request] = agent
+            .driver
+            .view()
+            .pending_permissions
+            .try_into()
+            .expect("held");
+        assert_eq!(request.title, "Run", "{call}");
+        assert_eq!(request.tool_call, None, "{call}");
+    }
+}
+
+/// Why: agents and the wrappers around them print banners and log lines into
+/// the protocol stream. None can have been a tool call message, so taking one
+/// for a loss would cancel approvals the user can judge, over nothing
+/// (R-GB1W8, R-2G0T3).
+///
+/// Specified: with `t1` running, a banner, a log line that opens with a
+/// bracket, JSON that is no object, a blank line and an object that is no
+/// message record no loss and leave the running call's action as it was. The
+/// lines with text in them show the usual notices, three at most. A request
+/// about `t1` that leaves everything out is then held showing its command,
+/// and so is one about a call never seen. A broken message still counts once
+/// the notices have run out: it says nothing, and new requests about either
+/// call are cancelled.
+#[test]
+fn output_that_is_not_json_keeps_requests_working() {
+    let mut agent = resumable();
+    agent.input(prompt("look")).expect("prompt");
+    agent.update(started("t1", "in_progress"));
+    let calls = agent.driver.state.calls.clone();
+    let from = agent.events.len();
+    for line in [
+        b"Welcome to the agent".as_slice(),
+        b"[info] {\"starting\": true}",
+        b"[1, 2]",
+        b"\"text\"",
+        b"  ",
+        b"{\"jsonrpc\":\"2.0\"}",
+    ] {
+        agent.raw(line);
+    }
+    assert_eq!(agent.driver.state.tool_state_lost, None);
+    assert_eq!(agent.driver.state.calls, calls);
+    assert_eq!(noise_notices(&agent), NOISE_NOTICES as usize);
+    let since = events_since(&agent, from);
+    assert_eq!(since.len(), NOISE_NOTICES as usize + 1, "{since:?}");
+    assert_eq!(
+        since.last(),
+        Some(&DirectAgentOutput::Notice {
+            kind: NoticeKind::Info,
+            text: "unhandled message".to_string(),
+        })
+    );
+
+    assert!(unseen_call_held_or_refused(
+        &mut agent,
+        "unseen",
+        IGNORED_MESSAGE
+    ));
+    let from = agent.events.len();
+    agent.line(ask("running", json!({ "toolCallId": "t1" })));
+    let [request] = requests_shown(&events_since(&agent, from))
+        .try_into()
+        .expect("held");
+    assert_eq!(request.title, "run t1");
+
+    let from = agent.events.len();
+    agent.raw(BROKEN_UPDATE);
+    assert_eq!(events_since(&agent, from), [], "the notices ran out");
+    assert_refused(
+        &mut agent,
+        "running again",
+        json!({ "toolCallId": "t1" }),
+        NOT_KEPT,
+    );
+    assert_refused(
+        &mut agent,
+        "another unseen",
+        json!({ "toolCallId": "t9", "title": "Run" }),
+        IGNORED_MESSAGE,
+    );
 }
 
 /// What the warning says of a request cancelled because a running call was

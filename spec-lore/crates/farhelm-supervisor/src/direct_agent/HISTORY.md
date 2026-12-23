@@ -364,6 +364,17 @@ cited rule; nothing here is a current rule.
   maintainer confirmed recording the reason and the gap at triage (2026-12-22), instead of showing those fields or
   cancelling such requests. Source: triage outcome `trailing-acp-permission-ignores-raw-input-meta.md`, plan
   acp-raw-input-meta-spec-rationale.
+- 2026-12-23 (R-2G0T3, R-GB1W8): two more messages now cost the running calls their kept actions and start the
+  lost-tool-state guard, as a dropped notification does: a line that starts as a JSON object but does not parse, and a
+  `tool_call` or `tool_call_update` without a readable call ID. Until then a broken line was only noticed and skipped,
+  and a tool message without an ID was taken for one about a call whose ID is empty, so a permission request could show
+  an older action, or a bare title, and still offer Allow. One known way to a broken line is half of an emoji escaped as
+  `\ud83d` in a diff, which the JSON parser refuses. The saved cause for a dropped notification covers these two as
+  well, and its warning now says "too large or damaged". A cause of its own would have changed the frozen saved state
+  only to say which of the two it was, which the notice shown for the ignored message usually says already. The
+  maintainer confirmed cancelling after these two kinds of message, and the wording, at planning (2026-12-22). Source:
+  TODO entry "Refuse a direct agent's permission request when its details were lost"
+  (`lore/2026-12-22-structural-improvement-assessment.md`, item 2), plan lost-tool-details.
 
 ## Direct-agent timing
 
