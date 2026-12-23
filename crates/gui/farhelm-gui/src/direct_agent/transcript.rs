@@ -51,6 +51,12 @@
 //! lines) leads the body, inside that cap. A drawer the user folded or opened keeps that state ([`Transcript::toggle`])
 //! even as its call finishes and through a reattach's rebuild, so the defaults never fight the user.
 //!
+//! Folding has a second level above that one: a stretch of thoughts and tool calls ([`work`]) can fold into one row,
+//! and everything in the paragraph above then happens inside it once it is open. Whatever counts, moves or anchors rows
+//! goes through both levels ([`Transcript::pieces`]). A closed one is one row whatever it holds, so nothing inside it is
+//! laid out or can change the row count. The two levels keep their choices apart, so opening the outer row shows the
+//! drawers as the user left them.
+//!
 //! A command stays open while it runs and folds once the harness reports that it completed. The stream carries no exit
 //! status, so the folded row says `exit unknown` instead of letting a quiet row pass for success (R-F20D9). A command
 //! the user refused starts open whatever the agent goes on to report for it ([`Transcript::refuse`]).
@@ -122,9 +128,9 @@ use farhelm_proto::direct_agent::{
 use super::pan::TableId;
 use super::table::{self, Align};
 
-/// Compiled for its own tests until the rows are drawn from it.
-#[cfg(test)]
 mod work;
+
+use work::{Work, is_work};
 
 /// How many body lines an open drawer shows before it says how many more there are: the design's "edits capped at ~12
 /// lines".
@@ -172,6 +178,9 @@ pub(crate) enum FoldKey {
     Line(String),
     /// The heading belongs to this live occurrence of its first member. Replay restores choices separately.
     Group(u64),
+    /// The work group whose first member is this live occurrence. Named like an exploration group and kept apart from
+    /// it, since both can start at the same call.
+    WorkGroup(u64),
     /// Full body vs. preview, independent of the drawer being open.
     Full(Box<FoldKey>),
     Thought {
@@ -379,13 +388,20 @@ pub(crate) struct Transcript {
     fold_rows: isize,
     /// The user's choices about exploration groups, on every member.
     groups: SlotFolds,
+    /// The user's choices about work groups, on every member. Separate from `groups` because the same call is in one of
+    /// each, and closing the outer one must leave the inner one as it was.
+    work_folds: SlotFolds,
+    /// Whether each stretch of work folds into one row. Off until the view can draw that row, and then only the tests
+    /// of the counting turn it on.
+    fold_work: bool,
     /// Replay has no intermediate draws. Measure only live finishes and propagate group choices once after replay.
     replaying: bool,
     since_draw: SinceDraw,
 }
 
-/// The last draw's row numbers for each item, marker included. Group members share the heading but have their own
-/// rows when disclosed. A hidden item still has a slot, so the indices always line up with the flat model.
+/// The last draw's row numbers for each item, marker included. Group members share their headings, the work group's and
+/// the exploration group's inside it, but have their own rows when disclosed. A hidden item still has a slot, so the
+/// indices always line up with the flat model.
 #[derive(Clone, Debug, Default)]
 pub(super) struct SinceDraw(Rc<Vec<ItemRows>>);
 
@@ -393,6 +409,9 @@ pub(super) struct SinceDraw(Rc<Vec<ItemRows>>);
 /// Track these separately so neither can take the other's place as a scroll anchor.
 #[derive(Clone, Debug)]
 struct ItemRows {
+    /// The work group's heading. It is on every member, those hidden under it included.
+    outer_heading: Option<usize>,
+    /// The exploration group's heading, if it is drawn.
     heading: Option<usize>,
     rows: Range<usize>,
     /// A prompt can have several drawers. Each attachment keeps its own offset from its header
@@ -400,6 +419,31 @@ struct ItemRows {
     attachments: Vec<Range<usize>>,
     /// The body toggle survives expansion and collapse. Its old offset may now point into the body.
     toggle: Option<usize>,
+}
+
+impl ItemRows {
+    /// An item that a closed work group hides.
+    fn hidden(outer_heading: usize) -> Self {
+        let next = outer_heading + 1;
+        Self {
+            outer_heading: Some(outer_heading),
+            heading: None,
+            rows: next..next,
+            attachments: Vec::new(),
+            toggle: None,
+        }
+    }
+
+    /// The first of the item's own rows at or below `top`, exploration heading included. They all go when the work
+    /// group around the item closes.
+    fn inside(&self, top: usize) -> Option<usize> {
+        self.heading
+            .filter(|&row| row >= top)
+            .or_else(|| {
+                (self.rows.start.max(top) < self.rows.end).then(|| self.rows.start.max(top))
+            })
+            .or_else(|| self.toggle.filter(|&row| row >= top))
+    }
 }
 
 /// Fold choices about stretches of the flat transcript, on the slot of every item in them.
@@ -452,6 +496,15 @@ impl SlotFolds {
 
     fn set(&mut self, run: Range<usize>, open: bool) {
         self.0.extend(run.map(|index| (index, open)));
+    }
+
+    /// The item just added at `index` is a member and so belongs to the stretch before it, if there is one. With a
+    /// choice on every member or on none, the last one speaks for them all, so a long stretch isn't read again for
+    /// every item that joins it.
+    fn join(&mut self, index: usize) {
+        if let Some(&open) = index.checked_sub(1).and_then(|last| self.0.get(&last)) {
+            self.0.insert(index, open);
+        }
     }
 
     /// Drop the slots in `doomed`, which is sorted, and move the later ones down as their items move.
@@ -552,36 +605,100 @@ pub(super) struct TableRows {
     pub(super) arriving: bool,
 }
 
+/// A layout as it is being built.
+#[derive(Default)]
+struct Laid {
+    rows: Vec<Row>,
+    positions: Vec<ItemRows>,
+    tables: Tables,
+}
+
+/// Which row holds the reader's place in a new layout ([`SinceDraw::survivor`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Survivor {
+    pub(super) old: usize,
+    pub(super) new: usize,
+    /// The old row is gone and this is another one in its place. It has a height of its own, so how much of the old
+    /// one was above the view says nothing about where it belongs: it has to be in view.
+    pub(super) stands_in: bool,
+}
+
+impl Survivor {
+    fn kept(old: usize, new: usize) -> Self {
+        Self {
+            old,
+            new,
+            stands_in: false,
+        }
+    }
+
+    fn stand_in(old: usize, new: usize) -> Self {
+        Self {
+            stands_in: true,
+            ..Self::kept(old, new)
+        }
+    }
+}
+
 impl SinceDraw {
     /// Whether this is the very layout `other` is, not one that came out alike.
     pub(super) fn same(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
     }
 
-    /// The first surviving row at or below `top`, by its old and new indices. A group heading survives a cut as
-    /// long as any member still contributes to a group. A drawer's own rows can move independently of that heading.
-    pub(super) fn survivor(&self, next: &Self, top: usize) -> Option<(usize, usize)> {
+    /// The first surviving row at or below `top`. A group heading survives a cut as long as any member still
+    /// contributes to a group. A drawer's own rows can move independently of that heading.
+    ///
+    /// If the row at `top` went because the work around it closed, that work's heading stands in for it. The next row
+    /// to survive could be screens further down, and holding on to it would leave the reader far from what they read.
+    /// Likewise a heading that went because its group joined the one above is not that one's heading, which can be as
+    /// far up. The first row of what it headed stands in for it.
+    pub(super) fn survivor(&self, next: &Self, top: usize) -> Option<Survivor> {
         if self.same(next) {
             return None;
         }
+        // The headings of the work around the previous item, then and now.
+        let mut above = (None, None);
         for (old, new) in self.0.iter().zip(next.0.iter()) {
+            let joined = above.0.is_some()
+                && above.0 != old.outer_heading
+                && above.1.is_some()
+                && above.1 == new.outer_heading;
+            above = (old.outer_heading, new.outer_heading);
+            if let Some((a, b)) = old.outer_heading.zip(new.outer_heading)
+                && a >= top
+            {
+                return Some(if joined {
+                    // Its own row before the exploration's, which can have joined one above as well.
+                    let first = new.inside(new.rows.start).or_else(|| new.inside(b));
+                    Survivor::stand_in(a, first.unwrap_or(b))
+                } else {
+                    Survivor::kept(a, b)
+                });
+            }
             if let Some((a, b)) = old.heading.zip(new.heading)
                 && a >= top
             {
-                return Some((a, b));
+                return Some(Survivor::kept(a, b));
+            }
+            if let Some(heading) = new.outer_heading
+                && new.inside(heading).is_none()
+                && let Some(row) = old.inside(top)
+            {
+                return Some(Survivor::stand_in(row, heading));
             }
             for (a, b) in std::iter::once((&old.rows, &new.rows))
                 .chain(old.attachments.iter().zip(&new.attachments))
             {
                 let offset = top.saturating_sub(a.start);
                 if offset < a.len().min(b.len()) {
-                    return Some((a.start + offset, b.start + offset));
+                    return Some(Survivor::kept(a.start + offset, b.start + offset));
                 }
             }
             if let Some((a, b)) = old.toggle.zip(new.toggle)
                 && a >= top
             {
-                return Some((a, b));
+                return Some(Survivor::kept(a, b));
             }
         }
         None
@@ -602,7 +719,9 @@ impl Transcript {
     /// Start over from `snapshot`, keeping only the user's fold choices.
     fn rebuild(&mut self, snapshot: DirectAgentSnapshot) {
         let choices = self.groups.by_identity(&self.items);
+        let work_choices = self.work_folds.by_identity(&self.items);
         *self = Transcript {
+            fold_work: self.fold_work,
             folds: std::mem::take(&mut self.folds),
             tool_folds: std::mem::take(&mut self.tool_folds),
             replaying: true,
@@ -628,6 +747,10 @@ impl Transcript {
             self.add(event);
         }
         self.replaying = false;
+        // The outer choices first: they decide where an exploration group can reach.
+        self.work_folds = SlotFolds::rematched(work_choices, &self.items);
+        self.work_folds
+            .inherit(0..self.items.len(), |index| is_work_at(&self.items, index));
         self.groups = SlotFolds::rematched(choices, &self.items);
         self.inherit_groups(0..self.items.len());
         self.plan = snapshot.plan;
@@ -673,17 +796,20 @@ impl Transcript {
             remaining -= 1;
             doomed.push(index);
         }
-        let Some(&last) = doomed.last() else { return };
-        // Only the prefix through the last cut group can change. Kept notices within that prefix still
-        // separate stretches, even when hidden. Neither side counts the marker as output.
-        let end = self.affected_run(last).end;
-        let before = self.projected_len(0..end);
+        if doomed.is_empty() {
+            return;
+        }
+        // Count everything on both sides. What a cut changes doesn't end with the items it takes: a heading goes only
+        // with the last of its members, however far down that is. This costs about what two layouts do, which the
+        // slack between the bounds and what a trim leaves keeps rare. Neither side counts the marker as output.
+        let before = self.projected_len(0..self.items.len());
         remove_slots(Rc::make_mut(&mut self.since_draw.0), &doomed);
         remove_slots(&mut self.items, &doomed);
         remove_slots(&mut self.occurrences, &doomed);
         self.run_start -= doomed.partition_point(|&at| at < self.run_start);
         self.groups.trim(&doomed);
-        let after = self.projected_len(0..end - doomed.len());
+        self.work_folds.trim(&doomed);
+        let after = self.projected_len(0..self.items.len());
         self.trimmed_rows = self
             .trimmed_rows
             .saturating_add_signed(row_delta(after, before));
@@ -761,9 +887,13 @@ impl Transcript {
         kept
     }
 
-    /// Push a new item, counting its text.
+    /// Push a new item, counting its text. A thought or a call goes on with the work before it, open or closed as that
+    /// is.
     fn push(&mut self, item: Item) {
         self.bytes += item_bytes(&item);
+        if is_work(&item) {
+            self.work_folds.join(self.items.len());
+        }
         self.items.push(item);
         self.occurrences.push(self.next_occurrence);
         self.next_occurrence += 1;
@@ -1414,6 +1544,57 @@ impl Transcript {
         std::mem::replace(&mut self.since_draw, layout)
     }
 
+    // ---- Work groups -----------------------------------------------------------------------------------------------
+
+    /// Fold each stretch of work into one row from now on.
+    #[cfg(test)]
+    pub(super) fn folding_work(mut self) -> Self {
+        self.fold_work = true;
+        self
+    }
+
+    /// Divide `range` at the edges of the work groups. A piece of a group says whether that group is open, and one
+    /// outside any says `None`. `range` can start or end inside a group, whose piece then stands for all of it, since
+    /// every member carries the same choice. These are the groups [`Transcript::work`] finds, without their headings.
+    fn pieces(
+        &self,
+        mut range: Range<usize>,
+    ) -> impl Iterator<Item = (Range<usize>, Option<bool>)> + '_ {
+        let work = |index: usize| self.fold_work && is_work_at(&self.items, index);
+        std::iter::from_fn(move || {
+            if range.is_empty() {
+                return None;
+            }
+            let (piece, open) = if work(range.start) {
+                let (group, choice) = self.work_folds.stretch(range.start, range.end, work);
+                (group, Some(choice == Some(true)))
+            } else {
+                let next = range.clone().find(|&index| work(index));
+                (range.start..next.unwrap_or(range.end), None)
+            };
+            range.start = piece.end;
+            Some((piece, open))
+        })
+    }
+
+    /// The work group with the item of occurrence `first`, and the whole stretch of work around it, which another
+    /// choice can divide. A click whose heading's first member left is discarded, as for an exploration group
+    /// ([`Transcript::group`]).
+    fn work_group(&self, first: u64) -> Option<(Range<usize>, Range<usize>)> {
+        let index = self.occurrences.binary_search(&first).ok()?;
+        let mut stretch = index..index + 1;
+        while stretch.start > 0 && is_work_at(&self.items, stretch.start - 1) {
+            stretch.start -= 1;
+        }
+        while is_work_at(&self.items, stretch.end) {
+            stretch.end += 1;
+        }
+        let (group, _) = self
+            .pieces(stretch.clone())
+            .find(|(piece, open)| open.is_some() && piece.contains(&index))?;
+        Some((group, stretch))
+    }
+
     // ---- Exploration groups ----------------------------------------------------------------------------------------
 
     /// Membership depends on adjacency in the flat transcript. A manually opened drawer always stands alone,
@@ -1443,17 +1624,22 @@ impl Transcript {
     }
 
     /// The exploration group starting here with its choice. A singleton contributes just its ordinary drawer, retaining
-    /// any choice for future growth.
+    /// any choice for future growth. `limit` is where the work group around it ends, if one does.
     fn stretch(&self, start: usize, limit: usize) -> (Range<usize>, Option<bool>) {
         self.groups
             .stretch(start, limit, |index| self.member(index).is_some())
     }
 
-    /// [`SlotFolds::inherit`] for exploration groups.
+    /// [`SlotFolds::inherit`] for exploration groups. None reaches from one work group into the next.
     fn inherit_groups(&mut self, range: Range<usize>) {
+        if self.groups.0.is_empty() {
+            return;
+        }
         // Membership is read off the items and never off the choices, so they can be set aside while they change.
         let mut groups = std::mem::take(&mut self.groups);
-        groups.inherit(range, |index| self.member(index).is_some());
+        for (piece, _) in self.pieces(range) {
+            groups.inherit(piece, |index| self.member(index).is_some());
+        }
         self.groups = groups;
     }
 
@@ -1461,7 +1647,9 @@ impl Transcript {
     /// stream ID could be a different occurrence, so discard the click.
     fn group(&self, first: u64) -> Option<Range<usize>> {
         let index = self.occurrences.binary_search(&first).ok()?;
-        let mut remaining = self.affected_run(index);
+        let (mut remaining, _) = self
+            .pieces(self.affected_run(index))
+            .find(|(piece, _)| piece.contains(&index))?;
         while !remaining.is_empty() {
             let (run, _) = self.stretch(remaining.start, remaining.end);
             if run.contains(&index) {
@@ -1520,6 +1708,16 @@ impl Transcript {
             // Group disclosure never changes the folds of the individual drawers.
             self.groups.set(group, !drawn_open);
             self.fold_rows += row_delta(before, self.projected_len(run));
+        } else if let FoldKey::WorkGroup(first) = key {
+            let Some((group, stretch)) = self.work_group(*first) else {
+                return;
+            };
+            let before = self.projected_len(stretch.clone());
+            self.work_folds.set(group, !drawn_open);
+            // A neighbor that had the opposite choice is now part of the same group, and so are the explorations on
+            // either side of what divided them.
+            self.inherit_groups(stretch.clone());
+            self.fold_rows += row_delta(before, self.projected_len(stretch));
         } else {
             let owner = match key {
                 FoldKey::Full(inner) => inner.as_ref(),
@@ -1606,19 +1804,62 @@ impl Transcript {
 
     /// Build the rows and their positions together. Hidden notices remain boundaries even when they draw nothing.
     pub(super) fn layout(&self) -> Layout {
-        let mut rows = Vec::new();
-        let mut tables = Tables::default();
+        let mut laid = Laid::default();
+        laid.positions.reserve(self.items.len());
         if self.earlier_omitted {
-            rows.push(Row::app(
+            laid.rows.push(Row::app(
                 Mark::None,
                 Tone::Dim,
                 "Earlier transcript not shown",
             ));
         }
-        let mut positions = Vec::with_capacity(self.items.len());
+        let work = if self.fold_work {
+            self.work()
+        } else {
+            Work::default()
+        };
         let mut at = 0;
-        while at < self.items.len() {
-            let (run, choice) = self.stretch(at, self.items.len());
+        for group in work.groups {
+            self.lay_out(at..group.items.start, None, &mut laid);
+            at = group.items.end;
+            let open = group.open == Some(true);
+            let occurrence = self.occurrences[group.items.start];
+            let heading = laid.rows.len();
+            laid.rows.push(
+                Row::app(Mark::Fold { open }, Tone::Dim, group.summary.text()).drawer(
+                    FoldKey::WorkGroup(occurrence),
+                    open,
+                    occurrence,
+                ),
+            );
+            if open {
+                self.lay_out(group.items, Some(heading), &mut laid);
+            } else {
+                let hidden = ItemRows::hidden(heading);
+                laid.positions
+                    .extend(std::iter::repeat_n(hidden, group.items.len()));
+            }
+        }
+        self.lay_out(at..self.items.len(), None, &mut laid);
+        Layout {
+            rows: laid.rows,
+            positions: SinceDraw(Rc::new(laid.positions)),
+            tables: laid.tables.found,
+            pending: laid.tables.pending,
+        }
+    }
+
+    /// Lay out the items of `range` with the exploration groups among them: an open work group's members, under its
+    /// heading `outer_heading`, or a stretch outside any.
+    fn lay_out(&self, range: Range<usize>, outer_heading: Option<usize>, laid: &mut Laid) {
+        let Laid {
+            rows,
+            positions,
+            tables,
+        } = laid;
+        let mut at = range.start;
+        while at < range.end {
+            let (run, choice) = self.stretch(at, range.end);
             at = run.end;
             let open = choice.unwrap_or(false);
             let heading = if run.len() > 1 {
@@ -1650,7 +1891,7 @@ impl Transcript {
                 let mut attachments: Vec<Range<usize>> = Vec::new();
                 if (heading.is_none() || open) && self.shown(index, item) {
                     let open = self.open(item).unwrap_or(false);
-                    self.laid_out(index, open, &mut rows, &mut tables);
+                    self.laid_out(index, open, rows, tables);
                     // Keep a line attached to its item when earlier groups open or leave the transcript.
                     // In a prompt with recordings each attachment contributes a contiguous run in chip
                     // order, at least its header or path. The first line always has offset zero in that run.
@@ -1674,6 +1915,7 @@ impl Transcript {
                     .filter(|head| matches!(head.key, FoldKey::Full(_)))
                     .map(|_| rows.len() - 1);
                 positions.push(ItemRows {
+                    outer_heading,
                     heading,
                     rows: start
                         ..attachments
@@ -1684,17 +1926,24 @@ impl Transcript {
                 });
             }
         }
-        Layout {
-            rows,
-            positions: SinceDraw(Rc::new(positions)),
-            tables: tables.found,
-            pending: tables.pending,
-        }
+    }
+
+    /// How many rows layout makes of `range`, without building the text of a closed group. A piece of a work group
+    /// counts its heading even when the first member is elsewhere. To measure a change inside a group that is one row
+    /// too many on both sides of it.
+    fn projected_len(&self, range: Range<usize>) -> usize {
+        self.pieces(range)
+            .map(|(piece, open)| match open {
+                None => self.inner_len(piece),
+                Some(false) => 1,
+                Some(true) => 1 + self.inner_len(piece),
+            })
+            .sum()
     }
 
     /// Count the same stretches as layout without rebuilding folded tools' stats for every finish. Members
     /// are necessarily folded, so each contributes one row when disclosed, no matter how large its output.
-    fn projected_len(&self, mut range: Range<usize>) -> usize {
+    fn inner_len(&self, mut range: Range<usize>) -> usize {
         let mut count = 0;
         while !range.is_empty() {
             let (run, choice) = self.stretch(range.start, range.end);
@@ -1959,6 +2208,11 @@ impl Transcript {
             )),
         }
     }
+}
+
+/// Whether there is an item at `index` and it is work ([`is_work`]).
+fn is_work_at(items: &[Item], index: usize) -> bool {
+    items.get(index).is_some_and(is_work)
 }
 
 /// Whether `item` is a checkout-preparation notice.
@@ -4203,8 +4457,8 @@ mod tests {
             ["é", first, "First", first, second, "attached /notes.txt"]
         );
         assert_eq!(closed[2], opened[4]);
-        assert_eq!(before.survivor(&after, 2), Some((2, 4)));
-        assert_eq!(after.survivor(&before, 3), Some((4, 2)));
+        assert_eq!(before.survivor(&after, 2), Some(Survivor::kept(2, 4)));
+        assert_eq!(after.survivor(&before, 3), Some(Survivor::kept(4, 2)));
         assert_eq!(transcript.fold_rows(), 2);
         transcript.apply(snapshot(vec![event.clone(), event]));
         assert_eq!(

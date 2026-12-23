@@ -892,6 +892,7 @@ pub(super) fn control_id(
     let kind = match drawer.key {
         FoldKey::Recording(_) => "recording",
         FoldKey::Group(_) => "group",
+        FoldKey::WorkGroup(_) => "work-group",
         FoldKey::Line(_) => "line",
         FoldKey::Full(_) => "body",
         FoldKey::Tool(_) | FoldKey::Thought { .. } => "head",
@@ -8408,16 +8409,24 @@ impl DirectAgentView {
             // A row behind a pinned heading isn't the one being read.
             let covered = self.tables.shown.readable_from();
             let top = self.places.first_below(covered - self.scroll.offset().y);
-            let (old, row) = if !cache.tables.is_empty() && previous.same(&cache.positions) {
-                // The rows are the same ones, but a table's can still change height, as its columns do with the pane.
-                (top, top)
-            } else {
-                previous.survivor(&cache.positions, top)?
-            };
+            let (old, row, stands_in) =
+                if !cache.tables.is_empty() && previous.same(&cache.positions) {
+                    // The rows are the same ones, but a table's can still change height, as its columns do with the
+                    // pane.
+                    (top, top, false)
+                } else {
+                    let place = previous.survivor(&cache.positions, top)?;
+                    (place.old, place.new, place.stands_in)
+                };
             let table = cache.tables.iter().find(|table| table.rows.contains(&row));
+            let mut top = self.places.top(old)?;
+            if stands_in {
+                // Not above the view, where most of the row it replaces may have been.
+                top = top.max(covered - self.scroll.offset().y);
+            }
             Some(ReaderAnchor {
                 row,
-                top: self.places.top(old)?,
+                top,
                 // What the last frame says about headings holds only for where it was scrolled to. If the user has
                 // scrolled since, a heading may have been reached that way, and that must not move anything.
                 //

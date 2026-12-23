@@ -21,7 +21,7 @@ use farhelm_proto::direct_agent::{
     NoticeKind, RESTART_SEPARATOR, StopReason, ToolKind, ToolOutcome,
 };
 
-use super::{Item, SlotFolds, ToolCall, Transcript, is_checkout_prep};
+use super::{Item, ToolCall, Transcript, is_checkout_prep, is_work_at};
 
 /// The conversation's work, oldest first.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -202,9 +202,9 @@ struct Counted<'a> {
 }
 
 impl Transcript {
-    /// Read the work groups off the items, with the choices `folds` holds for them. One pass over the items and one
-    /// over the calls, so the cost of a layout stays in proportion to what is retained.
-    pub(super) fn work(&self, folds: &SlotFolds) -> Work {
+    /// Read the work groups off the items, with the user's choices for them. One pass over the items and one over the
+    /// calls, so the cost of a layout stays in proportion to what is retained.
+    pub(super) fn work(&self) -> Work {
         let items = &self.items;
         let mut work = Work::default();
         let mut calls: Vec<Counted> = Vec::new();
@@ -223,9 +223,9 @@ impl Transcript {
         let mut at = 0;
         while at < items.len() {
             if is_work(&items[at]) {
-                let (run, open) = folds.stretch(at, items.len(), |index| {
-                    items.get(index).is_some_and(is_work)
-                });
+                let (run, open) = self
+                    .work_folds
+                    .stretch(at, items.len(), |index| is_work_at(items, index));
                 at = run.end;
                 let mut summary = Summary {
                     partial: std::mem::take(&mut leading),
@@ -352,7 +352,8 @@ mod tests {
         ActiveTurn, DirectAgentOutput as Event, DirectAgentPhase, PermissionOutcome, ToolBody,
     };
 
-    use super::super::{FoldKey, MAX_ITEM_BYTES};
+    use super::super::DrawerHead;
+    use super::super::{FoldKey, MAX_ITEM_BYTES, Row, RowText, SinceDraw, SlotFolds};
     use super::*;
     use crate::direct_agent::tests::work::{END, Trace};
     use crate::direct_agent::tests::{snapshot, three_way_ask};
@@ -478,14 +479,19 @@ mod tests {
         Event::Snapshot(state)
     }
 
-    // ---- A viewer with outer folds ----------------------------------------------------------------------------------
+    // ---- A viewer ---------------------------------------------------------------------------------------------------
 
-    /// A transcript with choices about its work groups, held outside it until the view draws the groups. It keeps them
-    /// the way the transcript keeps its inner groups' choices, through the same [`SlotFolds`].
-    #[derive(Default)]
+    /// A transcript that folds its work.
     struct Viewer {
         t: Transcript,
-        folds: SlotFolds,
+    }
+
+    impl Default for Viewer {
+        fn default() -> Self {
+            Self {
+                t: Transcript::default().folding_work(),
+            }
+        }
     }
 
     impl Viewer {
@@ -500,46 +506,46 @@ mod tests {
         /// What another viewer attached to the same stream would show with the same choices.
         fn reattached(&self, snapshot: Event) -> Self {
             let mut viewer = Self::default();
-            viewer.t.apply(snapshot);
-            viewer.folds =
-                SlotFolds::rematched(self.folds.by_identity(&self.t.items), &viewer.t.items);
-            viewer.inherit();
+            viewer.t.items = self.t.items.clone();
+            viewer.t.occurrences = self.t.occurrences.clone();
+            viewer.t.next_occurrence = self.t.next_occurrence;
+            viewer.t.groups = SlotFolds(self.t.groups.0.clone());
+            viewer.t.work_folds = SlotFolds(self.t.work_folds.0.clone());
+            viewer.t.folds = self.t.folds.clone();
+            viewer.t.tool_folds = self.t.tool_folds.clone();
+            viewer.apply(snapshot);
             viewer
         }
 
         fn apply(&mut self, event: Event) {
-            if matches!(event, Event::Snapshot(_)) {
-                *self = self.reattached(event);
-                return;
-            }
-            let before = self.t.occurrences.clone();
             self.t.apply(event);
-            let left: HashSet<u64> = self.t.occurrences.iter().copied().collect();
-            let doomed: Vec<usize> = (0..before.len())
-                .filter(|&at| !left.contains(&before[at]))
-                .collect();
-            self.folds.trim(&doomed);
-            self.inherit();
-        }
-
-        fn inherit(&mut self) {
-            let items = &self.t.items;
-            self.folds
-                .inherit(0..items.len(), |at| items.get(at).is_some_and(is_work));
         }
 
         fn work(&self) -> Work {
-            self.t.work(&self.folds)
+            self.t.work()
         }
 
-        /// Open or close the group holding item `at`.
+        /// Open or close the group holding item `at` with a click on its heading.
         fn choose(&mut self, at: usize, open: bool) {
             let group = self
                 .work()
                 .groups
                 .into_iter()
                 .find(|group| group.items.contains(&at));
-            self.folds.set(group.expect("a work item").items, open);
+            let first = self.t.occurrences[group.expect("a work item").items.start];
+            self.t.toggle(&FoldKey::WorkGroup(first), !open);
+        }
+
+        /// The rows as the user reads them, details indented under what they belong to.
+        fn rows(&self) -> Vec<String> {
+            self.t.rows().iter().map(read_row).collect()
+        }
+
+        /// The new-lines count's idea of how many rows have arrived so far.
+        fn appended(&self) -> isize {
+            (self.t.rows().len() + self.t.trimmed_rows()).cast_signed()
+                - isize::from(self.t.earlier_omitted())
+                - self.t.fold_rows()
         }
 
         /// Every heading in full, each open group's behind a `+`.
@@ -557,6 +563,18 @@ mod tests {
 
     fn headings(events: impl IntoIterator<Item = Event>) -> Vec<String> {
         Viewer::live(events).headings()
+    }
+
+    /// One row as it reads: its mark, the app's words and the text, a drawer's body set in as it is drawn.
+    fn read_row(row: &Row) -> String {
+        let text = match &row.text {
+            RowText::App(text) | RowText::Host(text) | RowText::Path(text) => text.clone(),
+            RowText::Recording { path, .. } => path.clone(),
+            RowText::Markdown(spans) => spans.iter().map(|span| span.text.as_str()).collect(),
+            RowText::Cells { .. } => unreachable!("no tables here"),
+        };
+        let indent = if row.indented { "| " } else { "" };
+        format!("{} {indent}{}{text}", row.mark.glyph(), row.prefix)
     }
 
     // ---- Headings ---------------------------------------------------------------------------------------------------
@@ -1182,6 +1200,22 @@ mod tests {
 
     // ---- Any order of events ----------------------------------------------------------------------------------------
 
+    /// A small fixed generator, so a failure's seed is enough to repeat it.
+    struct Dice(u64);
+
+    impl Dice {
+        fn new(seed: u64) -> Self {
+            Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+        }
+
+        fn roll(&mut self, sides: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % sides as u64).unwrap()
+        }
+    }
+
     /// What the generator knows about one call, kept apart from the model.
     struct Known {
         id: String,
@@ -1200,18 +1234,8 @@ mod tests {
     /// but what only the one that saw the turn end can know: its time and what it left unfinished.
     #[test]
     fn any_order_of_events_reads_the_same_live_and_replayed() {
-        // A small fixed generator, so a failure's seed is enough to repeat it.
-        struct Dice(u64);
-        impl Dice {
-            fn roll(&mut self, sides: usize) -> usize {
-                self.0 ^= self.0 << 13;
-                self.0 ^= self.0 >> 7;
-                self.0 ^= self.0 << 17;
-                usize::try_from(self.0 % sides as u64).unwrap()
-            }
-        }
         for seed in 1..=300u64 {
-            let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let mut dice = Dice::new(seed);
             let mut events = Vec::new();
             let mut viewer = Viewer::default();
             let mut known: Vec<Known> = Vec::new();
@@ -1394,5 +1418,380 @@ mod tests {
         assert_eq!(named.len(), 2);
         assert!(matches!(named[0], FoldKey::Thought { turn: Some(_), .. }));
         assert_eq!(named[1], FoldKey::Tool("a".into()));
+    }
+
+    // ---- Rows -------------------------------------------------------------------------------------------------------
+
+    /// A turn with some of everything a group can hold: a thought, an exploration and a command that failed.
+    fn mixed() -> Vec<Event> {
+        let mut command = failed("make", ToolKind::Execute);
+        if let Event::ToolCallFinished { body, .. } = &mut command[1] {
+            *body = Some(vec![ToolBody::Text {
+                text: "no rule".into(),
+            }]);
+        }
+        [
+            vec![prompt("go"), begin(1), think("plan")],
+            done("a", ToolKind::Read).to_vec(),
+            done("b", ToolKind::Search).to_vec(),
+            command.to_vec(),
+            vec![reply()],
+        ]
+        .concat()
+    }
+
+    /// Click the row that reads `words`, as it is drawn.
+    fn click(viewer: &mut Viewer, words: &str) {
+        let rows = viewer.t.rows();
+        let row = rows.iter().find(|row| read_row(row).contains(words));
+        let head = row.and_then(|row| row.drawer.clone());
+        let head = head.unwrap_or_else(|| panic!("no drawer reads {words}: {:?}", viewer.rows()));
+        viewer.t.toggle(&head.key, head.open);
+    }
+
+    /// Why: the closed row is what the user sees of the work, and opening it must bring back all of it, laid out as if
+    /// it had never been folded (R-P2FZ3).
+    ///
+    /// Spec: closed, a group is one row between its neighbors. Open, its details follow the heading in order, with
+    /// explorations and drawers folding inside it as they do outside. What the user chose inside is still there after
+    /// closing and opening the group.
+    #[test]
+    fn a_group_folds_to_one_row_and_opens_to_its_drawers() {
+        let mut viewer = Viewer::live(mixed());
+        let heading = "1 read · 1 search · 1 command · 1 failed";
+        let closed = ["› go", &format!("▸ {heading}"), "● Done."];
+        assert_eq!(viewer.rows(), closed);
+        click(&mut viewer, heading);
+        assert_eq!(
+            viewer.rows(),
+            [
+                "› go",
+                &format!("▾ {heading}"),
+                "▸ thinking: plan",
+                "▸ 1 read, 1 search",
+                "▾× run make",
+                "  | no rule",
+                "● Done.",
+            ]
+        );
+        click(&mut viewer, "1 read, 1 search");
+        click(&mut viewer, "run make");
+        let inside = [
+            "▸ thinking: plan",
+            "▾ 1 read, 1 search",
+            "▸ read a",
+            "▸ search b",
+            "▸× run make",
+        ];
+        assert_eq!(viewer.rows()[2..7], inside);
+        click(&mut viewer, heading);
+        assert_eq!(viewer.rows(), closed);
+        click(&mut viewer, heading);
+        assert_eq!(viewer.rows()[2..7], inside);
+    }
+
+    /// Where the row at `top` went, and whether another one stands in for it.
+    fn place(from: &SinceDraw, to: &SinceDraw, top: usize) -> Option<(usize, usize, bool)> {
+        let place = from.survivor(to, top)?;
+        Some((place.old, place.new, place.stands_in))
+    }
+
+    /// Why: the reader's place is kept by a row that is still there (R-Q76YA). Closing the work they are in takes every
+    /// row around them, and the next one left can be far below.
+    ///
+    /// Spec: from anywhere inside a group that closes, the group's heading takes the place of the row at the top. A row
+    /// outside it holds its own place, and so does the heading. Closing an exploration inside an open group leaves the
+    /// place to the next row, which is right there.
+    #[test]
+    fn a_closing_group_leaves_its_heading_in_the_readers_place() {
+        let mut viewer = Viewer::live(mixed());
+        viewer.choose(2, true);
+        click(&mut viewer, "1 read, 1 search");
+        let open = viewer.t.layout();
+        assert_eq!(open.rows.len(), 9);
+        click(&mut viewer, "1 read, 1 search");
+        let folded = viewer.t.layout().positions;
+        assert_eq!(place(&open.positions, &folded, 4), Some((6, 4, false)));
+        viewer.choose(2, false);
+        let closed = viewer.t.layout().positions;
+        for (top, now) in [(0, 0), (1, 1), (8, 2)] {
+            assert_eq!(
+                place(&open.positions, &closed, top),
+                Some((top, now, false))
+            );
+        }
+        for top in 2..8 {
+            assert_eq!(place(&open.positions, &closed, top), Some((top, 1, true)));
+        }
+        viewer.choose(2, true);
+        let again = viewer.t.layout().positions;
+        let below = place(&closed, &again, 2);
+        assert_eq!(below, Some((2, 6, false)), "the reply moved");
+
+        // The control under a long body is a row of the drawer too.
+        let long = "line\n".repeat(40);
+        let mut viewer = Viewer::live([begin(1), think(&long), reply()]);
+        viewer.choose(1, true);
+        click(&mut viewer, "thinking");
+        let open = viewer.t.layout();
+        let last = open.rows.len() - 2;
+        assert!(read_row(&open.rows[last]).contains("more lines"));
+        viewer.choose(1, false);
+        let closed = viewer.t.layout().positions;
+        let control = place(&open.positions, &closed, last);
+        assert_eq!(control, Some((last, 0, true)));
+    }
+
+    /// Why: a long turn loses its oldest work while it runs, and rows that leave must not hide rows that arrive
+    /// (R-Q76YA, R-9AFFA).
+    ///
+    /// Spec: a prompt that pushes out the first half of a group adds one row to the count whatever is open, and leaves
+    /// the rest of the group where it was, its heading included. One that pushes out a whole group does the same, and
+    /// so does either while the user has made no choice at all. A click aimed at a heading whose first member just left does nothing.
+    #[test]
+    fn a_cut_through_a_group_counts_only_what_left() {
+        let reads = |a, b| [done(a, ToolKind::Read), done(b, ToolKind::Read)].concat();
+        let big = "x".repeat(MAX_ITEM_BYTES / 5 * 3);
+        for middle in [
+            think(&big),
+            Event::AssistantTextDelta {
+                text: big.clone(),
+                observed_at_ms: None,
+            },
+        ] {
+            for (choice, inner) in [
+                (None, false),
+                (Some(false), false),
+                (Some(true), false),
+                (Some(true), true),
+            ] {
+                let outer = choice == Some(true);
+                let mut viewer = Viewer::live(
+                    [
+                        vec![begin(1)],
+                        reads("a", "b"),
+                        vec![middle.clone()],
+                        reads("c", "d"),
+                    ]
+                    .concat(),
+                );
+                let first = FoldKey::WorkGroup(viewer.t.occurrences[1]);
+                if let Some(open) = choice {
+                    for at in [1, 5] {
+                        viewer.choose(at, open);
+                    }
+                }
+                if inner {
+                    for at in [1, 4] {
+                        let group = FoldKey::Group(viewer.t.occurrences[at]);
+                        viewer.t.toggle(&group, false);
+                    }
+                }
+                let whole = !matches!(middle, Event::ThoughtDelta { .. });
+                let at = format!("outer {choice:?}, inner {inner}, whole group {whole}");
+                let before = viewer.t.layout();
+                let appended = viewer.appended();
+                viewer.t.mark_drawn(before.positions);
+                viewer.apply(prompt(&"x".repeat(MAX_ITEM_BYTES / 2)));
+                assert_eq!(
+                    viewer.t.items.len(),
+                    3,
+                    "the premise: c and d are left, {at}"
+                );
+                assert_eq!(viewer.appended(), appended + 1, "{at}");
+                let after = viewer.t.layout();
+                let details: &[&str] = match (outer, inner) {
+                    (false, _) => &[],
+                    (true, false) => &["▸ 2 reads"],
+                    (true, true) => &["▾ 2 reads", "▸ read c", "▸ read d"],
+                };
+                let rows = viewer.rows();
+                assert!(rows[1].contains("2 reads · partial"), "{at}");
+                assert_eq!(&rows[2..rows.len() - 1], details, "{at}");
+                let drawn = viewer.t.mark_drawn(after.positions.clone());
+                let heading = drawn.0[0].outer_heading.expect("c is in a group");
+                assert_eq!(
+                    place(&drawn, &after.positions, heading),
+                    Some((heading, 1, false)),
+                    "{at}"
+                );
+                viewer.t.toggle(&first, outer);
+                assert_eq!(viewer.rows(), rows, "a stale click, {at}");
+            }
+        }
+    }
+
+    /// Why: choices keep two stretches apart that have nothing between them, and agreeing brings them together. Their
+    /// explorations then become one as well, under whatever choice either had.
+    ///
+    /// Spec: with opposite choices each side has a heading of its own and an exploration never reaches across. Once
+    /// the second is opened too, there is one heading and one exploration, opened as the first side's was. No row of
+    /// it counts as new. The heading that was clicked is gone, and the first row of what it stood for takes its place,
+    /// never the heading of the other side, which can be screens above.
+    #[test]
+    fn neighbours_that_agree_become_one_group_with_one_exploration() {
+        let reads = |a, b| [done(a, ToolKind::Read), done(b, ToolKind::Read)].concat();
+        let refused = Event::PromptRefused {
+            prompt_id: "p".into(),
+            text: "no".into(),
+        };
+        let mut viewer = Viewer::live([reads("a", "b"), vec![refused], reads("c", "d")].concat());
+        viewer.choose(0, true);
+        click(&mut viewer, "▸ 2 reads");
+        viewer.choose(3, false);
+        // A snapshot leaves out a refusal, which was only said to the viewer it concerned.
+        viewer.apply(replay(
+            &[reads("a", "b"), reads("c", "d")].concat(),
+            0,
+            None,
+        ));
+        assert_eq!(
+            viewer.rows(),
+            [
+                "▾ 2 reads",
+                "▾ 2 reads",
+                "▸ read a",
+                "▸ read b",
+                "▸ 2 reads"
+            ]
+        );
+        let appended = viewer.appended();
+        let apart = viewer.t.layout().positions;
+        viewer.choose(3, true);
+        let joined = viewer.t.layout().positions;
+        assert_eq!(place(&apart, &joined, 4), Some((4, 4, true)));
+        assert_eq!(place(&apart, &joined, 3), Some((3, 3, false)), "read b");
+        assert_eq!(
+            viewer.rows(),
+            [
+                "▾ 4 reads",
+                "▾ 4 reads",
+                "▸ read a",
+                "▸ read b",
+                "▸ read c",
+                "▸ read d"
+            ]
+        );
+        assert_eq!(viewer.appended(), appended);
+    }
+
+    /// Why: the new-lines pill is rows less folds less cuts (R-Q76YA). With two levels, a mistake in any one path
+    /// shows up only in some order of clicks and events, and then stays in the count.
+    ///
+    /// Spec: over a hundred short conversations with a fixed seed and a click on a random disclosure after most
+    /// events, with calls reported again elsewhere, IDs used twice and calls the user refused among them, the counted rows are the rows drawn, a click adds none and turns the drawer it hit, and an event never
+    /// takes any away. Each item's recorded rows are its own. A viewer that attaches with the same choices draws the
+    /// same rows.
+    #[test]
+    fn clicks_at_both_levels_never_count_as_output() {
+        for seed in 1..=100u64 {
+            let mut dice = Dice::new(seed);
+            let mut viewer = Viewer::default();
+            // A choice about nothing but a thought of no known turn doesn't outlast a replay, so begin with a turn.
+            let turn = |turn| ActiveTurn {
+                turn,
+                started_at_ms: turn * 100_000,
+                uncertain: false,
+            };
+            let mut events = vec![begin(1)];
+            viewer.apply(begin(1));
+            let mut turns = 1;
+            let mut active = Some(turn(1));
+            // Few enough to come back, so that one key has drawers in several groups.
+            let mut ids = Dice::new(seed + 1_000);
+            let mut id = || ["a", "b", "c", "d", "e", "f"][ids.roll(6)];
+            for step in 0..40 {
+                let next = match dice.roll(13) {
+                    0..=4 => {
+                        let kinds = [
+                            ToolKind::Read,
+                            ToolKind::Search,
+                            ToolKind::Execute,
+                            ToolKind::Edit,
+                        ];
+                        vec![start(id(), kinds[dice.roll(4)])]
+                    }
+                    5..=7 => {
+                        let outcomes = [
+                            ToolOutcome::Completed,
+                            ToolOutcome::Completed,
+                            ToolOutcome::Failed,
+                        ];
+                        let id = id();
+                        let mut event = finish(id, outcomes[dice.roll(3)]);
+                        if let Event::ToolCallFinished { body, .. } = &mut event {
+                            // The same output each time, since a call reported again with less really does lose rows.
+                            *body = Some(vec![ToolBody::Text {
+                                text: "line\n".repeat(usize::from(id.as_bytes()[0] - b'a') * 3),
+                            }]);
+                        }
+                        vec![event]
+                    }
+                    8 => vec![think("a thought\nand more")],
+                    9 => vec![reply()],
+                    10 => match active.take() {
+                        Some(turn) => vec![end(turn.turn)],
+                        None => {
+                            turns += 1;
+                            active = Some(turn(turns));
+                            vec![begin(turns)]
+                        }
+                    },
+                    11 => reject(id()).to_vec(),
+                    _ => vec![prompt("p")],
+                };
+                let before = viewer.appended();
+                for event in &next {
+                    viewer.apply(event.clone());
+                }
+                events.extend(next);
+                // Only a failure pays for writing the conversation out.
+                let at = || format!("seed {seed}, step {step}: {events:?}");
+                assert!(viewer.appended() >= before, "{}", at());
+                let heads: Vec<_> = viewer
+                    .t
+                    .rows()
+                    .into_iter()
+                    .filter_map(|row| row.drawer)
+                    .collect();
+                if !heads.is_empty() && dice.roll(3) > 0 {
+                    let head = &heads[dice.roll(heads.len())];
+                    let before = viewer.appended();
+                    viewer.t.toggle(&head.key, head.open);
+                    assert_eq!(viewer.appended(), before, "{head:?}, {}", at());
+                    let now = viewer.t.rows().into_iter().filter_map(|row| row.drawer);
+                    // Another drawer can share the key.
+                    let hit =
+                        |now: &DrawerHead| now.key == head.key && now.occurrence == head.occurrence;
+                    if let Some(now) = now.into_iter().find(hit) {
+                        assert_ne!(now.open, head.open, "{head:?}, {}", at());
+                    }
+                }
+                let layout = viewer.t.layout();
+                let items = viewer.t.items.len();
+                assert_eq!(
+                    viewer.t.projected_len(0..items),
+                    layout.rows.len(),
+                    "{}",
+                    at()
+                );
+                assert_eq!(layout.positions.0.len(), items, "{}", at());
+                for (index, drawn) in layout.positions.0.iter().enumerate() {
+                    let item = viewer.t.occurrences[index];
+                    for row in &layout.rows[drawn.rows.clone()] {
+                        assert_eq!(row.source.map(|(item, _)| item), Some(item), "{}", at());
+                    }
+                    let outer = drawn.outer_heading.map(|row| &layout.rows[row].drawer);
+                    assert_eq!(outer.is_some(), is_work(&viewer.t.items[index]), "{}", at());
+                    if let Some(head) = outer {
+                        let head = head.as_ref().expect("a heading is a disclosure");
+                        assert!(matches!(head.key, FoldKey::WorkGroup(_)), "{}", at());
+                        assert!(head.open || drawn.rows.is_empty(), "{}", at());
+                    }
+                }
+                let fresh = viewer.reattached(replay(&events, 0, active));
+                assert_eq!(viewer.rows(), fresh.rows(), "{}", at());
+            }
+        }
     }
 }
