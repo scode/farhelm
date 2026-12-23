@@ -28,8 +28,8 @@ all-features = true
 # Only these licenses are accepted. Each entry that is not one of the common permissive licenses (Apache-2.0, MIT, the
 # BSD licenses, ISC, Zlib) names the crates that need it. "Only through OR" means no crate needs the entry today,
 # because every expression naming it also offers an allowed alternative. "For GPUI" means the GPUI or GPUI Kit crates
-# need it: on 2026-11-13, resolving gpui-pre 0.3.12 and gpui-component 0.9.1 with default features in a scratch crate
-# needed nothing outside this list, and needed 0BSD on its own.
+# need it: on 2026-12-23 the workspace with gpui 0.3.0 and gpui-component 1.1.0 needed nothing outside this list, and
+# needed 0BSD on its own.
 allow = [
   # BSD-style, without even the notice requirement. Today only through OR (adler2). For GPUI: GPUI Kit's
   # enum-iterator and enum-iterator-derive are 0BSD alone.
@@ -40,10 +40,11 @@ allow = [
   "Apache-2.0 WITH LLVM-exception",
   "BSD-2-Clause",
   "BSD-3-Clause",
-  # Boost Software License, permissive. Today only through OR (ryu).
+  # Boost Software License, permissive. For GPUI: xxhash-rust (through GPUI Kit's notify 9) is under it alone. ryu
+  # needs it only through OR.
   "BSL-1.0",
-  # Public-domain dedication with a permissive fallback. notify (the supervisor's file watching) and tiny-keccak
-  # (through const-random and ahash).
+  # Public-domain dedication with a permissive fallback. notify (version 8 for the supervisor's file
+  # watching, version 9 for GPUI Kit) and tiny-keccak (through const-random and ahash).
   "CC0-1.0",
   # Community Data License Agreement, Permissive, a license for data rather than code. webpki-root-certs (through
   # rustls-platform-verifier and reqwest), which is Mozilla's CA certificate list.
@@ -53,7 +54,7 @@ allow = [
   # Weak copyleft at file level: whoever distributes a binary must make the source of the MPL-covered files available,
   # including any changes to them. R-WT484 allows MPL-2.0 only as an unmodified dependency, so do not vendor or
   # patch these crates; this check cannot see a patch. cbindgen (a build dependency of GPUI's shared Apple platform
-  # crate, gpui-pre-apple), dwrote (zed-font-kit, GPUI's fonts on Windows) and option-ext (dirs).
+  # crate, gpui_platform_apple), dwrote (zed-font-kit, GPUI's fonts on Windows) and option-ext (dirs).
   "MPL-2.0",
   # Unicode's data license. The icu_* crates (url's IDNA handling), unicode-ident and the zerovec family.
   "Unicode-3.0",

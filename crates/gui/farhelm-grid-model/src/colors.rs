@@ -221,7 +221,7 @@ fn luminance(color: Rgb) -> f64 {
 ///
 /// The blend is in sRGB, on the encoded channel values, rounded to eight bits. That is what GPUI's frame buffer does on
 /// both platforms: the wgpu renderer (Linux) picks a non-sRGB surface (`Bgra8Unorm`, or the first non-sRGB format the
-/// adapter offers), and the Metal renderer (macOS, `gpui-pre-apple`'s `metal_renderer.rs`) sets its layer to
+/// adapter offers), and the Metal renderer (macOS, `gpui_platform_apple`'s `metal_renderer.rs`) sets its layer to
 /// `MTLPixelFormat::BGRA8Unorm`, so the blend unit mixes encoded values without linearizing them. Only dim text has an
 /// alpha below 1.
 pub fn glyph(ink: Ink) -> Rgb {

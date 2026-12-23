@@ -38,8 +38,8 @@ farhelm-input-mapping.workspace = true
 farhelm-proto.workspace = true
 gpui.workspace = true
 gpui-agent = { workspace = true, optional = true }
-# Also used directly to refresh the motion setting on macOS. GPUI Kit asks for its base crate as `^0.9.1`, so the
-# root manifest's exact `=0.9.1` keeps an update from moving the base crate on its own while Kit stays pinned.
+# Also used directly to refresh the motion setting on macOS. GPUI Kit asks for its base crate as `^1.1.0`, so the
+# root manifest's exact `=1.1.0` keeps an update from moving the base crate on its own while Kit stays pinned.
 gpui-base.workspace = true
 gpui-component.workspace = true
 gpui_platform.workspace = true
@@ -67,7 +67,7 @@ gpui = { workspace = true, features = ["test-support", "leak-detection"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
 # The real text system and headless renderer for layout-dependent tests and screenshot goldens: GPUI's test context
 # fakes text (every character the same width), which proves nothing about layout.
-gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.12" }
+gpui_wgpu = { package = "gpui_renderer_wgpu", version = "=0.3.0" }
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 # macOS's own text system (CoreText through GPUI's Mac text system), for the host-sentence tests that must see how a Mac
@@ -75,7 +75,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # it can only be built on the main thread, which no test runs on. Already built for the Mac platform crate, so naming
 # it adds no crate.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui_apple = { package = "gpui-pre-apple", version = "=0.3.12", features = ["font-kit"] }
+gpui_apple = { package = "gpui_platform_apple", version = "=0.3.0", features = ["font-kit"] }
 
 # A panic inside an AppKit callback aborts the app, and nearly all GUI code runs inside one, so the GUI crates never
 # unwrap or expect outside tests (crates/gui/clippy.toml lets tests). R-G645K.

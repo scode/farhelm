@@ -1539,6 +1539,35 @@ fn the_notices_item_opens_one_window_and_brings_it_forward(cx: &mut TestAppConte
     assert_ne!(main.update(|_, cx| licenses::window(cx)), Some(handle));
 }
 
+/// Why this matters: GPUI opens a window from a task, so between a choice and its window there is a moment with nothing
+/// to bring forward. A second choice in that moment (a double press of a menu item) used to be impossible; one that
+/// only looked for an open window would open a second copy, and only the last could ever be brought forward again.
+///
+/// Specified: two choices made before the notices window has opened open one window, which is kept, and a choice after
+/// that brings that same one forward.
+#[gpui::test]
+fn a_second_choice_while_the_notices_window_opens_opens_no_second_one(cx: &mut TestAppContext) {
+    use super::licenses;
+    test_support::install(cx);
+    cx.update(|cx| super::keep_licenses(many_notices, cx));
+    cx.update(|cx| {
+        licenses::open(cx);
+        assert!(cx.windows().is_empty(), "the premise: still opening");
+        licenses::open(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1, "both choices got one window");
+    let kept = cx.update(|cx| licenses::window(cx));
+    assert_eq!(
+        kept,
+        cx.windows().first().copied(),
+        "and it is the one kept"
+    );
+    cx.update(licenses::open);
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1, "a later choice opens none either");
+}
+
 /// The window is an ordinary one, titled for what it shows (macOS lists it by that title under the app menu's open
 /// windows), and never narrower than the wrapped text, which a fixed-height line cannot reflow: its options carry the
 /// title and the platform's own title bar (not the main window's transparent one), and its minimum width fits

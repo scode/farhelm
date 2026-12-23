@@ -1,0 +1,71 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 58286d2..fcc3417 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -38,7 +38,11 @@ screen-capture = [
+     "gpui/screen-capture",
+     "scap",
+ ]
+-test-support = ["gpui/test-support"]
++test-support = [
++    "gpui/test-support",
++    "gpui_renderer_wgpu?/test-support",
++    "dep:image",
++]
+ wayland = [
+     "dep:accesskit_unix",
+     "gpui_renderer_wgpu",
+@@ -136,6 +140,11 @@ package = "gpui_util"
+ version = "=0.3.0"
+ package = "gpui_http_client"
+ 
++[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.image]
++version = "0.25.1"
++default-features = false
++optional = true
++
+ [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.libc]
+ version = "0.2"
+ 
+diff --git a/src/linux/wayland/window.rs b/src/linux/wayland/window.rs
+index d3df641..727915b 100644
+--- a/src/linux/wayland/window.rs
++++ b/src/linux/wayland/window.rs
+@@ -2065,6 +2065,16 @@ impl PlatformWindow for WaylandWindow {
+         self.0.callbacks.borrow_mut().button_layout_changed = Some(callback);
+     }
+ 
++    #[cfg(feature = "test-support")]
++    fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
++        let mut state = self.borrow_mut();
++        let renderer = state
++            .renderer
++            .as_mut()
++            .ok_or_else(|| anyhow::anyhow!("window has no renderer"))?;
++        renderer.render_to_image(scene)
++    }
++
+     fn draw(&self, scene: &Scene) {
+         let mut state = self.borrow_mut();
+         let state = &mut *state;
+diff --git a/src/linux/x11/window.rs b/src/linux/x11/window.rs
+index f86d609..67821c0 100644
+--- a/src/linux/x11/window.rs
++++ b/src/linux/x11/window.rs
+@@ -1778,6 +1778,16 @@ impl PlatformWindow for X11Window {
+         self.0.callbacks.borrow_mut().button_layout_changed = Some(callback);
+     }
+ 
++    #[cfg(feature = "test-support")]
++    fn render_to_image(&self, scene: &Scene) -> anyhow::Result<image::RgbaImage> {
++        let mut inner = self.0.state.borrow_mut();
++        let renderer = inner
++            .renderer
++            .as_mut()
++            .ok_or_else(|| anyhow!("window has no renderer"))?;
++        renderer.render_to_image(scene)
++    }
++
+     fn draw(&self, scene: &Scene) {
+         let mut inner = self.0.state.borrow_mut();
+         let inner = &mut *inner;

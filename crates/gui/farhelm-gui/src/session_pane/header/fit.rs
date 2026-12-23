@@ -170,14 +170,6 @@ fn natural(element: &mut AnyElement, window: &mut Window, cx: &mut App) -> Size<
     element.layout_as_root(space, window, cx)
 }
 
-impl IntoElement for Fit {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Fit {
     type RequestLayoutState = ();
     /// What prepaint laid out, for paint: the left region in its frame, and the chosen actions.

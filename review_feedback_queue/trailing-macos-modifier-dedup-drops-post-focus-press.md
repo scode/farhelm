@@ -22,6 +22,18 @@ From the trailing review of `a0bcc9b133dc13ff8e60a9386ebcb52a58cd3f00..2fd8c363a
 `69d3f120-286b-4b3f-a916-8cfe1abd748b`, Antigravity CLI `agy -p`, `gemini-4-neon` at high effort under
 `persistent-review`). Source and contract analysis only.
 
+NOTE: The vendored tree was replaced on 2026-12-23 (gpui-pre 0.3.12 to GPUI 0.3.0), and the bug came along unchanged.
+The paths and line numbers in the finding below are those of the reviewed commit. In the tree that replaced it:
+
+- `vendor/gpui-pre-macos/src/window.rs` is `vendor/gpui_platform_macos/src/window.rs`, and
+  `vendor/patches/gpui/native-key/gpui-pre-macos-0.3.12.patch` is
+  `vendor/patches/gpui/native-key/gpui_platform_macos-0.3.0.patch`.
+- The check, still in `handle_view_event`, now calls `repeats_modifiers_change`. It drops an event only when both
+  `previous_modifier_flags` and upstream's `previous_modifiers_changed_event` match it. After a release the window never
+  saw, both do.
+- Both fields start as `None`, and neither is cleared in `window_did_change_key_status`, the function the finding calls
+  `handle_window_did_change_key_status`.
+
 ### `MacWindowState::previous_modifier_flags` is never cleared on key-window changes
 
 Reviewer record `voice-prefs-and-capture/f1` (finding, log line 1); location:
@@ -69,9 +81,9 @@ How to verify: On macOS, hold Right Option in Farhelm, click another window (or 
 release Right Option while unfocused, click back into Farhelm, and press Right Option — the first press is dropped and
 dictation starts only on the second press.
 
-Fix: Clear `lock.previous_modifier_flags = None;` in `handle_window_did_change_key_status` (when the window resigns or
-becomes key) in both `vendor/gpui-pre-macos/src/window.rs` and
-`vendor/patches/gpui/native-key/gpui-pre-macos-0.3.12.patch`.
+Fix: Clear `previous_modifier_flags` in `window_did_change_key_status` (when the window resigns or becomes key), in both
+`vendor/gpui_platform_macos/src/window.rs` and `vendor/patches/gpui/native-key/gpui_platform_macos-0.3.0.patch`.
+Clearing that one field is enough, since the check needs both to match.
 
 ### Provenance
 

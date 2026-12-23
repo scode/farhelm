@@ -183,7 +183,7 @@ consequences.
   `high`/`other`, elevated from reviewer's `other`).
 
 - [`trailing-macos-modifier-dedup-drops-post-focus-press.md`](trailing-macos-modifier-dedup-drops-post-focus-press.md) —
-  `MacWindowState::previous_modifier_flags` (`vendor/gpui-pre-macos/src/window.rs:3010`) is never cleared on
+  `MacWindowState::previous_modifier_flags` (`vendor/gpui_platform_macos/src/window.rs`) is never cleared on
   `windowDidResignKey:`/`windowDidBecomeKey:`, dropping the first lone-modifier press after losing and regaining focus
   while that modifier was held (borderline `high`/`other`).
 

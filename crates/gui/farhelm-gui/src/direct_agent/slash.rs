@@ -2015,7 +2015,6 @@ pub(crate) struct SlashMenu {
     /// The row last scrolled into view, with the draft it was listed for. The list scrolls only when the highlight moves
     /// or the draft changes, so a wheel scroll is not pulled back on the next redraw (and a turn's once-a-second redraw
     /// moves nothing), while an edit that keeps the default at the same index (`/` to `/c`) still brings it into view.
-    /// Only a request made of a list GPUI has laid out is recorded here, since it drops one made before ([`Self::render`]).
     scrolled_to: Option<(String, usize)>,
     /// Redraws the rows when the view changes (an edit, the highlight, the agent's advertised commands).
     _redraw: Option<Subscription>,
@@ -2036,8 +2035,7 @@ impl SlashMenu {
 
     /// The list's prepaint listener for a frame drawing `rows`: record the frame as drawn ([`Slash`]'s drawn
     /// [`Frames`]), and once a frame other than the last is shown, as shown. Frames go up in the order they were drawn,
-    /// so the latest shown wins. With `ask_again`, the render asked to scroll a list GPUI had not laid out yet, which it
-    /// drops ([`SlashMenu::render`]); once this frame is up, the menu is redrawn so that it asks again.
+    /// so the latest shown wins.
     ///
     /// Every frame is stamped with the count of choose-again refusals at its draw ([`Slash::refusals`]) and the number of
     /// its placement ([`Slash::placement`]), which goes up here when the frame draws the rows elsewhere than the last
@@ -2053,7 +2051,6 @@ impl SlashMenu {
         &self,
         rows: Rows,
         connection: u64,
-        ask_again: Option<WeakEntity<SlashMenu>>,
     ) -> impl Fn(Vec<Bounds<Pixels>>, &mut Window, &mut App) + 'static {
         let MenuFrames {
             presented,
@@ -2108,13 +2105,7 @@ impl SlashMenu {
             }
             *drawn.0.borrow_mut() = Some(frame.clone());
             let (presented, scroll, view) = (presented.clone(), scroll.clone(), view.clone());
-            let ask_again = ask_again.clone();
             prompt::when_shown(window, move |_, cx| {
-                // Before the checks below, which can return early: the redraw is owed whatever this frame was. It
-                // happens once per menu, since the redraw finds the list laid out.
-                if let Some(menu) = ask_again {
-                    let _ = menu.update(cx, |_, cx| cx.notify());
-                }
                 // GPUI runs this at the start of a frame request and only then redraws a dirty window, so this frame
                 // can still be replaced before it goes up: one drawn early for a key, with the agent changing its rows,
                 // a reconnect replacing the transcript or the wheel scrolling the list before the next frame. What a
@@ -2180,13 +2171,9 @@ impl Render for SlashMenu {
         let shown = view.read(cx).slash_shown(cx);
         let connection = view.read(cx).connection();
         let agent = view.read(cx).slash_agent();
-        // Scroll the highlighted row into view when it moves or the draft changes. GPUI applies the request at the
-        // list's next prepaint, but on a list it has never laid out it does not yet know the list scrolls (it learns
-        // that later in the same prepaint) and drops the request. So a request made before the first layout does not
-        // count as done: the recorder then redraws the menu once that frame is up, and this asks again of a list that
-        // now scrolls. Without that, a menu opened fresh on a value command's long choices stayed at the top with the
-        // current choice below the fold, and Enter, refusing a default out of view, took two presses.
-        let mut ask_again = None;
+        // Scroll the highlighted row into view when it moves or the draft changes. GPUI applies the request in the
+        // prepaint of the frame this render draws, once it knows the list's rows and that it scrolls, so a menu opened
+        // fresh on a value command's long choices has the current one in view from its first frame on.
         if let Some(shown) = &shown
             && let Some(highlighted) = shown.highlighted
             && self
@@ -2195,19 +2182,12 @@ impl Render for SlashMenu {
                 .is_none_or(|(draft, index)| *draft != shown.draft || *index != highlighted)
         {
             self.frames.scroll.scroll_to_item(shown.child(highlighted));
-            if self.frames.scroll.bounds().size.height > px(0.) {
-                self.scrolled_to = Some((shown.draft.clone(), highlighted));
-            } else {
-                ask_again = Some(cx.weak_entity());
-            }
+            self.scrolled_to = Some((shown.draft.clone(), highlighted));
         }
         // A frame with no rows records itself too: the user then saw none, and the arrows step over none.
         let surface = match &shown {
-            Some(shown) => layers::surface(cx).on_children_prepainted(self.recorder(
-                Rows::of(shown),
-                connection,
-                ask_again,
-            )),
+            Some(shown) => layers::surface(cx)
+                .on_children_prepainted(self.recorder(Rows::of(shown), connection)),
             None => layers::surface(cx),
         };
         // Where not one row fits above the anchor the layer manager draws none of this ([`MENU_MIN_ROOM`]); where it

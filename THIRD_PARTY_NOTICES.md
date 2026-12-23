@@ -196,27 +196,28 @@ Apache License, Version 2.0.
 
 ## GPUI crates
 
-`vendor/gpui-pre/`, `vendor/gpui-pre-linux/`, `vendor/gpui-pre-wgpu/` and `vendor/gpui-pre-macos/` are the
-[`gpui-pre`](https://crates.io/crates/gpui-pre) 0.3.12 crates from crates.io (`gpui-pre-linux`, `gpui-pre-wgpu` and
-`gpui-pre-macos` at the same version): a published snapshot of GPUI, the UI framework of the
-[Zed](https://github.com/zed-industries/zed) editor, at Zed revision `d2a4fb6ded7c470be25d1541281da3882495b65b`, with
-Farhelm's changes applied. `vendor/README.md` ("GPUI") describes the changes, and `vendor/patches/gpui/` holds them as
-patches against the published crates; each changed or added file says so in a `Modified for Farhelm` comment at its top.
-The crates are licensed under the Apache License, Version 2.0 (each tree's `LICENSE-APACHE`).
+`vendor/gpui/`, `vendor/gpui_platform_linux/`, `vendor/gpui_renderer_wgpu/` and `vendor/gpui_platform_macos/` are the
+[`gpui`](https://crates.io/crates/gpui) 0.3.0 crates from crates.io (`gpui_platform_linux`, `gpui_renderer_wgpu` and
+`gpui_platform_macos` at the same version): GPUI, the UI framework of the [Zed](https://github.com/zed-industries/zed)
+editor, published from [`zed-industries/gpui`](https://github.com/zed-industries/gpui) at revision
+`531fd5df2f7fb9c6f8406f885c5254dfa5755ba9`, with Farhelm's changes applied. `vendor/README.md` ("GPUI") describes the
+changes, and `vendor/patches/gpui/` holds them as patches against the published crates; each changed or added file says
+so in a `Modified for Farhelm` comment at its top. The crates are licensed under the Apache License, Version 2.0 (each
+tree's `LICENSE-APACHE`).
 
 ## gpui-agent
 
 `vendor/gpui-agent/` is [`wsp-labs/gpui-agent`](https://github.com/wsp-labs/gpui-agent) at commit
 `c9b8b6328877755685e1233b3770f78a68f2a5d1`, the test-automation bridge for GPUI apps, with Farhelm's changes to its
-manifests, compile guards and lockfile (`vendor/patches/gpui/gpui-agent/`) and to the element states it reports
-(`vendor/patches/gpui/bridge/gpui-agent.patch`), and without its `docs/`, `scripts/` and `patches/` directories; each
-changed file says so in a `Modified for Farhelm` comment at its top. It is licensed under the Apache License, Version
-2.0 (`vendor/gpui-agent/LICENSE`). Only builds with the GUI's automation feature (still to come) will contain it; the
-GPUI patch layers that it needs are compiled into every build (`vendor/README.md`, "GPUI").
+manifests, compile guards, test app and lockfile (`vendor/patches/gpui/gpui-agent/`) and to the element states it
+reports (`vendor/patches/gpui/bridge/gpui-agent.patch`), and without its `docs/`, `scripts/` and `patches/` directories;
+each changed file says so in a `Modified for Farhelm` comment at its top. It is licensed under the Apache License,
+Version 2.0 (`vendor/gpui-agent/LICENSE`). Only builds with the GUI's automation feature contain it, which no shipped
+build has; the GPUI patch layers that it needs are compiled into every build (`vendor/README.md`, "GPUI").
 
 ## GPUI Kit icons
 
-GPUI Kit's `gpui-kit-assets` 0.9.1 crate, a dependency of `gpui-component`, bundles the [Lucide](https://lucide.dev)
+GPUI Kit's `gpui-kit-assets` 1.1.0 crate, a dependency of `gpui-component`, bundles the [Lucide](https://lucide.dev)
 icon set. Its manifest declares Apache-2.0, but the icons themselves are licensed under the ISC License (Copyright (c)
 2026 Lucide Icons and Contributors), and the icons Lucide derived from the [Feather](https://feathericons.com) project
 are licensed under the MIT License (Copyright (c) 2013-present Cole Bemis). The complete notices are in that crate's

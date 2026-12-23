@@ -12,7 +12,7 @@ frames by the connection task. Peek is repeatable; advance only after a successf
 oracle covers wrapped and ordinary screens.
 
 NOTE: Native mapping is bounded to named keys, US ASCII inference and the explicit keypad positions described below.
-Stock GPUI 0.3.12 omits physical identity and original Shift. Farhelm's native-key patch to the vendored GPUI
+Stock GPUI 0.3.0 omits physical identity and original Shift. Farhelm's native-key patch to the vendored GPUI
 (`vendor/README.md`, "GPUI") supplies those optional fields; synthetic events still omit them. These tests do not
 establish complete international-layout conformance or real IME coverage.
 

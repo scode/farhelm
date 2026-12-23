@@ -185,6 +185,9 @@ user pastes again before the text arrives, only one of the two lands, and it may
 as it stood then: the text input library's own paste, which every text field uses for another program's text, keeps
 whichever read answers first. This keeps the window responsive while a slow Wayland clipboard owner answers (R-4YZ96).
 
+A one-line text field leaves out the line end a value was copied with. Accepted gap: on Wayland, text copied in another
+program still arrives with a space in its place, which can make a pasted password or address wrong.
+
 enforced_by: review
 
 ### R-5QGED: The drag-copy notice

@@ -342,9 +342,10 @@ The tables are rules: the review gate checks that a new row has the reason its t
 is applied is a request.
 
 Lint exceptions: 1: GPUI's keystroke interceptor (`App::intercept_keystrokes`) in `actions::install_interceptor`, the
-one place in the GUI crates that watches keys app-wide (GPUI Kit's text fields add their own, which only pause the
-cursor blink), so key capture, the physical-key rows and dropped repeats apply to every key. A control that needs more
-about its own keys, such as whether Enter was held, reads its key events and reports that through its own events.
+one place in the GUI crates that watches keys app-wide (GPUI Kit adds its own, to pause a text field's cursor blink and
+to scroll what keyboard focus moved to into view, and none of them stops a key), so key capture, the physical-key rows
+and dropped repeats apply to every key. A control that needs more about its own keys, such as whether Enter was held,
+reads its key events and reports that through its own events.
 
 ### Host text
 

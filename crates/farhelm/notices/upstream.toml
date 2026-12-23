@@ -52,8 +52,8 @@ reason = "The seahash repository at the published commit has no license file, an
 
 [[text]]
 license = "MIT"
-crates = ["taffy 0.15.1"]
-file = "upstream/taffy-0.15.1-MIT.txt"
+crates = ["taffy 0.16.1"]
+file = "upstream/taffy-0.16.1-MIT.txt"
 
 [[text]]
 license = "BSD-3-Clause"

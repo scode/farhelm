@@ -25,3 +25,20 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   check that held unbuilt owners to the table is gone; the module manifests now say who owns what, and retiring the
   table to spec-lore is a recorded follow-up. Its lint exceptions column is still read by `scripts/check-gui-lints.py`
   and is governed by R-6ZC3N; source: I0033.2.
+
+## GPUI limits that ended with gpui 0.3.0
+
+- 2026-12-23 (R-CSDH0): the rule asked for a `drop_image` call for every released image, because GPUI's atlas never
+  evicted anything. Since gpui 0.3.0 a window frees the atlas space of an image once nothing holds the image any more,
+  and of images it no longer draws once those take more than a fixed budget (`ResidentImageTile` in GPUI's `window.rs`),
+  so the call is no longer owed. The app never had one to make. Glyphs are still never evicted while the window's scale
+  stays the same, so the terminal's whole-point text sizes (R-WNZFC) keep their reason; source: the upgrade to gpui
+  0.3.0.
+
+retired: R-CSDH0
+
+- 2026-12-23 (R-0MRTA): the rule asked to rule out GPUI's open scheduler deadlock (zed#66801) before blaming the app for
+  a hanging test. GPUI fixed that deadlock (upstream commit e0c3b59c) in the 0.3.0 release; source: the upgrade to gpui
+  0.3.0.
+
+retired: R-0MRTA

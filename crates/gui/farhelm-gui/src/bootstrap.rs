@@ -25,6 +25,10 @@
 //! about every change to its frame, and follows the host's reports of a second launch, which bring it forward.
 //! Everything from [`install`] on is `start`, which a test runs on GPUI's test platform.
 //!
+//! GPUI opens a window from a foreground task rather than inside the call that asks for it, so [`run`]'s callback
+//! returns before the main window exists. What must follow the opening (the quit on close, the saved frame, second
+//! launches) therefore runs from that task, all in one update, and a window that fails to open is reported from there.
+//!
 //! The desktop integration ([`crate::desktop`]) is area code. The bootstrap only calls into it at those points and
 //! passes the host's values through untouched, reading no field of the desktop module's types, so the area fills in
 //! menus, quitting on close, the saved frame, the title band, the notices, the updater and second launches without
@@ -39,7 +43,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Global, Size, Subscription, Task, WindowBounds,
-    WindowHandle, WindowOptions, px, size,
+    WindowOptions, px, size,
 };
 use gpui_component::Root;
 
@@ -83,6 +87,12 @@ pub fn install(cx: &mut App) -> anyhow::Result<()> {
 /// Everything [`install`] does after an agent build has read its startup overrides. Split out so a test can install
 /// overrides of its own (tests never set the process environment) and then run exactly what a launch runs.
 pub(crate) fn install_app_state(cx: &mut App) -> anyhow::Result<()> {
+    // Farhelm's interface runs left to right only. Kit would otherwise pick a direction from the system's language, and
+    // on an Arabic or Hebrew system mirror its own fields, and the arrow keys in them, inside a window that is not
+    // mirrored. It leaves a direction that is already set alone, so this comes before its `init`.
+    gpui_base::LayoutDirection::Ltr.set_global(cx);
+    // Before Kit's `init` too: it would look for fonts of its own on the machine, which can panic.
+    theme::install_kit(cx);
     gpui_component::init(cx);
     cx.text_system().add_fonts(assets::ui_fonts())?;
     cx.text_system().add_fonts(assets::terminal_fonts())?;
@@ -182,7 +192,7 @@ pub fn window_options_at(restored: Option<WindowBounds>, cx: &App) -> WindowOpti
     let agent_size = crate::agent_startup::current(cx).window_size;
     let window_bounds = match restored {
         Some(restored) if agent_size.is_none() => restored,
-        _ => WindowBounds::centered(first_launch_fitted_size(cx), cx),
+        _ => WindowBounds::centered(None, first_launch_fitted_size(cx), cx),
     };
     let mut options = WindowOptions {
         window_bounds: Some(window_bounds),
@@ -219,22 +229,33 @@ fn first_launch_fitted_size(cx: &App) -> Size<gpui::Pixels> {
 }
 
 /// Open the main window, at `restored` if the host restored a frame ([`window_options_at`]): Kit's `Root` around
-/// Farhelm's main view.
+/// Farhelm's main view. The task answers with the window once it is open and `opened` has run, or with why it could
+/// not open. Dropping the task before then cancels the opening.
 ///
-/// The builder closure only builds views. Anything that changes app state or redraws (here, matching the theme to the
-/// window's appearance) runs once the window exists: work inside `open_window`'s builder is a cookbook trap.
-pub fn open_main_window(
+/// The builder closure only builds views. Anything that changes app state or redraws (matching the theme to the
+/// window's appearance, and the caller's `opened`) runs once the window exists: work inside `open_window`'s builder is
+/// a cookbook trap. It all runs in one update, so nothing sees it partly done. GPUI hands the window over one turn of the
+/// event loop after it opened, though, so for that turn the window is open with none of it done, its close not yet
+/// quitting the app. A window already gone by then is an error here, like one that never opened.
+fn open_main_window(
     restored: Option<WindowBounds>,
+    opened: impl FnOnce(AnyWindowHandle, &mut App) + 'static,
     cx: &mut App,
-) -> anyhow::Result<WindowHandle<Root>> {
-    let handle = cx.open_window(window_options_at(restored, cx), |window, cx| {
+) -> Task<anyhow::Result<AnyWindowHandle>> {
+    let opening = cx.open_window(window_options_at(restored, cx), |window, cx| {
         let main = cx.new(|cx| MainView::new(window, cx));
         cx.new(|cx| Root::new(main, window, cx))
-    })?;
-    handle.update(cx, |_, window, cx| {
-        theme::follow_system(window.appearance(), cx)
-    })?;
-    Ok(handle)
+    });
+    cx.spawn(async move |cx| {
+        let handle = opening.await?;
+        cx.update(|cx| {
+            handle.update(cx, |_, window, cx| {
+                theme::follow_system(window.appearance(), cx)
+            })?;
+            opened(handle.into(), cx);
+            Ok(handle.into())
+        })
+    })
 }
 
 /// What the process that embeds the GUI hands it: how the process asks the app to quit, and what to do while it does.
@@ -308,10 +329,11 @@ struct Startup {
     time_zone: Option<&'static dyn local_time::TimeZone>,
 }
 
-/// Install all app-wide state, open the main window and hand it to the desktop integration, returning the window: the
-/// startup order the module docs give, from [`install`] on. Split out of [`run`], which needs the real platform, so a
-/// test can run the same sequence on GPUI's test platform and see what it calls when.
-fn start(startup: Startup, cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
+/// Install all app-wide state, then open the main window and hand it to the desktop integration: the startup order the
+/// module docs give, from [`install`] on. An error means the state could not be installed and no window was asked for.
+/// The task answers with the window once it is open and handed over. Split out of [`run`], which needs the real
+/// platform, so a test can run the same sequence on GPUI's test platform and see what it calls when.
+fn start(startup: Startup, cx: &mut App) -> anyhow::Result<Task<anyhow::Result<AnyWindowHandle>>> {
     let Startup {
         tab_reach,
         helm,
@@ -348,12 +370,24 @@ fn start(startup: Startup, cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
         session::connect(endpoint, cx)?;
     }
     let (restored, follow) = desktop::restore_frame(window_frame, cx);
-    let main: AnyWindowHandle = open_main_window(restored, cx)?.into();
-    desktop::quit_when_closed(main, cx);
-    desktop::follow_frame(main, follow, cx);
-    desktop::follow_activations(main, activations, cx);
-    Ok(main)
+    Ok(open_main_window(
+        restored,
+        move |main, cx| {
+            desktop::quit_when_closed(main, cx);
+            desktop::follow_frame(main, follow, cx);
+            desktop::follow_activations(main, activations, cx);
+        },
+        cx,
+    ))
 }
+
+/// The startup still under way, held as a global because dropping the task would cancel the window it is opening. It
+/// stays after the window is open, when it holds nothing but a finished task.
+struct Opening {
+    _task: Task<()>,
+}
+
+impl Global for Opening {}
 
 /// What keeps the app's quit wiring alive for the life of the app: the task waiting on [`Host::quit_requested`] and the
 /// quit handler's registration. Dropping either would silently cancel it, so the app holds both as a global.
@@ -436,13 +470,22 @@ pub fn run(host: Host) {
 
 /// [`start`], with a failure handed to the host's [`Host::on_startup_failure`] and the app quit: a startup that failed
 /// has no window to say why in, so the host's refusal is the only report the user gets. Split out of [`run`] so a test
-/// can make the window fail to open on GPUI's test platform and see the failure reach the host.
+/// can make the window fail to open on GPUI's test platform and see the failure reach the host. Returns before the
+/// window is open, so the failure is reported from a task ([`Opening`]), on the main thread as before.
 fn start_or_refuse(startup: Startup, on_startup_failure: Box<dyn FnOnce(String)>, cx: &mut App) {
-    if let Err(error) = start(startup, cx) {
-        tracing::error!("the window could not open: {error:#}");
-        on_startup_failure(format!("{error:#}"));
-        cx.quit();
-    }
+    let started = start(startup, cx);
+    let task = cx.spawn(async move |cx| {
+        let opened = match started {
+            Ok(opening) => opening.await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = opened {
+            tracing::error!("the window could not open: {error:#}");
+            on_startup_failure(format!("{error:#}"));
+            cx.update(|cx| cx.quit());
+        }
+    });
+    cx.set_global(Opening { _task: task });
 }
 
 #[cfg(test)]
@@ -485,7 +528,7 @@ mod tests {
         let probe = Rc::new(Probe(Cell::new(false)));
         let host = Rc::new(Cell::new(false));
         let recorder: Rc<dyn voice::VoiceRecorder> = probe.clone();
-        let _subscription = cx.update(|cx| {
+        let (_subscription, opening) = cx.update(|cx| {
             let stopped = probe.clone();
             let called = host.clone();
             let subscription = quit_handler(
@@ -498,10 +541,13 @@ mod tests {
             );
             let mut startup = startup_without_host_values();
             startup.recorder = Some(recorder.clone());
-            start(startup, cx).expect("test window opens");
+            let opening = start(startup, cx).expect("the app state installs");
             assert!(Rc::ptr_eq(&voice::recorder(cx).unwrap(), &recorder));
-            subscription
+            (subscription, opening)
         });
+        cx.foreground_executor()
+            .block_test(opening)
+            .expect("test window opens");
         assert!(!probe.0.get());
         cx.quit();
         assert!(host.get());
@@ -572,6 +618,90 @@ mod tests {
         }
     }
 
+    /// Run the whole startup on GPUI's test platform and wait for its window, which GPUI opens from a task, then
+    /// settle. Both halves of the startup must succeed.
+    fn opened(startup: Startup, cx: &mut TestAppContext) -> AnyWindowHandle {
+        let opening = cx
+            .update(|cx| start(startup, cx))
+            .expect("the app state installs");
+        let main = cx
+            .foreground_executor()
+            .block_test(opening)
+            .expect("the main window opens");
+        cx.run_until_parked();
+        main
+    }
+
+    /// Why this matters: GPUI Kit names a default monospace font during its own setup by asking GPUI which fonts the
+    /// machine has, and GPUI panics when the machine has none of the common ones it falls back through. A minimal Linux
+    /// install can be such a machine, and Farhelm carries every font it draws with, so it has to start there.
+    ///
+    /// Specified: with a real text system that knows no font but the bundled ones, installing the app succeeds, and Kit
+    /// is left on the app's own two fonts, also once the work Kit put off to the end of the update has run.
+    #[test]
+    fn a_machine_without_any_of_the_common_fonts_starts_the_app() {
+        let text_system = std::sync::Arc::new(
+            gpui_wgpu::CosmicTextSystem::new_without_system_fonts(assets::UI_FONT),
+        );
+        let mut cx =
+            gpui::HeadlessAppContext::with_asset_source(text_system, std::sync::Arc::new(Assets));
+        cx.update(|cx| {
+            assert!(
+                cx.text_system().all_font_names().is_empty(),
+                "the premise: the machine has no fonts"
+            );
+            install(cx).expect("the app state installs");
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let kit = gpui_component::Theme::global(cx);
+            assert_eq!(kit.font_family, assets::UI_FONT);
+            assert_eq!(kit.mono_font_family, assets::TERMINAL_FONT);
+        });
+    }
+
+    /// Why this matters: GPUI Kit picks a layout direction from the system's language, and Farhelm's interface has only
+    /// a left-to-right one. On an Arabic system Kit would mirror its text fields, and the arrow keys in them, inside a
+    /// window that is not mirrored.
+    ///
+    /// Specified: whatever direction Kit would have found, installing the app sets left to right. The other direction
+    /// is set first because GPUI's test platform always reports a left-to-right language, so Kit's own choice would
+    /// pass here even without the override. Kit leaves a direction that is already set alone.
+    #[gpui::test]
+    fn the_app_lays_out_left_to_right_whatever_the_systems_language(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_base::LayoutDirection::Rtl.set_global(cx);
+            install_app_state(cx).expect("the app state installs");
+            assert!(!gpui_base::LayoutDirection::global(cx).is_rtl());
+        });
+    }
+
+    /// Why this matters: the startup returns before its window exists, so for a moment the app runs with no window. An
+    /// app that took that for "the last window closed" would quit at launch, and one that let the window appear before
+    /// its close was wired to quitting would, on a Mac, keep running with no window if closed right away.
+    ///
+    /// Specified: when the startup call returns there is no window and nothing quits on a close; the first code to see
+    /// the main window after it opened finds its close already wired. GPUI's test platform ignores a quit, so what the
+    /// wiring does is `closing_the_main_window_quits_and_closing_another_does_not`'s to show.
+    #[gpui::test]
+    fn the_windowless_moment_of_a_startup_ends_with_the_close_wired(cx: &mut TestAppContext) {
+        let opening = cx.update(|cx| {
+            let opening = start(startup_without_host_values(), cx).expect("the app state installs");
+            assert!(cx.windows().is_empty(), "the premise: still opening");
+            assert!(!desktop::quits_when_closed(cx), "no window to follow yet");
+            opening
+        });
+        // Not settled first: the answer arriving is the earliest anything outside the startup can use the window.
+        let main = cx
+            .foreground_executor()
+            .block_test(opening)
+            .expect("the main window opens");
+        cx.update(|cx| {
+            assert_eq!(cx.windows(), [main]);
+            assert!(desktop::quits_when_closed(cx), "its close quits the app");
+        });
+    }
+
     /// Nothing else runs the real startup sequence end to end (`run` needs the real platform), so a startup that
     /// fails, or opens a window too many or none, would otherwise first show in a launched app. Specifies that the whole
     /// startup, with every optional host value absent (no helm, no saved frame, no updater, no second launches, no
@@ -579,10 +709,7 @@ mod tests {
     /// sound player, and writes times in UTC.
     #[gpui::test]
     fn the_startup_opens_only_the_main_window_without_host_values(cx: &mut TestAppContext) {
-        let main = cx
-            .update(|cx| start(startup_without_host_values(), cx))
-            .expect("the startup succeeds with no host values");
-        cx.run_until_parked();
+        let main = opened(startup_without_host_values(), cx);
         cx.update(|cx| {
             let open: Vec<_> = cx
                 .windows()
@@ -656,9 +783,7 @@ mod tests {
             player: Some(player.clone()),
             ..startup_without_host_values()
         };
-        cx.update(|cx| start(startup, cx))
-            .expect("the startup succeeds with a player");
-        cx.run_until_parked();
+        opened(startup, cx);
         cx.update(|cx| {
             let installed = sounds::installed_player(cx).expect("a player is installed");
             assert!(Rc::ptr_eq(&installed, &player), "the host's own player");
@@ -677,9 +802,7 @@ mod tests {
             time_zone: Some(east),
             ..startup_without_host_values()
         };
-        cx.update(|cx| start(startup, cx))
-            .expect("the startup succeeds with a time zone");
-        cx.run_until_parked();
+        opened(startup, cx);
         let shown = cx.update(|cx| local_time::stamp(0, local_time::zone(cx)));
         assert_eq!(shown, "1970-01-01 03:00:00");
     }

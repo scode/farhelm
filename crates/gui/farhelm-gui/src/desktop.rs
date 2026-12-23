@@ -86,6 +86,12 @@ pub fn quit_when_closed(main: AnyWindowHandle, cx: &mut App) {
     when_closed(main, |cx| cx.quit(), cx);
 }
 
+/// Whether the main window's close quits the app yet, for the bootstrap's startup test.
+#[cfg(test)]
+pub(crate) fn quits_when_closed(cx: &App) -> bool {
+    cx.has_global::<QuitWhenClosed>()
+}
+
 /// Run `quit` when `main` closes, and only then: [`quit_when_closed`] with the quit passed in, because GPUI's test
 /// platform ignores a quit, so a test needs its own to see whether one was asked for.
 fn when_closed(main: AnyWindowHandle, quit: impl Fn(&mut App) + 'static, cx: &mut App) {

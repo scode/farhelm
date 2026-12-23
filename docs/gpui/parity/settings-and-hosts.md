@@ -1653,7 +1653,8 @@ Where the port does not match the old app, and why. Each stays until the work na
 - **The post-clone command saves over a stored carriage return.** The old field refused to save a nonblank command when
   the stored one held a carriage return, because a browser's text area turned it into a line feed before the draft saw
   it, and a save would have rewritten the command silently. GPUI Kit's multi-line field keeps a carriage return as it is
-  (gpui-base 0.9.1 strips line breaks only in single-line fields), so the guard has nothing to guard and is not ported.
+  (gpui-base 1.1.0 takes line breaks out only in single-line fields), so the guard has nothing to guard and is not
+  ported.
 - **The spare switch's documentation link sits on its own line** under its help, where the old one ended the help's last
   sentence: GPUI lays text out in blocks and has no inline flow for a control inside a paragraph. The extra line is one
   of the two causes of Checkouts' overflow (above).

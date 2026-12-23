@@ -687,10 +687,26 @@ struct AppTheme {
     preference: Preference,
     /// The last operating-system appearance reported to [`follow_system`] (or read at install).
     system: WindowAppearance,
-    /// The palette Kit and the windows were last told about. `None` forces the first [`apply`] to configure Kit.
+    /// The palette Kit and the windows were last told about. `None` makes the first [`apply`] tell them.
     applied: Option<&'static Palette>,
 }
 impl Global for AppTheme {}
+
+/// Give Kit Farhelm's theme before Kit's own `init` runs, so that Kit never looks for a default font on the machine.
+///
+/// Without a theme already in place, Kit's `init` starts from its default one and at once checks whether the default
+/// monospace font is installed. GPUI answers by falling back through a fixed list of common system fonts and panics
+/// when the machine has none of them. Farhelm draws only with the fonts it carries, so a Linux machine without those
+/// fonts must still start. Kit takes fonts named by the theme as they are and checks nothing, so both of Kit's fonts
+/// are named here. Kit's `init` keeps a theme it finds and applies its Light half; [`install`] then picks the mode.
+pub fn install_kit(cx: &mut App) {
+    let mut kit = Theme::default();
+    kit.font_family = crate::assets::UI_FONT.into();
+    kit.mono_font_family = crate::assets::TERMINAL_FONT.into();
+    kit.dark_theme = Rc::new(kit_config(&DARK));
+    kit.light_theme = Rc::new(kit_config(&LIGHT));
+    cx.set_global(kit);
+}
 
 /// Install the theme. The bootstrap calls this after Kit's own init and before any window opens, so the first frame
 /// already uses the resolved palette and Kit agrees with it (Kit's init picks Light on its own).
@@ -749,18 +765,12 @@ pub fn observe_window(window: &Window) -> Subscription {
 fn apply(cx: &mut App) {
     let theme = cx.global::<AppTheme>();
     let next = resolve(theme.preference, theme.system);
-    let first = theme.applied.is_none();
     if theme.applied == Some(next) {
         return;
     }
     cx.global_mut::<AppTheme>().applied = Some(next);
-    // Kit's theme, which Kit's own init installs ahead of this one in the bootstrap.
+    // Kit's theme, which [`install_kit`] puts in place ahead of this one in the bootstrap.
     if installed::<Theme>(cx).is_some() {
-        if first {
-            let kit = Theme::global_mut(cx);
-            kit.dark_theme = Rc::new(kit_config(&DARK));
-            kit.light_theme = Rc::new(kit_config(&LIGHT));
-        }
         let mode = if next.dark {
             ThemeMode::Dark
         } else {
@@ -773,9 +783,13 @@ fn apply(cx: &mut App) {
 
 /// Project one palette onto Kit's theme schema, so the Kit text input draws with the same tokens as Farhelm's own
 /// chrome. Kit keys this map omits fall back to Kit's defaults, which no Farhelm surface shows. The config also names
-/// Inter as Kit's font; Kit's default system face would otherwise differ from the rest of the window.
+/// Farhelm's own fonts, for the reason [`install_kit`] gives, and because Kit's default system face would differ from
+/// the rest of the window.
 fn kit_config(palette: &Palette) -> ThemeConfig {
     let hex = |token: Token| format!("#{:06x}", token.value);
+    // Kit paints the selection under the text in exactly the color it is given, so the accent goes in at 30%: opaque,
+    // it would put selected text on a solid accent block that the text color was not chosen for.
+    let selection = format!("{}4d", hex(palette.accent_fill));
     let colors = serde_json::json!({
         "background": hex(palette.well),
         "foreground": hex(palette.fg_0),
@@ -784,7 +798,7 @@ fn kit_config(palette: &Palette) -> ThemeConfig {
         "ring": hex(palette.accent),
         "caret": hex(palette.fg_0),
         "muted.foreground": hex(palette.fg_1),
-        "selection.background": hex(palette.accent_fill),
+        "selection.background": selection,
         "scrollbar.background": format!("#{:06x}00", palette.bg_1.value),
         "scrollbar.thumb.background": hex(palette.border),
         "scrollbar.thumb.hover.background": hex(palette.fg_1),
@@ -793,6 +807,7 @@ fn kit_config(palette: &Palette) -> ThemeConfig {
         "name": if palette.dark { "Farhelm Steel Dark" } else { "Farhelm Steel Light" },
         "mode": if palette.dark { "dark" } else { "light" },
         "font.family": crate::assets::UI_FONT,
+        "mono_font.family": crate::assets::TERMINAL_FONT,
         // The old stylesheet's `--radius-sm` and `--radius-md`, and its flat controls (Kit adds drop shadows otherwise).
         "radius": 3,
         "radius.lg": 4,
@@ -943,8 +958,28 @@ mod tests {
         for palette in [&DARK, &LIGHT] {
             let config = serde_json::to_value(kit_config(palette)).unwrap();
             assert_eq!(config["font.family"], crate::assets::UI_FONT);
+            assert_eq!(config["mono_font.family"], crate::assets::TERMINAL_FONT);
             assert_eq!(config["mode"], if palette.dark { "dark" } else { "light" });
         }
+    }
+
+    /// Why this matters: Kit draws a text field's selection in exactly the color the theme gives it. The plain accent
+    /// is opaque, which puts selected text on a solid block of a color its own was never checked against.
+    ///
+    /// Specified: in both appearances, the selection color Kit ends up with is the accent fill at about 30%.
+    #[gpui::test]
+    fn a_text_selection_is_a_wash_of_the_accent(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            install_kit(cx);
+            gpui_component::init(cx);
+            install(Preference::Dark, WindowAppearance::Dark, cx);
+            for (preference, palette) in [(Preference::Dark, &DARK), (Preference::Light, &LIGHT)] {
+                set_preference(preference, cx);
+                let selection = Theme::global(cx).selection;
+                assert!((selection.a - 0.3).abs() < 0.01, "alpha {}", selection.a);
+                assert_eq!(selection, color(palette.accent_fill).opacity(selection.a));
+            }
+        });
     }
 
     /// R-0TGP5, the appearance rule: an explicit choice ignores the system, System follows it.
@@ -966,6 +1001,7 @@ mod tests {
     #[gpui::test]
     fn the_palette_follows_choice_and_system(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
+            install_kit(cx);
             gpui_component::init(cx);
             install(Preference::System, WindowAppearance::Dark, cx);
             assert!(palette(cx).dark);

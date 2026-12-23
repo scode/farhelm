@@ -162,7 +162,7 @@ pub(crate) fn label_of(cx: &mut VisualTestContext, id: &str) -> Option<String> {
 
 pub(super) use crate::test_support::click_at;
 
-/// The menu items painted with a fill inside the element drawn under `menu`, by id, from a fresh frame's painted quads:
+/// The menu items painted with a fill inside the element drawn under `menu`, by id, from a fresh frame's painted boxes:
 /// the menu's one highlight, which [`crate::components::MenuItem`] paints from focus alone and only on an available
 /// item. Paint, not focus, because the old `menu-highlight.spec.ts` bug was a second fill under the resting pointer, so
 /// any opaque fill exactly on an item counts, whatever its color (a hover style's included), and an accent fill on no
@@ -172,18 +172,19 @@ pub(crate) fn lit(cx: &mut VisualTestContext, menu: &'static str) -> Vec<String>
     let nodes = frame(cx);
     let menu = test_support::bounds(cx, menu);
     let accent = cx.update(|_, cx| Background::from(theme::color(theme::palette(cx).accent_fill)));
-    let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+    let (scale, boxes) =
+        cx.update(|window, _| (window.scale_factor(), test_support::painted_boxes(window)));
     let menu = menu.scale(scale);
-    quads
+    boxes
         .iter()
-        .filter(|quad| menu.contains(&quad.bounds.origin) && !quad.background.is_transparent())
-        .filter_map(|quad| {
+        .filter(|painted| menu.contains(&painted.bounds.origin) && painted.fill.is_some())
+        .filter_map(|painted| {
             let item = nodes.iter().find(|node| {
-                node.role == Some(Role::MenuItem) && node.bounds.scale(scale) == quad.bounds
+                node.role == Some(Role::MenuItem) && node.bounds.scale(scale) == painted.bounds
             });
             match item {
                 Some(item) => item.element_id.as_ref().map(ToString::to_string),
-                None => (quad.background == accent).then(|| format!("{:?}", quad.bounds)),
+                None => (painted.fill == Some(accent)).then(|| format!("{:?}", painted.bounds)),
             }
         })
         .collect()

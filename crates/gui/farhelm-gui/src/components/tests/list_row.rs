@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use crate::components::{HoverHelp, ListRow, Role};
-use crate::test_support::{bounds, click, focused_id, keys, open, redraw};
+use crate::test_support::{bounds, click, focused_id, keys, open, painted_boxes, redraw};
 use crate::{focus, theme};
 
 use super::{tooltip, wait_hover_delay};
@@ -25,12 +25,13 @@ fn ring(cx: &mut VisualTestContext, id: &'static str) -> Option<Hsla> {
 /// border, so the border is what tells the ring apart.
 fn painted_ring(cx: &mut VisualTestContext, id: &'static str) -> Option<Hsla> {
     let row = bounds(cx, id);
-    let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+    let (scale, boxes) = cx.update(|window, _| (window.scale_factor(), painted_boxes(window)));
     let (row, width) = (row.scale(scale), px(2.).scale(scale));
-    quads
+    boxes
         .into_iter()
-        .find(|quad| quad.bounds == row && quad.border_widths.top == width)
-        .map(|quad| quad.border_color)
+        .filter(|painted| painted.bounds == row)
+        .find_map(|painted| painted.edges.filter(|(_, widths)| widths.top == width))
+        .map(|(color, _)| color)
 }
 
 /// GPUI's own "last input was the keyboard" flag for the window under test, which app code never reads

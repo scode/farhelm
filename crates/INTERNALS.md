@@ -44,7 +44,7 @@ The crate map, one line each (`scripts/spec-for --map` prints the full module tr
 - R-K4WGF: In the host list and desktop updater, which build is newer is decided by `farhelm_helm::build_is_newer`
   (upgrade-floor checks use R-DV5XJ and the installer keeps its own comparison).
 - R-M19G2: No dependency comes from a git source.
-- R-N5DRS: GPUI is pinned exactly to gpui-pre 0.3.12 and GPUI Kit to 0.9.1, with the lockfile committed (exception in
+- R-N5DRS: GPUI is pinned exactly to gpui 0.3.0 and GPUI Kit to 1.1.0, with the lockfile committed (exception in
   detail).
 - R-47XMQ: GPUI and GPUI Kit upgrades happen only at milestones, as a dedicated change.
 
@@ -154,7 +154,7 @@ enforced_by: lint:deny.toml::allow-git = [], lint:deny.toml::unknown-git = "deny
 
 ### R-N5DRS: Exact pins
 
-GPUI is pinned to gpui-pre 0.3.12 and GPUI Kit to 0.9.1 exactly, in the root `Cargo.toml`, with the lockfile committed.
+GPUI is pinned to gpui 0.3.0 and GPUI Kit to 1.1.0 exactly, in the root `Cargo.toml`, with the lockfile committed.
 
 Exception: the early macOS checks may force a change.
 

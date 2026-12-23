@@ -5585,19 +5585,18 @@ fn panning_a_reply_table_counts_as_attending_to_the_session(cx: &mut TestAppCont
 }
 
 /// R-VDCN9, R-DKAHM (with R-SSWX3): the session shortcuts and the tab chords wait out a composition only while it can
-/// still be one. Neither Kit's blur nor an editor that stops being drawn unmarks an input method's text, so marked text
-/// left in a direct agent's prompt editor the user tabbed away from, or one an ended run took off the screen, stays in
-/// the editor's state. Counted as a composition, it held back Rename, Delete and the tab chords for as long as the
-/// surface lived, and a hidden editor gives the user no way to commit or cancel it. A terminal already counted only
-/// marked text it holds with focus.
+/// still be one. An input method's marked text left in a direct agent's prompt editor once held back Rename, Delete and
+/// the tab chords for as long as the surface lived, after the user had tabbed away or an ended run had taken the editor
+/// off the screen, where nothing could commit or cancel it. GPUI Kit now commits the marked text as typed when the
+/// field loses focus, so nothing is left to hold a shortcut back, and the text the user composed is kept in the draft.
 ///
 /// Specified: with session a's direct-agent surface live beside live tab t1, and its editor focused and composing
-/// `日本`, the next-tab chord switches nothing. With Shift+Tab moving focus to the transcript's stop and the marked text
-/// still in the editor, the same chord shows t1. Back on the agent, with the editor focused and its marked text a
-/// composition again, the agent exits, which hides the editor and sends focus to the transcript's stop. The marked text
-/// is still there, and the next-tab chord shows t1; back on the agent, the Rename chord opens Rename.
+/// `日本`, the next-tab chord switches nothing. Shift+Tab, which moves focus to the transcript's stop, commits `日本` to
+/// the draft, and the same chord shows t1. Back on the agent, with the editor focused and composing `語` after it, the
+/// agent exits, which hides the editor and sends focus to the transcript's stop. That commits `語` too, and the next-tab
+/// chord shows t1; back on the agent, the Rename chord opens Rename.
 #[gpui::test]
-fn marked_text_left_in_an_unfocused_or_hidden_direct_agent_editor_blocks_no_shortcut(
+fn leaving_or_hiding_a_composing_direct_agent_editor_commits_the_text_and_blocks_no_shortcut(
     cx: &mut TestAppContext,
 ) {
     let (previous, next) = tab_chords();
@@ -5637,10 +5636,14 @@ fn marked_text_left_in_an_unfocused_or_hidden_direct_agent_editor_blocks_no_shor
         test_support::focused_id(window.cx).as_deref()
             == Some(crate::direct_agent::view::TRANSCRIPT_STOP_ID)
     };
-    let left_marked = |window: &mut Window<'_>| {
-        window
-            .cx
-            .update(|window, cx| editor.holds_marked_text(window, cx))
+    let committed = |window: &mut Window<'_>| {
+        window.cx.update(|window, cx| {
+            assert!(
+                !editor.holds_marked_text(window, cx),
+                "the composition ended"
+            );
+            editor.text(cx)
+        })
     };
 
     keys(window.cx, "shift-tab");
@@ -5648,24 +5651,27 @@ fn marked_text_left_in_an_unfocused_or_hidden_direct_agent_editor_blocks_no_shor
         on_transcript_stop(&mut window),
         "the premise: Shift+Tab moved focus to the transcript's stop"
     );
-    assert!(
-        left_marked(&mut window),
-        "the premise: the marked text stayed in the unfocused editor"
+    assert_eq!(
+        committed(&mut window),
+        "日本",
+        "leaving the editor kept the composed text as typed"
     );
     keys(window.cx, next);
     assert_eq!(
         window.chosen().as_deref(),
         Some("t1"),
-        "marked text in an unfocused editor does not hold the chord back"
+        "an editor left mid-composition does not hold the chord back"
     );
 
     keys(window.cx, previous);
     assert_eq!(window.chosen(), None, "the premise: back on the agent");
     window.cx.update(|window, cx| {
         assert!(
-            editor.is_composing(window, cx),
-            "the premise: refocused, the editor's marked text is a composition again"
+            editor.focus_handle(cx).is_focused(window),
+            "the premise: the editor has focus again"
         );
+        editor.compose_for_test(Some("語"), window, cx);
+        assert!(editor.is_composing(window, cx), "the premise: composing");
     });
     agent_says(
         &mut window,
@@ -5685,15 +5691,16 @@ fn marked_text_left_in_an_unfocused_or_hidden_direct_agent_editor_blocks_no_shor
         on_transcript_stop(&mut window),
         "the premise: focus left the hidden editor for the transcript's stop"
     );
-    assert!(
-        left_marked(&mut window),
-        "the premise: the marked text stayed in the hidden editor"
+    assert_eq!(
+        committed(&mut window),
+        "日本語",
+        "hiding the editor kept the composed text as typed"
     );
     keys(window.cx, next);
     assert_eq!(
         window.chosen().as_deref(),
         Some("t1"),
-        "marked text in a hidden editor does not hold the chord back"
+        "an editor hidden mid-composition does not hold the chord back"
     );
     keys(window.cx, previous);
     assert_eq!(window.chosen(), None, "the premise: back on the agent");

@@ -12,7 +12,7 @@ use gpui::{
 use super::wait_hover_delay;
 use crate::components::{Button, HoverHelp, OptionRow, Role, TextInput, TextInputState};
 use crate::layers::{self, TooltipSide};
-use crate::test_support::{bounds, center, check, click, frame, keys, open};
+use crate::test_support::{bounds, center, check, click, frame, keys, open, painted_boxes};
 use crate::theme;
 
 /// A selected option points past the whole list and keeps its own inverse ink in the ring.
@@ -196,12 +196,12 @@ fn the_selected_option_row_draws_the_fill_with_its_ink(cx: &mut TestAppContext) 
     );
 
     let picked = bounds(cx, "picked");
-    let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+    let (scale, boxes) = cx.update(|window, _| (window.scale_factor(), painted_boxes(window)));
     let accent = Background::from(theme::color(palette.accent_fill));
-    let filled: Vec<_> = quads
+    let filled: Vec<_> = boxes
         .iter()
-        .filter(|quad| quad.background == accent)
-        .map(|quad| quad.bounds)
+        .filter(|painted| painted.fill == Some(accent))
+        .map(|painted| painted.bounds)
         .collect();
     assert_eq!(
         filled,

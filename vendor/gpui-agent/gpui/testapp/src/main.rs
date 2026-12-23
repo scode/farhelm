@@ -1,3 +1,4 @@
+// Modified for Farhelm: changed or added by the patch layers in vendor/patches/gpui/ (vendor/README.md, "GPUI").
 //! A GPUI app with the things gpui-agent has to handle: buttons, a text field, a long
 //! scrolling list, a cached view, an overlay that covers a button, actions and probes.
 
@@ -296,60 +297,65 @@ fn main() {
             KeyBinding::new("ctrl-i", Increment, Some("TestApp")),
         ]);
         let bounds = Bounds::centered(None, size(px(480.), px(520.)), cx);
-        let window = cx
-            .open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    focus: false,
-                    titlebar: Some(gpui::TitlebarOptions {
-                        title: Some("gpui-agent testapp".into()),
-                        ..Default::default()
-                    }),
+        let opening = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                focus: false,
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some("gpui-agent testapp".into()),
                     ..Default::default()
-                },
-                |_, cx| {
-                    let name = cx.new(|cx| TextInput::new("Your name", cx));
-                    let footer = cx.new(|_| Footer);
-                    cx.new(|cx| {
-                        cx.observe(&name, |_, _, cx| cx.notify()).detach();
-                        TestApp {
-                            count: 0,
-                            selected: None,
-                            overlay: false,
-                            status: "nothing deleted".into(),
-                            file: "none".into(),
-                            checked: false,
-                            settings_opened: 0,
-                            name,
-                            footer,
-                            focus_handle: cx.focus_handle(),
-                        }
+                }),
+                ..Default::default()
+            },
+            |_, cx| {
+                let name = cx.new(|cx| TextInput::new("Your name", cx));
+                let footer = cx.new(|_| Footer);
+                cx.new(|cx| {
+                    cx.observe(&name, |_, _, cx| cx.notify()).detach();
+                    TestApp {
+                        count: 0,
+                        selected: None,
+                        overlay: false,
+                        status: "nothing deleted".into(),
+                        file: "none".into(),
+                        checked: false,
+                        settings_opened: 0,
+                        name,
+                        footer,
+                        focus_handle: cx.focus_handle(),
+                    }
+                })
+            },
+        );
+        // GPUI 0.3.0 opens windows asynchronously, so the rest of the setup waits for this one.
+        cx.spawn(async move |cx| {
+            let window = opening.await.unwrap();
+            cx.update(|cx| {
+                window
+                    .update(cx, |view, window, cx| {
+                        window.focus(&view.focus_handle, cx);
                     })
-                },
-            )
-            .unwrap();
-        window
-            .update(cx, |view, window, cx| {
-                window.focus(&view.focus_handle, cx);
-            })
-            .unwrap();
+                    .unwrap();
 
-        let app = window;
-        gpui_agent::probe(cx, "count", move |cx| {
-            serde_json::json!(app.read(cx).map(|view| view.count).ok())
-        });
-        gpui_agent::probe(cx, "settings_opened", move |cx| {
-            serde_json::json!(app.read(cx).map(|view| view.settings_opened).ok())
-        });
-        gpui_agent::probe(cx, "selected", move |cx| {
-            serde_json::json!(app.read(cx).ok().and_then(|view| view.selected))
-        });
-        gpui_agent::probe(cx, "name", move |cx| {
-            serde_json::json!(
-                app.read(cx)
-                    .ok()
-                    .map(|view| view.name.read(cx).text().to_string())
-            )
-        });
+                let app = window;
+                gpui_agent::probe(cx, "count", move |cx| {
+                    serde_json::json!(app.read(cx).map(|view| view.count).ok())
+                });
+                gpui_agent::probe(cx, "settings_opened", move |cx| {
+                    serde_json::json!(app.read(cx).map(|view| view.settings_opened).ok())
+                });
+                gpui_agent::probe(cx, "selected", move |cx| {
+                    serde_json::json!(app.read(cx).ok().and_then(|view| view.selected))
+                });
+                gpui_agent::probe(cx, "name", move |cx| {
+                    serde_json::json!(
+                        app.read(cx)
+                            .ok()
+                            .map(|view| view.name.read(cx).text().to_string())
+                    )
+                });
+            });
+        })
+        .detach();
     });
 }

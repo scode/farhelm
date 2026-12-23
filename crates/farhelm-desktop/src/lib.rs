@@ -358,8 +358,8 @@ fn bootstrap_with_login_path<T>(
 /// On Linux that path writes only to stderr, so the line reaches a terminal or the journal, not a launcher's user.
 ///
 /// Only a non-empty `WAYLAND_DISPLAY` counts, because that is the only thing GPUI picks Wayland by (`select_backend`
-/// in vendor/gpui-pre-linux/src/linux/display_connection.rs); an inherited `WAYLAND_SOCKET` alone is dropped unused
-/// when GPUI starts headless. `env` reads an environment variable, passed in so tests never change the process's
+/// in vendor/gpui_platform_linux/src/linux/display_connection.rs); an inherited `WAYLAND_SOCKET` alone is dropped
+/// unused when GPUI starts headless. `env` reads an environment variable, passed in so tests never change the process's
 /// environment.
 fn missing_wayland(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<String> {
     if !cfg!(target_os = "linux") {

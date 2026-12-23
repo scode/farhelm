@@ -371,8 +371,9 @@ impl DraftInput {
             },
         );
         if started.is_ok() {
-            // The text on screen must stay the text sent, and read-only keeps the caret and undo history where they
-            // are. `edited` still undoes an edit that was queued before this took effect.
+            // The text on screen must stay the text sent, and read-only keeps the caret where it is (Kit drops
+            // the undo history, see `TextInputState::set_read_only`). `edited` still undoes an edit that was queued
+            // before this took effect.
             field(view).input.set_read_only(true, cx);
         }
         started

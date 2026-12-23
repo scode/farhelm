@@ -686,6 +686,7 @@ impl Recipes {
                             .gap_x(px(8.))
                             .child(
                                 div()
+                                    .min_w_0()
                                     .font_family(crate::assets::TERMINAL_FONT)
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme::color(palette.fg_0))

@@ -17,13 +17,22 @@
 //!
 //! ## Line breaks
 //!
-//! Kit's single-line input drops line breaks. Its `InputState` removes every `\n` and `\r` from whatever is inserted
-//! (typing, an input method, a paste, `set_text`; `normalize_input` and `insert_clipboard` in gpui-base 0.9.1), and
-//! offers no hook to keep them: its paste hook can only swallow a paste or let Kit insert it, stripped. That is right
-//! for a filter, and wrong for a field whose value a supervisor judges. R-EGXWB refuses a supplied session title that
-//! holds a newline, and the old Rename field was a one-row textarea precisely so that a pasted line feed reached the
-//! supervisor, which refuses it, rather than being repaired by the client (`rename.rs` at reference commit
-//! `24bc0580`).
+//! Kit's single-line input never holds a line break. A paste turns each one into a space, as a browser's one-line field
+//! does, so two pasted lines stay two words; text that arrives any other way (typing, an input method, `set_text`)
+//! loses them, and tabs are dropped from both (`insert_clipboard` and `normalize_input` in gpui-base 1.1.0).
+//!
+//! The line end a value was copied with is the exception: this field leaves it out of the paste
+//! ([`paste_without_line_end`]). As a space at the end it would be invisible and wrong: a password would be refused with
+//! nothing but one more dot to show for it, and an SSH destination would be saved and never connect. It is done here
+//! rather than by trimming in each owner because a password may really end in a space.
+//!
+//! NOTE: On Wayland, text another program copied reaches Kit through its asynchronous read, which that hook does not
+//! see, so there it still arrives with the space. This is left alone while the Linux desktop app is unsupported.
+//!
+//! Dropping line breaks is right for a filter, and wrong for a field whose value a supervisor judges. R-EGXWB
+//! refuses a supplied session title that holds a newline, and the old Rename field was a one-row textarea precisely so
+//! that a pasted line feed reached the supervisor, which refuses it, rather than being repaired by the client
+//! (`rename.rs` at reference commit `24bc0580`).
 //!
 //! [`TextInputState::new_keeping_line_breaks`] is that field. It is Kit's `TextareaState` set up to behave as a single
 //! line, as the old field's stylesheet set up its textarea (`.rename-input` at the same commit): one row tall whatever
@@ -40,7 +49,8 @@
 //! packages, the post-clone command, the ntfy alert criteria or a feedback message. The old app's were `<textarea>`s with a drag-to-resize corner, which is not rebuilt (decided by the
 //! maintainer on 2026-11-13); instead the box grows with its text, from the rows its caller starts it at to
 //! [`GROWING_MAX_ROWS`], and then scrolls. Lines wrap softly at the box's width. Enter and Shift+Enter type a line
-//! break; it reports no [`TextInputEvent::Submitted`], so an editor saves it with its Save. Tab moves focus, as it did
+//! break, while Cmd+Enter on a Mac and Ctrl+Enter on Linux do nothing, since Kit always takes those for a submission;
+//! it reports no [`TextInputEvent::Submitted`], so an editor saves it with its Save. Tab moves focus, as it did
 //! out of the old textarea; a tab character pasted or set into the value stays in it, as do line breaks (R-FFS9P for
 //! the template prompt: "Newline and tab remain editable").
 //!
@@ -60,6 +70,9 @@
 //! lets the key go on, so [`TextInput`] stops Enter's key-down after the field has handled it, as it does for the
 //! field that keeps line breaks, or GPUI would type the key's line feed into the box. A Shift+Enter is reported to no
 //! subscriber.
+//!
+//! It stands on a surface that stays dark in Light appearance, so its owner also gives it the color its text draws in
+//! ([`TextInput::ink`]). Without one a field draws in the theme's foreground, whatever the text around it draws in.
 //!
 //! The composer takes its surface and line height from its owner. Set the enclosing row's line height for the
 //! size passed to [`TextInput::line_text_size`]. Leave room in the gutter on the left for Kit's XSmall padding.
@@ -95,9 +108,8 @@
 //!
 //! The text goes back to Kit rather than in through an edit of the field's own because Kit's paste does more than
 //! insert it: with several cursors (Alt+click) it puts one line of the clipboard at each cursor when the line and
-//! cursor counts match. It does that in a private method over a selection list Kit does not expose, so only Kit's own
-//! Paste handler can do it. The field lets exactly that one handed-back Paste past its interceptor; every other Paste
-//! still goes to the owner first.
+//! cursor counts match. It does that in a private method, which only Kit's own Paste handler reaches. The field lets
+//! exactly that one handed-back Paste past its interceptor; every other Paste still goes to the owner first.
 //!
 //! ## A held Enter
 //!
@@ -165,7 +177,7 @@ use std::rc::Rc;
 use farhelm_input_mapping::Platform;
 use gpui::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, EntityInputHandler as _,
-    FocusHandle, Focusable as _, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    FocusHandle, Focusable as _, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
     Pixels, RenderOnce, SharedString, Styled, Subscription, Window, div,
     prelude::FluentBuilder as _,
 };
@@ -191,11 +203,11 @@ pub enum TextInputEvent {
     /// The user changed the text: typed, deleted, pasted, undid. Raised only when the text differs from what it was at
     /// the last `Changed` or [`TextInputState::set_text`]: not by `set_text` itself, so a pushed value an editor puts
     /// in the field never counts as the user's edit, and not by an edit call that left the text as it was. Kit reports
-    /// a change on every edit call, including ones that change nothing (a pasted lone line feed, which the single-line
-    /// field strips), and an editor mirroring that into its draft would mark an untouched draft touched.
+    /// a change on every edit call, including ones that change nothing (a typed line feed, which the single-line
+    /// field drops), and an editor mirroring that into its draft would mark an untouched draft touched.
     ///
     /// The tests meet one such call on every Enter in the single-line field. GPUI's simulated keystrokes give Enter a
-    /// line feed as its typed character (gpui-pre 0.3.12's `Keystroke::with_simulated_ime`); Kit's single-line field
+    /// line feed as its typed character (gpui 0.3.0's `Keystroke::with_simulated_ime`); Kit's single-line field
     /// reports `Submitted` and lets the key go on, so GPUI hands the line feed to the field, which strips it and
     /// inserts nothing. In tests, Enter with text selected in that field therefore deletes the selection, which a real
     /// keyboard does not do on Linux, where Enter carries no typed character; what macOS sends back for it was not
@@ -219,7 +231,7 @@ pub enum TextInputEvent {
 /// Which of Kit's fields holds the text.
 #[derive(Clone)]
 enum Field {
-    /// Kit's single-line input, which strips line breaks.
+    /// Kit's single-line input, which holds no line breaks (see the module docs, "Line breaks").
     Line(Entity<InputState>),
     /// Kit's multi-line text area behaving as a single line, which keeps them (see the module docs, "Line breaks").
     Row(Entity<TextareaState>),
@@ -260,7 +272,7 @@ pub struct TextInputState(
 /// Where a paste the field handed to its owner ([`TextInput::on_paste`]) lands, taken as the user pasted, so that
 /// text the owner reads from the clipboard later goes in only if the user has not moved on since (R-5W6NH).
 ///
-/// Kit keeps its own document revision private (`paste_target` in gpui-base 0.9.1, which its own async paste checks),
+/// Kit keeps its own document revision private (`paste_target` in gpui-base 1.1.0, which its own async paste checks),
 /// so the field keeps one of its own: a count every state shares between its clones, moved by every change Kit
 /// reports (an edit, an undo, an input method's committed text), by Kit's blur, by [`TextInputState::set_text`] and
 /// by every paste the field hands over. A target holds while that count, the active selection, focus and
@@ -283,7 +295,7 @@ impl PasteTarget {
 
     /// Hand the paste back to Kit's own Paste, for text the owner leaves to the field, if the target still holds;
     /// answer whether Kit got it. Kit then pastes as it pastes anywhere (the module docs, "The composer"): one line per
-    /// cursor when the counts match, line breaks dropped in a single-line field, one edit that joins the undo history
+    /// cursor when the counts match, line breaks as spaces in a single-line field, one edit that joins the undo history
     /// and raises [`TextInputEvent::Changed`] when it changes the text, so an owner's draft follows it as it follows
     /// typing. A field that holds marked text is left alone too, since Kit would put the paste in place of the input
     /// method's composition.
@@ -375,15 +387,16 @@ impl TextInputState {
         }
     }
 
-    /// A new, empty single-line input state with Kit's right-click menu turned off. Line breaks inserted in any way
-    /// are dropped (see the module docs).
+    /// A new, empty single-line input state with Kit's right-click menu turned off. It never holds a line break: one
+    /// pasted inside the text becomes a space, one at its end is left out, and one set or typed is dropped (see the
+    /// module docs).
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         Self::line(false, window, cx)
     }
 
     /// A new, empty single-line input state whose text draws masked, for a secret the user types but nobody should
     /// read over their shoulder (the old `type="password"` fields: the ntfy access token). It is [`Self::new`]'s field
-    /// otherwise, with the same events, line-break stripping and right-click menu turned off.
+    /// otherwise, with the same events, treatment of line breaks and right-click menu turned off.
     pub fn new_masked(window: &mut Window, cx: &mut App) -> Self {
         Self::line(true, window, cx)
     }
@@ -470,7 +483,11 @@ impl TextInputState {
     /// Make the field read-only, or editable again. A read-only field keeps its look, focus, caret, selection and copy,
     /// and refuses only the user's edits; [`Self::set_text`] still replaces its text. For an editor whose value is
     /// being saved (the Rename editor holds its field read-only for the save's round trip, as the old app's field was
-    /// `readonly`), so the text on screen stays the text sent without the caret or the undo history being disturbed.
+    /// `readonly`), so the text on screen stays the text sent without the caret being disturbed.
+    ///
+    /// NOTE: Turning it on erases the undo history: Kit drops it for a read-only field and has no option to keep it. So
+    /// after a refused save the text is still there to correct, but Undo no longer reaches the edits made before it
+    /// (accepted by the maintainer, 2026-12-23).
     ///
     /// The flag lives here as well as in Kit's state because Kit's element puts its own `readonly` setting into the
     /// state every time it is drawn: set only on the state, it lasted until the next frame. [`TextInput`] draws the
@@ -525,17 +542,16 @@ impl TextInputState {
     /// single-key answers) must not act on keys the input method is still turning into text.
     ///
     /// Focus is part of the answer, as it is for a terminal (`AttachedTerminal::is_composing`): an input method talks
-    /// only to the focused field, and neither Kit's blur nor a field that stops being drawn unmarks the text, so marked
-    /// text left in a field that lost focus mid-composition is a leftover no key can be part of. Read without focus,
-    /// it would hold back the session shortcuts and a direct agent's answer keys for as long as the field lived
-    /// (R-VDCN9).
+    /// only to the focused field. Kit commits the marked text as typed when the field loses focus, but it does so from
+    /// GPUI's blur, which reaches a field only with the next frame drawn in an active window. Until then, and in a
+    /// window that is not active, the marked text is a leftover no key can be part of. Read without focus, it would
+    /// hold back the session shortcuts and a direct agent's answer keys (R-VDCN9).
     pub(crate) fn is_composing(&self, window: &mut Window, cx: &mut App) -> bool {
         self.focus_handle(cx).is_focused(window) && self.holds_marked_text(window, cx)
     }
 
-    /// Whether the field holds marked text, focused or not: the half of [`Self::is_composing`] that Kit stores, which
-    /// stays behind when the field loses focus or stops being drawn mid-composition. Tests read it to show that such a
-    /// leftover is really there before they check that it no longer counts.
+    /// Whether the field holds marked text, focused or not: the half of [`Self::is_composing`] that Kit stores, until
+    /// it commits the text once the field has lost focus. Tests read it to show whether a composition is still there.
     pub(crate) fn holds_marked_text(&self, window: &mut Window, cx: &mut App) -> bool {
         let marked = match &self.0 {
             Field::Line(input) => input.update(cx, |state, cx| state.marked_text_range(window, cx)),
@@ -573,7 +589,7 @@ impl TextInputState {
     /// Kit reports no change for it, but the text it would have gone into is gone.
     ///
     /// What [`TextInputEvent::Changed`] is judged against afterwards is the text the field then holds, not `text`: the
-    /// single-line field strips line breaks from what it is given (see the module docs).
+    /// single-line field strips line breaks and tabs from what it is given (see the module docs).
     pub fn set_text(&self, text: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
         let text: SharedString = text.into();
         match &self.0 {
@@ -849,6 +865,8 @@ pub struct TextInput {
     line_prefix: Option<AnyElement>,
     /// A decoration after a one-row field's text, such as the key cap on Settings search.
     line_suffix: Option<AnyElement>,
+    /// The color of the text, in place of the theme's foreground ([`TextInput::ink`]).
+    ink: Option<Hsla>,
     /// Whether the surrounding address field owns the well and its border.
     embedded: bool,
     /// Drawn with the warning outline ([`TextInput::invalid`]).
@@ -990,6 +1008,7 @@ impl TextInput {
             line_text_size: None,
             line_prefix: None,
             line_suffix: None,
+            ink: None,
             embedded: false,
             invalid: false,
             on_unselected_prefix: None,
@@ -1030,6 +1049,17 @@ impl TextInput {
     /// Let a prominently placed one-row field set its type size while ordinary inputs keep the shared form size.
     pub(crate) fn line_text_size(mut self, text_size: Pixels) -> Self {
         self.line_text_size = Some(text_size);
+        self
+    }
+
+    /// Draw the text in `ink` instead of the theme's foreground, for a field on a surface that does not follow the
+    /// theme: the prompt editor stands on the terminal's background, which stays dark in Light appearance, where the
+    /// theme's foreground is close to unreadable. It has to be said here because a field does not take the color of the
+    /// text around it. Kit sets the foreground on every field itself.
+    ///
+    /// NOTE: The caret and the selection keep the theme's colors, since Kit has no setting for them per field.
+    pub(crate) fn ink(mut self, ink: Hsla) -> Self {
+        self.ink = Some(ink);
         self
     }
 
@@ -1158,6 +1188,37 @@ fn hand_to_field(
 ) {
     handle.dispatch_action(action, window, cx);
     cx.stop_propagation();
+}
+
+/// Paste `copied` into a one-line field without the line end it was copied with, and answer whether that was done; a
+/// clipboard that does not end in a line break is left to Kit, as is one that holds nothing else.
+///
+/// Kit would turn that line end into a trailing space (the module docs, "Line breaks"). Only the end is touched: Kit
+/// joins the lines inside the text with spaces, so those are given to it the same way here, and a space the text really
+/// ends with stays.
+///
+/// `read_only` is the field's current flag. A save can set it before the next frame tells Kit, and Kit's `replace`
+/// writes into a read-only field, so a paste in that gap is dropped here.
+fn paste_without_line_end(
+    input: &Entity<InputState>,
+    read_only: bool,
+    copied: &gpui::ClipboardItem,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    if read_only {
+        return true;
+    }
+    let Some(text) = copied.text() else {
+        return false;
+    };
+    let value = text.trim_end_matches(['\r', '\n']);
+    if value.is_empty() || value.len() == text.len() {
+        return false;
+    }
+    let value = value.replace("\r\n", " ").replace(['\r', '\n'], " ");
+    input.update(cx, |input, cx| input.replace(value, window, cx));
+    true
 }
 
 impl RenderOnce for TextInput {
@@ -1368,11 +1429,18 @@ impl RenderOnce for TextInput {
         match self.state.0 {
             Field::Line(input) => wrapper.child(
                 Input::new(&input)
+                    .on_paste({
+                        let (input, read_only) = (input.clone(), self.state.2.clone());
+                        move |copied, window, cx| {
+                            paste_without_line_end(&input, read_only.get(), copied, window, cx)
+                        }
+                    })
                     .readonly(self.state.2.get())
                     .aria_label(self.label)
                     .bg(theme::color(palette.well))
                     .rounded(metrics::RADIUS_SM)
                     .text_size(self.line_text_size.unwrap_or(metrics::TEXT_MD))
+                    .when_some(self.ink, Styled::text_color)
                     .when_some(self.line_prefix, |input, prefix| {
                         input.prefix(line_adornment(prefix, handle.clone()))
                     })
@@ -1400,6 +1468,7 @@ impl RenderOnce for TextInput {
                     .readonly(self.state.2.get())
                     .aria_label(self.label)
                     .text_size(self.line_text_size.unwrap_or(metrics::TEXT_MD))
+                    .when_some(self.ink, Styled::text_color)
                     .line_height(metrics::RENAME_LINE_HEIGHT);
                 let input = if self.line_prefix.is_some() || self.line_suffix.is_some() {
                     // Kit's Textarea does not expose the input's adornment slots. Put them in one well around
@@ -1507,6 +1576,7 @@ impl RenderOnce for TextInput {
                         .with_size(Size::XSmall)
                         .line_height(window.line_height())
                         .text_size(self.line_text_size.unwrap_or(metrics::TEXT_MD))
+                        .when_some(self.ink, Styled::text_color)
                         .when(self.monospace, |area| {
                             area.font_family(crate::assets::TERMINAL_FONT)
                         }),
@@ -1523,6 +1593,7 @@ impl RenderOnce for TextInput {
                     .rounded(metrics::RADIUS_SM)
                     .text_size(metrics::TEXT_MD)
                     .line_height(metrics::GROWING_LINE_HEIGHT)
+                    .when_some(self.ink, Styled::text_color)
                     .when(self.monospace, |area| {
                         area.font_family(crate::assets::TERMINAL_FONT)
                     }),

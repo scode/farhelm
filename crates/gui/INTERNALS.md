@@ -70,8 +70,8 @@ enforced_by: review
 
 ### R-Q6PFX: Framework-free means no GPUI
 
-A framework-free GUI crate has no dependency on GPUI (`gpui-pre`) or GPUI Kit (`gpui-component`, `gpui-base`), so it can
-be tested without a window. Only the crates in the layering script's `GPUI_CRATES` (the app crate and the lint demo) may
+A framework-free GUI crate has no dependency on GPUI (`gpui`) or GPUI Kit (`gpui-component`, `gpui-base`), so it can be
+tested without a window. Only the crates in the layering script's `GPUI_CRATES` (the app crate and the lint demo) may
 reach them.
 
 enforced_by: check:scripts/check-crate-layering.py

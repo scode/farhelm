@@ -141,7 +141,8 @@ impl Editor {
         }
     }
 
-    /// The entry field's text and the value Save would use. GPUI Kit's field reports no accessible value.
+    /// The entry field's text and the value Save would use, read from the state: a masked field's accessible value is
+    /// its mask characters.
     #[cfg(test)]
     pub(in crate::settings) fn secret(&self, cx: &App) -> (String, String) {
         (

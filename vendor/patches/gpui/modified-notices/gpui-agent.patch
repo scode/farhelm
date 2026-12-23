@@ -17,7 +17,7 @@ index 116e03d..77d580d 100644
  //!
  //! One JSON object per line over a Unix socket. Coordinates are logical pixels in window space.
 diff --git a/gpui/Cargo.toml b/gpui/Cargo.toml
-index 1878a22..a86fd6b 100644
+index c72d6af..8310f7e 100644
 --- a/gpui/Cargo.toml
 +++ b/gpui/Cargo.toml
 @@ -1,3 +1,4 @@
@@ -26,7 +26,7 @@ index 1878a22..a86fd6b 100644
  resolver = "3"
  members = ["gpui-agent", "testapp"]
 diff --git a/gpui/gpui-agent/Cargo.toml b/gpui/gpui-agent/Cargo.toml
-index 4da08f9..ea15978 100644
+index 2ed6354..1456f72 100644
 --- a/gpui/gpui-agent/Cargo.toml
 +++ b/gpui/gpui-agent/Cargo.toml
 @@ -1,3 +1,4 @@
@@ -35,16 +35,16 @@ index 4da08f9..ea15978 100644
  name = "gpui-agent"
  version = "0.1.0"
 diff --git a/gpui/gpui-agent/src/compat.rs b/gpui/gpui-agent/src/compat.rs
-index 60889e1..8fb16ff 100644
+index ea2b0c5..9a0e68a 100644
 --- a/gpui/gpui-agent/src/compat.rs
 +++ b/gpui/gpui-agent/src/compat.rs
 @@ -1,3 +1,4 @@
 +// Modified for Farhelm: changed or added by the patch layers in vendor/patches/gpui/ (vendor/README.md, "GPUI").
  //! The calls whose shape differs between Zed's GPUI and the `gpui-pre 0.3.9` snapshot that
  //! gpui-kit 0.8 pins. The `gpui-pre-0-3-9` feature picks the older shape; `zed` and
- //! `gpui-pre-0-3-12` share the newer one.
+ //! `gpui-0-3-0` share the newer one.
 diff --git a/gpui/gpui-agent/src/lib.rs b/gpui/gpui-agent/src/lib.rs
-index 7401040..cc7fa18 100644
+index 5836160..f30d992 100644
 --- a/gpui/gpui-agent/src/lib.rs
 +++ b/gpui/gpui-agent/src/lib.rs
 @@ -1,3 +1,4 @@
@@ -53,7 +53,7 @@ index 7401040..cc7fa18 100644
  //!
  //! Call [`init`] once at startup. It does nothing unless the app was started with
 diff --git a/gpui/testapp/Cargo.toml b/gpui/testapp/Cargo.toml
-index 4a86acf..603f47c 100644
+index f6904b6..05bea06 100644
 --- a/gpui/testapp/Cargo.toml
 +++ b/gpui/testapp/Cargo.toml
 @@ -1,3 +1,4 @@
@@ -61,3 +61,21 @@ index 4a86acf..603f47c 100644
  [package]
  name = "gpui-agent-testapp"
  version = "0.1.0"
+diff --git a/gpui/testapp/src/input.rs b/gpui/testapp/src/input.rs
+index 0822e15..9e1a48f 100644
+--- a/gpui/testapp/src/input.rs
++++ b/gpui/testapp/src/input.rs
+@@ -1,3 +1,4 @@
++// Modified for Farhelm: changed or added by the patch layers in vendor/patches/gpui/ (vendor/README.md, "GPUI").
+ //! A text field, taken from GPUI's `examples/input.rs` (Apache-2.0) with its demo window removed.
+ 
+ use std::ops::Range;
+diff --git a/gpui/testapp/src/main.rs b/gpui/testapp/src/main.rs
+index 9e6b826..af56025 100644
+--- a/gpui/testapp/src/main.rs
++++ b/gpui/testapp/src/main.rs
+@@ -1,3 +1,4 @@
++// Modified for Farhelm: changed or added by the patch layers in vendor/patches/gpui/ (vendor/README.md, "GPUI").
+ //! A GPUI app with the things gpui-agent has to handle: buttons, a text field, a long
+ //! scrolling list, a cached view, an overlay that covers a button, actions and probes.
+ 

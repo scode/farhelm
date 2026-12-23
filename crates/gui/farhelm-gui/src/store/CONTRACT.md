@@ -495,6 +495,9 @@ The binding is `DraftInput`. It mirrors the user's edits into the draft, shows a
 follows it, is read-only while its save is in flight, and after a refused save takes up the last pushed value if the
 user had not touched it.
 
+Accepted gap: making the field read-only for a save erases its undo history, so after a refused save the text is still
+there but Undo does not reach the edits made before it.
+
 enforced_by: test:crates/gui/farhelm-gui/src/operations_tests.rs::a_bound_field_follows_pushes_until_the_user_types,
 test:crates/gui/farhelm-gui/src/operations_tests.rs::a_bound_field_is_read_only_and_shows_no_push_while_saving,
 test:crates/gui/farhelm-gui/src/operations_tests.rs::after_a_refused_save_only_an_untouched_field_takes_up_the_last_push,

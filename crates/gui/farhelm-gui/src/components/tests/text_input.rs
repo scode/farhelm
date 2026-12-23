@@ -303,6 +303,13 @@ fn a_growing_box_grows_with_its_lines_up_to_its_cap(cx: &mut TestAppContext) {
 
 // ---- The field that keeps line breaks -------------------------------------------------------------------------------
 
+/// Undo, as the platform's shortcut does in a text field.
+const UNDO: &str = if cfg!(target_os = "macos") {
+    "cmd-z"
+} else {
+    "ctrl-z"
+};
+
 /// Paste, as the platform's shortcut does in a text field.
 const PASTE: &str = if cfg!(target_os = "macos") {
     "cmd-v"
@@ -353,23 +360,24 @@ fn take(cx: &mut VisualTestContext, field: &gpui::Entity<Field>) -> (String, Vec
 }
 
 /// Why this matters: R-EGXWB refuses a supplied session title that holds a newline, and the refusal belongs to the
-/// supervisor. A field that quietly dropped a pasted line break would save "fixbug" for a pasted "fix\nbug": a title
+/// supervisor. A field that quietly repaired a pasted line break would save "fix bug" for a pasted "fix\nbug": a title
 /// the user never typed, saved without a word, which is what the old Rename field's textarea existed to prevent. The
 /// old field also stayed one row tall on purpose, rather than growing to show the pasted lines.
 ///
 /// Specification: a paste of "fix\nbug" into the field from `new_keeping_line_breaks` leaves exactly that text and
 /// reports one `Changed`, and the field stays as tall as before; the same paste into the single-line field leaves
-/// "fixbug" (the stripping this variant exists to avoid). `set_text` with a line break keeps it and reports nothing.
+/// "fix bug" (the repair this variant exists to avoid: Kit's one-line field pastes a line break as a space, as a
+/// browser's does). `set_text` with a line break keeps it and reports nothing.
 #[gpui::test]
 fn a_pasted_line_break_is_kept_in_a_field_that_stays_one_row(cx: &mut TestAppContext) {
     let (cx, fields) = open_fields(
         cx,
         &[
             ("kept", TextInputState::new_keeping_line_breaks),
-            ("stripped", TextInputState::new),
+            ("spaced", TextInputState::new),
         ],
     );
-    let (kept, stripped) = (&fields[0], &fields[1]);
+    let (kept, spaced) = (&fields[0], &fields[1]);
     let one_row = bounds(cx, "kept").size.height;
     cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("fix\nbug".into())));
 
@@ -386,12 +394,12 @@ fn a_pasted_line_break_is_kept_in_a_field_that_stays_one_row(cx: &mut TestAppCon
         "the field stayed one row"
     );
 
-    click(cx, "stripped");
+    click(cx, "spaced");
     keys(cx, PASTE);
     assert_eq!(
-        take(cx, stripped).0,
-        "fixbug",
-        "the single-line field strips the same paste"
+        take(cx, spaced).0,
+        "fix bug",
+        "the single-line field turns the same paste into one line"
     );
 
     cx.update(|window, cx| {
@@ -711,6 +719,65 @@ fn clipboard_arrives(cx: &mut VisualTestContext) -> usize {
     let answered = cx.answer_clipboard_reads();
     redraw(cx);
     answered
+}
+
+/// Why this matters: text is often copied together with the end of its line, and Kit pastes that line end into a
+/// one-line field as a space. Nobody sees it, least of all in a masked field, and it makes a right password wrong and
+/// an SSH destination unusable. The owner cannot trim a password, which may really end in a space.
+///
+/// Specified, for a plain and a masked one-line field: a line end after the copied text (LF, CRLF or several) is not
+/// pasted, a real space before it is, line breaks inside the text become spaces, and the paste replaces the selection.
+/// Each paste is one `Changed`, and one undo takes it back. A paste made after a save set the field read-only, but
+/// before a frame showed that, changes nothing. The growing box keeps the line end.
+#[gpui::test]
+fn a_one_line_field_leaves_out_the_line_end_a_value_was_copied_with(cx: &mut TestAppContext) {
+    let (cx, fields) = open_fields(
+        cx,
+        &[
+            ("line", TextInputState::new),
+            ("masked", masked),
+            ("area", growing_box),
+        ],
+    );
+    for (selector, field) in ["line", "masked"].into_iter().zip(&fields) {
+        for (copied, pasted) in [
+            ("secret\n", "secret"),
+            ("secret\r\n", "secret"),
+            ("secret\n\n", "secret"),
+            ("secret \n", "secret "),
+            ("two\r\nlines\n", "two lines"),
+            ("plain", "plain"),
+        ] {
+            set_field_text(cx, field, "replaced");
+            take(cx, field);
+            cx.update(|_, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.into()))
+            });
+            focus_field(cx, selector, field);
+            from_menu(cx, EditCommand::SelectAll);
+            keys(cx, PASTE);
+            assert_eq!(
+                take(cx, field),
+                (pasted.into(), vec![TextInputEvent::Changed]),
+                "{selector}: {copied:?}"
+            );
+        }
+        keys(cx, UNDO);
+        assert_eq!(take(cx, field).0, "replaced", "{selector}: undone at once");
+
+        cx.update(|window, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("late\n".into()));
+            field.read(cx).state.clone().set_read_only(true, cx);
+            window.dispatch_action(Box::new(gpui_component::input::Paste), cx);
+        });
+        redraw(cx);
+        assert_eq!(take(cx, field).0, "replaced", "{selector}: read-only");
+    }
+
+    cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("a line\n".into())));
+    focus_field(cx, "area", &fields[2]);
+    keys(cx, PASTE);
+    assert_eq!(take(cx, &fields[2]).0, "a line\n");
 }
 
 /// Why this matters: on Wayland another program's clipboard arrives through a pipe that program writes when it gets
