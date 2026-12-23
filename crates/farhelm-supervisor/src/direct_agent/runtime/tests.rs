@@ -1204,6 +1204,8 @@ fn a_transcript_replay_ends_the_viewers_attached_before_it() {
         child: None,
         continues_none: false,
         dropped_queue: Vec::new(),
+        dropped_config_overrides: None,
+        dropped_stderr_tail: None,
     };
     sync_viewers(&mut state);
     let mut before = state.viewers.subscribe();
@@ -2564,7 +2566,7 @@ fn a_core_reads_unknown_unless_its_host_is_connected() {
 ///
 /// Specified: a runtime whose core's agent advertised neither resume nor
 /// load answers that it continues no conversation, and still does, as does
-/// its `reading`, once that core was dropped for a host refused for good.
+/// its `reading`, once that core was retired for a host refused for good.
 #[test]
 fn a_dropped_core_still_says_its_agent_continues_no_conversation() {
     let mut core = core();
@@ -2583,10 +2585,242 @@ fn a_dropped_core_still_says_its_agent_continues_no_conversation() {
         handle.continues_no_conversation(),
         "premise: the agent continues none"
     );
-    drop_core_and_viewers(&handle.shared);
+    retire(&handle.shared, refused_for_good());
     assert!(handle.shared.state.lock().expect("state").core.is_none());
     assert!(handle.continues_no_conversation());
     assert!(handle.reading().continues_none);
+}
+
+/// The link of a runtime that will not try its host again although it
+/// answers: the other way, beside [`Link::Gone`], a run is retired.
+fn refused_for_good() -> Link {
+    Link::Unavailable {
+        reason: "its checkpoint was refused".to_string(),
+        stopped: Some(Stopped::Unusable),
+        run_id: None,
+    }
+}
+
+/// A handle serving `core` as a connected runtime does, its status
+/// published, for tests that then retire the run.
+fn serving(core: Core) -> DirectAgentHandle {
+    let handle = DirectAgentHandle::reporting(DirectStatus {
+        link: Link::Connected,
+        core: None,
+    });
+    handle.shared.state.lock().expect("state").core = Some(core);
+    refresh(&handle.shared);
+    handle
+}
+
+/// Why: a switch the agent accepted moments before its host died was lost
+/// with the run when no tick had saved it yet, and the next plain Restart
+/// went back to the older model without a word (R-K32D7, R-A6JEC). The
+/// store takes a pair only at a later position than the one it holds
+/// (R-ZRWZT), so the position has to survive with the choice.
+///
+/// Specified: retiring a run, for a host that is gone and for one refused
+/// for good, leaves the handle offering exactly the pair and position it
+/// offered before: an accepted switch's; the same one after a `/clear` the
+/// agent has not answered, and after one whose new conversation, with other
+/// settings, no checkpoint holds yet; and none for a run with no switch.
+#[test]
+fn a_retired_run_keeps_its_unsaved_model_choice() {
+    let clearing = || {
+        let mut core = switched_to_b();
+        core.on_input(DirectAgentInput::NewConversation, 6)
+            .expect("an idle session clears");
+        core.recorded_through(core.input_mark());
+        assert_eq!(core.settled_config_overrides(), None, "premise: clearing");
+        core
+    };
+    let opened_elsewhere = || {
+        let mut core = clearing();
+        stdout(
+            &mut core,
+            &agent_line(serde_json::json!({
+                "jsonrpc": "2.0", "id": 3, "result": {"sessionId": "s2", "configOptions": []}
+            })),
+            7,
+        );
+        assert!(core.opening_unsaved(), "premise: the switch is unsaved");
+        core
+    };
+    for link in [Link::Gone, refused_for_good()] {
+        for (name, core, model) in [
+            ("a switch", switched_to_b(), Some("b")),
+            ("a switch, then a clear", clearing(), Some("b")),
+            ("a clear not yet saved", opened_elsewhere(), Some("b")),
+            ("no switch", idle_with_history(), None),
+        ] {
+            let handle = serving(core);
+            let offered = handle.settled_config_overrides();
+            assert_eq!(
+                offered.as_ref().and_then(|pair| pair.model.as_deref()),
+                model,
+                "premise: {name}"
+            );
+            assert_eq!(
+                offered.as_ref().is_some_and(|pair| pair.accepted_at > 0),
+                model.is_some(),
+                "premise: {name} has a position to keep"
+            );
+            retire(&handle.shared, link.clone());
+            assert!(handle.shared.state.lock().expect("state").core.is_none());
+            assert_eq!(
+                handle.settled_config_overrides(),
+                offered,
+                "{name}, {link:?}"
+            );
+        }
+    }
+}
+
+/// Why: a launch that never started is often classified only after its
+/// host has gone, and its error quotes what the agent last wrote to stderr
+/// (R-NB4RF, R-2SM19). That text went with the run, so the error lost the
+/// only line saying why the agent failed.
+///
+/// Specified: a run that wrote two stderr lines gives both, in order,
+/// before and after it is retired, for a host that is gone and for one
+/// refused for good. A runtime that never held a run gives none, retired or
+/// not.
+#[test]
+fn a_retired_run_keeps_its_last_error_output() {
+    for link in [Link::Gone, refused_for_good()] {
+        let mut core = core();
+        core.begin(1);
+        let at = core.offset();
+        core.on_output(at, Stream::Stderr, b"first\nagent: cannot start\n", 2);
+        let handle = serving(core);
+        let expected = Some("first\nagent: cannot start");
+        assert_eq!(handle.stderr_tail_text().as_deref(), expected, "premise");
+        retire(&handle.shared, link.clone());
+        assert_eq!(handle.stderr_tail_text().as_deref(), expected, "{link:?}");
+
+        let empty = DirectAgentHandle::reporting(DirectStatus {
+            link: Link::Connecting,
+            core: None,
+        });
+        assert_eq!(empty.stderr_tail_text(), None);
+        retire(&empty.shared, link);
+        assert_eq!(empty.stderr_tail_text(), None);
+    }
+}
+
+/// Why: once the run is dropped, nothing publishes its status again, and
+/// everything later read about it (the conversation to save, its exit, the
+/// YOLO marker) comes from the last one published. That one can trail the
+/// run: a checkpoint makes a cleared conversation reportable just before a
+/// send fails, and the connection ends before the next publish (R-K32D7,
+/// R-BWGME).
+///
+/// Specified: a run whose cleared conversation was saved since its status
+/// was last published is retired. One change of the status then carries
+/// both the gone link and the run's final status, naming that conversation.
+/// With no run to drop, the published run status stays and only the link
+/// changes.
+#[test]
+fn retiring_a_run_publishes_its_final_status_with_the_link() {
+    let mut core = idle_with_history();
+    core.on_input(DirectAgentInput::NewConversation, 5)
+        .expect("an idle session clears");
+    core.recorded_through(core.input_mark());
+    stdout(&mut core, first_clear_answer(true), 6);
+    let handle = serving(core);
+    let published = |handle: &DirectAgentHandle| {
+        let status = handle.status();
+        status.core.expect("a published run").conversation
+    };
+    assert_eq!(published(&handle), None, "premise: withheld until saved");
+    let last = with_core(&handle, |core| {
+        core.recorded_through(core.input_mark());
+        core.status()
+    });
+    assert_eq!(last.conversation.as_deref(), Some("s2"), "premise: saved");
+    assert_eq!(published(&handle), None, "premise: not yet published");
+
+    let mut statuses = handle.subscribe_status();
+    statuses.borrow_and_update();
+    retire(&handle.shared, Link::Gone);
+    assert!(statuses.has_changed().expect("the runtime is there"));
+    let expected = DirectStatus {
+        link: Link::Gone,
+        core: Some(last),
+    };
+    assert_eq!(*statuses.borrow_and_update(), expected);
+
+    retire(&handle.shared, refused_for_good());
+    assert_eq!(
+        handle.status(),
+        DirectStatus {
+            link: refused_for_good(),
+            ..expected
+        }
+    );
+}
+
+/// What a status subscriber can see of the run at the very moment the
+/// runtime wakes it: a waker, so it runs inside the publish itself rather
+/// than whenever a scheduler gets to a waiting task.
+struct SeenWhenWoken {
+    shared: Arc<Shared>,
+    /// For each wake, whether a gone link could be read beside a run.
+    run_in_reach: Mutex<Vec<bool>>,
+}
+
+impl std::task::Wake for SeenWhenWoken {
+    fn wake(self: Arc<Self>) {
+        // Every reader of the run takes the state lock. Held here, it makes
+        // that reader wait until the step is over, so nothing is in reach.
+        let in_reach = match self.shared.state.try_lock() {
+            Ok(state) => state.core.is_some(),
+            Err(std::sync::TryLockError::WouldBlock) => false,
+            Err(std::sync::TryLockError::Poisoned(_)) => panic!("poisoned state"),
+        };
+        self.run_in_reach.lock().expect("seen").push(in_reach);
+    }
+}
+
+/// Why: the link used to read gone a moment before the run was dropped. A
+/// Restart decided in between saw an ended agent and carried the gone
+/// host's transcript, which a Restart must not (R-KTME5), or was refused
+/// over a conversation that would never be saved.
+///
+/// Specified: a status subscriber woken by a run's retirement never has the
+/// run in reach at that moment. What it then reads is a gone link, no
+/// transcript and no conversation, and the prompt the run still held.
+#[test]
+fn a_reader_woken_by_a_gone_host_never_finds_its_run() {
+    let mut core = idle_with_history();
+    queue_behind_question(&mut core);
+    let handle = serving(core);
+    assert!(
+        !handle.carried_run().transcript.is_empty(),
+        "premise: there is a transcript to find"
+    );
+    let seen = Arc::new(SeenWhenWoken {
+        shared: Arc::clone(&handle.shared),
+        run_in_reach: Mutex::default(),
+    });
+    let waker = std::task::Waker::from(Arc::clone(&seen));
+    let mut context = std::task::Context::from_waker(&waker);
+    let mut statuses = handle.subscribe_status();
+    let mut changed = std::pin::pin!(statuses.changed());
+    assert!(
+        changed.as_mut().poll(&mut context).is_pending(),
+        "premise: the subscriber is waiting"
+    );
+
+    retire(&handle.shared, Link::Gone);
+    assert!(changed.as_mut().poll(&mut context).is_ready());
+    assert_eq!(*seen.run_in_reach.lock().expect("seen"), [false]);
+    assert_eq!(handle.status().link, Link::Gone);
+    let carried = handle.carried_run();
+    assert!(carried.transcript.is_empty(), "{:?}", carried.transcript);
+    assert_eq!(carried.conversation, None);
+    let queued: Vec<_> = carried.queued.iter().map(|held| &held.text).collect();
+    assert_eq!(queued, ["held"]);
 }
 
 /// A core whose agent opened conversation `id` and is ready, for tests
@@ -3120,6 +3354,8 @@ fn shared_with_history() -> SharedState {
         child: None,
         continues_none: false,
         dropped_queue: Vec::new(),
+        dropped_config_overrides: None,
+        dropped_stderr_tail: None,
     };
     sync_viewers(&mut state);
     state
@@ -3294,22 +3530,11 @@ fn a_restart_carries_the_prompts_still_held() {
     handle.shared.state.lock().expect("state").core = Some(core);
     assert_eq!(held(handle.carried_run()), expected);
 
-    for link in [
-        Link::Gone,
-        Link::Unavailable {
-            reason: "its checkpoint was refused".to_string(),
-            stopped: Some(Stopped::Unusable),
-            run_id: None,
-        },
-    ] {
+    for link in [Link::Gone, refused_for_good()] {
         let mut core = idle_with_history();
         queue_behind_question(&mut core);
-        let handle = DirectAgentHandle::reporting(DirectStatus {
-            link: link.clone(),
-            core: None,
-        });
-        handle.shared.state.lock().expect("state").core = Some(core);
-        drop_core_and_viewers(&handle.shared);
+        let handle = serving(core);
+        retire(&handle.shared, link.clone());
         assert!(
             handle.shared.state.lock().expect("state").core.is_none(),
             "the premise: {link:?} dropped the core"
@@ -3356,8 +3581,8 @@ fn closing_a_runtime_that_refused_its_host_never_reports_its_agent_ended() {
         },
         core: Some(core.status()),
     });
-    // The runtime drops this core just after it publishes the refusal; a
-    // close in between still finds it.
+    // A runtime drops its core as it publishes the refusal. This one keeps
+    // it, so that `close_if` reads the exit from it.
     handle.shared.state.lock().expect("state").core = Some(core);
     cannot_tell(&handle.status());
 
@@ -4886,20 +5111,20 @@ fn an_attach_waits_for_the_cleared_conversation_to_be_saved() {
 /// shortly would be refused for good: the review of the first version of
 /// this gate found exactly that. The clear ended with the host, so the
 /// session goes on from the conversation it recorded, the way a core still
-/// still catching up when its host went does (R-BWGME, R-BQ832). An attach is told
+/// catching up when its host went does (R-BWGME, R-BQ832). An attach is told
 /// why the host cannot be served, not to try again.
 ///
 /// Specified: with a clear answered naming `s2` and no checkpoint accepted
 /// since, a handle whose link is connected carries `s2`, which an unnamed
 /// Restart of the recorded `s1` refuses as not recorded yet, to try again
-/// shortly, while one whose link is gone carries no conversation and no
-/// transcript, which it takes (both judged by
+/// shortly, while one retired because its host is gone carries no
+/// conversation and no transcript, which it takes (both judged by
 /// `restart_carry`, whose own test,
 /// `a_restarts_carried_transcript_matches_what_it_resumes`, pins those two
 /// answers), and bulk Replace's one `reading` names the same conversation
 /// though the published status names none; an attach to one gone says the
-/// host is gone, and one to a host that stopped being tried gives that
-/// reason, neither saying to attach again.
+/// host is gone, and one to a host refused for good gives that reason,
+/// neither saying to attach again.
 #[test]
 fn a_cleared_conversation_lost_with_its_host_lets_restart_go_on() {
     let gated = || {
@@ -4911,17 +5136,17 @@ fn a_cleared_conversation_lost_with_its_host_lets_restart_go_on() {
         assert!(core.opening_unsaved(), "the premise: the switch is unsaved");
         core
     };
-    let with_link = |link: Link| {
-        let handle = DirectAgentHandle::reporting(DirectStatus { link, core: None });
-        handle.shared.state.lock().expect("state").core = Some(gated());
+    let retired = |link: Link| {
+        let handle = serving(gated());
+        retire(&handle.shared, link);
         handle
     };
-    let connected = with_link(Link::Connected);
+    let connected = serving(gated());
     let carried = connected.carried_run();
     assert_eq!(carried.conversation.as_deref(), Some("s2"));
     assert_eq!(connected.reading().conversation.as_deref(), Some("s2"));
 
-    let gone = with_link(Link::Gone);
+    let gone = retired(Link::Gone);
     let carried = gone.carried_run();
     assert_eq!(carried.conversation, None);
     assert_eq!(gone.reading().conversation, None);
@@ -4933,11 +5158,7 @@ fn a_cleared_conversation_lost_with_its_host_lets_restart_go_on() {
         refusal.0
     );
 
-    let stopped = with_link(Link::Unavailable {
-        reason: "its checkpoint was refused".to_string(),
-        stopped: Some(Stopped::Unusable),
-        run_id: None,
-    });
+    let stopped = retired(refused_for_good());
     let refusal = stopped.attach().expect_err("stopped for good");
     assert!(
         refusal.0.contains("its checkpoint was refused") && !refusal.0.contains("shortly"),

@@ -1662,6 +1662,23 @@ impl Core {
         self.driver.settled_config_overrides()
     }
 
+    /// What this core offers for saving: its settled pair, or, while a clear
+    /// has none, the pair from before the clear ([`Self::before_clear`]).
+    fn offered_config_overrides(&self) -> Option<DirectConfigOverrides> {
+        self.settled_config_overrides()
+            .or_else(|| self.before_clear.clone())
+    }
+
+    /// The last lines the agent wrote to stderr, oldest first and joined
+    /// with newlines ([`DirectAgentHandle::stderr_tail_text`]).
+    fn stderr_tail_text(&self) -> String {
+        self.stderr_tail
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     /// Whether the user removed prompts from the queue in a step no
     /// checkpoint the host accepted holds yet
     /// ([`Self::unsaved_queue_change`]): viewers are shown nothing from
@@ -2679,18 +2696,30 @@ struct SharedState {
     /// reused since never passes for the child.
     child: Option<ProcessRoot>,
     /// Whether the core this runtime dropped, on finding its host unusable
-    /// for good or gone ([`drop_core_and_viewers`]), knew its agent
+    /// for good or gone ([`retire`]), knew its agent
     /// continues no conversation. Such a runtime never adopts a host again,
     /// so this stays what that core knew, and the session list keeps not offering
     /// Restart (R-3XDE5) rather than offer one only to refuse it.
     continues_none: bool,
-    /// The prompts the core this runtime dropped ([`drop_core_and_viewers`])
+    /// The prompts the core this runtime dropped ([`retire`])
     /// still held for its agent. Nothing sends them once the host is gone
     /// or refused for good, and no driver drops them with a warning, since
     /// no exit record is read; a later Restart names each in the new run's
     /// transcript instead (R-ACCKR; [`DirectAgentHandle::carried_run`]), as
     /// it does for a run whose core it closes. Empty until a core is dropped.
     dropped_queue: Vec<QueuedPrompt>,
+    /// The model and effort the core this runtime dropped ([`retire`])
+    /// would have offered for saving, with the position its agent accepted
+    /// them at. A switch can be accepted and its host die before a tick has
+    /// saved it, and the next plain Restart must still use it (R-K32D7).
+    /// `None` until a core is dropped, and when that core had none.
+    dropped_config_overrides: Option<DirectConfigOverrides>,
+    /// The last error output of the core this runtime dropped ([`retire`]),
+    /// as [`DirectAgentHandle::stderr_tail_text`] gives it. A launch that
+    /// never started is often classified only after its host has gone, and
+    /// its error still quotes the agent (R-NB4RF). `None` until a core is
+    /// dropped.
+    dropped_stderr_tail: Option<String>,
     /// The agent host's own process as this runtime adopted it: the peer of
     /// the connection whose `Info` carried this session's tag (`serve`),
     /// pinned to its start identity. `None` before the first adoption, or
@@ -2831,6 +2860,8 @@ impl DirectAgentHandle {
                 child: config.pinned_child,
                 continues_none: false,
                 dropped_queue: Vec::new(),
+                dropped_config_overrides: None,
+                dropped_stderr_tail: None,
                 host: None,
             }),
             status,
@@ -2865,6 +2896,8 @@ impl DirectAgentHandle {
                 child: None,
                 continues_none: false,
                 dropped_queue: Vec::new(),
+                dropped_config_overrides: None,
+                dropped_stderr_tail: None,
                 host: None,
             }),
             status: watch::channel(status).0,
@@ -2890,17 +2923,19 @@ impl DirectAgentHandle {
         self.shared.status.send_replace(status);
     }
 
-    /// Only the published core can supply settings for Restart. During
-    /// adoption the checkpoint can be behind a switch already committed
-    /// to the store, so `serve` keeps the recovering core private until
-    /// catch-up. A gap can still hide that switch, so the store also
-    /// compares acceptance positions. A missing value leaves any stored
-    /// settings in place.
+    /// The settings to save for Restart: the published core's, or, once its
+    /// host is gone or refused for good, what that core last offered
+    /// (`SharedState::dropped_config_overrides`). During adoption the
+    /// checkpoint can be behind a switch already committed to the store, so
+    /// `serve` keeps the recovering core private until catch-up. A gap can
+    /// still hide that switch, so the store also compares acceptance
+    /// positions. A missing value leaves any stored settings in place.
     pub(crate) fn settled_config_overrides(&self) -> Option<DirectConfigOverrides> {
         let state = self.shared.state.lock().expect("direct agent state lock");
-        let core = state.core.as_ref()?;
-        core.settled_config_overrides()
-            .or_else(|| core.before_clear.clone())
+        match state.core.as_ref() {
+            Some(core) => core.offered_config_overrides(),
+            None => state.dropped_config_overrides.clone(),
+        }
     }
 
     /// The capture claim serializes writers across the store call. Drop
@@ -2954,18 +2989,17 @@ impl DirectAgentHandle {
     /// The last lines the agent wrote to stderr, oldest first and joined
     /// with newlines: what a never-started launch's error quotes for a
     /// directly integrated agent, whose agent host has no screen (R-NB4RF,
-    /// R-2SM19). `None` while the runtime holds no core (before its first
-    /// adoption, say). The tail is bounded by the runtime's own line limits.
+    /// R-2SM19). It outlives the host: a run dropped because its host is gone
+    /// or refused for good keeps its text
+    /// (`SharedState::dropped_stderr_tail`). `None` while the runtime has
+    /// never held a core (before its first adoption, say). The tail is
+    /// bounded by the runtime's own line limits.
     pub(crate) fn stderr_tail_text(&self) -> Option<String> {
         let state = self.shared.state.lock().expect("direct agent state lock");
-        let core = state.core.as_ref()?;
-        Some(
-            core.stderr_tail
-                .iter()
-                .map(String::as_str)
-                .collect::<Vec<_>>()
-                .join("\n"),
-        )
+        match state.core.as_ref() {
+            Some(core) => Some(core.stderr_tail_text()),
+            None => state.dropped_stderr_tail.clone(),
+        }
     }
 
     /// The root Stop, Restart and Delete sweep this agent's process tree
@@ -3279,7 +3313,6 @@ impl DirectAgentHandle {
             continues_none: (view.as_ref())
                 .map_or(state.continues_none, |view| view.continues_no_conversation),
             conversation: match core {
-                Some(core) if core.opening_unsaved() && status.link == Link::Gone => None,
                 Some(_) => view.and_then(|view| view.conversation),
                 None => (status.core.as_ref()).and_then(|core| core.conversation.clone()),
             },
@@ -3314,41 +3347,26 @@ impl DirectAgentHandle {
     /// here: `serve` installs a core only once it has caught up, or once its
     /// output waits for room (`INTERNALS.md`, R-K32D7).
     ///
-    /// A cleared conversation not yet saved whose host is gone is carried
-    /// as its held prompts alone: no transcript and no conversation. Nothing will ever
-    /// checkpoint that core again, so naming the conversation would refuse
-    /// every unnamed Restart (and, in [`Self::reading`], a bulk replace) with "try again shortly"
-    /// for good. The clear ended with the host, as one a reconnect rebuilds
-    /// in the old conversation does (R-BWGME), and the session goes on
-    /// from the conversation it recorded
+    /// A cleared conversation not yet saved goes with its host, since the
+    /// core does: [`retire`] drops it in the step that marks the host gone,
+    /// so no reader finds a gone host's core. Naming that conversation would
+    /// refuse every unnamed Restart (and, in [`Self::reading`], a bulk
+    /// replace) with "try again shortly" for good, as nothing will ever
+    /// checkpoint it. The clear ended with the host, as one a reconnect
+    /// rebuilds in the old conversation does (R-BWGME), and the session goes
+    /// on from the conversation it recorded
     /// (`service::core::direct_agents::restart_carry`).
     pub(crate) fn carried_run(&self) -> CarriedRun {
         let state = self.shared.state.lock().expect("direct agent state lock");
-        let nothing = CarriedRun {
-            transcript: Vec::new(),
-            conversation: None,
-            queued: Vec::new(),
-        };
         match state.core.as_ref() {
-            // The prompts the clear held went with the host too, so they
-            // are still named as not delivered.
-            Some(core) if core.opening_unsaved() => match self.shared.status.borrow().link {
-                Link::Gone => CarriedRun {
-                    queued: core.driver.queued_prompts(),
-                    ..nothing
-                },
-                Link::Connecting
-                | Link::Connected
-                | Link::Unavailable { .. }
-                | Link::Closed { .. } => core.carried_run(),
-            },
             Some(core) => core.carried_run(),
             // A core dropped with its host (gone, or refused for good)
             // carries no transcript (R-KTME5), but the prompts it still held
             // never went and nothing else names them.
             None => CarriedRun {
+                transcript: Vec::new(),
+                conversation: None,
                 queued: state.dropped_queue.clone(),
-                ..nothing
             },
         }
     }
@@ -3511,15 +3529,12 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
             Ended::Gone => {
                 // Nothing serves the host any more, so no event will reach
                 // its viewers again: they end now and attach again to be
-                // told the host is gone (R-05KGH, R-ZE9PQ). The link moves
-                // first, so an attach that comes between is refused rather
-                // than handed a channel about to end. The core goes with
+                // told the host is gone (R-05KGH, R-ZE9PQ). The core goes with
                 // them: a Restart of a session whose host is gone carries
                 // no transcript (R-BQ832; `service/core/host_launch`
                 // `CONTRACT.md`, R-KTME5), only a warning for each prompt
                 // the core still held (`SharedState::dropped_queue`).
-                set_link(&shared, Link::Gone);
-                drop_core_and_viewers(&shared);
+                retire(&shared, Link::Gone);
                 return;
             }
             Ended::Unusable {
@@ -3536,9 +3551,7 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
                 // recorded, and any witnessed exit for the launch's hold wait
                 // (R-PZH2F). The refusal makes everything but an error read
                 // authoritative Unknown, after a close too (R-N0Z5E).
-                // The link moves first, so an attach that comes between is
-                // refused with this reason rather than told to retry.
-                set_link(
+                retire(
                     &shared,
                     Link::Unavailable {
                         reason,
@@ -3546,7 +3559,6 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
                         run_id,
                     },
                 );
-                drop_core_and_viewers(&shared);
                 wait_closed(&shared).await;
                 set_closed(&shared);
                 return;
@@ -3587,25 +3599,46 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
     }
 }
 
-/// End the runtime's service of its core for good: the core goes, and the
-/// viewers' channel is replaced, which ends every receiver of the old one.
-/// For a host the runtime will never read again; the published status is
-/// left as it was. What a later read still needs from the core is kept
-/// apart: whether its agent continues no conversation, and the prompts it
-/// still held, for a Restart to name.
-fn drop_core_and_viewers(shared: &Shared) {
-    let mut state = shared.state.lock().expect("direct agent state lock");
-    state.continues_none = state
-        .core
-        .as_ref()
-        .is_some_and(Core::continues_no_conversation);
-    state.dropped_queue = state
-        .core
-        .as_ref()
-        .map(|core| core.driver.queued_prompts())
-        .unwrap_or_default();
-    state.core = None;
-    end_receivers(&mut state);
+/// End the runtime's service of its core for good, for a host it will never
+/// read again (gone, or refused for good): `link` says why. The core goes,
+/// the viewers' channel is replaced, which ends every receiver of the old
+/// one, and the link is published, all as one step under the state lock.
+///
+/// One step, because readers decide on the pair: a gone link says the agent
+/// ended and there is no transcript to carry (R-KTME5), so one that found
+/// the link gone beside a core still held could restart onto the transcript
+/// of a run that is over. An attach takes the same lock, so it is served by
+/// the running core or refused with `link`'s reason, never handed a channel
+/// about to end.
+///
+/// What a later read still needs from the core is kept in [`SharedState`]:
+/// whether its agent continues no conversation, the prompts it still held
+/// for a Restart to name, the model and effort it had not yet had saved, and
+/// its last error output. The published status gets the core's final report
+/// in the same update as the link: the core can have moved on since it was
+/// last published (a checkpoint making a cleared conversation reportable
+/// just before a send failed), and nothing publishes it again. With no core
+/// to drop, all of these stay as they are.
+///
+/// The state lock is taken before the watch, the order [`publish_status`]
+/// documents.
+fn retire(shared: &Shared, link: Link) {
+    let mut guard = shared.state.lock().expect("direct agent state lock");
+    let state = &mut *guard;
+    let last = state.core.take().map(|core| {
+        state.continues_none = core.continues_no_conversation();
+        state.dropped_queue = core.driver.queued_prompts();
+        state.dropped_config_overrides = core.offered_config_overrides();
+        state.dropped_stderr_tail = Some(core.stderr_tail_text());
+        core.status()
+    });
+    end_receivers(state);
+    shared.status.send_modify(|status| {
+        status.link = link;
+        if last.is_some() {
+            status.core = last;
+        }
+    });
 }
 
 /// Replace the viewers' channel, which closes every receiver of the old
@@ -3647,6 +3680,9 @@ async fn wait_closed(shared: &Shared) {
     }
 }
 
+/// Publish a link that leaves the core as it is: one still trying its host,
+/// which keeps its core for the reconnect, or a closed one. A runtime that
+/// gives its host up goes through [`retire`] instead.
 fn set_link(shared: &Shared, link: Link) {
     shared.status.send_if_modified(|status| {
         let changed = status.link != link;
