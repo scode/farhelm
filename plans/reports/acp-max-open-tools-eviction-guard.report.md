@@ -90,3 +90,71 @@ it to run more than 256 tools at once isn't practical.
 - The user-facing text review was skipped because this change adds no text in the app. The warning's wording landed with
   the plan for lost output (#6002), whose text review ran on that change, though nothing could show this warning until
   now.
+
+### Landing
+
+#### What else landed
+
+This plan landed alone. Two others reached main after the version it was built on: the question before deleting marked
+sessions with open tabs (`bulk-delete-open-tabs-confirm`, #6027) and the new name of the agent this plan is about
+(`rename-antigravity-farhelm`, #6029). Neither touches permission requests. The rebase had no conflicts.
+
+The second one means that the agent the report calls Antigravity (ACP) is now Antigravity (Farhelm). I changed the name
+in this plan's release notes draft to match. The rule and the code of this plan don't use the name.
+
+#### The landing's review
+
+One reviewer checked the rebased change against the specs, for bugs, and for how it works together with the two plans
+above. It found nothing to fix. Apart from the name in the release notes draft, the landing changed nothing in the plan.
+The landing changed no text in the app, so no wording review was needed.
+
+The executor's report still stands, except that its test runs were made before the rebase and it skipped the end-to-end
+tests. The suites under Checks ran on the rebased code, and include the end-to-end tests of this kind of agent. The
+executor's runs with the protection deliberately broken were not repeated.
+
+#### Leftover
+
+The executor left three points open in its report, and all three still stand.
+
+- **The protection doesn't start while `/clear` is running.** If Farhelm forgets a tool in that short time, a later
+  request about it can show only a short title and still offer Allow. A message too long to read has the same gap, where
+  the request can also show an older command. I left this for the executor's reason: you approved the rule for a session
+  that is ready and not running a `/clear`, and widening a rule about permissions is your decision. The executor
+  wouldn't cover the forgotten tool on its own, because it is so rare, but would cover it together with the too-long
+  message if you agree to that one. I recommend covering both, in one small plan.
+- **A damaged message about a tool can still lead to a request with old or missing details that offers Allow.** The
+  executor left it, and so did I, because it has its own plan in the queue (`lost-tool-details`).
+- **A forgotten tool's row keeps saying "running" until you Restart the session.** If the agent reports the tool from
+  the start again, it gets a second row, which departs from the rule that a running tool keeps its row (R-5B6V2). The
+  executor left it because this plan is only about permission requests and the rows behaved this way before. I agree
+  that it needs no follow-up.
+
+#### Checks
+
+Checks run now, on Linux, on commit 10e34522, which is the rebased plan.
+
+- The supervisor's whole library suite, `cargo nextest run -p farhelm-supervisor --lib`; 2218 passed, and the 12 others
+  are ignored by design (run d962b1bb-e025-491a-a790-a32cb0e18009).
+- The end-to-end tests of agents that Farhelm draws itself,
+  `cargo nextest run -p farhelm --test e2e -E 'test(/^direct_agents::/)'`; 30 passed, one of which skipped itself
+  because this machine has no zsh, so starting such an agent under a zsh login shell went unchecked (run
+  677b543a-72c9-4102-97f7-1be33cf8f2d1).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python3 -B scripts/spec-for check`, `python -B scripts/check-test-sleeps.py` with the
+  isolated interpreter, `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 scripts/check-agents-md.py` and `python3 -B scripts/test-gui-agent.py` passed.
+
+Not a clean pass: `dprint check` (Markdown formatting), run on the documents this plan changes, complains about the
+archive of triage decisions, but only about entries that were there before this plan. I left them alone because archived
+records are not reformatted.
+
+Reused: none.
+
+Skipped:
+
+- The app and helm suites, the reference pictures and the smoke test. The change is inside the supervisor's handling of
+  one agent's messages and changes no message to the app and no saved format.
+- A test with the real Antigravity. Getting it to run more than 256 tools at once isn't practical.
+- A Mac. The plan adds nothing that runs only there.
+- On-demand CI. Landing does not require it.
