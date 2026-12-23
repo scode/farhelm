@@ -122,6 +122,10 @@ use farhelm_proto::direct_agent::{
 use super::pan::TableId;
 use super::table::{self, Align};
 
+/// Compiled for its own tests until the rows are drawn from it.
+#[cfg(test)]
+mod work;
+
 /// How many body lines an open drawer shows before it says how many more there are: the design's "edits capped at ~12
 /// lines".
 pub(crate) const DRAWER_LINES: usize = 12;
@@ -208,6 +212,13 @@ pub(crate) struct ToolCall {
     elapsed: Option<Duration>,
     /// Position of the latest start or update in event order. The drawer stays where the start put it.
     reported: u64,
+    /// This start reported a call that was already running, whose earlier drawer stays where it was. Remember it here:
+    /// a Restart closes both drawers, after which they'd look like two calls that finished.
+    repeated: bool,
+    /// The user rejected this call's permission request. It stays with the call when a Restart lets the new run use
+    /// the ID for another. Within a run the ID is all there is to go by, so where an older supervisor gave two calls
+    /// one ID (R-5B6V2) a rejection of either marks both.
+    refused: bool,
 }
 
 /// What the agent has reported about the work in progress. An announced call may still be pending.
@@ -263,14 +274,19 @@ pub(crate) enum Item {
     Notice { kind: NoticeKind, text: String },
     /// Events lost to the supervisor's bound.
     Gap { omitted: Option<u64> },
-    /// Breaks up adjacent reads and thoughts across turns without adding a row to scrollback.
-    TurnStarted,
+    /// Breaks up adjacent reads and thoughts across turns without adding a row to scrollback. The turn is named so that
+    /// its end is only ever paired with its own start.
+    TurnStarted { turn: u64 },
     /// The end of a turn, with why it ended.
     TurnFinished {
         turn: u64,
         stop_reason: StopReason,
         /// A gap can invalidate a span even when the turn's original start is known.
         elapsed: Option<Duration>,
+        /// Output was lost while the turn ran, so what the transcript holds of it may not be all it did. A viewer that
+        /// attached before the end can know that after the gap or the notice about it is gone from the history
+        /// (R-6A50T).
+        uncertain: bool,
     },
     /// The agent process ended.
     Exited {
@@ -324,8 +340,8 @@ pub(crate) struct Transcript {
     seen_asks: HashMap<String, PermissionRequest>,
     /// The calls whose permission request the user answered with a reject option, by stream ID, as folds are keyed
     /// (R-5B6V2). They are kept apart from the drawers because the answer can come before the call's first start, and
-    /// because a repeated start makes a new drawer. A trim forgets an ID once no item holds it any more
-    /// ([`Transcript::prune_refusals`]).
+    /// because a repeated start makes a new drawer. They are the current run's alone, since the next one can use the
+    /// IDs again. A trim forgets an ID once no item holds it any more ([`Transcript::prune_refusals`]).
     refused: HashSet<String>,
     /// Prompts the supervisor accepted and holds until the agent can take them, oldest first, with their ids: the
     /// snapshot's `queued_prompts`, then the whole list each live `QueueUpdated` gives (R-6A50T, R-ACCKR). The
@@ -361,9 +377,8 @@ pub(crate) struct Transcript {
     /// The net rows fold changes have added, in all: see [`Transcript::fold_rows`]. Kept across rebuilds, like
     /// `trimmed_rows`.
     fold_rows: isize,
-    /// Each member's item slot carries the group's choice. A trim moves the slots with their items, and a
-    /// snapshot rematches them by stream ID. Legacy IDs can occur in more than one group (R-5B6V2).
-    groups: HashMap<usize, bool>,
+    /// The user's choices about exploration groups, on every member.
+    groups: SlotFolds,
     /// Replay has no intermediate draws. Measure only live finishes and propagate group choices once after replay.
     replaying: bool,
     since_draw: SinceDraw,
@@ -385,6 +400,122 @@ struct ItemRows {
     attachments: Vec<Range<usize>>,
     /// The body toggle survives expansion and collapse. Its old offset may now point into the body.
     toggle: Option<usize>,
+}
+
+/// Fold choices about stretches of the flat transcript, on the slot of every item in them.
+///
+/// A stretch isn't an item of its own and has no name to keep a choice under. Its items do, so each carries the choice:
+/// a trim moves the slots along with the items, a snapshot matches them again by identity, and whichever member is left
+/// brings the choice back. What makes an item a member is the caller's business, so that different kinds of group can
+/// keep their choices the same way without sharing them.
+#[derive(Debug, Default)]
+struct SlotFolds(HashMap<usize, bool>);
+
+impl SlotFolds {
+    /// The uninterrupted stretch starting at `start` and what the user chose for it. Conflicting choices keep separate
+    /// headings even if an intervening call finishes late. An item that is no member is a stretch of its own.
+    fn stretch(
+        &self,
+        start: usize,
+        limit: usize,
+        member: impl Fn(usize) -> bool,
+    ) -> (Range<usize>, Option<bool>) {
+        let mut choice = None;
+        let mut end = start;
+        while end < limit && member(end) {
+            if let Some(&open) = self.0.get(&end) {
+                if choice.is_some_and(|previous| previous != open) {
+                    break;
+                }
+                choice = Some(open);
+            }
+            end += 1;
+        }
+        (start..end.max(start + 1), choice)
+    }
+
+    /// A stretch must have either one choice on every member or none on any. Otherwise cutting its first
+    /// member could pull the undecided tail into a neighbor with the opposite choice. Restore this invariant
+    /// after every operation that changes membership, including replay, before trimming.
+    fn inherit(&mut self, mut range: Range<usize>, member: impl Fn(usize) -> bool) {
+        if self.0.is_empty() {
+            return;
+        }
+        while !range.is_empty() {
+            let (run, choice) = self.stretch(range.start, range.end, &member);
+            range.start = run.end;
+            if let Some(open) = choice {
+                self.set(run, open);
+            }
+        }
+    }
+
+    fn set(&mut self, run: Range<usize>, open: bool) {
+        self.0.extend(run.map(|index| (index, open)));
+    }
+
+    /// Drop the slots in `doomed`, which is sorted, and move the later ones down as their items move.
+    fn trim(&mut self, doomed: &[usize]) {
+        self.0 = self
+            .0
+            .drain()
+            .filter_map(|(index, open)| {
+                // A surviving item's new slot is its old one less the number removed before it.
+                doomed
+                    .binary_search(&index)
+                    .err()
+                    .map(|removed| (index - removed, open))
+            })
+            .collect();
+    }
+
+    /// Every occurrence of each item that can be matched again after a replay, oldest first, with its choice.
+    fn by_identity(&self, items: &[Item]) -> HashMap<FoldKey, Vec<Option<bool>>> {
+        let mut choices = HashMap::<FoldKey, Vec<Option<bool>>>::new();
+        if !self.0.is_empty() {
+            for (index, item) in items.iter().enumerate() {
+                if let Some(key) = identity(item) {
+                    choices
+                        .entry(key)
+                        .or_default()
+                        .push(self.0.get(&index).copied());
+                }
+            }
+        }
+        choices
+    }
+
+    /// Put the choices of [`SlotFolds::by_identity`] on the items of a replay. Legacy IDs can occur in more than one
+    /// group (R-5B6V2), and a snapshot keeps a suffix, so match repeated starts from the newest end: a cut before the
+    /// last occurrence then never hands it the choice from a different group under the same ID.
+    fn rematched(mut choices: HashMap<FoldKey, Vec<Option<bool>>>, items: &[Item]) -> Self {
+        let mut folds = Self::default();
+        if choices.is_empty() {
+            return folds;
+        }
+        for (index, item) in items.iter().enumerate().rev() {
+            if let Some(open) = identity(item)
+                .and_then(|key| choices.get_mut(&key)?.pop())
+                .flatten()
+            {
+                folds.0.insert(index, open);
+            }
+        }
+        folds
+    }
+}
+
+/// What names a thought or a call to the next replay as well as to this one. A thought of no known turn has nothing of
+/// the kind: its ordinal counts from wherever the history was cut (R-W4Y0S).
+fn identity(item: &Item) -> Option<FoldKey> {
+    match item {
+        Item::Tool(call) => Some(FoldKey::Tool(call.id.clone())),
+        Item::Thought {
+            key: key @ FoldKey::Thought { turn: Some(_), .. },
+            ..
+        } => Some(key.clone()),
+        _ => None,
+    }
 }
 
 /// The retained slots of all three vectors must agree. Items added since the last draw have no drawn slot yet.
@@ -470,19 +601,7 @@ impl Transcript {
 
     /// Start over from `snapshot`, keeping only the user's fold choices.
     fn rebuild(&mut self, snapshot: DirectAgentSnapshot) {
-        // A snapshot keeps a suffix. Match repeated starts from the newest end so a cut before the
-        // last occurrence never hands it the choice from a different group under the same legacy ID.
-        let mut choices = HashMap::<String, Vec<Option<bool>>>::new();
-        if !self.groups.is_empty() {
-            for (index, item) in self.items.iter().enumerate() {
-                if let Item::Tool(call) = item {
-                    choices
-                        .entry(call.id.clone())
-                        .or_default()
-                        .push(self.groups.get(&index).copied());
-                }
-            }
-        }
+        let choices = self.groups.by_identity(&self.items);
         *self = Transcript {
             folds: std::mem::take(&mut self.folds),
             tool_folds: std::mem::take(&mut self.tool_folds),
@@ -509,13 +628,7 @@ impl Transcript {
             self.add(event);
         }
         self.replaying = false;
-        for (index, item) in self.items.iter().enumerate().rev() {
-            if let Item::Tool(call) = item
-                && let Some(Some(open)) = choices.get_mut(&call.id).and_then(Vec::pop)
-            {
-                self.groups.insert(index, open);
-            }
-        }
+        self.groups = SlotFolds::rematched(choices, &self.items);
         self.inherit_groups(0..self.items.len());
         self.plan = snapshot.plan;
         self.meta = snapshot.meta;
@@ -569,17 +682,7 @@ impl Transcript {
         remove_slots(&mut self.items, &doomed);
         remove_slots(&mut self.occurrences, &doomed);
         self.run_start -= doomed.partition_point(|&at| at < self.run_start);
-        self.groups = self
-            .groups
-            .drain()
-            .filter_map(|(index, open)| {
-                // A surviving item's new slot is its old one less the number removed before it.
-                doomed
-                    .binary_search(&index)
-                    .err()
-                    .map(|removed| (index - removed, open))
-            })
-            .collect();
+        self.groups.trim(&doomed);
         let after = self.projected_len(0..end - doomed.len());
         self.trimmed_rows = self
             .trimmed_rows
@@ -682,6 +785,19 @@ impl Transcript {
         if lost {
             self.last_gap = self.event_number;
             self.forget_tool_starts();
+        }
+        // The supervisor sends this notice with a `TurnUncertain`, which only the viewers attached at the time get. The
+        // notice stays in the history, so take it for both, or a viewer that attaches once the turn is over would
+        // trust an end the others don't.
+        if matches!(
+            &event,
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::OutputLost,
+                ..
+            }
+        ) && let Some(active) = &mut self.turn
+        {
+            active.uncertain = true;
         }
         let separator = matches!(&event, DirectAgentOutput::Notice { kind: NoticeKind::Info, text } if text == RESTART_SEPARATOR);
         // A launch turn can start reasoning before the transition to ready. Neither that transition nor a plan
@@ -792,13 +908,17 @@ impl Transcript {
                 // The supervisor leaves repeats undated. A supplied start belongs to a new call
                 // even if it shares an ID with a legacy drawer (R-5B6V2).
                 let mut start = started_at_ms.filter(|&ms| ms != 0);
+                let mut repeated = false;
                 if let Some(index) = self.latest_tool(&id)
                     && let Item::Tool(previous) = &mut self.items[index]
                     && previous.outcome.is_none()
                 {
                     start = start.or(previous.started_at_ms.take());
+                    repeated = true;
                 }
                 self.push(Item::Tool(ToolCall {
+                    repeated,
+                    refused: self.refused.contains(&id),
                     id,
                     kind,
                     title,
@@ -914,7 +1034,7 @@ impl Transcript {
                     uncertain: false,
                 });
                 self.last_started = self.turn;
-                self.push(Item::TurnStarted);
+                self.push(Item::TurnStarted { turn });
             }
             DirectAgentOutput::TurnUncertain { turn } => {
                 // Continuity can be lost without a visible gap. Keep the original start for fold identity.
@@ -929,10 +1049,10 @@ impl Transcript {
                 stop_reason,
                 finished_at_ms,
             } => {
-                let start = self
-                    .turn
-                    .take_if(|active| active.turn == turn)
-                    .filter(|active| !active.uncertain)
+                let active = self.turn.take_if(|active| active.turn == turn);
+                let uncertain = active.is_some_and(|active| active.uncertain);
+                let start = active
+                    .filter(|_| !uncertain)
                     .map(|active| active.started_at_ms);
                 let elapsed = duration(start, finished_at_ms);
                 // A thought after it belongs to no turn seen, not to an older one whose start was.
@@ -946,6 +1066,7 @@ impl Transcript {
                     turn,
                     stop_reason,
                     elapsed,
+                    uncertain,
                 });
             }
             DirectAgentOutput::SessionMetaUpdated(meta) => self.meta = meta,
@@ -959,6 +1080,7 @@ impl Transcript {
                 // snapshot's own turn, applied after its replay, still wins (see `rebuild`). Nor can the earlier
                 // run's waiting requests be answered now, and the new run can reuse their IDs, so their records go
                 // too: kept, they would name the earlier request in the line a new run's answer leaves (R-F20D9).
+                // The same goes for the calls the user rejected, each of which has its rejection marked on it by now.
                 // A snapshot's waiting requests are the new run's, recorded after its replay.
                 if separator {
                     self.run_start = self.items.len();
@@ -967,6 +1089,7 @@ impl Transcript {
                     self.last_started = None;
                     self.asks.clear();
                     self.seen_asks.clear();
+                    self.refused.clear();
                 }
             }
             // The user reads why their prompt was refused where any other warning about their input shows.
@@ -1079,6 +1202,9 @@ impl Transcript {
     /// out of sight. Nothing takes a refusal back, not even a later request for the same call that is allowed: an open
     /// drawer is the safe side.
     ///
+    /// Mark every drawer the call has in this run, and remember the ID for one that hasn't started yet. An earlier run's
+    /// call under the same ID was another call.
+    ///
     /// The answer can arrive after the command completed and folded. The rows that brings back are a fold change, not
     /// new output (R-Q76YA). A replay measures nothing, as with a finish ([`Transcript::rebuild`]).
     fn refuse(&mut self, id: &str) {
@@ -1088,6 +1214,14 @@ impl Transcript {
             self.drawer_runs(&FoldKey::Tool(id.to_owned()))
         };
         self.refold(runs, |this| {
+            let run_start = this.run_start.min(this.items.len());
+            for item in &mut this.items[run_start..] {
+                if let Item::Tool(call) = item
+                    && call.id == id
+                {
+                    call.refused = true;
+                }
+            }
             this.refused.insert(id.to_owned());
         });
     }
@@ -1308,44 +1442,19 @@ impl Transcript {
         start..end
     }
 
-    /// The uninterrupted stretch starting here. Conflicting choices keep separate headings even if an intervening
-    /// call finishes late. A singleton contributes just its ordinary drawer, retaining any choice for future growth.
+    /// The exploration group starting here with its choice. A singleton contributes just its ordinary drawer, retaining
+    /// any choice for future growth.
     fn stretch(&self, start: usize, limit: usize) -> (Range<usize>, Option<bool>) {
-        let mut choice = None;
-        let mut end = start;
-        while end < limit && self.member(end).is_some() {
-            if let Some(&open) = self.groups.get(&end) {
-                if choice.is_some_and(|previous| previous != open) {
-                    break;
-                }
-                choice = Some(open);
-            }
-            end += 1;
-        }
-        (start..end.max(start + 1), choice)
+        self.groups
+            .stretch(start, limit, |index| self.member(index).is_some())
     }
 
-    /// A stretch must have either one choice on every member or none on any. Otherwise cutting its first
-    /// member could pull the undecided tail into a neighbor with the opposite choice. Restore this invariant
-    /// after every operation that changes membership, including replay, before trimming.
-    fn inherit_groups(&mut self, mut range: Range<usize>) {
-        if self.groups.is_empty() {
-            return;
-        }
-        while !range.is_empty() {
-            let (run, choice) = self.stretch(range.start, range.end);
-            range.start = run.end;
-            if let Some(open) = choice {
-                self.set_group(run, open);
-            }
-        }
-    }
-
-    /// Group disclosure never changes the folds of the individual drawers.
-    fn set_group(&mut self, run: Range<usize>, open: bool) {
-        for index in run {
-            self.groups.insert(index, open);
-        }
+    /// [`SlotFolds::inherit`] for exploration groups.
+    fn inherit_groups(&mut self, range: Range<usize>) {
+        // Membership is read off the items and never off the choices, so they can be set aside while they change.
+        let mut groups = std::mem::take(&mut self.groups);
+        groups.inherit(range, |index| self.member(index).is_some());
+        self.groups = groups;
     }
 
     /// The member may have moved since the click. If it left, even a unique remaining match by
@@ -1373,7 +1482,7 @@ impl Transcript {
                 self.tool_folds
                     .get(&call.id)
                     .copied()
-                    .unwrap_or_else(|| default_open(call, self.refused.contains(&call.id))),
+                    .unwrap_or_else(|| default_open(call)),
             ),
             Item::Thought { key, .. } => Some(self.folds.get(key).copied().unwrap_or(false)),
             _ => None,
@@ -1408,7 +1517,8 @@ impl Transcript {
             };
             let run = self.affected_run(group.start);
             let before = self.projected_len(run.clone());
-            self.set_group(group, !drawn_open);
+            // Group disclosure never changes the folds of the individual drawers.
+            self.groups.set(group, !drawn_open);
             self.fold_rows += row_delta(before, self.projected_len(run));
         } else {
             let owner = match key {
@@ -1615,14 +1725,17 @@ impl Transcript {
                 },
             ) => false,
             Some(_) => true,
-            None => {
-                self.exited
-                    || matches!(
-                        self.phase,
-                        Some(DirectAgentPhase::Failed | DirectAgentPhase::SessionLost)
-                    )
-            }
+            None => self.closed(),
         }
+    }
+
+    /// Whether nothing more can come from the current run's agent, so whatever it left open stays without an end.
+    fn closed(&self) -> bool {
+        self.exited
+            || matches!(
+                self.phase,
+                Some(DirectAgentPhase::Failed | DirectAgentPhase::SessionLost)
+            )
     }
 
     /// Count the rows at one slot on either side of a fold change.
@@ -1754,14 +1867,9 @@ impl Transcript {
                 let mut title_lines = layout_lines(&call.title).into_iter();
                 let title = title_lines.next().unwrap_or_default();
                 // A lost session can leave a drawer without a finish. No live clock survives it.
-                let closed = self.exited
-                    || matches!(
-                        self.phase,
-                        Some(DirectAgentPhase::Failed | DirectAgentPhase::SessionLost)
-                    );
                 let timing = match call.outcome {
                     Some(_) => call.elapsed.map(Timing::Tool),
-                    None if closed => None,
+                    None if self.closed() => None,
                     None => call.started_at_ms.map(Timing::ToolStarted),
                 };
                 rows.push(
@@ -1826,7 +1934,7 @@ impl Transcript {
                     }
                 },
             )),
-            Item::TurnStarted => {}
+            Item::TurnStarted { .. } => {}
             Item::TurnFinished {
                 stop_reason,
                 elapsed,
@@ -1869,19 +1977,18 @@ fn row_delta(before: usize, after: usize) -> isize {
     after.cast_signed() - before.cast_signed()
 }
 
-/// Whether a call's drawer is open until the user chooses otherwise (R-F20D9), with `refused` saying whether they
-/// rejected its permission request. Anything unfinished or failed is open.
+/// Whether a call's drawer is open until the user chooses otherwise (R-F20D9). Anything unfinished or failed is open.
 ///
 /// A command folds on the harness's word that it completed, which is not a claim that it succeeded: the stream has no
 /// exit status, and the row says so ([`tool_stat`]). Never look for one in the title or the output (R-K9N6P). A
 /// cancelled command stays open, whereas a cancelled read or search folds, though it never joins a group.
-fn default_open(call: &ToolCall, refused: bool) -> bool {
+fn default_open(call: &ToolCall) -> bool {
     if matches!(call.outcome, None | Some(ToolOutcome::Failed)) {
         return true;
     }
     match call.kind {
         ToolKind::Read | ToolKind::Search | ToolKind::Fetch | ToolKind::Think => false,
-        ToolKind::Execute => refused || call.outcome != Some(ToolOutcome::Completed),
+        ToolKind::Execute => call.refused || call.outcome != Some(ToolOutcome::Completed),
         ToolKind::Edit | ToolKind::Delete | ToolKind::Move | ToolKind::Other => true,
     }
 }
@@ -2146,7 +2253,10 @@ fn item_bytes(item: &Item) -> usize {
                     Answer::Withdrawn => 0,
                 }
         }
-        Item::Gap { .. } | Item::TurnStarted | Item::TurnFinished { .. } | Item::Exited { .. } => 0,
+        Item::Gap { .. }
+        | Item::TurnStarted { .. }
+        | Item::TurnFinished { .. }
+        | Item::Exited { .. } => 0,
     }
 }
 
@@ -3705,6 +3815,36 @@ mod tests {
         t.apply(prompt("p"));
         assert_eq!(drawers(&t), [false; 0], "the premise: the drawer went");
         assert!(t.refused.is_empty());
+    }
+
+    /// Why: an older supervisor can use a call's ID again after a Restart (R-5B6V2). The command it then names isn't the
+    /// one the user said no to.
+    ///
+    /// Spec: a refused command stays open after a Restart, while one that completes under its ID in the new run folds.
+    /// A refusal in the new run leaves the earlier run's command as it was. A replay agrees.
+    #[test]
+    fn a_refusal_ends_with_its_run() {
+        let run = || vec![command("x"), ended("x", ToolOutcome::Completed)];
+        let reject = || vec![ask_about_x(), answer(Some("reject"))];
+        for (events, open) in [
+            (
+                [run(), reject(), vec![restarted()], run()].concat(),
+                [true, false],
+            ),
+            (
+                [run(), vec![restarted()], run(), reject()].concat(),
+                [false, true],
+            ),
+        ] {
+            let mut live = Transcript::default();
+            for event in &events {
+                live.apply(event.clone());
+            }
+            assert_eq!(drawers(&live), open);
+            let mut replayed = Transcript::default();
+            replayed.apply(snapshot(events));
+            assert_eq!(drawers(&replayed), open);
+        }
     }
 
     /// Interrupted work must stay visible, and a hidden notice or an ordinary turn end still breaks adjacency
