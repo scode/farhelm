@@ -14,6 +14,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-19 (R-JS8RW, R-4TX2C): The maintainer approved showing bounded, escaped stderr and exit status for non-secret
   commands and structural settings parse errors with line and column in host details and credential replacement replies.
   File contents and secret values stay private. Source is decision 3 of the redaction-audit plan.
+- 2026-12-22 (R-5QXB1): The maintainer decided that the warning names the agent also when the launch credentials file
+  can't be written after a failed legacy cleanup. Source is the second planning page of the clear-withheld-credentials
+  plan.
 
 ## Protocol and schema changes
 

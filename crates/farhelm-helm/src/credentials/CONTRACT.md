@@ -165,8 +165,9 @@ R-..." adds only what this module does past that product rule.
   keys: for Claude any stamp other than Cleared counts, while for Codex only an Endpoint stamp counts and an Absent
   stamp leaves settings alone.
 - R-CN0ND: A host with no legacy stamp records Cleared directly, preserving its image settings.
-- R-5QXB1: A failed legacy cleanup keeps its stamp for retry and withholds that agent's entry; the other agent and
-  GitHub still proceed, and the warning names the agent.
+- R-5QXB1: A failed legacy cleanup keeps its stamp for retry and withholds that agent's entry, rewriting or removing the
+  launch credentials file even when its contents are unknown; the other agent and GitHub still proceed unless that write
+  fails. The warning names the agent even then, except that a pass that times out reports only the timeout.
 - R-17FTZ: Before replacing agent settings the uploader compares the destination with what it read; on a mismatch it
   re-reads and merges once, then warns without recording delivery.
 - R-6ATJ8: A save that lands between the final comparison and the replacement can be overwritten (accepted).
@@ -569,7 +570,8 @@ test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::claude_
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::endpoint_lookup_failures_preserve_the_shared_file_and_fail_dependent_pushes,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::stamped_claude_cleanup_gates_only_its_launch_environment
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::stamped_claude_cleanup_gates_only_its_launch_environment,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_launch_write_keeps_the_cleanup_warning
 
 ### R-6X9Q3: Warnings are ordered by attempt
 
@@ -643,7 +645,9 @@ uses the replaced name.
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::stamped_claude_cleanup_gates_only_its_launch_environment,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::codex_cleanup_failure_preserves_the_claude_slot,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::failed_claude_cleanup_still_removes_a_retired_launch_token
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::failed_claude_cleanup_still_removes_a_retired_launch_token,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::failed_cleanups_after_a_take_over_still_remove_the_launch_file,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_launch_write_keeps_the_cleanup_warning
 
 ### R-17FTZ: Concurrent settings edits
 

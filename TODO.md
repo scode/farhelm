@@ -81,10 +81,6 @@ The entries below come from the
 [2026-12-22 improvement assessment](lore/2026-12-22-structural-improvement-assessment.md), which holds the evidence, the
 constraints and the larger designs that were rejected. Item numbers refer to it.
 
-- **Always clear old agent credentials from a host.** When removing settings left by an older version fails, Farhelm can
-  skip the write that would have replaced the old credentials, so they stay on the host. Item 1. Plan:
-  `plans/queue/clear-withheld-credentials.md`.
-
 - **Fix four small gaps in how the helm handles hosts and launches.** New host states must not be allowed to run setup
   or update by default. Farhelm's own Codex options must keep working when Custom flags contain `--`. Emptying a host's
   checkout Trash must hold off idle suspend. Importing a configuration file must limit how far it unpacks and refuse
