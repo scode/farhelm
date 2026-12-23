@@ -4746,11 +4746,14 @@ impl SessionEntry {
 /// entry's construction sites.
 #[derive(Clone)]
 pub(crate) struct RunCells {
-    /// This run is a direct agent's failed attempt that left a checkout but
-    /// no host ([`direct_agents::failed_before_host`]), so its agent has
-    /// ended and its listed Error says so (`agent_ended`). Only a stored row
-    /// can prove it had no address. A missing runtime cannot: a session can
-    /// lack one for other reasons, and its agent may still run.
+    /// Proof that this launch failed and left no host: the stored row's
+    /// ([`crate::store::StoredSession::failed_before_host`]), or, for a row
+    /// without it, what the reload found through the launch record
+    /// ([`direct_agents::reloaded_error_has_no_host`]). For a direct
+    /// agent it means the agent has ended, so its listed Error says so
+    /// (`agent_ended`). A missing runtime proves nothing: a session can
+    /// lack one for other reasons, and its agent may still run. Readers ask
+    /// [`Self::known_to_have_no_host`], which also takes a host reboot.
     pub(crate) failed_before_host: bool,
     /// Durable proof that this external run cannot write after a host reboot.
     /// Copied on same-launch replacements, restored on a definitive abort,
@@ -4902,6 +4905,15 @@ pub(crate) struct RunCells {
     /// for the same reason `outcome` is not: a leaf `std::sync::Mutex`
     /// held across no await and alongside no other lock.
     pub(crate) activity: Arc<std::sync::Mutex<ActivitySample>>,
+}
+
+impl RunCells {
+    /// Whether it is proven that no host of this launch is left, which is
+    /// what lets a session with no runtime read as having no agent: the
+    /// launch failed and left none, or the machine has rebooted since.
+    pub(crate) fn known_to_have_no_host(&self) -> bool {
+        self.failed_before_host || self.launch_boot_ended
+    }
 }
 
 /// The mutable cells that describe the SESSION across all of its runs: the
@@ -6991,6 +7003,11 @@ impl Supervisor {
     /// bounded by the agent client's deadlines and waits for no first
     /// stage, and rows awaiting confirmation are rare, so they are looked
     /// up one after another.
+    ///
+    /// An Error with no address and no stored proof that its host is gone is
+    /// looked up the same way (`direct_agents::reloaded_error_has_no_host`),
+    /// but only to learn whether to list its agent as ended: the answer is
+    /// kept in memory, and a host found there is neither adopted nor ended.
     async fn reload_sessions_with_hosts(
         state_dir: &Path,
         store: &SessionStore,
@@ -7270,6 +7287,9 @@ impl Supervisor {
         // runtime the map below gives the row (the docs' "Direct agents'
         // rows").
         let mut recovered_direct: HashMap<String, PathBuf> = HashMap::new();
+        // Direct agents' failed launches that this pass, rather than the
+        // stored row, found to have left no host.
+        let mut found_hostless: HashSet<String> = HashSet::new();
         // The agent host sockets kept runtimes drive, which the lookup above
         // never connects to (a connection would take the host over).
         let held_agent_sockets: HashSet<crate::hosts::HostName> = held_direct
@@ -7349,6 +7369,25 @@ impl Supervisor {
                     && cleanup_launch_artifacts(state_dir, store, &row.id, row.generation).await
                 {
                     cleaned_launches.insert(row.id.clone());
+                }
+                // An older build's row that cannot say whether its launch
+                // left a host: its launch record can. Kept in this entry
+                // only, since the next start can ask again. A row with an
+                // address has a runtime to answer for it instead.
+                if row.terminal_kind == TerminalKind::AgentHost
+                    && row.terminal_address.is_empty()
+                    && !row.failed_before_host
+                    && !row.launch_boot_ended
+                    && owns_state_dir
+                    && direct_agents::reloaded_error_has_no_host(
+                        state_dir,
+                        row,
+                        &seams.faults,
+                        &held_agent_sockets,
+                    )
+                    .await
+                {
+                    found_hostless.insert(row.id.clone());
                 }
                 // A host that cannot be read is still the row's own (it is
                 // at the socket the row names, or carries its tag), so the
@@ -7723,7 +7762,7 @@ impl Supervisor {
         let mut launched: HashSet<String> = HashSet::new();
         for row in rows {
             let terminal = found_terminals.remove(&row.id).map(|found| found.terminal);
-            let failed_before_host = direct_agents::failed_before_host(&row);
+            let failed_before_host = row.failed_before_host || found_hostless.contains(&row.id);
             let outcome = committed.get(&row.id).cloned().unwrap_or(row.outcome);
             if terminal.is_some()
                 || !row.terminal_address.is_empty()
@@ -11692,6 +11731,7 @@ impl Supervisor {
                 launch_hooked: false,
                 handoff_marker_expected: true,
                 launch_boot_ended: false,
+                failed_before_host: false,
                 id: id.clone(),
                 parent: parent.clone(),
                 title: title.clone(),
@@ -11834,6 +11874,7 @@ impl Supervisor {
                 launch_hooked: false,
                 handoff_marker_expected: true,
                 launch_boot_ended: false,
+                failed_before_host: false,
                 id: id.clone(),
                 parent: parent.clone(),
                 title: title.clone(),
@@ -14620,6 +14661,16 @@ impl Supervisor {
                 "Farhelm couldn't confirm the original session's launch. Check the session before replacing it.",
             ));
         }
+        // With no runtime to ask, an agent that may still run could hold a
+        // conversation the row does not. The row itself would pass below,
+        // because a direct session with no runtime reads as missing its
+        // terminal.
+        if info.status == SessionStatus::Unknown
+            && entry.direct.is_none()
+            && runs_direct(entry.info.agent_kind)
+        {
+            return Err(uncertain());
+        }
         // A direct agent can rule out continuing a conversation an
         // earlier run captured. Its stored offer alone would say Resume.
         if snapshot.restart_offer.can_restart()
@@ -16558,7 +16609,7 @@ impl Supervisor {
                 terminal: None,
                 direct: None,
                 run: RunCells {
-                    failed_before_host: direct_agents::failed_before_host(row),
+                    failed_before_host: row.failed_before_host,
                     launch_boot_ended: row.launch_boot_ended,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -18836,6 +18887,7 @@ pub(crate) mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                 },
                 Some(IntentClaim {
                     intent_key: "named-key".into(),
@@ -20061,6 +20113,7 @@ pub(crate) mod tests {
                         launch_hooked: false,
                         handoff_marker_expected: false,
                         launch_boot_ended: false,
+                        failed_before_host: false,
                         id: id.to_string(),
                         parent: None,
                         title: id.to_string(),
@@ -20173,6 +20226,7 @@ pub(crate) mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: id.to_string(),
                     parent: None,
                     title: id.to_string(),
@@ -20278,6 +20332,7 @@ pub(crate) mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: id.to_string(),
                     parent: None,
                     title: id.to_string(),
@@ -21382,6 +21437,7 @@ pub(crate) mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: entry.info.id.clone(),
                     parent: None,
                     title: title.to_string(),
@@ -23160,6 +23216,7 @@ pub(crate) mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: scoped_id.clone(),
                     parent: None,
                     title: "scoped".to_string(),
@@ -23290,6 +23347,7 @@ pub(crate) mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: id.clone(),
                     parent: None,
                     title: "kind".to_string(),
@@ -23360,6 +23418,7 @@ pub(crate) mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: id.to_string(),
                     parent: None,
                     title: "codex".to_string(),
@@ -23914,6 +23973,7 @@ pub(crate) mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: id.to_string(),
                     parent: None,
                     title: "grok".to_string(),
@@ -23996,6 +24056,7 @@ pub(crate) mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                 },
                 None,
             )
@@ -24151,6 +24212,7 @@ pub(crate) mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                 },
                 None,
             )
@@ -25141,6 +25203,7 @@ pub(crate) mod tests {
                         launch_hooked: false,
                         handoff_marker_expected: false,
                         launch_boot_ended: false,
+                        failed_before_host: false,
                         id: id.clone(),
                         parent: None,
                         title: "identity".to_string(),
@@ -25269,6 +25332,7 @@ pub(crate) mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                 },
                 None,
             )
@@ -25379,6 +25443,7 @@ pub(crate) mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                 },
                 None,
             )
@@ -26070,6 +26135,7 @@ await new Promise(() => {});
                         launch_hooked: false,
                         handoff_marker_expected: false,
                         launch_boot_ended: false,
+                        failed_before_host: false,
                     },
                     None,
                 )
@@ -27433,6 +27499,7 @@ exit 1
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                 },
                 None,
             )
@@ -27630,6 +27697,7 @@ exit 1
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: doomed.to_string(),
                     parent: None,
                     title: "hooked".to_string(),
@@ -27728,6 +27796,7 @@ exit 1
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: id.to_string(),
                     parent: None,
                     title: "unhooked".to_string(),
@@ -27793,6 +27862,7 @@ exit 1
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: "s1".to_string(),
                     parent: None,
                     title: "t".to_string(),
@@ -27900,6 +27970,7 @@ exit 1
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: "s1".into(),
                     parent: None,
                     title: "t".into(),
@@ -28002,6 +28073,7 @@ exit 1
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: "s1".to_string(),
                     parent: None,
                     title: "t".to_string(),
@@ -28598,6 +28670,7 @@ exit 1
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: "s1".to_string(),
                     parent: None,
                     title: "pending archive".to_string(),
@@ -29950,6 +30023,7 @@ exit 1
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: "stranded".to_string(),
                     parent: None,
                     title: "stranded".to_string(),
@@ -30259,6 +30333,7 @@ exit 1
             launch_hooked: false,
             handoff_marker_expected: false,
             launch_boot_ended: false,
+            failed_before_host: false,
             id: id.clone(),
             parent: None,
             title: "retired borrower".into(),
@@ -30411,11 +30486,13 @@ exit 1
             outcome: LastOutcome::Error {
                 detail: detail.clone(),
             },
+            // The retry was refused before it could start a host.
+            failed_before_host: true,
             ..original
         };
         assert_eq!(
             retained, expected,
-            "only the retained refusal outcome may change"
+            "only the retained refusal outcome and its proof may change"
         );
         assert_eq!(
             sup.store
@@ -31073,6 +31150,7 @@ exit 1
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     captured_conversation: None,
                     generation: 0,
                     launch_scoped: false,
@@ -31692,6 +31770,7 @@ exit 1
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: "stranded".to_string(),
                     parent: None,
                     title: "stranded".to_string(),
@@ -31783,6 +31862,7 @@ exit 1
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: "ended".to_string(),
                     parent: None,
                     title: "ended".to_string(),
@@ -32459,6 +32539,7 @@ exit 1
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: "stranded".to_string(),
                     parent: None,
                     title: "stranded".to_string(),
@@ -32559,6 +32640,7 @@ exit 1
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: "stranded".to_string(),
                     parent: None,
                     title: "stranded".to_string(),
@@ -32869,6 +32951,7 @@ exit 1
                         launch_hooked: false,
                         handoff_marker_expected: false,
                         launch_boot_ended: false,
+                        failed_before_host: false,
                         id: id.clone(),
                         parent: None,
                         title: "recorded title".to_string(),
@@ -33027,6 +33110,7 @@ exit 1
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: "stranded".to_string(),
                     parent: None,
                     title: "stranded".to_string(),
@@ -33177,6 +33261,7 @@ exit 1
             launch_hooked: false,
             handoff_marker_expected: false,
             launch_boot_ended: false,
+            failed_before_host: false,
             id: "stranded".to_string(),
             parent: None,
             title: "as created".to_string(),
@@ -33331,6 +33416,7 @@ exit 1
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: "stranded".to_string(),
                     parent: None,
                     title: "stranded".to_string(),
@@ -33629,6 +33715,7 @@ exit 1
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: "stranded".to_string(),
                     parent: None,
                     title: "stranded".to_string(),

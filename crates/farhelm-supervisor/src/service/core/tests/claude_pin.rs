@@ -94,6 +94,7 @@ async fn seed_pin_session(sup: &Arc<Supervisor>, id: &str, case: PinCase) {
         launch_hooked: false,
         handoff_marker_expected: false,
         launch_boot_ended: false,
+        failed_before_host: false,
     };
     sup.store.insert_session(row, None).await.unwrap();
     let mut entry = entry_with(None, LastOutcome::Running);

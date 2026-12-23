@@ -638,8 +638,10 @@ async fn open_failed_start(state: &StateDir) -> Arc<Supervisor> {
     .unwrap()
 }
 
-/// The shim can leave a durable Error after a host started. Clearing
-/// the address instead models a checkout retained before that point.
+/// The shim can leave a durable Error after a host started, which is what
+/// this row models. A test that wants a checkout retained with no host
+/// clears the address and sets `failed_before_host`, as retaining a refused
+/// create does.
 fn failed_direct_row(socket: &Path) -> crate::store::StoredSession {
     let mut row = super::host_terminals::host_row("s1", socket);
     row.terminal_kind = crate::store::TerminalKind::AgentHost;
@@ -668,10 +670,10 @@ fn failed_direct_row(socket: &Path) -> crate::store::StoredSession {
 /// Replace and Uninstall keep treating it as an agent that may still run.
 ///
 /// Specified: the row lists `Error` with `agent_ended` and no run to name,
-/// across a reload too (proved by the stored row, with neither runtime nor
-/// terminal), so new consent takes the ended-agent guards; a Delete that
-/// names any failed run is refused as unidentified, before the last-session
-/// seal; and the Delete the listing draws removes the row.
+/// across a reload too (proved by the stored row's mark, with neither
+/// runtime nor terminal), so new consent takes the ended-agent guards; a
+/// Delete that names any failed run is refused as unidentified, before the
+/// last-session seal; and the Delete the listing draws removes the row.
 #[farhelm_testtrace::test]
 async fn a_retained_direct_start_failure_lists_its_agent_ended_and_deletes_as_ended() {
     use super::host_terminals::control_reply;
@@ -682,6 +684,7 @@ async fn a_retained_direct_start_failure_lists_its_agent_ended_and_deletes_as_en
     let sup = open_failed_start(&state).await;
     let mut row = failed_direct_row(&state.path().join("unused"));
     row.terminal_address.clear();
+    row.failed_before_host = true;
     sup.store.insert_session(row.clone(), None).await.unwrap();
     sup.publish_retained_stored_session(&row, false).await;
     let shown = entry_info(&sup.sessions.lock().await["s1"]);
@@ -1402,6 +1405,7 @@ fn direct_row(id: &str, generation: i64) -> crate::store::StoredSession {
         generation,
         launch_scoped: true,
         launch_boot_ended: false,
+        failed_before_host: false,
         launch_hooked: false,
         handoff_marker_expected: false,
         omp_launch_program: None,
@@ -5213,7 +5217,9 @@ done
 /// it (R-M429Y). The check used to read no conversation once the host had gone.
 ///
 /// Specified: an ended run whose last published status names a conversation
-/// the store does not hold is refused; without one, the same run passes.
+/// the store does not hold is refused; without one, the same run passes. A
+/// run last recorded as running with no runtime to ask is refused too, unless
+/// its launch provably has no host left.
 #[farhelm_testtrace::test]
 async fn bulk_replace_refuses_an_ended_run_whose_conversation_was_never_recorded() {
     use crate::direct_agent::{DirectStatus, runtime::Link};
@@ -5238,6 +5244,15 @@ async fn bulk_replace_refuses_an_ended_run_whose_conversation_was_never_recorded
         entry.direct = Some(ended);
         let checked = sup.check_bulk_replace(&Arc::new(entry), None).await;
         assert_eq!(checked.is_err(), conversation.is_some(), "{checked:?}");
+    }
+    for no_host_left in [false, true] {
+        let mut entry = entry_with(None, LastOutcome::Running);
+        entry.info.agent_kind = AgentKind::AntigravityAcp;
+        entry.snapshot.kind = AgentKind::AntigravityAcp;
+        entry.run.launch_boot_ended = no_host_left;
+        assert!(entry.direct.is_none(), "the premise: no runtime");
+        let checked = sup.check_bulk_replace(&Arc::new(entry), None).await;
+        assert_eq!(checked.is_ok(), no_host_left, "{checked:?}");
     }
 }
 
@@ -5752,6 +5767,197 @@ async fn a_retried_create_adopts_an_unconfirmed_launch_its_scope_already_settled
     assert_confirmed_at(&sup, &id, &socket).await;
 
     runtime.close();
+    sup.end_agent_host(&socket, &id)
+        .await
+        .expect("end the host");
+}
+
+/// Why: a launch that no reload could resolve may have a running host, and
+/// only its row still being `Launching` makes the next start look for it.
+/// The observer used to read the missing runtime as a missing host, record
+/// the launch's failure report as an Error with no address, and so abandon
+/// the running agent and list it as ended (R-1PMHJ, R-CF6Z6).
+///
+/// Specified: an unconfirmed launch whose host runs, with a launch failure
+/// report on disk and a socket folder the reload refuses. An observation
+/// neither records nor caches the failure and removes nothing: the row stays
+/// `Launching` with no address and the listing shows no Error. Once the
+/// folder is private again, the next supervisor adopts the host and confirms
+/// the launch.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn an_unresolved_launchs_failure_report_does_not_abandon_its_host() {
+    use crate::direct_agent::runtime::tests::agent_host_in;
+    use crate::service::status::entry_info;
+    use crate::service::ticker::observe_entries;
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = agent_host_in(state.path(), &id, 0, SH_AGENT, launch(None)).await;
+    write_agent_launch_record(&state, &id, 0, &socket);
+    plant_row(&state, direct_row(&id, 0), None).await;
+    let artifacts = LaunchArtifacts::for_launch(state.path(), &id, 0);
+    let report = artifacts.status();
+    std::fs::write(report, "the launch failed").unwrap();
+    set_agents_mode(&state, 0o755);
+
+    let sup = restarted_supervisor(&state).await;
+    assert_unadopted(&sup, &id).await;
+    assert!(report.exists(), "premise: there is a report to misread");
+    let entry = sup.sessions.lock().await[&id].clone();
+    observe_entries(&sup, std::slice::from_ref(&entry)).await;
+    assert_unadopted(&sup, &id).await;
+    let shown = entry_info(&entry);
+    assert!(
+        !matches!(shown.status, SessionStatus::Error { .. }),
+        "{:?}",
+        shown.status
+    );
+    assert!(report.exists(), "the report is kept for a later reload");
+    drop(entry);
+    drop(sup);
+
+    set_agents_mode(&state, 0o700);
+    let sup = restarted_supervisor(&state).await;
+    let runtime = published_runtime(&sup, &id).await;
+    until_caught_up(&runtime, "the adopted run").await;
+    assert_confirmed_at(&sup, &id, &socket).await;
+
+    runtime.close();
+    sup.end_agent_host(&socket, &id)
+        .await
+        .expect("end the host");
+}
+
+/// Why: a create refused by a build from before schema 44 kept an Error
+/// that cannot say whether its launch left a host. The app's Delete names
+/// the failed run of an agent that may still run, and this row has none to
+/// name, so unless the next start settles the question the session can
+/// never be deleted from the app (R-N0C8H, R-JGQCF).
+///
+/// Specified: a direct agent's Error row with no address and no stored
+/// proof. With no launch record, or with one whose host is gone, a reload
+/// lists the agent as ended and the Delete drawn from that listing removes
+/// the session. With a record behind a refused socket folder, which proves
+/// nothing, the agent is not listed as ended.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_reload_settles_an_older_failed_launch_by_its_launch_record() {
+    use super::host_terminals::control_reply;
+    use crate::service::status::entry_info;
+    use farhelm_proto::DeleteGuard;
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Left {
+        NoRecord,
+        GoneHost,
+        UnreadableFolder,
+    }
+    for left in [Left::NoRecord, Left::GoneHost, Left::UnreadableFolder] {
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut row = direct_row(&id, 0);
+        // Delete would otherwise have to confirm a scope this supervisor's
+        // disabled scope manager cannot see.
+        row.launch_scoped = false;
+        row.outcome = LastOutcome::Error {
+            detail: "the launch failed".into(),
+        };
+        plant_row(&state, row, None).await;
+        if left != Left::NoRecord {
+            // No host start made the socket folder here, as one would have.
+            std::fs::create_dir_all(crate::hosts::agents_dir(state.path())).unwrap();
+            set_agents_mode(&state, 0o700);
+            let socket = crate::hosts::HostName::random()
+                .unwrap()
+                .socket_in(&crate::hosts::agents_dir(state.path()));
+            write_agent_launch_record(&state, &id, 0, &socket);
+            assert!(!socket.exists(), "premise: nothing serves the socket");
+        }
+        if left == Left::UnreadableFolder {
+            set_agents_mode(&state, 0o755);
+        }
+
+        let sup = restarted_supervisor(&state).await;
+        let entry = sup.sessions.lock().await[&id].clone();
+        assert!(entry.direct.is_none() && entry.terminal.is_none());
+        let shown = entry_info(&entry);
+        let settled = left != Left::UnreadableFolder;
+        assert!(
+            matches!(
+                shown.status,
+                SessionStatus::Error { agent_ended, .. } if agent_ended == settled
+            ),
+            "{left:?}: {:?}",
+            shown.status
+        );
+        if !settled {
+            continue;
+        }
+        let reply = control_reply(
+            &sup,
+            ControlMsg::DeleteSession {
+                req_id: 1,
+                session_id: id.clone(),
+                guard: DeleteGuard::for_session(&shown),
+                refuse_if_agent_request_in_flight: false,
+                bulk_replace: false,
+            },
+        )
+        .await;
+        assert!(
+            matches!(reply, ControlMsg::SessionDeleted { .. }),
+            "{left:?}: {reply:?}"
+        );
+        assert!(sup.store.session(&id).await.unwrap().is_none());
+    }
+}
+
+/// Why: databases from before schema 44 can hold an Error with no address
+/// for a launch whose host still runs. Calling its agent ended would let
+/// Delete, Replace and Uninstall act on a running agent without the warning
+/// it needs (R-N0C8H, R-CF6Z6).
+///
+/// Specified: a direct agent's row that is an Error with no address and is
+/// not marked as having left no host, its launch record still naming a
+/// running host. After a reload it has no runtime and lists the recorded
+/// Error with `agent_ended` false.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_reloaded_error_without_proof_of_no_host_is_not_listed_as_ended() {
+    use crate::direct_agent::runtime::tests::{agent_host_answers, agent_host_in};
+    use crate::service::status::entry_info;
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = agent_host_in(state.path(), &id, 0, SH_AGENT, launch(None)).await;
+    write_agent_launch_record(&state, &id, 0, &socket);
+    let mut row = direct_row(&id, 0);
+    row.outcome = LastOutcome::Error {
+        detail: "the launch failed".into(),
+    };
+    plant_row(&state, row, None).await;
+
+    let sup = restarted_supervisor(&state).await;
+    let entry = sup.sessions.lock().await[&id].clone();
+    assert!(entry.direct.is_none() && entry.terminal.is_none());
+    assert!(
+        agent_host_answers(&socket).await,
+        "premise: the host still runs"
+    );
+    let shown = entry_info(&entry);
+    assert!(
+        matches!(
+            shown.status,
+            SessionStatus::Error {
+                agent_ended: false,
+                ..
+            }
+        ),
+        "{:?}",
+        shown.status
+    );
+
     sup.end_agent_host(&socket, &id)
         .await
         .expect("end the host");

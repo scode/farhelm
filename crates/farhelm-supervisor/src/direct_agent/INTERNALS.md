@@ -182,7 +182,13 @@ not own the state directory (a handoff candidate) starts no runtime and contacts
 the host over from the owner's. The evidence maps the runtime's view onto the ordinary liveness answers: an exit the
 agent reported is the agent dead with its host owned, a host nothing serves is absence, a connected runtime with state
 is the agent live, and anything else (connecting, unreadable, closed) is unattributed, which concludes nothing. A
-retried create reads the same evidence through the launch record (R-M9NRD).
+directly integrated agent with no runtime is unattributed too, unless there is proof that no host is left (R-CF6Z6), so
+observing a launch that recovery has not resolved never records its launch failure as an Error with no address, whose
+host no reload would adopt. Accepted gap: a launch still awaiting confirmation stays unattributed even when the reload
+finds no launch record or finds the host gone, so it lists as Unknown, without its launch failure, until something else
+settles it (a reboot, a keyed retry, Restart or Delete). A reload also follows the launch record of an Error with no
+address and no such proof, only to learn whether a host is left: it adopts nothing, signals nothing and changes no row.
+A retried create reads the same evidence through the launch record (R-M9NRD).
 
 The observer keeps a witnessed exit and its code across a reconnect. That exit settles the launch's hold wait (R-PZH2F).
 After a permanent refusal the exit says nothing about the host now answering. Stop and Restart still refuse (R-BQ832),
@@ -197,7 +203,9 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_adopts_an_unconfirmed_launch_once_its_socket_folder_passes,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_adopts_an_unconfirmed_launch_its_scope_already_settled,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_launch_whose_confirmation_fails_is_confirmed_at_the_next_start,
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_adopts_its_launch_when_the_confirmation_cannot_be_written
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_adopts_its_launch_when_the_confirmation_cannot_be_written,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unresolved_launchs_failure_report_does_not_abandon_its_host,
+test:crates/farhelm-supervisor/src/service/status.rs::a_direct_agent_without_a_runtime_is_absent_only_with_proof_of_no_host
 
 ### R-BQ832: Restart
 

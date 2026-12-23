@@ -924,14 +924,18 @@ pub struct PriorRun {
     /// A definitive abort brings the previous host back under the new
     /// generation. Restore its exact JSON, including its reply position.
     direct_config_overrides: Option<String>,
+    /// Whether the previous launch provably left no host
+    /// ([`StoredSession::failed_before_host`]). A Restart of a retained
+    /// create refusal that itself starts nothing puts the proof back.
+    failed_before_host: bool,
 }
 
 /// The columns [`SessionStore::begin_relaunch`] reads before deciding
 /// whether it may open a new generation: the outcome quartet, the terminal
 /// address, the current generation, the captured conversation, the current
 /// launch's scope selection, ownership provenance, boot-finality proof and
-/// terminal kind, persistent hook setup, hook diagnostic, handoff expectation
-/// and direct-agent choices in that order.
+/// terminal kind, persistent hook setup, hook diagnostic, handoff expectation,
+/// direct-agent choices and the no-host proof in that order.
 ///
 /// Named only because the tuple is wide enough that clippy (rightly) asks
 /// for it; it has exactly one producer and one consumer, both inside that
@@ -949,6 +953,7 @@ type RelaunchBasisColumns = (
     i64,
     i64,
     Option<String>,
+    bool,
 );
 
 /// The columns [`SessionStore::restart_pending_launch`] reads inside its
@@ -1517,6 +1522,17 @@ pub struct StoredSession {
     /// failures still need inspection. New launches clear it; a definitive
     /// aborted restart restores it with the previous external run's facts.
     pub launch_boot_ended: bool,
+    /// This launch failed and provably left no host: it never started one,
+    /// or confirmed that the one it started had ended.
+    ///
+    /// Stored because nothing else in the row proves it. An `Error` with an
+    /// empty address also describes a launch whose host started but was never
+    /// confirmed, and that host may still run. So a row without the proof,
+    /// which includes every row from before schema 44, says no. Only
+    /// [`SessionStore::settle_create_refusal_retaining_session`] sets it, a
+    /// relaunch clears it as it opens its generation, and a definitive abort
+    /// puts it back.
+    pub failed_before_host: bool,
     /// Provenance of the stored identity: `hook` for accepted reports, absent
     /// for historical identities or an empty binding. Resume does not reject an
     /// identity because its source is absent. This column also serves as launch
@@ -1790,6 +1806,8 @@ pub(crate) enum NotificationAdmission {
 ///   narrowed `CHECK`. A build at 41 refuses the database (R-BPV4V).
 /// - 43: direct agents' model and effort choices for plain Restart
 ///   (R-ZRWZT). Older rows have no recorded choices.
+/// - 44: whether a failed launch provably left no host
+///   (R-N0C8H). Older rows say no, since nothing recorded it.
 ///
 /// `may_migrate` is the caller's assertion that it holds this state
 /// directory's exclusivity (see `service::StateDirOwnership`). Upgrading a
@@ -1852,7 +1870,9 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
                  persistent_hook_setup TEXT,
                  setup_persistent_hooks_on_create INTEGER NOT NULL DEFAULT 0,
                  handoff_marker_expected INTEGER NOT NULL DEFAULT 0,
-                 direct_config_overrides TEXT
+                 direct_config_overrides TEXT,
+                 failed_before_host INTEGER NOT NULL DEFAULT 0
+                     CHECK (failed_before_host IN (0, 1))
              ) STRICT;
 
              CREATE TABLE supervisor_meta (
@@ -1924,7 +1944,7 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
                  generation INTEGER NOT NULL,
                  PRIMARY KEY (session_id, generation)
              ) STRICT;
-             PRAGMA user_version = 43;
+             PRAGMA user_version = 44;
              COMMIT;",
         )
         .context("creating schema")?;
@@ -2780,6 +2800,31 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
             .context("migrating schema from version 42 to 43")?;
         version = 43;
     }
+    if version == 43 {
+        let tx = conn.unchecked_transaction()?;
+        // Same allowance as step 42's, for fixtures that rewind only the
+        // version stamp. A real schema 43 never has this column.
+        let present: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'failed_before_host')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !present {
+            // An existing row stays 0 even when it looks like a retained
+            // create refusal (Error, no address): a launch whose host did
+            // start could end up looking the same, and that guess is what
+            // this column replaces.
+            tx.execute_batch(
+                "ALTER TABLE sessions ADD COLUMN failed_before_host INTEGER NOT NULL DEFAULT 0 \
+                     CHECK (failed_before_host IN (0, 1));",
+            )
+            .context("adding the record of launches that left no host")?;
+        }
+        tx.pragma_update(None, "user_version", 44)?;
+        tx.commit()
+            .context("migrating schema from version 43 to 44")?;
+        version = 44;
+    }
     if version == SCHEMA_VERSION {
         return Ok(());
     }
@@ -3357,9 +3402,10 @@ fn insert_session_row(
           generation, launch_scoped, parent, session_token, \
           last_activity_at, last_work_started_at, conversation_source, session_launch, \
           capture_ownership_version, omp_reporter_asset, omp_launch_program, launch_hooked, launch_boot_ended, \
-          terminal_kind, persistent_hook_setup, setup_persistent_hooks_on_create, handoff_marker_expected) \
+          terminal_kind, persistent_hook_setup, setup_persistent_hooks_on_create, handoff_marker_expected, \
+          failed_before_host) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-                 ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)",
+                 ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
         rusqlite::params![
             row.id,
             row.title,
@@ -3390,6 +3436,7 @@ fn insert_session_row(
             encode_persistent_hook_setup(&row.persistent_hook_setup)?,
             row.setup_persistent_hooks_on_create,
             row.handoff_marker_expected,
+            row.failed_before_host,
         ],
     )
     .context("inserting session row")?;
@@ -3441,7 +3488,8 @@ const SESSION_COLUMNS: &str = "id, title, cwd, terminal_address, \
                                last_activity_at, last_work_started_at, conversation_source, \
                                session_launch, \
                                capture_ownership_version, omp_reporter_asset, omp_launch_program, launch_hooked, launch_boot_ended, \
-                               terminal_kind, persistent_hook_setup, setup_persistent_hooks_on_create, handoff_marker_expected";
+                               terminal_kind, persistent_hook_setup, setup_persistent_hooks_on_create, handoff_marker_expected, \
+                               failed_before_host";
 
 /// The raw columns of one session row, before the fallible decoding that
 /// cannot happen inside a rusqlite row mapper (whose error type is
@@ -3496,6 +3544,7 @@ fn read_session_columns(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionColumn
             persistent_hook_setup: PersistentHookSetup::default(),
             setup_persistent_hooks_on_create: r.get(26)?,
             launch_boot_ended: r.get::<_, i64>(23)? != 0,
+            failed_before_host: r.get(28)?,
         },
         (r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?),
         r.get::<_, i64>(14)?,
@@ -4555,6 +4604,9 @@ impl SessionStore {
     /// a separately written Error must never imply Created.
     /// The hook diagnostic clears with that refusal: no launch was confirmed,
     /// so a later supervisor must not expect a report from this retained row.
+    /// This is the only writer that sets [`StoredSession::failed_before_host`],
+    /// so a caller must know that the launch left no host: it never started
+    /// one, or it confirmed that the one it started has ended.
     /// Returns the exact row committed by this transaction so the caller can
     /// publish its live Delete handle without another fallible database read.
     pub async fn settle_create_refusal_retaining_session(
@@ -4576,7 +4628,7 @@ impl SessionStore {
                     let updated = tx
                         .execute(
                             "UPDATE sessions SET outcome_state = 'error', error_detail = ?2, launch_hooked = 0, \
-                         persistent_hook_setup = NULL \
+                         persistent_hook_setup = NULL, failed_before_host = 1 \
                      WHERE id = ?1 AND outcome_state IN ('launching', 'interrupted')",
                             rusqlite::params![session_id, refusal_detail],
                         )
@@ -4916,6 +4968,7 @@ impl SessionStore {
                         omp_launch_program: None,
                         launch_hooked: false,
                         launch_boot_ended: false,
+                        failed_before_host: false,
                         created_at: preserved_created_at,
                         // Carried for `created_at`'s reason and with the same
                         // reach: the replaced row provably never launched (an
@@ -5106,7 +5159,7 @@ impl SessionStore {
                             "SELECT outcome_state, exit_code, annotation, error_detail, \
                      terminal_address, generation, captured_conversation, launch_scoped, \
                      capture_ownership_version, launch_boot_ended, terminal_kind, persistent_hook_setup, launch_hooked, \
-                     handoff_marker_expected, direct_config_overrides \
+                     handoff_marker_expected, direct_config_overrides, failed_before_host \
                      FROM sessions WHERE id = ?1",
                             rusqlite::params![id],
                             |r| {
@@ -5123,6 +5176,7 @@ impl SessionStore {
                                     r.get(12)?,
                                     r.get(13)?,
                                     r.get(14)?,
+                                    r.get(15)?,
                                 ))
                             },
                         )
@@ -5141,6 +5195,7 @@ impl SessionStore {
                         launch_hooked,
                         handoff_marker_expected,
                         direct_config_overrides,
+                        failed_before_host,
                     )) = current
                     else {
                         return Ok(RelaunchDecision::Gone);
@@ -5152,6 +5207,7 @@ impl SessionStore {
                     }
                     let prior = PriorRun {
                         direct_config_overrides,
+                        failed_before_host,
                         cleared_capture: if clear_capture {
                             let source: Option<String> = tx.query_row("SELECT conversation_source FROM sessions WHERE id = ?1", [&id], |r| r.get(0))?;
                             Some((captured_conversation.clone(), source, capture_ownership_version))
@@ -5200,7 +5256,8 @@ impl SessionStore {
                  error_detail = ?5, terminal_address = '', generation = ?6, launch_scoped = ?7, \
                  omp_reporter_asset = NULL, omp_launch_program = NULL, launch_hooked = 0, launch_boot_ended = 0, \
                  persistent_hook_setup = NULL, handoff_marker_expected = 1, \
-                 codex_report_pin = NULL, terminal_kind = COALESCE(?8, terminal_kind) \
+                 codex_report_pin = NULL, terminal_kind = COALESCE(?8, terminal_kind), \
+                 failed_before_host = 0 \
                  WHERE id = ?1",
                         rusqlite::params![
                             id,
@@ -5313,6 +5370,7 @@ impl SessionStore {
         let cleared_capture = prior.cleared_capture.clone();
         let replaced_launch = prior.replaced_launch.clone();
         let direct_config_overrides = prior.direct_config_overrides.clone();
+        let failed_before_host = prior.failed_before_host;
         self.conn
             .call(
                 "relaunch abort task panicked",
@@ -5325,7 +5383,8 @@ impl SessionStore {
                      conversation_source = CASE WHEN ?10 THEN ?12 ELSE conversation_source END, \
                      capture_ownership_version = CASE WHEN ?10 THEN ?13 ELSE capture_ownership_version END, \
                      terminal_kind = ?14, persistent_hook_setup = ?15, launch_hooked = ?16, handoff_marker_expected = ?17, \
-                     session_launch = COALESCE(?18, session_launch), direct_config_overrides = ?19 \
+                     session_launch = COALESCE(?18, session_launch), direct_config_overrides = ?19, \
+                     failed_before_host = ?20 \
                      WHERE id = ?1 AND generation = ?7",
                     rusqlite::params![
                         id,
@@ -5347,6 +5406,7 @@ impl SessionStore {
                         handoff_marker_expected,
                         replaced_launch,
                         direct_config_overrides,
+                        failed_before_host,
                     ],
                 )
                 .context("restoring the outcome a failed restart replaced")?;
@@ -7743,6 +7803,115 @@ mod tests {
         assert_eq!(saved(), None);
     }
 
+    /// Why: before schema 44, an Error with no address was read as a launch
+    /// that never had a host, but a launch whose host still runs can be
+    /// recorded in the same shape. Guessing for rows written then would let
+    /// Delete and Uninstall treat a running agent as ended (R-N0C8H).
+    ///
+    /// Specified: a schema 43 database holding a direct agent's Error row
+    /// with no address, and another still launching, upgrades to the current
+    /// schema with neither marked as having left no host.
+    #[farhelm_testtrace::test]
+    async fn schema_44_does_not_guess_that_an_older_error_left_no_host() {
+        let (dir, store) = fresh_store().await;
+        let path = dir.path().join("supervisor.db");
+        let mut failed = direct_launching_row("failed");
+        failed.outcome = LastOutcome::Error {
+            detail: "the launch failed".into(),
+        };
+        assert!(failed.terminal_address.is_empty(), "premise: no address");
+        for row in [failed, direct_launching_row("launching")] {
+            store.insert_session(row, None).await.unwrap();
+        }
+        drop(store);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "ALTER TABLE sessions DROP COLUMN failed_before_host;
+                 PRAGMA user_version = 43;",
+            )
+            .unwrap();
+        assert!(
+            !column_names(&path, "sessions")
+                .iter()
+                .any(|name| name == "failed_before_host"),
+            "premise: the column is gone"
+        );
+
+        let store = SessionStore::open(&path, true).await.unwrap();
+        assert_eq!(
+            store
+                .conn
+                .lock()
+                .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            SCHEMA_VERSION
+        );
+        for id in ["failed", "launching"] {
+            let row = store.session(id).await.unwrap().unwrap();
+            assert!(!row.failed_before_host, "{row:?}");
+        }
+    }
+
+    /// Why: the mark is what lets a failed direct agent read as ended, so it
+    /// must describe the row's current launch. Left on through a Restart, it
+    /// would call the new agent ended while that agent may run; lost on an
+    /// abort, it would leave the retained checkout looking as if an agent
+    /// might still be in it (R-N0C8H, R-C0AHZ).
+    ///
+    /// Specified: retaining a refused create marks the row, in the returned
+    /// snapshot and on disk; opening a new launch clears the mark; an abort
+    /// of a launch that is no longer the newest leaves it cleared; the
+    /// newest launch's abort restores what that launch replaced, which is
+    /// the mark only when the replaced row had it.
+    #[farhelm_testtrace::test]
+    async fn a_retained_refusals_no_host_mark_follows_its_launch() {
+        let (_dir, store) = fresh_store().await;
+        let id = "refused";
+        store
+            .insert_session(direct_launching_row(id), None)
+            .await
+            .unwrap();
+        let marked = async || store.session(id).await.unwrap().unwrap().failed_before_host;
+        let open = async || {
+            claimed(
+                store
+                    .begin_relaunch_named(id, uncaptured_basis(), false, false, None, None)
+                    .await
+                    .unwrap(),
+            )
+        };
+        let abort = async |claim: &RelaunchClaim| {
+            store
+                .abort_relaunch(id, claim.generation, &claim.prior)
+                .await
+                .unwrap()
+        };
+        assert!(!marked().await, "premise: a launching row is not marked");
+
+        let retained = store
+            .settle_create_refusal_retaining_session(id, "no host was started", None, None)
+            .await
+            .unwrap();
+        assert!(retained.failed_before_host);
+        assert!(marked().await);
+
+        let first = open().await;
+        assert!(!marked().await, "a new launch clears the mark");
+        assert!(abort(&first).await);
+        assert!(marked().await, "a definitive abort restores the mark");
+
+        let stale = open().await;
+        let newer = open().await;
+        assert!(!abort(&stale).await, "premise: a newer launch owns the row");
+        assert!(!marked().await, "a stale abort restores nothing");
+        assert!(abort(&newer).await);
+        assert!(
+            !marked().await,
+            "the launch this one replaced was not known to have left no host"
+        );
+    }
+
     /// A gap can leave an adopted host reporting choices older than the
     /// ones on disk. Even a repeat of the same choice advances the reply
     /// position. A failed Restart must restore that position for the old
@@ -7923,6 +8092,7 @@ mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: id.to_string(),
                     parent: None,
                     title: id.to_string(),
@@ -11896,6 +12066,7 @@ mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: "s1".to_string(),
                     parent: None,
                     title: "demo".to_string(),
@@ -11960,6 +12131,7 @@ mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: "s1".to_string(),
                     title: "demo".to_string(),
                     parent: None,
@@ -12603,6 +12775,7 @@ mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: "s1".to_string(),
                     parent: Some("parent-7".to_string()),
                     title: "demo".to_string(),
@@ -12689,6 +12862,7 @@ mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: "s1".to_string(),
                     parent: None,
                     title: "structured".to_string(),
@@ -12837,6 +13011,7 @@ mod tests {
                         launch_hooked: false,
                         handoff_marker_expected: false,
                         launch_boot_ended: false,
+                        failed_before_host: false,
                         parent: None,
                         title: "structured launch".to_string(),
                         created_at: now_unix(),
@@ -13905,6 +14080,7 @@ mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: "s1".to_string(),
                     parent: None,
                     title: "s1".to_string(),
@@ -13987,6 +14163,7 @@ mod tests {
             launch_hooked: false,
             handoff_marker_expected: false,
             launch_boot_ended: false,
+            failed_before_host: false,
             canonical_cwd: None,
             id: id.to_string(),
             parent: None,
@@ -15733,6 +15910,7 @@ mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     created_at: ORIGINAL_CREATED_AT,
                     last_activity_at: ORIGINAL_ACTIVITY_AT,
                     last_work_started_at: 0,
@@ -15758,6 +15936,7 @@ mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     created_at: RETRY_CREATED_AT,
                     last_activity_at: RETRY_ACTIVITY_AT,
                     last_work_started_at: 0,
@@ -15853,6 +16032,7 @@ mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     created_at: CREATED,
                     last_activity_at: CREATED,
                     last_work_started_at: 0,
@@ -15978,6 +16158,7 @@ mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: "s1".to_string(),
                     parent: None,
                     title: "t".to_string(),
@@ -16542,6 +16723,7 @@ mod tests {
                     launch_hooked: false,
                     handoff_marker_expected: false,
                     launch_boot_ended: false,
+                    failed_before_host: false,
                     id: "s1".to_string(),
                     parent: None,
                     title: "s1".to_string(),
@@ -17297,6 +17479,7 @@ mod tests {
                         launch_hooked: false,
                         handoff_marker_expected: false,
                         launch_boot_ended: false,
+                        failed_before_host: false,
                         created_at: *created_at,
                         last_activity_at: *created_at,
                         last_work_started_at: 0,
@@ -18081,6 +18264,7 @@ mod tests {
             launch_hooked: false,
             handoff_marker_expected: false,
             launch_boot_ended: false,
+            failed_before_host: false,
             id: "s1".to_string(),
             parent: None,
             title: title.to_string(),

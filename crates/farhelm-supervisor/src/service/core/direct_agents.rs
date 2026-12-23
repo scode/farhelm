@@ -222,11 +222,11 @@ pub(crate) async fn read_agent_launch_record(
 /// confirmed: an `agent_host` row, still `Launching`, with no address.
 ///
 /// An empty address alone means only "not confirmed" (R-HSF8C). A retained
-/// create refusal has one too, under `Error` ([`failed_before_host`]), and so
-/// does a launch a reboot interrupted, under `Interrupted`; neither has a
-/// host to find. A row with an address is a confirmed launch, including the
-/// previous run's address a definitively failed Restart restored, and is
-/// found at that address, never through a launch record (R-HQJ57).
+/// create refusal has one too, under `Error`, and so does a launch a reboot
+/// interrupted, under `Interrupted`; neither has a host to find. A row with
+/// an address is a confirmed launch, including the previous run's address a
+/// definitively failed Restart restored, and is found at that address, never
+/// through a launch record (R-HQJ57).
 pub(super) fn awaits_confirmation(row: &crate::store::StoredSession) -> bool {
     row.terminal_kind == crate::store::TerminalKind::AgentHost
         && row.terminal_address.is_empty()
@@ -552,6 +552,42 @@ pub(super) async fn reloaded_launch_host(
     }
 }
 
+/// Whether the launch record of `row`, a direct agent's Error with no address
+/// and no stored proof that it left no host, shows that none is left: there
+/// is no record, or nothing serves the socket it names (R-N0C8H).
+///
+/// Rows from before schema 44 need this. They cannot say whether their host
+/// was gone, and a session whose failed run may still go on but cannot be
+/// named refuses the app's Delete (R-JGQCF), so without this lookup a refused
+/// create kept by an older build could not be deleted. A missing record
+/// counts too, with the gap for older builds that R-CF6Z6 accepts, because
+/// nothing is left to look up. A host that answers, and anything that cannot
+/// be settled, is `false`: the row keeps saying that its agent may run.
+///
+/// Like [`reloaded_launch_host`] it signals nothing, and the caller must own
+/// the state directory.
+pub(super) async fn reloaded_error_has_no_host(
+    state_dir: &Path,
+    row: &crate::store::StoredSession,
+    faults: &super::FaultHooks,
+    held: &std::collections::HashSet<HostName>,
+) -> bool {
+    match find_recorded_launch_host(state_dir, &row.id, row.generation, faults, held, false).await {
+        RecordedLaunchHost::NoRecord | RecordedLaunchHost::Gone => true,
+        RecordedLaunchHost::Matched(host) => {
+            warn!(session = %row.id, generation = row.generation, socket = %host.socket.display(),
+                "a failed direct agent launch's host still runs; not treating its agent as ended");
+            false
+        }
+        RecordedLaunchHost::Unresolved(error) => {
+            warn!(session = %row.id, generation = row.generation, error = %format!("{error:#}"),
+                "could not tell whether a failed direct agent launch left a host; not treating \
+                 its agent as ended");
+            false
+        }
+    }
+}
+
 /// The agent host name a socket path ends in, by which hosts are compared:
 /// a runtime's socket is spelled from the absolute state directory, and two
 /// spellings of one socket must never pass for two sockets.
@@ -590,20 +626,6 @@ pub(crate) fn runs_direct(kind: AgentKind) -> bool {
         StreamKind::DirectAgent => true,
         StreamKind::Grid => false,
     }
-}
-
-/// Whether a stored row is a direct agent's launch that failed before any
-/// host started: a retained create refusal, or a named Restart of a retained
-/// checkout that failed before starting anything. It has a checkout to delete
-/// but no host, so its agent has ended (`SessionStatus::Error`'s
-/// `agent_ended`). The durable Error and empty address together are what
-/// tell that attempt apart from a launch whose host the runtime cannot read;
-/// a missing runtime alone proves nothing.
-pub(super) fn failed_before_host(row: &crate::store::StoredSession) -> bool {
-    runs_direct(row.launch.agent_kind())
-        && row.terminal_kind == crate::store::TerminalKind::AgentHost
-        && row.terminal_address.is_empty()
-        && matches!(row.outcome, crate::store::LastOutcome::Error { .. })
 }
 
 /// Check the actual listing under the lifecycle claim. A cached Error
@@ -1686,7 +1708,17 @@ impl Supervisor {
                 let left = match left {
                     HostLeft::Nothing => None,
                     HostLeft::MayRemain { socket } => {
-                        match self.end_agent_host(&socket, id).await {
+                        // Ending the host that answers does not settle a
+                        // first stage that could not be reaped, and the
+                        // caller records that no host is left (R-N0C8H).
+                        let ended = match self.end_agent_host(&socket, id).await {
+                            Ok(()) => self
+                                .fence_failed_direct_start(id, generation, &artifacts)
+                                .await
+                                .map_err(|why| format!("{why:#}")),
+                            Err(why) => Err(why),
+                        };
+                        match ended {
                             Ok(()) => None,
                             Err(why) => Some(format!(
                                 "an agent host may still be running at {} ({why}), so session \
@@ -2110,12 +2142,12 @@ impl Supervisor {
         }
     }
 
-    /// Confirm nothing of a failed Restart's launch `generation` of session
-    /// `id` can still serve its recorded socket, once the host the start may
-    /// have left has been ended: its launch record's (`failed`) first stage
-    /// fenced, then the socket looked at again
-    /// ([`Self::check_recorded_agent_host`]). `Ok` when there is no record
-    /// (the start never wrote one) or nothing serves the socket.
+    /// Confirm nothing of a failed start's launch `generation` of session
+    /// `id` (a create's or a Restart's) can still serve its recorded socket,
+    /// once the host the start may have left has been ended: its launch
+    /// record's (`failed`) first stage fenced, then the socket looked at
+    /// again ([`Self::check_recorded_agent_host`]). `Ok` when there is no
+    /// record (the start never wrote one) or nothing serves the socket.
     ///
     /// Ending the host that answered settles that process only: a second
     /// stage forked before its first stage was ended can still bind the
@@ -2126,7 +2158,7 @@ impl Supervisor {
     /// A host that answers there, and a record that cannot be read or is
     /// not an agent host's, are an `Err`: something may run, so the failure
     /// is not definitive.
-    async fn fence_failed_direct_restart_start(
+    async fn fence_failed_direct_start(
         &self,
         id: &str,
         generation: i64,
@@ -3582,7 +3614,7 @@ impl Supervisor {
                         // the sweep below: that agent may outlive its host.
                         let (ended, root) = match self.end_agent_host_rooted(&socket, &id).await {
                             Ok(root) => (
-                                self.fence_failed_direct_restart_start(&id, generation, &failed)
+                                self.fence_failed_direct_start(&id, generation, &failed)
                                     .await,
                                 root,
                             ),
@@ -4327,7 +4359,7 @@ mod failed_restart_tests {
             );
             assert!(starter.is_running().unwrap());
 
-            let result = sup.fence_failed_direct_restart_start(&id, 2, &failed).await;
+            let result = sup.fence_failed_direct_start(&id, 2, &failed).await;
             assert!(!starter.is_running().unwrap());
             assert_eq!(std::fs::read_to_string(failed.host()).unwrap(), record);
             if late {

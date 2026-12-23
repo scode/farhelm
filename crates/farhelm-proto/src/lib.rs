@@ -322,7 +322,7 @@ pub const PROTOCOL_VERSION: u32 = 112;
 /// refuse that host's database. Bumping it is a store change: it goes with
 /// the matching migration step and the fresh schema's `user_version` in the
 /// store, never on its own.
-pub const SUPERVISOR_SCHEMA_VERSION: i64 = 43;
+pub const SUPERVISOR_SCHEMA_VERSION: i64 = 44;
 
 /// The most characters an [`AgentVerb::Notify`] reason may have once the helm has cleaned it; the helm refuses a longer
 /// one rather than cut it. One short sentence is what the instruction asks for; the cap keeps a runaway reason out of

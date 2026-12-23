@@ -133,9 +133,32 @@ fn terminal_evidence(terminal: Option<&HostTerminal>) -> TerminalEvidence {
 /// Every path that asks whether a session's agent still runs reads this
 /// rather than `entry.terminal`, which a directly integrated agent never
 /// has: reading the terminal alone reports every live direct agent as gone.
+///
+/// A direct agent with no runtime concludes nothing unless its launch
+/// provably has no host ([`super::core::RunCells::known_to_have_no_host`]).
+/// Its host may run where nothing could reach it: an unconfirmed launch
+/// whose socket folder was refused, say. Reading that as absent would let
+/// the observer record the launch's sentinel as an Error with no address,
+/// and the next reload would then never look for the host again (R-1PMHJ).
 pub(super) fn entry_evidence(entry: &SessionEntry) -> TerminalEvidence {
-    match &entry.direct {
-        Some(direct) => direct_evidence(&direct.status()),
+    let direct = entry.direct.as_ref().map(DirectAgentHandle::status);
+    entry_evidence_with_direct(entry, direct.as_ref())
+}
+
+/// [`entry_evidence`] from `direct`, one status of the entry's runtime when it
+/// has one, so a row whose status was already read ([`session_status`]) judges
+/// its evidence by the same rule without a second look.
+fn entry_evidence_with_direct(
+    entry: &SessionEntry,
+    direct: Option<&DirectStatus>,
+) -> TerminalEvidence {
+    match direct {
+        Some(status) => direct_evidence(status),
+        None if super::core::runs_direct(entry.info.agent_kind)
+            && !entry.run.known_to_have_no_host() =>
+        {
+            TerminalEvidence::Unattributed
+        }
         None => terminal_evidence(entry.terminal.as_ref()),
     }
 }
@@ -210,7 +233,9 @@ pub(crate) fn direct_evidence(status: &crate::direct_agent::DirectStatus) -> Ter
 /// 5. Anything else with no terminal — a stored `LastOutcome::Running` (the
 ///    durable record's own vocabulary, not the wire status that now
 ///    shares its name), or a stop whose sweep is in flight — falls back
-///    to M2's honest `Exited { exit_code: None }`.
+///    to M2's honest `Exited { exit_code: None }`. A direct agent with no
+///    runtime gets here only with proof that no host is left; without it
+///    the row is `Unknown` ([`entry_evidence`]).
 ///
 /// A directly integrated agent's runtime stands in for the terminal
 /// ([`direct_evidence`]), and the runtime's own failure report ranks just
@@ -272,10 +297,7 @@ fn session_status(
             None,
         );
     }
-    let live = match direct.map_or_else(
-        || terminal_evidence(entry.terminal.as_ref()),
-        direct_evidence,
-    ) {
+    let live = match entry_evidence_with_direct(entry, direct) {
         TerminalEvidence::Owned(state) => Some(state),
         TerminalEvidence::Absent => None,
         // A settled outcome is retained knowledge and still speaks below; an
@@ -355,8 +377,8 @@ pub(crate) fn session_status_now(entry: &SessionEntry) -> (SessionStatus, Option
 /// That evidence is the runtime's own answer
 /// ([`DirectStatus::agent_running`]: a gone host, or an exit an open runtime
 /// witnessed on a host it has not refused), or, with no runtime and no
-/// terminal, a launch the stored row proves failed before any host started
-/// ([`super::core::RunCells::failed_before_host`]). Everything else reads
+/// terminal, a launch proven to have no host
+/// ([`super::core::RunCells::known_to_have_no_host`]). Everything else reads
 /// `false`: a running agent, an unreadable host or one refused for good
 /// (R-1PMHJ, R-BQ832), a closed runtime, and a direct session with no runtime
 /// for any other reason, since neither proves anything about its process. A
@@ -372,7 +394,7 @@ fn error_agent_ended(entry: &SessionEntry, direct: Option<&DirectStatus>) -> boo
     }
     match direct {
         Some(status) => status.agent_running() == Some(false),
-        None => entry.terminal.is_none() && entry.run.failed_before_host,
+        None => entry.terminal.is_none() && entry.run.known_to_have_no_host(),
     }
 }
 
@@ -1679,9 +1701,9 @@ mod tests {
     /// good after the exit or the runtime closed; a durable Error says so
     /// when the runtime finds the host gone, not while the host is unread or
     /// refused for good (even for a launch that failed before its host), and,
-    /// with no runtime and no terminal, only for a launch that failed before
-    /// any host started; a cached launch error follows the same no-runtime
-    /// rule. A terminal agent's Error never says so, whatever the evidence.
+    /// with no runtime and no terminal, only for a launch proven to have left
+    /// no host; a cached launch error follows the same no-runtime rule. A
+    /// terminal agent's Error never says so, whatever the evidence.
     #[farhelm_testtrace::test]
     async fn a_direct_errors_agent_ended_needs_authoritative_exit_evidence() {
         use crate::direct_agent::checkpoint::ExitV1;
@@ -1812,6 +1834,65 @@ mod tests {
             true,
         );
         assert!(!ended(&terminal, "a terminal agent's recorded error"));
+    }
+
+    /// Why: everything that asks whether an agent still runs reads this
+    /// evidence, and absence lets the observer record an exit or a launch
+    /// failure. A direct agent's host can run with no runtime reading it, so
+    /// a missing runtime alone must not count as absence (R-1PMHJ).
+    ///
+    /// Specified, with neither runtime nor terminal: a direct agent's
+    /// evidence is unattributed, and absent only once its row proves that the
+    /// launch left no host or that the machine has rebooted since it; a
+    /// terminal agent's is absent either way. An Error on that row says the
+    /// agent ended in exactly the cases where the evidence is absent, and the
+    /// listing follows the same evidence: a row last recorded as running lists
+    /// as Unknown while it is unattributed and as Exited once it is absent.
+    #[farhelm_testtrace::test]
+    async fn a_direct_agent_without_a_runtime_is_absent_only_with_proof_of_no_host() {
+        let direct = AgentKind::AntigravityAcp;
+        for (failed_before_host, launch_boot_ended) in
+            [(false, false), (true, false), (false, true)]
+        {
+            let entry = |kind: AgentKind, recorded: LastOutcome| {
+                let mut entry = entry_with(None, recorded);
+                entry.info.agent_kind = kind;
+                entry.run.failed_before_host = failed_before_host;
+                entry.run.launch_boot_ended = launch_boot_ended;
+                assert!(entry.direct.is_none() && entry.terminal.is_none());
+                entry
+            };
+            let proven = failed_before_host || launch_boot_ended;
+            assert_eq!(
+                entry_evidence(&entry(direct, LastOutcome::Launching)),
+                if proven {
+                    TerminalEvidence::Absent
+                } else {
+                    TerminalEvidence::Unattributed
+                }
+            );
+            assert_eq!(
+                entry_evidence(&entry(AgentKind::Claude, LastOutcome::Launching)),
+                TerminalEvidence::Absent
+            );
+            let failed = LastOutcome::Error {
+                detail: "the launch failed".into(),
+            };
+            let shown = entry_info(&entry(direct, failed)).status;
+            assert!(
+                matches!(shown, SessionStatus::Error { agent_ended, .. } if agent_ended == proven),
+                "{shown:?}"
+            );
+            let exited = SessionStatus::Exited { exit_code: None };
+            let shown = |kind| entry_info(&entry(kind, LastOutcome::Running)).status;
+            let expected = if proven {
+                exited.clone()
+            } else {
+                SessionStatus::Unknown
+            };
+            assert_eq!(shown(direct), expected);
+            assert_eq!(shown(AgentKind::Claude), exited);
+        }
     }
 
     /// A user's Stop during a direct agent's startup lists as Exited with the
