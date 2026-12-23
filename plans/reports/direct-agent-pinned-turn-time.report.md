@@ -155,3 +155,70 @@ since real turns cost money.
   The fourth is about the docs page above.
 - The user-facing text review (Gemini 4 Neon, high effort) covered the line, its shortened forms and the screen reader
   labels, and found nothing to change.
+
+### Landing
+
+#### What else landed
+
+This plan landed alone. Two other changes reached main after the version it was built on. One is the product council,
+which is instructions, decision records and a script for agents (#6048). The other shows the council's opinion when you
+review landed plans (#6049). Neither changes anything in the app, and none of the council's decision records contradicts
+this plan. The rebase had no conflicts and left the plan's change exactly as it was delivered.
+
+#### The landing's review
+
+One reviewer checked the rebased change against the specs, looked for clashes with what had reached main, and read the
+code for bugs. #6049 arrived after that review, so I checked it myself: it shares no files with this plan. The reviewer
+found nothing that had to be fixed. It worked by reading and ran no tests. It opened the executor's report after it had
+analyzed the code but before it wrote its conclusions down, so they aren't fully independent of the report. I also read
+the code of the change myself, and looked at some of the changed pictures: a running command, two calls at once and a
+waiting request, wide and narrow. I saw nothing wrong.
+
+The landing changed nothing in the plan, so no wording review was needed.
+
+#### Leftover
+
+The review added one detail to what the report says about narrow panes. In the narrowest pane (320 px), with a plan
+showing, the line's text gets smaller while several calls are open and goes back to full size when only one is, or when
+the agent is only thinking. At the default text size of 14 points it drops to about 12 in the turn's first minute and
+about 11 after that. Those sizes are calculated, not measured. So the text can change size back and forth during a turn.
+Before this plan it stayed at full size there and the title was cut shorter.
+
+I left it because it follows from the order you approved and from the executor's choice to keep 8 characters of the
+title readable, and whether it bothers you is best judged by looking. It needs no decision before you approve. If it
+does bother you, the smallest change is to let the title be cut to 5 characters again, as before. By the same
+calculation the text would then keep its size in the first minute, but still drop to about 12 points after it.
+
+The executor's open points still stand: your walkthrough on a Mac, where the call's time can jump when several calls run
+at once, and measuring the CPU use of long conversations again. The executor left them because what comes next in the
+effort is your call, and I left them for the same reason.
+
+#### Checks
+
+Checks run now, on Linux, on commit ae3b1221, which is the rebased plan. I then rebased it once more, onto #6049, which
+left the plan's change identical and touches only instructions and scripts for agents. After that I repeated only the
+checks of the specs, the changelog, `TODO.md`, the agent instructions and the Markdown formatting, which passed again.
+
+- The desktop app's whole library suite, `cargo nextest run -p farhelm-gui --lib`; 5093 passed, and the 4 others are
+  ignored by design (run 3e6d43a8-b981-4870-ae4f-34c7daf7e508).
+- The reference pictures, `python3 scripts/check-gui-goldens.py`; all matched the ones the plan published (run
+  24129302-4806-4a30-8520-1700e55827a1).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python3 -B scripts/spec-for check`, `python -B scripts/check-test-sleeps.py` with the
+  isolated interpreter, `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py`
+  and `dprint check` (Markdown formatting) on the documents this plan changes passed.
+
+Reused: the executor's runs against deliberately broken copies of the app, its side-by-side pictures at the largest text
+size, and its review of the wording. The rebase left the plan's change identical, and main gained no app code since, so
+they still apply. The broken copies were tested before the code review, which then made two of the tests stricter. Those
+runs weren't repeated.
+
+Skipped:
+
+- The helm, supervisor, end-to-end and installer tests. The plan changes only how the desktop app draws this line.
+- A test with the real Antigravity. The plan asks only for made-up conversations, and nothing about how Farhelm talks to
+  it changed.
+- A Mac. The plan adds nothing that runs only there. The walkthrough the executor recommends would cover it.
+- On-demand CI. Landing does not require it.
