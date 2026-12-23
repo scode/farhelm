@@ -641,12 +641,12 @@ Uploaded files stay on the host and chips still in the editor stay there. A prom
 recalled. A prompt still on its way from the app when `/clear` is sent may reach the host before or after the discard;
 if a reconnect leaves it unaccounted for, the app names it as uncertain and leaves it out of the editor.
 
-A turn, a pending question, an unanswered setting change or a clear already in progress prevents starting another
-conversation. The discard still stands. The command neither cancels work nor answers a question. Otherwise it asks the
-running agent for a fresh conversation. Only once the agent names a valid new conversation does Farhelm clear the
-transcript and update the conversation Restart resumes when the agent supports continuing. A failed opening leaves the
-discard in effect. Later prompts follow the conversation the command leaves, subject to the ordinary delivery and
-failure rules and any later `/clear`.
+A turn, a permission request or a form waiting for the user, an unanswered setting change or a clear already in progress
+prevents starting another conversation. The discard still stands. The command neither cancels work nor answers a
+question. Otherwise it asks the running agent for a fresh conversation. Only once the agent names a valid new
+conversation does Farhelm clear the transcript and update the conversation Restart resumes when the agent supports
+continuing. A failed opening leaves the discard in effect. Later prompts follow the conversation the command leaves,
+subject to the ordinary delivery and failure rules and any later `/clear`.
 
 A disconnect or refusal before the host processes the command leaves its queue in place. Recovery from a checkpoint
 taken before the host saved the discard can bring those prompts back, but no viewer was shown that discard. Farhelm
@@ -657,13 +657,15 @@ runs it. Esc closes the menu without clearing the draft or cancelling a turn. Du
 dictation and leaves the menu open (R-Y35VV). The status line under the editor shows the active model and effort
 alongside the mode when the agent advertises them.
 
-`/model` and `/effort` change the session's advertised configuration options, and an unrecognized `/command` submitted
-with `Enter` is forwarded as a normal prompt. An accepted `/model` or `/effort` choice persists for that session across
-`/clear` and plain Restart (including after a host reboot, where no live agent process remains) while the new or
-restarted conversation still offers that choice; if it does not, Farhelm warns, leaves the agent's own setting in place,
-and updates the persisted choice to what the agent kept. Replace, Replace with, Clone, and launcher defaults still use
-the session's original launch settings, never mid-session `/model` or `/effort` choices. Restart with opens on the
-session's launch settings and, when submitted, clears any persisted `/model` or `/effort` choices.
+`/model` and `/effort` change the session's advertised configuration options. While a form waits for the user, they and
+a mode change are refused with that reason: the agent could drop what it was doing and leave the user answering nobody.
+An unrecognized `/command` submitted with `Enter` is forwarded as a normal prompt. An accepted `/model` or `/effort`
+choice persists for that session across `/clear` and plain Restart (including after a host reboot, where no live agent
+process remains) while the new or restarted conversation still offers that choice; if it does not, Farhelm warns, leaves
+the agent's own setting in place, and updates the persisted choice to what the agent kept. Replace, Replace with, Clone,
+and launcher defaults still use the session's original launch settings, never mid-session `/model` or `/effort` choices.
+Restart with opens on the session's launch settings and, when submitted, clears any persisted `/model` or `/effort`
+choices.
 
 The command menu separates Farhelm's built-in commands from commands the agent advertises with quiet section headers,
 Farhelm's mark versus the session's harness mark, truncation-safe origin pills that stay visible even when long command

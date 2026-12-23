@@ -2282,7 +2282,7 @@ impl Core {
                 });
         CoreStatus {
             run_id: self.run_id,
-            waiting: !view.pending_permissions.is_empty(),
+            waiting: !view.pending_permissions.is_empty() || !view.pending_questions.is_empty(),
             turn: view.turn,
             phase: view.phase,
             exit: self.exit,

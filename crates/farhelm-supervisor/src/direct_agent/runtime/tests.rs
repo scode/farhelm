@@ -3539,6 +3539,93 @@ fn a_discard_refreshes_the_queue_and_keeps_the_question() {
     assert!(!viewer_ended(&mut viewer), "ordinary refusal");
 }
 
+/// Why: the badge, the waiting sound, Restart's question before it stops the
+/// agent, and the refusal of another agent's prompt all read this one status
+/// (R-N0Z5E). A form that left the session at Running would be noticed only
+/// by someone looking at it, and one that outranked an exit or an error would
+/// hide that the agent is gone.
+///
+/// Specified: a turn reads Waiting while it has a form open, also in a runtime
+/// restored from its checkpoint and after a `/clear` that discarded the prompt
+/// the form held, which leaves the form alone. Answered, it reads Running
+/// again. With the form still open, an agent that exits reads Exited, one that
+/// breaks its protocol reads Error, and a runtime that lost its host reads
+/// Unknown.
+#[test]
+fn a_waiting_form_reads_as_waiting_until_it_is_settled() {
+    let mut core = ready_core();
+    all_written(&mut core);
+    // No launch offers forms, so the checkpoint is what says this one did.
+    let mut body = core.checkpoint_body();
+    body.driver["forms_offered"] = serde_json::json!(true);
+    let mut core = from_checkpoint(body, core.offset());
+    let send = |core: &mut Core, text: &str| {
+        core.on_input(
+            DirectAgentInput::SendPrompt {
+                text: text.to_string(),
+                attachments: Vec::new(),
+                recordings: Vec::new(),
+                prompt_id: format!("prompt-{text}"),
+            },
+            3,
+        )
+        .expect("accepted");
+    };
+    send(&mut core, "go");
+    assert_eq!(listed(&core), SessionStatus::Running, "premise");
+    let form = agent_line(serde_json::json!({
+        "jsonrpc": "2.0", "id": 7, "method": "elicitation/create",
+        "params": { "sessionId": "s1", "mode": "form", "message": "Which one?",
+                    "requestedSchema": { "type": "object",
+                                         "properties": { "note": { "type": "string" } } } },
+    }));
+    stdout(&mut core, &form, 4);
+    assert_eq!(listed(&core), SessionStatus::Waiting);
+
+    send(&mut core, "held");
+    assert_eq!(snapshot_queue(&core), ["held"]);
+    core.on_input(DirectAgentInput::NewConversation, 5)
+        .expect("discards");
+    assert!(snapshot_queue(&core).is_empty());
+    assert_eq!(listed(&core), SessionStatus::Waiting);
+
+    let restored = |core: &mut Core| from_checkpoint(core.checkpoint_body(), core.offset());
+    let mut exited = restored(&mut core);
+    assert_eq!(listed(&exited), SessionStatus::Waiting);
+    let lost = DirectStatus {
+        link: Link::Connecting,
+        core: Some(exited.status()),
+        refused_before: false,
+    };
+    assert_eq!(lost.session_status(), SessionStatus::Unknown);
+    exited.on_exited(ChildExit::Code(0), 6);
+    assert_eq!(
+        listed(&exited),
+        SessionStatus::Exited { exit_code: Some(0) }
+    );
+    let mut broken = restored(&mut core);
+    stdout(&mut broken, &form, 6);
+    assert!(matches!(listed(&broken), SessionStatus::Error { .. }));
+
+    let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+        panic!("a snapshot")
+    };
+    let [question] = &snapshot.pending_questions[..] else {
+        panic!("one form: {:?}", snapshot.pending_questions)
+    };
+    core.on_input(
+        DirectAgentInput::RespondQuestion {
+            request_id: question.request_id.clone(),
+            submission_id: "try-1".to_string(),
+            action: farhelm_proto::direct_agent::QuestionAction::Decline,
+            content: Vec::new(),
+        },
+        7,
+    )
+    .expect("still waiting");
+    assert_eq!(listed(&core), SessionStatus::Running);
+}
+
 /// Why: a Restart reads what it carries after closing the runtime, and
 /// names every prompt the run still held as not delivered, since nothing
 /// else will (`service::core::direct_agents::restart_carry`). That needs

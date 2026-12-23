@@ -128,7 +128,7 @@ enforced_by: test:crates/gui/farhelm-gui/src/sounds/owner/tests.rs::the_switches
 ### R-E7RV8: Which agents can trigger the waiting sound
 
 Claude, Codex and Muse report Waiting for recognized questions and approvals (R-9PXZ6, R-WY0MX). Antigravity (Farhelm)
-reports Waiting exactly while it asks a permission question over its protocol (R-CGZ9J).
+reports Waiting exactly while a permission question or a form it asked over its protocol waits for the user (R-CGZ9J).
 
 Accepted gap: Antigravity (TUI) reports Waiting only for workspace trust (R-FN3KM). It can show Idle while waiting for
 an answer to an in-conversation question, so that wait plays no waiting sound.

@@ -60,8 +60,8 @@ part.
   `--dangerously-skip-permissions`; it offers no Custom permission flags; a Wrapper prefix is kept.
 - R-JE2Q9: An Antigravity (Farhelm) initial prompt is the session's first protocol turn, and `--conversation <ID>` opens
   that conversation through the protocol's session resume or load.
-- R-CGZ9J: Antigravity (Farhelm) reports Waiting exactly while it asks a permission question over the protocol, and its
-  conversation is captured and resumed natively over the protocol.
+- R-CGZ9J: Antigravity (Farhelm) reports Waiting exactly while a permission question or a form it asked over the
+  protocol waits for the user, and its conversation is captured and resumed natively over the protocol.
 - R-C30Z4: Antigravity (Farhelm) receives Farhelm's instructions through `_meta.antigravity.systemPrompt.append`; it
   gets no persistent hooks and no `--settings` trust, and Settings offers no switch for either.
 - R-7SXR6: Antigravity (Farhelm) takes a prompt while a turn is open: the prompt ends the open turn as finished, and
@@ -214,9 +214,14 @@ review
 
 ### R-CGZ9J: Waiting and capture over the protocol
 
-No screen reader is involved: a permission request is Waiting until it is answered or withdrawn.
+No screen reader is involved: a permission request, or a form the agent asks the user to fill in
+(`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-FW5K0), is Waiting until it is answered or withdrawn. An
+agent that ended, failed or cannot be reached reads as that instead (R-N0Z5E there). A question the agent only writes in
+its reply is ordinary text and never makes the session Waiting.
 
-enforced_by: review
+enforced_by:
+test:/crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_waiting_form_reads_as_waiting_until_it_is_settled,
+review
 
 ### R-C30Z4: Instructions without hooks
 
@@ -228,13 +233,14 @@ enforced_by: review
 ### R-7SXR6: Prompts during a turn
 
 While only commands the agent left running hold its turn open, the session shows the turn as working and Running
-(accepted gap). Cancelling the turn, with Escape or Ctrl+C, also ends those commands. While a permission request is
-pending, or after a cancel has been sent on the open turn and before that turn finishes, a prompt waits as for any
-agent.
+(accepted gap). Cancelling the turn, with Escape or Ctrl+C, also ends those commands. While a permission request or a
+form is waiting for the user, or after a cancel has been sent on the open turn and before that turn finishes, a prompt
+waits as for any agent.
 
 enforced_by:
 test:/crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one,
 test:/crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_wait_while_a_permission_is_pending_or_a_cancel_was_sent,
+test:/crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::prompts_wait_behind_a_form_and_follow_its_answer,
 test:/crates/farhelm/tests/e2e/direct_agents.rs::a_prompt_during_a_turn_goes_at_once_and_the_turns_commands_carry_over,
 test:/crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::cancelling_after_a_mid_turn_prompt_ends_the_carried_commands,
 test:/crates/farhelm/tests/e2e/direct_agents.rs::cancelling_a_turn_ends_the_commands_a_mid_turn_prompt_carried, review

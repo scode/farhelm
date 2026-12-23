@@ -687,15 +687,15 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   without closing, naming the prompt or the question and attempt when it was one (bounded backlog, R-1RGP7), non-direct
   input closes the attachment, and cancel acts at most once per open turn; once a cancel is sent on the open turn its
   pending and later permission requests and forms are answered cancelled, and a turn that finishes withdraws those still
-  pending; a question takes one response and refuses any other; a retraction is taken even while backpressure refuses
-  other input, removes only a prompt still waiting, and is otherwise a silent no-op that never cancels a turn; one
-  attachment's inputs are handled, and the events they cause reach viewers, in the order they arrive (refusals excepted,
-  detail).
+  pending; a question takes one response and refuses any other, and while a form waits mode and setting changes are
+  refused; a retraction is taken even while backpressure refuses other input, removes only a prompt still waiting, and
+  is otherwise a silent no-op that never cancels a turn; one attachment's inputs are handled, and the events they cause
+  reach viewers, in the order they arrive (refusals excepted, detail).
 - R-D4659: (Dormant: R-JWP00) Delivered prompts go immediately to mid-turn-capable open sessions unless held (R-S4ME6,
   R-BWGME), else wait in the runtime's prompt queue (R-ACCKR) unless discarded by `/clear` or retracted, and refuse past
   its bounds or while waiting, ended, backpressured, or unreadable (detail).
 - R-S4ME6: To mid-turn-capable agents, a prompt during a turn ends the open turn in the same step and starts the new one
-  (carrying over running tool calls), except while a permission request is pending or after a cancel (detail).
+  (carrying over running tool calls), except while a permission request or a form is pending or after a cancel (detail).
 - R-ACCKR: Prompts the agent cannot take yet wait in one first-in, first-out queue in the runtime (up to 16 prompts and
   128 KiB, refusing past either), each with an id unique in the supervisor process and fresh after every rebuild from a
   checkpoint; every change reaches live viewers as one whole-queue update, and prompts the run can never send are
@@ -704,6 +704,9 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 ## Rules
 
 ### R-N0Z5E: Status
+
+A running agent reads Waiting while a permission request, with or without a turn open, or a form (R-FW5K0) waits for the
+user. Otherwise it reads Running while it starts or has a turn open, and Idle at rest.
 
 The runtime's status takes the precedence terminals' does, with R-BDDCN's two direct-agent exceptions, so an ordinary
 exit keeps the stop annotation and exit code the session's record holds. A runtime still connecting or reconnecting has
@@ -744,6 +747,7 @@ fails the run (R-3CZP5): the session is Error, as for a failed start, but its se
 a Stop afterwards does not read it as one that never opened. An agent that ends while a clear runs is an ordinary exit.
 
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::status_follows_the_session_state,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_waiting_form_reads_as_waiting_until_it_is_settled,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_core_reads_unknown_unless_its_host_is_connected,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::closing_a_runtime_that_refused_its_host_never_reports_its_agent_ended,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_delete_keeps_a_refused_host_s_session_unknown,
@@ -975,11 +979,11 @@ agent, and the driver's own replies to the agent's requests. Every step that can
 output, an output gap, the last line when its output closes, the protocol's start, a viewer's input) is taken only while
 room for the driver's worst case for one step remains under both bounds. For ACP that worst case is a message of the
 step's own, a cancel, an answer to each of the 8 permission requests and a cancellation of each of the 8 questions it
-may hold, and the 16 held prompts one step can let go (a permission answer, a cancel, a turn's end, an output gap, the
-session opening or a finished conversation clear releases them), whose size the queue's 128 KiB bounds; the conversation
-ID they carry is held to 128 bytes (R-A6JEC). So no checkpoint records more than a later runtime can read (R-HADPJ). An
-agent that takes a prompt mid-turn gets each prompt at once, outside R-D4659's queue, so this bound is what limits a
-flood of them.
+may hold, and the 16 held prompts one step can let go (a permission answer, a form's answer or withdrawal, a cancel, a
+turn's end, an output gap, the session opening or a finished conversation clear releases them), whose size the queue's
+128 KiB bounds; the conversation ID they carry is held to 128 bytes (R-A6JEC). So no checkpoint records more than a
+later runtime can read (R-HADPJ). An agent that takes a prompt mid-turn gets each prompt at once, outside R-D4659's
+queue, so this bound is what limits a flood of them.
 
 Without that room, a viewer's or another agent's input is refused, saying the agent is not reading its input; a viewer's
 retraction, which sends the agent nothing, is still taken (R-HCKBW). The agent's output instead waits: the runtime stops
@@ -1313,6 +1317,8 @@ superseded by a later pending change of the same option is not judged. Answers a
 again: the new conversation starts in the agent's own. The runtime reports the new conversation for capture by the rule
 above, so Restart continues it, and a run whose agent can continue no conversation still captures nothing.
 
+While a form waits for the user (R-FW5K0), a mode or setting change is refused and saves nothing (R-HCKBW).
+
 An accepted mid-session `/model` or `/effort` saves the resulting active pair of choice IDs for Restart (R-ZRWZT).
 Changing the model can also change the effort. When the new model offers no effort option, save the pair with effort
 absent. When the answer gives no options, the changed value and the last report of the other setting are all the session
@@ -1605,10 +1611,10 @@ Report counts of discarded prompts and attachment references, in one notice besi
 queue (R-ACCKR); viewers get both, on their attachment, only once the host accepts a checkpoint holding the discard
 (R-650Q4). A successful fresh transcript carries no old conversation text.
 
-The runtime sends nothing to the agent while a turn runs, a permission request is pending, a mode or setting change is
-unanswered, another clear is under way, or the session is not ready. In those cases, warn that the conversation remains
-and explain why. With nothing discarded this is an ordinary refusal (R-HCKBW). When the session is not ready, the input
-is always refused before discarding anything.
+The runtime sends nothing to the agent while a turn runs, a permission request or a form (R-FW5K0) is pending, a mode or
+setting change is unanswered, another clear is under way, or the session is not ready. In those cases, warn that the
+conversation remains and explain why. What waits for the user goes on waiting. With nothing discarded this is an
+ordinary refusal (R-HCKBW). When the session is not ready, the input is always refused before discarding anything.
 
 When no such condition holds, the runtime asks the agent for a new conversation (Antigravity (Farhelm): `session/new`)
 within the same process and protocol session, carrying the Farhelm instructions the launch carried (R-A6JEC). It never
@@ -1667,6 +1673,7 @@ enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_is_refused_unless_the_session_is_idle_and_ready,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_discards_only_prompts_waiting_at_each_request,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_busy_clear_discards_without_ending_the_turn,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_waiting_form_keeps_its_conversation_and_settings,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_fresh_transcript_keeps_only_the_openings_discard_counts,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replayed_opening_keeps_each_lost_prompt_warning,
@@ -1820,7 +1827,8 @@ other.
 
 The first response to a question that the runtime takes settles it. Any later one, from this viewer or another, or one
 to a question that was withdrawn meanwhile, is refused and sends the agent nothing. A response that breaks the
-question's own rules is refused too, and the question keeps waiting.
+question's own rules is refused too, and the question keeps waiting. While one waits, a mode or setting change is
+refused with that reason (R-A6JEC): the agent could drop the question over it and leave the user answering nobody.
 
 A retraction (`RetractQueued`, `crates/farhelm-proto/src/direct_agent`) names a waiting prompt by the id the viewer was
 shown (R-ACCKR) and takes it out of the queue, in any phase, sending the agent nothing; its queue update names the id,
@@ -1836,6 +1844,7 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refuse
 test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_prompt_is_named_and_other_refused_input_is_a_warning,
 test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_question_response_names_its_form_and_its_attempt,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::declining_and_cancelling_answer_once_without_contents,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_waiting_form_keeps_its_conversation_and_settings,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::stopping_the_turn_cancels_waiting_and_later_forms,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_cancel_with_no_turn_open_does_nothing_and_a_turn_is_cancelled_once,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_permission_request_after_a_cancel_is_answered_cancelled_at_once,
@@ -1878,15 +1887,16 @@ cue. The open turn's running tool calls are not reported cancelled: the agent ke
 their end arrives under the new turn. The agent's own later answer to the ended turn's prompt is ignored.
 
 Delivery of held prompts below excludes any discarded by a later clear (R-BWGME) or taken back by a viewer (R-HCKBW).
-Nothing goes mid-turn while a permission request is pending, since the user answers it first and nobody has checked what
-an agent does with a prompt during one; held prompts go as soon as no request is pending (answered, or withdrawn by an
-output gap or the turn's end). Once the session is ready, a request the agent makes with no turn open holds prompts the
-same way until it is answered (`CONTRACT/harness-antigravity.md`, R-7SXR6). Nothing goes after a cancel was sent on the
-turn either: the turn must end as cancelled when the agent says so, not as finished under a newer prompt; held prompts
-go when it has. An uncertain turn (R-2G0T3) takes a prompt like any other: ending it locally is what a cancel already
-does to one, and its late answer is ignored either way. Prompts that arrive while the session starts are held and go,
-oldest first, right after the initial prompt or as soon as the session is ready, and those that arrive while a
-conversation clear runs wait for the conversation it leaves, then go the same way (R-BWGME).
+Nothing goes mid-turn while a permission request or a form (R-FW5K0) is pending, since the user answers it first and
+nobody has checked what an agent does with a prompt during one, and since ending the turn would withdraw the form
+unanswered; held prompts go as soon as nothing asked of the user is pending (answered, taken back by the agent, or
+withdrawn by an output gap or the turn's end). Once the session is ready, a request the agent makes with no turn open
+holds prompts the same way until it is answered (`CONTRACT/harness-antigravity.md`, R-7SXR6). Nothing goes after a
+cancel was sent on the turn either: the turn must end as cancelled when the agent says so, not as finished under a newer
+prompt; held prompts go when it has. An uncertain turn (R-2G0T3) takes a prompt like any other: ending it locally is
+what a cancel already does to one, and its late answer is ignored either way. Prompts that arrive while the session
+starts are held and go, oldest first, right after the initial prompt or as soon as the session is ready, and those that
+arrive while a conversation clear runs wait for the conversation it leaves, then go the same way (R-BWGME).
 
 Whether a request is pending is decided on what the runtime has read when it takes the prompt. The agent may ask in the
 moment before the prompt reaches it (the request is on its way, or arrives while the prompt waits for its checkpoint to
@@ -1899,6 +1909,8 @@ enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_wait_while_a_permission_is_pending_or_a_cancel_was_sent,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_waits_for_a_permission_request_made_between_turns,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::prompts_wait_behind_a_form_and_follow_its_answer,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/questions.rs::a_held_prompt_waits_for_everything_asked_of_the_user,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_discard_refreshes_the_queue_and_keeps_the_question,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_gap_releases_held_prompts_and_an_uncertain_turn_takes_one,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_held_while_the_session_starts_follow_the_initial_prompt_in_order,
@@ -1912,12 +1924,12 @@ test:/crates/farhelm/tests/e2e/direct_agents.rs::a_prompt_during_a_turn_goes_at_
 
 A prompt the agent cannot take yet, a viewer's (R-HCKBW) or another agent's (R-D4659), waits in the runtime's one queue:
 one sent while the session starts, while a conversation clear runs (R-BWGME), while a permission request waits on the
-user, with or without a turn open (R-S4ME6, `CONTRACT/harness-antigravity.md`, R-7SXR6), during a turn the agent cannot
-take a prompt in, or while other prompts already wait, since the queue keeps the order prompts came in. They go to the
-agent oldest first as it becomes able to take each (R-S4ME6). The queue holds up to 16 prompts and 128 KiB, so a
-snapshot always lists it whole (R-6A50T) within the stream's bound (R-7KWMV); a prompt past either is refused with the
-reason, and so is one to a run that failed. The queue is saved in every checkpoint, so it outlives viewers, the desktop
-app and the supervisor (R-AE47K).
+user, with or without a turn open (R-S4ME6, `CONTRACT/harness-antigravity.md`, R-7SXR6), while a form does (R-FW5K0),
+during a turn the agent cannot take a prompt in, or while other prompts already wait, since the queue keeps the order
+prompts came in. They go to the agent oldest first as it becomes able to take each (R-S4ME6). The queue holds up to 16
+prompts and 128 KiB, so a snapshot always lists it whole (R-6A50T) within the stream's bound (R-7KWMV); a prompt past
+either is refused with the reason, and so is one to a run that failed. The queue is saved in every checkpoint, so it
+outlives viewers, the desktop app and the supervisor (R-AE47K).
 
 Each prompt gets an id when it joins the queue, from one counter the supervisor process shares: never 0 and never reused
 within the process. Checkpoints keep no such id (the ID the app gave the prompt is kept, R-AE47K), and a runtime rebuilt

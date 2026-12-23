@@ -468,8 +468,8 @@ wait, or enough unchanged samples replaces the old answer as soon as it is obser
 
 A directly integrated agent has no screen to sample. Its status is what its protocol said, so after a supervisor restart
 the new supervisor restores it from the agent host's last checkpoint and replays the agent's output from the host's
-journal: a turn in progress, or a pending permission request, is running or waiting again as soon as the session is
-reattached.
+journal: a turn in progress, or a pending permission request or form, is running or waiting again as soon as the session
+is reattached.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/status.rs::a_reloaded_live_terminal_waits_for_status_evidence,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart,

@@ -71,11 +71,11 @@
 //! prompts only between turns waits for the open turn to end; one that
 //! takes them mid-turn gets each at once, the open turn ending as finished
 //! in the same step and its running tool calls carrying over into the new
-//! turn, except while a permission request is pending or after a cancel was
-//! sent (`CONTRACT.md`, R-S4ME6). Either kind waits while the session
-//! starts and while a fresh conversation is opened. [`TurnEnd`] names the
-//! three ways a turn ends here and what each does to its tool calls and the
-//! queue.
+//! turn, except while a permission request or a form is pending or after a
+//! cancel was sent (`CONTRACT.md`, R-S4ME6). Either kind waits while the
+//! session starts and while a fresh conversation is opened. [`TurnEnd`]
+//! names the three ways a turn ends here and what each does to its tool
+//! calls and the queue.
 //!
 //! A run that fails ([`Phase::Failed`], at any step) is over for
 //! good: the driver forgets every request it was still waiting on, so a
@@ -380,9 +380,9 @@ const PROMPT_OVERHEAD: usize = 4 * 1024;
 /// ([`STEP_OWN_MESSAGE_BYTES`]), a cancel, an answer to every pending
 /// permission request and every waiting form (a cancel, an output gap or a
 /// failed start withdraws them all), and every held prompt let go at once
-/// (a permission answer, a cancel, a turn's end, a gap, a finished clear or
-/// the session opening releases the queue to an agent that takes prompts
-/// mid-turn). The held prompts are bounded by the queue's own byte budget
+/// (a permission answer, a form's answer or withdrawal, a cancel, a turn's
+/// end, a gap, a finished clear or the session opening releases the queue to
+/// an agent that takes prompts mid-turn). The held prompts are bounded by the queue's own byte budget
 /// ([`MAX_QUEUED_PROMPT_BYTES`]).
 ///
 /// The answer to a form is a message of the step's own: its values are held
@@ -2930,10 +2930,10 @@ impl AcpDriver {
     /// What prevents opening a fresh conversation now. A ready run can
     /// still discard the prompts it holds (R-BWGME).
     ///
-    /// A turn and a permission request belong to the conversation the user
-    /// sees. A late answer to a mode or setting change would be applied
-    /// to the wrong conversation. Name a pending question even during a
-    /// turn so the user can see what the agent is waiting for.
+    /// A turn, a permission request and a form belong to the conversation
+    /// the user sees. A late answer to a mode or setting change would be
+    /// applied to the wrong conversation. Name what waits for the user even
+    /// during a turn, so they can see what the agent is waiting for.
     fn new_conversation_refusal(&self) -> Option<&'static str> {
         match &self.state.phase {
             Phase::Ready => {}
@@ -2945,6 +2945,8 @@ impl AcpDriver {
         }
         if !self.state.permissions.is_empty() {
             Some("the agent is waiting for a permission answer. Try /clear again when idle")
+        } else if !self.state.questions.is_empty() {
+            Some("the agent is waiting for an answer to its question. Try /clear again when idle")
         } else if self.state.turn.is_some() {
             Some("the agent is working on a turn. Try /clear again after it ends")
         } else if !self.state.requests.is_empty() {
@@ -3415,15 +3417,17 @@ impl AcpDriver {
     /// Whether a prompt may go to the agent while the open turn runs: the
     /// agent takes one mid-turn (the session's meta says so), a turn is open,
     /// no cancel was sent on it (the agent answers a cancel promptly, and the
-    /// turn must end as cancelled, never as finished), and no permission
-    /// request waits on the user, whom the ask bar asks first (nobody has
-    /// checked what an agent does with a prompt during one). An uncertain
+    /// turn must end as cancelled, never as finished), and neither a
+    /// permission request nor a form waits on the user, who is asked first
+    /// (nobody has checked what an agent does with a prompt during one, and
+    /// ending the turn would withdraw the form unanswered). An uncertain
     /// turn (output lost, R-2G0T3) takes one like any other: ending it here
     /// is what a cancel already does to it, and its late answer is ignored
     /// either way (`CONTRACT.md`, R-S4ME6).
     fn mid_turn_open(&self) -> bool {
         self.state.meta.mid_turn_prompts
             && self.state.permissions.is_empty()
+            && self.state.questions.is_empty()
             && self
                 .state
                 .turn
@@ -3439,7 +3443,9 @@ impl AcpDriver {
     /// `mid_turn_open`: a request can wait with no turn open (one the agent
     /// made between turns, or one a checkpoint kept), and a prompt waits for
     /// the user's answer then too (`CONTRACT/harness-antigravity.md`,
-    /// R-7SXR6). Answering it sends what waited.
+    /// R-7SXR6). Answering it sends what waited. A form needs no check of
+    /// its own here, since it never outlives its turn
+    /// ([`Self::withdraw_questions`]).
     fn takes_prompt_now(&self) -> bool {
         self.state.phase == Phase::Ready
             && self.state.permissions.is_empty()
@@ -4325,7 +4331,7 @@ impl AcpDriver {
     /// race, or the request was one this driver does not hold. A permission
     /// request stays, as it always has: a cancel of the turn or its end is
     /// what settles it (R-HCKBW).
-    fn on_cancel_request(&mut self, params: Option<&Value>, out: &mut Effects) {
+    fn on_cancel_request(&mut self, params: Option<&Value>, now_ms: u64, out: &mut Effects) {
         let Some(id) = params.and_then(|params| params.get("requestId")) else {
             return;
         };
@@ -4336,6 +4342,7 @@ impl AcpDriver {
         let wait = waiting.remove(index);
         refuse_form(&wait.rpc_id, "cancel", OutboundKind::Protocol, out);
         out.event(wait.resolved(QuestionOutcome::Withdrawn, out.event_time));
+        self.send_queued(now_ms, out);
     }
 
     /// The user's answer to a waiting form: sent once, to the request it was
@@ -4350,6 +4357,7 @@ impl AcpDriver {
         request_id: &str,
         action: QuestionAction,
         content: Vec<QuestionAnswer>,
+        now_ms: u64,
         out: &mut Effects,
     ) -> Result<(), String> {
         const GONE: &str = "This question is no longer waiting for an answer.";
@@ -4385,7 +4393,25 @@ impl AcpDriver {
         };
         let wait = waiting.remove(index);
         out.event(wait.resolved(outcome, out.event_time));
+        // Prompts the form held go now, after the answer, unless something
+        // else still waits on the user.
+        self.send_queued(now_ms, out);
         Ok(())
+    }
+
+    /// Refuse a mode or setting change while a form waits for the user.
+    ///
+    /// A change can make the agent drop what it was doing, and the form
+    /// would then stay on screen with nobody left to read its answer. The
+    /// user can answer, decline or cancel it first, so nothing is lost by waiting.
+    fn refuse_while_asking(&self) -> Result<(), String> {
+        if self.state.questions.is_empty() {
+            Ok(())
+        } else {
+            Err("The agent is waiting for an answer to its question. \
+                 Answer, decline or cancel it before changing this setting."
+                .to_string())
+        }
     }
 
     fn on_update(&mut self, update: Value, plan: &LaunchPlan, out: &mut Effects) {
@@ -5036,7 +5062,7 @@ impl DirectAgentDriver for AcpDriver {
                 self.on_request(id, method, params, line, out);
             }
             (Some("$/cancel_request"), None) => {
-                self.on_cancel_request(message.get("params"), out);
+                self.on_cancel_request(message.get("params"), now_ms, out);
             }
             (Some("session/update"), None) => {
                 let params = message.get("params").cloned().unwrap_or(Value::Null);
@@ -5244,6 +5270,7 @@ impl DirectAgentDriver for AcpDriver {
                     return Err("the agent's session is not ready".to_string());
                 }
                 self.refuse_overlong_conversation()?;
+                self.refuse_while_asking()?;
                 let offered = if self.is_mode_config_option(&option_id) {
                     self.state.meta.modes.iter().any(|mode| mode.id == value)
                 } else {
@@ -5266,6 +5293,7 @@ impl DirectAgentDriver for AcpDriver {
                     return Err("the agent's session is not ready".to_string());
                 }
                 self.refuse_overlong_conversation()?;
+                self.refuse_while_asking()?;
                 if !self.state.meta.modes.iter().any(|mode| mode.id == mode_id) {
                     return Err("the agent does not offer that mode".to_string());
                 }
@@ -5299,7 +5327,7 @@ impl DirectAgentDriver for AcpDriver {
                 submission_id: _,
                 action,
                 content,
-            } => self.respond_question(&request_id, action, content, out),
+            } => self.respond_question(&request_id, action, content, now_ms, out),
         }
     }
 

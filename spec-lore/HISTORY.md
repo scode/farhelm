@@ -1930,6 +1930,11 @@ retired: R-0TFT7
   counts as typing into its terminal, as answering a permission question does: in each case the user dealt with what the
   agent was waiting for. Planned as a direct consequence of adding form questions, not as a separate maintainer
   decision. Source: the `direct-agent-antigravity-questions` plan.
+- 2026-12-23 (R-CGZ9J, R-7SXR6, R-E7RV8, R-QHC43): a form a directly integrated agent asks the user to fill in makes the
+  session Waiting, holds queued prompts and blocks a fresh conversation, as a permission question does, and also blocks
+  mode and setting changes. A question written in a reply still changes nothing: guessing from prose would raise false
+  alarms. Follows from the approved question design in `efforts/direct-agent-experience.md`. Source: the
+  `direct-agent-antigravity-questions` plan.
 - 2026-12-11 (R-0G9ZE, R-4YZGR, R-EKYNT, R-VPWKV, R-EM332): OpenCode 2.5.1 refused `--model` on interactive launches.
   The maintainer approved supplying a chosen model through `OPENCODE_CONFIG_CONTENT` after any wrapper, with a fixed
   shell command that preserves literal arguments. Replacing an inherited setting could discard explicit denials, so a

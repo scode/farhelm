@@ -441,6 +441,10 @@ cited rule; nothing here is a current rule.
   permission requests included, which used to be held side by side. Which of them an answer settles is up to the agent,
   so an Allow could have reached the wrong command. The state is the one a closed stdout already left, not a new one, so
   that a checkpoint needs nothing more to restore it; source: plan direct-agent-antigravity-questions.
+- 2026-12-23 (R-N0Z5E, R-S4ME6, R-ACCKR, R-BWGME, R-HCKBW, R-A6JEC): a waiting form holds prompts and `/clear`'s switch
+  as a permission request does. Setting changes are refused under a form, since the agent may drop the question over one
+  and the user would then write an answer nobody reads. A permission request still allows them, as before: the plan did
+  not take that up; source: plan direct-agent-antigravity-questions.
 - 2026-12-23 (R-FW5K0, R-GB1W8): stray output that starts like a message is no longer quoted where the agent may ask
   forms, although the quote helps to find a fault in the agent. One bad character is enough to make a form unreadable,
   and the warning would then have repeated the start of it; source: plan direct-agent-antigravity-questions.
