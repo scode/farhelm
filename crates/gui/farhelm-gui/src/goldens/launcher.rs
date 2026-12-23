@@ -1792,13 +1792,22 @@ fn answer_new_reads(
     } else if environment {
         state.after.set(Some(open_host_menu));
     } else if scene == LauncherScene::RememberedWrapper {
-        let summary = nodes
+        assert!(
+            nodes.iter().any(|node| {
+                node.element_id.as_deref() == Some("launcher-more-options-wrapper")
+                    && !node.visible_bounds.is_empty()
+            }),
+            "the folded row shows the remembered wrapper"
+        );
+        // The chip has no name of its own, since the row's name already says it. The row's name is where the value is.
+        let row = nodes
             .iter()
-            .find(|node| node.element_id.as_deref() == Some("launcher-more-options-wrapper"))
-            .expect("the folded row shows the remembered wrapper");
-        assert_eq!(
-            summary.label.as_deref(),
-            Some("with-endpoint --profile work --")
+            .find(|node| node.element_id.as_deref() == Some("launcher-more-options"))
+            .and_then(|node| node.label.as_deref())
+            .expect("the folded row is drawn with a name");
+        assert!(
+            row.contains(": with-endpoint --profile work --."),
+            "the folded row names the remembered wrapper: {row}"
         );
         assert!(
             !nodes

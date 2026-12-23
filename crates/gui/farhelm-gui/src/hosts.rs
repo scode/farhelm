@@ -1076,7 +1076,7 @@ impl HostsPanel {
                             .child("Last connection error")
                             .child(copy),
                     )
-                    .child(detail_line(Kind::Evidence, line.with_live_value(), palette))
+                    .child(detail_line(Kind::Evidence, line, palette))
             });
         let under = (!lines.is_empty() || refusal.is_some() || run.is_some()).then(|| {
             div()

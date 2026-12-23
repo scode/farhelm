@@ -446,6 +446,26 @@ fn listed(choices: &[Choice]) -> String {
         .to_string()
 }
 
+/// Why this matters: a recent row's drawn details are read only through its name, so a word the row draws and the name
+/// leaves out reaches no screen reader. A shell's summary stops after its harness, and it used to drop the "container"
+/// that a retired container setup draws.
+///
+/// Specified: a shell's summary names a container when the saved setup has one, as an agent's does, and not otherwise.
+#[test]
+fn a_shells_summary_names_a_retired_container() {
+    let collections = Default::default();
+    let mut shell = selection(LaunchHarness::Bash);
+    assert_eq!(summary(&shell, &collections), "Bash shell");
+    shell.container = Some(
+        serde_json::from_value(
+            serde_json::json!({ "engine": "podman", "image": "old", "api_proxy_port": 1 }),
+        )
+        .unwrap(),
+    );
+    assert_eq!(listed(&explicit_before_permissions(&shell)), "container");
+    assert_eq!(summary(&shell, &collections), "Bash shell · container");
+}
+
 /// The full summary names every choice, defaults included, then Custom's flags; the strip's cell names only what was
 /// set. Why: the accessible name and hover help say the whole setup, while the cell stays short (old
 /// `selection_summary_without_harness_preserves_the_saved_tail` and `the_explicit_summary_names_only_what_the_selection_sets`).

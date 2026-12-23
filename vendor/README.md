@@ -1254,10 +1254,10 @@ test-automation bridge that lets an agent drive the running app.
 These trees came from a private GPUI prototype of Farhelm, which built and measured them; the changes were ported, not
 re-derived. They are the prototype's trees minus its two measurement-only layers (per-draw CPU attribution and a
 frame-wake counter for one test), plus the change notices below, Farhelm's `frame-source`, `no-kde-blur`,
-`wayland-drop-position`, `hitbox-occlusion`, `mixed-font-ellipsis`, `zoomed-open` and `reduce-motion-observer` layers,
-and three additions to prototype layers. The bridge reports an element's selected state, native-key identifies macOS
-modifier keys, and attachment-clipboard splits into a text read and a payload read, with Wayland's synchronous read
-limited to this app's own copy.
+`wayland-drop-position`, `hitbox-occlusion`, `mixed-font-ellipsis`, `zoomed-open`, `reduce-motion-observer` and
+`label-value` layers, and three additions to prototype layers. The bridge reports an element's selected state,
+native-key identifies macOS modifier keys, and attachment-clipboard splits into a text read and a payload read, with
+Wayland's synchronous read limited to this app's own copy.
 
 ### What is here
 
@@ -1328,8 +1328,9 @@ Here's what each layer changes and why, in application order. Sizes are `git app
 | `mixed-font-ellipsis`    | gpui-pre 119 / 28                                                                   | Fit an end ellipsis using the actual fonts on the line      |
 | `zoomed-open`            | gpui-pre 11 / 1, gpui-pre-macos 15 / 5                                              | Restore maximized Mac windows before they appear            |
 | `reduce-motion-observer` | gpui-pre 54 / 0                                                                     | Notify animation drivers when the motion preference changes |
+| `label-value`            | gpui-pre 84 / 0                                                                     | Give a plain label its name as the text screen readers read |
 
-Without the bridge's own patches and the notices, the GPUI changes come to 2,516 added and 266 removed lines, tests
+Without the bridge's own patches and the notices, the GPUI changes come to 2,600 added and 266 removed lines, tests
 included.
 
 - **bridge.** The bridge records what each frame drew (elements, text, accessibility roles and names, focus and input
@@ -1429,6 +1430,13 @@ included.
 - **reduce-motion-observer.** GPUI redraws when its motion preference changes. Farhelm also needs to pause or resume its
   animation driver when the setting changes in an open window. `App::observe_reduce_motion` reports the new value before
   the next redraw. The `reduce_motion` test covers changes in both directions, repeated values and unsubscribe.
+- **label-value.** A screen reader reads the text of a plain label (`Role::Label`) from its accessible value, not from
+  its name: that is what `accesskit_consumer` does for this one role. GPUI's own text elements set the value, but a
+  `div` given the role and a name got none, so most of the notes and warnings Farhelm draws were silent. The layer makes
+  the name the value of any `div` label that sets none. A label with its own value keeps it, and no other role gets one.
+  The basis is the source of the accessibility library and its Linux and macOS adapters; nobody has checked it by
+  listening to a screen reader. `tests/driver_record.rs` covers the default and its limits. Drop the layer if upstream
+  does the same.
 
 Two Linux hunks are carried but not compiled: the bridge's capture hook in `src/linux/x11/window.rs` and native-key's
 event conversion in `src/linux/x11/client.rs`. The workspace builds `gpui-pre-platform` without its `x11` feature, so
@@ -1483,6 +1491,7 @@ git apply --directory=vendor/gpui-pre patches/gpui/mixed-font-ellipsis/gpui-pre-
 git apply --directory=vendor/gpui-pre patches/gpui/zoomed-open/gpui-pre-0.3.12.patch
 git apply --directory=vendor/gpui-pre-macos patches/gpui/zoomed-open/gpui-pre-macos-0.3.12.patch
 git apply --directory=vendor/gpui-pre patches/gpui/reduce-motion-observer/gpui-pre-0.3.12.patch
+git apply --directory=vendor/gpui-pre patches/gpui/label-value/gpui-pre-0.3.12.patch
 ```
 
 - Remove `vendor/gpui-agent/docs/`, `vendor/gpui-agent/scripts/`, `vendor/gpui-agent/patches/` and
@@ -1523,8 +1532,9 @@ require newer versions: the `icu_*` crates from 2.3 to 2.4, with `tinystr`, `yok
 
 ### Running their tests
 
-The native-key, bridge, hitbox-occlusion and motion preference tests of the core, outside the workspace like the
-terminal crates' tests (minutes, since it builds GPUI on its own; `.agents/validation.md` has the recorded form):
+The native-key, bridge, label value, hitbox-occlusion and motion preference tests of the core, outside the workspace
+like the terminal crates' tests (minutes, since it builds GPUI on its own; `.agents/validation.md` has the recorded
+form):
 
 ```sh
 cargo test --locked --manifest-path vendor/gpui-pre/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test reduce_motion

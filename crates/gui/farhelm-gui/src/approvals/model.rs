@@ -314,8 +314,9 @@ pub enum Shape {
 }
 
 impl Fact {
-    /// Each one-line field on a card needs a distinct key. Its focus and scroll offset follow that key even
-    /// when a neighboring field appears or its display label changes (R-SAMRN).
+    /// Each row on a card needs a distinct key. A one-line field's focus and scroll offset follow that key even
+    /// when a neighboring field appears or its display label changes (R-SAMRN), and it forms the element ids of the
+    /// labels a screen reader reads, those of rows in the app's own words included.
     pub(super) fn key(&self) -> &'static str {
         match self {
             Fact::Box(key, _)

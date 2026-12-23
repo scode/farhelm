@@ -1051,7 +1051,7 @@ impl Launcher {
                             .flex_1()
                             .text_size(size)
                             .text_color(theme::color(ink))
-                            .child(detail.with_live_value()),
+                            .child(detail),
                     ),
             )
             .into_any_element()
@@ -1225,7 +1225,8 @@ fn draw_repository_rows(
         let identifier = repo_identifier(&repo);
         let id = format!("launcher-repository-option-{identifier}");
         let words = HostSentence::new(SharedString::from(format!("{id}-words")))
-            .host(&HostText::from_host(identifier.as_str()));
+            .host(&HostText::from_host(identifier.as_str()))
+            .named_by_parent();
         let help = format!("Managed checkout of {}", words.accessible_name());
         let weak = weak.clone();
         children.push(

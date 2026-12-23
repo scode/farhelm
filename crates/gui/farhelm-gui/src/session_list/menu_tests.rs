@@ -152,12 +152,12 @@ pub(crate) fn any_layer(cx: &mut VisualTestContext) -> bool {
     cx.update(|window, cx| layers::any_open(window, cx))
 }
 
-/// The label of the node drawn under the element id `id`.
+/// What a screen reader gets for the node drawn under the element id `id` ([`crate::test_support::spoken`]).
 pub(crate) fn label_of(cx: &mut VisualTestContext, id: &str) -> Option<String> {
     frame(cx)
         .into_iter()
         .find(|node| node.element_id.as_deref() == Some(id))
-        .and_then(|node| node.label.map(|label| label.to_string()))
+        .and_then(|node| crate::test_support::spoken(&node).map(str::to_owned))
 }
 
 pub(super) use crate::test_support::click_at;

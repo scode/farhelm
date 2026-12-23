@@ -2191,6 +2191,7 @@ impl Launcher {
                     || harness_label(harness).into(),
                     |id| {
                         HostSentence::new("launcher-held-custom-name")
+                            .named_by_parent()
                             .host(&crate::harness::custom_name(
                                 id,
                                 self.store.read(cx).collections(),
@@ -2365,6 +2366,7 @@ impl Launcher {
                         || harness_label(harness).into(),
                         |id| {
                             HostSentence::new("launcher-held-custom-command")
+                                .named_by_parent()
                                 .host(&crate::harness::custom_name(
                                     id,
                                     self.store.read(cx).collections(),

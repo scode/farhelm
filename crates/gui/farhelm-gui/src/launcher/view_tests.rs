@@ -488,12 +488,12 @@ fn toggled(cx: &mut VisualTestContext, id: &str) -> Option<gpui::Toggled> {
         .and_then(|node| node.toggled)
 }
 
-/// The accessible name of the element drawn under `id` in a fresh frame.
+/// What a screen reader gets for the element drawn under `id` in a fresh frame ([`test_support::spoken`]).
 pub(super) fn name_of(cx: &mut VisualTestContext, id: &str) -> Option<String> {
     test_support::frame(cx)
         .into_iter()
         .find(|node| node.element_id.as_deref() == Some(id))
-        .and_then(|node| node.label.map(|label| label.to_string()))
+        .and_then(|node| test_support::spoken(&node).map(str::to_owned))
 }
 
 /// The element id of the `index`th typed search result in a fresh frame, for the selector helpers that take one
@@ -1180,8 +1180,9 @@ fn a_wrapper_prefix_that_does_not_parse_is_said_at_once(cx: &mut TestAppContext)
     click_in_body(cx, "launcher-more-options");
     assert!(!drawn(cx, "launcher-wrapper-row"));
     assert_eq!(
-        name_of(cx, "launcher-more-options-wrapper").as_deref(),
-        Some("nice ")
+        name_of(cx, "launcher-more-options").as_deref(),
+        Some("More options. Wrapper prefix. Wrapper prefix: nice ."),
+        "the folded row names the corrected prefix"
     );
 }
 
@@ -1202,14 +1203,14 @@ fn a_checkout_reveals_the_folded_conversation_it_refuses(cx: &mut TestAppContext
             "More options. Conversation ID · Wrapper prefix. Conversation ID: named-target. Wrapper prefix: nice."
         )
     );
-    assert_eq!(
-        name_of(cx, "launcher-more-options-conversation").as_deref(),
-        Some("named-target")
-    );
-    assert_eq!(
-        name_of(cx, "launcher-more-options-wrapper").as_deref(),
-        Some("nice")
-    );
+    // The chips are drawn for the eye only, since the row's name already gives both values.
+    for chip in [
+        "launcher-more-options-conversation",
+        "launcher-more-options-wrapper",
+    ] {
+        assert!(has_node(cx, chip), "{chip} is drawn");
+        assert_eq!(name_of(cx, chip), None, "{chip} is not read a second time");
+    }
     assert!(!has_node(cx, "launcher-more-options-none"));
     click_in_body(cx, "launcher-destination-Managed checkout");
     assert!(

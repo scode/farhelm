@@ -108,10 +108,6 @@ consequences.
   Failed YOLO 'don't ask again' host write after a draft edit is silently dropped in the launcher and leaks raw refusal
   to Hosts panel (borderline `high`/`other`, elevated from `other`).
 
-- [`trailing-launcher-role-label-missing-aria-value.md`](trailing-launcher-role-label-missing-aria-value.md) — Launcher
-  Role::Label nodes for Restart with's held agent, retired-agent summary, and model hint omit aria_value /
-  with_live_value(), leaving them silent on macOS VoiceOver and Linux AT-SPI (borderline `high`/`other`).
-
 - [`trailing-launcher-start-recents-slot-keyed.md`](trailing-launcher-start-recents-slot-keyed.md) — Empty-field recent
   setups in launcher start pane remain slot-keyed (`launcher-recent-{index}`), allowing mid-press shift clicks and stale
   hover tooltips.
@@ -185,11 +181,6 @@ consequences.
   auto-suspend interrupt Trash deletion on standalone Tensorlake sandboxes with a lost-reply warning and freeze cleanup
   until Resume (borderline `high`/`other`, elevated from reviewer's `other`).
 
-- [`trailing-settings-idle-notes-missing-aria-value.md`](trailing-settings-idle-notes-missing-aria-value.md) —
-  `settings-idle-help` (`settings/choices.rs:144`) and `tensorlake-usage-note` (`settings/tensorlake.rs:280`) set
-  `Role::Label` and `aria_label` without `aria_value`, leaving both billing/idle-timeout disclosures silent on macOS
-  VoiceOver and Linux AT-SPI (`R-R6TZG`; borderline `high`/`other`).
-
 - [`trailing-macos-modifier-dedup-drops-post-focus-press.md`](trailing-macos-modifier-dedup-drops-post-focus-press.md) —
   `MacWindowState::previous_modifier_flags` (`vendor/gpui-pre-macos/src/window.rs:3010`) is never cleared on
   `windowDidResignKey:`/`windowDidBecomeKey:`, dropping the first lone-modifier press after losing and regaining focus
@@ -201,9 +192,9 @@ consequences.
   leave an 8-second voice error pill on screen (`R-6VHWT`; borderline `high`/`other`).
 
 - [`trailing-voice-overlay-readiness-missing-aria-live.md`](trailing-voice-overlay-readiness-missing-aria-live.md) —
-  `voice-readiness` (`Role::Status`, `voice/overlay.rs:163`) omits `.aria_value` and `Live::Polite` (leaving readiness
-  transitions silent on macOS VoiceOver, `R-EF4P7`), and `voice-elapsed` (`Role::Label`, `voice/overlay.rs:234`) omits
-  `.aria_value` (borderline `high`/`other`, elevated from reviewer's `other`).
+  `voice-readiness` (`Role::Status`, `voice/overlay.rs`) has no accessible value and no live setting, so macOS VoiceOver
+  does not announce when the microphone is ready (`R-EF4P7`; borderline `high`/`other`, elevated from the reviewer's
+  `other`).
 
 - [`trailing-voice-notice-banner-static-label.md`](trailing-voice-notice-banner-static-label.md) —
   `Notice::VoiceInputFailed` (`main_view.rs:598`) renders via `gpui::Text::new` (`Role::Label`, static text) inside
@@ -227,10 +218,8 @@ consequences.
   `R-G9KB0`; borderline `high`/`other`, elevated from reviewer's `other`).
 
 - [`trailing-direct-agent-role-label-missing-aria-value.md`](trailing-direct-agent-role-label-missing-aria-value.md) —
-  Direct-agent `stat_label`, `ACTIVITY_LINE_ID`, `direct-agent-turn-time`, `waiting_prompt`, and `Timing::label`
-  `Role::Label` nodes (`direct_agent/view.rs:5371-5411,6230-6259,7072-7075`) omit `.aria_value(...)` (leaving them
-  silent/empty on macOS VoiceOver and Linux AT-SPI), and `CONNECTING_ID` (`Role::Status`, `view.rs:7581-7588`) omits
-  `Live::Polite` and `aria_value` (`R-R6TZG`; borderline `high`/`other`).
+  The direct-agent pane's connecting placeholder (`CONNECTING_ID`, `Role::Status`) has no value and no live setting, so
+  nothing announces it (`R-R6TZG`; borderline `high`/`other`).
 
 - [`trailing-snapshot-build-buttons-missing-action-frame.md`](trailing-snapshot-build-buttons-missing-action-frame.md) —
   `SnapshotBuild::button` in Settings → Recipes (`settings/recipes/places.rs:285-292`, `build.rs:253-339`) and Launcher
@@ -583,9 +572,9 @@ consequences.
 - [`trailing-initial-tab-attach-ignores-fault.md`](trailing-initial-tab-attach-ignores-fault.md) — Restoring a shell tab
   whose first messages keep failing to decode never settles restoration because initial_tab_attach ignores self.fault.
 
-- [`trailing-launcher-recent-footer-missing-live-value.md`](trailing-launcher-recent-footer-missing-live-value.md) —
-  Recent setup footer labels for Custom approval flags and wrapper prefix omit with_live_value(), leaving Role::Label
-  silent in AccessKit on macOS and Linux.
+- [`trailing-launcher-recent-footer-missing-live-value.md`](trailing-launcher-recent-footer-missing-live-value.md) — The
+  headings "Custom approval flags" and "Wrapper prefix" in the recent setup footer have no role, so a screen reader gets
+  the values without them.
 
 - [`trailing-launcher-reset-choices-missing-busy-guard.md`](trailing-launcher-reset-choices-missing-busy-guard.md) —
   Launcher::reset_choices lacks the busy guard for in-flight YOLO/hook writes on pre-redraw clicks.
@@ -610,9 +599,6 @@ consequences.
   over-declaration: prompt/CONTRACT.md adds whole-part `terminal-tabs` to `implements` instead of
   `implements_rules = ["R-M0DN7"]`.
 
-- [`trailing-quick-switcher-hints-missing-aria-value.md`](trailing-quick-switcher-hints-missing-aria-value.md) — Quick
-  switcher header (and footer) hint labels omit aria_value, leaving Role::Label silent in AccessKit on Linux and macOS.
-
 - [`trailing-r-5pk8w-still-promises-probe-isolation.md`](trailing-r-5pk8w-still-promises-probe-isolation.md) — R-5PK8W
   summary still promises automatic updates cannot starve probes after #5512 narrowed R-WWEPC.
 
@@ -632,10 +618,6 @@ consequences.
 
 - [`trailing-rename-body-no-scroll-stop.md`](trailing-rename-body-no-scroll-stop.md) — Rename dialog's scrollable body
   (escaped current title / unavailability / refusal) has no keyboard scroll stop.
-
-- [`trailing-rename-host-sentence-missing-live-value.md`](trailing-rename-host-sentence-missing-live-value.md) —
-  Rename's escaped current-title label omits with_live_value(), leaving Role::Label value empty in AccessKit on Linux
-  and macOS.
 
 - [`trailing-reopened-direct-runtime-drops-adopted-process.md`](trailing-reopened-direct-runtime-drops-adopted-process.md)
   — Reopening a direct-agent runtime after a failed Delete or Restart drops adopted_process, disabling signal fallback
@@ -677,8 +659,8 @@ consequences.
 - [`trailing-tunnel-consent-refusal-leaks-to-templates.md`](trailing-tunnel-consent-refusal-leaks-to-templates.md) —
   Refused tunnel consent save is never forgotten from OpKey::preferences(), leaking into an open Templates dialog.
 
-- [`trailing-tunnel-consent-refusal-missing-aria-value.md`](trailing-tunnel-consent-refusal-missing-aria-value.md) —
-  Tunnel consent refusal inside warning omits aria_value needed by macOS assistive technology (R-R6TZG).
+- [`trailing-tunnel-consent-refusal-missing-aria-value.md`](trailing-tunnel-consent-refusal-missing-aria-value.md) — The
+  reason a tunnel consent save was refused is readable but no longer an alert, so nothing announces it (R-R6TZG).
 
 - [`trailing-tunnel-open-clears-failures-before-consent.md`](trailing-tunnel-open-clears-failures-before-consent.md) —
   Declining the tunnel consent warning clears an earlier undismissed tunnel failure notice.
@@ -1114,10 +1096,6 @@ consequences.
   (`direct_agent/view.rs:3268-3275,4343-4353,4534-4556`) while a slash-prefixed voice preamble is in the draft keeps its
   prefix `instruction` range via `follow_instructions`, folding part of the command into the voice recording drawer
   (`R-MQKCY`, `R-04EA0`).
-
-- [`trailing-folded-title-ignores-named-by-parent.md`](trailing-folded-title-ignores-named-by-parent.md) —
-  `HostSentence::folded_title` (`host_text.rs:777-782`) ignores `self.named_by_parent` on truncation, emitting duplicate
-  nested `Role::Label` nodes on narrow folded or waiting voice recording rows.
 
 - [`trailing-prompt-parts-misses-crlf-after-instruction.md`](trailing-prompt-parts-misses-crlf-after-instruction.md) —
   `prompt_parts` (`direct_agent/transcript.rs:2051-2055`) strips `'\n'` but not `"\r\n"` after a folded voice

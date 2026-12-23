@@ -3717,6 +3717,16 @@ impl Interactivity {
         for (action, _) in &self.a11y_action_listeners {
             node.add_action(*action);
         }
+        // Assistive technology reads a plain label's text from its value, not its label: accesskit_consumer's
+        // `Node::label_comes_from_value` holds for `Role::Label`, so a label named here but given no value would be
+        // silent. GPUI's own text elements set the value themselves. No other role gets one, because there a value is
+        // the control's content (a field's text, a slider's position) and the label already is its name.
+        if node.role() == accesskit::Role::Label
+            && node.value().is_none()
+            && let Some(label) = node.label().map(str::to_owned)
+        {
+            node.set_value(label);
+        }
     }
 }
 

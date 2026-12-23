@@ -649,11 +649,12 @@ systemd or SSH substrate ran.
 - `python3 scripts/record-test-run.py --kind development --selection 'vendored gpui-pre native keys, driver record, hitbox occlusion and motion preference' --concurrency 'libtest default threads' -- cargo test --locked --manifest-path vendor/gpui-pre/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test reduce_motion`
   — the vendored GPUI core's tests of Farhelm's patch layers (`vendor/README.md`, "GPUI"): original repeat, Down and Up
   propagation, consumption before logical key matching, unchanged binding selection, and no native identity on synthetic
-  keys or replayed prefixes; and a list item's selected, not-selected and unmarked states in the bridge's driver record.
-  The occlusion test covers the order and clipped bounds of mouse-blocking hitboxes in the rendered frame. The motion
-  preference test checks that subscribers see each new value until their subscription is dropped. The GPUI trees are
-  excluded from the workspace. Run this selection when anything under `vendor/gpui-pre*` or `vendor/patches/gpui/`
-  changes. It takes minutes, since it builds GPUI on its own.
+  keys or replayed prefixes; a list item's selected, not-selected and unmarked states in the bridge's driver record; and
+  a plain label's accessible value defaulting to its name, with no value given to other roles. The occlusion test covers
+  the order and clipped bounds of mouse-blocking hitboxes in the rendered frame. The motion preference test checks that
+  subscribers see each new value until their subscription is dropped. The GPUI trees are excluded from the workspace.
+  Run this selection when anything under `vendor/gpui-pre*` or `vendor/patches/gpui/` changes. It takes minutes, since
+  it builds GPUI on its own.
 - `python3 scripts/record-test-run.py --kind development --selection 'vendored gpui-pre-linux clipboard' --concurrency 'libtest default threads' -- cargo test -p gpui-pre-linux --lib attachment_clipboard`
   — the vendored Linux tree's Wayland clipboard tests (`vendor/README.md`, "GPUI", the attachment-clipboard layer):
   which flavors the text read and the payload read ask a selection offer for and in what order, the local files a file

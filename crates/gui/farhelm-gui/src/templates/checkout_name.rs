@@ -90,6 +90,6 @@ pub(crate) fn taken_note(
         .min_w_0()
         .text_size(px(TAKEN_TEXT))
         .text_color(theme::color(palette.fg_dim))
-        .child(sentence);
+        .child(sentence.named_by_parent());
     with_hover_help(note, &id, &help, true, None, window, cx).into_any_element()
 }

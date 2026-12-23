@@ -997,10 +997,9 @@ pub(crate) fn consent_question() -> Question<()> {
         ),
         Tier::Primary,
     );
-    // A plain string paints the words but gives GPUI no accessibility node. Give each paragraph its own label,
-    // including the value AccessKit uses for static text on the Mac. The summary comes first, above the scroll stop.
-    let paragraph =
-        |id: &'static str, words: &'static str| HostSentence::new(id).text(words).with_live_value();
+    // A plain string paints the words but gives GPUI no accessibility node, so a sentence gives each paragraph its own
+    // label. The summary comes first, above the scroll stop.
+    let paragraph = |id: &'static str, words: &'static str| HostSentence::new(id).text(words);
     Question::new("Allow tunnels from remote sessions?", allow, ())
         .summary(paragraph(
             "tunnel-trust",

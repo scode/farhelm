@@ -406,19 +406,23 @@ fn node<'a>(nodes: &'a [DriverNode], id: &str) -> Option<&'a DriverNode> {
         .find(|node| node.element_id.as_deref() == Some(id))
 }
 
-/// The accessible name of the node drawn under `id`; fails if nothing was drawn there with one.
+/// What a screen reader gets for the node drawn under `id` ([`crate::test_support::spoken`]); fails if that is nothing.
 fn label(nodes: &[DriverNode], id: &str) -> String {
-    match node(nodes, id).and_then(|node| node.label.as_deref()) {
+    match node(nodes, id).and_then(crate::test_support::spoken) {
         Some(label) => label.to_owned(),
-        None => panic!("{id} was not drawn with a name"),
+        None => panic!("{id} was not drawn with text a screen reader reads"),
     }
 }
 
-/// The names of `host`'s detail lines in a frame, in order: empty while its row is closed.
+/// What a screen reader gets for each of `host`'s detail lines in a frame, in order: empty while its row is closed.
 pub(crate) fn details(nodes: &[DriverNode], host: i64) -> Vec<String> {
     (0..)
         .map_while(|n| node(nodes, &format!("host-detail-{host}-{n}")))
-        .map(|node| node.label.as_deref().unwrap_or_default().to_owned())
+        .map(|node| {
+            crate::test_support::spoken(node)
+                .unwrap_or_default()
+                .to_owned()
+        })
         .collect()
 }
 

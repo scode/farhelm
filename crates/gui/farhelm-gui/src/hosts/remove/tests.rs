@@ -105,9 +105,9 @@ fn node(nodes: &[DriverNode], id: &str) -> Option<DriverNode> {
         .cloned()
 }
 
-/// The accessible name of what was drawn under `id`, if anything was drawn there with one.
+/// What a screen reader gets for what was drawn under `id` ([`crate::test_support::spoken`]), if anything.
 fn label(cx: &mut VisualTestContext, id: &str) -> Option<String> {
-    node(&frame(cx), id).and_then(|node| node.label.map(|label| label.to_string()))
+    node(&frame(cx), id).and_then(|node| crate::test_support::spoken(&node).map(str::to_owned))
 }
 
 /// Every line of text the window painted, joined with single spaces.

@@ -11,6 +11,7 @@ use gpui::{
 use super::{SECTION_GAP, Section, SettingsDialog, TrustAgent};
 use crate::assets::Icon;
 use crate::components::{self, Button, HoverHelp, Tier, scroll_from_controls, scroll_handle};
+use crate::host_text::Line;
 use crate::{focus, layers, theme};
 
 /// Settings' visual grouping determines the tile hue, independent of the page's storage scope.
@@ -364,6 +365,11 @@ impl SettingsDialog {
         let edited = self.section_edited(&section, cx);
         let display = section.display_label(cx);
         let label = display.accessible_text();
+        // The button is named with a custom agent's name, so the name drawn inside is no label of its own.
+        let display = match display {
+            Line::Sentence(name) => name.named_by_parent().into(),
+            words => words,
+        };
         let content = div()
             .flex_1()
             .min_w_0()

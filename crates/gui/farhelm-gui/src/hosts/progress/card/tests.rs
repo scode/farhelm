@@ -130,9 +130,9 @@ fn node<'a>(nodes: &'a [DriverNode], id: &str) -> Option<&'a DriverNode> {
         .find(|node| node.element_id.as_deref() == Some(id))
 }
 
-/// The accessible name of the node drawn under `id`, if one was drawn with a name.
+/// What a screen reader gets for the node drawn under `id` ([`test_support::spoken`]), if anything.
 fn label(nodes: &[DriverNode], id: &str) -> Option<String> {
-    node(nodes, id).and_then(|node| node.label.as_ref().map(ToString::to_string))
+    node(nodes, id).and_then(|node| test_support::spoken(node).map(str::to_owned))
 }
 
 /// Push `views` as the hosts collection's one change, and settle.

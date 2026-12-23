@@ -452,8 +452,8 @@ pub(super) fn experimental_setup(selection: &LaunchSelection) -> bool {
     selection.custom_agent.is_none() && selection.harness.is_experimental()
 }
 
-/// The choices before the wrapper, or just the harness for a shell, appended to `sentence`. The search row draws the
-/// wrapper in its own space.
+/// The choices before the wrapper, or for a shell just the harness and a retired container, appended to `sentence`. The
+/// search row draws the wrapper in its own space.
 ///
 /// An experimental integration's name is followed by " · Experimental" here. These words are a recent setup's
 /// accessible name and hover help in both the start column and the search results, and no row draws them, so this is
@@ -469,7 +469,12 @@ pub(super) fn summary_without_wrapper(
     collections: &Collections,
 ) -> HostSentence {
     if selection.harness.is_shell() {
-        return sentence.text(format!("{} shell", harness_label(selection.harness)));
+        let sentence = sentence.text(format!("{} shell", harness_label(selection.harness)));
+        return if selection.container.is_some() {
+            sentence.text(" · container")
+        } else {
+            sentence
+        };
     }
     let sentence = match selection.custom_agent.as_deref() {
         Some(id) => {

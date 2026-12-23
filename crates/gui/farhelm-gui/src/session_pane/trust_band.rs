@@ -425,8 +425,8 @@ pub(super) fn strip(id: &'static str, palette: &theme::Palette) -> Stateful<gpui
 }
 
 /// The explanation, its lead in bold info ink (`.claude-trust-band-copy strong`).
-/// macOS and Linux both use this label's value for the announcement, so mark only the text as live. The buttons
-/// and refusal alert sit outside the live region.
+/// Only the text is live, so that what is announced is the explanation. The buttons and refusal alert sit outside the
+/// live region.
 pub(super) fn copy(
     id: &'static str,
     lead_words: &str,
@@ -444,7 +444,6 @@ pub(super) fn copy(
         .debug_selector(move || id.into())
         .role(Role::Label)
         .aria_label(text.clone())
-        .aria_value(text.clone())
         .a11y_synthetic_children(|builder| builder.parent_node().set_live(Live::Polite))
         .child(StyledText::new(text).with_highlights([(0..lead_words.len(), lead)]))
 }

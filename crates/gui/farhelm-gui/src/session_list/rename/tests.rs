@@ -631,7 +631,7 @@ fn a_refusal_keeps_the_draft_and_shows_the_helms_words_escaped(cx: &mut TestAppC
 /// a right-to-left override by reordering the text, so a title carrying either would look ordinary while the user
 /// renames it. R-07RYQ wants such characters made visible wherever host text appears. Specified: with a's title
 /// "fix", U+200B, "bug", U+202E, "x", the shortcut opens Rename with that raw title in the field, and the dialog has
-/// a body whose line is named "Current title: fix<U+200B>bug<U+202E>x" and holds neither raw character.
+/// a body whose line reads "Current title: fix<U+200B>bug<U+202E>x" to a screen reader and holds neither raw character.
 #[gpui::test]
 fn a_title_with_hidden_characters_is_also_shown_escaped(cx: &mut TestAppContext) {
     let (_helm, cx) = open_main(cx, fleet("fix\u{200B}bug\u{202E}x"));
@@ -647,7 +647,7 @@ fn a_title_with_hidden_characters_is_also_shown_escaped(cx: &mut TestAppContext)
     let nodes = frame(cx);
     let line = node(&nodes, "rename-current-title").expect("the escaped title is drawn");
     assert_eq!(
-        line.label.as_deref(),
+        crate::test_support::spoken(line),
         Some("Current title: fix<U+200B>bug<U+202E>x")
     );
     assert!(
@@ -683,8 +683,8 @@ fn the_escaped_line_follows_a_pushed_title(cx: &mut TestAppContext) {
         "the premise: the untouched draft followed"
     );
     assert_eq!(
-        node(&frame(cx), "rename-current-title").and_then(|line| line.label.clone()),
-        Some("Current title: old<U+200B>".into())
+        node(&frame(cx), "rename-current-title").and_then(crate::test_support::spoken),
+        Some("Current title: old<U+200B>")
     );
 
     push(
