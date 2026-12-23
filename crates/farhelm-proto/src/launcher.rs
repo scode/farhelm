@@ -587,12 +587,85 @@ pub fn check_new_template_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Check what every stored template must satisfy, whichever stable release saved it.
+///
+/// A configuration bundle's templates are held to this, while a live save also runs the rest of
+/// [`check_template_shape`]. A rule belongs here only if every stable release whose templates
+/// could hold the field already enforced it: a stored template that this refuses makes a
+/// configuration impossible to export or import. The rules added later stay save-only, so what
+/// they grandfather keeps loading: retired agent types (R-WQSFF, R-SN1KA), an agent type no
+/// command may declare and misplaced command placeholders (R-MDN9D), text with control or
+/// invisible formatting characters (R-GAE06), an explicit YOLO No for a custom agent (R-ZKT83)
+/// and the custom agent model grammar (R-HBESS, R-JGKYE). The wrapper size limits are the
+/// deliberate exception: a prefix over them has to be shortened before the configuration moves.
+pub fn check_stored_template_fields(fields: &TemplateFields) -> Result<(), String> {
+    if (fields.host.is_some() && fields.launch_target().is_some())
+        || (fields.recipe.is_some() && fields.target.is_some())
+    {
+        return Err(
+            "choose one launch placement: an installed host or one recipe and place".into(),
+        );
+    }
+    if fields.name_kind.is_some() && fields.name.is_none() {
+        return Err("a session name kind needs a session name".into());
+    }
+    if let Some(prompt) = &fields.prompt {
+        check_initial_prompt(prompt)?;
+    }
+    if let Some(Some(id)) = &fields.custom_agent {
+        // Shape only: the template names the custom type separately, so the ID cannot be read as a built-in,
+        // and a template saved before a release reserved its ID must still load (`custom_agents::validate_id`).
+        crate::custom_agents::validate_id_shape(id).map_err(str::to_owned)?;
+        if fields
+            .agent
+            .is_some_and(|agent| !agent.uses_custom_catalog())
+        {
+            return Err("a custom agent ID needs the custom agent type".into());
+        }
+    }
+    if let Some(Some(LaunchEffortValue::Custom(effort))) = &fields.effort {
+        // A modifier with no agent can acquire its harness from an earlier template. An
+        // explicit built-in agent still uses the closed effort vocabulary when saved.
+        if let Some(agent) = fields.agent
+            && !agent.uses_custom_catalog()
+        {
+            let label = harness_word(agent);
+            if !agent.offers_effort() {
+                return Err(format!("{label} does not accept --effort"));
+            }
+            return Err(format!(
+                "unknown built-in effort {effort:?}. The choices are {}",
+                effort_words(&LaunchEffort::ALL)
+            ));
+        }
+        crate::custom_agents::validate_model_or_effort(effort).map_err(str::to_owned)?;
+    }
+    crate::check_permission_flags(
+        fields.permissions.flatten(),
+        fields.permission_flags.as_deref(),
+    )?;
+    if let Some(Some(prefix)) = &fields.wrapper_prefix {
+        crate::check_wrapper_prefix(Some(prefix))?;
+    }
+    if let Some(Some(container)) = &fields.container {
+        container.validate()?;
+    }
+    let bytes = serde_json::to_string(fields).map_or(usize::MAX, |json| json.len());
+    if bytes > TEMPLATE_FIELDS_CAP {
+        return Err(format!(
+            "a template's fields are {bytes} bytes, exceeding the {TEMPLATE_FIELDS_CAP}-byte limit"
+        ));
+    }
+    Ok(())
+}
+
 /// Check a template before saving it. A stored template may still name a retired
 /// agent type so the user can see and correct the field.
 /// A command template (an explicit Command switch or any command field) cannot
 /// declare an agent type that no command launch may declare, a shell or a
 /// directly integrated agent ([`command_agent_refusal`]): application would
 /// refuse it on every use, so saving it would only store a broken template.
+/// What any stored template must satisfy too is in [`check_stored_template_fields`].
 /// Session names and commands cannot contain controls or invisible formatting
 /// characters: the single-line editor cannot show or preserve them. Every save path shares
 /// this check; applying an already stored template does not run it, so legacy
@@ -621,31 +694,7 @@ pub fn check_template_shape(template: &LaunchTemplate) -> Result<(), String> {
             return Err(format!("agent type: {reason}"));
         }
     }
-    if (template.fields.host.is_some() && template.fields.launch_target().is_some())
-        || (template.fields.recipe.is_some() && template.fields.target.is_some())
-    {
-        return Err(
-            "choose one launch placement: an installed host or one recipe and place".into(),
-        );
-    }
-    if template.fields.name_kind.is_some() && template.fields.name.is_none() {
-        return Err("a session name kind needs a session name".into());
-    }
-    if let Some(prompt) = &template.fields.prompt {
-        check_initial_prompt(prompt)?;
-    }
-    if let Some(Some(id)) = &template.fields.custom_agent {
-        // Shape only: the template names the custom type separately, so the ID cannot be read as a built-in,
-        // and a template saved before a release reserved its ID must still load (`custom_agents::validate_id`).
-        crate::custom_agents::validate_id_shape(id).map_err(str::to_owned)?;
-        if template
-            .fields
-            .agent
-            .is_some_and(|agent| !agent.uses_custom_catalog())
-        {
-            return Err("a custom agent ID needs the custom agent type".into());
-        }
-    }
+    check_stored_template_fields(&template.fields)?;
     if template.fields.declares_custom_agent() && template.fields.yolo == Some(false) {
         return Err(CUSTOM_COMMAND_YOLO_REQUIRED.into());
     }
@@ -655,33 +704,6 @@ pub fn check_template_shape(template: &LaunchTemplate) -> Result<(), String> {
         && template.fields.declares_custom_agent()
     {
         crate::custom_agents::validate_model_or_effort(model).map_err(str::to_owned)?;
-    }
-    if let Some(Some(LaunchEffortValue::Custom(effort))) = &template.fields.effort {
-        // A modifier with no agent can acquire its harness from an earlier template. An
-        // explicit built-in agent still uses the closed effort vocabulary when saved.
-        if let Some(agent) = template.fields.agent
-            && !agent.uses_custom_catalog()
-        {
-            let label = harness_word(agent);
-            if !agent.offers_effort() {
-                return Err(format!("{label} does not accept --effort"));
-            }
-            return Err(format!(
-                "unknown built-in effort {effort:?}. The choices are {}",
-                effort_words(&LaunchEffort::ALL)
-            ));
-        }
-        crate::custom_agents::validate_model_or_effort(effort).map_err(str::to_owned)?;
-    }
-    crate::check_permission_flags(
-        template.fields.permissions.flatten(),
-        template.fields.permission_flags.as_deref(),
-    )?;
-    if let Some(Some(prefix)) = &template.fields.wrapper_prefix {
-        crate::check_wrapper_prefix(Some(prefix))?;
-    }
-    if let Some(Some(container)) = &template.fields.container {
-        container.validate()?;
     }
     let name = &template.name;
     if name.is_empty() {
@@ -720,13 +742,7 @@ pub fn check_template_shape(template: &LaunchTemplate) -> Result<(), String> {
             ));
         }
     }
-    let bytes = serde_json::to_string(&template.fields).map_or(usize::MAX, |json| json.len());
-    if bytes > TEMPLATE_FIELDS_CAP {
-        return Err(format!(
-            "a template's fields are {bytes} bytes, exceeding the {TEMPLATE_FIELDS_CAP}-byte limit"
-        ));
-    }
-    // Only parse bounded commands. A partial template can leave the agent or
+    // The commands are bounded by the stored check above. A partial template can leave the agent or
     // opt-in to Resume to another template or the launcher's draft.
     for (field, command) in [("launch command", command), ("resume command", resume)] {
         if let Some(command) = command {
@@ -946,8 +962,12 @@ pub fn apply_template(
     )
     .map_err(|reason| refuse("permission flags", reason))?;
     if let Some(Some(prefix)) = &fields.wrapper_prefix {
-        crate::check_wrapper_prefix(Some(prefix))
-            .map_err(|reason| refuse("wrapper prefix", reason))?;
+        // The check's refusals name the field themselves, and so does the
+        // template's; say it once.
+        crate::check_wrapper_prefix(Some(prefix)).map_err(|reason| {
+            let reason = reason.strip_prefix("wrapper prefix ").unwrap_or(&reason);
+            refuse("wrapper prefix", reason.to_owned())
+        })?;
     }
 
     // 1. The launch kind.
@@ -2105,6 +2125,76 @@ mod tests {
             );
             candidate.fields.yolo = None;
             assert_eq!(check_template_shape(&candidate), Ok(()));
+        }
+    }
+
+    /// Why: a template saved before wrappers had size limits is refused when it is applied, and the
+    /// user has to be able to read which part of it to shorten.
+    /// Specifies: the refusal names the template, the wrapper prefix once, and the limit.
+    #[test]
+    fn applying_a_template_with_an_overlong_wrapper_names_the_limit() {
+        let old = template(
+            "old",
+            TemplateFields {
+                wrapper_prefix: Some(Some(vec!["w".into(); 257])),
+                ..Default::default()
+            },
+        );
+        let refusal =
+            apply_template(&LauncherState::default(), &old, &context(&[], &[], false)).unwrap_err();
+        assert_eq!(
+            refusal.to_string(),
+            "Template \"old\" was not applied: its wrapper prefix has more than 256 words"
+        );
+    }
+
+    /// Why: a configuration bundle is checked with the stored rules. One that is too strict makes an
+    /// old configuration impossible to move, and one that is too loose lets a crafted bundle store
+    /// what no release ever saved.
+    /// Specifies: each shape an older release could save, which a save now refuses, passes the stored
+    /// check, and each shape every release refused fails both.
+    #[test]
+    fn the_stored_check_keeps_only_the_rules_every_release_enforced() {
+        let grandfathered = [
+            // Retired agent types (R-WQSFF, R-SN1KA).
+            r#"{"agent":"cursor"}"#,
+            r#"{"agent":"grok"}"#,
+            // An agent type no command may declare, and a quoted placeholder (R-MDN9D).
+            r#"{"kind":"command","agent":"bash","command":"make"}"#,
+            r#"{"command":"run '{cwd}'"}"#,
+            // Control characters the editor now refuses (R-GAE06).
+            r#"{"name":"a\u0001b","command":"make\u0007","resume_command":"make\u0001"}"#,
+            // An explicit YOLO No for a custom agent (R-ZKT83).
+            r#"{"kind":"command","agent":"custom","command":"acme","yolo":false}"#,
+            // A model outside the custom agent grammar (R-HBESS, R-JGKYE).
+            r#"{"agent":"custom","custom_agent":"acme-code","model":"BAD MODEL"}"#,
+        ];
+        for json in grandfathered {
+            let fields: TemplateFields = serde_json::from_str(json).unwrap();
+            assert_eq!(check_stored_template_fields(&fields), Ok(()), "{json}");
+            assert!(
+                check_template_shape(&template("old", fields)).is_err(),
+                "premise: a save refuses {json}"
+            );
+        }
+        let never_saved = [
+            r#"{"host":"h","recipe":"web"}"#,
+            r#"{"name_kind":"fixed"}"#,
+            r#"{"prompt":"\u001b[31m"}"#,
+            r#"{"custom_agent":"Not An ID"}"#,
+            r#"{"agent":"codex","custom_agent":"acme-code"}"#,
+            r#"{"agent":"codex","effort":"long_run"}"#,
+            r#"{"effort":"two words"}"#,
+            r#"{"permissions":"custom"}"#,
+            r#"{"wrapper_prefix":[]}"#,
+        ];
+        for json in never_saved {
+            let fields: TemplateFields = serde_json::from_str(json).unwrap();
+            assert!(check_stored_template_fields(&fields).is_err(), "{json}");
+            assert!(
+                check_template_shape(&template("new", fields)).is_err(),
+                "{json}"
+            );
         }
     }
 

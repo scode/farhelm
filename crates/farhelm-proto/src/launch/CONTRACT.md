@@ -1,6 +1,7 @@
 +++
 summary = "Launch vocabulary both sides must agree on exactly: LaunchSelection and LaunchHarness capability methods, SessionLaunch as one resolved value end to end, launcher template application and catalog families, command placeholder filling, conversation selectors, YOLO classification, custom-agent catalog entries."
 implements = ["launcher-composer","launch-agent-options","templates","session-creation","sessions-restart","agent-cli-core","agent-cli-launch","agent-cli-approvals","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","templates-quick-launch","durability-and-upgrades","direct-agents","environments-containers","notifications-notices","session-view","sessions-lifecycle","agent-integration"]
+implements_rules = ["R-GTD84"]
 
 [[owns]]
 path = "crates/farhelm-proto/src/command_shell.rs"
@@ -76,8 +77,10 @@ rule here names the shared type or function every side uses, so no side keeps it
   setups and history remain readable.
 - R-0HJQN: `LaunchSelection.workspace_trust` stays on the wire and in stored selections, and selection JSON without it
   still decodes.
-- R-NQHRB: `LaunchSelection.wrapper_prefix` stores optional raw shell words before both composed commands; it is omitted
-  when absent, and the protocol bump refuses older peers rather than translating.
+- R-NQHRB: `LaunchSelection.wrapper_prefix` stores optional raw shell words before both composed commands (capped at 16
+  KiB total UTF-8 bytes and 256 words on newly composed launches, templates, remembered prefixes, and configuration
+  bundles; supervisor launch preparation checks shape only); it is omitted when absent, and the protocol bump refuses
+  older peers rather than translating.
 - R-D11RG: The 64 KiB combined create-field byte budget (parent, directory, stored-JSON launch bytes with R-DC0AK's
   legacy-YOLO allowance, named start, initial prompt, checkout fields and title) is computed by one shared helper in
   farhelm-proto used by both helm pre-launch environment validation and supervisor create admission; the helm counts
@@ -230,8 +233,18 @@ test:crates/farhelm-proto/src/launch.rs::explicit_workspace_trust_values_seriali
 The raw words keep their quotes and escapes. They precede all compiler-supplied words, including Goose's leading `env`
 words.
 
+Newly composed launches, template saves and application, remembered prefixes, and configuration bundles enforce a 16 KiB
+total UTF-8 byte cap and 256-word cap via `check_wrapper_prefix`; supervisor launch preparation (`prepare_launch`,
+`wrapped_agent_shell_line`) checks shape only (non-empty, no NUL, no Farhelm placeholders) so existing stored sessions
+keep restarting (R-75ND8) and same-protocol older helms keep interoperating (R-BHMV9, R-JS9B1). An exact copy of a
+stored launch (`farhelm agent clone`, plain Replace, `--inherit-agent`) keeps its prefix unchecked by these caps
+(R-P3M2C, R-89YGK).
+
 enforced_by: test:crates/farhelm-proto/src/launch.rs::wrapper_prefix_preserves_raw_spelling_and_join_roundtrips,
-test:crates/farhelm-helm/src/launches.rs::wrapper_prefix_surrounds_every_agent_start_and_resume
+test:crates/farhelm-helm/src/launches.rs::wrapper_prefix_surrounds_every_agent_start_and_resume,
+test:crates/farhelm-proto/src/launch.rs::wrapper_prefix_limits_apply_to_new_values_but_not_to_the_shape_check,
+test:crates/farhelm-supervisor/src/service/core.rs::a_stored_wrapper_prefix_over_the_limits_still_restarts,
+test:crates/farhelm-helm/src/yolo_guard.rs::a_copy_with_a_wrapper_over_the_limits_is_still_vouched_for
 
 ### R-D11RG: Shared 64 KiB create-field budget
 

@@ -16,14 +16,18 @@
 //!   scrub deleted survives in a free page. What leaves is decided table by
 //!   table and column by column in [`TABLES`], and type by type through
 //!   exhaustive destructuring (no `..`), so a new table, column or field
-//!   cannot travel (or be dropped) without someone deciding it should.
+//!   cannot travel (or be dropped) without someone deciding it should. The
+//!   scrubbed copy then goes through the load phase's own decode, so an export
+//!   never produces a file the same version refuses to import (R-YDKKK).
 //! - **Load** ([`HelmStore::load_config_bundle`], shared by inspection and
 //!   import so their validation can never drift): the bundle is untrusted input
 //!   from another machine. It is unpacked under fixed caps, its database opened
 //!   defensively in a private temporary directory, migrated there if older,
 //!   its schema compared with a fresh one so no constraint the decode relies
 //!   on is missing, and decoded into typed records with the same validators
-//!   the live write paths use. A manifest saying the bundle holds no
+//!   the live write paths use. What the configuration would push to the app is
+//!   measured and capped ([`pushed_bytes`]), so an import cannot leave a helm
+//!   the app can no longer connect to. A manifest saying the bundle holds no
 //!   credentials is checked against what the database holds. Refusals are
 //!   fixed, secret-free sentences (R-TD045): no decoder or SQLite diagnostic,
 //!   and no stored value, ever reaches one.
@@ -79,19 +83,24 @@ use farhelm_proto::gui_api::config_bundle::{
     ConfigImportResult, ExportConfigRequest, FORMAT, FORMAT_VERSION, MAX_VERSION_LEN,
 };
 use farhelm_proto::launcher::{
-    LaunchTemplate, TEMPLATE_NAME_CAP, TemplateFields, check_template_shape,
+    LaunchTemplate, TEMPLATE_NAME_CAP, TemplateFields, check_stored_template_fields,
+    check_template_shape,
 };
 use farhelm_proto::recipes::{EndpointSave, RecipeSave, Tunnel, decode_tunnels};
-use farhelm_proto::ui_channel::{Preferences, SaveHostCredentials};
+use farhelm_proto::ui_channel::{
+    ConnectionStage, HostStateView, HostView, Preferences, SaveHostCredentials,
+};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
 
 use super::{
-    HelmStore, HostId, HostKind, SCHEMA_VERSION, apply_schema, destination_is_usable,
-    parse_sort_key, read_preferences, require_storable_remote_paths, session_groups,
+    HelmStore, HostId, HostKind, HostStoreError, SCHEMA_VERSION, apply_schema, parse_sort_key,
+    read_preferences, require_storable_remote_paths, require_usable_destination, session_groups,
     validate_alias,
 };
 use crate::credentials::StoredHostCredentials;
-use crate::environment::recipes::{Recipe, RecipeState, StoredEndpoint};
+use crate::environment::recipes::{
+    ExamplePlace, Recipe, RecipeState, StoredEndpoint, example_place, unbuilt_tensorlake_details,
+};
 
 // ---- Bundle layout and caps ------------------------------------------------
 
@@ -117,6 +126,17 @@ const MAX_DATABASE_BYTES: u64 = 128 * 1024 * 1024;
 /// headers, padding and end marker come to at most about 3 KiB of the 16 KiB
 /// allowed for them.
 const MAX_UNPACKED_BYTES: u64 = MAX_MANIFEST_BYTES + MAX_DATABASE_BYTES + 16 * 1024;
+
+/// The most a configuration's part of the app's state may come to, as
+/// [`pushed_bytes`] measures it.
+///
+/// The app refuses a UI channel message over 64 MiB, and the helm sends every
+/// collection in one message when the app connects. A larger configuration
+/// would lock the user out of the app on every start until someone edited
+/// `helm.db` by hand (R-5CAC5). Half of the app's limit is left for what this
+/// measurement leaves out: sessions, notices, and the text a running helm adds
+/// to hosts and recipes.
+const MAX_PUSHED_BYTES: u64 = 32 * 1024 * 1024;
 
 /// What an imported template that ran on the exporting machine's own host is
 /// bound to when this machine's own host has not recorded its install identity
@@ -537,6 +557,12 @@ pub(crate) enum ConfigBundleError {
     /// The bundle's configuration does not pass this build's validation.
     #[error("{0}")]
     Invalid(&'static str),
+    /// A value in the bundle, or everything it would push to the app
+    /// together, is over a size limit. Apart from [`Self::Invalid`] because
+    /// an export runs the same checks on its own copy, and only this answer
+    /// means the user's configuration is too large ([`ExportTooLarge`]).
+    #[error("{0}")]
+    OverLimit(&'static str),
     /// This helm's state folder is not valid UTF-8, so no scratch copy can
     /// be made beside its database (R-039HR).
     #[error(transparent)]
@@ -563,13 +589,26 @@ pub(crate) struct StateDirNotUtf8 {
 }
 
 /// The refusal of an export whose bundle another helm would refuse to load:
-/// over any of the import caps (R-XQSR9). A fixed sentence the export route
-/// shows as is, since it tells the user why there is no file. Apart from
-/// [`StateDirNotUtf8`], which names the folder, every other export failure
-/// is shown generically.
+/// over any of the import caps, whether for the file, for one value or for
+/// everything the app is sent (R-XQSR9). Carries a fixed sentence naming the
+/// limit, which the export route shows as is so that the user knows what to
+/// shorten (R-0GZCQ). The app puts "Not exported: " in front of it, so it does
+/// not say again that there is no file.
 #[derive(Debug, thiserror::Error)]
-#[error("this helm's configuration is larger than a configuration file Farhelm can import")]
-pub(crate) struct ExportTooLarge;
+#[error("{0}")]
+pub(crate) struct ExportTooLarge(&'static str);
+
+/// The refusal of an export that no import would accept for another reason
+/// than its size, such as two hosts under one name. Carries the import's own
+/// fixed sentence, which names no stored value (R-TD045), so the route can
+/// show the user what to fix (R-0GZCQ). The sentence follows "because" here,
+/// so every reason [`decode`] gives has to read as a clause.
+///
+/// Every export failure except this one, [`ExportTooLarge`] and
+/// [`StateDirNotUtf8`] is shown generically.
+#[derive(Debug, thiserror::Error)]
+#[error("Farhelm could not import the resulting file because {0}")]
+pub(crate) struct ExportNotImportable(&'static str);
 
 /// A finished export, ready to send to the client.
 ///
@@ -596,6 +635,13 @@ impl LoadedConfigBundle {
     /// Lowercase hex SHA-256 of the bundle as uploaded.
     pub(crate) fn sha256(&self) -> &str {
         &self.sha256
+    }
+
+    /// What [`pushed_bytes`] counts for this bundle, for the test that
+    /// compares it with what a running helm really sends.
+    #[cfg(test)]
+    pub(crate) fn pushed_bytes_for_tests(&self) -> PushedBytes {
+        pushed_bytes(&self.contents)
     }
 
     /// The validated manifest.
@@ -909,7 +955,7 @@ fn build_bundle(
     let copy = dir.path().join(DATABASE_MEMBER);
     std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o600))
         .context("restricting the exported database copy")?;
-    let local_host_templates = {
+    let manifest = {
         let mut conn = Connection::open_with_flags(
             &copy,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -932,10 +978,19 @@ fn build_bundle(
             version == SCHEMA_VERSION,
             "the exported database copy is at schema {version}, not {SCHEMA_VERSION}"
         );
-        let templates = scrub(&mut conn, request)?;
+        let local_host_templates = scrub(&mut conn, request)?;
         conn.execute_batch("VACUUM")
             .context("compacting the exported database copy")?;
-        templates
+        let manifest = ConfigBundleManifest {
+            format: FORMAT.to_string(),
+            format_version: FORMAT_VERSION,
+            farhelm_version: build.to_string(),
+            schema_version: SCHEMA_VERSION,
+            includes_credentials: request.include_credentials,
+            local_host_templates,
+        };
+        check_export_loads(&conn, &manifest)?;
+        manifest
     };
     for suffix in ["-wal", "-shm", "-journal"] {
         let mut sidecar = copy.clone().into_os_string();
@@ -946,14 +1001,6 @@ fn build_bundle(
         );
     }
     let database = std::fs::read(&copy).context("reading the exported database copy")?;
-    let manifest = ConfigBundleManifest {
-        format: FORMAT.to_string(),
-        format_version: FORMAT_VERSION,
-        farhelm_version: build.to_string(),
-        schema_version: SCHEMA_VERSION,
-        includes_credentials: request.include_credentials,
-        local_host_templates,
-    };
     let bytes = pack(&manifest, &database)?;
     check_export_fits(
         serde_json::to_vec_pretty(&manifest)?.len(),
@@ -966,6 +1013,29 @@ fn build_bundle(
     })
 }
 
+/// Refuse an export whose contents the import side would refuse, by running
+/// the import's own decode over the scrubbed copy. [`check_export_fits`] covers
+/// the size of the file itself.
+///
+/// A value over a limit can sit in a live `helm.db` that stored it before the
+/// limit existed, and that gets the answer that says so. Any other refusal
+/// means this helm holds a configuration no import accepts. The export fails
+/// with the import's reason, because the alternative is a file the user finds
+/// out about only on the machine they moved to.
+fn check_export_loads(conn: &Connection, manifest: &ConfigBundleManifest) -> anyhow::Result<()> {
+    match decode(conn, manifest) {
+        Ok(_) => Ok(()),
+        Err(ConfigBundleError::OverLimit(limit)) => Err(ExportTooLarge(limit).into()),
+        Err(ConfigBundleError::Invalid(reason) | ConfigBundleError::Malformed(reason)) => {
+            Err(ExportNotImportable(reason).into())
+        }
+        Err(ConfigBundleError::Storage(cause)) => Err(cause),
+        Err(refusal) => Err(anyhow::anyhow!(
+            "an import would refuse this configuration: {refusal}"
+        )),
+    }
+}
+
 /// Refuse an export that the import side's caps would refuse: a file the user
 /// saves as their configuration must be one Farhelm can read back, so the
 /// mismatch surfaces when they export, not on the machine they moved to.
@@ -976,7 +1046,7 @@ fn check_export_fits(manifest: usize, database: usize, bundle: usize) -> anyhow:
     {
         Ok(())
     } else {
-        Err(ExportTooLarge.into())
+        Err(ExportTooLarge("the file would be larger than Farhelm can import").into())
     }
 }
 
@@ -1822,7 +1892,38 @@ fn refuse<T, E>(result: Result<T, E>, reason: &'static str) -> Result<T, ConfigB
     result.map_err(|_| ConfigBundleError::Invalid(reason))
 }
 
-/// Decode and validate every record an import writes.
+/// Turn a refused host value into this module's fixed refusals: over the
+/// length limit, or otherwise not valid (`reason`). The store's own refusal
+/// repeats the value in the second case, so it is dropped (R-TD045).
+fn refuse_host_value(
+    result: Result<(), HostStoreError>,
+    reason: &'static str,
+) -> Result<(), ConfigBundleError> {
+    result.map_err(|refusal| match refusal {
+        HostStoreError::HostValueTooLong(_) => ConfigBundleError::OverLimit(
+            "a remote host's SSH destination, Farhelm path or state folder is longer than 4096 bytes",
+        ),
+        _ => ConfigBundleError::Invalid(reason),
+    })
+}
+
+/// Check a wrapper prefix the way a live save does, telling a malformed one
+/// apart from one over the size limits.
+fn check_bundle_wrapper(words: &[String]) -> Result<(), ConfigBundleError> {
+    refuse(
+        farhelm_proto::check_wrapper_prefix_shape(Some(words)),
+        "a wrapper prefix in the bundle is not valid",
+    )?;
+    farhelm_proto::check_wrapper_prefix(Some(words)).map_err(|_| {
+        ConfigBundleError::OverLimit(
+            "a wrapper prefix is longer than 16 KiB or has more than 256 words",
+        )
+    })
+}
+
+/// Decode and validate every record an import writes, and cap what they would
+/// push to the app. An export runs this on its own scrubbed copy too
+/// ([`check_export_loads`]).
 fn decode(
     conn: &Connection,
     manifest: &ConfigBundleManifest,
@@ -1873,7 +1974,343 @@ fn decode(
             "this configuration file says it holds no credentials but its database holds some",
         ));
     }
+    if pushed_bytes(&contents).total() > MAX_PUSHED_BYTES {
+        return Err(ConfigBundleError::OverLimit(
+            "the configuration exceeds Farhelm's 32 MiB limit for hosts, launch templates, recipes, and other \
+             settings",
+        ));
+    }
     Ok(contents)
+}
+
+// The measurement behind MAX_PUSHED_BYTES.
+
+/// JSON punctuation around one entry (`{"key":,"value":},` and the order
+/// list's comma), rounded up.
+const ENTRY_FRAMING_BYTES: u64 = 32;
+/// A collection's metadata and its share of the message's framing, rounded
+/// up.
+const COLLECTION_FRAMING_BYTES: u64 = 1024;
+/// Room per host for what the helm adds that its configuration does not
+/// decide: the connection state, the container check and the counters.
+const HOST_ALLOWANCE_BYTES: u64 = 1024;
+/// Room for the preferences each machine keeps to itself, which an export
+/// scrubs and the destination adds back: the visit history (32 sessions), the
+/// last selected session, the last container host and the microphone.
+const PREFERENCES_ALLOWANCE_BYTES: u64 = 16 * 1024;
+/// Room per pair of recipe and place for the reason the place cannot be used
+/// now, which the entry and its creation proposal both carry.
+///
+/// Usually that is a short fixed sentence, but it can quote about 2,000
+/// characters of a failed container check, twice. That is over this room. It
+/// is still kept large, because unlike other text a running helm adds, this
+/// is repeated for every recipe at the host: with 2 KiB here, a
+/// configuration at the cap stays under the app's limit even if every place
+/// has such a reason in plain text.
+const RECIPE_PLACE_ALLOWANCE_BYTES: u64 = 2 * 1024;
+
+/// What [`pushed_bytes`] counted, by collection, so that a test can compare
+/// each one with what a helm sends. In a single total, one collection's
+/// allowances would hide a field forgotten in another.
+pub(crate) struct PushedBytes {
+    pub(crate) hosts: u64,
+    pub(crate) preferences: u64,
+    pub(crate) templates: u64,
+    pub(crate) custom_agents: u64,
+    pub(crate) recipes: u64,
+    pub(crate) recipe_places: u64,
+}
+
+impl PushedBytes {
+    /// All collections together, which is what [`MAX_PUSHED_BYTES`] caps.
+    fn total(&self) -> u64 {
+        let Self {
+            hosts,
+            preferences,
+            templates,
+            custom_agents,
+            recipes,
+            recipe_places,
+        } = *self;
+        [
+            hosts,
+            preferences,
+            templates,
+            custom_agents,
+            recipes,
+            recipe_places,
+        ]
+        .into_iter()
+        .fold(0, u64::saturating_add)
+    }
+}
+
+/// An upper bound on the JSON a helm holding `contents` sends the app for
+/// them when it connects.
+///
+/// It counts JSON rather than stored text because the app's 64 MiB limit
+/// applies to the JSON (R-5CAC5). The two can differ widely: a control
+/// character, which old templates may hold (R-GAE06), takes one byte stored
+/// and six sent. It counts the entries the helm would build, not the rows,
+/// because the helm adds to them. A host's destination is repeated as its
+/// name. Each recipe gets an entry at every place that can run it (R-ZE775),
+/// and for a container recipe that is every SSH host, so a small file with
+/// many of both can push far more than it stores.
+///
+/// Values the destination decides (host IDs, its own machine's identity) are
+/// counted at their longest. Text a running helm adds later, such as
+/// connection failures, build output and the state of open tunnels, is not
+/// counted: the other half of the app's limit is for that. Import and export
+/// share this measurement, so neither accepts what the other refuses
+/// (R-YDKKK). Adds up lengths only and never builds the recipe places
+/// product, since the input may be crafted to make it enormous.
+fn pushed_bytes(contents: &BundleContents) -> PushedBytes {
+    let BundleContents {
+        local,
+        ssh_hosts,
+        preferences,
+        templates,
+        custom_agents,
+        recipes,
+        // Served on request, never pushed.
+        checkout: _,
+        checkout_hosts: _,
+        credentials: _,
+        ntfy: _,
+        tensorlake: _,
+        repositories: _,
+    } = contents;
+    let hosts = ssh_hosts
+        .iter()
+        .map(ssh_host_view)
+        .chain([local_host_view(local)])
+        .map(|view| {
+            entry_bytes(&view.id.to_string(), json_bytes(&view))
+                .saturating_add(HOST_ALLOWANCE_BYTES)
+        });
+    let templates = templates.iter().map(|(name, fields)| {
+        let template = LaunchTemplate {
+            name: name.clone(),
+            fields: imported_template(
+                fields.clone(),
+                // Every template without a place of its own is counted as if
+                // it ran on the exporting machine, and so gets the longest
+                // identity as its host. That overcounts the ones that did not.
+                fields.host.is_none() && fields.launch_target().is_none(),
+                Some(&longest_identity()),
+                |_| Some(HostId::MAX),
+            ),
+        };
+        entry_bytes(name, json_bytes(&template))
+    });
+    let custom_agents = custom_agents
+        .iter()
+        .map(|agent| entry_bytes(&agent.id, agent.spec_json.len() as u64));
+    let podman_places = (ssh_hosts.len() as u64).saturating_add(1);
+    let recipe_places = recipes
+        .iter()
+        .map(|recipe| recipe_places_bytes(recipe, podman_places));
+    let recipes = recipes.iter().map(|recipe| {
+        let view = recipe
+            .spec
+            .view(&recipe.name, unbuilt_tensorlake_details(), false);
+        entry_bytes(&recipe.name, json_bytes(&view))
+    });
+    PushedBytes {
+        hosts: collection_bytes(hosts),
+        preferences: collection_bytes(
+            [json_bytes(preferences), PREFERENCES_ALLOWANCE_BYTES].into_iter(),
+        ),
+        templates: collection_bytes(templates),
+        custom_agents: collection_bytes(custom_agents),
+        recipes: collection_bytes(recipes),
+        recipe_places: collection_bytes(recipe_places),
+    }
+}
+
+/// One collection holding entries of these sizes.
+fn collection_bytes(entries: impl Iterator<Item = u64>) -> u64 {
+    entries.fold(COLLECTION_FRAMING_BYTES, u64::saturating_add)
+}
+
+/// One collection entry whose value is `value` bytes of JSON: the keyed entry
+/// itself and its key's second appearance in the collection's order list.
+fn entry_bytes(key: &str, value: u64) -> u64 {
+    json_bytes(key)
+        .saturating_mul(2)
+        .saturating_add(value)
+        .saturating_add(ENTRY_FRAMING_BYTES)
+}
+
+/// The length of `value` as JSON, counted without keeping the text.
+fn json_bytes<T: serde::Serialize + ?Sized>(value: &T) -> u64 {
+    struct Count(u64);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.saturating_add(bytes.len() as u64);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    // A value that cannot be serialized could not be pushed either; counting
+    // it as over any limit refuses it.
+    serde_json::to_writer(&mut count, value).map_or(u64::MAX, |()| count.0)
+}
+
+/// A host identity as long as any this module accepts, for counting a binding
+/// or an own host whose real identity only the destination knows.
+fn longest_identity() -> String {
+    "x".repeat(MAX_HOST_IDENTITY_LEN)
+}
+
+/// An ordinary SSH host as the app would be sent it before it connects.
+fn ssh_host_view(host: &BundleSshHost) -> HostView {
+    let kind = HostKind::Ssh;
+    HostView {
+        destination: Some(host.destination.clone()),
+        name: crate::aggregate::host_display_name(
+            kind,
+            Some(&host.destination),
+            host.alias.as_deref(),
+            None,
+        ),
+        kind: "ssh".to_string(),
+        tailscale: host.tailscale,
+        identity: Some(host.host_identity.clone().unwrap_or_else(longest_identity)),
+        remote_farhelm: host.remote_farhelm.clone(),
+        remote_state_dir: host.remote_state_dir.clone(),
+        outbound_tunnels: Some(host.tunnels.clone()),
+        credentials: Some(
+            host.credentials
+                .as_ref()
+                .map(StoredHostCredentials::view)
+                .unwrap_or_default(),
+        ),
+        ..host_view_frame(
+            host.alias.as_deref(),
+            host.icon.as_deref(),
+            host.color.as_deref(),
+        )
+    }
+}
+
+/// The machine's own host as the app would be sent it.
+fn local_host_view(local: &BundleLocalHost) -> HostView {
+    host_view_frame(
+        local.alias.as_deref(),
+        local.icon.as_deref(),
+        local.color.as_deref(),
+    )
+}
+
+/// The fields every host shares, filled in for the machine's own host.
+///
+/// Written out field by field, without a default, so that a field added to
+/// [`HostView`] does not compile until someone decides whether it comes from
+/// the configuration and has to be counted. The permission switches are
+/// `false` because that is the longer word.
+fn host_view_frame(alias: Option<&str>, icon: Option<&str>, color: Option<&str>) -> HostView {
+    HostView {
+        id: HostId::MAX,
+        // Never sent.
+        entry_uuid: String::new(),
+        kind: "local".to_string(),
+        tailscale: false,
+        is_session_owned: false,
+        environment: None,
+        container_check: None,
+        destination: None,
+        alias: alias.map(str::to_owned),
+        name: crate::aggregate::host_display_name(HostKind::Local, None, alias, None),
+        identity: Some(longest_identity()),
+        remote_farhelm: None,
+        remote_state_dir: None,
+        yolo_without_asking: false,
+        commands_without_asking: false,
+        own_sessions_without_asking: false,
+        links_without_asking: false,
+        local_links_without_asking: false,
+        icon: icon.and_then(|word| word.parse().ok()).unwrap_or_default(),
+        color: color.and_then(|word| word.parse().ok()).unwrap_or_default(),
+        // What the running helm adds is in HOST_ALLOWANCE_BYTES.
+        state: HostStateView::Connecting {
+            attempt: u32::MAX,
+            stage: ConnectionStage::ConnectingToSupervisor,
+            last_error: None,
+        },
+        connection_failure: None,
+        incarnation: u64::MAX,
+        trash_epoch: u64::MAX,
+        wake_outcome: None,
+        credentials: None,
+        credential_warning: None,
+        outbound_tunnels: None,
+        tunnels: None,
+    }
+}
+
+/// Everything the recipe places collection holds for one recipe, on a machine
+/// with `podman_places` hosts that can run containers.
+///
+/// Measures one entry per provider the recipe supports and multiplies.
+/// [`example_place`] chooses that entry's place and says how many there are.
+fn recipe_places_bytes(recipe: &BundleRecipe, podman_places: u64) -> u64 {
+    use farhelm_proto::{ProviderKind, RecipePlaceView};
+    ProviderKind::ALL
+        .iter()
+        .copied()
+        .filter(|provider| recipe.spec.base.supports(*provider))
+        .map(|provider| {
+            let ExamplePlace {
+                place,
+                details,
+                count,
+            } = example_place(provider, podman_places);
+            let view = RecipePlaceView {
+                recipe: recipe.name.clone(),
+                place,
+                creation: place_proposals(recipe, place),
+                details,
+                ready: false,
+                building: false,
+                reason: None,
+                unavailable_reason: None,
+                built_at: None,
+                prepared_at: None,
+                step: None,
+                cleanup_pending: false,
+            };
+            entry_bytes(
+                &RecipePlaceView::key(&recipe.name, place),
+                json_bytes(&view),
+            )
+            .saturating_add(RECIPE_PLACE_ALLOWANCE_BYTES)
+            .saturating_mul(count)
+        })
+        .fold(0, u64::saturating_add)
+}
+
+/// The creation proposals a recipe's entry carries at `place`. Counts one per
+/// kind of ownership, although a container host offers only session
+/// containers, so this stays an upper bound without repeating that rule.
+fn place_proposals(
+    recipe: &BundleRecipe,
+    place: farhelm_proto::Place,
+) -> Vec<farhelm_proto::environment::CreationProposal> {
+    use farhelm_proto::environment::{CreationOwnership, CreationProposal, CreationScope};
+    [CreationOwnership::Session, CreationOwnership::Standalone]
+        .into_iter()
+        .map(|ownership| CreationProposal {
+            scope: CreationScope::new(&recipe.name, place, ownership, recipe.spec.size),
+            skip_authorized: false,
+            needs_build: false,
+            needs_prepare: false,
+            unavailable_reason: None,
+        })
+        .collect()
 }
 
 /// Whether decoded contents hold anything an export without credentials
@@ -1966,6 +2403,13 @@ fn decode_hosts(
             credentials,
             tunnels,
         ) = refuse(read(), UNREADABLE)?;
+        // Host 0 stands for a place whose host did not travel (R-YQD2C), so a
+        // row with that ID would be handed every such place.
+        if id < 1 {
+            return Err(ConfigBundleError::Invalid(
+                "the bundle holds a host with an ID Farhelm never assigns",
+            ));
+        }
         let kind = refuse(
             HostKind::from_columns(&kind, environment.as_deref(), provider.as_deref()),
             UNREADABLE,
@@ -2005,14 +2449,19 @@ fn decode_hosts(
             continue;
         }
         let destination = destination.unwrap_or_default();
-        if !destination_is_usable(&destination)
-            || (tailscale && crate::ssh::tailscale::destination_host(&destination).is_err())
-        {
-            return Err(ConfigBundleError::Invalid(
-                "a remote host in the bundle has a destination Farhelm cannot connect to",
-            ));
+        const UNUSABLE_DESTINATION: &str =
+            "a remote host in the bundle has a destination Farhelm cannot connect to";
+        refuse_host_value(
+            require_usable_destination(&destination),
+            UNUSABLE_DESTINATION,
+        )?;
+        if tailscale {
+            refuse(
+                crate::ssh::tailscale::destination_host(&destination),
+                UNUSABLE_DESTINATION,
+            )?;
         }
-        refuse(
+        refuse_host_value(
             require_storable_remote_paths(remote_farhelm.as_deref(), remote_state_dir.as_deref()),
             "a remote host in the bundle has a Farhelm location that is not valid",
         )?;
@@ -2227,14 +2676,8 @@ fn decode_preferences(conn: &Connection) -> Result<Preferences, ConfigBundleErro
             "the bundle's feedback contact is too long",
         ));
     }
-    if !preferences
-        .remembered_wrapper_prefixes
-        .values()
-        .all(|prefix| farhelm_proto::check_wrapper_prefix(Some(prefix)).is_ok())
-    {
-        return Err(ConfigBundleError::Invalid(
-            "a remembered wrapper command in the bundle is not valid",
-        ));
+    for prefix in preferences.remembered_wrapper_prefixes.values() {
+        check_bundle_wrapper(prefix)?;
     }
     Ok(preferences)
 }
@@ -2319,16 +2762,19 @@ fn check_checkout_values(
 }
 
 /// Templates are checked the way stored ones load, not the way a new save is:
-/// a strict decode of the fields and a valid name. A save's shape check also
-/// refuses retired agent choices, which a template saved before the agent was
-/// retired keeps (R-WQSFF, R-SN1KA, R-7K330), and legacy characters a stored
-/// template may still hold (R-GAE06), so applying it here would refuse to move
-/// a configuration the live helm still loads.
+/// a strict decode of the fields, a valid name, and the rules every release
+/// has saved templates under ([`check_stored_template_fields`]). A save's full
+/// shape check also refuses choices that older templates still hold, such as
+/// retired agent types (R-WQSFF, R-SN1KA, R-7K330) and legacy characters
+/// (R-GAE06), so applying it here would refuse to move a configuration the
+/// live helm still loads.
 ///
-/// What no writer ever stores is still refused or normalized here, since the
-/// bundle is untrusted: a session name kind without a session name is refused,
-/// and an explicit base kind is dropped, as every template write does
-/// (R-E1FN4), so an import cannot store a shape the live helm never writes.
+/// The bundle is untrusted, so what no writer ever stores is refused or
+/// normalized. A session name kind without a session name is refused, and an
+/// explicit base kind is dropped, as every template write does (R-E1FN4). A
+/// template the manifest says ran on the exporting machine is bound to this
+/// machine's host by the import, so one that already names a host or a recipe
+/// is refused: it would end up with two places to run.
 fn decode_templates(
     conn: &Connection,
     manifest: &ConfigBundleManifest,
@@ -2359,19 +2805,33 @@ fn decode_templates(
                 "a launch template in the bundle has a session name kind without a session name",
             ));
         }
+        if let Some(Some(prefix)) = &fields.wrapper_prefix {
+            check_bundle_wrapper(prefix)?;
+        }
+        refuse(
+            check_stored_template_fields(&fields),
+            "a launch template in the bundle is not valid",
+        )?;
         fields.name_kind = fields
             .name_kind
             .filter(|kind| *kind == farhelm_proto::launcher::TemplateNameKind::Fixed);
         templates.push((name, fields));
     }
-    if !manifest
-        .local_host_templates
+    let by_name: HashMap<&str, &TemplateFields> = templates
         .iter()
-        .all(|name| templates.iter().any(|(template, _)| template == name))
-    {
-        return Err(ConfigBundleError::Malformed(
-            "this configuration file's manifest lists a template its database does not hold",
-        ));
+        .map(|(name, fields)| (name.as_str(), fields))
+        .collect();
+    for name in &manifest.local_host_templates {
+        let Some(fields) = by_name.get(name.as_str()) else {
+            return Err(ConfigBundleError::Malformed(
+                "this configuration file's manifest lists a template its database does not hold",
+            ));
+        };
+        if fields.host.is_some() || fields.launch_target().is_some() {
+            return Err(ConfigBundleError::Malformed(
+                "this configuration file's manifest lists a template that already names where it runs",
+            ));
+        }
     }
     Ok(templates)
 }
@@ -2411,10 +2871,7 @@ fn decode_custom_agents(conn: &Connection) -> Result<Vec<BundleCustomAgent>, Con
         let remembered = remembered
             .map(|json| {
                 let words: Vec<String> = refuse(serde_json::from_str(&json), UNREADABLE)?;
-                refuse(
-                    farhelm_proto::check_wrapper_prefix(Some(&words)),
-                    "a remembered wrapper command in the bundle is not valid",
-                )?;
+                check_bundle_wrapper(&words)?;
                 serde_json::to_string(&words)
                     .map_err(|error| ConfigBundleError::Storage(error.into()))
             })
@@ -3596,6 +4053,61 @@ mod tests {
         serde_json::from_str(&json).expect("template fields")
     }
 
+    /// Add `count` launch templates to a database, each holding the same
+    /// `fields` JSON.
+    fn plant_templates(conn: &Connection, count: u32, fields: &str) {
+        conn.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+             INSERT INTO launch_templates (name, fields_json, updated_at)
+                 SELECT 'planted-' || i, ?2, 1 FROM n",
+            params![count, fields],
+        )
+        .expect("plant templates");
+    }
+
+    /// Fields just under the per-template cap that are almost all control
+    /// characters, as an old release could store them (R-GAE06): about 60 KiB
+    /// as JSON and a sixth of that as text.
+    fn control_character_fields() -> String {
+        let fields = TemplateFields {
+            name: Some("\u{1}".repeat(3_000)),
+            command: Some("\u{1}".repeat(3_500)),
+            resume_command: Some(Some("\u{1}".repeat(3_500))),
+            ..TemplateFields::default()
+        };
+        serde_json::to_string(&fields).expect("fields")
+    }
+
+    /// Add `count` container-only recipes and `count` SSH hosts, all tiny.
+    /// Every recipe can run on every one of the hosts.
+    fn plant_recipes_and_hosts(conn: &Connection, count: u32) {
+        conn.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+             INSERT INTO tensorlake_recipes (name, spec_json, state_json, created_at, updated_at)
+                 SELECT 'r' || i, '{\"base\":{\"kind\":\"container_image\",\"reference\":\"docker.io/library/debian:12\",\"user\":\"dev\"},\"packages\":[],\"claude\":null,\"codex\":null,\"github_token_credential\":null,\"tunnels\":[]}', '{}', 1, 1 FROM n",
+            [count],
+        )
+        .expect("plant recipes");
+        conn.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+             INSERT INTO hosts (kind, destination, entry_uuid)
+                 SELECT 'ssh', 'h' || i, 'exported-host-planted-' || i FROM n",
+            [count],
+        )
+        .expect("plant hosts");
+    }
+
+    /// The export's error, for tests that expect one.
+    async fn export_refusal(store: &HelmStore) -> anyhow::Error {
+        match store
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+        {
+            Ok(_) => panic!("expected the export to be refused"),
+            Err(error) => error,
+        }
+    }
+
     /// The container place a template targets.
     fn place(fields: &TemplateFields) -> Place {
         fields.target.as_ref().expect("a target").place()
@@ -4077,7 +4589,11 @@ mod tests {
     /// can import again; a configuration over the import caps has to fail
     /// when it is exported, not on the machine the user moved to.
     /// Specifies: sizes at each import cap pass, and one byte over any of the
-    /// manifest, database or bundle cap is refused.
+    /// manifest, database or bundle cap is refused. So is a configuration
+    /// holding one value over its own limit, stored before the limit existed,
+    /// and one whose recipe places or templates push over 32 MiB to the app.
+    /// A stored shape every import refuses fails the export too, but not as a
+    /// size problem.
     #[farhelm_testtrace::test]
     async fn an_export_the_import_would_refuse_is_refused() {
         let manifest = MAX_MANIFEST_BYTES as usize;
@@ -4091,6 +4607,100 @@ mod tests {
         );
         assert!(check_export_fits(manifest, database + 1, bundle).is_err());
         assert!(check_export_fits(manifest, database, bundle + 1).is_err());
+
+        let wrapper = format!("[\"{}\"]", "x".repeat(16 * 1024 + 1));
+        let long = "x".repeat(4097);
+        type Plant<'a> = Box<dyn Fn(&Connection) + 'a>;
+        let sql = |sql: String| -> Plant<'_> {
+            Box::new(move |conn: &Connection| {
+                assert!(conn.execute(&sql, []).expect("plant") > 0, "{sql:.80}");
+            })
+        };
+        const WRAPPER: &str = "a wrapper prefix is longer than";
+        const HOST: &str =
+            "a remote host's SSH destination, Farhelm path or state folder is longer than";
+        const TOTAL: &str = "the configuration exceeds Farhelm's 32 MiB limit";
+        let cases: Vec<(&str, &str, Plant<'_>)> = vec![
+            (
+                "remembered wrapper",
+                WRAPPER,
+                sql(format!(
+                    "UPDATE preferences SET remembered_wrapper_prefixes = '{{\"claude\":{wrapper}}}'"
+                )),
+            ),
+            (
+                "template wrapper",
+                WRAPPER,
+                sql(format!(
+                    "UPDATE launch_templates SET fields_json = '{{\"wrapper_prefix\":{wrapper}}}' \
+                     WHERE name = 'remote-run'"
+                )),
+            ),
+            (
+                "custom agent wrapper",
+                WRAPPER,
+                sql(format!(
+                    "UPDATE custom_agents SET remembered_wrapper_prefix = '{wrapper}'"
+                )),
+            ),
+            (
+                "host destination",
+                HOST,
+                sql(format!(
+                    "UPDATE hosts SET destination = '{long}' WHERE destination = 'dev@build.example'"
+                )),
+            ),
+            (
+                "remote state directory",
+                HOST,
+                sql(format!(
+                    "UPDATE hosts SET remote_state_dir = '/{long}' WHERE destination = 'dev@build.example'"
+                )),
+            ),
+            (
+                "many large templates",
+                TOTAL,
+                Box::new(|conn: &Connection| {
+                    plant_templates(conn, 600, &control_character_fields());
+                }),
+            ),
+            (
+                "many recipe places",
+                TOTAL,
+                Box::new(|conn: &Connection| plant_recipes_and_hosts(conn, 300)),
+            ),
+        ];
+        for (case, limit, plant) in cases {
+            let (_dir, store) = store().await;
+            populate_source(&store);
+            plant(&store.conn().lock());
+            let error = export_refusal(&store).await;
+            let ExportTooLarge(shown) = error
+                .downcast_ref()
+                .unwrap_or_else(|| panic!("{case}: {error:#}"));
+            assert!(
+                shown.contains(limit),
+                "{case}: the user is told which limit: {shown}"
+            );
+        }
+
+        let (_dir, store) = store().await;
+        populate_source(&store);
+        exec(
+            &store,
+            "UPDATE launch_templates SET fields_json = '{\"name_kind\":\"fixed\"}' WHERE name = 'remote-run'",
+        );
+        let error = export_refusal(&store).await;
+        assert!(
+            error.downcast_ref::<ExportNotImportable>().is_some(),
+            "{error:#}"
+        );
+        assert_eq!(
+            error.to_string(),
+            "Farhelm could not import the resulting file because a launch template in the bundle has a \
+             session name kind without a session name",
+            "the user is told what is wrong"
+        );
     }
 
     // ---- Import: replacement and preservation ------------------------------
@@ -4860,6 +5470,56 @@ mod tests {
         assert_eq!(members, 1);
     }
 
+    /// Why: a rule added to saves after a release could store the shape keeps
+    /// that shape loadable on the live helm; a move that refused it would trap
+    /// the user's whole configuration on the old machine.
+    /// Specifies: a template of each kind a save now refuses and an older
+    /// release could store exports, imports and arrives unchanged.
+    #[farhelm_testtrace::test]
+    async fn every_grandfathered_template_shape_survives_a_move() {
+        let shapes = [
+            // Retired agent types (R-WQSFF, R-SN1KA).
+            r#"{"agent":"cursor"}"#,
+            r#"{"agent":"grok"}"#,
+            // An agent type no command may declare, and a quoted placeholder (R-MDN9D).
+            r#"{"kind":"command","agent":"bash","command":"make"}"#,
+            r#"{"command":"run '{cwd}'"}"#,
+            // Control characters the editor now refuses (R-GAE06).
+            r#"{"name":"a\u0001b","command":"make\u0007","resume_command":"make\u0001"}"#,
+            // An explicit YOLO No for a custom agent (R-ZKT83).
+            r#"{"kind":"command","agent":"custom","command":"acme","yolo":false}"#,
+            // A model outside the custom agent grammar (R-HBESS, R-JGKYE).
+            r#"{"agent":"custom","custom_agent":"acme-code","model":"BAD MODEL"}"#,
+            // An ID a later release reserved (R-7K330).
+            r#"{"agent":"custom","custom_agent":"antigravity-acp"}"#,
+        ];
+        let (_source_dir, source) = store().await;
+        for (index, json) in shapes.iter().enumerate() {
+            source
+                .conn()
+                .lock()
+                .execute(
+                    "INSERT INTO launch_templates (name, fields_json, updated_at) VALUES (?1, ?2, 1)",
+                    params![format!("old-{index}"), json],
+                )
+                .expect("plant");
+        }
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
+        let destination = destination(Some("dest-identity")).await;
+        import(&destination.store, &bundle.bytes).await;
+        for (index, json) in shapes.iter().enumerate() {
+            let expected: TemplateFields = serde_json::from_str(json).expect("fields");
+            assert_eq!(
+                template(&destination.store, &format!("old-{index}")),
+                expected,
+                "{json}"
+            );
+        }
+    }
+
     // ---- Import: blockers and consent --------------------------------------
 
     /// Why: an import forgets every environment host and recipe record, and
@@ -5514,7 +6174,8 @@ mod tests {
     /// rows. An environment host would make the importing helm believe it owns
     /// a sandbox or container; a bundle without this machine's row, or with
     /// two hosts under one name, would break the registry's invariants
-    /// (R-FMHRZ, R-S6C8B); an override for a host the bundle does not hold
+    /// (R-FMHRZ, R-S6C8B); a host with ID 0 would be handed every template
+    /// place whose host did not travel (R-YQD2C); an override for a host the bundle does not hold
     /// would land on whatever the destination numbers that way.
     /// Specifies: each of those is refused as invalid with its own fixed
     /// sentence, before anything is written.
@@ -5532,6 +6193,16 @@ mod tests {
                 "INSERT INTO hosts (kind, destination, entry_uuid, tensorlake_sandbox)
                      VALUES ('ssh', 'box@box.sandbox.tensorlake.ai', 'exported-host-planted', 'box');",
                 "the bundle holds a sandbox or container host, which a configuration file never carries",
+            ),
+            (
+                "host with ID 0",
+                "UPDATE hosts SET id = 0 WHERE kind = 'ssh';",
+                "the bundle holds a host with an ID Farhelm never assigns",
+            ),
+            (
+                "own host with a negative ID",
+                "UPDATE hosts SET id = -1 WHERE kind = 'local';",
+                "the bundle holds a host with an ID Farhelm never assigns",
             ),
             (
                 "missing local row",
@@ -5563,6 +6234,230 @@ mod tests {
                     assert_eq!(message, expected, "{case}: refused for another reason");
                 }
                 other => panic!("{case}: expected an invalid-configuration refusal, got {other:?}"),
+            }
+        }
+    }
+
+    /// Why: everything a configuration pushes reaches the app in one message.
+    /// Over the app's own limit the app cannot connect at all, on every start,
+    /// until someone edits the database by hand (R-5CAC5).
+    /// Specifies: a bundle is refused when the JSON it would push is over
+    /// 32 MiB, although its text is far under it (control characters take six
+    /// bytes each in JSON) or although its rows are tiny (each recipe is pushed
+    /// once per host that can run it). Smaller bundles of the same shapes load.
+    #[farhelm_testtrace::test]
+    async fn a_bundle_that_would_push_too_much_to_the_app_is_refused() {
+        const TOO_LARGE: &str = "the configuration exceeds Farhelm's 32 MiB limit for hosts, launch \
+             templates, recipes, and other settings";
+        let (_dir, store) = store().await;
+        let bundle = store
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
+        let fields = control_character_fields();
+        let text = 10_000 * 600;
+        assert!(
+            fields.len() <= farhelm_proto::launcher::TEMPLATE_FIELDS_CAP
+                && fields.len() * 600 > MAX_PUSHED_BYTES as usize
+                && text < MAX_PUSHED_BYTES as usize / 4,
+            "premise: 600 templates are over the cap only as JSON"
+        );
+        let templates = |count| {
+            rewrite(&bundle.bytes, |conn, _| {
+                plant_templates(conn, count, &fields)
+            })
+        };
+        let places = |count| {
+            rewrite(&bundle.bytes, |conn, _| {
+                plant_recipes_and_hosts(conn, count)
+            })
+        };
+        let crowded = places(300);
+        let (_, database) = unpack(&crowded).expect("unpack");
+        assert!(
+            database.len() < 1024 * 1024,
+            "premise: the rows are tiny, {} bytes",
+            database.len()
+        );
+        for (case, fits, over) in [
+            ("templates", templates(500), templates(600)),
+            ("recipe places", places(80), crowded),
+        ] {
+            assert!(load(&store, &fits).await.is_ok(), "{case}");
+            match refusal(load(&store, &over).await) {
+                ConfigBundleError::OverLimit(message) => assert_eq!(message, TOO_LARGE, "{case}"),
+                other => panic!("{case}: expected a size refusal, got {other:?}"),
+            }
+        }
+    }
+
+    /// Why: a live helm refuses to save a host value over 4 KiB or a wrapper
+    /// over 16 KiB or 256 words, so an import must not store one either.
+    /// Specifies: each value exactly at its limit loads, and one byte or word
+    /// more is refused with the sentence naming that limit.
+    #[farhelm_testtrace::test]
+    async fn bundle_values_are_held_to_the_live_size_limits() {
+        const HOST: &str = "a remote host's SSH destination, Farhelm path or state folder is longer than 4096 bytes";
+        const WRAPPER: &str = "a wrapper prefix is longer than 16 KiB or has more than 256 words";
+        let (_dir, store) = store().await;
+        populate_source(&store);
+        let bundle = store
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
+        let text = |len: usize| format!("/{}", "x".repeat(len - 1));
+        let bytes = |len: usize| format!("[\"{}\"]", "x".repeat(len));
+        let words = |len: usize| serde_json::to_string(&vec!["w"; len]).expect("words");
+        let host = |column: &str| {
+            format!("UPDATE hosts SET {column} = ?1 WHERE destination = 'dev@build.example'")
+        };
+        let remembered =
+            "UPDATE preferences SET remembered_wrapper_prefixes = json_object('claude', json(?1))"
+                .to_string();
+        let in_template =
+            "UPDATE launch_templates SET fields_json = json_object('wrapper_prefix', json(?1)) \
+             WHERE name = 'remote-run'"
+                .to_string();
+        let agent = "UPDATE custom_agents SET remembered_wrapper_prefix = ?1".to_string();
+        let kib = 16 * 1024;
+        for (case, sql, at, over, expected) in [
+            (
+                "destination",
+                host("destination"),
+                text(4096),
+                text(4097),
+                HOST,
+            ),
+            (
+                "farhelm",
+                host("remote_farhelm"),
+                text(4096),
+                text(4097),
+                HOST,
+            ),
+            (
+                "state dir",
+                host("remote_state_dir"),
+                text(4096),
+                text(4097),
+                HOST,
+            ),
+            (
+                "remembered bytes",
+                remembered.clone(),
+                bytes(kib),
+                bytes(kib + 1),
+                WRAPPER,
+            ),
+            (
+                "remembered words",
+                remembered,
+                words(256),
+                words(257),
+                WRAPPER,
+            ),
+            (
+                "template bytes",
+                in_template.clone(),
+                bytes(kib),
+                bytes(kib + 1),
+                WRAPPER,
+            ),
+            (
+                "template words",
+                in_template,
+                words(256),
+                words(257),
+                WRAPPER,
+            ),
+            (
+                "agent bytes",
+                agent.clone(),
+                bytes(kib),
+                bytes(kib + 1),
+                WRAPPER,
+            ),
+            ("agent words", agent, words(256), words(257), WRAPPER),
+        ] {
+            let with = |value: &str| {
+                rewrite(&bundle.bytes, |conn, _| {
+                    assert!(conn.execute(&sql, [value]).expect("plant") > 0, "{case}");
+                })
+            };
+            if let Err(error) = load(&store, &with(&at)).await {
+                panic!("{case}: a value at the limit must load: {error}");
+            }
+            match refusal(load(&store, &with(&over)).await) {
+                ConfigBundleError::OverLimit(message) => assert_eq!(message, expected, "{case}"),
+                other => panic!("{case}: expected a size refusal, got {other:?}"),
+            }
+        }
+    }
+
+    /// Why: an import writes templates without a live save's checks, so a
+    /// crafted bundle could store what no release ever saved: a template with
+    /// two places to run, or one too large for the launcher to use.
+    /// Specifies: each such template is refused with a fixed sentence. So is a
+    /// manifest that says a template ran on the exporting machine when the
+    /// template already names a host, a recipe or a full target.
+    #[farhelm_testtrace::test]
+    async fn templates_no_release_could_save_are_refused() {
+        let (_dir, store) = store().await;
+        populate_source(&store);
+        let bundle = store
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
+        let target =
+            r#"{"kind":"environment","recipe":"web","place":{"kind":"tensorlake_account"}}"#;
+        let plant = |fields: &str, ran_locally: bool| {
+            rewrite(&bundle.bytes, |conn, manifest| {
+                conn.execute(
+                    "UPDATE launch_templates SET fields_json = ?1 WHERE name = 'remote-run'",
+                    [fields],
+                )
+                .expect("plant");
+                if ran_locally {
+                    manifest.local_host_templates.push("remote-run".into());
+                }
+            })
+        };
+        for fields in [
+            format!(r#"{{"host":"h","target":{target}}}"#),
+            format!(r#"{{"recipe":"web","target":{target}}}"#),
+            r#"{"host":"h","recipe":"web"}"#.to_string(),
+            r#"{"prompt":"\u001b[31m"}"#.to_string(),
+            r#"{"custom_agent":"Not An ID"}"#.to_string(),
+            r#"{"agent":"codex","custom_agent":"acme-code"}"#.to_string(),
+            r#"{"agent":"codex","effort":"long_run"}"#.to_string(),
+            r#"{"permissions":"custom"}"#.to_string(),
+            format!(r#"{{"command":"{}"}}"#, "x".repeat(64 * 1024)),
+        ] {
+            match refusal(load(&store, &plant(&fields, false)).await) {
+                ConfigBundleError::Invalid(message) => {
+                    assert_eq!(
+                        message, "a launch template in the bundle is not valid",
+                        "{fields:.80}"
+                    );
+                }
+                other => panic!("{fields:.80}: expected an invalid template, got {other:?}"),
+            }
+        }
+        for fields in [
+            r#"{"host":"h"}"#.to_string(),
+            r#"{"recipe":"web"}"#.to_string(),
+            format!(r#"{{"target":{target}}}"#),
+        ] {
+            assert!(
+                load(&store, &plant(&fields, false)).await.is_ok(),
+                "premise: only the manifest makes {fields} invalid"
+            );
+            match refusal(load(&store, &plant(&fields, true)).await) {
+                ConfigBundleError::Malformed(message) => assert_eq!(
+                    message,
+                    "this configuration file's manifest lists a template that already names where it runs"
+                ),
+                other => panic!("{fields}: expected a malformed bundle, got {other:?}"),
             }
         }
     }

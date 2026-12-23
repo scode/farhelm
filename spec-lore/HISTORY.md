@@ -15,6 +15,14 @@ where a later entry describes one of those decisions at more length, it repeats 
   timeouts stay off the card. One new card kind covers sandboxes and containers, so a window that can't show the new
   facts can't approve either; source: triage outcome `trailing-agent-launch-env-card-omits-size-and-prepare.md` and the
   planning questions of the `agent-launch-env-card-size-prepare` plan
+- 2026-12-22 (R-GTD84, R-2EJVX): the maintainer chose to cap what a configuration can push to the app at 32 MiB, and to
+  limit an SSH host's address and remote paths to 4 KiB each and a wrapper to 16 KiB and 256 words. An imported file
+  could otherwise hold more than the app's 64 MiB connection limit, and the app could then never connect again until
+  someone edited the database by hand. The per-value limits apply to ordinary saves as well, so a helm never saves what
+  it refuses to export. In the same answers the maintainer chose to hold imported templates to every rule that all
+  releases enforced, and to keep loading the older shapes that later rules only refuse on save; source: triage outcome
+  `trailing-config-bundle-unbounded-snapshot-brick.md` and the maintainer's answers while planning
+  `config-bundle-snapshot-cap-invariants`
 - 2026-12-22 (R-N40W8, R-K1HWE): the maintainer chose to start the permission guard, and the check that each option was
   shown in full, only from an uncovered view in an active window. Both used to run underneath a reconnect card, a dialog
   or a dimmed view, in an inactive window and behind another tab or session. A key pressed just as the request came into

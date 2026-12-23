@@ -3,10 +3,10 @@ summary = "helm.db: where it lives and what it holds, WAL/NORMAL with FULL for t
 # The supervisor store stays a dependency for its rules, not its code: the helm's durability rules are stated against
 # it (R-0MBZD shares its macOS limit, R-GTAAP relies on the identity it keeps durable), and both stores open through
 # the same shared SQLite plumbing.
-depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/ntfy","crates/farhelm-supervisor/src/store"]
+depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/tensorlake","crates/farhelm-helm/src/ui_channel","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/ntfy","crates/farhelm-supervisor/src/store"]
 wire_depends = ["crates/farhelm-supervisor"]
 implements = ["durability-and-upgrades","environments-credentials","harness-claude","settings-and-preferences","session-list","sessions-restart","destructive-consent","terminal-links","open-url-and-tunnels","file-links","hosts-provisioning","terminal-core","app-updates","feedback-announcements-help","desktop-chrome-and-ui","agent-integration","launch-agent-options","templates-quick-launch","session-view","hosts-connection","templates","launcher-flow","harness-grok","agent-cli-approvals","agent-cli-launch","session-status-row","session-identity","environments-sandbox-sessions","environments-containers","tensorlake-hosts","harness-cursor","checkouts","notifications-notices","notifications-alerts"]
-implements_rules = ["R-2CQ24", "R-XYM7C", "R-GTD84", "R-AM5N4", "R-CTAZT", "R-PPJJJ", "R-BDE4P", "R-3PHWN"]
+implements_rules = ["R-2CQ24", "R-XYM7C", "R-GTD84", "R-AM5N4", "R-CTAZT", "R-PPJJJ", "R-BDE4P", "R-3PHWN", "R-8TTK1", "R-ZKT83"]
 mixed = ["crates/farhelm-helm/src/store"]
 
 [[allowance]]
@@ -77,9 +77,9 @@ what it holds, and how durable a write is once it returns.
 - R-YDKKK: An export is a `.tar.gz` of `manifest.json` and a scrubbed, compacted `helm.db` copy without installation
   identity, runtime state or environment hosts. Secrets and ordinary SSH host outbound tunnels each need their own
   opt-in (detail).
-- R-XQSR9: Loading a bundle unpacks it under caps, migrates and decodes it only in a private temporary copy, refuses
-  schema 0 or newer, and refuses with fixed text that names no bundle value but the manifest's validated version
-  (detail).
+- R-XQSR9: Loading a bundle unpacks and decodes it under caps (including 32 MiB for everything it would push to the app,
+  measured as sent), migrates and decodes it only in a private temporary copy, refuses schema 0 or newer, and refuses
+  with fixed text that names no bundle value but the manifest's validated version (detail).
 - R-YQD2C: An import replaces portable configuration, including validated ordinary SSH host outbound tunnels, in one
   transaction, keeping this installation's identity, own host and its grants, and per-install state except tunnel
   consent, which it resets; an imported SSH host matching this machine's identity arrives unpinned with its permission
@@ -204,8 +204,9 @@ Podman claim, notice and announcement rows, environment hosts, recipe state, pro
 per-install preferences (last selection, visit history, last container host, What's new baseline, welcome, the retired
 workspace-trust memory, pinned voice input device and tunnel consent). SSH hosts keep their identities, so the importing
 helm verifies each and offers Take over. A template bound to an environment host is bound to the unmatchable
-`host-not-exported`. App-level files and the Tensorlake SSH key are never part of a bundle. An export over the import
-caps is refused.
+`host-not-exported`. App-level files and the Tensorlake SSH key are never part of a bundle. An export this version could
+not import again is refused: one over the import caps, or one whose scrubbed copy fails the import's own checks
+(R-XQSR9).
 
 Unless the user opts into exporting ordinary SSH host outbound tunnels, the scrub sets `hosts.tunnels_json` to NULL.
 This leaves the mappings in recipes alone.
@@ -231,19 +232,27 @@ test:crates/farhelm-helm/src/store/config_bundle.rs::every_carried_column_is_wri
 ### R-XQSR9: Loading an untrusted bundle
 
 A bundle is input from another machine. Loading (shared by inspection and import) accepts at most 64 MiB of bundle, 256
-KiB of manifest and 128 MiB of database, and exactly the two members as regular files by exact name. The database is
-opened from a private temporary directory, without create, in defensive mode with untrusted schema functions off; it
-must pass a quick check and hold no trigger or view. Its schema version must match the manifest; 0 or newer is refused
-before any confirmation, an older one is migrated on the temporary copy only, and the result must equal a freshly
-created schema.
+KiB of manifest, 128 MiB of database, and a bounded decompressed tar stream (member caps plus framing overhead) with
+exactly the two members as regular files by exact name and no PAX or GNU extended headers. The database is opened from a
+private temporary directory, without create, in defensive mode with untrusted schema functions off; it must pass a quick
+check and hold no trigger or view. Its schema version must match the manifest; 0 or newer is refused before any
+confirmation, an older one is migrated on the temporary copy only, and the result must equal a freshly created schema.
 
-Records are checked with the live write paths' validators, templates and custom agents as stored rows load (R-WQSFF,
-R-SN1KA, R-7K330), except that a template's session name kind is held to R-E1FN4. Refused: an environment host, anything
-but one row for the exporting machine, two hosts under one name, an override for a host the bundle lacks, and a manifest
-claiming no credentials over a database holding any secret or reference to one. With a confirmed digest, any other
-bundle is refused before unpacking (R-MSEN9, R-D49ES). Refusals are fixed sentences that name no bundle value but the
-manifest's `farhelm_version` (validated as printable ASCII of at most 64 bytes) and no decoder or SQLite diagnostic
-(R-TD045); a state folder that is not valid UTF-8 is refused by name (R-039HR).
+The collections a configuration would push to the app are capped at 32 MiB in aggregate, on import and export alike,
+measured as the JSON the app is sent for them (keys, order, helm-added fields and one recipe place per recipe at each
+place that can run it) and not as raw text, so an imported configuration cannot exceed the UI channel snapshot frame cap
+(R-5CAC5). Records are checked with the live write paths' validators — including 4 KiB caps on SSH host `destination`,
+`remote_farhelm`, and `remote_state_dir`, and 16 KiB / 256-word caps on `wrapper_prefix` — and templates and custom
+agents as stored rows load: templates pass the non-grandfathered field invariants (`TEMPLATE_FIELDS_CAP`, placement
+exclusivity including `manifest.local_host_templates`, prompt/permission/wrapper/effort/container checks, custom-agent
+ID shape, and the session name kind rules of R-E1FN4) while grandfathered save-only checks (R-WQSFF, R-SN1KA, R-7K330,
+R-GAE06, R-ZKT83, R-HBESS, and R-MDN9D's legacy command-agent and placeholder checks) stay loadable. Refused: an
+environment host, a host ID below 1, anything but one row for the exporting machine, two hosts under one name, an
+override for a host the bundle lacks, a `manifest.local_host_templates` entry that is missing or already carries a host
+or launch target, and a manifest claiming no credentials over a database holding any secret or reference to one. With a
+confirmed digest, any other bundle is refused before unpacking (R-MSEN9, R-D49ES). Refusals are fixed sentences that
+name no bundle value but the manifest's `farhelm_version` (validated as printable ASCII of at most 64 bytes) and no
+decoder or SQLite diagnostic (R-TD045); a state folder that is not valid UTF-8 is refused by name (R-039HR).
 
 enforced_by: test:crates/farhelm-helm/src/store/config_bundle.rs::hostile_archives_and_databases_are_refused,
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_oversized_extended_header_is_refused_unread,
@@ -256,7 +265,12 @@ test:crates/farhelm-helm/src/store/config_bundle.rs::an_older_bundle_is_migrated
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_import_refuses_a_bundle_other_than_the_confirmed_one,
 test:crates/farhelm-helm/src/store/config_bundle.rs::template_name_kinds_are_checked_as_writers_check_them,
 test:crates/farhelm-helm/src/store/config_bundle.rs::invalid_ssh_host_tunnels_refuse_the_bundle_without_echoing_values,
-review
+test:crates/farhelm-helm/src/store/config_bundle.rs::a_bundle_that_would_push_too_much_to_the_app_is_refused,
+test:crates/farhelm-helm/src/store/config_bundle.rs::bundle_values_are_held_to_the_live_size_limits,
+test:crates/farhelm-helm/src/store/config_bundle.rs::templates_no_release_could_save_are_refused,
+test:crates/farhelm-helm/src/store/config_bundle.rs::every_grandfathered_template_shape_survives_a_move,
+test:crates/farhelm-helm/src/store/config_bundle.rs::an_export_the_import_would_refuse_is_refused,
+test:crates/farhelm-helm/src/config_routes_tests.rs::the_measured_configuration_size_covers_the_real_snapshot, review
 
 ### R-YQD2C: Importing replaces the configuration
 

@@ -139,6 +139,11 @@ open = ["SHARED/mac-bundle-layout.md","SHARED/updater-installer.md","SHARED/rele
 content = ["Contents/(MacOS|Versions)","running-version","Applications/Farhelm\\.app","farhelm-app-v","FARHELM_INSTALL_","exit 7[4-6]","SHA256SUMS","minisig","HANDOFF_FLOOR","UPGRADE_FLOOR"]
 
 [[allowance]]
+file = "CONTRACT/security.md"
+kind = "size"
+reason = "the size limits on configuration bundles, in the wording the maintainer approved for R-GTD84, take the part past 25.0 KB"
+
+[[allowance]]
 file = "INTERNALS.md"
 kind = "size"
 reason = "the cross-cutting principles, review policy and six concern triggers, one reviewable promise per rule; not folded to fit"

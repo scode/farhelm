@@ -54,3 +54,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   (wrapper prefix, direct-agent mode and model, permission normalization), so no obligation changed.
 - 2026-12-22 (R-EC7RJ): the `helm-hosts-and-launch-gaps` plan made a bare `--` in Custom flags end the options on every
   harness, not only Antigravity (TUI) and Grok Build 2.x, and put `{farhelm_args}` before it (R-72T7N).
+- 2026-12-22 (R-NQHRB): the maintainer confirmed limits of 16 KiB and 256 words on a wrapper prefix for everything newly
+  composed, saved or imported. The supervisor keeps checking shape only when it prepares a launch. Sessions stored
+  before the limits must keep restarting, and a helm of the same protocol without the limits must keep working; source:
+  triage outcome `trailing-config-bundle-unbounded-snapshot-brick.md` and the maintainer's answers while planning
+  `config-bundle-snapshot-cap-invariants`

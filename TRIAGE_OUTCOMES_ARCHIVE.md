@@ -61008,3 +61008,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ltvxlqproqqy`, bookmark
   `plan/agent-launch-env-card-size-prepare/01-agent-env-card-size-prepare`,
   [#5993](https://github.com/scode/farhelm/pull/5993/changes).
+
+## trailing-config-bundle-unbounded-snapshot-brick.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed on `main` (`649b5362`) by source inspection. An imported bundle under
+  `MAX_DATABASE_BYTES = 128 MiB` (even <100 KiB compressed) can decode collections exceeding
+  `UI_CHANNEL_MAX_MESSAGE = 64 MiB`, causing `ServerMessage::Snapshot` to exceed the desktop UI channel frame cap and
+  permanently brick the desktop UI across restarts until manual SQLite edits. Separately, `decode_templates`
+  (`crates/farhelm-helm/src/store/config_bundle.rs:2249-2308`) skips non-grandfathered template invariants
+  (`TEMPLATE_FIELDS_CAP`, prompt/permission/wrapper checks, placement exclusivity) and `imported_template` (`3016-3030`)
+  can create impossible dual-placement templates via `manifest.local_host_templates`.
+- Decision: Maintainer chose "Fix both: snapshot cap + template invariants (#30) and import generation check (#33)" on
+  Q9 (`fix spec+code` for this item): enforce an aggregate pushed-collection byte cap well below 64 MiB (with sensible
+  string bounds) plus non-grandfathered template invariants on bundle import, and update `R-XQSR9` / `R-GTD84`.
+- Completion criteria: Add a stored-template validator in `decode_templates` enforcing non-grandfathered invariants
+  (`TEMPLATE_FIELDS_CAP`, placement exclusivity, `local_host_templates` exclusivity, `check_initial_prompt`,
+  `check_permission_flags`, `check_wrapper_prefix`, `custom_agent` ID shape), add an aggregate decoded/pushed-collection
+  size cap well below `UI_CHANNEL_MAX_MESSAGE` (64 MiB) plus reasonable bounds on unbounded host/wrapper strings so no
+  imported bundle can exceed the UI snapshot limit, update `crates/farhelm-helm/src/store/CONTRACT.md` (`R-XQSR9`) and
+  `CONTRACT/security.md` (`R-GTD84`), and add unit tests.
+- Execution: Fixed as decided. Change `kxrmunov`, bookmark
+  `plan/config-bundle-snapshot-cap-invariants/01-bundle-snapshot-cap`,
+  [#6007](https://github.com/scode/farhelm/pull/6007/changes).

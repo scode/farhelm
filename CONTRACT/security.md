@@ -460,9 +460,14 @@ private `0700` temporary directory with SQLite defensive mode on and schema trus
 loading, even on failure. Refuse with fixed sentences omitting stored values and decoder or SQLite diagnostics
 (R-TD045). Strictly decode ordinary SSH host tunnel lists and apply `check_tunnels` (R-MV2BV). Reject the whole bundle
 for any invalid list or non-NULL tunnel data (even an empty list) on another host kind. Validate everything before
-changing live state.
+changing live state. Cap total decoded pushed-collection size at 32 MiB, SSH host destination and remote path strings at
+4 KiB each, and wrapper prefixes at 16 KiB total UTF-8 bytes and 256 words. Enforce non-grandfathered launch-template
+invariants while keeping grandfathered stored shapes loadable.
 
 enforced_by:
 test:crates/farhelm-helm/src/config_routes_tests.rs::the_configuration_routes_need_the_desktop_apps_session,
 test:crates/farhelm-helm/src/store/config_bundle.rs::invalid_ssh_host_tunnels_refuse_the_bundle_without_echoing_values,
-test:crates/farhelm-helm/src/store/config_bundle.rs::refusals_never_echo_bundle_values, review
+test:crates/farhelm-helm/src/store/config_bundle.rs::refusals_never_echo_bundle_values,
+test:crates/farhelm-helm/src/store/config_bundle.rs::a_bundle_that_would_push_too_much_to_the_app_is_refused,
+test:crates/farhelm-helm/src/store/config_bundle.rs::bundle_values_are_held_to_the_live_size_limits,
+test:crates/farhelm-helm/src/store/config_bundle.rs::templates_no_release_could_save_are_refused, review

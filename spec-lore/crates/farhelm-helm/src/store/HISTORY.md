@@ -28,6 +28,17 @@ rule.
 
 ## Decisions
 
+- 2026-12-22 (R-XQSR9): the maintainer confirmed new limits on a configuration bundle, on export as well as import: 32
+  MiB for everything it would push to the app, 4 KiB for each SSH host's destination, `remote_farhelm` and
+  `remote_state_dir`, and 16 KiB and 256 words for a wrapper prefix. The 32 MiB is measured as the JSON the app is sent,
+  not as stored text. The app's own 64 MiB limit applies to that JSON, a control character takes six bytes in it, and
+  the helm adds to what is stored: above all, one recipe place for each recipe at each host that can run it. The other
+  half of the app's limit is left for text a running helm adds. In the same planning the maintainer approved refusing a
+  host ID below 1, because the import parks places without a host on host 0 (R-YQD2C). The rule text now also says what
+  plan `config-bundle-unpack-oom-cap` built on 2026-12-22: the unpacked size of the whole archive is capped, and an
+  archive repacked by a tool that adds PAX or GNU extended headers is refused; source: triage outcome
+  `trailing-config-bundle-unbounded-snapshot-brick.md` and the maintainer's answers while planning
+  `config-bundle-snapshot-cap-invariants`
 - 2026-12-22 (R-YQD2C): the maintainer chose "Fix both trust boundaries": when an import drops an SSH host's identity
   because it matches this machine's, it also clears the row's five permission grants, credential choices and outbound
   tunnels. An import used to keep them all. For the tunnels, that was on the reasoning that they apply to the first

@@ -29,8 +29,8 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
   Goose's `env` words, and before Codex's home probe, R-T7RS3), each word kept exactly as typed.
 - R-A2100: At execution the prefix words are joined with spaces, followed by Farhelm's launch arguments as single-quoted
   words, and run by non-login, non-interactive `bash -c`.
-- R-2EJVX: The wrapper editor refuses empty prefixes, NUL and Farhelm placeholder words; placeholders are never
-  substituted in a wrapper.
+- R-2EJVX: The wrapper editor refuses empty prefixes, NUL, Farhelm placeholder words, and prefixes exceeding 16 KiB
+  total UTF-8 bytes or 256 words; placeholders are never substituted in a wrapper.
 - R-EK891: Templates, remembered prefixes, approvals and fingerprints keep the raw wrapper words; editors show them
   joined with spaces.
 - R-85Y2P: Farhelm does not inspect what a wrapper does; the user asserts it runs the selected program with Farhelm's
@@ -237,7 +237,9 @@ test:crates/farhelm-supervisor/src/scope.rs::a_dollar_sign_in_an_argument_surviv
 
 ### R-2EJVX: What the wrapper editor refuses
 
-enforced_by: test:crates/farhelm-proto/src/launch.rs::wrapper_prefix_refuses_invalid_shape_nul_and_dequoted_placeholders
+enforced_by:
+test:crates/farhelm-proto/src/launch.rs::wrapper_prefix_refuses_invalid_shape_nul_and_dequoted_placeholders,
+test:crates/farhelm-proto/src/launch.rs::wrapper_prefix_limits_apply_to_new_values_but_not_to_the_shape_check
 
 ### R-EK891: Raw words are kept
 

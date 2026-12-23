@@ -2628,6 +2628,11 @@ pub enum HostStoreError {
          expanded)"
     )]
     InvalidRemoteStateDir(String),
+    /// A destination or remote path is longer than [`HOST_VALUE_MAX_BYTES`].
+    /// Carries which value it was and never the value itself: the refusals
+    /// above repeat theirs, which here could be megabytes of text (R-0GZCQ).
+    #[error("the {0} is longer than {HOST_VALUE_MAX_BYTES} bytes")]
+    HostValueTooLong(&'static str),
     /// An alias failed a LOCAL, syntax-only rule — a control character, or
     /// the 64-character cap — checked before any comparison against other
     /// hosts runs. A collision with another host's current display name is
@@ -2984,6 +2989,52 @@ impl DialedAs {
     }
 }
 
+/// The most a host's ssh destination, remote farhelm path and remote state
+/// directory may each hold, in bytes. Every host entry pushed to the app
+/// carries all three, so without a bound one row could make the app's state
+/// larger than its connection accepts (R-5CAC5). Linux refuses longer paths
+/// anyway.
+const HOST_VALUE_MAX_BYTES: usize = 4096;
+
+/// Refuse a host value longer than [`HOST_VALUE_MAX_BYTES`]. `what` names the
+/// value in the refusal. Callers check this before the rules whose refusals
+/// repeat the value.
+fn check_host_value_length(what: &'static str, value: &str) -> Result<(), HostStoreError> {
+    if value.len() > HOST_VALUE_MAX_BYTES {
+        return Err(HostStoreError::HostValueTooLong(what));
+    }
+    Ok(())
+}
+
+/// [`check_host_value_length`] for both remote paths of a host.
+fn check_remote_path_lengths(
+    remote_farhelm: Option<&str>,
+    remote_state_dir: Option<&str>,
+) -> Result<(), HostStoreError> {
+    if let Some(value) = remote_farhelm {
+        check_host_value_length("remote Farhelm path", value)?;
+    }
+    if let Some(value) = remote_state_dir {
+        check_host_value_length("remote state folder", value)?;
+    }
+    Ok(())
+}
+
+/// Refuse a destination that no write may store: too long, or not usable as
+/// a destination at all ([`destination_is_usable`]).
+///
+/// The one gate for every write that introduces a destination, so a helm
+/// never saves one its own configuration export would refuse (R-YDKKK). The
+/// `--ensure-hosts` batch applies the two halves separately, because its
+/// entries may already be registered ([`HelmStore::ensure_ssh_hosts`]).
+pub(crate) fn require_usable_destination(destination: &str) -> Result<(), HostStoreError> {
+    check_host_value_length("SSH destination", destination)?;
+    if !destination_is_usable(destination) {
+        return Err(HostStoreError::InvalidDestination(destination.to_string()));
+    }
+    Ok(())
+}
+
 /// Whether `destination` is something `ssh` can be handed as a
 /// destination — see [`HostStoreError::InvalidDestination`] for why the
 /// leading-`-` half of this exists.
@@ -3055,8 +3106,8 @@ fn remote_state_dir_is_storable(remote_state_dir: &str) -> bool {
     !remote_state_dir.is_empty() && !remote_state_dir.contains('\0')
 }
 
-/// Refuse remote paths a person is entering now: the full rule
-/// ([`remote_farhelm_is_usable`], [`remote_state_dir_is_usable`]).
+/// Refuse remote paths a person is entering now: the length limit and the
+/// full rule ([`remote_farhelm_is_usable`], [`remote_state_dir_is_usable`]).
 ///
 /// For values typed into the add form, sent to `POST /api/hosts`, or listed
 /// by a NEW `--ensure-hosts` entry. Values Farhelm already holds (a stored
@@ -3067,6 +3118,7 @@ pub(crate) fn require_usable_remote_paths(
     remote_farhelm: Option<&str>,
     remote_state_dir: Option<&str>,
 ) -> Result<(), HostStoreError> {
+    check_remote_path_lengths(remote_farhelm, remote_state_dir)?;
     if let Some(value) = remote_farhelm
         && !remote_farhelm_is_usable(value)
     {
@@ -3080,10 +3132,24 @@ pub(crate) fn require_usable_remote_paths(
     Ok(())
 }
 
-/// Refuse remote paths that could not be stored at all: the older, looser
-/// rule ([`remote_farhelm_is_storable`], [`remote_state_dir_is_storable`]),
-/// for values Farhelm already holds. See [`require_usable_remote_paths`].
+/// Refuse remote paths that no write may store: the length limit and the
+/// older, looser rule ([`require_storable_remote_path_shape`]), for values
+/// Farhelm already holds. See [`require_usable_remote_paths`].
 fn require_storable_remote_paths(
+    remote_farhelm: Option<&str>,
+    remote_state_dir: Option<&str>,
+) -> Result<(), HostStoreError> {
+    check_remote_path_lengths(remote_farhelm, remote_state_dir)?;
+    require_storable_remote_path_shape(remote_farhelm, remote_state_dir)
+}
+
+/// The looser rule alone ([`remote_farhelm_is_storable`],
+/// [`remote_state_dir_is_storable`]), without the length limit.
+///
+/// Only for an `--ensure-hosts` entry that may already be registered: a file
+/// accepted before the limit existed must not stop the helm from starting
+/// ([`HelmStore::ensure_ssh_hosts`]).
+fn require_storable_remote_path_shape(
     remote_farhelm: Option<&str>,
     remote_state_dir: Option<&str>,
 ) -> Result<(), HostStoreError> {
@@ -8206,7 +8272,8 @@ impl HelmStore {
     /// option-shaped — is refused as
     /// [`HostStoreError::InvalidDestination`] before anything is written;
     /// see that variant's docs for why the registry, and not only the ssh
-    /// argv builder, takes a position on this.
+    /// argv builder, takes a position on this. One that is too long is
+    /// refused as [`HostStoreError::HostValueTooLong`], like either path.
     ///
     /// `remote_farhelm` and `remote_state_dir` are checked before the write
     /// with the full rule, since this is a person entering them (see
@@ -8244,11 +8311,7 @@ impl HelmStore {
     ) -> anyhow::Result<HostId> {
         let conn = self.conn.clone();
         let destination = destination.to_string();
-        if !destination_is_usable(&destination) {
-            return Err(anyhow::Error::new(HostStoreError::InvalidDestination(
-                destination,
-            )));
-        }
+        require_usable_destination(&destination).map_err(anyhow::Error::new)?;
         if tailscale {
             crate::ssh::tailscale::destination_host(&destination)?;
         }
@@ -8364,11 +8427,7 @@ impl HelmStore {
         new: NewTensorlakeHost,
         session_owned: bool,
     ) -> anyhow::Result<HostId> {
-        if !destination_is_usable(&new.destination) {
-            return Err(anyhow::Error::new(HostStoreError::InvalidDestination(
-                new.destination,
-            )));
-        }
+        require_usable_destination(&new.destination).map_err(anyhow::Error::new)?;
         let resources =
             serde_json::to_string(&new.resources).context("encoding the sandbox's size")?;
         self.conn
@@ -8635,11 +8694,7 @@ impl HelmStore {
         tailscale: bool,
         expected_host: Option<(HostId, &str)>,
     ) -> anyhow::Result<(HostId, bool)> {
-        if !destination_is_usable(destination) {
-            return Err(anyhow::Error::new(HostStoreError::InvalidDestination(
-                destination.to_string(),
-            )));
-        }
+        require_usable_destination(destination).map_err(anyhow::Error::new)?;
         if tailscale {
             crate::ssh::tailscale::destination_host(destination)?;
         }
@@ -8830,7 +8885,9 @@ impl HelmStore {
     /// whole batch otherwise. An already-registered entry is held only to the
     /// looser rule, because it changes nothing and a file accepted before the
     /// full rule existed must not stop the helm from starting (`ensure`
-    /// warns about such entries instead).
+    /// warns about such entries instead). The length limit on the destination
+    /// and both paths ([`HOST_VALUE_MAX_BYTES`]) works the same way: only an
+    /// entry this call inserts is held to it.
     ///
     /// An entry that is ACTUALLY NEW (not already registered) is refused as
     /// [`HostStoreError::AliasTaken`], aborting the WHOLE batch, if its
@@ -8842,28 +8899,43 @@ impl HelmStore {
     /// an otherwise ordinary startup.
     pub async fn ensure_ssh_hosts(&self, entries: Vec<EnsureHost>) -> anyhow::Result<Vec<HostId>> {
         for (index, entry) in entries.iter().enumerate() {
+            let usable = destination_is_usable(&entry.destination);
+            let repeated = entries[..index]
+                .iter()
+                .any(|earlier| earlier.destination == entry.destination);
+            if !usable || repeated {
+                // The refusals below repeat the value, so one that is also
+                // too long gets the refusal that does not.
+                check_host_value_length("SSH destination", &entry.destination)
+                    .with_context(|| format!("checking entry {index}"))?;
+            }
             anyhow::ensure!(
-                destination_is_usable(&entry.destination),
+                usable,
                 "entry {index} names {:?}, which is not a usable ssh destination (it must be \
                  non-empty, must not start with '-', and must contain no NUL byte)",
                 entry.destination
             );
             anyhow::ensure!(
-                !entries[..index]
-                    .iter()
-                    .any(|earlier| earlier.destination == entry.destination),
+                !repeated,
                 "entry {index} repeats destination {:?}; a destination may appear once, since \
                  two entries for one host would disagree about its remote farhelm and state \
                  directory",
                 entry.destination
             );
             // Only the looser rule here: an entry already registered
-            // changes nothing, and the stricter one is applied below to the
-            // entries this call actually inserts.
-            require_storable_remote_paths(
+            // changes nothing, and the stricter one and the length limits
+            // are applied below to the entries this call actually inserts.
+            require_storable_remote_path_shape(
                 entry.remote_farhelm.as_deref(),
                 entry.remote_state_dir.as_deref(),
             )
+            .or_else(|refusal| {
+                check_remote_path_lengths(
+                    entry.remote_farhelm.as_deref(),
+                    entry.remote_state_dir.as_deref(),
+                )?;
+                Err(refusal)
+            })
             .map_err(anyhow::Error::new)?;
         }
         self.conn
@@ -8899,6 +8971,12 @@ impl HelmStore {
                                 )
                             })?
                             .is_some();
+                        if !already_registered {
+                            // Before the checks below, whose refusals repeat
+                            // the value.
+                            check_host_value_length("SSH destination", &entry.destination)
+                                .with_context(|| format!("checking entry {index}"))?;
+                        }
                         if !already_registered
                             && let Some(name) = alias_collision(&tx, None, &entry.destination)?
                         {
@@ -8918,7 +8996,7 @@ impl HelmStore {
                                 entry.remote_farhelm.as_deref(),
                                 entry.remote_state_dir.as_deref(),
                             )
-                            .map_err(anyhow::Error::new)?;
+                            .with_context(|| format!("checking entry {index}"))?;
                         }
                         // The same conditional insert `add_ssh_host` uses, for the
                         // same reason: "already registered" is the ordinary,
@@ -9038,11 +9116,7 @@ impl HelmStore {
     ) -> anyhow::Result<bool> {
         let conn = self.conn.clone();
         let destination = destination.to_string();
-        if !destination_is_usable(&destination) {
-            return Err(anyhow::Error::new(HostStoreError::InvalidDestination(
-                destination,
-            )));
-        }
+        require_usable_destination(&destination).map_err(anyhow::Error::new)?;
         tokio::task::spawn_blocking(move || -> anyhow::Result<bool> {
             let mut conn = conn.lock();
             let tx = conn
@@ -23424,6 +23498,108 @@ mod tests {
         );
     }
 
+    /// Why: a helm must not save a host value its own configuration export
+    /// refuses (R-YDKKK), and an oversized one must not come back in the error.
+    /// Specifies: at every write that takes a destination or a remote path,
+    /// 4096 bytes are accepted and 4097 are refused, with words that name the
+    /// value and the limit and leave the value out. Nothing is stored.
+    #[farhelm_testtrace::test]
+    async fn host_values_over_the_length_limit_are_refused_everywhere() {
+        let (_dir, store) = fresh_store().await;
+        let at = |fill: &str| format!("/{}", fill.repeat(HOST_VALUE_MAX_BYTES - 1));
+        let existing = store
+            .add_ssh_host(&at("a"), Some(&at("b")), Some(&at("c")))
+            .await
+            .expect("values at the limit are stored");
+        store
+            .update_ssh_destination(existing, &at("d"))
+            .await
+            .expect("a destination at the limit is stored");
+        let before = store.list_hosts().await.unwrap();
+
+        let long = "x".repeat(HOST_VALUE_MAX_BYTES + 1);
+        let long_path = format!("{}x", at("y"));
+        let entry =
+            |destination: &str, farhelm: Option<&str>, state_dir: Option<&str>| EnsureHost {
+                destination: destination.to_string(),
+                tailscale: false,
+                remote_farhelm: farhelm.map(str::to_string),
+                remote_state_dir: state_dir.map(str::to_string),
+            };
+        let path = Some(long_path.as_str());
+        let mut refusals = vec![(
+            "SSH destination",
+            store
+                .update_ssh_destination(existing, &long)
+                .await
+                .expect_err("update"),
+        )];
+        for (what, destination, farhelm, state_dir) in [
+            ("SSH destination", long.as_str(), None, None),
+            ("remote Farhelm path", "new@host", path, None),
+            ("remote state folder", "new@host", None, path),
+        ] {
+            refusals.extend([
+                (
+                    what,
+                    store
+                        .add_ssh_host(destination, farhelm, state_dir)
+                        .await
+                        .expect_err("add"),
+                ),
+                (
+                    what,
+                    store
+                        .register_probed_ssh_host(destination, farhelm, state_dir, None, None)
+                        .await
+                        .expect_err("probed registration"),
+                ),
+                (
+                    what,
+                    store
+                        .ensure_ssh_hosts(vec![entry(destination, farhelm, state_dir)])
+                        .await
+                        .expect_err("ensure"),
+                ),
+            ]);
+        }
+        // Values the batch would refuse for another reason, in words that
+        // repeat them.
+        for (what, entries) in [
+            (
+                "SSH destination",
+                vec![entry(&format!("-{long}"), None, None)],
+            ),
+            (
+                "SSH destination",
+                vec![entry(&long, None, None), entry(&long, None, None)],
+            ),
+            (
+                "remote state folder",
+                vec![entry("new@host", None, Some(&format!("{long_path}\0")))],
+            ),
+        ] {
+            refusals.push((
+                what,
+                store
+                    .ensure_ssh_hosts(entries)
+                    .await
+                    .expect_err("ensure, refused twice over"),
+            ));
+        }
+        for (what, error) in refusals {
+            let refusal = error
+                .downcast_ref::<HostStoreError>()
+                .unwrap_or_else(|| panic!("{what}: a typed refusal"));
+            assert_eq!(
+                refusal.to_string(),
+                format!("the {what} is longer than 4096 bytes")
+            );
+            assert!(!format!("{error:#}").contains("xx"), "{what} was repeated");
+        }
+        assert_eq!(store.list_hosts().await.unwrap(), before);
+    }
+
     /// Registration keeps both supported executable forms — an absolute path
     /// and a bare PATH name — while refusing values that cannot later name an
     /// install destination, and paths the remote side would not resolve as
@@ -23516,6 +23692,17 @@ mod tests {
             .unwrap();
         assert_eq!(row.remote_farhelm.as_deref(), Some("~/.local/bin/farhelm"));
         assert_eq!(row.remote_state_dir.as_deref(), Some("~/state"));
+
+        // The length limit is newer still, and tolerated the same way.
+        let long = format!("/{}", "x".repeat(HOST_VALUE_MAX_BYTES));
+        let added = store
+            .ensure_ssh_hosts(vec![EnsureHost {
+                remote_state_dir: Some(long),
+                ..tilde("old@host")
+            }])
+            .await
+            .expect("an overlong path on a registered entry must not fail startup");
+        assert!(added.is_empty());
 
         let before = store.list_hosts().await.unwrap().len();
         let error = store

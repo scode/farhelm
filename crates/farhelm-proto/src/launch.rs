@@ -1175,14 +1175,49 @@ pub fn split_wrapper_prefix(text: &str) -> Result<Vec<String>, String> {
     Ok(words)
 }
 
-/// Check the persisted wrapper vector's shape without reinterpreting its word spelling.
+/// The most a newly saved or composed wrapper prefix may hold, as the UTF-8 bytes of its raw
+/// words together. A prefix is repeated in templates, remembered choices and custom agents,
+/// all of which the helm pushes to the app and a configuration bundle carries.
+pub const WRAPPER_PREFIX_MAX_BYTES: usize = 16 * 1024;
+
+/// The most raw words a newly saved or composed wrapper prefix may hold. The byte limit alone
+/// would not bound them: a JSON word costs more than its own bytes.
+pub const WRAPPER_PREFIX_MAX_WORDS: usize = 256;
+
+/// Admit a wrapper prefix that is about to be saved or launched: its shape
+/// ([`check_wrapper_prefix_shape`]) and its size.
 ///
-/// This is also a stored-data boundary: words saved with literal argv semantics may contain
-/// unmatched quote bytes. Their joined source now has Bash meaning at execution, but they
-/// must remain readable. Syntax and dequoted-marker checks belong to the editor splitter;
-/// API vectors retain this same shape contract. Only exact raw placeholder elements can
-/// participate in Farhelm's later composed-argument filling, and those remain forbidden.
+/// Every helm write path, template application and configuration bundle uses this one check,
+/// so a helm never saves a prefix its own export would refuse (R-YDKKK). The supervisor must
+/// not use it when it prepares a launch: a session stored before these limits existed has to
+/// keep restarting (R-75ND8). The refusals name the limit and leave out the value.
 pub fn check_wrapper_prefix(words: Option<&[String]>) -> Result<(), String> {
+    check_wrapper_prefix_shape(words)?;
+    let Some(words) = words else { return Ok(()) };
+    if words.len() > WRAPPER_PREFIX_MAX_WORDS {
+        return Err(format!(
+            "wrapper prefix has more than {WRAPPER_PREFIX_MAX_WORDS} words"
+        ));
+    }
+    if words.iter().map(String::len).sum::<usize>() > WRAPPER_PREFIX_MAX_BYTES {
+        return Err(format!(
+            "wrapper prefix is longer than {} KiB",
+            WRAPPER_PREFIX_MAX_BYTES / 1024
+        ));
+    }
+    Ok(())
+}
+
+/// Check a wrapper vector's shape without limiting its size or reinterpreting its spelling.
+///
+/// This is the stored-data boundary: a launch stored before the size limits, or sent by a helm
+/// of the same protocol that lacks them, must still start and restart (R-75ND8, R-BHMV9,
+/// R-JS9B1). Words saved with literal argv semantics may also contain unmatched quote bytes.
+/// Their joined source now has Bash meaning at execution, but they must remain readable.
+/// Syntax and dequoted-marker checks belong to the editor splitter. Only exact raw placeholder
+/// elements can participate in Farhelm's later composed-argument filling, and those remain
+/// forbidden.
+pub fn check_wrapper_prefix_shape(words: Option<&[String]>) -> Result<(), String> {
     let Some(words) = words else { return Ok(()) };
     if words.first().is_none_or(String::is_empty) {
         return Err("wrapper prefix needs a program".into());
@@ -1203,14 +1238,16 @@ pub fn check_wrapper_prefix(words: Option<&[String]>) -> Result<(), String> {
 ///
 /// NUL must be checked before parsing: a comment can remove it from the literal words.
 /// Decoding also catches quoted/escaped spellings of reserved markers without teaching
-/// the span scan about them. Direct API and stored vectors keep their shape-only check.
+/// the span scan about them. Vectors that arrive without editor source never pass through
+/// here, so their quoted markers stay ordinary words. The size limits apply to the raw words
+/// that get stored, which the splitter checks next, not to these decoded ones.
 fn validate_wrapper_source(text: &str) -> Result<(), String> {
     if text.contains('\0') {
         return Err("wrapper prefix cannot contain NUL".into());
     }
     let words =
         shell_words::split(text).map_err(|error| format!("invalid wrapper prefix: {error}"))?;
-    check_wrapper_prefix(Some(&words))
+    check_wrapper_prefix_shape(Some(&words))
 }
 
 /// Recover original word slices after the independent literal parser accepted the source.
@@ -1832,8 +1869,52 @@ mod tests {
         }
     }
 
-    /// Editors refuse syntax and dequoted markers, while API/stored vectors retain their
-    /// original shape boundary. Re-parsing stored literal quote bytes would make old rows
+    /// Why: an oversized prefix saved by a live helm would make its own configuration export
+    /// refuse, while a session stored with one before the limits must still restart.
+    /// Specifies: a prefix of exactly 16 KiB or exactly 256 words passes, one byte or word more
+    /// is refused by the vector check and by the editor's splitter, the refusal names the limit
+    /// without repeating the value, multi-byte text counts as bytes, and the shape check that
+    /// replay uses accepts all of them.
+    #[test]
+    fn wrapper_prefix_limits_apply_to_new_values_but_not_to_the_shape_check() {
+        let bytes = |len: usize| vec!["run".to_string(), "x".repeat(len - 3)];
+        let count = |len: usize| vec!["w".to_string(); len];
+        for accepted in [
+            bytes(super::WRAPPER_PREFIX_MAX_BYTES),
+            count(super::WRAPPER_PREFIX_MAX_WORDS),
+        ] {
+            super::check_wrapper_prefix(Some(&accepted)).unwrap();
+            assert_eq!(
+                super::split_wrapper_prefix(&accepted.join(" ")).unwrap(),
+                accepted
+            );
+        }
+        let accented = vec!["é".repeat(super::WRAPPER_PREFIX_MAX_BYTES / 2 + 1)];
+        for (refused, reason) in [
+            (
+                bytes(super::WRAPPER_PREFIX_MAX_BYTES + 1),
+                "wrapper prefix is longer than 16 KiB",
+            ),
+            (accented, "wrapper prefix is longer than 16 KiB"),
+            (
+                count(super::WRAPPER_PREFIX_MAX_WORDS + 1),
+                "wrapper prefix has more than 256 words",
+            ),
+        ] {
+            assert_eq!(
+                super::check_wrapper_prefix(Some(&refused)).unwrap_err(),
+                reason
+            );
+            assert_eq!(
+                super::split_wrapper_prefix(&refused.join(" ")).unwrap_err(),
+                reason
+            );
+            super::check_wrapper_prefix_shape(Some(&refused)).unwrap();
+        }
+    }
+
+    /// Editors refuse syntax and dequoted markers, while vectors that arrive without editor
+    /// source are checked only as raw words. Re-parsing stored literal quote bytes would make old rows
     /// unreadable; Bash still interprets their raw joined source without a compatibility path.
     #[test]
     fn wrapper_prefix_refuses_invalid_shape_nul_and_dequoted_placeholders() {

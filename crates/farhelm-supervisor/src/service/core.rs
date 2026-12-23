@@ -3144,7 +3144,8 @@ fn wrapped_agent_shell_line(argv: &[String], prefix_words: usize) -> anyhow::Res
     let (prefix, suffix) = argv
         .split_at_checked(prefix_words)
         .context("the wrapper prefix is longer than the composed agent command")?;
-    farhelm_proto::check_wrapper_prefix(Some(prefix)).map_err(anyhow::Error::msg)?;
+    // Shape only, as in `prepare_launch`: the size limits are for new values.
+    farhelm_proto::check_wrapper_prefix_shape(Some(prefix)).map_err(anyhow::Error::msg)?;
     crate::agent_kind::ensure_executable_argv("the wrapped agent command", suffix)
         .map_err(anyhow::Error::msg)?;
     Ok(format!(
@@ -16023,10 +16024,15 @@ impl Supervisor {
             // A reserved raw prefix element must be refused before cwd/hooks
             // can replace it and hide the invalid prefix. Only the suffix may
             // change length, so this boundary survives both fills and prompts.
+            //
+            // Not `check_wrapper_prefix`: this prepares restarts of stored
+            // launches and creates from helms of the same protocol that
+            // predate its size limits, and both must keep working (R-75ND8,
+            // R-BHMV9, R-JS9B1).
             let prefix = argv
                 .get(..snapshot.wrapper_prefix_words)
                 .context("the wrapper prefix is longer than the composed agent command")?;
-            farhelm_proto::check_wrapper_prefix(Some(prefix))
+            farhelm_proto::check_wrapper_prefix_shape(Some(prefix))
                 .map_err(|message| anyhow::anyhow!(message))?;
         }
         if let Some((slot, program)) = self.expand_custom_program(selection, &argv)? {
@@ -20218,6 +20224,78 @@ pub(crate) mod tests {
     /// succeeds and records a terminal.
     #[farhelm_testtrace::test]
     async fn an_ambiguous_create_restarts_without_consent() {
+        restart_ambiguous_create(farhelm_proto::SessionLaunch::Legacy {
+            invocation: "agent".to_string(),
+            agent_kind: farhelm_proto::AgentKind::Claude,
+            resume_template: Some(vec![
+                "agent".to_string(),
+                "--resume".to_string(),
+                crate::agent_kind::CONVERSATION_PLACEHOLDER.to_string(),
+            ]),
+        })
+        .await;
+    }
+
+    /// A stored launch whose wrapper prefix is over the current size limits
+    /// still restarts.
+    ///
+    /// Why: the helm now refuses a new prefix over 16 KiB or 256 words, but
+    /// sessions created before that hold such prefixes, and helms of the same
+    /// protocol can still send them. Applying the new limits when a launch is
+    /// prepared would leave those sessions impossible to restart (R-75ND8).
+    /// Specified: a row whose prefix breaks both limits restarts and records
+    /// a terminal.
+    #[farhelm_testtrace::test]
+    async fn a_stored_wrapper_prefix_over_the_limits_still_restarts() {
+        let prefix: Vec<String> = std::iter::once("env".to_string())
+            .chain((0..farhelm_proto::WRAPPER_PREFIX_MAX_WORDS).map(|n| {
+                format!(
+                    "V{n}={}",
+                    "x".repeat(farhelm_proto::WRAPPER_PREFIX_MAX_BYTES / 256)
+                )
+            }))
+            .collect();
+        assert!(prefix.len() > farhelm_proto::WRAPPER_PREFIX_MAX_WORDS);
+        assert!(
+            prefix.iter().map(String::len).sum::<usize>() > farhelm_proto::WRAPPER_PREFIX_MAX_BYTES,
+            "fixture premise: the prefix breaks both limits"
+        );
+        let command = |words: &[&str]| -> Vec<String> {
+            prefix
+                .iter()
+                .cloned()
+                .chain(words.iter().map(|word| (*word).to_string()))
+                .collect()
+        };
+        restart_ambiguous_create(SessionLaunch::Agent {
+            custom_reporting: None,
+            selection: farhelm_proto::LaunchSelection {
+                custom_agent: None,
+                harness: LaunchHarness::Claude,
+                model: None,
+                effort: None,
+                permissions: None,
+                permission_flags: None,
+                wrapper_prefix: Some(prefix.clone()),
+                container: None,
+                workspace_trust: None,
+            },
+            start: command(&["claude", "{farhelm_args}"]),
+            resume: Some(command(&[
+                "claude",
+                "--resume",
+                crate::agent_kind::CONVERSATION_PLACEHOLDER,
+                "{farhelm_args}",
+            ])),
+        })
+        .await;
+    }
+
+    /// Seed the row an ambiguous create of `launch` leaves (no terminal, a
+    /// captured conversation), restart it without consent, and require that
+    /// the relaunch got a terminal. The launch shim does not exist, so no
+    /// agent runs; a refused relaunch fails before a terminal is recorded.
+    async fn restart_ambiguous_create(launch: farhelm_proto::SessionLaunch) {
         let state = StateDir::new();
         let cwd = tempfile::tempdir().expect("session cwd");
         let canonical = std::fs::canonicalize(cwd.path())
@@ -20249,15 +20327,7 @@ pub(crate) mod tests {
                     last_work_started_at: 0,
                     creation_seq: 0,
                     cwd: canonical.clone(),
-                    launch: farhelm_proto::SessionLaunch::Legacy {
-                        invocation: "agent".to_string(),
-                        agent_kind: farhelm_proto::AgentKind::Claude,
-                        resume_template: Some(vec![
-                            "agent".to_string(),
-                            "--resume".to_string(),
-                            crate::agent_kind::CONVERSATION_PLACEHOLDER.to_string(),
-                        ]),
-                    },
+                    launch,
                     terminal_address: String::new(),
                     terminal_kind: crate::store::TerminalKind::Host,
                     outcome: LastOutcome::Launching,

@@ -99,8 +99,8 @@ use serde::Deserialize;
 
 use crate::AppState;
 use crate::store::config_bundle::{
-    BundleHostRole, ConfigBundleError, ConfigImportApplied, ExportTooLarge, MAX_BUNDLE_BYTES,
-    REMOTE_HOSTS_CHANGED, StateDirNotUtf8,
+    BundleHostRole, ConfigBundleError, ConfigImportApplied, ExportNotImportable, ExportTooLarge,
+    MAX_BUNDLE_BYTES, REMOTE_HOSTS_CHANGED, StateDirNotUtf8,
 };
 use crate::store::{HostId, HostRow};
 
@@ -155,9 +155,9 @@ pub(crate) async fn export(
         Err(error) if error.downcast_ref::<StateDirNotUtf8>().is_some() => {
             (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response()
         }
-        // A configuration over the import caps has no file to offer; the
+        // A configuration the import would refuse has no file to offer; the
         // store's fixed sentence says why, so it is shown as is.
-        Err(error) if error.downcast_ref::<ExportTooLarge>().is_some() => {
+        Err(error) if error.is::<ExportTooLarge>() || error.is::<ExportNotImportable>() => {
             (StatusCode::UNPROCESSABLE_ENTITY, error.to_string()).into_response()
         }
         Err(error) => {
@@ -633,6 +633,7 @@ fn refusal(error: ConfigBundleError) -> Response {
         // another file.
         ConfigBundleError::Malformed(_)
         | ConfigBundleError::Invalid(_)
+        | ConfigBundleError::OverLimit(_)
         | ConfigBundleError::UnsupportedSchema { .. } => StatusCode::UNPROCESSABLE_ENTITY,
         // The request does not match what the user confirmed, or this
         // machine holds something that must go first: the dialog stays open

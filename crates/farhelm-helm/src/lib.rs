@@ -1775,6 +1775,7 @@ fn error_kind(e: &anyhow::Error) -> ErrorKind {
             store::HostStoreError::InvalidDestination(_)
             | store::HostStoreError::InvalidRemoteFarhelm(_)
             | store::HostStoreError::InvalidRemoteStateDir(_)
+            | store::HostStoreError::HostValueTooLong(_)
             | store::HostStoreError::InvalidAlias(_)
             | store::HostStoreError::InvalidTunnels(_)
             | store::HostStoreError::InvalidCredentials(_) => ErrorKind::InvalidRequest,
@@ -2668,11 +2669,13 @@ mod tests {
     /// host-registration fields instead of being reported as a server fault.
     #[farhelm_testtrace::test]
     fn http_error_maps_invalid_remote_farhelm_to_400() {
-        let error = anyhow::Error::new(crate::store::HostStoreError::InvalidRemoteFarhelm(
-            ".".to_string(),
-        ));
-        let response = super::http_error(error);
-        assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
+        for refusal in [
+            crate::store::HostStoreError::InvalidRemoteFarhelm(".".to_string()),
+            crate::store::HostStoreError::HostValueTooLong("remote Farhelm path"),
+        ] {
+            let response = super::http_error(anyhow::Error::new(refusal));
+            assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
+        }
     }
 
     /// Pins `error_kind`'s documented order of specificity — `HostStoreError`
