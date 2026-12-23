@@ -170,8 +170,13 @@ triage, fixes, or execution of triage outcomes.
    finding, every finding with `proposed_drop` and every finding whose latest event lowers its consequence gets an entry
    regardless of bucket (do not filter this register by bucket), along with every drop you proposed while applying those
    requirements. Run the check as `review_feedback_queue/.agents/recording.md`, "Independent drop check", describes,
-   outside `persistent-review`. Record retained findings in feedback files and `INDEX.md`, preserving their reviewed
-   commits and provenance. A trailing review is an automated review of committed code for the purposes of `FILTER.md`.
+   outside `persistent-review`. Until its verdicts are back, close no reviewer as `complete` in the scheduler: a closed
+   reviewer cannot take another turn. When the check does not agree with a drop that a reviewer recorded, send the
+   verdict to that reviewer in one continuation that asks it only to record the finding, with any disagreement in the
+   record's detail, and starts no new discovery. The finding is recorded whatever the reviewer answers. If the reviewer
+   cannot be continued, write the finding from the verdict yourself and say so in the feedback file and the final
+   report. Record retained findings in feedback files and `INDEX.md`, preserving their reviewed commits and provenance.
+   A trailing review is an automated review of committed code for the purposes of `FILTER.md`.
 4. Only after every group meets `persistent-review`'s completion requirements, every commit has been inventoried and
    every in-scope change reviewed, every finding and proposed drop has been handled, and all retained findings have been
    recorded, update `TRAILING_REVIEW.md` to `review-tip` in the same change as the queue updates. Findings need not be
