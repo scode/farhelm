@@ -4551,7 +4551,8 @@ impl DirectAgentView {
 
     /// A press on the open menu's frame drawn for `drawn_in`: note the draft and the connection it was made over, so
     /// that the release of a click on a row runs it only if neither changed in between. A press on rows the screen does
-    /// not show there yet is not noted, so its click runs nothing ([`slash::Slash::press`]).
+    /// not show there yet, or over a reconnect's transcript it does not show yet, is not noted, so its click runs nothing
+    /// ([`slash::Slash::press`]).
     pub(super) fn press_slash_menu(
         &mut self,
         drawn_in: &slash::DrawnIn,
@@ -4577,10 +4578,9 @@ impl DirectAgentView {
     /// in one update with no frame drawn, and a reattach leaves the menu open over the same draft, so the draft check
     /// does not notice it: a `/clear` clicked on the old frame then cleared the new connection's conversation before
     /// the user had seen it. Such a click does nothing and says nothing, as for any target no longer in view; once the
-    /// menu is drawn over the new transcript a click runs as usual. The connection check is per drawn frame: a frame
-    /// drawn over the new transcript for a key event but not yet shown still counts if it leaves the menu's rows where
-    /// the screen has them, within the sub-second gap R-5NHH8 accepts. The rows themselves are checked against the
-    /// screen, at the press.
+    /// menu is shown over the new transcript a click runs as usual. Shown, not merely drawn: GPUI can draw that
+    /// transcript for a key event before it is on screen (R-TS3VJ), and the press is checked against the frame on
+    /// screen, for its connection as for its rows ([`slash::Slash::press`]).
     ///
     /// A click that runs a row also brings focus back to the editor. The menu never takes focus (R-RWZ0K), but it stays
     /// open while Shift+Tab moves focus to the transcript (R-7Q1B1), so a click can arrive with focus elsewhere; without

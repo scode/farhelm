@@ -526,5 +526,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   moved and moved back or a menu hidden and back also wait, are executor decisions within that scope. Comparing only the
   last shown frame with the last drawn one was rejected, because the frame held as shown can be older than the one on
   screen.
+- 2026-12-23 (R-51AQN): a click on a slash-menu row after a reconnect waits until the new attachment's transcript is on
+  screen, where since 2026-12-14 it had only to be drawn. The window can draw it for a key first, and a `/clear` clicked
+  then discarded the reconnected session's queued prompts unseen. That had been left as early input R-5NHH8 accepts; the
+  maintainer chose the strict check instead, in triage of `trailing-slash-click-reconnect-guard-unpresented.md`.
 
 retired: R-89Q4W

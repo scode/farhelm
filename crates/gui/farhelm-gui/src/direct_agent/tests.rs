@@ -23668,9 +23668,10 @@ fn a_click_on_a_row_drawn_before_a_fault_restart_runs_nothing(cx: &mut TestAppCo
 }
 
 impl Harness<'_> {
-    /// With the menu open over `draft` and its rows moved in a frame drawn but not shown, `at` is on Farhelm's `/clear`
-    /// as drawn, though the screen has something else there. A click there runs nothing and leaves the draft and the
-    /// menu alone. Once that frame is up the same click asks for a new conversation, so only an unshown row is refused.
+    /// With the menu open over `draft` in a frame drawn but not shown, whose rows moved or whose transcript a reconnect
+    /// replaced, `at` is on Farhelm's `/clear` as drawn. The screen has something else there, or `/clear` over the old
+    /// transcript. A click there runs nothing and leaves the draft and the menu alone. Once that frame is up the same
+    /// click asks for a new conversation, so only an unshown frame is refused.
     fn assert_clear_waits_to_be_shown(&mut self, at: gpui::Point<gpui::Pixels>, draft: &str) {
         let drawn = test_support::bounds(self.cx, "direct-agent-slash-clear");
         assert!(
@@ -23812,6 +23813,104 @@ fn a_click_on_a_menu_back_from_hidden_in_an_unshown_frame_runs_nothing() {
         );
         h.assert_clear_waits_to_be_shown(at, "/");
     });
+}
+
+/// Why: the triage of `trailing-slash-click-reconnect-guard-unpresented`. GPUI draws a changed window to dispatch a key,
+/// before that frame is on screen, and hands the pointer to it. A key landing just after a reconnect therefore put the
+/// menu over the new transcript with every row where it was, and a click on `/clear` then discarded the reconnected
+/// session's queued prompts while the screen still showed the old transcript (R-51AQN, R-TS3VJ, R-G9KB0).
+///
+/// Spec: idle and attached, with `/` typed and the menu shown, the link drops and a new attachment goes live, drawn for
+/// a key but not shown, with the menu's rows unmoved. A click on `/clear` sends nothing and keeps the draft and the
+/// menu. Once that frame is shown, the same click asks for a new conversation.
+#[gpui::test]
+fn a_click_over_a_reconnect_in_an_unshown_frame_runs_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let idle = || snapshot(Vec::new(), None, Vec::new());
+    h.attach(idle());
+    h.choose();
+    h.type_in("/");
+    h.fake().drop_proven_link();
+    test_support::show_next_frame(h.cx);
+    let before = h.read(|view, _| view.connection());
+    h.fake().attach();
+    h.fake().output(idle());
+    h.fake().replay_complete();
+    settle(h.cx);
+    // The harness has drawn by now; the key is what makes GPUI draw early in the app.
+    h.cx.simulate_modifiers_change(Modifiers::shift());
+    h.cx.simulate_modifiers_change(Modifiers::none());
+    assert!(
+        h.read(|view, _| view.is_live() && view.connection() != before),
+        "the premise: live on a new connection"
+    );
+    let at = h.row_center("direct-agent-slash-clear");
+    // Without this, the check on moved rows could refuse the click and hide a missing connection check.
+    assert!(
+        h.read(|view, _| view.slash_rows_shown()),
+        "the premise: the rows stand where the screen has them"
+    );
+    h.assert_clear_waits_to_be_shown(at, "/");
+}
+
+/// Why: GPUI runs a frame request's shown-frame callbacks before it redraws a changed window, so a frame drawn over the
+/// old transcript gets its callback even when a reconnect replaces it in that same request and it never goes up
+/// (R-TS3VJ). Admitting it would record a frame the user never saw as the one on screen (R-51AQN). The shown-rows check
+/// after the callbacks is what pins that; the click at the end pins the outcome, which the press check also protects.
+///
+/// Spec: with the link down and a new attachment announced, the menu over `/` is drawn over the old transcript and never
+/// shown. The new snapshot arrives, and only then does the frame request run that frame's callback, which admits
+/// nothing. A click on `/clear`, now drawn over the new transcript, sends nothing and keeps the draft and the menu. Once
+/// that frame is shown, the same click asks for a new conversation.
+#[gpui::test]
+fn a_click_after_a_reconnect_replaced_an_unshown_frame_runs_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let idle = || snapshot(Vec::new(), None, Vec::new());
+    h.attach(idle());
+    h.choose();
+    h.type_in("/");
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.fake().attach();
+    h.fake().announce();
+    settle(h.cx);
+    assert!(
+        h.read(|view, _| view.awaiting_snapshot()),
+        "the premise: the new attachment's snapshot is awaited"
+    );
+    assert_eq!(
+        h.menu_rows().len(),
+        3,
+        "the premise: a frame of the menu was drawn"
+    );
+    assert_eq!(
+        h.read(|view, _| view.presented_rows("/")),
+        None,
+        "the premise: no frame of the menu was shown"
+    );
+    let view = h.view.clone();
+    // One update, so nothing is drawn between the snapshot and the callbacks, as in a frame request.
+    let callbacks = h.cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.output_now(idle(), cx));
+        window.simulate_next_frame(cx)
+    });
+    assert!(
+        callbacks >= 1,
+        "the premise: the frame request ran the callbacks waiting for it"
+    );
+    assert_eq!(
+        h.read(|view, _| view.presented_rows("/")),
+        None,
+        "the callback for the frame the reconnect replaced admitted nothing"
+    );
+    h.fake().replay_complete();
+    settle(h.cx);
+    assert!(
+        h.read(|view, _| view.is_live()),
+        "the premise: live on the new connection"
+    );
+    let at = h.row_center("direct-agent-slash-clear");
+    h.assert_clear_waits_to_be_shown(at, "/");
 }
 
 /// Why: the triage decision binds a click to the row it was pressed on, not to the spot under the pointer. The agent can
