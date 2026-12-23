@@ -97,3 +97,87 @@ None of these held up the work.
   - The refusals for an overlong host value now say "SSH destination" and "remote Farhelm path".
 - After those changes: the spec-compliance review did not need to run again. Only wording and the tests that check it
   changed, no rule quotes the old texts, and I verified that locally.
+
+### Landing
+
+#### What else landed
+
+This plan landed alone. The seven plans of the previous landing (#5993, #5995, #6001 to #6006, #6008 to #6010) reached
+main after it was built. Five of their PRs changed code files that this plan also changes: the fix that keeps Farhelm's
+own options ahead of `--` in Custom flags (#6005), an internal cleanup of the checks on whether a host can be set up or
+updated (#5995), the fix that stops listing refused direct agents as ended (#6008), the bulk replace fix (#6004), and
+the cleanup after a failed restart (#6010). None of them changes what a configuration file holds or how its size is
+counted. One conflict was in a code file, and only in the explanatory comments: #6005 and this plan both reworded the
+description of how a launch command is put together. I combined the two by hand.
+
+#### The landing's review
+
+Four reviewers, each with a part of the rules, checked the rebased change against the specs and for bugs. Three more
+checked how it works together with what main gained: one for the desktop app, one for the helm, and one for the
+supervisor and the protocol. They found one thing to fix. When Farhelm works out how much a configuration's recipes add
+to what the app is sent, it goes through the kinds of sandbox it knows (Tensorlake and Podman). That list was written
+out by hand in a shared part of the code, so a kind added later could have been forgotten there and counted as nothing.
+The limit would then have let too much through. I moved the choice to where Farhelm keeps such per-provider decisions,
+and the list is now generated from the same place as the kinds themselves, so it can't miss one. The sizes counted today
+are the same. Two more reviewers checked my first version of this fix. Both saw that its test could still pass with a
+kind missing, and both proposed generating the list instead. I made exactly that change and verified it myself, without
+another review.
+
+The rule texts that the report says you haven't seen (that export refuses whatever import would refuse, and that the
+check on an agent copying a session ignores the new wrapper limits) follow from what you approved, so I let them stand.
+
+The executor's report still stands, except for its test runs. The report says they ran on the final code, but main moved
+again afterwards and I had to move the plan onto it once more. Main's new changes touch the protocol, the helm and the
+supervisor, so neither those runs nor the earlier protocol run that the report reuses covers the landed code. The suites
+under Checks ran on the rebased code.
+
+#### Leftover
+
+The first two are open points in the executor's report.
+
+- **"Replace as guarded instead" is still offered for a session whose wrapper is over the new limit, and is then
+  refused.** I left it for the executor's reason: it only affects sessions made before this change with a very long
+  wrapper, and hiding the action is a separate change to the app.
+- **An accepted import isn't an absolute guarantee that the app can connect.** Sessions, notices and what a running helm
+  adds, such as error texts and the state of open tunnels, use the other half of the app's 64 MiB. If they filled it,
+  the app could not connect, as before this fix. I left it because the plan chose this split. The closest case the
+  landing's reviewers found, estimated from the code, needs about two thousand connected SSH hosts, each with as many
+  tunnels as Farhelm allows.
+- **The user docs page on settings doesn't say that an export can be refused, or that a configuration has a size
+  limit.** The landing's review found this. I left it because code changes may not edit that page. The product rules
+  state both, and a docs refresh works from them.
+
+#### Checks
+
+Checks run now, on Linux, on commit a884b833, which is the rebased plan with the landing's fix.
+
+- The library suites of the helm, the protocol, the helm's client and the supervisor,
+  `cargo nextest run -p farhelm-helm -p farhelm-proto -p farhelm-helm-client -p farhelm-supervisor --lib`; 5065 passed,
+  and the 15 others are ignored by design (run c5e661fd-b4c9-4609-afe1-5bc848750acf).
+- The whole desktop app library suite, `cargo nextest run -p farhelm-gui --lib`; 5008 passed, and the 4 others are
+  ignored by design (run 9915f72c-ec28-41bb-85ed-088f0ee135c0).
+- End-to-end tests with real helm and supervisor processes,
+  `cargo nextest run -p farhelm --test e2e -E 'test(/^(MODULES)::/)'` with the modules `structured_launches`,
+  `restart_with_resume`, `direct_agents`, `agent_relay`, `session_lifecycle`, `merged_hosts` and `host_connection`; 172
+  passed (run f2f3254d-519f-46be-887d-818e4f5592f3). One of them printed `SKIPPED`: this machine has no zsh, so the
+  connection to a remote host whose login shell is zsh was not checked.
+- `python3 scripts/check-gui-goldens.py`, which compares every scene of the app with its reference picture; all match
+  (run 0b7e6c5b-4094-4858-b0cd-828a540de576).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python3 -B scripts/spec-for check`, `python -B scripts/check-test-sleeps.py` with the
+  isolated interpreter, `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py` and
+  `python3 -B scripts/test-gui-agent.py` passed.
+
+Not a clean pass: `dprint check`, the formatting check, on the changed Markdown files reports only entries that earlier
+plans wrote in the archive of triage decisions. Existing records there are not edited, so I left them alone.
+
+Reused: none. The executor's test runs covered the code before the rebase.
+
+Skipped:
+
+- The other end-to-end tests, the smoke test that drives the real app, and the installer and provisioning tests. The
+  suites above cover the code this plan changes.
+- A Mac and live agents. The plan changes nothing specific to either.
+- On-demand CI. Landing does not require it.
