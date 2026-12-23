@@ -1218,8 +1218,8 @@ choice is unavailable, the agent rejects it or the RPC fails, warn in the transc
 place. On such a fallback at Restart or `/clear`, update an existing pair to what the agent kept once setup finishes
 normally, even if neither option remains. A failed Guarded setup or setup cut short by lost output or broken stdin never
 makes that update. Report a new pair for storage only from a caught-up runtime in `Phase::Ready`, with no cleared
-conversation awaiting its checkpoint. The last settled pair remains available during a clear and after its failure
-(R-K32D7).
+conversation awaiting its checkpoint. The last settled pair remains available during a clear, after its failure, and
+after the run's host is gone or refused for good (R-K32D7).
 
 Save the host's output offset at the end of the reply that accepts a switch or finishes setup after a fallback, even
 when the pair looks unchanged. A pair carried into a new host starts at zero. A gap can hide an answer already saved in
@@ -1241,6 +1241,7 @@ Such a run saved while starting fails at its next setup step. A run an earlier b
 control-character ID is handled the same way.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_plain_restart_uses_a_switch_whose_host_died_before_it_was_saved,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_conversation_id_past_the_bound_fails_the_start_and_names_held_prompts,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_conversation_past_the_bound_takes_no_work_and_names_each_held_prompt,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_conversation_past_the_bound_refuses_a_cancel_and_takes_a_permission_answer,

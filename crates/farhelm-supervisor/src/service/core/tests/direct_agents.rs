@@ -3502,6 +3502,102 @@ async fn check_definitive_abort(replace_launch: bool, clearing: bool) {
         .expect("end the host");
 }
 
+/// Why: a switch the agent accepted is saved by a tick or by Restart's
+/// decision-time commit, both of which read it from the session's runtime.
+/// With the agent's host dead before either ran, the runtime had already
+/// dropped the run and offered nothing, so the Restart succeeded but went
+/// back to the launch's model without saying so (R-K32D7, R-A6JEC).
+///
+/// Specified: a reloaded direct session, on a supervisor that can start
+/// agent hosts, whose agent accepts a switch to "pro" that nothing has
+/// saved. Its host and agent are killed, and the runtime reads the host as
+/// gone. A plain Restart then saves the choice and has the new agent set
+/// its model to "pro".
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_plain_restart_uses_a_switch_whose_host_died_before_it_was_saved() {
+    use crate::direct_agent::runtime::Link;
+
+    let state = StateDir::new();
+    let agent = agent_offering_models();
+    // The new run's agent is the same one, started as the launch shim would
+    // be. It also writes down what it is asked, which is what shows that the
+    // choice reached it rather than only the database.
+    let asked = state.path().join("asked");
+    let read = "while IFS= read -r line; do";
+    let recording = agent.replace(
+        read,
+        &format!("{read} printf '%s\\n' \"$line\" >> '{}';", asked.display()),
+    );
+    assert_ne!(recording, agent, "premise: the agent records its input");
+    let exe = state.path().join("fake-farhelm");
+    std::fs::write(&exe, format!("#!/bin/sh\n{recording}")).expect("write the fake shim");
+    std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("make the fake shim executable");
+    let stored = stored_direct_session_shaped(
+        &state,
+        &agent,
+        launch(None),
+        Some("s1"),
+        FaultHooks::default(),
+        true,
+        Some(exe),
+        || {},
+    )
+    .await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until_caught_up(&runtime, "the session to open").await;
+    switch_before_restart(&stored.sup, &stored.id, &runtime).await;
+
+    let pid = |pid: u32| libc::pid_t::try_from(pid).expect("a pid");
+    kill_until_gone(
+        pid(runtime.adopted_process().expect("an adopted host").pid),
+        pid(runtime.pinned_child().expect("a pinned agent").pid),
+    )
+    .await;
+    until(&runtime, "the runtime to read its host as gone", |status| {
+        status.link == Link::Gone
+    })
+    .await;
+    assert_eq!(
+        stored.sup.saved_direct_config_for_test(&stored.id),
+        None,
+        "premise: nothing saved the switch before its host died"
+    );
+
+    stored
+        .sup
+        .restart_session(&stored.id, true, None, None)
+        .await
+        .expect("a session whose host is gone restarts");
+    let saved = stored.sup.saved_direct_config_for_test(&stored.id);
+    assert_eq!(
+        saved.as_ref().and_then(|pair| pair.model.as_deref()),
+        Some("pro")
+    );
+    let restarted = published_runtime(&stored.sup, &stored.id).await;
+    assert_ne!(restarted.socket(), stored.socket, "premise: a new host");
+    until_caught_up(&restarted, "the restarted session to open").await;
+    let asked = std::fs::read_to_string(&asked).expect("the new agent was asked something");
+    let chosen: Vec<_> = asked
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|request| {
+            request["method"] == "session/set_config_option"
+                && request["params"]["configId"] == "model"
+        })
+        .map(|request| request["params"]["value"].clone())
+        .collect();
+    assert_eq!(chosen, ["pro"], "{asked}");
+
+    restarted.close();
+    stored
+        .sup
+        .end_agent_host(restarted.socket(), &stored.id)
+        .await
+        .expect("end the new host");
+}
+
 /// Why: a Restart whose new agent is running but whose row could not be
 /// confirmed has not fully succeeded. The session lists as unknown until
 /// the next observation, and a reply that said it succeeded would close the

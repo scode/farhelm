@@ -133,9 +133,11 @@ re-adoption ends those viewers: it drops the core and replaces the channel then.
 last report, which holds the run's YOLO latch (`CONTRACT.md`, R-3CZP5), any recorded failure (Error), and any witnessed
 exit for the launch's hold wait (R-PZH2F); the permanent refusal (retained even after the runtime is later closed) makes
 every non-Error status read as authoritative Unknown (`CONTRACT.md`, R-N0Z5E). A host that is gone sends nothing more
-either, so the runtime drops the core and replaces the channel once its link reads gone, and an attach is refused from
-then on; a Restart then carries no transcript (`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`,
-R-KTME5).
+either, so the runtime drops the core, replaces the channel and marks its link gone in one step, and an attach is
+refused from then on; a Restart then carries no transcript
+(`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-KTME5). A host refused for good is retired in
+the same one step. What a later read still needs is kept: the queued prompts, the last accepted model and effort, the
+agent's last error output, and whether it can continue a conversation.
 
 A conversation clear (R-BWGME) empties the transcript in the step that takes the agent's answer naming the new
 conversation, and replaces the channel once the host has accepted a checkpoint holding that step, so the events the step
@@ -148,7 +150,11 @@ meanwhile, since the snapshot would already show the queue without the removed p
 the same channel, the queue update carrying the change (`CONTRACT.md`, R-ZE9PQ), unless the clear also replaced the
 transcript. Otherwise viewers keep their receivers until that answer and on a refusal.
 
-enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_readoption_ends_its_viewers,
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_reader_woken_by_a_gone_host_never_finds_its_run,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_retired_run_keeps_its_last_error_output,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::retiring_a_run_publishes_its_final_status_with_the_link,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_readoption_ends_its_viewers,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_that_becomes_unusable_ends_its_viewers,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_dropped_core_still_says_its_agent_continues_no_conversation,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_that_goes_away_ends_its_viewers_and_drops_the_run,
@@ -439,10 +445,11 @@ Independently of conversation capture, the ticker and Restart re-read the settle
 claim (R-A6JEC). Restart does so before taking the session snapshot, even for Restart with, so a definitive abort can
 restore a choice just made. The ticker skips this write while the lifecycle claim is held (R-BQ832). Only a published
 core with the driver in `Phase::Ready` and no unsaved conversation opening can supply a new pair. A switch accepted
-before a clear remains available through setup and failure, even if the last tick missed it. If saving the pair fails,
-Restart returns the error before stopping the agent so the next attempt can retry. If the runtime reports none, the
-stored value stays put. The pair stays out of the listing, so its changes alone send no `SessionsChanged` (R-MQYER). An
-OS crash or power loss can lose the newest choice just as it can lose a conversation (R-0DVA3, R-GC9N8).
+before a clear remains available through setup and failure, even if the last tick missed it. The pair a published core
+could supply when its host went, or was refused for good, stays available too. If saving the pair fails, Restart returns
+the error before stopping the agent so the next attempt can retry. If the runtime reports none, the stored value stays
+put. The pair stays out of the listing, so its changes alone send no `SessionsChanged` (R-MQYER). An OS crash or power
+loss can lose the newest choice just as it can lose a conversation (R-0DVA3, R-GC9N8).
 
 Even a caught-up core can hold an older pair. The ticker can save a switch before the next checkpoint and the host can
 then trim the reply. Replay retires the request (R-2G0T3), and even the next checkpoint can still hold the earlier pair.
@@ -455,6 +462,7 @@ that matches both. Retry on store errors. A later acceptance of the same choices
 seen a switch the runtime missed.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_retired_run_keeps_its_unsaved_model_choice,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_gap_and_another_adoption_keep_the_original_switch_position,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_saved_switch_cannot_be_ahead_of_its_checkpoint,
 test:crates/farhelm-supervisor/src/service/ticker.rs::a_tick_without_settled_choices_keeps_the_saved_pair_silently,

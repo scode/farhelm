@@ -498,6 +498,7 @@ host's exit record has been processed, which follows the child's drained output.
 host has no screen; its excerpt is the last lines of the agent's stderr (R-8SQ2T).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_retired_run_keeps_its_last_error_output,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_never_started_host_launch_quotes_the_emulators_screen,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_before_the_exit_record_records_no_launch_failure,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_classifies_a_never_started_direct_launch_quoting_its_stderr,

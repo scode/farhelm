@@ -1001,13 +1001,14 @@ pub(super) fn restart_may_close(reading: &ClosingReading, stop_if_running: bool)
 /// those prompts, and the Restart would only name them as not delivered:
 /// going on would give up prompts no consent covered, after the viewer
 /// was shown them waiting at the agent. Consent does not change that, so a Restart with
-/// `stop_if_running` refuses too. Only a running agent's hold counts. An
-/// agent that ended has already dropped what its clear held, each with a
-/// warning (R-D4659), so its hold reads false anyway; the case this exception
-/// actually decides is a host that is gone (`Link::Gone`), whose held
-/// prompts nothing can deliver; the Restart names them (R-ACCKR). They go
-/// with the run (R-BWGME: "or the run fails"), and refusing would block
-/// every Restart of the session for good.
+/// `stop_if_running` refuses too. Only a running agent's hold counts:
+/// refusing over one nothing can deliver would block every Restart of the
+/// session for good. Both kinds of ended run read as no hold already. An
+/// agent that ended has dropped what its clear held, each with a warning
+/// (R-D4659), and a host that is gone has no core left to hold anything:
+/// its prompts went with the run (R-BWGME: "or the run fails") and the
+/// Restart names them from what the runtime kept (R-ACCKR). So `running`
+/// guards the rule itself, not a state the runtime produces today.
 fn clear_holds_restart(holds: bool, running: bool) -> bool {
     holds && running
 }

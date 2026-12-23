@@ -137,11 +137,6 @@ consequences.
   `connection.input.drained`), leaving `Delivery::Inherited` intents permanently unsettled if pending input drains or
   stdin closes while the child stays running during child pinning.
 
-- [`trailing-drop-core-discards-config-overrides.md`](trailing-drop-core-discards-config-overrides.md) —
-  `drop_core_and_viewers` (`direct_agent/runtime.rs:3476-3489`) clears `state.core` without preserving settled
-  `DirectConfigOverrides`, so an agent-host death before the next ticker commit drops uncommitted `/model` and `/effort`
-  choices before ticker or plain Restart can save them (borderline `high`/`other`, elevated from reviewer's `other`).
-
 - [`trailing-transfer-export-frame-not-cleared.md`](trailing-transfer-export-frame-not-cleared.md) —
   `Transfer::export_frame` (`settings/transfer.rs:1197`) is never cleared when leaving Export & import or entering
   Settings search, bypassing the `ActionFrame` presentation gate on return (borderline `high`/`other`, elevated from
@@ -453,10 +448,6 @@ consequences.
 - [`trailing-bounded-cmd-ended-skips-kill-group.md`](trailing-bounded-cmd-ended-skips-kill-group.md) —
   run_until_answered leaves same-group descendants running when the probe exits without answering.
 
-- [`trailing-carried-run-link-gone-window.md`](trailing-carried-run-link-gone-window.md) —
-  DirectAgentHandle::carried_run() can still return a gone host's transcript and conversation in the window between
-  set_link(Link::Gone) and drop_core_and_viewers().
-
 - [`trailing-checkout-bytes-lower-bound-single-title.md`](trailing-checkout-bytes-lower-bound-single-title.md) —
   checkout_bytes_lower_bound omits mirroring single-sided title/github_checkout.title that create_in_session_sandbox
   copies before computing client_identity.
@@ -524,10 +515,6 @@ consequences.
 
 - [`trailing-drift-codex-home-login-shell-escape.md`](trailing-drift-codex-home-login-shell-escape.md) — Private-home
   Codex drift cases regress CODEX_HOME isolation when login-shell startup files export CODEX_HOME.
-
-- [`trailing-drop-core-discards-stderr-tail.md`](trailing-drop-core-discards-stderr-tail.md) — drop_core_and_viewers()
-  discards stderr_tail so never-started launch errors lose their stderr excerpt if the host goes away or becomes
-  unusable before classification.
 
 - [`trailing-e2e-codex-tests-leak-real-codex-home.md`](trailing-e2e-codex-tests-leak-real-codex-home.md) — Ordinary E2E
   Codex tests using harness() leak orphaned profile files into real CODEX_HOME when login-shell startup files export
