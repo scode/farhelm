@@ -5345,28 +5345,30 @@ fn clear_mode_reply() -> Vec<u8> {
     }))
 }
 
+/// Whether the run failed because output was lost while a Guarded clear's
+/// new conversation was set up (R-3CZP5).
+fn failed_for_lost_clear_setup(core: &Core) -> bool {
+    matches!(core.status().phase, DriverPhase::Failed(detail)
+        if detail.contains("lost while the new conversation was being set up"))
+}
+
 /// Why: a clear's setup steps (the Guarded mode switch, the carried model
 /// and effort) wait on the agent's answer just as its `session/new` does,
 /// so an adopted setup step the host had not written yet must survive a
-/// replayed gap the same way; otherwise the clear ends with a warning that
-/// its setup was lost while the host goes on to write the step anyway
-/// (R-650Q4, R-BWGME). Output lost past what `Info` vouched for may have
-/// held the answer, so that still ends the wait.
+/// replayed gap the same way; otherwise a Guarded run fails for lost
+/// output while the host goes on to write the step anyway (R-650Q4,
+/// R-BWGME). Output lost past what `Info` vouched for may have held the
+/// answer, so that still ends the wait.
 ///
 /// Specified: with a Guarded clear's mode switch accepted and unwritten at
-/// adoption, a gap ending before `Info`'s output end leaves no warning that
-/// output was lost while the new conversation was set up, and once the
-/// agent answers the switch, the carried model goes out as the clear's
-/// next setup step. The same gap ending past `Info`'s output end gives that
-/// warning.
+/// adoption, a gap ending before `Info`'s output end leaves the run going,
+/// and once the agent answers the switch, the carried model goes out as
+/// the clear's next setup step. The same gap ending past `Info`'s output
+/// end fails the run, saying output was lost while the new conversation
+/// was set up (R-3CZP5).
 #[test]
 fn an_adopted_clear_setup_unwritten_through_a_gap_keeps_waiting() {
     use crate::direct_agent::checkpoint::tests::clearing_core;
-    let lost_during_setup = |events: &[DirectAgentOutput]| {
-        warnings(events)
-            .iter()
-            .any(|text| text.contains("lost while the new conversation was set up"))
-    };
     // `Info`'s output ends `output_past_gap` bytes past the gap's end
     // (negative: before it).
     let adopted_then_gap = |output_past_gap: i64| {
@@ -5392,8 +5394,9 @@ fn an_adopted_clear_setup_unwritten_through_a_gap_keeps_waiting() {
     };
 
     let mut kept = adopted_then_gap(10);
-    assert!(
-        !lost_during_setup(&kept.take_fresh()),
+    assert_eq!(
+        kept.status().phase,
+        DriverPhase::Ready,
         "the clear keeps waiting for its setup answer"
     );
     stdout(&mut kept, &clear_mode_reply(), 1_023);
@@ -5405,10 +5408,11 @@ fn an_adopted_clear_setup_unwritten_through_a_gap_keeps_waiting() {
     assert_eq!(request["params"]["configId"], "model");
     assert_eq!(request["params"]["value"], "pro");
 
-    let mut given_up = adopted_then_gap(-5);
+    let given_up = adopted_then_gap(-5);
     assert!(
-        lost_during_setup(&given_up.take_fresh()),
-        "output lost past Info may have held the answer"
+        failed_for_lost_clear_setup(&given_up),
+        "output lost past Info may have held the answer: {:?}",
+        given_up.status().phase
     );
 }
 
@@ -5505,15 +5509,13 @@ fn an_overlong_answer_to_a_clear_ends_the_clear() {
 
 /// Why: a clear's setup steps wait on the agent's answer too; one dropped
 /// for running past the bound must end the wait the way a journal gap
-/// does (R-2G0T3), rather than leave the clear setting up for good. The
-/// new conversation here is already in an asking mode, so this covers the
-/// routing to the driver's recovery, not Guarded's fail-closed branch,
-/// which the gap tests cover through the same recovery.
+/// does (R-2G0T3), rather than leave the clear setting up for good. For a
+/// Guarded launch that end is a failed run (R-3CZP5).
 ///
 /// Specified: with a Guarded clear's mode switch handed to the agent, an
-/// answer to it past the bound warns that a message was ignored and that
-/// output was lost while the new conversation was set up, with no
-/// `OutputGap` in the transcript.
+/// answer to it past the bound warns that a message was ignored and fails
+/// the run, saying output was lost while the new conversation was set up,
+/// with no `OutputGap` in the transcript.
 #[test]
 fn an_overlong_answer_to_a_clears_setup_ends_the_wait() {
     use crate::direct_agent::checkpoint::tests::clearing_core;
@@ -5534,9 +5536,9 @@ fn an_overlong_answer_to_a_clears_setup_ends_the_wait() {
         "{said:?}"
     );
     assert!(
-        said.iter()
-            .any(|text| text.contains("lost while the new conversation was set up")),
-        "{said:?}"
+        failed_for_lost_clear_setup(&core),
+        "{:?}",
+        core.status().phase
     );
     assert!(!events.contains(&DirectAgentOutput::OutputGap { omitted: None }));
 }
@@ -5843,8 +5845,8 @@ fn a_restored_core_catches_up_through_the_tail_and_any_reported_exit() {
 ///
 /// Specified: with a Guarded clear's mode switch out (its message handed to
 /// the connection) and the driver's answer to an unknown agent request
-/// unsent, a gap ends the setup with the warning that the new
-/// conversation's model or effort may differ. With the switch written and
+/// unsent, a gap ends the setup, which fails the run for output lost
+/// while the new conversation was set up (R-3CZP5). With the switch written and
 /// the same answer discarded after it (the host acknowledges in order,
 /// agent host R-2EFTN), the clear goes on: no warning that the new
 /// conversation was not set up, and once the switch is answered, a new
@@ -5871,10 +5873,9 @@ fn a_clears_setup_is_told_apart_from_other_protocol_messages() {
     let at = gapped.offset();
     gapped.on_gap(at, at + 10, 1_021);
     assert!(
-        warnings(&gapped.take_fresh())
-            .iter()
-            .any(|text| text.contains("lost while the new conversation was set up")),
-        "the clear stops waiting"
+        failed_for_lost_clear_setup(&gapped),
+        "the clear stops waiting: {:?}",
+        gapped.status().phase
     );
 
     // The host writes one pending input at a time and acknowledges in

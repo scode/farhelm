@@ -393,8 +393,8 @@ pub(crate) trait DirectAgentDriver: Send {
     /// before the lost output was produced, so no answer to them can have
     /// been in it.
     /// `plan` is the run's launch plan, as for [`Self::on_input`]: a gap
-    /// that cuts a Guarded clear's setup short must still hold the new
-    /// conversation to Guarded (R-3CZP5).
+    /// that cuts a Guarded clear's setup short, once the new conversation
+    /// has opened, fails the run (R-3CZP5).
     fn on_gap(
         &mut self,
         unsent: &[OutboundKind],

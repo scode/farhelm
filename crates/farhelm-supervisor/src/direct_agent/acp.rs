@@ -1670,15 +1670,20 @@ impl AcpDriver {
         self.abandon_load(out);
         out.notice(NoticeKind::Error, detail.clone());
         // A failed start never took work. A clear keeps the run's
-        // evidence, including the switch that failed this clear.
-        if self.state.phase != Phase::Clearing {
+        // evidence, including the switch that failed this clear. Its
+        // session had long started, so the dropped prompts must not blame
+        // a failed start.
+        let why = if self.state.phase == Phase::Clearing {
+            "the new conversation could not be set up"
+        } else {
             self.state.yolo = false;
-        }
+            "the agent's session failed to start"
+        };
         self.state.phase = Phase::Failed { detail };
         self.state.startup.clear();
         self.state.requests.clear();
         self.withdraw_permissions(true, out);
-        self.drop_queued("the agent's session failed to start", out);
+        self.drop_queued(why, out);
     }
 
     /// A `session/load` that is still replaying will never finish (the run
@@ -2409,8 +2414,9 @@ impl AcpDriver {
     }
 
     /// Commit a fallback only on normal completion. A clear cut short
-    /// by lost output or broken stdin also reaches Ready, but we don't
-    /// know what the agent kept in that case.
+    /// by lost output (unless that fails a Guarded run) or broken stdin
+    /// also reaches Ready, but we don't know what the agent kept in that
+    /// case.
     fn setup_finished(&mut self) {
         if std::mem::take(&mut self.state.config_fallback) {
             self.accept_pair(self.state.active_choices());
@@ -3084,11 +3090,14 @@ impl AcpDriver {
     ///
     /// Before the agent named the new conversation, the current one goes
     /// on (the agent may have opened one this driver will never address).
-    /// After, the new one keeps whatever settings were confirmed. As at
-    /// normal completion ([`Self::next_startup_step`]), a Guarded launch
-    /// can release held prompts only with evidence of an asking mode
-    /// (R-3CZP5). That holds even when the gap lost the switch's answer
-    /// but the agent already reported an asking mode.
+    /// After, a Guarded launch fails the run, as lost output during startup
+    /// does ([`DirectAgentDriver::on_gap`]), and the prompts held for the
+    /// clear are dropped (R-3CZP5). An asking mode reported before the loss
+    /// is no reason to go on: the lost output may have held a refused
+    /// switch or a later change to a mode that does not ask. That is why
+    /// this fails directly and not through [`Self::guard_not_applied`],
+    /// which trusts the last mode reported. Any other launch goes on in the
+    /// new conversation with whatever settings were confirmed.
     fn clear_cut_short(&mut self, plan: &LaunchPlan, out: &mut Effects) {
         let opened = !self
             .state
@@ -3105,13 +3114,13 @@ impl AcpDriver {
         });
         self.state.startup.clear();
         self.state.config_fallback = false;
-        if opened
-            && plan.guarded
-            && self.guard_not_applied(
-                "some of the agent's output was lost and its asking mode is unconfirmed",
+        if opened && plan.guarded {
+            self.fail(
+                "Some of the agent's output was lost while the new conversation was being set up, \
+                 so Farhelm could not confirm that it is in guarded mode. No prompts will be sent."
+                    .to_string(),
                 out,
-            )
-        {
+            );
             return;
         }
         self.state.phase = Phase::Ready;
@@ -4777,7 +4786,8 @@ impl DirectAgentDriver for AcpDriver {
             // A fresh conversation being opened is not a startup: the run
             // already has a conversation to go on with (`clear_cut_short`).
             // No turn runs while it is opened, so only the permission
-            // requests need settling, and the prompts held for it can go.
+            // requests need settling. The prompts held for it can then go
+            // (a Guarded run the loss failed has already dropped its own).
             //
             // Unless the request the clear waits for has not reached the
             // agent yet: its answer cannot have been lost, and giving up
