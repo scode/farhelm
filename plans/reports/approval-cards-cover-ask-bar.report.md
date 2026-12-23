@@ -95,3 +95,61 @@ skipped because their code didn't change.
   noticed that the fixed review queue item was still queued. Removing it and adding the docs note came after this
   review. No code or rule changed after it.
 - User-facing text review: skipped, because no wording in the app was added or changed.
+
+### Landing
+
+#### What else landed
+
+This plan landed alone, and nothing but its own queue bookkeeping reached main after the version it was built on. So
+there was no other change for it to conflict with.
+
+#### The landing's review
+
+The rebase had no conflicts and left the change exactly as the executor delivered it. I read the whole change and found
+nothing to fix. The spec-compliance review was not repeated: the executor's was clean, this was the only plan in the
+round, main had gained only bookkeeping, and the change is identical.
+
+The landing changed no code and no text in the app. Everything in the executor's report still holds, except that it says
+the reference pictures were skipped. I ran them.
+
+#### Leftover
+
+The executor left four things as they are, and I agree with each. None needs a decision from you.
+
+- **The dimmed look has not been checked by eye.** The executor didn't compare it with a picture, because no reference
+  picture shows an approval dialog open over a permission request. I didn't add one, because the buttons use the look
+  they already have while the app reconnects, and the tests check that they take no press, that the line naming the
+  answer keys is hidden and that nothing moves.
+- **Up and Down go to the prompt while an approval dialog is open.** The code review suggested ignoring them there. The
+  executor left them because the plan keeps the prompt usable meanwhile.
+- **Two docs pages are slightly out of date**, the one on approving agent requests and the one on keyboard shortcuts.
+  Code changes don't edit those pages, so the executor left a note for the next docs refresh.
+- **The effort brief for slash commands and `/clear` still lists this gap as open.** The executor left it because an
+  ordinary code plan doesn't edit effort briefs. It can be corrected the next time that effort is reviewed.
+
+#### Checks
+
+Checks run now, on Linux, on commit 4d76ba96, which is the rebased plan.
+
+- The desktop app's whole library suite, `cargo nextest run -p farhelm-gui --lib`; 5034 passed, and the 4 others are
+  ignored by design (run aa41647e-eb80-4503-b6e7-bcae9ce75538).
+- The reference pictures, `python3 scripts/check-gui-goldens.py`; all matched (run
+  618df881-fd81-4548-be03-57aab0ea9451). None shows an approval dialog open over a permission request, so this only
+  shows that the screens the pictures do cover look as before.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python3 -B scripts/spec-for check`, `python -B scripts/check-test-sleeps.py` with the
+  isolated interpreter, `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py`
+  and `dprint check` (Markdown formatting) on the documents this plan changes passed.
+
+Reused: the executor's spec-compliance review, because the change is the same as the one it delivered. After that review
+the executor only removed a review queue item and added a docs note.
+
+Skipped:
+
+- The helm, supervisor, end-to-end and installer tests. The change is only in how the desktop app draws and answers a
+  permission request.
+- The executor's runs with the new code deliberately broken. The code hasn't changed since.
+- A Mac. The plan adds nothing that runs only there.
+- On-demand CI. Landing does not require it.
