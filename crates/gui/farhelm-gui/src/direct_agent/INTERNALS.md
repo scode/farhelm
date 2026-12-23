@@ -12,7 +12,8 @@ links are found and followed.
 - R-DBDAA: Beyond R-ATSYP, once past the guard and active dictation (R-Y35VV), fresh-press Escape in an empty editor
   retracts only the newest shown host-queued prompt, restoring it on confirmation (stale press or one aimed at a prompt
   still on its way to the queue is a no-op); Ctrl+C clears draft text first; else either cancels an
-  active/in-flight/ready-relayed turn once or arms one startup-gap interrupt (detail).
+  active/in-flight/ready-relayed turn once or arms one startup-gap interrupt (detail). While a form waits (R-YC4WY),
+  Escape can only retract, and neither key interrupts.
 
 **The transcript**
 
@@ -21,32 +22,37 @@ links are found and followed.
   exploration-group folds, drawer folds and full-body folds are stored apart, and closing the outer row leaves the rest
   untouched. Exploration folds follow surviving calls, and work folds surviving calls and thoughts, across appends,
   trims and snapshot cuts, even once a Restart separator is gone. Conflicting choices split a group, and a thought's
-  choice never passes to one cut from its turn (exceptions after lost output in detail).
+  choice never passes to one cut from its turn (exceptions after lost output in detail). A settled form's row (R-YC4WY)
+  keeps its fold by its form.
 - R-Q76YA: Follow newest rows via explicit state (bottom/clamp/End/pill/send/`/clear` sets; upward scroll clears);
   otherwise preserve the reader's row and count appended rows on `↓ N new lines`, excluding folds, expansion,
   regrouping, work-group label changes and turn settlement (gaps in detail). Opening a work group suspends following,
   holds its header in place and keeps a clamp or a short transcript from resuming it, until the user closes the group or
   goes to the newest rows. Through table reflow keep the first surviving readable logical row below any pinned heading
   at its pixel inset where possible. Count logical rows within a reply separately. Reclassification, delimiter removal,
-  wrapping and sticking are not new output. Panning never sets following.
+  wrapping and sticking are not new output. Panning never sets following. Leaving out the call a settled form came from
+  (R-YC4WY) is not new output either.
 - R-9AFFA: Trim oldest items to three-quarters past 8192 items or 2 MiB (keeping newest and shown startup notices,
   excluding waiting permission requests). Count rows lost from the two-level grouped layout, never a header that
   survives, and prune both group folds with the members they are on. A closed work group is one row whose contents are
   not laid out. Rebuild rows on generation bumps, reusing unchanged index entries. A work-group header is the same row
   only while everything it says is the same. Clock ticks leave generation, row identity and selection alone (detail).
   Recompute geometry separately from content. Panning redraws without rebuilding row content. Keep sparse rows sparse
-  and retire horizontal state with its table occurrence.
+  and retire horizontal state with its table occurrence. A waiting form is held apart from the items too, and a trim
+  never touches it.
 
 **Focus**
 
 - R-40VYY: Focus on the surface's handle forwards to the prompt editor (or the transcript scroll stop once closed); an
-  inert surface keeps none.
+  inert surface keeps none. With a form in the editor's place (R-YC4WY), it goes to the editor until the user takes the
+  form up, then to the form.
 - R-7Q1B1: Transcript, permission details and the upload strip each have a named scroll stop; Shift+Tab from the editor
   reaches the transcript (even with the slash menu open); Shift+PageUp/PageDown scroll from the editor. Fold rows, group
   headers, body toggles, link labels, shortened paths and the surface handle are not tab stops. Overflowing answers
   scroll from their buttons even while busy. Only fully visible, presented options can answer. A reply table's controls
   come before the transcript in forward Tab order and hand focus back to it when they disappear, and a table's stop
-  splits its axes (R-2ZY9Q).
+  splits its axes (R-2ZY9Q). An open form (R-YC4WY) is one more named stop that scrolls, with its steps, text field and
+  buttons as ordinary stops.
 
 **The slash-command menu**
 
@@ -59,14 +65,15 @@ links are found and followed.
   completion reads as a choice query, and click presentation, cancellation and reconnect guards, in detail). A recalled,
   put-back or retracted submitted prompt stays a prompt until its leading name is edited or what is typed after it
   brings up Farhelm's `model` or `effort` choices. The same holds for a voice preamble inserted into an empty draft
-  (R-27FD6).
+  (R-27FD6). An open menu keeps a form from opening in the editor's place (R-YC4WY).
 
 **Keys, attachments, drafts and copy**
 
 - R-K1HWE: Beyond R-N40W8, read answer keys in root `capture_key_down` and editor arrow/Enter hooks against the executor
   clock's 400 ms guard; ignore repeats, IME composition, and plain keys without native key identity (mapping, cover,
   inactivity and hide resets in detail). Keys and clicks require a wholly visible, presented option in an uncovered,
-  active window. A key scrolls to a hidden answer without taking it.
+  active window. A key scrolls to a hidden answer without taking it. What sends or refuses a form (R-YC4WY) keeps the
+  same guard, and before the user takes the form up, everything that could be typing goes to the editor (detail).
 - R-1S9PD: Drafts share 32 attachment slots across chips and in-flight uploads; refuse over-budget offers whole before
   upload, keep refusals beside prompt notes, send only finished chips' paths, and refuse new offers on closed surfaces
   while their draft's chips (uploads admitted before closure that finish after it included) stay visible and removable
@@ -74,7 +81,10 @@ links are found and followed.
 - R-F8PMQ: The editor's draft, chips and recordings are kept per UI session and session key, with the command name
   Farhelm wrote into the draft and the slash-command menu's pick over it, and a view made again opens on them; a history
   walk keeps the draft it set aside, never the entry it shows, and leaving a walk without restoring it saves a non-empty
-  set-aside draft to the view's prompt history (detail).
+  set-aside draft to the view's prompt history (detail). What the user filled into a waiting form (R-YC4WY) is kept
+  beside it, for that form only.
+- R-2TX7X: What a form asks, holds and may send (R-YC4WY) is a model without GPUI (`question.rs`), which guesses nothing
+  about how fields relate and tells no answer from an empty one. The view alone decides when a key or click may send.
 - R-04EA0: Track the instruction dictation inserts as a byte range of the draft it went into, never of an entry a
   history walk shows. An edit that touches it drops the range for good, and other edits, including escaping a command
   name ahead of it, move it (detail).
@@ -84,7 +94,8 @@ links are found and followed.
   the last selected row, except a new summary on a work-group header above it (detail). Use R-Z6HX9's table spelling
   across all cells, including offscreen ones. Selection keeps the usual metadata. Copy table writes the complete
   retained table including headings without metadata through the same tracked writer. Neither reflow nor an append below
-  the selection changes it.
+  the selection changes it. A settled form's row (R-YC4WY) copies as any other, and an open form's text field has its
+  own selection.
 
 **Links**
 
@@ -163,7 +174,13 @@ prompt is still the newest waiting, so Escape does nothing until the supervisor 
 reattach settles it; Ctrl+C still interrupts. The request still counts as user input (R-KAMR0, R-8XZ82). There is no
 retry on a later event or attachment.
 
-enforced_by: test:tests.rs::escape_retracts_the_newest_queued_prompt_before_it_cancels_the_turn,
+While a form waits (R-YC4WY), neither key sends or arms an interrupt, whether the form is open or put away, and even if
+a permission request waits as well. An interrupt would withdraw the question, which nobody means by a reflex. Escape
+puts an open form away first. In an empty editor it then retracts a held prompt as above, and with none it is an idle
+press. Ctrl+C clears the draft's text and nothing else. The Stop turn button beside the form's line interrupts at once.
+
+enforced_by: test:tests/questions.rs::escape_and_ctrl_c_never_stop_a_turn_that_waits_on_a_form,
+test:tests.rs::escape_retracts_the_newest_queued_prompt_before_it_cancels_the_turn,
 test:tests.rs::escape_aimed_at_a_queued_prompt_that_went_meanwhile_does_not_interrupt,
 test:tests.rs::escape_takes_back_only_the_newest_prompt_on_screen,
 test:tests.rs::escape_waits_for_a_returning_surface_to_be_shown,
@@ -236,7 +253,12 @@ A reply line or attachment row opened to its full text (R-Z6HX9) has a fold of i
 Identical lines open and close together. When the line grows it takes the new text's fold, closed by default. A tool
 title follows its drawer and has no separate fold.
 
-enforced_by: test:transcript/work.rs::a_choice_follows_the_work_that_is_left,
+The row of a settled form (R-YC4WY) folds by the form's request ID together with when it was settled, since the ID alone
+can come back for another question (R-FW5K0). The time only keeps two rows' folds apart. Which question an answer or a
+settlement belongs to never depends on it (R-MG4R6). The row starts folded, and a snapshot's rebuild keeps the choice.
+
+enforced_by: test:tests/questions.rs::an_opened_row_shows_all_that_was_asked_and_sent,
+test:transcript/work.rs::a_choice_follows_the_work_that_is_left,
 test:transcript/work.rs::a_reused_id_keeps_each_groups_own_choice_across_a_cut,
 test:transcript/work.rs::opposite_choices_keep_neighbours_apart,
 test:transcript/work.rs::only_calls_and_thoughts_of_a_known_turn_can_be_matched_again,
@@ -309,7 +331,12 @@ shell tab or another session in front), and a snapshot can share a delivery with
 the draw would drop whatever arrived since the last one. Accepted gap: rows that arrive while detached and come back in
 the snapshot cannot be told from the rest of it, so they go uncounted.
 
-enforced_by: test:tests/work.rs::opening_work_stops_following_until_the_user_goes_to_the_newest_rows,
+A form's row (R-YC4WY) counts as one new row. The call it came from can leave its own row at the same moment or later,
+when it completes with nothing to say, on its own or out of a group. That change of layout counts as nothing and keeps
+the reader's row in place, as a regrouping does.
+
+enforced_by: test:tests/questions.rs::leaving_the_call_out_counts_as_no_new_line,
+test:tests/work.rs::opening_work_stops_following_until_the_user_goes_to_the_newest_rows,
 test:tests/work.rs::end_in_the_editor_leaves_the_reader_in_the_work,
 test:tests/work.rs::closing_or_losing_the_work_brings_back_the_bottom_rule,
 test:transcript/work.rs::work_is_read_for_as_long_as_any_of_it_is_left,
@@ -396,7 +423,11 @@ and says nothing new about the reply.
 Keep the timing metadata on the stable row. Format ages and elapsed times at draw time outside `RowCache`. A clock tick
 redraws the visible values without bumping `Transcript::generation`, changing row identity or clearing selection.
 
-enforced_by: test:transcript.rs::the_model_drops_its_oldest_items_past_its_bounds_and_says_so,
+A waiting form (R-YC4WY) is no item either. The model keeps each one whole, in the order they came, until it is settled
+or a snapshot leaves it out. The settled form's row is an ordinary item and goes with a trim as any other does.
+
+enforced_by: test:tests/questions.rs::history_never_brings_a_form_back,
+test:transcript.rs::the_model_drops_its_oldest_items_past_its_bounds_and_says_so,
 test:transcript/work.rs::a_cut_through_a_group_counts_only_what_left,
 test:transcript/work.rs::a_group_folds_to_one_row_and_opens_to_its_drawers,
 test:tests/work.rs::a_late_failure_changes_the_heading_and_drops_its_selection,
@@ -423,7 +454,14 @@ rather than focus resting on an editor it does not draw, R-8GH0R). Any kept or n
 buttons remain Tab-reachable beside the closed status line while the surface is not inert (never while inert), and
 removing a focused chip recovers focus cleanly (R-8GH0R, R-S0XCJ).
 
-enforced_by: test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
+While a form is open and taken up (R-YC4WY), no editor is drawn and home focus goes to the part of the form its keys act
+on: the options, the text field of a step without options, or the review's Submit. When the form goes, whoever settled
+it, focus that was in it goes back to the editor. Minimize does the same. A form that only opened by itself leaves the
+editor focused, so home is still the editor.
+
+enforced_by: test:tests/questions.rs::a_question_is_answered_in_the_editors_place,
+test:tests/questions.rs::the_next_form_follows_the_one_just_answered,
+test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
 test:tests.rs::a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts,
 test:tests.rs::a_file_finishing_after_a_failed_setup_shows_a_removable_chip_beside_the_failed_line,
 test:tests.rs::a_closed_surfaces_chips_are_hidden_while_it_is_inert, review
@@ -472,7 +510,17 @@ inside them, the `… N more lines` expansion and collapse controls and the line
 click-only, with hover help. Making each a tab stop could put hundreds of stops between the editor and the rest of the
 window.
 
-enforced_by: test:tests.rs::tab_reaches_the_transcript_and_the_scroll_keys_scroll_it,
+The scrolling part of an open form (R-YC4WY) is a stop named "Question" or "Review answers". Its options are not stops
+of their own: the arrows move among them, as in a list, so a long list isn't a long walk. Its steps, text field, `Edit`
+and the buttons under it are. Page Up, Page Down, Home and End scroll it from any of them, except the keys a text field
+uses itself (R-4QMTF). It never takes more than four fifths of the pane, and its buttons and what is wrong stay below
+the part that scrolls. The transcript is still reached with Shift+Tab.
+
+enforced_by: test:tests/questions.rs::the_buttons_stay_in_view_whatever_the_form_holds,
+test:tests/questions.rs::a_text_box_that_takes_focus_is_in_view,
+test:tests/questions.rs::a_held_space_leaves_the_options_where_they_are,
+test:tests/questions.rs::the_page_keys_scroll_the_form_from_its_controls,
+test:tests.rs::tab_reaches_the_transcript_and_the_scroll_keys_scroll_it,
 test:tests.rs::ask_arrows_reveal_the_pick_and_enter_checks_it_after_reconnect_and_resize,
 test:tests.rs::focused_ask_buttons_reveal_before_answering_and_stay_scrollable_while_busy,
 test:tests.rs::an_overflowing_upload_strip_is_a_named_tab_stop_the_scroll_keys_scroll,
@@ -657,7 +705,14 @@ uncertain-send note stays visible across stream refreshes separately from upload
 other `/` text are prompts, sent as any prompt is. `/clear` keeps the attachment chips for the next prompt and follows
 the newest rows, so the cleared conversation opens at its bottom; a snapshot alone never sets following (R-Q76YA).
 
-enforced_by: test:tests.rs::a_press_that_switches_away_keeps_the_menus_pick,
+The menu and an open form (R-YC4WY) are never up together: an open menu counts as the user being busy, so a form
+arriving then waits on the activity line, and a `/` typed under a form that opened by itself puts the form away and
+opens the menu as usual. With a form waiting, `/clear` runs and `/model` and `/effort` list their choices, whose pick
+the host refuses.
+
+enforced_by: test:tests/questions.rs::whatever_fills_the_editor_puts_the_form_away,
+test:tests/questions.rs::clear_goes_out_past_a_waiting_form_and_a_prompt_does_not,
+test:tests.rs::a_press_that_switches_away_keeps_the_menus_pick,
 test:tests.rs::typing_a_slash_lists_the_built_in_commands_first_and_filters_as_you_type,
 test:tests.rs::the_arrows_move_the_menus_highlight_and_enter_or_a_click_runs_it,
 test:tests.rs::pointer_hover_never_moves_the_slash_menus_highlight,
@@ -867,7 +922,31 @@ answers and types instead. Alt with a digit, Enter and clicks are unaffected, an
 straight to the editor without reaching the listener. X11 never sets the flag. It is not built (R-XQ4XS), and building
 it means revisiting this rule.
 
-enforced_by: test:tests.rs::ask_keys_wait_out_the_guard_and_a_draft_takes_only_alt_digits,
+A form (R-YC4WY) reads its keys in the same `capture_key_down`, the editor's hooks and, once it has focus, its scrolling
+body (`view/question_dock.rs`). A form and a permission request are never drawn together, so their keys can't be
+mistaken for each other. Submit, Decline and Cancel question check the same clock, from the first uncovered frame shown
+in an active window, and need the same connection and the very form that waits. The guard starts over after everything
+that restarts a permission's, after a reconnect that shows the form again, and when the form changes between its steps
+and its review, where the button in that place means something else. A press counts only if the button was usable when
+it began. Arrows, options, steps, Minimize and Stop turn wait for nothing: none of them answers.
+
+A form that opened by itself leaves focus in the editor, which stays laid out at no height so the platform's input
+method keeps its target. It is taken up by an arrow, Tab, a click in it, or focus arriving in it, and by Enter, Space or
+a digit only after the guard. Judge that at the key, not at the last frame, since a second letter can come before the
+frame that shows the first. A held key, a digit without a native key identity and marked text are typing. Whatever ends
+up in the editor puts the form away at the next frame, so nothing typed is ever out of sight.
+
+enforced_by: test:tests/questions.rs::what_ends_the_wait_needs_a_whole_click_after_the_guard,
+test:tests/questions.rs::a_cover_restarts_the_forms_guard,
+test:tests/questions.rs::a_new_guard_leaves_focus_on_the_button_it_was_on,
+test:tests/questions.rs::turning_one_form_down_leaves_the_next_alone,
+test:tests/questions.rs::the_buttons_dont_move_when_the_text_box_loses_focus,
+test:tests/questions.rs::a_prompt_begun_as_a_form_arrives_stays_that_prompt,
+test:tests/questions.rs::whatever_fills_the_editor_puts_the_form_away,
+test:tests/questions.rs::only_fresh_presses_of_real_keys_pick_and_send,
+test:tests/questions.rs::an_input_method_in_the_form_keeps_its_keys,
+test:tests/questions.rs::a_permission_request_takes_the_place_of_an_open_form,
+test:tests.rs::ask_keys_wait_out_the_guard_and_a_draft_takes_only_alt_digits,
 test:tests.rs::ask_shortcuts_reveal_hidden_answers_and_wait_for_presentation,
 test:tests.rs::ask_last_answer_at_fractional_scale_uses_the_drawn_edge,
 test:tests.rs::a_partly_clipped_ask_button_refuses_clicks_and_shortcuts,
@@ -978,7 +1057,16 @@ shown entry, the shown entry is appended first and the set-aside draft after it,
 before that entry: next, unless prompts the host holds or that are still on their way, which the history lists after
 kept drafts, come first.
 
-enforced_by: test:tests.rs::up_and_down_walk_the_prompt_history_back_to_the_draft,
+What the user entered in a waiting form (R-YC4WY) is kept in the same place and for as long, with whether the form was
+open and what became of the last answer to it. It holds the whole form it belongs to and comes back only for a form that
+asks exactly the same, since a request ID can come back for another question (R-FW5K0). It goes as soon as the form is
+settled, by anyone. The prompt draft is untouched by a form that takes the editor's place, a history walk included.
+
+enforced_by: test:tests/questions.rs::a_reopened_session_keeps_the_answers_of_the_same_form_only,
+test:tests/questions.rs::a_form_put_away_keeps_what_was_being_composed_and_stays_away,
+test:tests/questions.rs::what_became_of_an_answer_outlives_the_view,
+test:tests/questions.rs::a_form_goes_with_its_agent,
+test:tests.rs::up_and_down_walk_the_prompt_history_back_to_the_draft,
 test:tests.rs::a_cut_off_recording_survives_handback_and_remount,
 test:tests.rs::voice_preserves_the_draft_set_aside_during_a_walk,
 test:tests.rs::hidden_clear_history_saves_the_pick_across_a_remount,
@@ -1008,6 +1096,40 @@ test:tests.rs::stepping_back_out_of_a_walk_adds_nothing_to_the_history,
 test:tests.rs::a_refused_send_keeps_the_walk_and_its_draft,
 test:tests.rs::a_refused_built_in_keeps_the_walk_and_its_draft,
 test:tests.rs::ctrl_c_over_an_empty_recalled_entry_keeps_the_walk
+
+### R-2TX7X: A form's answers are judged apart from its drawing
+
+`question.rs` holds a waiting form with everything entered in it, and says what may go out. It never sends. The view
+asks the guard (R-K1HWE) first, then the model.
+
+The request gives fields in an order and says nothing about how two of them relate, so neither does the model (R-K9N6P).
+A choice shares its screen with a text field only when the form has just those two, in either order, the text is
+optional and it has no format. Their names never matter. When both hold an answer, both go out, and the screen says so,
+since the text could be taken for a replacement of the choice.
+
+A field without an answer is left out of what is sent. That is different from an empty text, an empty selection, `false`
+and zero, which are answers. So a yes-or-no field starts with neither chosen unless the request proposes one, and the
+review shows `Skipped`. A user who empties a text field or toggles every option off gave no answer. The one exception is
+a field whose own default is empty: that default stands until the user skips or clears the field. Declared defaults are
+filled in, in plain sight, and go out only with the user's Submit.
+
+`farhelm_proto`'s shared check judges every value, here for the user's sake and again at the supervisor (R-77XBE). The
+model adds only whether what was typed is a number at all. What is wrong with a field shows once the user tries to go on
+from it, except a text that has grown too long, which shows at once. The review opens only when every field is right,
+and otherwise the form goes to the first one that isn't. A step opened from the review goes back to it.
+
+`Form::is_for` compares the whole request but the time it was asked, since a request ID can come back for another
+question and a reconnect can lose the time (R-FW5K0, R-6A50T).
+
+enforced_by: test:question.rs::only_a_choice_with_an_optional_text_shares_a_screen,
+test:question.rs::a_choice_and_the_text_beside_it_go_alone_or_together,
+test:question.rs::no_answer_is_told_apart_from_an_empty_one,
+test:question.rs::a_long_form_goes_step_by_step_to_a_review,
+test:question.rs::the_review_waits_for_every_step_to_be_right,
+test:question.rs::a_text_that_grew_too_long_says_so_at_once_and_the_rest_waits,
+test:question.rs::answers_too_large_to_send_together_are_refused_before_they_go,
+test:question.rs::the_highlight_starts_on_the_proposal_and_wraps, test:question.rs::a_form_is_recognized_by_all_it_asks,
+review
 
 ### R-04EA0: Tracking an inserted instruction
 
@@ -1051,7 +1173,12 @@ On a Mac, the Edit menu's Copy and Cmd+C copy them from anywhere in the surface 
 editor's own text selection instead while the editor is drawn, holds focus and has text selected. A selection Kit kept
 in an editor that lost focus or is not drawn never takes precedence.
 
-enforced_by: test:tests.rs::a_drag_across_rows_copies_what_they_show,
+The row of a settled form (R-YC4WY) copies what it shows, folded or open, with its age. A waiting form isn't in the
+transcript and can't be selected as rows. While its text field has focus, copying means that field's selection, as the
+editor's.
+
+enforced_by: test:tests/questions.rs::an_opened_row_shows_all_that_was_asked_and_sent,
+test:tests.rs::a_drag_across_rows_copies_what_they_show,
 test:tests/work.rs::a_narrow_heading_keeps_its_failures_and_copies_everything,
 test:tests/work.rs::a_selection_in_open_work_outlasts_the_calls_that_reword_its_heading,
 test:tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,

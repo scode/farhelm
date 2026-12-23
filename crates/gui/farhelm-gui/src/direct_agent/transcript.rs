@@ -103,6 +103,12 @@
 //! the ask bar draws and answers it from that copy alone ([`Transcript::ask`], [`detail_rows`]). So output that trims away the call a request is about, before the bar
 //! first draws it or while the user reads it, changes neither what the bar shows nor what an answer approves (R-2G0T3).
 //!
+//! A form waiting for the user is kept the same way ([`Transcript::questions`]), and what stays of it is one row
+//! ([`Item::Question`]) built from the event that settled it. That row stands outside the work around it, since it is
+//! something the user said. The call an agent asked through usually ends without a word of its own, and then the row
+//! already says all there is to say: such a call is left out ([`ToolCall::absorbed`]). Leaving it out is a fold change
+//! like the ones below.
+//!
 //! A fold changes the row count too, without anything arriving: a drawer the user opens adds its body's rows, and in
 //! open work a call that fails opens its drawer by default, as a refusal does that arrives after its call completed.
 //! The model keeps the net rows such fold changes added ([`Transcript::fold_rows`]), so the view can take them out of
@@ -125,13 +131,15 @@ use std::time::Duration;
 
 use farhelm_grid_model::within_link_limit;
 use farhelm_proto::direct_agent::{
-    ActiveTurn, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, NoticeKind,
-    PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus,
-    PromptRecording, QueuedPrompt, RESTART_SEPARATOR, SessionMeta, StopReason, ToolBody, ToolKind,
+    ActiveTurn, AnsweredField, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot,
+    NoticeKind, PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus,
+    PromptRecording, QuestionFieldKind, QuestionOption, QuestionOutcome, QuestionRequest,
+    QuestionValue, QueuedPrompt, RESTART_SEPARATOR, SessionMeta, StopReason, ToolBody, ToolKind,
     ToolLocation, ToolOutcome, diff_common_lines,
 };
 
 use super::pan::TableId;
+use super::question::value_text;
 use super::table::{self, Align};
 
 mod work;
@@ -194,6 +202,12 @@ pub(crate) enum FoldKey {
         turn: Option<TurnKey>,
         ordinal: usize,
     },
+    /// A settled form, by its ID and when it was settled. After lost output the ID alone can come back for another form
+    /// (R-FW5K0).
+    Question {
+        request_id: String,
+        resolved_at_ms: Option<u64>,
+    },
 }
 
 /// A turn as a thought's [`FoldKey`] names it: its number and the start time its `TurnStarted` carried, which together
@@ -235,9 +249,25 @@ pub(crate) struct ToolCall {
     /// the ID for another. Within a run the ID is all there is to go by, so where an older supervisor gave two calls
     /// one ID (R-5B6V2) a rejection of either marks both.
     refused: bool,
+    /// A form the agent asked through this call was settled, so the transcript has a row for it ([`Item::Question`]).
+    asked: bool,
 }
 
 impl ToolCall {
+    /// Whether the call has nothing to show that the row of the form it asked doesn't: it completed without output.
+    ///
+    /// Only the supervisor's own word ties the two together, never a likeness of their texts (R-K9N6P). Anything else
+    /// the call came to stays on screen: output, a file it named, a failure, a cancellation, and a start that was
+    /// reported again, whose earlier drawer would be left without the one that says how it ended.
+    fn absorbed(&self) -> bool {
+        self.asked
+            && self.outcome == Some(ToolOutcome::Completed)
+            && self.body.is_empty()
+            && self.locations.is_empty()
+            && !self.refused
+            && !self.repeated
+    }
+
     /// When the host first reported this call as open, for the time beside its title on the activity line. `None` once
     /// the call finished, when a loss of output cost us the start, and on an older drawer whose call was reported
     /// again: the newest drawer holds the start then. An update that arrives after such a loss doesn't bring it back.
@@ -294,6 +324,16 @@ pub(crate) enum Item {
         /// The stream ID of the call this answer refused. It keeps the ID in [`Transcript::refused`] for as long as
         /// this line stays, since a refused call may never have a drawer of its own.
         refused: Option<String>,
+    },
+    /// A form that stopped waiting: what it asked and what came of it, whole, so opening the row can show what the
+    /// answers meant. It never brings the form back.
+    Question {
+        key: FoldKey,
+        message: String,
+        outcome: QuestionOutcome,
+        resolved_at_ms: Option<u64>,
+        /// The text it holds, for [`item_bytes`], which is asked for it often and would have to walk every option.
+        bytes: usize,
     },
     /// A line from Farhelm or the agent outside the conversation.
     Notice { kind: NoticeKind, text: String },
@@ -363,6 +403,8 @@ pub(crate) struct Transcript {
     /// Restart separator clears them all: the earlier run's requests can no longer be answered, and the new run reuses
     /// their IDs.
     seen_asks: HashMap<String, PermissionRequest>,
+    /// Forms still waiting, in the order the agent asked them, each whole. No items, for the reason `asks` are none.
+    questions: Vec<QuestionRequest>,
     /// The calls whose permission request the user answered with a reject option, by stream ID, as folds are keyed
     /// (R-5B6V2). They are kept apart from the drawers because the answer can come before the call's first start, and
     /// because a repeated start makes a new drawer. They are the current run's alone, since the next one can use the
@@ -804,6 +846,7 @@ impl Transcript {
                 .insert(request.request_id.clone(), resolution_record(request));
         }
         self.asks = snapshot.pending_permissions;
+        self.questions = snapshot.pending_questions;
     }
 
     /// Once the model is past either bound, drop the oldest items until it is under three quarters of both, keeping the
@@ -1088,6 +1131,7 @@ impl Transcript {
                 self.push(Item::Tool(ToolCall {
                     repeated,
                     refused: self.refused.contains(&id),
+                    asked: false,
                     id,
                     kind,
                     title,
@@ -1258,6 +1302,7 @@ impl Transcript {
                     self.last_started = None;
                     self.asks.clear();
                     self.seen_asks.clear();
+                    self.questions.clear();
                     self.refused.clear();
                 }
             }
@@ -1285,10 +1330,53 @@ impl Transcript {
             // waiting prompts below the conversation, from `held`. `retracted` names a prompt a viewer took back,
             // which only the view that asked would act on.
             DirectAgentOutput::QueueUpdated { prompts, .. } => self.held = prompts,
-            // The supervisor offers no agent forms, so no question can arrive yet.
-            DirectAgentOutput::QuestionRequested(_)
-            | DirectAgentOutput::QuestionResolved { .. }
-            | DirectAgentOutput::QuestionResponseRefused { .. } => {}
+            DirectAgentOutput::QuestionRequested(request) => self.questions.push(request),
+            DirectAgentOutput::QuestionResolved {
+                request_id,
+                message,
+                outcome,
+                tool_call,
+                resolved_at_ms,
+            } => {
+                self.questions
+                    .retain(|question| question.request_id != request_id);
+                if let Some(id) = tool_call {
+                    self.asked(&id);
+                }
+                let bytes = message.len() + outcome_bytes(&outcome);
+                self.push(Item::Question {
+                    key: FoldKey::Question {
+                        request_id,
+                        resolved_at_ms,
+                    },
+                    message,
+                    outcome,
+                    resolved_at_ms,
+                    bytes,
+                });
+            }
+            // It is about an attempt, not the conversation: the view that made it shows the reason at the form.
+            DirectAgentOutput::QuestionResponseRefused { .. } => {}
+        }
+    }
+
+    /// A form asked through call `id` was settled, so the call may have nothing left to show ([`ToolCall::absorbed`]).
+    /// It usually ends only after this, since the answer is what it waits for.
+    fn asked(&mut self, id: &str) {
+        let Some(index) = self.latest_tool(id).filter(|&at| at >= self.run_start) else {
+            return;
+        };
+        let stretch = self.work_stretch(index);
+        let before = (!self.replaying).then(|| self.projected_len(stretch.clone()));
+        let Item::Tool(call) = &mut self.items[index] else {
+            return;
+        };
+        call.asked = true;
+        if call.absorbed()
+            && let Some(before) = before
+        {
+            self.inherit_groups(stretch.clone());
+            self.fold_rows += row_delta(before, self.projected_len(stretch));
         }
     }
 
@@ -1347,13 +1435,21 @@ impl Transcript {
 
     /// [`Transcript::update_tool`] for the tool call at `index`, which must be an [`Item::Tool`].
     fn update_tool_at(&mut self, index: usize, finishes: bool, change: impl FnOnce(&mut ToolCall)) {
+        let absorbed = |item: &Item| matches!(item, Item::Tool(call) if call.absorbed());
+        let asked = matches!(&self.items[index], Item::Tool(call) if call.asked);
+        let was_absorbed = absorbed(&self.items[index]);
         let item = &self.items[index];
         let before = item_bytes(item);
         let was_open = self.open(item);
         let was_member = self.member(index).is_some();
         let measure = (finishes && !self.replaying).then(|| {
-            // An out-of-order finish can bridge two groups. Include both even if the user folded the call already.
-            let run = self.affected_run(index);
+            // An out-of-order finish can bridge two groups. Include both even if the user folded the call already. A
+            // call that asked a form can leave the work around it, whose heading goes with its last member.
+            let run = if asked {
+                self.work_stretch(index)
+            } else {
+                self.affected_run(index)
+            };
             let rows = self.projected_len(run.clone());
             (run, rows)
         });
@@ -1363,7 +1459,9 @@ impl Transcript {
         let item = &self.items[index];
         self.bytes = self.bytes + item_bytes(item) - before;
         if let Some((run, rows)) = measure
-            && (self.open(item) != was_open || was_member != self.member(index).is_some())
+            && (absorbed(item) != was_absorbed
+                || self.open(item) != was_open
+                || was_member != self.member(index).is_some())
         {
             self.inherit_groups(run.clone());
             self.fold_rows += row_delta(rows, self.projected_len(run));
@@ -1554,11 +1652,26 @@ impl Transcript {
         self.phase
     }
 
+    /// The forms still waiting, in the order the agent asked them. A form leaves when the supervisor says it was
+    /// settled, and nothing in the history ever puts one back.
+    pub(super) fn questions(&self) -> &[QuestionRequest] {
+        &self.questions
+    }
+
+    /// How many requests of either kind wait for the user, for the pinned line to say when there are more to come.
+    pub(super) fn waiting(&self) -> usize {
+        self.asks.len() + self.questions.len()
+    }
+
     // ---- Startup output ---------------------------------------------------------------------------------------------
 
     /// Whether the item at `index` is drawn: everything is, but a checkout-preparation notice of an earlier run, or of
-    /// the current run once its startup output is hidden (see "The phase, runs and startup output" in the module docs).
+    /// the current run once its startup output is hidden (see "The phase, runs and startup output" in the module docs),
+    /// and a call whose form says all there is to say ([`ToolCall::absorbed`]).
     fn shown(&self, index: usize, item: &Item) -> bool {
+        if matches!(item, Item::Tool(call) if call.absorbed()) {
+            return false;
+        }
         !is_checkout_prep(item) || (index >= self.run_start && !self.startup_hidden())
     }
 
@@ -1626,11 +1739,8 @@ impl Transcript {
         })
     }
 
-    /// The work group with the item of occurrence `first`, and the whole stretch of work around it, which another
-    /// choice can divide. A click whose heading's first member left is discarded, as for an exploration group
-    /// ([`Transcript::group`]).
-    fn work_group(&self, first: u64) -> Option<(Range<usize>, Range<usize>)> {
-        let index = self.occurrences.binary_search(&first).ok()?;
+    /// The item at `index` with all the work on either side of it: what its joining or leaving that work can regroup.
+    fn work_stretch(&self, index: usize) -> Range<usize> {
         let mut stretch = index..index + 1;
         while stretch.start > 0 && is_work_at(&self.items, stretch.start - 1) {
             stretch.start -= 1;
@@ -1638,6 +1748,15 @@ impl Transcript {
         while is_work_at(&self.items, stretch.end) {
             stretch.end += 1;
         }
+        stretch
+    }
+
+    /// The work group with the item of occurrence `first`, and the whole stretch of work around it, which another
+    /// choice can divide. A click whose heading's first member left is discarded, as for an exploration group
+    /// ([`Transcript::group`]).
+    fn work_group(&self, first: u64) -> Option<(Range<usize>, Range<usize>)> {
+        let index = self.occurrences.binary_search(&first).ok()?;
+        let stretch = self.work_stretch(index);
         let (group, _) = self
             .pieces(stretch.clone())
             .find(|(piece, open)| open.is_some() && piece.contains(&index))?;
@@ -1664,6 +1783,7 @@ impl Transcript {
         (matches!(call.kind, ToolKind::Read | ToolKind::Search)
             && call.outcome == Some(ToolOutcome::Completed)
             && !call.refused
+            && !call.absorbed()
             && self.tool_folds.get(&call.id) != Some(&true))
         .then_some(call)
     }
@@ -1731,7 +1851,9 @@ impl Transcript {
                     .copied()
                     .unwrap_or_else(|| default_open(call)),
             ),
-            Item::Thought { key, .. } => Some(self.folds.get(key).copied().unwrap_or(false)),
+            Item::Thought { key, .. } | Item::Question { key, .. } => {
+                Some(self.folds.get(key).copied().unwrap_or(false))
+            }
             _ => None,
         }
     }
@@ -1822,7 +1944,7 @@ impl Transcript {
                 ) => recordings
                     .iter()
                     .any(|entry| attachments.get(entry.attachment) == Some(path)),
-                (Item::Thought { key, .. }, _) => key == owner,
+                (Item::Thought { key, .. } | Item::Question { key, .. }, _) => key == owner,
                 _ => false,
             };
             if !matches {
@@ -2241,6 +2363,22 @@ impl Transcript {
                     Answer::Withdrawn => row.suffixed_app(" → withdrawn"),
                 });
             }
+            Item::Question {
+                key,
+                message,
+                outcome,
+                resolved_at_ms,
+                bytes: _,
+            } => {
+                rows.push(
+                    question_head(message, outcome, open)
+                        .timed(resolved_at_ms.map(Timing::Settled))
+                        .drawer(key.clone(), open, occurrence),
+                );
+                if open {
+                    question_body(message, outcome, rows);
+                }
+            }
             Item::Notice { kind, text } => {
                 let tone = match kind {
                     NoticeKind::Info | NoticeKind::CheckoutPrep => Tone::Dim,
@@ -2540,6 +2678,113 @@ fn drawer_into(
     }
 }
 
+/// A settled form's one line: the question and its answer, the answers alone when there were several, or what became of
+/// a form nobody answered. The view cuts it to the pane, and opening it brings back everything.
+///
+/// A form that was not answered shows nothing of what the user had entered. They may have turned it down because of
+/// that, and the agent never got it.
+fn question_head(message: &str, outcome: &QuestionOutcome, open: bool) -> Row {
+    let first = |text: &str| layout_lines(text).into_iter().next().unwrap_or_default();
+    let mark = Mark::Fold { open };
+    let unanswered =
+        |words: &'static str| Row::host(mark, Tone::Dim, &first(message)).prefixed(words);
+    match outcome {
+        QuestionOutcome::Answered { fields, .. } => {
+            let answered: Vec<(&AnsweredField, String)> = fields
+                .iter()
+                .filter_map(|field| Some((field, first(&answer(field)?))))
+                .collect();
+            match answered.as_slice() {
+                [(field, answer)] => Row::host(mark, Tone::Plain, &first(&field.field.title))
+                    .suffixed_host(" → ", answer),
+                several => {
+                    let answers: Vec<&str> =
+                        several.iter().map(|(_, answer)| answer.as_str()).collect();
+                    Row::host(mark, Tone::Plain, &answers.join(" · "))
+                }
+            }
+        }
+        QuestionOutcome::Declined => unanswered("Question declined: "),
+        QuestionOutcome::Cancelled => unanswered("Question dismissed: "),
+        QuestionOutcome::Withdrawn => unanswered("Question withdrawn, no answer sent: "),
+    }
+}
+
+/// What was submitted for a field, in the words the review showed, or `None` for one that was skipped.
+fn answer(field: &AnsweredField) -> Option<String> {
+    let value = field.value.as_ref()?;
+    Some(value_text(&field.field, value))
+}
+
+/// The rows under a settled form's line: all it asked and offered, and for each question what was sent. Unlike a tool's
+/// drawer it is never cut to a preview, since the user opened it to read what their answer was an answer to.
+fn question_body(message: &str, outcome: &QuestionOutcome, rows: &mut Vec<Row>) {
+    let say = |rows: &mut Vec<Row>, tone: Tone, prefix: &'static str, text: &str| {
+        for (index, line) in layout_lines(text).iter().enumerate() {
+            // A continuation lines up below what the prefix introduced.
+            let prefix = match (index, prefix) {
+                (0, prefix) => prefix,
+                (_, "") => "",
+                _ => "  ",
+            };
+            rows.push(
+                Row::host(Mark::None, tone, line)
+                    .prefixed(prefix)
+                    .indented(),
+            );
+        }
+    };
+    let QuestionOutcome::Answered {
+        title,
+        description,
+        fields,
+    } = outcome
+    else {
+        return say(rows, Tone::Dim, "", message);
+    };
+    if let Some(title) = title {
+        say(rows, Tone::Plain, "", title);
+    }
+    say(rows, Tone::Dim, "", message);
+    if let Some(description) = description {
+        say(rows, Tone::Dim, "", description);
+    }
+    for field in fields {
+        say(rows, Tone::Plain, "", &field.field.title);
+        if let Some(description) = &field.field.description {
+            say(rows, Tone::Dim, "", description);
+        }
+        for option in options(&field.field.kind) {
+            let (one, chosen) = match &field.value {
+                Some(QuestionValue::Choice { option: id }) => (true, *id == option.id),
+                Some(QuestionValue::MultiChoice { options }) => {
+                    (false, options.contains(&option.id))
+                }
+                _ => (
+                    matches!(field.field.kind, QuestionFieldKind::Choice { .. }),
+                    false,
+                ),
+            };
+            let mark = match (one, chosen) {
+                (true, true) => "● ",
+                (true, false) => "○ ",
+                (false, true) => "■ ",
+                (false, false) => "□ ",
+            };
+            say(rows, Tone::Dim, mark, &option.label);
+            if let Some(description) = &option.description {
+                for line in layout_lines(description) {
+                    say(rows, Tone::Dim, "  ", &line);
+                }
+            }
+        }
+        match answer(field) {
+            Some(answer) => say(rows, Tone::Plain, "→ ", &answer),
+            None => rows.push(Row::app(Mark::None, Tone::Dim, "→ skipped").indented()),
+        }
+    }
+}
+
 /// `count` lines, in words: "1 line", "2 lines".
 fn count_lines(count: usize) -> String {
     match count {
@@ -2585,11 +2830,48 @@ fn item_bytes(item: &Item) -> usize {
                     Answer::Withdrawn => 0,
                 }
         }
+        Item::Question { bytes, .. } => *bytes,
         Item::Gap { .. }
         | Item::TurnStarted { .. }
         | Item::TurnFinished { .. }
         | Item::Exited { .. } => 0,
     }
+}
+
+/// The options a field offers, none for one the user types into or answers with yes or no.
+fn options(kind: &QuestionFieldKind) -> &[QuestionOption] {
+    match kind {
+        QuestionFieldKind::Choice { options, .. }
+        | QuestionFieldKind::MultiChoice { options, .. } => options,
+        QuestionFieldKind::Text { .. }
+        | QuestionFieldKind::Integer { .. }
+        | QuestionFieldKind::Number { .. }
+        | QuestionFieldKind::Boolean { .. } => &[],
+    }
+}
+
+/// The text a settled form's outcome holds, in bytes ([`item_bytes`]).
+fn outcome_bytes(outcome: &QuestionOutcome) -> usize {
+    let QuestionOutcome::Answered {
+        title,
+        description,
+        fields,
+    } = outcome
+    else {
+        return 0;
+    };
+    let length = |text: &Option<String>| text.as_ref().map_or(0, String::len);
+    let field_bytes = |answered: &AnsweredField| {
+        let field = &answered.field;
+        field.title.len()
+            + length(&field.description)
+            + options(&field.kind)
+                .iter()
+                .map(|option| option.id.len() + option.label.len() + length(&option.description))
+                .sum::<usize>()
+            + answer(answered).map_or(0, |answer| answer.len())
+    };
+    length(title) + length(description) + fields.iter().map(field_bytes).sum::<usize>()
 }
 
 /// Some whitespace, including U+0085, appears as a visible escape (R-67S0N).
@@ -3257,6 +3539,8 @@ fn duration(start: Option<u64>, finish: Option<u64>) -> Option<Duration> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Timing {
     Reply(u64),
+    /// When a form stopped waiting. It ages like a reply.
+    Settled(u64),
     ToolStarted(u64),
     Tool(Duration),
     Turn(Duration),

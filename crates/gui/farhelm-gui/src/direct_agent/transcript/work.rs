@@ -203,9 +203,14 @@ pub(super) fn compact(span: Duration) -> String {
     }
 }
 
-/// Whether `item` is work, which only thoughts and tool calls are.
+/// Whether `item` is work, which only thoughts and tool calls are. A call left out because its form says it all
+/// ([`ToolCall::absorbed`]) is none: counted, it would leave a heading with nothing under it.
 pub(super) fn is_work(item: &Item) -> bool {
-    matches!(item, Item::Thought { .. } | Item::Tool(_))
+    match item {
+        Item::Thought { .. } => true,
+        Item::Tool(call) => !call.absorbed(),
+        _ => false,
+    }
 }
 
 /// The turn the scan is inside.
@@ -334,6 +339,7 @@ impl Transcript {
                 }
                 Item::Prompt { .. }
                 | Item::Permission { .. }
+                | Item::Question { .. }
                 | Item::Notice { .. }
                 | Item::Exited { .. }
                 | Item::Thought { .. }

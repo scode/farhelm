@@ -398,7 +398,9 @@ fn launch_settings_apply_one_at_a_time_before_the_initial_prompt() {
     assert_eq!(init["params"]["protocolVersion"], 1);
     assert_eq!(
         init["params"]["clientCapabilities"],
-        json!({ "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false })
+        json!({ "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false,
+                "elicitation": { "form": {} } }),
+        "form mode and nothing else"
     );
     agent.answer(
         "initialize",
@@ -6870,7 +6872,6 @@ fn no_step_sends_more_than_the_declared_bound() {
 
     let conversation = "\"".repeat(MAX_SENT_CONVERSATION_ID);
     let mut agent = Agent::new(plan());
-    agent.driver.state.forms_offered = true;
     agent.open(json!({}), json!({ "sessionId": &conversation }));
     agent.input(prompt("run")).expect("turn 1");
     agent.gap();
@@ -6956,7 +6957,6 @@ fn no_step_sends_more_than_the_declared_bound() {
 
     // The same queue behind a form.
     let mut asked = Agent::new(plan());
-    asked.driver.state.forms_offered = true;
     asked.open(json!({}), json!({ "sessionId": conversation }));
     asked.input(prompt("run")).expect("turn 1");
     asked.line(
@@ -10312,12 +10312,24 @@ fn pair(model: Option<&str>, effort: Option<&str>) -> Option<DirectConfigOverrid
     })
 }
 
+/// The driver's saved state as a build before format 8 wrote it, without
+/// the mark that forms were offered, which no older header may hold.
+fn saved_before_forms(agent: &Agent) -> Value {
+    let mut saved = agent.driver.save();
+    saved
+        .as_object_mut()
+        .expect("a driver object")
+        .remove("forms_offered")
+        .expect("premise: this build offers forms");
+    saved
+}
+
 /// Even an explicit zero claims a format 4 field. Check presence
 /// before decoding can make it indistinguishable from an absent field.
 #[test]
 fn a_choice_position_requires_format_four_and_a_saved_pair() {
     let agent = idle(plan());
-    let mut saved = agent.driver.save();
+    let mut saved = saved_before_forms(&agent);
     assert!(saved.get("accepted_at").is_none());
     state_fits_format(FORMAT_V3, &saved).unwrap();
     state_fits_format(FORMAT_V4, &saved).unwrap();
@@ -10338,7 +10350,7 @@ fn saved_choices_keep_the_position_of_the_reply_that_settled_them() {
         let saved = agent.driver.save();
         // The format 4 goldens start at offset zero and omit this field.
         assert_eq!(saved["accepted_at"], json!(position));
-        state_fits_format(FORMAT_V4, &saved).unwrap();
+        state_fits_format(FORMAT_V4, &saved_before_forms(&agent)).unwrap();
         agent.driver =
             AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).unwrap();
         assert_eq!(agent.driver.config_accepted_at(), position);

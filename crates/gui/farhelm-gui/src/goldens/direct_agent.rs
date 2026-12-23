@@ -9,18 +9,28 @@
 //! the ordinary [`Frame::Sending`] and [`Frame::Thinking`]. Its `Subagents` frame has no scene, since Antigravity
 //! reports no children to show. [`Frame::WorkSplit`] isn't in the reference: it is what a message and an approval do to
 //! the same turn. The events come from [`Trace`], which says where Antigravity differs from the reference.
+//!
+//! The `Question` scenes stand for the frames of the approved question form reference linked in
+//! `efforts/direct-agent-experience.md`, with its words where the forms Antigravity sends allow them (R-YC4WY). They
+//! differ from it on purpose. A text field stands beside a choice instead of a last "Something else" option, and no
+//! option is tagged as recommended, since a form says neither. The batch is six fields, as Antigravity sends three
+//! questions. [`Frame::QuestionLarge`] is the largest text size.
 
 use super::{SceneState, once_ui_session};
+use crate::direct_agent::question::tests::chose;
+use crate::direct_agent::tests::questions::{
+    Staged, answered_with, drink, export_batch, export_format, settled, stage_form,
+};
 use crate::direct_agent::tests::work::Trace;
 use crate::direct_agent::{DirectAgentTarget, DirectAgentView, tests::*};
-use crate::terminal::{CellMetrics, text_size};
+use crate::terminal::{CellMetrics, TextSize, text_size};
 use crate::voice::{self, controller};
 use crate::{session, ticker};
 use farhelm_helm_client::fake::{FakeHelm, transfers::FakeTransfers};
 use farhelm_helm_client::terminal::AttachmentLease;
 use farhelm_proto::direct_agent::{
     DirectAgentOutput as Event, PermissionOutcome, PlanEntry, PlanStatus, PromptRecording,
-    QueuedPrompt, StopReason, ToolBody, ToolKind, ToolOutcome,
+    QuestionOutcome, QuestionValue, QueuedPrompt, StopReason, ToolBody, ToolKind, ToolOutcome,
 };
 use farhelm_proto::voice::DEFAULT_VOICE_PREAMBLE;
 use gpui::{
@@ -84,6 +94,24 @@ pub(super) enum Frame {
     WorkClean,
     /// An answer that took no work.
     WorkChat,
+    /// A form of one choice and a text, just opened.
+    Question,
+    /// The same shape in Antigravity's own words, with both filled in.
+    QuestionBoth,
+    /// A form that arrived while the user was writing a prompt.
+    QuestionDraft,
+    /// The third of six fields, with two of its options picked.
+    QuestionBatch,
+    /// All six before they go out.
+    QuestionReview,
+    /// The row the batch left, and the agent's answer after it.
+    QuestionAnswered,
+    /// The same row opened.
+    QuestionOpened,
+    /// The question went away before it was answered.
+    QuestionWithdrawn,
+    /// [`Self::QuestionBatch`] at the largest text size.
+    QuestionLarge,
 }
 
 impl Frame {
@@ -103,6 +131,17 @@ impl Frame {
             _ => return None,
         };
         Some((trace(now - at), at))
+    }
+
+    /// Where a `Question` scene has the user in the form. `None` for every scene without an open form.
+    fn form(self) -> Option<Staged> {
+        match self {
+            Self::Question => Some(Staged::Opened),
+            Self::QuestionBoth => Some(Staged::Both("With oat milk")),
+            Self::QuestionBatch | Self::QuestionLarge => Some(Staged::Several),
+            Self::QuestionReview => Some(Staged::Review),
+            _ => None,
+        }
     }
 }
 
@@ -137,7 +176,12 @@ pub(super) fn setup(state: &SceneState, frame: Frame, cx: &mut App) {
             session: "s1".into(),
             lease: AttachmentLease::new(),
         };
-        let metrics = CellMetrics::measure(text_size::current(cx), cx).unwrap();
+        let size = if frame == Frame::QuestionLarge {
+            TextSize::new(TextSize::MAX)
+        } else {
+            text_size::current(cx)
+        };
+        let metrics = CellMetrics::measure(size, cx).unwrap();
         let agent = cx
             .new(|cx| DirectAgentView::new(&session, target, metrics, opener(opened.clone()), cx));
         let mut slot = opened.fake.borrow_mut();
@@ -191,6 +235,10 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
     let Some(view) = fixture.view.borrow().clone() else {
         return true;
     };
+    // Once the user is in a form there is no editor to wait for.
+    if fixture.staged.get() && fixture.frame.form().is_some() {
+        return false;
+    }
     let Some(editor) = view
         .read(cx)
         .composer_state()
@@ -251,6 +299,10 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
         }
         Frame::VoiceOpen => open_recording(&view, WAV, cx),
         Frame::WorkOpen => open_work(&view, "cat", cx),
+        Frame::QuestionDraft => {
+            editor.set_text_at_end("Also include a checksum for each file.", window, cx);
+        }
+        Frame::QuestionOpened => open_question(&view, cx),
         Frame::Sending => {
             editor.set_text_at_end(QUESTION, window, cx);
             view.update(cx, |agent, cx| agent.submit(window, cx));
@@ -270,6 +322,9 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
             fake.replay_complete();
         }
         _ => {}
+    }
+    if let Some(at) = frame.form() {
+        stage_form(&view, at, window, cx);
     }
     true
 }
@@ -308,6 +363,15 @@ fn conversation(frame: Frame, cx: &App) -> Event {
         | Frame::VoiceReconnected => testing(frame, now),
         Frame::Commands => commands(now),
         Frame::Plans => plans(now),
+        Frame::Question
+        | Frame::QuestionBoth
+        | Frame::QuestionDraft
+        | Frame::QuestionBatch
+        | Frame::QuestionReview
+        | Frame::QuestionAnswered
+        | Frame::QuestionOpened
+        | Frame::QuestionWithdrawn
+        | Frame::QuestionLarge => asked(frame, now),
         _ => quota(frame, now),
     }
 }
@@ -621,6 +685,111 @@ fn commands(now: u64) -> Event {
         ),
         done(1, at(60)),
     ]);
+    snapshot(events, None, vec![])
+}
+
+/// The question form reference's conversation: an earlier exchange, a turn that looks around and says what it found, and
+/// the form. The asking call is Antigravity's own, which the form stands for once it is settled.
+fn asked(frame: Frame, now: u64) -> Event {
+    let batch = matches!(
+        frame,
+        Frame::QuestionBatch
+            | Frame::QuestionReview
+            | Frame::QuestionAnswered
+            | Frame::QuestionOpened
+            | Frame::QuestionLarge
+    );
+    let mut form = match frame {
+        _ if batch => export_batch("form"),
+        Frame::QuestionBoth => drink("form"),
+        _ => export_format("form"),
+    };
+    form.tool_call = Some("ask".into());
+    let started = now - if batch { 65_000 } else { 12_000 };
+    let mut events = vec![
+        prompt("What does the report include?"),
+        Event::TurnStarted {
+            turn: 1,
+            started_at_ms: now - 425_000,
+        },
+        reply(
+            "Orders, totals and the date of each purchase.",
+            now - 420_000,
+        ),
+        done(1, now - 420_000),
+        prompt(if batch {
+            "Plan the export settings. Ask me about the defaults first."
+        } else {
+            "Add an export button to the reports page."
+        }),
+        Event::TurnStarted {
+            turn: 2,
+            started_at_ms: started,
+        },
+    ];
+    for (id, kind, title) in [
+        ("reports", ToolKind::Read, "reports.ts"),
+        ("test", ToolKind::Read, "export.test.ts"),
+        ("handlers", ToolKind::Search, "download handlers"),
+        ("settings", ToolKind::Read, "settings.ts"),
+    ] {
+        events.push(start(id, kind, title, started + 1_000, vec![]));
+        events.push(finish(id, started + 5_000, ToolOutcome::Completed, None));
+    }
+    events.push(reply(
+        "The report already has a download action. I can reuse it.",
+        started + 6_000,
+    ));
+    events.push(start(
+        "ask",
+        ToolKind::Other,
+        "ask_question",
+        started + 7_000,
+        vec![],
+    ));
+    let mut turn = turn_one();
+    if let Some(turn) = &mut turn {
+        turn.turn = 2;
+        turn.started_at_ms = started;
+    }
+    let outcome = match frame {
+        Frame::QuestionAnswered | Frame::QuestionOpened => Some(answered_with(
+            &form,
+            vec![
+                Some(chose(0)),
+                None,
+                Some(QuestionValue::MultiChoice {
+                    options: vec!["opt-0".into(), "opt-1".into()],
+                }),
+                None,
+                Some(chose(0)),
+                None,
+            ],
+        )),
+        Frame::QuestionWithdrawn => Some(settled(&form, QuestionOutcome::Withdrawn)),
+        _ => None,
+    };
+    let Some(mut outcome) = outcome else {
+        let Event::Snapshot(mut snapshot) = snapshot(events, turn, vec![]) else {
+            unreachable!()
+        };
+        snapshot.pending_questions.push(form);
+        return Event::Snapshot(snapshot);
+    };
+    let Event::QuestionResolved { resolved_at_ms, .. } = &mut outcome else {
+        unreachable!()
+    };
+    *resolved_at_ms = Some(now - 3_000);
+    events.push(finish("ask", now - 3_000, ToolOutcome::Completed, None));
+    events.push(outcome);
+    if frame == Frame::QuestionWithdrawn {
+        return snapshot(events, turn, vec![]);
+    }
+    events.push(reply(
+        "I’ll use Downloads, offer CSV and JSON, and write dates as ISO 8601.",
+        now,
+    ));
+    events.push(done(2, now));
     snapshot(events, None, vec![])
 }
 

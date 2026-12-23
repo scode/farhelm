@@ -9,6 +9,23 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-23 (R-YC4WY, R-N40W8, R-K1HWE, R-WSGMQ): the maintainer confirmed the contract for a form a directly
+  integrated agent asks the user to fill in: it stands in the prompt editor's place, never in a dialog, gives way to
+  permission requests, and shares their 400 ms guard for Submit, Decline and Cancel question, which an open agent
+  approval card holds back too. The three presentation choices come from the approved mockup linked in
+  `efforts/direct-agent-experience.md`: open if idle, one question at a time, and show the answers in the row it leaves.
+  None of them is a setting. A chat question in a reply stays chat, since a guess from its wording would sooner or later
+  answer something nobody asked. Source: the planning questions page of the `direct-agent-antigravity-questions` plan.
+- 2026-12-23 (R-1AA63, R-GF2M4): the maintainer confirmed one narrow exception for that form. It may open by itself
+  where the prompt editor is, the first time it is in view, when focus is already there and the editor is empty and has
+  been left alone for 400 ms, or at once when the user switches to a session whose form already waits and whose editor
+  is empty. Someone who isn't typing is most likely waiting for the agent. If typing races the opening, the text wins
+  and the form is put away. Source: the same page.
+- 2026-12-23 (R-ATSYP, R-Y35VV, R-27FD6): the maintainer confirmed that while such a form waits, open or put away, Enter
+  doesn't send a draft, and Escape and Ctrl+C don't stop the turn. A prompt sent then would only wait behind the
+  question, and the user may think it is the answer. Stopping the turn withdraws the question, which nobody means by a
+  reflex. A dictated prompt isn't sent by itself either. A permission request alone keeps the older behavior. Source:
+  the same page.
 - 2026-12-23 (R-N40W8, R-WSGMQ, R-Y35VV): the maintainer chose to treat any waiting agent approval card as covering a
   direct agent's ask bar, and approved the wording of all three rules. A card is drawn over the session without taking
   focus, so it could hide the bar while the 400 ms guard ran out underneath, and a key then approved a request the user
@@ -773,6 +790,9 @@ retired: R-976QA
   chords do nothing names the focused editor beside the focused terminal to match the code, an alignment not separately
   confirmed by the maintainer; source: maintainer decision on the 2026-12-12 triage page (submission 1), review finding
   `trailing-direct-agent-ime-and-escape-focus-bugs.md`, executed by plan direct-agent-surface-and-composer, PR 4.
+- 2026-12-23 (R-DKAHM, R-M0DN7): the IME case now also covers the text field of a form a direct agent asks the user to
+  fill in, since that field stands where the prompt editor was. The 2026-12-15 condition is unchanged: only marked text
+  in a focused, drawn field counts; source: the `direct-agent-antigravity-questions` plan.
 
 - 2026-12-20 (R-Y35VV, R-REG31, R-B6QNX, R-DBDAA, R-X7RG1): the maintainer confirmed the voice exception to R-Y35VV
   during planning for `voice-dictated-prompts` (R-SMCM7). The shortcut and active dictation's Escape precede terminal or

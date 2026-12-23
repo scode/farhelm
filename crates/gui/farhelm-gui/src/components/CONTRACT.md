@@ -82,7 +82,8 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-KNSJK: A region with nothing focusable gets its named tab stop from the component layer's one scroll stop.
 - R-2ZY9Q: Scroll stops take the region role (the status role for a direct agent's upload strip), the inset ring and the
   scroll keys, and count as text fields for macOS Tab reach. Only a reply table splits axes. Unmodified Left and Right
-  pan it and the other scroll keys scroll its transcript.
+  pan it and the other scroll keys scroll its transcript. While an open form shows options, its stop gives Up, Down and
+  Space to them (R-7Q1B1).
 - R-PQ114: Scroll stops are built on `components::focus_stop`, on a focus handle the caller passes. Only a reply table's
   stop differs: a press on it doesn't take focus (detail).
 - R-Q56DY: A place where focus rests uses `focus_stop` (or `scroll_stop_on` if it scrolls) on a handle it owns.
@@ -263,7 +264,8 @@ enforced_by: review
 
 One exception to keyboard reach per control: a list's options driven by the field that owns them (`OptionRow`; Up and
 Down move the selection, Enter picks, focus stays in the field) are reached through that field and never take focus. The
-next such list reuses `OptionRow`.
+next such list reuses `OptionRow`. The options of a direct agent's open form (R-7Q1B1) are worked from the form's scroll
+stop, not from a field, and draw their own checked state, with the same label, hover help and role.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/option_row.rs::an_option_row_activates_on_a_click_and_never_takes_focus
@@ -307,13 +309,16 @@ Space, Home and End). The one exception to the role is a direct agent's upload s
 role: it is a live status, so a screen reader announces a failure as it arrives (R-R6TZG, R-EDBS2), and as a region it
 would be read only when the user went to it. A stop that scrolls sideways (`scroll_stop_on_axis`, for a line too wide to
 show) also takes Left and Right, and its other scroll keys move it sideways. Only a reply table splits axes
-(`split_scroll_stop_on`). Unmodified Left and Right pan it and the other scroll keys scroll its transcript. Scroll stops
-count as text fields for macOS's Tab reach, so plain Tab reaches them whatever the Keyboard navigation setting.
+(`split_scroll_stop_on`). Unmodified Left and Right pan it and the other scroll keys scroll its transcript. While an
+open form (R-YC4WY) shows options, Up and Down move among them and Space picks one instead of scrolling. The page keys,
+Home and End still scroll. Scroll stops count as text fields for macOS's Tab reach, so plain Tab reaches them whatever
+the Keyboard navigation setting.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::the_scroll_keys_scroll_a_dialog_body_through_its_stop,
 test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_is_a_tab_stop_with_its_role_and_every_scroll_key_scrolls_it,
 test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_split_stop_pans_with_left_and_right_and_scrolls_its_region_with_the_rest,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_held_space_leaves_the_options_where_they_are,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_named_launch_draws_and_names_the_escaped_conversation,
 review
 

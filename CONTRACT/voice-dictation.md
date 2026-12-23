@@ -45,16 +45,18 @@ connection for dictation.
 - R-27FD6: For a directly integrated agent, check the attachment limit before recording. Preserve drafts and IME
   composition. Attach the WAV as a removable chip. Insert the preamble literally even for a later Enter, except during
   composition (explain the omission). Auto-send only into an otherwise empty draft on the same visible live surface with
-  no history walk, other upload, permission question or focus-taking layer. Bypass slash-command dispatch.
+  no history walk, other upload, permission request, waiting form (open or put away) or focus-taking layer. Bypass
+  slash-command dispatch.
 
 ## Rules
 
 ### R-6VHWT: Hold or tap
 
 Only a local user can start recording. The shortcut works in the focused live agent terminal or directly integrated
-agent's prompt editor. Leave marked text to the input method (R-DKAHM, R-M0DN7). Refuse visibly in a plain shell tab
-(R-K1MAG). Auto-submitting there could run a shell command. On Linux Farhelm cannot recognize a lone modifier, including
-the default Right Option. Only a configured key or chord shows the message that dictation requires macOS (R-VZAZZ).
+agent's prompt editor. It starts nothing in a direct agent's open form (R-YC4WY), whose text field takes no dictation.
+Leave marked text to the input method (R-DKAHM, R-M0DN7). Refuse visibly in a plain shell tab (R-K1MAG). Auto-submitting
+there could run a shell command. On Linux Farhelm cannot recognize a lone modifier, including the default Right Option.
+Only a configured key or chord shows the message that dictation requires macOS (R-VZAZZ).
 
 Start opening the microphone on the press. Hold for about 300 ms or longer and release to stop and send. Release sooner
 to keep recording hands-free until the next press or a click on Send. Ignore held repeats. The default distinguishes
@@ -63,10 +65,10 @@ Right Option from Left Option.
 If another key or a press on the terminal grid joins a lone modifier before release, immediately discard any recording
 started by that press. When that key cancels an active hold, consume the cancelling press and its repeats in Farhelm,
 even if the modifier comes up first. This takes precedence over ordinary Farhelm shortcuts and editing, after armed
-capture and Escape’s existing priorities (R-2P4J5). Do not run a shortcut, send terminal input, edit a draft or answer a
-permission request with that press. Fresh presses follow the usual rules, including the Escape guard (R-REG31). Leave
-mouse input alone. This applies to keys Farhelm handles. It cannot prevent actions macOS or an input method already
-took.
+capture and Escape’s existing priorities (R-2P4J5). Do not run a shortcut, send terminal input, edit a draft, or answer
+a permission request or a form with that press. Fresh presses follow the usual rules, including the Escape guard
+(R-REG31). Leave mouse input alone. This applies to keys Farhelm handles. It cannot prevent actions macOS or an input
+method already took.
 
 A fresh modifier gesture cannot cancel a prompt already draining its last buffer for sending. Ordinary typing stays live
 in hands-free mode. A chord there cancels only the pending stop. A lone modifier stops hands-free recording on release,
@@ -235,12 +237,15 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_tab_switch_disarms_pend
 Check for room under the 32-attachment limit (R-PRYFD) before opening the microphone. After upload, add the WAV as a
 removable chip and insert the preamble without replacing draft text. Auto-send only if the editor was empty, no history
 walk, other attachment or unfinished upload is present (R-F8PMQ), the same live surface is visible and ready to send and
-no focus-taking layer or permission request is present (R-N40W8). Otherwise keep the prompt as a draft. Respect parked
-and closed surface rules (R-CZFGC) and the usual prompt and attachment bounds. If the user started composing marked text
-during upload, leave the composition intact and explain that only the WAV was attached. Submit directly as a user
-prompt. Even a preamble of `/clear` must never dispatch a built-in command (R-QHC43, R-P8XKC).
+no focus-taking layer, permission request (R-N40W8) or waiting form (R-YC4WY, open or put away) is present. Otherwise
+keep the prompt as a draft. Respect parked and closed surface rules (R-CZFGC) and the usual prompt and attachment
+bounds. If the user started composing marked text during upload, leave the composition intact and explain that only the
+WAV was attached. Submit directly as a user prompt. Even a preamble of `/clear` must never dispatch a built-in command
+(R-QHC43, R-P8XKC).
 
-enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_checks_attachment_slots_before_capture,
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_dictated_prompt_stays_a_draft_while_a_form_waits,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_checks_attachment_slots_before_capture,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_sends_clear_as_a_prompt,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_during_an_ask_only_prepares_the_draft,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::voice_appends_to_a_late_draft,

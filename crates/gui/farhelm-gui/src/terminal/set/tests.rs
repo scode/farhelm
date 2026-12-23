@@ -5461,6 +5461,59 @@ fn session_shortcuts_ignore_a_composing_direct_agent_editor(cx: &mut TestAppCont
     }
 }
 
+/// Why: a form's text field stands where the prompt editor was, and its keys belong to an input method that composes in
+/// it just as much (R-DKAHM, R-M0DN7, R-VDCN9). A check that only knew the editor would switch tabs, or open Rename, in
+/// the middle of a word.
+///
+/// Specified: with a form's text field focused and composing `日本`, the next-tab, Rename and Delete chords do nothing.
+/// After the commit the Rename chord opens Rename, and the next-tab chord shows t1.
+#[gpui::test]
+fn shortcuts_ignore_a_composing_form(cx: &mut TestAppContext) {
+    let (_, next) = tab_chords();
+    let (mut window, agents) = open_direct(cx, &["t1"]);
+    attach_direct(&mut window, &agents, 0);
+    let shell = window.stream_of(Some("t1"));
+    window.go_live(shell, "shell");
+    let view = open_form(&mut window, &agents, asked_for_text("q1"));
+    let field = window.cx.update(|_, cx| {
+        view.read(cx)
+            .question_input_state()
+            .expect("the premise: the form drew its text field")
+    });
+    window.cx.update(|window, cx| {
+        assert!(
+            field.focus_handle(cx).is_focused(window),
+            "the premise: the field has focus"
+        );
+        field.compose_for_test(Some("日本"), window, cx);
+        assert!(field.is_composing(window, cx), "the premise: composing");
+    });
+    keys(window.cx, next);
+    assert_eq!(window.chosen(), None, "the tab stays");
+    for chord in [
+        crate::actions::RENAME_SESSION_CHORD,
+        crate::actions::DELETE_SESSION_CHORD,
+    ] {
+        keys(window.cx, chord);
+        assert!(!test_support::any_open(window.cx), "{chord} opened nothing");
+    }
+    window.cx.update(|window, cx| {
+        assert!(
+            field.is_composing(window, cx),
+            "the composition is still the user's"
+        );
+        field.compose_for_test(None, window, cx);
+    });
+    keys(window.cx, crate::actions::RENAME_SESSION_CHORD);
+    assert!(
+        test_support::any_open(window.cx),
+        "the control: after the commit the chord works"
+    );
+    keys(window.cx, "escape");
+    keys(window.cx, next);
+    assert_eq!(window.chosen().as_deref(), Some("t1"));
+}
+
 /// Why this matters: a table's Copy table button is drawn inside the transcript but comes before it in the Tab order, so
 /// that the transcript stays one Shift+Tab from the prompt editor (R-7Q1B1). GPUI orders stops across the whole window.
 /// A way of doing that which works for the surface alone can still send Tab from the editor to the other end of the
@@ -5877,6 +5930,79 @@ fn agent_answers(
     agent_says(window, agents, index, outputs);
 }
 
+/// A form with one required text field.
+fn asked_for_text(request_id: &str) -> farhelm_proto::direct_agent::QuestionRequest {
+    use farhelm_proto::direct_agent::{QuestionField, QuestionFieldKind, QuestionRequest};
+    QuestionRequest {
+        request_id: request_id.into(),
+        message: "What should the branch be called?".into(),
+        title: None,
+        description: None,
+        fields: vec![QuestionField {
+            id: "f1".into(),
+            title: "Name".into(),
+            description: None,
+            required: true,
+            kind: QuestionFieldKind::Text {
+                min_length: None,
+                max_length: None,
+                format: None,
+                default: None,
+            },
+        }],
+        tool_call: None,
+        requested_at_ms: None,
+    }
+}
+
+/// Have session a's live agent ask `form` in a running turn, with its prompt editor focused and left alone for long
+/// enough that the form opens by itself, and move into the form's text field. Returns the surface.
+fn open_form(
+    window: &mut Window<'_>,
+    agents: &OpenedAgents,
+    form: farhelm_proto::direct_agent::QuestionRequest,
+) -> Entity<crate::direct_agent::DirectAgentView> {
+    use crate::direct_agent::view::{ASK_GUARD, question_dock::IDLE_AFTER};
+    use farhelm_proto::direct_agent::DirectAgentOutput;
+    let set = window.set();
+    let view = window.cx.update(|_, cx| {
+        set.read(cx)
+            .main()
+            .direct_agent()
+            .cloned()
+            .expect("the premise: the main surface is the direct-agent view")
+    });
+    choose_direct(window, &view);
+    agent_says(
+        window,
+        agents,
+        0,
+        vec![DirectAgentOutput::TurnStarted {
+            turn: 1,
+            started_at_ms: 0,
+        }],
+    );
+    test_support::show_next_frame(window.cx);
+    test_support::advance(window.cx, IDLE_AFTER);
+    agent_says(
+        window,
+        agents,
+        0,
+        vec![DirectAgentOutput::QuestionRequested(form)],
+    );
+    test_support::show_next_frame(window.cx);
+    test_support::advance(window.cx, ASK_GUARD);
+    keys(window.cx, "tab");
+    assert!(
+        window.cx.update(|window, cx| view
+            .read(cx)
+            .question_input_state()
+            .is_some_and(|field| field.focus_handle(cx).is_focused(window))),
+        "the premise: the form opened and its text field has focus"
+    );
+    view
+}
+
 /// The agent moving to ready, live.
 fn ready() -> farhelm_proto::direct_agent::DirectAgentOutput {
     farhelm_proto::direct_agent::DirectAgentOutput::PhaseChanged {
@@ -6027,6 +6153,64 @@ fn a_prompt_on_its_way_settles_while_another_session_is_open(cx: &mut TestAppCon
     );
 }
 
+/// Why: an answer to a form is submitted work like a prompt (R-CZFGC). Dropped with its surface, nothing would tell the
+/// user whether the agent got it, and what they wrote would be gone if it did not.
+///
+/// Specified: with an answer on its way, a click on b's row leaves a's stream attached. The form's settlement closes it
+/// while b is open, and nothing is sent again.
+#[gpui::test]
+fn an_answer_on_its_way_settles_while_another_session_is_open(cx: &mut TestAppContext) {
+    use farhelm_proto::direct_agent::{
+        AnsweredField, DirectAgentInput, DirectAgentOutput, QuestionOutcome, QuestionValue,
+    };
+    let (mut window, agents) = open_direct(cx, &[]);
+    attach_direct(&mut window, &agents, 0);
+    let form = asked_for_text("q1");
+    let view = open_form(&mut window, &agents, form.clone()).downgrade();
+    sent_inputs(&agents, 0);
+    window.cx.simulate_keystrokes("a b enter");
+    settle(window.cx);
+    let sent = sent_inputs(&agents, 0);
+    assert!(
+        matches!(&sent[..], [DirectAgentInput::RespondQuestion { request_id, .. }] if request_id == "q1"),
+        "{sent:?}"
+    );
+
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert!(still_holds(&mut window, &view));
+    assert_eq!(
+        agents.borrow_mut()[0].0.phase(),
+        FakePhase::Attached,
+        "a's stream stays attached while the answer is on its way"
+    );
+    agent_says(
+        &mut window,
+        &agents,
+        0,
+        vec![DirectAgentOutput::QuestionResolved {
+            request_id: "q1".into(),
+            message: form.message.clone(),
+            outcome: QuestionOutcome::Answered {
+                title: None,
+                description: None,
+                fields: vec![AnsweredField {
+                    field: form.fields[0].clone(),
+                    value: Some(QuestionValue::Text { text: "ab".into() }),
+                }],
+            },
+            tool_call: None,
+            resolved_at_ms: None,
+        }],
+    );
+    assert_eq!(
+        agents.borrow_mut()[0].0.phase(),
+        FakePhase::Closed,
+        "a settled answer lets the stream go"
+    );
+    assert_eq!(sent_inputs(&agents, 0), [], "never resent");
+}
+
 /// Why: a parked surface stays attached with its waiting request, so nothing about the request changes while the user
 /// looks at another session. Its guard used to run out there, and an Enter on return could approve a request before the
 /// bar was back on screen (R-N40W8, R-K1HWE).
@@ -6078,6 +6262,156 @@ fn a_parked_surfaces_waiting_request_gets_a_new_guard_on_return(cx: &mut TestApp
             option_id: "o-once".into(),
         }]
     );
+}
+
+/// Why: whether a session's surface is parked or built anew on a switch is Farhelm's own business, so a waiting form has
+/// to behave the same either way (R-YC4WY). A review found that a parked surface remembered having left the form a strip,
+/// and the form never opened for a user who came back to it with an empty editor.
+///
+/// Spec: with a prompt on its way that keeps a's surface parked, a form that a draft held back opens in the first frame
+/// after the draft is gone and the user has been to b and back.
+#[gpui::test]
+fn a_parked_surface_decides_again_whether_its_form_opens(cx: &mut TestAppContext) {
+    assert!(form_is_open_after_parking(true, cx));
+}
+
+/// Why: deciding again on return must not undo what the user decided. Someone who put the form away to look something up
+/// in another session would find it over their editor again (R-YC4WY).
+///
+/// Spec: as above, but the form opened by itself and was put away with Escape. It is still a strip on return.
+#[gpui::test]
+fn a_form_put_away_before_parking_stays_put_away(cx: &mut TestAppContext) {
+    assert!(!form_is_open_after_parking(false, cx));
+}
+
+/// Why: a form the user took up with a click wasn't recorded as taken up. Coming back then judged again whether it opens,
+/// and with a prompt waiting to be put back in the editor it closed, still holding the keys: no form, no editor, and an
+/// Answer button that did nothing (R-YC4WY, R-40VYY).
+///
+/// Spec: a form opened by itself and the user clicked into it. The host refused an earlier prompt meanwhile, which waits
+/// for the editor. After a visit to session b the form is open and has focus.
+#[gpui::test]
+fn a_form_taken_up_by_a_click_is_open_after_parking(cx: &mut TestAppContext) {
+    use crate::direct_agent::view::question_dock::DOCK_BODY_ID;
+    a_form_taken_up_survives_parking(|cx| click(cx, DOCK_BODY_ID), cx);
+}
+
+/// Why: as above, for the other way in that wasn't recorded. A click on Submit takes the form up even where clicks don't
+/// move focus, and an answer that isn't ready is never sent, so sending didn't record it either.
+///
+/// Spec: as above, with a click on Submit while the required answer is missing.
+#[gpui::test]
+fn a_form_taken_up_by_a_refused_submit_is_open_after_parking(cx: &mut TestAppContext) {
+    use crate::direct_agent::view::question_dock::DOCK_ACT_ID;
+    a_form_taken_up_survives_parking(
+        |cx| {
+            cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+            let submit = format!("{DOCK_ACT_ID}-submit");
+            let at = test_support::frame(cx)
+                .into_iter()
+                .find(|node| {
+                    node.element_id
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with(&submit))
+                })
+                .expect("the premise: Submit is drawn")
+                .bounds
+                .center();
+            cx.simulate_click(at, gpui::Modifiers::none());
+        },
+        cx,
+    );
+}
+
+/// Open a form by itself in session a, take it up with `take_up`, have the host refuse the prompt still on its way, so
+/// that it waits for the editor and parks the surface, and go to b and back. The form has to be open and in use.
+///
+/// NOTE: the bugs these guard against show as a test that times out, not as a failed assertion. With neither the form nor
+/// the editor on screen, the window never settled.
+fn a_form_taken_up_survives_parking(
+    take_up: impl FnOnce(&mut VisualTestContext),
+    cx: &mut TestAppContext,
+) {
+    use crate::direct_agent::view::{
+        ASK_GUARD,
+        question_dock::{DOCK_ID, IDLE_AFTER},
+    };
+    use farhelm_proto::direct_agent::DirectAgentOutput;
+
+    let (mut window, agents, view) = sent_while_starting(cx);
+    test_support::advance(window.cx, IDLE_AFTER);
+    let form = DirectAgentOutput::QuestionRequested(asked_for_text("q1"));
+    agent_says(&mut window, &agents, 0, vec![form]);
+    test_support::show_next_frame(window.cx);
+    assert!(
+        drawn(window.cx, DOCK_ID),
+        "the premise: it opened by itself"
+    );
+    test_support::advance(window.cx, ASK_GUARD);
+    take_up(window.cx);
+    settle(window.cx);
+    let in_use = |window: &mut Window<'_>| {
+        let view = view.upgrade().expect("the surface is still held");
+        window
+            .cx
+            .update(|_, cx| view.read(cx).question_input_state().is_some())
+    };
+    assert!(in_use(&mut window), "the premise: it was taken up");
+    let refused = {
+        let view = view.upgrade().expect("the surface is still held");
+        window.cx.update(|_, cx| DirectAgentOutput::PromptRefused {
+            prompt_id: view.read(cx).in_flight_ids().remove(0),
+            text: "Input refused".into(),
+        })
+    };
+    agent_says(&mut window, &agents, 0, vec![refused]);
+
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert!(
+        still_holds(&mut window, &view),
+        "the premise: b is open and a's surface is parked with the prompt"
+    );
+    click(window.cx, "session-row-a");
+    settle(window.cx);
+    assert!(drawn(window.cx, DOCK_ID));
+    assert!(in_use(&mut window));
+}
+
+/// Leave session a with a form waiting as a strip and its surface parked, come back, and return whether the first frame
+/// has the form open. It is a strip because a draft since cleared held it back (`held_back`), or because the user put it
+/// away with Escape.
+fn form_is_open_after_parking(held_back: bool, cx: &mut TestAppContext) -> bool {
+    use crate::direct_agent::view::question_dock::{DOCK_ID, IDLE_AFTER};
+    use farhelm_proto::direct_agent::DirectAgentOutput;
+
+    let (mut window, agents, view) = sent_while_starting(cx);
+    if held_back {
+        keys(window.cx, "x");
+    }
+    test_support::advance(window.cx, IDLE_AFTER);
+    let form = DirectAgentOutput::QuestionRequested(asked_for_text("q1"));
+    agent_says(&mut window, &agents, 0, vec![form]);
+    test_support::show_next_frame(window.cx);
+    assert_eq!(
+        drawn(window.cx, DOCK_ID),
+        !held_back,
+        "the premise: only a draft holds the form back"
+    );
+    keys(window.cx, if held_back { "backspace" } else { "escape" });
+    test_support::advance(window.cx, IDLE_AFTER);
+    settle(window.cx);
+    assert!(!drawn(window.cx, DOCK_ID), "the premise: a strip");
+
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert!(
+        still_holds(&mut window, &view),
+        "the premise: b is open and a's surface is parked"
+    );
+    click(window.cx, "session-row-a");
+    settle(window.cx);
+    drawn(window.cx, DOCK_ID)
 }
 
 /// Why: a parked surface usually comes back showing what it showed before, so Escape used to count that as on screen

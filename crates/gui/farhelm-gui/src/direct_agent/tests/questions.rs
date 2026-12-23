@@ -1,0 +1,2120 @@
+//! A form the agent waits on, as the user meets it: what opens it, which keys are its own, what it sends and what is
+//! left of it afterwards.
+//!
+//! What the form makes of an answer is the pure model's and is tested there (`question.rs`). These tests go through the
+//! drawn view, since the rules here are about what was on screen, where focus was and how long ago.
+
+use farhelm_proto::direct_agent::{
+    AnsweredField, DirectAgentOutput as Event, QuestionAction, QuestionAnswer, QuestionField,
+    QuestionFieldKind, QuestionOutcome, QuestionRequest, QuestionValue, StopReason, ToolBody,
+    ToolKind, ToolOutcome,
+};
+use gpui::Role;
+
+use super::super::question::tests::{
+    answer, batch, choice, chose, coffee, many, optional, request, text, whole, wrote,
+};
+use super::super::transcript::Transcript;
+use super::super::view::question_dock::{
+    DOCK_ACT_ID, DOCK_BODY_ID, DOCK_BOTH_ID, DOCK_GO_ID, DOCK_ID, DOCK_INPUT_ID, DOCK_PROBLEM_ID,
+    DOCK_ROW_ID, DOCK_TABS_ID, IDLE_AFTER, QUESTION_FIRST_TEXT, STOP_TURN_ID,
+};
+use super::work::drawn;
+use super::*;
+
+const ANSWER_ID: &str = "direct-agent-question-answer";
+const MINIMIZE_ID: &str = "direct-agent-question-minimize";
+
+/// `snapshot` with `questions` waiting, in the order asked.
+fn asking(snapshot: Event, questions: Vec<QuestionRequest>) -> Event {
+    let Event::Snapshot(mut snapshot) = snapshot else {
+        panic!("asking() takes a snapshot");
+    };
+    snapshot.pending_questions = questions;
+    Event::Snapshot(snapshot)
+}
+
+/// A form that stopped waiting without an answer. `outcome` says how.
+pub(crate) fn settled(request: &QuestionRequest, outcome: QuestionOutcome) -> Event {
+    Event::QuestionResolved {
+        request_id: request.request_id.clone(),
+        message: request.message.clone(),
+        outcome,
+        tool_call: request.tool_call.clone(),
+        resolved_at_ms: Some(ORIGIN),
+    }
+}
+
+/// A wall clock time for the events' examples. Zero would read as unknown.
+const ORIGIN: u64 = 1_000_000;
+
+/// What the supervisor makes of `values`, one per field of `request`.
+pub(crate) fn answered_with(
+    request: &QuestionRequest,
+    values: Vec<Option<QuestionValue>>,
+) -> Event {
+    assert_eq!(request.fields.len(), values.len(), "a value for each field");
+    settled(
+        request,
+        QuestionOutcome::Answered {
+            title: request.title.clone(),
+            description: request.description.clone(),
+            fields: request
+                .fields
+                .iter()
+                .cloned()
+                .zip(values)
+                .map(|(field, value)| AnsweredField { field, value })
+                .collect(),
+        },
+    )
+}
+
+/// Where a screenshot has the user in the form that waits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Staged {
+    /// Just opened, with nothing picked.
+    Opened,
+    /// On the first field with its second option picked, and `text` in the second field.
+    Both(&'static str),
+    /// The third field of [`export_batch`] with two of its options picked, after an answered first and a skipped
+    /// second.
+    Several,
+    /// The review of that batch.
+    Review,
+}
+
+/// Take up the form that waits and leave it where `at` says, for a screenshot. The keys and clicks that lead there have
+/// tests of their own.
+pub(crate) fn stage_form(
+    view: &Entity<DirectAgentView>,
+    at: Staged,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    view.update(cx, |view, cx| {
+        view.stage_form(
+            |form| match at {
+                Staged::Opened => {}
+                Staged::Both(text) => {
+                    form.pick(1);
+                    form.set_typed(1, text.into());
+                }
+                Staged::Several | Staged::Review => {
+                    form.pick(1);
+                    form.go_to(2);
+                    form.pick(0);
+                    form.pick(1);
+                    if at == Staged::Review {
+                        form.go_to(4);
+                        form.pick(1);
+                        form.review();
+                    }
+                }
+            },
+            window,
+            cx,
+        );
+    });
+    // Pictures are drawn without ever being shown, so nothing that waits for a shown frame happens in them. The steps
+    // scroll to the current one then, once they have been drawn.
+    window.draw(cx).clear(cx);
+    view.update(cx, |view, _| view.reveal_staged_step());
+}
+
+/// The approved small form with the words of the reference's single question, so the two can be held side by side.
+pub(crate) fn export_format(request_id: &str) -> QuestionRequest {
+    let mut format = optional(choice(
+        "format",
+        "Which format should the export use?",
+        &["CSV", "JSON", "TSV"],
+    ));
+    describe(
+        &mut format,
+        &[
+            "Opens directly in spreadsheets.",
+            "Keeps types and nested fields.",
+            "Avoids quoting commas in addresses.",
+        ],
+    );
+    request(request_id, vec![format, optional(text("other", "Other"))])
+}
+
+/// The same shape as Antigravity really sends it: its recommendation and explanation are part of each label, and only
+/// prose says what the text belongs to.
+pub(crate) fn drink(request_id: &str) -> QuestionRequest {
+    let mut other = optional(text("q1_other", "Other"));
+    other.description = Some("A custom answer to: Which drink would you like?".into());
+    request(
+        request_id,
+        vec![
+            optional(choice(
+                "q1",
+                "Which drink would you like?",
+                &[
+                    "Coffee (Recommended) — Rich, roasted and full of caffeine",
+                    "Tea — Light, aromatic infusion",
+                    "Water — Plain and refreshing",
+                ],
+            )),
+            other,
+        ],
+    )
+}
+
+/// Three questions asked at once, as Antigravity sends them: six fields, none required, with a text field after each
+/// choice.
+pub(crate) fn export_batch(request_id: &str) -> QuestionRequest {
+    let other = |id: &str, about: &str| {
+        let mut field = optional(text(id, "Other"));
+        field.description = Some(format!("A custom answer to: {about}"));
+        field
+    };
+    request(
+        request_id,
+        vec![
+            optional(choice(
+                "q1",
+                "Where should the export appear?",
+                &["Downloads", "Project folder"],
+            )),
+            other("q1_other", "Where should the export appear?"),
+            optional(many(
+                "q2",
+                "Which formats should be available?",
+                &["CSV", "JSON", "TSV"],
+            )),
+            other("q2_other", "Which formats should be available?"),
+            optional(choice(
+                "q3",
+                "How should dates appear in the export?",
+                &["ISO 8601", "Local format"],
+            )),
+            other("q3_other", "How should dates appear in the export?"),
+        ],
+    )
+}
+
+/// Give a choice's options their descriptions, in order.
+fn describe(field: &mut QuestionField, texts: &[&str]) {
+    let QuestionFieldKind::Choice { options, .. } = &mut field.kind else {
+        panic!("only a choice has options to describe");
+    };
+    for (option, text) in options.iter_mut().zip(texts) {
+        option.description = Some((*text).into());
+    }
+}
+
+/// One response the view sent: the form, the action and the answers. The submission's own ID is random.
+#[derive(Debug, PartialEq)]
+struct Response(String, QuestionAction, Vec<QuestionAnswer>);
+
+fn submitted(request_id: &str, answers: Vec<QuestionAnswer>) -> Response {
+    Response(request_id.into(), QuestionAction::Submit, answers)
+}
+
+impl<'a> Harness<'a> {
+    /// A view with a turn running and focus in the empty editor, left alone for long enough that a form may open.
+    fn waiting(cx: &'a mut TestAppContext) -> Self {
+        let mut h = harness(cx);
+        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        h.choose();
+        assert!(h.editor_focused(), "the premise: the editor has focus");
+        advance(h.cx, IDLE_AFTER);
+        h
+    }
+
+    /// The agent asks, and the frame that has the form (or its strip) is shown.
+    fn ask(&mut self, request: QuestionRequest) {
+        self.send(Event::QuestionRequested(request));
+        self.present();
+    }
+
+    /// [`Self::ask`], with the form open by itself and its guard over.
+    fn ask_open(&mut self, request: QuestionRequest) {
+        self.ask(request);
+        assert!(self.dock_drawn(), "the premise: the form opened");
+        advance(self.cx, ASK_GUARD);
+    }
+
+    fn dock_drawn(&mut self) -> bool {
+        self.has_element(DOCK_ID)
+    }
+
+    /// The responses sent since the last call, all of them through the live attachment, and the last one's submission.
+    fn responses(&mut self) -> (Vec<Response>, String) {
+        let mut submission = String::new();
+        let responses = self
+            .sent()
+            .into_iter()
+            .map(|(input, delivered)| {
+                assert!(delivered);
+                let DirectAgentInput::RespondQuestion {
+                    request_id,
+                    submission_id,
+                    action,
+                    content,
+                } = input
+                else {
+                    panic!("not a response to a form: {input:?}");
+                };
+                assert!(uuid::Uuid::parse_str(&submission_id).is_ok());
+                submission = submission_id;
+                Response(request_id, action, content)
+            })
+            .collect();
+        (responses, submission)
+    }
+
+    /// The supervisor did not take the answer sent as `submission`.
+    fn refuse_answer(&mut self, request_id: &str, submission: &str, why: &str) {
+        self.send(Event::QuestionResponseRefused {
+            request_id: request_id.into(),
+            submission_id: submission.into(),
+            text: why.into(),
+        });
+        self.present();
+    }
+
+    /// The control whose id starts with `id`, in a fresh frame. A button that sends has its drawing in its id, which
+    /// changes with every new guard.
+    fn control(&mut self, id: &str) -> Option<gpui::DriverNode> {
+        test_support::frame(self.cx).into_iter().find(|node| {
+            matches!(
+                node.role,
+                Some(Role::Button | Role::RadioButton | Role::CheckBox)
+            ) && node
+                .element_id
+                .as_deref()
+                .is_some_and(|have| have.starts_with(id))
+        })
+    }
+
+    /// Click it where the user sees it.
+    fn click_control(&mut self, id: &str) {
+        let control = self
+            .control(id)
+            .unwrap_or_else(|| panic!("{id} was not drawn"));
+        self.click_at(control.bounds.center());
+    }
+
+    fn act(name: &str) -> String {
+        format!("{DOCK_ACT_ID}-{name}")
+    }
+
+    /// Tab until the control whose id starts with `id` has focus, as someone without a mouse gets there.
+    fn tab_to(&mut self, id: &str) {
+        for _ in 0..20 {
+            if self.control(id).is_some_and(|node| node.flags.focused) {
+                return;
+            }
+            keys(self.cx, "tab");
+        }
+        panic!("Tab never reached {id}");
+    }
+
+    /// Give the pane this size and settle.
+    fn size_pane(&mut self, width: f32, height: f32) {
+        let pane = self.pane.clone();
+        self.cx.update(|_, cx| {
+            pane.update(cx, |pane, cx| {
+                pane.width = px(width);
+                pane.height = px(height);
+                cx.notify();
+            });
+        });
+        settle(self.cx);
+    }
+
+    /// Whether all of the element `id` is in view.
+    fn whole(&mut self, id: &str) -> bool {
+        let frame = test_support::frame(self.cx);
+        let node = frame
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("{id} was not drawn"));
+        node.visible_bounds == node.bounds
+    }
+
+    /// The labels of the chosen options on screen.
+    fn chosen(&mut self) -> Vec<String> {
+        test_support::frame(self.cx)
+            .into_iter()
+            .filter(|node| node.toggled == Some(gpui::Toggled::True))
+            .filter(|node| {
+                node.element_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with(DOCK_ROW_ID))
+            })
+            .filter_map(|node| node.label.map(|label| label.to_string()))
+            .collect()
+    }
+
+    /// The activity line without the marks that only steer drawing.
+    fn status(&mut self) -> String {
+        self.activity_painted()
+            .chars()
+            .filter(|mark| !matches!(mark, '\u{2066}'..='\u{2069}'))
+            .collect()
+    }
+
+    /// What the form says under its answers.
+    fn note(&mut self) -> Option<String> {
+        self.exposed("direct-agent-question-status")
+            .and_then(|(_, words)| words)
+    }
+
+    /// Why Enter kept the draft.
+    fn send_refusal(&mut self) -> Option<String> {
+        test_support::label(self.cx, REFUSAL_ID)
+    }
+
+    fn draft_text(&mut self) -> String {
+        self.read(|view, cx| view.draft(cx)).unwrap_or_default()
+    }
+
+    /// Hide the surface as a tab in front of it does, or bring it back with focus in the same frame, as a click on its
+    /// tab does.
+    fn show_tab(&mut self, shown: bool) {
+        let (view, pane) = (self.view.clone(), self.pane.clone());
+        self.cx.update(|window, cx| {
+            if !shown {
+                view.update(cx, DirectAgentView::tab_hidden);
+            }
+            pane.update(cx, |pane, cx| {
+                pane.shown = shown;
+                cx.notify();
+            });
+            if shown {
+                let handle = view.read(cx).focus_handle().clone();
+                focus::choose_terminal(&handle, &focus::Mark::take(cx), window, cx);
+            }
+        });
+        settle(self.cx);
+        self.present();
+    }
+}
+
+// ---- Opening -------------------------------------------------------------------------------------------------------
+
+/// Why: this is the whole point of the interface: a question that comes while the user waits is answered with a few
+/// keys, and the transcript keeps what was asked and said.
+///
+/// Spec: with the empty editor focused and idle, a form opens in its place without taking focus. The line names it and
+/// the agent and counts nothing else. Down and Space pick the second option, which sends nothing. Enter after the guard
+/// submits it by its ID and locks the form. Once settled, the form is gone, the editor has focus again, and one row
+/// holds question and answer.
+#[gpui::test]
+fn a_question_is_answered_in_the_editors_place(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    let asked = coffee("q1");
+    h.ask(asked.clone());
+    assert!(h.dock_drawn());
+    assert!(h.editor_focused(), "a form takes no focus by itself");
+    assert_eq!(h.status(), "◆ Question · Antigravity (Farhelm)");
+
+    keyboard(&mut h, "down", false);
+    keyboard(&mut h, "space", false);
+    assert_eq!(h.chosen(), ["Cappuccino"]);
+    assert!(!h.editor_focused());
+    assert!(h.sent().is_empty(), "choosing sends nothing");
+    keyboard(&mut h, "enter", false);
+    assert!(h.sent().is_empty(), "nothing goes out within the guard");
+    advance(h.cx, ASK_GUARD);
+    keyboard(&mut h, "enter", false);
+    assert_eq!(
+        h.responses().0,
+        [submitted("q1", vec![answer("drink", chose(1))])]
+    );
+    assert_eq!(h.note().as_deref(), Some("Sending…"));
+    keyboard(&mut h, "enter", false);
+    assert!(h.sent().is_empty(), "it is sent once");
+
+    h.send(answered_with(&asked, vec![Some(chose(1)), None]));
+    h.present();
+    assert!(!h.dock_drawn());
+    assert!(h.editor_focused());
+    let (_, labels) = h.painted();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == "Which drink would you like? → Cappuccino"),
+        "{labels:?}"
+    );
+}
+
+/// Why: R-QTNR6 and the draft rule. A form must never land under fingers that are doing something else, and one that
+/// waited politely must not jump in later.
+///
+/// Spec: with a draft, with the editor used less than the idle time ago, with focus outside the editor and with a
+/// permission request waiting, the form is only counted on the activity line. Clearing the draft, waiting, focusing the
+/// editor or answering the permission opens nothing. `Answer` opens it, on its options, and Minimize puts it back.
+#[gpui::test]
+fn a_form_that_would_interrupt_stays_a_strip_until_it_is_opened(cx: &mut TestAppContext) {
+    enum Doing {
+        Drafting,
+        JustTyped,
+        Elsewhere,
+        Permission,
+    }
+    for doing in [
+        Doing::Drafting,
+        Doing::JustTyped,
+        Doing::Elsewhere,
+        Doing::Permission,
+    ] {
+        let mut app = cx.new_app();
+        let mut h = Harness::waiting(&mut app);
+        match doing {
+            Doing::Drafting => {
+                h.type_in("half a thought");
+                advance(h.cx, IDLE_AFTER);
+            }
+            Doing::JustTyped => {
+                h.type_in("x");
+                keys(h.cx, "backspace");
+            }
+            Doing::Elsewhere => {
+                let after = h.pane.clone();
+                h.cx.update(|window, cx| {
+                    let after = after.read(cx).after.clone();
+                    focus::focus_control(&after, &focus::Mark::take(cx), window, cx);
+                });
+                settle(h.cx);
+                assert!(!h.editor_focused(), "the premise: focus is elsewhere");
+            }
+            Doing::Permission => {
+                h.send(Event::PermissionRequested(three_way_ask("r1", None)));
+                h.present();
+                advance(h.cx, IDLE_AFTER);
+            }
+        }
+        h.ask(coffee("q1"));
+        assert!(!h.dock_drawn());
+        let status = h.status();
+        assert!(status.starts_with("◆ Waiting for your answer"), "{status}");
+        match doing {
+            Doing::Drafting => {
+                assert_eq!(h.draft_text(), "half a thought");
+                keys(h.cx, "ctrl-c");
+            }
+            Doing::JustTyped => {}
+            Doing::Elsewhere => h.choose(),
+            Doing::Permission => {
+                assert!(status.contains("2 waiting"), "{status}");
+                assert!(h.control(ANSWER_ID).is_none(), "the permission comes first");
+                keyboard(&mut h, "n", false);
+                assert_eq!(h.sent(), [answered("r1", "o-no")]);
+                h.send(resolved("r1", "o-no"));
+            }
+        }
+        h.present();
+        advance(h.cx, IDLE_AFTER * 2);
+        h.present();
+        assert!(!h.dock_drawn(), "it decides once");
+
+        h.click_control(ANSWER_ID);
+        assert!(h.dock_drawn());
+        assert!(!h.editor_focused());
+        keyboard(&mut h, "down", false);
+        keyboard(&mut h, "space", false);
+        assert_eq!(h.chosen(), ["Cappuccino"]);
+        h.click_control(MINIMIZE_ID);
+        assert!(!h.dock_drawn());
+        assert!(h.editor_focused());
+        h.click_control(ANSWER_ID);
+        assert_eq!(h.chosen(), ["Cappuccino"], "minimizing keeps the answers");
+        assert!(h.sent().is_empty());
+        app.quit();
+    }
+}
+
+/// Why: a prompt begun just as a question arrives must stay that prompt. Losing its first letters, or reading its
+/// digits as answers and its Enter as a submission, would tell the agent something the user never said.
+///
+/// Spec: with the form open over the empty editor, `2` within the guard goes on to the editor. After the first letter
+/// the form is a strip again and stays one. The rest, digits after the guard included, is typed. Enter keeps the draft
+/// whole, says why and sends nothing. No option was picked.
+#[gpui::test]
+fn a_prompt_begun_as_a_form_arrives_stays_that_prompt(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask(coffee("q1"));
+    assert!(h.dock_drawn(), "the premise: the form opened");
+    assert!(
+        keyboard(&mut h, "2", false),
+        "within the guard a digit is typing"
+    );
+    h.type_in("use ");
+    h.present();
+    assert!(!h.dock_drawn());
+    advance(h.cx, ASK_GUARD);
+    assert!(keyboard(&mut h, "2", false), "and it still is");
+    h.type_in("2");
+    keyboard(&mut h, "enter", false);
+    h.present();
+    assert_eq!(h.draft_text(), "use 2");
+    assert_eq!(h.send_refusal().as_deref(), Some(QUESTION_FIRST_TEXT));
+    assert!(h.sent().is_empty());
+    h.click_control(ANSWER_ID);
+    assert_eq!(h.chosen(), Vec::<String>::new());
+    h.present();
+
+    h.click_control(&Harness::act("cancel"));
+    assert!(h.sent().is_empty(), "opening it began a new guard");
+    advance(h.cx, ASK_GUARD);
+    h.click_control(&Harness::act("cancel"));
+    assert_eq!(
+        h.responses().0,
+        [Response("q1".into(), QuestionAction::Cancel, Vec::new())]
+    );
+    h.send(settled(&coffee("q1"), QuestionOutcome::Cancelled));
+    h.present();
+    assert_eq!(h.send_refusal(), None, "the reason went with the question");
+    assert_eq!(h.draft_text(), "use 2");
+    assert!(h.editor_focused());
+}
+
+/// Why: text can reach the editor without a key, and a form left open over it would hide what the user now has there.
+///
+/// Spec: a second key pressed before any frame shows the first is typing too, and so is one from an input method. A
+/// file dropped on the pane makes the form a strip.
+#[gpui::test]
+fn whatever_fills_the_editor_puts_the_form_away(cx: &mut TestAppContext) {
+    let mut app = cx.new_app();
+    let mut h = Harness::waiting(&mut app);
+    h.ask_open(coffee("q1"));
+    // No native key: an input method committed it.
+    keys(h.cx, "2");
+    assert_eq!(h.draft_text(), "2");
+    assert!(!h.dock_drawn());
+    app.quit();
+
+    let mut app = cx.new_app();
+    let mut h = Harness::waiting(&mut app);
+    h.ask_open(coffee("q1"));
+    h.cx.update(|window, cx| {
+        let composer = h.view.read(cx).composer_state().expect("the editor");
+        composer.set_text("u".to_owned(), window, cx);
+        window.dispatch_event(keyboard_event("2", false), cx);
+        window.dispatch_event(keyboard_event("enter", false), cx);
+    });
+    settle(h.cx);
+    assert!(h.sent().is_empty());
+    assert!(!h.dock_drawn());
+    app.quit();
+
+    let mut app = cx.new_app();
+    let mut h = Harness::waiting(&mut app);
+    h.ask_open(coffee("q1"));
+    h.drop_file(&real_file());
+    h.present();
+    assert!(!h.dock_drawn());
+    app.quit();
+}
+
+/// Why: the maintainer's decision for a session that asked while the user was elsewhere: choosing it is the moment they
+/// wait for it, so its question should be open. What was typed there before leaving is not typing now.
+///
+/// Spec: a form that arrives behind another tab isn't decided there. With the empty editor focused by the switch back,
+/// it opens in the first frame, even right after typing, and its guard runs from that frame. With a draft it stays a
+/// strip.
+#[gpui::test]
+fn a_form_found_on_coming_back_opens_at_once(cx: &mut TestAppContext) {
+    for draft in ["", "later"] {
+        let mut app = cx.new_app();
+        let mut h = Harness::waiting(&mut app);
+        h.type_in("x");
+        keys(h.cx, "backspace");
+        h.type_in(draft);
+        h.show_tab(false);
+        h.send(Event::QuestionRequested(coffee("q1")));
+        advance(h.cx, ASK_GUARD * 2);
+        h.show_tab(true);
+        assert_eq!(h.dock_drawn(), draft.is_empty(), "{draft:?}");
+        if draft.is_empty() {
+            assert!(h.editor_focused());
+            keyboard(&mut h, "down", false);
+            keyboard(&mut h, "space", false);
+            keyboard(&mut h, "enter", false);
+            assert!(h.sent().is_empty(), "the time behind the tab doesn't count");
+            advance(h.cx, ASK_GUARD);
+            keyboard(&mut h, "enter", false);
+            assert_eq!(
+                h.responses().0,
+                [submitted("q1", vec![answer("drink", chose(1))])]
+            );
+        }
+        app.quit();
+    }
+}
+
+/// Why: looking at a shell tab isn't leaving the session, so a form that stayed a strip must not take the editor's place
+/// on the way back (R-YC4WY). Only another session makes that happen.
+///
+/// Spec: a form arrives over a draft and stays a strip. The draft goes, the user looks at another tab and comes back, and
+/// it is still a strip.
+#[gpui::test]
+fn another_tab_does_not_open_a_form_that_stayed_a_strip(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.type_in("x");
+    h.send(Event::QuestionRequested(coffee("q1")));
+    h.present();
+    assert!(!h.dock_drawn(), "the premise: a draft holds it back");
+    keys(h.cx, "backspace");
+    h.show_tab(false);
+    advance(h.cx, ASK_GUARD * 2);
+    h.show_tab(true);
+    h.present();
+    assert!(
+        h.editor_focused(),
+        "the premise: nothing else holds it back"
+    );
+    assert!(!h.dock_drawn());
+}
+
+// ---- Keys ----------------------------------------------------------------------------------------------------------
+
+/// Why: a long form is answered from the keyboard alone, and the review is there so nothing goes out unread. The key
+/// that led to it must not also send it.
+///
+/// Spec: digits pick, Enter goes on, and in a text box both type or go on. The steps' names and place show, and Skip
+/// and Review now where they apply. Enter in the review sends only after a new guard, all of it at once. The review
+/// names every field, says what was skipped and leads back to one with Edit.
+#[gpui::test]
+fn a_batch_is_answered_by_keyboard_and_reviewed_before_it_goes(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask_open(batch("q1"));
+    assert!(h.status().starts_with("◆ Questions"), "{}", h.status());
+    let (_, labels) = h.painted();
+    for label in [
+        "Question 1 of 5",
+        "Question 1: Which scope?",
+        "Question 5: How many rounds?",
+    ] {
+        assert!(labels.iter().any(|have| have == label), "{labels:?}");
+    }
+    assert!(h.control(&format!("{DOCK_GO_ID}-skip")).is_none());
+
+    // Required and empty: Enter stays and says so.
+    keyboard(&mut h, "enter", false);
+    let (_, labels) = h.painted();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == "This answer is required"),
+        "{labels:?}"
+    );
+    keyboard(&mut h, "2", false);
+    assert_eq!(h.chosen(), ["Large"]);
+    keyboard(&mut h, "enter", false);
+    // Several may be chosen, and a second press takes one back.
+    for key in ["1", "2", "3", "2"] {
+        keyboard(&mut h, key, false);
+    }
+    assert_eq!(h.chosen(), ["Parser", "Tests"]);
+    assert!(h.control(&format!("{DOCK_GO_ID}-review")).is_none());
+    keyboard(&mut h, "enter", false);
+    keyboard(&mut h, "1", false);
+    assert_eq!(h.chosen(), ["Yes"]);
+    assert!(
+        h.control(&format!("{DOCK_GO_ID}-review")).is_some(),
+        "what is left is optional"
+    );
+    keyboard(&mut h, "enter", false);
+    // The text box has the keys now, digits included.
+    h.type_in("2 of them");
+    let (texts, _) = h.painted();
+    let keys_now = "Esc Leave field · Enter Continue";
+    assert!(texts.iter().any(|text| text == keys_now), "{texts:?}");
+    keys(h.cx, "enter");
+    h.click_control(&format!("{DOCK_GO_ID}-skip"));
+    assert!(h.status().starts_with("◆ Review answers"), "{}", h.status());
+
+    keyboard(&mut h, "enter", false);
+    assert!(h.sent().is_empty(), "the review has to be seen first");
+    let (texts, labels) = h.painted();
+    for words in ["Skipped", "Submit answers ↵"] {
+        assert!(texts.iter().any(|have| have == words), "{texts:?}");
+    }
+    for words in ["Large", "Parser, Tests", "2 of them", "Edit Which areas?"] {
+        assert!(
+            labels.iter().any(|have| have == words),
+            "{words}: {labels:?}"
+        );
+    }
+    h.click_control(&format!("{DOCK_GO_ID}-edit-0"));
+    keyboard(&mut h, "1", false);
+    keyboard(&mut h, "enter", false);
+    h.present();
+    assert!(h.status().starts_with("◆ Review answers"), "{}", h.status());
+    advance(h.cx, ASK_GUARD);
+    keyboard(&mut h, "enter", false);
+    assert_eq!(
+        h.responses().0,
+        [submitted(
+            "q1",
+            vec![
+                answer("scope", chose(0)),
+                answer(
+                    "areas",
+                    QuestionValue::MultiChoice {
+                        options: vec!["opt-0".into(), "opt-2".into()]
+                    }
+                ),
+                answer("rename", QuestionValue::Boolean { value: true }),
+                answer("notes", wrote("2 of them")),
+            ]
+        )]
+    );
+}
+
+/// Why: R-ATSYP. Escape and Ctrl+C stop the turn everywhere else, and stopping withdraws the question the user is
+/// trying to put aside for a moment. The way to stop is still there, as a button that says so.
+///
+/// Spec: Escape leaves the form's text box, then makes the form a strip. In the empty editor under it, Escape takes
+/// back a queued prompt if the host has one and otherwise does nothing, and Ctrl+C does nothing. Stop turn cancels the
+/// turn, also from the open form.
+#[gpui::test]
+fn escape_and_ctrl_c_never_stop_a_turn_that_waits_on_a_form(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(holding(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        &["queued"],
+    ));
+    h.choose();
+    advance(h.cx, IDLE_AFTER);
+    h.ask_open(request("q1", vec![text("name", "Which name?")]));
+    keys(h.cx, "tab");
+    let in_box = |h: &mut Harness<'_>| {
+        let state = h.read(|view, _| view.question_input_state()).unwrap();
+        h.cx.update(|window, cx| state.focus_handle(cx).is_focused(window))
+    };
+    assert!(in_box(&mut h), "Tab moves into the form");
+    h.type_in("main");
+    keys(h.cx, "ctrl-c");
+    assert!(h.sent().is_empty());
+    press_shown(h.cx, "escape", false);
+    assert!(h.dock_drawn() && !in_box(&mut h));
+    press_shown(h.cx, "escape", false);
+    assert!(!h.dock_drawn());
+    assert!(h.editor_focused());
+    assert!(h.sent().is_empty());
+
+    press_shown(h.cx, "escape", false);
+    assert_eq!(h.sent(), [retract(1)]);
+    h.send(retracted(&[], 1, 1));
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.draft_text(), "", "the premise: the prompt was cleared");
+    press_shown(h.cx, "escape", false);
+    keys(h.cx, "ctrl-c");
+    assert!(h.sent().is_empty(), "nothing stops the turn");
+    h.click_control(STOP_TURN_ID);
+    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    h.click_control(ANSWER_ID);
+    h.click_control(STOP_TURN_ID);
+    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+}
+
+/// Why: a held key and an input method's commit were never aimed at the form (R-K1HWE). A held arrow may go on moving
+/// the highlight, since that decides nothing.
+///
+/// Spec: past the guard, repeats of Space, a digit and Enter pick and send nothing, and neither does a digit without a
+/// key of its own. Repeats of Down keep moving. An arrow held since before the form opened doesn't take it up.
+#[gpui::test]
+fn only_fresh_presses_of_real_keys_pick_and_send(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask_open(coffee("q1"));
+    keyboard(&mut h, "down", true);
+    assert!(h.editor_focused(), "a held arrow takes nothing up");
+    keyboard(&mut h, "down", false);
+    keyboard(&mut h, "down", true);
+    for key in ["space", "1", "enter"] {
+        keyboard(&mut h, key, true);
+    }
+    keys(h.cx, "1");
+    assert_eq!(h.chosen(), Vec::<String>::new());
+    assert!(h.sent().is_empty());
+    keyboard(&mut h, "space", false);
+    assert_eq!(h.chosen(), ["Tea"], "two steps down from the first");
+}
+
+// ---- What an answer needs -------------------------------------------------------------------------------------------
+
+/// Why: R-K1HWE. What ends the wait can't be taken back, so a press begun on something else, or on this button before
+/// anyone could read the form, must not do it.
+///
+/// Spec: each of Submit, Decline and Cancel question: a click within the guard does nothing, nor does a press that began
+/// within it and ended after. A whole click after it sends that action once. Only Submit carries answers.
+#[gpui::test]
+fn what_ends_the_wait_needs_a_whole_click_after_the_guard(cx: &mut TestAppContext) {
+    for (name, action) in [
+        ("submit", QuestionAction::Submit),
+        ("decline", QuestionAction::Decline),
+        ("cancel", QuestionAction::Cancel),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = Harness::waiting(&mut app);
+        h.ask(coffee("q1"));
+        h.click_control(&format!("{DOCK_ROW_ID}-0-0"));
+        h.click_control(&Harness::act(name));
+        assert!(h.sent().is_empty(), "{name}: within the guard");
+        let at = h.control(&Harness::act(name)).unwrap().bounds.center();
+        h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        advance(h.cx, ASK_GUARD);
+        h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert!(h.sent().is_empty(), "{name}: pressed within the guard");
+        h.click_control(&Harness::act(name));
+        let answers = match action {
+            QuestionAction::Submit => vec![answer("drink", chose(0))],
+            QuestionAction::Decline | QuestionAction::Cancel => Vec::new(),
+        };
+        assert_eq!(
+            h.responses().0,
+            [Response("q1".into(), action, answers)],
+            "{name}"
+        );
+        app.quit();
+    }
+}
+
+/// Why: R-YC4WY. The first press on a form that opened by itself moves focus into it, and the editor goes away at that
+/// moment. The controls once got a new identity from that, in the middle of the click, so the first click did nothing.
+///
+/// Spec: with focus in the editor and a form open and past its guard, one click on an option picks it and one click on
+/// Decline sends it, whether or not the platform's clicks focus buttons.
+#[gpui::test]
+fn the_first_click_on_a_form_counts(cx: &mut TestAppContext) {
+    for focuses in [true, false] {
+        let mut app = cx.new_app();
+        let mut h = Harness::waiting(&mut app);
+        h.cx.update(|_, cx| crate::focus::set_click_focuses_controls(focuses, cx));
+        h.ask_open(coffee("q1"));
+        h.click_control(&format!("{DOCK_ROW_ID}-0-1"));
+        assert_eq!(h.chosen().len(), 1, "clicks focus buttons: {focuses}");
+        app.quit();
+
+        let mut app = cx.new_app();
+        let mut h = Harness::waiting(&mut app);
+        h.cx.update(|_, cx| crate::focus::set_click_focuses_controls(focuses, cx));
+        h.ask_open(coffee("q1"));
+        h.click_control(&Harness::act("decline"));
+        assert_eq!(
+            h.responses().0,
+            [Response("q1".into(), QuestionAction::Decline, Vec::new())],
+            "clicks focus buttons: {focuses}"
+        );
+        app.quit();
+    }
+}
+
+/// Why: R-P8XKC. The line under the editor says that Enter sends and Escape cancels the turn. While a form waits
+/// neither is true, and a user who believed it would lose the turn or wonder where their prompt went.
+///
+/// Spec: with nothing else to show there, the hint is up during a turn, gone while a form waits, open or as a strip,
+/// and back once the form is settled.
+#[gpui::test]
+fn the_key_hint_goes_while_a_form_waits(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    let hinted = |h: &mut Harness<'_>| {
+        let (_, labels) = h.painted();
+        labels.iter().any(|label| label.contains("Enter sends"))
+    };
+    assert!(hinted(&mut h));
+    let asked = coffee("q1");
+    h.ask_open(asked.clone());
+    assert!(!hinted(&mut h), "open");
+    press_shown(h.cx, "escape", false);
+    assert!(!h.dock_drawn());
+    assert!(!hinted(&mut h), "as a strip");
+    h.send(settled(&asked, QuestionOutcome::Withdrawn));
+    assert!(hinted(&mut h), "settled");
+}
+
+/// Why: as for a permission request, whatever hid the form also hid what the next key would answer (R-K1HWE). Each of
+/// these used to be missed once for permissions.
+///
+/// Spec: with an option picked and the guard over, every cover starts the guard again once it is gone. The answers stay.
+#[gpui::test]
+fn a_cover_restarts_the_forms_guard(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+    for (name, cover) in [
+        ("veil", Cover::Veil),
+        ("dialog", Cover::Dialog),
+        ("inactive", Cover::Inactive),
+        ("pinned inactive", Cover::PinnedInactive),
+        ("tab", Cover::Tab),
+        ("approval card", Cover::ApprovalCard),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness_with(&mut app, vec![waiting(&[])]);
+        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        h.choose();
+        advance(h.cx, IDLE_AFTER);
+        h.ask_open(coffee("q1"));
+        keyboard(&mut h, "down", false);
+        keyboard(&mut h, "space", false);
+        let uncover = h.cover(cover);
+        advance(h.cx, ASK_GUARD * 2);
+        uncover(&mut h);
+        assert!(h.dock_drawn(), "{name}: the premise: the form is back");
+        keyboard(&mut h, "enter", false);
+        assert!(h.sent().is_empty(), "{name}: drawn but not shown yet");
+        h.present();
+        advance(h.cx, ASK_GUARD - Duration::from_millis(1));
+        keyboard(&mut h, "enter", false);
+        assert!(
+            h.sent().is_empty(),
+            "{name}: the guard runs its full length"
+        );
+        advance(h.cx, Duration::from_millis(1));
+        keyboard(&mut h, "enter", false);
+        assert_eq!(
+            h.responses().0,
+            [submitted("q1", vec![answer("drink", chose(1))])],
+            "{name}"
+        );
+        app.quit();
+    }
+}
+
+/// Why: a permission can be holding up a command, so it comes first (R-N40W8), but the form must neither vanish from
+/// the count nor lose what was entered.
+///
+/// Spec: a permission request that arrives over an open form takes its place and the line counts both. The permission's
+/// keys answer the permission. The form is a strip afterwards, with its answers.
+#[gpui::test]
+fn a_permission_request_takes_the_place_of_an_open_form(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask_open(coffee("q1"));
+    keyboard(&mut h, "1", false);
+    h.send(Event::PermissionRequested(three_way_ask("r1", None)));
+    h.present();
+    assert!(!h.dock_drawn());
+    assert!(test_support::drawn(h.cx, ASK_BAR_ID));
+    assert!(h.status().contains("2 waiting"), "{}", h.status());
+    assert!(
+        h.editor_focused(),
+        "focus is where the permission's keys work"
+    );
+    advance(h.cx, ASK_GUARD);
+    keyboard(&mut h, "2", false);
+    assert_eq!(h.sent(), [answered("r1", "o-always")]);
+    h.send(resolved("r1", "o-always"));
+    h.present();
+    assert!(!h.dock_drawn());
+    h.click_control(ANSWER_ID);
+    assert_eq!(h.chosen(), ["Espresso"]);
+}
+
+/// Why: a permission request comes at any moment, also while an input method still holds the last word, which no change
+/// event has reported. And a form that gave way must not later come back over a prompt the user has begun since.
+///
+/// Spec: text being composed in a form's text box when a permission request takes the form's place is in the form
+/// afterwards. A view made again for the session then shows the form as a strip, and it is still there when opened.
+#[gpui::test]
+fn a_form_put_away_keeps_what_was_being_composed_and_stays_away(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    let asked = request("q1", vec![text("name", "Which name?")]);
+    h.ask_open(asked.clone());
+    keys(h.cx, "tab");
+    h.type_in("a");
+    let state = h.read(|view, _| view.question_input_state()).unwrap();
+    h.cx.update(|window, cx| state.compose_for_test(Some("日本"), window, cx));
+    h.send(Event::PermissionRequested(three_way_ask("r1", None)));
+    h.present();
+    assert!(!h.dock_drawn());
+    h.send(resolved("r1", "o-always"));
+    h.present();
+    h.remount();
+    h.attach(asking(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        vec![asked],
+    ));
+    h.choose();
+    h.present();
+    assert!(!h.dock_drawn(), "it was put away");
+    h.click_control(ANSWER_ID);
+    let state = h.read(|view, _| view.question_input_state()).unwrap();
+    assert_eq!(h.read(|_, cx| state.text(cx).to_string()), "a日本");
+}
+
+/// Why: a click into a form takes it up as much as a key does. It wasn't recorded, so the view made for the session on
+/// coming back opened the form as if nobody had touched it, with the keys in an editor that isn't on screen (R-YC4WY).
+///
+/// Spec: with a form without options open by itself and a click in it, a view made again for the session has it open and
+/// in use, though nothing was entered. A click on an option would prove nothing, since a pick is an answer and is kept.
+#[gpui::test]
+fn a_form_taken_up_by_a_click_is_still_in_use_on_coming_back(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    let asked = request("q1", vec![text("name", "Which name?")]);
+    h.ask_open(asked.clone());
+    let in_use = |h: &mut Harness<'_>| h.read(|view, _| view.question_input_state().is_some());
+    assert!(!in_use(&mut h), "the premise: opening doesn't take it up");
+    test_support::click(h.cx, DOCK_BODY_ID);
+    h.present();
+    assert!(in_use(&mut h), "the premise: the click does");
+    h.remount();
+    h.attach(asking(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        vec![asked],
+    ));
+    h.choose();
+    h.present();
+    assert!(h.dock_drawn());
+    assert!(in_use(&mut h));
+}
+
+/// Why: with several forms waiting, answering one must bring the next without a detour through the editor, and never
+/// let the key that answered the first answer the second.
+///
+/// Spec: of two forms the older shows and the line says two wait. When it is settled from the form, the second opens
+/// with focus where typing goes and a guard of its own.
+#[gpui::test]
+fn the_next_form_follows_the_one_just_answered(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask_open(coffee("q1"));
+    h.ask(request(
+        "q2",
+        vec![choice("size", "Which size?", &["S", "L"])],
+    ));
+    assert!(h.status().contains("2 waiting"), "{}", h.status());
+    keyboard(&mut h, "1", false);
+    keyboard(&mut h, "enter", false);
+    assert_eq!(h.responses().0.len(), 1);
+    h.send(answered_with(&coffee("q1"), vec![Some(chose(0)), None]));
+    h.present();
+    assert!(h.dock_drawn());
+    let (_, labels) = h.painted();
+    assert!(
+        labels.iter().any(|label| label == "Which size?"),
+        "{labels:?}"
+    );
+    assert!(!h.status().contains("waiting"), "{}", h.status());
+    keyboard(&mut h, "down", false);
+    keyboard(&mut h, "space", false);
+    keyboard(&mut h, "enter", false);
+    assert!(h.sent().is_empty(), "the second has a guard of its own");
+    advance(h.cx, ASK_GUARD);
+    keyboard(&mut h, "enter", false);
+    assert_eq!(
+        h.responses().0,
+        [submitted("q2", vec![answer("size", chose(1))])]
+    );
+}
+
+/// Why: R-K1HWE, R-YC4WY. The second form has the same buttons in the same places. Focus left on Decline from the first
+/// would turn the Space that seems to pick an option into a Decline of a question the user has hardly read.
+///
+/// Spec: after Decline or Cancel question by keyboard, the next form opens with focus where typing goes. Past its
+/// guard, Space picks an option and sends nothing.
+#[gpui::test]
+fn turning_one_form_down_leaves_the_next_alone(cx: &mut TestAppContext) {
+    for (button, action) in [
+        ("decline", QuestionAction::Decline),
+        ("cancel", QuestionAction::Cancel),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = Harness::waiting(&mut app);
+        h.ask_open(coffee("q1"));
+        h.ask(coffee("q2"));
+        h.tab_to(&Harness::act(button));
+        keyboard(&mut h, "enter", false);
+        assert_eq!(
+            h.responses().0,
+            [Response("q1".into(), action, Vec::new())],
+            "{button}"
+        );
+        h.send(settled(&coffee("q1"), QuestionOutcome::Declined));
+        h.present();
+        assert!(h.dock_drawn(), "{button}");
+        assert!(h.editor_focused(), "{button}");
+        advance(h.cx, ASK_GUARD);
+        keyboard(&mut h, "space", false);
+        assert!(h.sent().is_empty(), "{button}");
+        assert_eq!(h.chosen(), ["Espresso"], "{button}");
+        app.quit();
+    }
+}
+
+/// Why: the same press must not change its meaning because the guard started over. Someone who tabbed to Decline and
+/// looked at another window would otherwise find their next Enter submitting.
+///
+/// Spec: focus on Decline is still there after the window was inactive, and Enter declines once the new guard is over.
+#[gpui::test]
+fn a_new_guard_leaves_focus_on_the_button_it_was_on(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask_open(coffee("q1"));
+    keyboard(&mut h, "1", false);
+    h.tab_to(&Harness::act("decline"));
+    let uncover = h.cover(Cover::Inactive);
+    uncover(&mut h);
+    h.present();
+    let decline = h.control(&Harness::act("decline")).unwrap();
+    assert!(decline.flags.focused);
+    keyboard(&mut h, "enter", false);
+    assert!(h.sent().is_empty(), "the premise: there is a new guard");
+    advance(h.cx, ASK_GUARD);
+    keyboard(&mut h, "enter", false);
+    assert_eq!(
+        h.responses().0,
+        [Response("q1".into(), QuestionAction::Decline, Vec::new())]
+    );
+}
+
+// ---- After sending -------------------------------------------------------------------------------------------------
+
+/// Why: an answer the supervisor didn't take is still the user's to send, with the reason in view. A refusal of an
+/// earlier try must not unlock a later one, or the same answer could go twice.
+///
+/// Spec: a refusal naming the form and this submission shows its words and unlocks the form with everything entered,
+/// under a new guard. One that names another submission or form changes nothing. An edit takes the words away, and the
+/// next try has another ID.
+#[gpui::test]
+fn a_refused_answer_can_be_corrected_and_sent_again(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask_open(coffee("q1"));
+    keyboard(&mut h, "1", false);
+    keyboard(&mut h, "enter", false);
+    let (sent, first) = h.responses();
+    assert_eq!(sent.len(), 1);
+    h.refuse_answer("q1", "another", "Not this one");
+    h.refuse_answer("q2", &first, "Not this one");
+    assert_eq!(h.note().as_deref(), Some("Sending…"));
+    keyboard(&mut h, "2", false);
+    assert_eq!(h.chosen(), ["Espresso"], "locked while it is on its way");
+
+    h.refuse_answer("q1", &first, "Too late \u{202e}");
+    assert_eq!(h.note().as_deref(), Some("Too late <U+202E>"));
+    assert_eq!(h.chosen(), ["Espresso"]);
+    keyboard(&mut h, "enter", false);
+    assert!(h.sent().is_empty(), "the reason has to be seen first");
+    keyboard(&mut h, "2", false);
+    assert_eq!(h.note(), None);
+    advance(h.cx, ASK_GUARD);
+    keyboard(&mut h, "enter", false);
+    let (sent, second) = h.responses();
+    assert_eq!(sent, [submitted("q1", vec![answer("drink", chose(1))])]);
+    assert_ne!(first, second);
+    h.refuse_answer("q1", &first, "Old news");
+    assert_eq!(h.note().as_deref(), Some("Sending…"));
+}
+
+/// Why: R-CZFGC. An answer can be refused while the user looks at another session. Its view is dropped then, since
+/// nothing is on its way any more, and a form that came back without a word would look as if the answer was never sent.
+///
+/// Spec: a view made again after a refusal, or after a reconnect that found the form still waiting, shows the form with
+/// its answers and says what became of the last one.
+#[gpui::test]
+fn what_became_of_an_answer_outlives_the_view(cx: &mut TestAppContext) {
+    for refused in [true, false] {
+        let mut app = cx.new_app();
+        let mut h = Harness::waiting(&mut app);
+        h.ask_open(coffee("q1"));
+        keyboard(&mut h, "1", false);
+        keyboard(&mut h, "enter", false);
+        let (_, submission) = h.responses();
+        let waits = || {
+            asking(
+                snapshot(Vec::new(), turn_one(), Vec::new()),
+                vec![coffee("q1")],
+            )
+        };
+        if refused {
+            h.send(Event::QuestionResponseRefused {
+                request_id: "q1".into(),
+                submission_id: submission,
+                text: "Too late".into(),
+            });
+        } else {
+            h.fake().drop_proven_link();
+            settle(h.cx);
+            h.attach(waits());
+        }
+        let said = h.note();
+        assert!(said.is_some());
+        h.remount();
+        h.attach(waits());
+        h.choose();
+        h.present();
+        assert_eq!(h.chosen(), ["Espresso"], "refused: {refused}");
+        assert_eq!(h.note(), said, "refused: {refused}");
+        app.quit();
+    }
+}
+
+/// Why: when the connection drops with an answer on its way, nobody knows whether it arrived. The next snapshot does,
+/// and the user should be told what it means rather than answer twice or think they had.
+///
+/// Spec: while down, the form is locked and says the answer may not have arrived. A snapshot that still has the form
+/// unlocks it with a note that it didn't, answers kept, after a new guard. One without the form means it was settled:
+/// the form is gone and the editor is back.
+#[gpui::test]
+fn a_dropped_connection_is_settled_by_the_next_snapshot(cx: &mut TestAppContext) {
+    for arrived in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = Harness::waiting(&mut app);
+        h.ask_open(coffee("q1"));
+        keyboard(&mut h, "1", false);
+        keyboard(&mut h, "enter", false);
+        assert_eq!(h.responses().0.len(), 1);
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.present();
+        assert_eq!(
+            h.note().as_deref(),
+            Some("The connection dropped while sending. Your response may not have arrived.")
+        );
+        let (history, waiting) = if arrived {
+            let row = answered_with(&coffee("q1"), vec![Some(chose(0)), None]);
+            (vec![row], Vec::new())
+        } else {
+            (Vec::new(), vec![coffee("q1")])
+        };
+        h.attach(asking(snapshot(history, turn_one(), Vec::new()), waiting));
+        assert_eq!(h.dock_drawn(), !arrived);
+        if arrived {
+            assert!(h.editor_focused());
+        } else {
+            assert_eq!(
+                h.note().as_deref(),
+                Some(
+                    "Your response didn't arrive before the connection dropped. The question is still waiting."
+                )
+            );
+            assert_eq!(h.chosen(), ["Espresso"]);
+            keyboard(&mut h, "enter", false);
+            assert!(h.sent().is_empty(), "a new guard");
+            advance(h.cx, ASK_GUARD);
+            keyboard(&mut h, "enter", false);
+            assert_eq!(h.responses().0.len(), 1);
+        }
+        app.quit();
+    }
+}
+
+/// Why: R-F8PMQ. Closing a pane and opening it again keeps a prompt draft, and half a form is more work than that. But
+/// an answer kept for one question must never turn up in another that happens to have its ID.
+///
+/// Spec: a view made again for the session shows the waiting form open where it was left, with its answers. With
+/// another question under the same ID it starts empty.
+#[gpui::test]
+fn a_reopened_session_keeps_the_answers_of_the_same_form_only(cx: &mut TestAppContext) {
+    for same in [true, false] {
+        let mut app = cx.new_app();
+        let mut h = Harness::waiting(&mut app);
+        h.ask_open(batch("q1"));
+        keyboard(&mut h, "2", false);
+        keyboard(&mut h, "enter", false);
+        keyboard(&mut h, "1", false);
+        h.remount();
+        h.choose();
+        let mut again = batch("q1");
+        if !same {
+            again.fields[0].title = "Which area?".into();
+        }
+        h.attach(asking(
+            snapshot(Vec::new(), turn_one(), Vec::new()),
+            vec![again],
+        ));
+        h.present();
+        if same {
+            assert_eq!(h.chosen(), ["Parser"]);
+            keys(h.cx, "tab");
+            h.click_control("direct-agent-question-steps-0");
+            assert_eq!(h.chosen(), ["Large"]);
+        } else {
+            assert!(h.dock_drawn(), "a new question over an empty editor");
+            assert_eq!(h.chosen(), Vec::<String>::new());
+        }
+        app.quit();
+    }
+}
+
+/// Why: a form of an agent that is gone can't be answered, and controls that look as if it could would leave the user
+/// waiting for nothing.
+///
+/// Spec: when the agent ends with a form open, the form is gone at once. If the agent is restarted and its first form
+/// happens to have the same ID and words, that form starts empty.
+#[gpui::test]
+fn a_form_goes_with_its_agent(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask_open(coffee("q1"));
+    keyboard(&mut h, "1", false);
+    h.send(Event::Exited {
+        code: Some(0),
+        signal: None,
+    });
+    h.present();
+    assert!(!h.dock_drawn());
+    assert!(h.control(ANSWER_ID).is_none());
+    assert!(h.sent().is_empty());
+
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(of_run(
+        FailedRun::Id([8; 16]),
+        asking(
+            snapshot(Vec::new(), turn_one(), Vec::new()),
+            vec![coffee("q1")],
+        ),
+    ));
+    h.present();
+    assert!(!h.dock_drawn(), "focus was not in the editor");
+    h.click_control(ANSWER_ID);
+    assert_eq!(h.chosen(), Vec::<String>::new());
+}
+
+/// Why: R-QHC43. `/clear` with a turn running has always been possible, and a waiting question is no reason to take it
+/// away. A prompt is different: the agent couldn't read it before the answer.
+///
+/// Spec: with a form waiting, `/clear` typed in the editor goes out, and an ordinary prompt stays with the reason.
+#[gpui::test]
+fn clear_goes_out_past_a_waiting_form_and_a_prompt_does_not(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask(coffee("q1"));
+    h.type_in("hello");
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty());
+    assert_eq!(h.send_refusal().as_deref(), Some(QUESTION_FIRST_TEXT));
+    keys(h.cx, "ctrl-c");
+    h.submit("/clear");
+    assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+}
+
+/// Why: a dictated prompt normally goes by itself once its recording is uploaded. While the agent waits for an answer it
+/// couldn't be read, and the user may have meant it as the answer.
+///
+/// Spec: a recording that finishes uploading while a form waits as a strip stays in the editor with its attachment and
+/// sends nothing. Dictation doesn't start while the form is open.
+#[gpui::test]
+fn a_dictated_prompt_stays_a_draft_while_a_form_waits(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    let upload = h.voice_upload("Listen");
+    h.ask(coffee("q1"));
+    assert!(!h.dock_drawn(), "an upload is work in the editor");
+    upload.answer(Ok("/srv/voice-1.wav".into()));
+    h.present();
+    assert!(h.sent().is_empty());
+    assert_eq!(h.draft_text(), "Listen");
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/voice-1.wav"]);
+    h.click_control(ANSWER_ID);
+    let view = h.view.clone();
+    assert!(
+        !h.cx
+            .update(|window, cx| view.read(cx).voice_focused(window, cx))
+    );
+}
+
+// ---- What the form shows --------------------------------------------------------------------------------------------
+
+/// Why: R-TVR0D and the secret rule. The agent's words may try to look like Farhelm's, and a form that asks for a
+/// password is where one is lost.
+///
+/// Spec: message, title, description, field titles, option labels and descriptions are drawn escaped and whole. The
+/// message isn't repeated where it equals the only field's title. A text box comes with the warning, which a screen
+/// reader gets too (R-R6TZG), as it does the hints about a field, and a form without one doesn't.
+#[gpui::test]
+fn a_form_shows_the_agents_words_escaped_and_whole(cx: &mut TestAppContext) {
+    let mut asked = coffee("q1");
+    asked.message = "Pick\u{202e} one".into();
+    asked.title = Some("Title\u{200b}".into());
+    asked.description = Some("First\nSecond".into());
+    asked.fields[0].title = "Drink\u{202e}?".into();
+    let farhelm_proto::direct_agent::QuestionFieldKind::Choice { options, .. } =
+        &mut asked.fields[0].kind
+    else {
+        panic!("not a choice");
+    };
+    options[0].label = "Esp\u{202e}resso".into();
+    options[0].description = Some("Strong\u{202e}".into());
+    let mut h = Harness::waiting(cx);
+    h.ask(asked);
+    let (texts, labels) = h.painted();
+    for words in [
+        "Pick<U+202E> one",
+        "Title<U+200B>",
+        "First",
+        "Second",
+        "Drink<U+202E>?",
+        "Strong<U+202E>",
+    ] {
+        assert!(
+            labels.iter().any(|have| have == words),
+            "{words}: {labels:?}"
+        );
+    }
+    assert!(
+        labels
+            .iter()
+            .any(|have| have == "Esp<U+202E>resso. Strong<U+202E>"),
+        "{labels:?}"
+    );
+    assert!(
+        labels
+            .iter()
+            .chain(&texts)
+            .all(|text| !text.contains('\u{202e}'))
+    );
+    let secret = "Don't enter passwords or other secrets.";
+    for said in [secret, "Optional"] {
+        assert!(texts.iter().any(|text| text == said), "{said}: {texts:?}");
+        assert!(
+            labels.iter().any(|label| label == said),
+            "{said}: {labels:?}"
+        );
+    }
+    h.send(settled(&coffee("q1"), QuestionOutcome::Withdrawn));
+
+    let mut single = request("q2", vec![choice("size", "Which size?", &["S", "L"])]);
+    single.message = "Which size?".into();
+    h.ask(single);
+    let (texts, labels) = h.painted();
+    assert_eq!(
+        labels
+            .iter()
+            .filter(|label| *label == "Which size?")
+            .count(),
+        1,
+        "{labels:?}"
+    );
+    assert!(texts.iter().all(|text| text != secret));
+}
+
+/// Why: with a choice and a text both filled in, a user can take the text for a replacement of the choice. The words
+/// must be there before the answer goes, and both values must go.
+///
+/// Spec: the small example shows both fields at once. Text alone says nothing, both say so, and clearing the choice
+/// takes the words away. Enter in the text box submits, and the key hint says so.
+#[gpui::test]
+fn both_answers_are_announced_before_both_go(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask_open(coffee("q1"));
+    keyboard(&mut h, "2", false);
+    assert!(!h.has_element(DOCK_BOTH_ID));
+    let state = h.read(|view, _| view.question_input_state()).unwrap();
+    h.cx.update(|window, cx| {
+        focus::focus_control(&state.focus_handle(cx), &focus::Mark::take(cx), window, cx);
+    });
+    settle(h.cx);
+    h.type_in("decaf");
+    h.present();
+    let (_, said) = h.exposed(DOCK_BOTH_ID).unwrap();
+    assert_eq!(said.as_deref(), Some("Both answers will be sent"));
+    let (texts, _) = h.painted();
+    let keys_now = "Esc Leave field · Enter Submit";
+    assert!(texts.iter().any(|text| text == keys_now), "{texts:?}");
+    h.click_control(&format!("{DOCK_GO_ID}-clear"));
+    assert!(!h.has_element(DOCK_BOTH_ID));
+    assert_eq!(h.chosen(), Vec::<String>::new());
+    h.click_control(&format!("{DOCK_ROW_ID}-0-1"));
+    h.cx.update(|window, cx| {
+        focus::focus_control(&state.focus_handle(cx), &focus::Mark::take(cx), window, cx);
+    });
+    settle(h.cx);
+    keys(h.cx, "enter");
+    let (sent, submission) = h.responses();
+    assert_eq!(
+        sent,
+        [submitted(
+            "q1",
+            vec![answer("drink", chose(1)), answer("other", wrote("decaf"))]
+        )]
+    );
+    h.refuse_answer("q1", &submission, "Try again");
+    assert_eq!(h.note().as_deref(), Some("Try again"));
+    assert!(h.has_element(DOCK_BOTH_ID), "the next try sends both too");
+}
+
+/// Why: the form stands on the terminal's ground, which is dark in both appearances, while GPUI Kit draws a field's text
+/// and caret in the theme's own color unless told otherwise. In Light that is near-black on dark. A one-line box has a
+/// fill of its own as well, which in Light would leave the form's white text on near-white.
+///
+/// Spec: in Dark and in Light, in a box for lines of text and in a one-line box for a number, the caret is drawn in the
+/// color of the pane's plain text, on the dark well. The pictures of the forms show the text and the placeholder of the
+/// first.
+#[test]
+fn the_text_box_reads_on_the_dark_ground_in_either_appearance() {
+    use crate::theme;
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = Harness::waiting(cx);
+        for (request_id, field) in [
+            ("q1", text("name", "Which name?")),
+            ("q2", whole("count", "How many?")),
+        ] {
+            let asked = request(request_id, vec![field]);
+            h.ask_open(asked.clone());
+            keys(h.cx, "tab");
+            for (preference, palette) in [
+                (theme::Preference::Dark, &theme::DARK),
+                (theme::Preference::Light, &theme::LIGHT),
+            ] {
+                h.cx.update(|_, cx| {
+                    theme::set_preference(preference, cx);
+                    assert_eq!(theme::palette(cx), palette, "the premise: it switched");
+                });
+                settle(h.cx);
+                let nodes = test_support::frame(h.cx);
+                let field = nodes
+                    .iter()
+                    .find(|node| node.element_id.as_deref() == Some(DOCK_INPUT_ID))
+                    .expect("the text box")
+                    .bounds;
+                let (carets, ground) = h.cx.update(|window, _| {
+                    let scale = window.scale_factor();
+                    let field = field.scale(scale);
+                    let (carets, grounds): (Vec<_>, Vec<_>) = test_support::painted_boxes(window)
+                        .into_iter()
+                        .filter_map(|drawn| Some((drawn.bounds, drawn.fill?)))
+                        .filter(|(bounds, _)| {
+                            field.contains(&bounds.center()) || bounds.contains(&field.center())
+                        })
+                        .partition(|(bounds, _)| bounds.size.width == px(1.).scale(scale));
+                    let fills = |boxes: Vec<(_, gpui::Background)>| {
+                        boxes.into_iter().map(|(_, fill)| fill).collect::<Vec<_>>()
+                    };
+                    (fills(carets), fills(grounds).pop())
+                });
+                let color = |color| gpui::Background::from(color);
+                assert_eq!(
+                    carets,
+                    [color(theme::color(theme::TERMINAL.foreground))],
+                    "{request_id} in {preference:?}"
+                );
+                assert_eq!(
+                    ground,
+                    Some(color(theme::color(theme::DARK.well))),
+                    "{request_id} in {preference:?}"
+                );
+            }
+            // Away with this one, back to the editor, for the next to open by itself.
+            h.send(settled(&asked, QuestionOutcome::Withdrawn));
+            advance(h.cx, IDLE_AFTER);
+        }
+    });
+}
+
+/// Why: R-VDCN9, R-NZ6AQ. A key that belongs to an input method in the form's text box must not leave the box or act on
+/// the session.
+///
+/// Spec: while composing in it, the box reports so and Escape doesn't move focus or shrink the form. Once composed,
+/// the text is the answer.
+#[gpui::test]
+fn an_input_method_in_the_form_keeps_its_keys(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask_open(request("q1", vec![text("name", "Which name?")]));
+    keys(h.cx, "tab");
+    let state = h.read(|view, _| view.question_input_state()).unwrap();
+    assert!(h.has_element(DOCK_INPUT_ID));
+    h.cx.update(|window, cx| state.compose_for_test(Some("日本"), window, cx));
+    settle(h.cx);
+    assert!(h.cx.update(|window, cx| state.is_composing(window, cx)));
+    press_shown(h.cx, "escape", false);
+    assert!(h.dock_drawn());
+    assert!(h.cx.update(|window, cx| state.focus_handle(cx).is_focused(window)));
+    h.cx.update(|window, cx| state.compose_for_test(None, window, cx));
+    settle(h.cx);
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.responses().0,
+        [submitted("q1", vec![answer("name", wrote("日本"))])]
+    );
+}
+
+/// Why: a form with no room for its buttons can't be answered at all, and one that takes the whole pane hides what it
+/// asks about. A refused Enter whose reason is out of view looks like a dead key.
+///
+/// Spec: in the smallest and the narrowest pane, at the largest text, with a message of many lines, the buttons of an
+/// open form are wholly in view, the dock leaves part of the transcript, and the message scrolls. After Enter on a
+/// required question without an answer, so is what is wrong with it, and the buttons still are.
+#[gpui::test]
+fn the_buttons_stay_in_view_whatever_the_form_holds(cx: &mut TestAppContext) {
+    for (width, height, larger) in [(720., 480., 0), (320., 560., 0), (720., 480., 14)] {
+        let mut app = cx.new_app();
+        let mut h = Harness::waiting(&mut app);
+        h.cx.update(|_, cx| text_size::step(larger, cx));
+        h.size_pane(width, height);
+        let mut asked = batch("q1");
+        asked.message = vec!["A long line of explanation."; 60].join("\n");
+        h.ask(asked);
+        let case = format!("{width}x{height}, text {larger} larger");
+        assert!(h.dock_drawn(), "{case}");
+        let frame = test_support::frame(h.cx);
+        let view = node_bounds(&frame, VIEW_ID);
+        let dock = node_bounds(&frame, DOCK_ID);
+        assert!(
+            dock.bottom() <= view.bottom(),
+            "{case}: {dock:?} in {view:?}"
+        );
+        assert!(dock.size.height < view.size.height, "{case}");
+        let buttons_whole = |h: &mut Harness<'_>| {
+            for id in [
+                Harness::act("decline"),
+                Harness::act("cancel"),
+                format!("{DOCK_GO_ID}-next"),
+                STOP_TURN_ID.to_owned(),
+                MINIMIZE_ID.to_owned(),
+            ] {
+                let button = h.control(&id).unwrap_or_else(|| panic!("{case}: no {id}"));
+                assert_eq!(button.visible_bounds, button.bounds, "{case}: {id}");
+            }
+        };
+        buttons_whole(&mut h);
+        advance(h.cx, ASK_GUARD);
+        keyboard(&mut h, "enter", false);
+        assert!(h.sent().is_empty());
+        assert!(h.whole(&format!("{DOCK_PROBLEM_ID}-0")), "{case}");
+        buttons_whole(&mut h);
+        app.quit();
+    }
+}
+
+/// Why: typing into a box that is out of view is typing blind. A step's box is new when focus moves to it, and focus alone
+/// scrolls only to what already has a place.
+///
+/// Spec: with a message longer than the pane, the text box is wholly in view once it has focus, both when the form is
+/// opened from its strip and when a step leads to it.
+#[gpui::test]
+fn a_text_box_that_takes_focus_is_in_view(cx: &mut TestAppContext) {
+    for stepped in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = Harness::waiting(&mut app);
+        h.size_pane(720., 480.);
+        let name = text("name", "Which name?");
+        let mut asked = request(
+            "q1",
+            if stepped {
+                vec![choice("size", "Which size?", &["S", "L"]), name]
+            } else {
+                vec![name]
+            },
+        );
+        asked.message = vec!["A long line of explanation."; 60].join("\n");
+        h.ask_open(asked);
+        if stepped {
+            keyboard(&mut h, "1", false);
+            keyboard(&mut h, "enter", false);
+        } else {
+            press_shown(h.cx, "escape", false);
+            assert!(!h.dock_drawn());
+            h.click_control(ANSWER_ID);
+        }
+        h.present();
+        assert!(h.whole(DOCK_INPUT_ID), "stepped: {stepped}");
+        app.quit();
+    }
+}
+
+/// Why: a press on Submit takes focus from the text box, and the key hint beside the buttons says something else then.
+/// If the buttons wrapped differently under the press, the release would miss.
+///
+/// Spec: at every pane width the buttons are in the same place with focus in the text box and with focus on the
+/// options.
+#[gpui::test]
+fn the_buttons_dont_move_when_the_text_box_loses_focus(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask_open(coffee("q1"));
+    keyboard(&mut h, "1", false);
+    let submit = Harness::act("submit");
+    for width in (300..=900).step_by(20) {
+        h.size_pane(width as f32, 560.);
+        h.tab_to(&submit);
+        let before = h.control(&submit).unwrap().bounds;
+        let state = h.read(|view, _| view.question_input_state()).unwrap();
+        h.cx.update(|window, cx| {
+            focus::focus_control(&state.focus_handle(cx), &focus::Mark::take(cx), window, cx);
+        });
+        settle(h.cx);
+        assert_eq!(h.control(&submit).unwrap().bounds, before, "{width}");
+    }
+}
+
+/// Why: a pick is a slightly long press for many people, and Space is also the key that pages text.
+///
+/// Spec: with the options scrolled into view under a long message, the repeats of a held Space leave them where they
+/// are and toggle nothing.
+#[gpui::test]
+fn a_held_space_leaves_the_options_where_they_are(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.size_pane(720., 480.);
+    let mut asked = request(
+        "q1",
+        vec![many("areas", "Which areas?", &["Parser", "Docs"])],
+    );
+    asked.message = vec!["A long line of explanation."; 60].join("\n");
+    asked.description = Some(asked.message.clone());
+    h.ask_open(asked);
+    // Twice wraps around to the first of the two.
+    keyboard(&mut h, "down", false);
+    keyboard(&mut h, "down", false);
+    let row = format!("{DOCK_ROW_ID}-0-0");
+    assert!(h.whole(&row), "the premise: the highlight is in view");
+    keyboard(&mut h, "space", false);
+    let before = h.control(&row).unwrap().bounds;
+    for _ in 0..3 {
+        keyboard(&mut h, "space", true);
+    }
+    assert_eq!(h.control(&row).unwrap().bounds, before);
+    assert_eq!(h.chosen(), ["Parser"]);
+}
+
+/// Why: R-4QMTF. The steps and the buttons stand outside the part that scrolls, and a review is read with focus on
+/// Submit. Page keys that did nothing there would leave a long form to the mouse, or to a walk back to its stop.
+///
+/// Spec: with a message longer than the pane, Page Down and End scroll the form on, and Page Up and Home back, with
+/// focus on a step above it and on a button under it.
+#[gpui::test]
+fn the_page_keys_scroll_the_form_from_its_controls(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.size_pane(720., 480.);
+    let mut asked = batch("q1");
+    asked.message = vec!["A long line of explanation."; 60].join("\n");
+    h.ask_open(asked);
+    let row = format!("{DOCK_ROW_ID}-0-0");
+    for control in [Harness::act("decline"), format!("{DOCK_TABS_ID}-1")] {
+        h.tab_to(&control);
+        keys(h.cx, "home");
+        let top = h.control(&row).unwrap().bounds.top();
+        for (on, back) in [("pagedown", "pageup"), ("end", "home")] {
+            keys(h.cx, on);
+            assert!(
+                h.control(&row).unwrap().bounds.top() < top,
+                "{control}: {on}"
+            );
+            keys(h.cx, back);
+            assert_eq!(
+                h.control(&row).unwrap().bounds.top(),
+                top,
+                "{control}: {back}"
+            );
+        }
+    }
+}
+
+/// Why: R-4J7VJ. An option is a row of text with a mark, and what a click on it does is not in its words.
+///
+/// Spec: the pointer resting on an option shows hover help, where one may be chosen and where several may.
+#[gpui::test]
+fn resting_on_an_option_says_what_a_click_does(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    let one = choice("size", "Which size?", &["S", "L"]);
+    let several = many("areas", "Which areas?", &["Parser", "Docs"]);
+    for (id, field) in [("q1", one), ("q2", several)] {
+        let asked = request(id, vec![field]);
+        h.ask_open(asked.clone());
+        assert!(!h.tooltip_shown(), "{id}: the premise: nothing shows yet");
+        let option = h.control(&format!("{DOCK_ROW_ID}-0-1")).unwrap();
+        h.rest_on(option.bounds.center());
+        advance(h.cx, crate::layers::HOVER_DELAY);
+        assert!(h.tooltip_shown(), "{id}");
+        h.rest_on(gpui::point(px(1.), px(1.)));
+        h.send(settled(&asked, QuestionOutcome::Withdrawn));
+    }
+}
+
+/// Why: the steps show how far along the user is, and a narrow pane can't show all of them. A form that comes back on a
+/// later step would otherwise show only the first ones, none of them the step on screen.
+///
+/// Spec: in a pane too narrow for all the steps, the current one is wholly in view after moving to it, and again when a
+/// view made again for the session shows the form where it was left.
+#[gpui::test]
+fn the_current_step_is_in_view_in_a_narrow_pane(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.size_pane(320., 560.);
+    h.ask_open(export_batch("q1"));
+    let third = format!("{DOCK_TABS_ID}-2");
+    assert!(
+        !h.whole(&third),
+        "the premise: the third step doesn't fit beside the first"
+    );
+    keyboard(&mut h, "1", false);
+    keyboard(&mut h, "enter", false);
+    keyboard(&mut h, "enter", false);
+    assert!(h.whole(&third), "moved to");
+    h.remount();
+    h.attach(asking(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        vec![export_batch("q1")],
+    ));
+    h.choose();
+    h.present();
+    assert!(h.dock_drawn());
+    assert!(h.whole(&third), "come back to");
+}
+
+// ---- The settled row -----------------------------------------------------------------------------------------------
+
+/// A model that heard `events` live, after a turn's start.
+fn live(events: Vec<Event>) -> Transcript {
+    let mut t = Transcript::default();
+    t.apply(snapshot(Vec::new(), None, Vec::new()));
+    for event in events {
+        t.apply(event);
+    }
+    t
+}
+
+/// The same history as a snapshot gives it.
+fn replayed(events: Vec<Event>) -> Transcript {
+    let mut t = Transcript::default();
+    t.apply(snapshot(events, None, Vec::new()));
+    t
+}
+
+/// Why: the row is the only lasting record of what the user told the agent, and someone reads it weeks later. What they
+/// had entered in a form they then turned down was never sent and must not look as if it was.
+///
+/// Spec: one answer reads as question and answer, several as the answers alone, skipped ones left out. A form declined,
+/// dismissed or withdrawn says which, with its message. Every row is folded to begin with, stands outside the work
+/// around it, and is the same live and replayed.
+#[test]
+fn a_settled_form_leaves_one_row_that_says_what_came_of_it() {
+    let asked = batch("q1");
+    let several = answered_with(
+        &asked,
+        vec![
+            Some(chose(0)),
+            None,
+            Some(QuestionValue::Boolean { value: false }),
+            Some(wrote("first\nsecond")),
+            None,
+        ],
+    );
+    let one = answered_with(&coffee("q2"), vec![None, Some(wrote("Water"))]);
+    let events = vec![
+        several,
+        one,
+        settled(&coffee("q3"), QuestionOutcome::Declined),
+        settled(&coffee("q4"), QuestionOutcome::Cancelled),
+        settled(&coffee("q5"), QuestionOutcome::Withdrawn),
+    ];
+    let expected = [
+        "▸ Small · No · first",
+        "▸ Something else → Water",
+        "▸ Question declined: The agent has a question",
+        "▸ Question dismissed: The agent has a question",
+        "▸ Question withdrawn, no answer sent: The agent has a question",
+    ];
+    assert_eq!(drawn(&live(events.clone())), expected);
+    assert_eq!(drawn(&replayed(events)), expected);
+}
+
+/// Why: "Large" means nothing without what else was offered and what was asked.
+///
+/// Spec: opened, the row shows the form's title, message and description, and for each field its title, description,
+/// options with the chosen ones marked, and the answer whole or that it was skipped.
+#[test]
+fn an_opened_row_shows_all_that_was_asked_and_sent() {
+    let mut asked = batch("q1");
+    asked.title = Some("Before I start".into());
+    asked.fields[0].description = Some("How much to change".into());
+    let row = answered_with(
+        &asked,
+        vec![
+            Some(chose(1)),
+            Some(QuestionValue::MultiChoice {
+                options: vec!["opt-0".into(), "opt-2".into()],
+            }),
+            None,
+            Some(wrote("first\nsecond")),
+            None,
+        ],
+    );
+    let mut t = live(vec![row]);
+    let head = t.rows()[0].drawer.clone().expect("the row is a drawer");
+    t.toggle(&head.key, head.open);
+    assert_eq!(
+        drawn(&t),
+        [
+            "▾ Large · Parser, Tests · first",
+            "Before I start",
+            "The agent has a question",
+            "Which scope?",
+            "How much to change",
+            "○ Small",
+            "● Large",
+            "→ Large",
+            "Which areas?",
+            "■ Parser",
+            "□ Docs",
+            "■ Tests",
+            "→ Parser, Tests",
+            "Rename the module?",
+            "→ skipped",
+            "Any notes?",
+            "→ first",
+            "  second",
+            "How many rounds?",
+            "→ skipped",
+        ]
+    );
+}
+
+fn asked_through(call: &str) -> Vec<Event> {
+    let mut asked = coffee("q1");
+    asked.tool_call = Some(call.into());
+    vec![
+        Event::QuestionRequested(asked.clone()),
+        answered_with(&asked, vec![Some(chose(0)), None]),
+    ]
+}
+
+fn call(id: &str, kind: ToolKind, title: &str) -> Event {
+    Event::ToolCallStarted {
+        started_at_ms: None,
+        id: id.into(),
+        kind,
+        title: title.into(),
+        locations: Vec::new(),
+        body: Vec::new(),
+    }
+}
+
+fn done(id: &str, outcome: ToolOutcome, output: Option<&str>) -> Event {
+    Event::ToolCallFinished {
+        finished_at_ms: None,
+        id: id.into(),
+        outcome,
+        body: output.map(|text| vec![ToolBody::Text { text: text.into() }]),
+    }
+}
+
+/// Why: the agent's own tool row for a question says nothing the answer's row doesn't, twice in a row. But hiding a row
+/// by its look could hide a real call, and one that failed or said something is worth reading (R-K9N6P).
+///
+/// Spec: a call the supervisor names as the one that asked, completed without output, has no row, live or replayed, and
+/// whichever of the two ends first. With output, a failure or a cancellation it keeps one, and so does a call with the
+/// same title that the supervisor didn't name.
+#[test]
+fn only_the_empty_call_that_asked_is_left_out() {
+    let asked = |finish: Event| {
+        let mut events = vec![call("t1", ToolKind::Other, "ask_question")];
+        events.extend(asked_through("t1"));
+        events.push(finish);
+        events
+    };
+    let completed = asked(done("t1", ToolOutcome::Completed, None));
+    let mut early = completed.clone();
+    let end = early.pop().unwrap();
+    early.insert(1, end);
+    for events in [completed, early] {
+        for t in [live(events.clone()), replayed(events)] {
+            assert_eq!(
+                drawn(&t),
+                ["▸ Which drink would you like? → Espresso"],
+                "the answer alone"
+            );
+        }
+    }
+    let kept = |events: Vec<Event>| {
+        for t in [live(events.clone()), replayed(events)] {
+            let rows = drawn(&t);
+            assert!(rows.len() > 1, "{rows:?}");
+        }
+    };
+    kept(asked(done("t1", ToolOutcome::Completed, Some("said so"))));
+    kept(asked(done("t1", ToolOutcome::Failed, None)));
+    kept(asked(done("t1", ToolOutcome::Cancelled, None)));
+    let mut other = vec![call("t2", ToolKind::Other, "ask_question")];
+    other.extend(asked_through("t1"));
+    other.push(done("t2", ToolOutcome::Completed, None));
+    kept(other);
+}
+
+/// Why: rows that go because a call is left out are no output, and the view's count of new lines below a reader who
+/// scrolled up would be off by them for good (R-Q76YA).
+///
+/// Spec: for an asking call among other work and for one that stands alone, the rows that go when its empty end arrives
+/// are all counted as folded. After the turn's end the rows are the same as if the call had never been there.
+#[test]
+fn leaving_the_call_out_counts_as_no_new_line() {
+    let turn = |alone: bool, asks: bool| {
+        let mut events = vec![Event::TurnStarted {
+            turn: 1,
+            started_at_ms: ORIGIN,
+        }];
+        if !alone {
+            events.push(call("a", ToolKind::Execute, "make"));
+            events.push(done("a", ToolOutcome::Completed, None));
+        }
+        if asks {
+            events.push(call("t1", ToolKind::Other, "ask_question"));
+        }
+        events.extend(asked_through("t1"));
+        if asks {
+            events.push(done("t1", ToolOutcome::Completed, None));
+        }
+        events.extend([
+            call("b", ToolKind::Execute, "make"),
+            done("b", ToolOutcome::Completed, None),
+            Event::TurnFinished {
+                turn: 1,
+                stop_reason: StopReason::EndTurn,
+                finished_at_ms: Some(ORIGIN + 1_000),
+            },
+        ]);
+        events
+    };
+    let mut went = 0;
+    for alone in [false, true] {
+        let (with, without) = (live(turn(alone, true)), live(turn(alone, false)));
+        assert_eq!(drawn(&with), drawn(&without), "alone: {alone}");
+        let mut t = Transcript::default();
+        t.apply(snapshot(Vec::new(), None, Vec::new()));
+        for event in turn(alone, true) {
+            let hides = matches!(&event, Event::ToolCallFinished { id, .. } if id == "t1");
+            let before = (t.rows().len().cast_signed(), t.fold_rows());
+            t.apply(event);
+            if hides {
+                let after = (t.rows().len().cast_signed(), t.fold_rows());
+                assert_eq!(after.0 - before.0, after.1 - before.1, "alone: {alone}");
+                went += before.0 - after.0;
+            }
+        }
+    }
+    assert!(went > 0, "the premise: some rows went");
+}
+
+/// Why: a replayed question is history. If it brought its form back, the user could answer something long over. And
+/// after lost output an ID can come back for another form (R-FW5K0), whose row must not open with the first one's
+/// (R-W4Y0S).
+///
+/// Spec: a history with forms asked and settled leaves none waiting. A row for the same request ID settled at another
+/// time folds by itself.
+#[test]
+fn history_never_brings_a_form_back() {
+    let row = |at: u64| {
+        let Event::QuestionResolved {
+            request_id,
+            message,
+            outcome,
+            tool_call,
+            ..
+        } = answered_with(&coffee("q1"), vec![Some(chose(0)), None])
+        else {
+            unreachable!("answered_with() makes a resolution")
+        };
+        Event::QuestionResolved {
+            request_id,
+            message,
+            outcome,
+            tool_call,
+            resolved_at_ms: Some(at),
+        }
+    };
+    let restart = Event::Notice {
+        kind: farhelm_proto::direct_agent::NoticeKind::Info,
+        text: farhelm_proto::direct_agent::RESTART_SEPARATOR.into(),
+    };
+    let mut t = replayed(vec![row(ORIGIN), restart, row(ORIGIN + 5_000)]);
+    assert!(t.questions().is_empty());
+    let first = t.rows()[0].drawer.clone().expect("a drawer");
+    t.toggle(&first.key, first.open);
+    let open: Vec<bool> = t
+        .rows()
+        .iter()
+        .filter_map(|row| row.drawer.as_ref())
+        .map(|head| head.open)
+        .collect();
+    assert_eq!(open, [true, false]);
+}

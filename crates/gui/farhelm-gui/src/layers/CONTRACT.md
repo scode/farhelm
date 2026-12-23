@@ -268,7 +268,15 @@ host's (a stale press), every Escape that sends or arms an interrupt, and every 
 closes a tooltip nor puts focus help away; only an idle press, with nothing queued shown or waiting and no turn to
 interrupt, goes on (R-DBDAA).
 
-enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
+A direct agent's form (R-YC4WY) is no layer. With focus in it, Escape is its own once no focus-taking layer is open and
+no dictation is active: out of its text field first, then the form is put away. While an input method composes in that
+field, the form keeps the press and does nothing with it, since the input method reads it first. Over a form that opened
+by itself, the editor's Escape puts the form away and goes no further.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::an_input_method_in_the_form_keeps_its_keys,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::escape_and_ctrl_c_never_stop_a_turn_that_waits_on_a_form,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
 test:crates/gui/farhelm-gui/src/actions_tests.rs::escape_in_a_terminal_goes_to_the_program_and_leaves_a_tooltip_open,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::escape_closes_a_menu_over_a_dialog_and_leaves_the_dialog,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_that_may_not_be_dismissed_ignores_escape,

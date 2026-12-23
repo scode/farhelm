@@ -1,9 +1,9 @@
 //! The forms an ACP agent asks the user to fill in (`elicitation/create`),
 //! from the agent's line to the one answer it gets.
 //!
-//! No connection is offered forms yet, so every test here says it was
-//! ([`offered`]); [`forms_are_refused_on_a_connection_not_offered_them`] is
-//! about one that was not.
+//! Every connection opened now is offered forms.
+//! [`forms_are_refused_on_a_connection_not_offered_them`] is about one a
+//! Farhelm from before that opened.
 
 use farhelm_proto::direct_agent::{
     AnsweredField, DIRECT_AGENT_MAX_QUESTION_CHOICES, DIRECT_AGENT_MAX_QUESTION_FIELDS,
@@ -22,16 +22,9 @@ fn question(number: u64) -> String {
     mint_question_id(TEST_RUN_TAG, number)
 }
 
-/// An agent whose connection was offered forms, before its handshake.
-fn offered() -> Agent {
-    let mut agent = Agent::new(plan());
-    agent.driver.state.forms_offered = true;
-    agent
-}
-
-/// [`offered`], with conversation `s1` open and turn 1 running.
+/// An agent with conversation `s1` open and turn 1 running.
 fn mid_turn() -> Agent {
-    let mut agent = offered();
+    let mut agent = Agent::new(plan());
     agent.open(json!({}), json!({}));
     agent.input(prompt("go")).expect("prompt");
     agent
@@ -607,9 +600,10 @@ fn a_form_names_its_tool_call_only_by_the_streams_own_id() {
 /// answer from a viewer is refused.
 #[test]
 fn forms_are_refused_on_a_connection_not_offered_them() {
-    let mut agent = Agent::new(plan());
-    agent.open(json!({}), json!({}));
-    agent.input(prompt("go")).expect("prompt");
+    let mut agent = mid_turn();
+    // How the state of a connection opened before the offer existed is
+    // restored: its checkpoint has no such field.
+    agent.driver.state.forms_offered = false;
     let (sent, events) = step(&mut agent, note_form(json!(1)));
     assert_eq!(sent.len(), 1);
     assert_eq!(
@@ -1212,14 +1206,13 @@ fn forms_past_the_count_or_the_shared_size_are_declined() {
 /// one Farhelm could not show. A malformed one is still an error then.
 #[test]
 fn a_form_outside_the_conversations_open_turn_is_cancelled() {
-    let mut starting = offered();
+    let mut starting = Agent::new(plan());
     starting.begin();
 
     let mut loading = Agent::new(LaunchPlan {
         conversation: Some("s1".to_string()),
         ..plan()
     });
-    loading.driver.state.forms_offered = true;
     loading.begin();
     loading.answer(
         "initialize",
@@ -1227,7 +1220,7 @@ fn a_form_outside_the_conversations_open_turn_is_cancelled() {
     );
     loading.expect_request("session/load");
 
-    let mut failed = offered();
+    let mut failed = Agent::new(plan());
     failed.begin();
     failed.fail("initialize", "no");
     assert!(
@@ -1236,13 +1229,12 @@ fn a_form_outside_the_conversations_open_turn_is_cancelled() {
     );
 
     let mut clearing = idle(plan());
-    clearing.driver.state.forms_offered = true;
     clearing
         .input(DirectAgentInput::NewConversation)
         .expect("an idle session clears");
     clearing.expect_request("session/new");
 
-    let mut between = offered();
+    let mut between = Agent::new(plan());
     between.open(json!({}), json!({}));
 
     let mut elsewhere = note_form(json!(5));
@@ -1655,7 +1647,6 @@ fn a_held_prompt_waits_for_everything_asked_of_the_user() {
 #[test]
 fn a_waiting_form_keeps_its_conversation_and_settings() {
     let mut agent = idle(plan());
-    agent.driver.state.forms_offered = true;
     agent.input(prompt("go")).expect("turn");
     agent.line(note_form(json!(1)));
     agent.input(prompt("held")).expect("accepted");

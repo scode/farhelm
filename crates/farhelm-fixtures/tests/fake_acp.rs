@@ -181,6 +181,51 @@ fn ask_waits_for_the_answer_and_reports_it() {
     );
 }
 
+/// Why: the form tests judge the order a client shows fields in and what it
+/// answered, so the agent has to send a form as written and report the
+/// answer as received, and a client that never offered forms must not be
+/// able to pass them.
+///
+/// Specified: `form` sends its JSON unchanged inside an `elicitation/create`
+/// that names the conversation, says `form <action> <content>` once
+/// answered and goes on with the turn. `session/cancel` ends the turn as
+/// cancelled while it waits. For a client that offered no form mode it says
+/// `form not offered` instead.
+#[test]
+fn form_is_sent_as_written_and_reports_its_answer() {
+    let open = |capabilities: Value| {
+        let mut agent = FakeAcp::start(&[]);
+        agent.send(json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize",
+            "params": { "protocolVersion": 1, "clientCapabilities": capabilities } }));
+        agent.until_answer(0);
+        agent.send(json!({ "jsonrpc": "2.0", "id": 1, "method": "session/new", "params": {} }));
+        agent.until_answer(1);
+        agent
+    };
+    let script = r#"form {"message":"Which?","requestedSchema":{"z":1,"a":2}}"#;
+
+    let mut agent = open(json!({ "elicitation": { "form": {} } }));
+    agent.prompt(2, &format!("{script}\ntext after\n{script}"));
+    let line = agent.line();
+    assert_eq!(
+        line,
+        r#"{"jsonrpc":"2.0","id":"form-1","method":"elicitation/create","params":{"sessionId":"fake-session-1","mode":"form","message":"Which?","requestedSchema":{"z":1,"a":2}}}"#
+    );
+    agent.send(json!({ "jsonrpc": "2.0", "id": "form-1",
+        "result": { "action": "accept", "content": { "z": "x" } } }));
+    let said = [agent.message(), agent.message()];
+    assert_eq!(texts(&said), [r#"form accept {"z":"x"}"#, "after"]);
+    assert_eq!(agent.message()["id"], "form-2");
+    agent.send(json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": {} }));
+    let seen = agent.until_answer(2);
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0]["result"]["stopReason"], "cancelled");
+
+    let mut agent = open(json!({ "elicitation": { "form": null } }));
+    agent.prompt(2, script);
+    assert_eq!(texts(&agent.until_answer(2)), ["form not offered"]);
+}
+
 /// Why: cancel tests need a turn that runs until cancelled.
 ///
 /// Specified: `slow` sends progress dots and a `session/cancel` ends the

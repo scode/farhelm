@@ -406,8 +406,8 @@ cloned session).
 
 Exception: raw PTY terminal output is the remote program's own display and is not part of this rule. A directly
 integrated agent's surface is Farhelm's own display of the agent's protocol, so all of it is escaped: its controls (the
-permission request and its options, tool headers, plan entries, notices, accessible names) and its transcript, the
-agent's prose and diffs included (R-TVR0D).
+permission request and its options, forms and what they show back (R-YC4WY), tool headers, plan entries, notices,
+accessible names) and its transcript, the agent's prose and diffs included (R-TVR0D).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/host_text.rs::every_spoofing_string_is_shown_escaped_and_kept_raw_for_editing,

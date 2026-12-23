@@ -22,7 +22,8 @@ the test in R-8E0C9.
 **Who may move focus**
 
 - R-1AA63: Only the user moves focus: results that finish later and things the user did not start wait to be reached,
-  except a result the user sat and waited for (R-DJG9G) and the SSH question exceptions in R-2A0B1 and R-AMC9A.
+  except a result the user sat and waited for (R-DJG9G), the SSH question exceptions in R-2A0B1 and R-AMC9A, and a
+  direct agent's form, which can open under an idle prompt editor (R-YC4WY).
 - R-8E0C9: Something the user started that finishes later first asks whether the user has moved on since starting it:
   any key press or click inside Farhelm (exclusions in detail), for a refusal's move to Cancel too.
 - R-6V6DF: After the user dismisses, answers or submits something, a fresh press or click is ordinary input, subject to
@@ -36,7 +37,8 @@ the test in R-8E0C9.
 - R-P7CB7: Switching to another app and back is not by itself moving on: a launch the user had not otherwise moved on
   from is open when they come back.
 - R-GF2M4: Things the user did not start never take focus and never open over what the user is doing, even while a
-  dialog is open (SSH question exceptions in R-2A0B1 and R-AMC9A).
+  dialog is open (SSH question exceptions in R-2A0B1 and R-AMC9A, a direct agent's form under an idle prompt editor in
+  R-YC4WY).
 - R-54J4H: A waiting item is reached with the pointer or a shortcut that answers or focuses it (known gap: how each kind
   announces itself and which shortcuts reach it is not settled).
 - R-Y35VV: While a terminal has focus, Tab, Escape, Enter and ordinary keys go to its program, even while an item waits,
@@ -44,7 +46,8 @@ the test in R-8E0C9.
   Escape during active dictation. During opening, listening or a pending microphone retry, Escape cancels dictation and
   arms the half-second guard. A waiting item takes none of a directly integrated agent's prompt editor's keys either.
   Its open slash-command menu and active dictation still take their keys, while its own ask bar takes answer keys only
-  when uncovered (not while an approval card waits, R-N40W8; R-QHC43, R-6VHWT).
+  when uncovered (not while an approval card waits, R-N40W8; R-QHC43, R-6VHWT). A form open in the editor's place takes
+  the keys R-YC4WY names.
 - R-2A0B1: An SSH question from a host's first connection attempt at startup may open its popover on the answer field,
   only before the first key or click after opening Farhelm.
 - R-AMC9A: SSH questions from later connection attempts wait in the sidebar, except a sign-in the user just started and
@@ -190,8 +193,12 @@ test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::only_the_headers_c
 ### R-1AA63: Only the user moves focus
 
 Things that finish later, and things the user did not start, do not take focus; they wait to be reached (R-V4P1S,
-R-GF2M4). The exceptions: a result the user sat and waited for (R-DJG9G), and the SSH questions R-2A0B1 and R-AMC9A
-allow to open or take focus.
+R-GF2M4). The exceptions: a result the user sat and waited for (R-DJG9G), the SSH questions R-2A0B1 and R-AMC9A allow to
+open or take focus, and the form a directly integrated agent waits on (R-YC4WY). That form can open in the prompt
+editor's place, but only the first time it is in view, in an active window with nothing over it, while focus is already
+in that editor and the editor is empty and has been left alone for 400 ms (or at once when the user switches to a
+session whose form already waits, R-YC4WY). Even then focus stays with the editor until the user acts on the form, and
+typing puts the form away.
 
 enforced_by: review
 
@@ -268,7 +275,12 @@ That covers agent approvals, an agent's request to add a host, and anything else
 begins. They announce themselves and wait: an agent's request to add a host, arriving while the user types in a terminal
 or fills in the launcher, is offered by a notice and opens nothing until the user opens it.
 
+A form from a directly integrated agent opens by itself only in place of that session's own prompt editor, and only
+while the user has focus there and is doing nothing with it (R-1AA63, R-YC4WY). It never opens over or takes focus from
+another session, a shell tab, a selection, a control, a dialog or a menu.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_form_that_would_interrupt_stays_a_strip_until_it_is_opened,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::an_arriving_request_takes_no_focus_and_enter_answers_nothing,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::an_agents_host_add_arriving_leaves_a_typed_add_host_draft_alone
 
@@ -294,7 +306,14 @@ and ordinary keys for the surface rather than for a waiting item. Tab is not amo
 focus, except that plain Tab completes the highlighted choice while the surface's slash-command menu is open. The
 surface's own permission request answers to its keys only as R-N40W8 says.
 
+A form open in the editor's place (R-YC4WY) has its own keys once the user takes it up, and Escape then leaves its text
+field or puts it away. Before that it takes only what can't be typing: the arrows, Enter, Tab, Escape, and Space and the
+numbers after R-N40W8's guard. Everything else goes to the editor and puts the form away. With the form put away the
+editor's keys work as R-ATSYP says for a waiting form.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_prompt_begun_as_a_form_arrives_stays_that_prompt,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_batch_is_answered_by_keyboard_and_reviewed_before_it_goes,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::an_arriving_request_takes_no_focus_and_enter_answers_nothing,
 test:crates/gui/farhelm-gui/src/actions_tests.rs::escape_in_a_terminal_goes_to_the_program_and_leaves_a_tooltip_open,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_escape_right_after_a_dialog_closed_does_not_cancel_the_turn,
