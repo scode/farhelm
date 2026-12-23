@@ -650,8 +650,7 @@ pub(crate) fn ask_takeover(
             "The other Farhelm will lose access to the host and its sessions unless it takes it back."
         ))
         .width(px(WIDTH))
-        .starts_on_cancel()
-        .wait_until_shown();
+        .starts_on_cancel();
     prompt::ask(
         question,
         None,

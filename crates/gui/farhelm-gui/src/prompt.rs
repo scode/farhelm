@@ -14,16 +14,18 @@
 //! moved focus off the answer the user was on and could take focus out of an approval card beside it. A reword swaps
 //! the words and the frozen value together, so what is drawn and what the answers act on still match, and it keeps
 //! everything else: the same layer, the same answers with their focus handles, focus where it is, the body's scroll
-//! position. What it guards against is the answer the user gave to the old words: an answer other than Cancel that
-//! arrives after a reword and before a frame showing the new words has gone on screen does nothing (R-45WFZ: an old
-//! answer cannot authorize a replacement question), since its press was aimed at a question that no longer exists.
+//! position.
+//!
+//! Every answer but Cancel waits until a frame showing what the question now asks is on screen (R-45WFZ), in every
+//! presentation and with no way to opt out: a press that arrives earlier was aimed at whatever was on screen before.
+//! The same count of wordings covers a question that just opened, one that was reworded and one that shows a refusal.
 //! Shown, not drawn: GPUI draws a dirty window before it handles a key, and shows that frame only at the next frame,
-//! so a key queued behind a reword is handled with the new words drawn but not yet on screen.
+//! so a key queued behind the change is handled with the new words drawn but not yet on screen.
 //!
 //! The first answer wins: once one answer has run, the others do nothing, and an answer's action runs at most once (a
 //! confirmation that could send a second delete after the first succeeded is a bug the prototype shipped). R-MJERP
-//! lets input delivered before a redraw run as delivered; whichever answer runs acts on the frozen
-//! value.
+//! lets other input delivered before a redraw run as delivered, but R-45WFZ is stricter for these answers; whichever
+//! answer runs acts on the frozen value.
 //!
 //! A question may carry more answers ([`Question::alternative`]), drawn in the order added between Cancel and Confirm:
 //! the template editor's "Keep editing, Discard, or Save" (R-W310D: in that reading order, and focus starts on
@@ -273,7 +275,6 @@ pub struct Question<T> {
     on_alternatives: Vec<Action<T>>,
     confirm_enabled: bool,
     starts_on_cancel: bool,
-    wait_until_shown: bool,
     keeps_focus_on_empty_click: bool,
     returns_to: ReturnTo,
     /// Drawn inline in the loud look ([`Question::loud`]).
@@ -326,7 +327,6 @@ impl<T: Clone + 'static> Question<T> {
             on_alternatives: Vec::new(),
             confirm_enabled: true,
             starts_on_cancel: false,
-            wait_until_shown: false,
             keeps_focus_on_empty_click: false,
             returns_to: ReturnTo::Opener,
             loud: false,
@@ -369,13 +369,6 @@ impl<T: Clone + 'static> Question<T> {
     /// choice for an action that cannot be undone.
     pub fn starts_on_cancel(mut self) -> Self {
         self.starts_on_cancel = true;
-        self
-    }
-
-    /// Require the first wording to reach the screen before accepting a consequential answer. Use this when a
-    /// background reply can open the question during keyboard input. Cancel is available immediately.
-    pub(crate) fn wait_until_shown(mut self) -> Self {
-        self.wait_until_shown = true;
         self
     }
 
@@ -776,10 +769,11 @@ pub struct Prompt<T: 'static> {
     /// space, an Escape or Close it holds) and a macOS click that focuses nothing (R-53Q3V), so where focus happens to
     /// be when the refusal arrives decides nothing. `None` while no attempt runs.
     attempt_mark: Option<Mark>,
-    /// The current wording's revision and the revision of the last wording shown on screen. A question that waits
-    /// for presentation starts at revision 1. A reword increments the revision, and so does a refusal, whose reason is
-    /// part of what the question says ([`Prompt::settle`]). Only Cancel answers while the revisions differ, since the
-    /// user has yet to see the words the other answers would act on.
+    /// The current wording's revision and the revision of the last wording shown on screen. A question opens at
+    /// revision 1 with nothing shown yet. A reword increments the revision, and so do a change to an inline question's
+    /// live value ([`Inline::refresh_value`]) and a refusal, whose reason is part of what the question says
+    /// ([`Prompt::settle`]). Only Cancel answers while the revisions differ, since the user has yet to see the words
+    /// the other answers would act on (R-45WFZ).
     wording: u32,
     drawn_wording: u32,
     confirm_focus: FocusHandle,
@@ -838,8 +832,10 @@ impl<T: Clone + 'static> Prompt<T> {
     /// Run `which`, if no answer has run yet and no attempt is in flight: close the question (returning focus to its
     /// opener), then, for Confirm or an extra answer, hand the frozen value to its action. A fallible answer instead
     /// starts an attempt and leaves the question open, frozen, until the attempt settles. Every answer but Cancel does
-    /// nothing while waiting for the current wording, a refusal's reason included, to be shown. `clicked` is the mark of
-    /// the click that pressed the answer, `None` for a key.
+    /// nothing until the current wording, the first one and a refusal's reason included, has been shown (R-45WFZ).
+    /// That is judged when the press completes: a click runs on its release, so a mouse press that began before the
+    /// frame was shown and is released after it answers.
+    /// `clicked` is the mark of the click that pressed the answer, `None` for a key.
     fn answer(
         &mut self,
         which: Which,
@@ -1552,11 +1548,10 @@ impl<T: Clone + 'static> Open<T> {
     /// Focus stays where it is. The answers keep their focus handles and the text's scroll stop its own, so an answer
     /// or the stop that held focus still holds it, and nothing closes, opens, moves or animates. A control inside the
     /// old body is gone with it, so focus on one goes to the closest control left, as for any control that goes away
-    /// inside a dialog; no question asked this way has one. An answer other than Cancel pressed after this and before a
-    /// frame showing the new words is on screen does nothing (see the module docs). A mouse press that began before
-    /// the reword and is released after that frame answers the new words, as the old app's did. A Confirm tooltip
-    /// already waiting or showing keeps its old help until it goes, as every tooltip keeps the words it began
-    /// with.
+    /// inside a dialog; no question asked this way has one. The answers other than Cancel wait again until the new words
+    /// are on screen (R-45WFZ). A mouse press that began before the reword and is released after that frame answers the
+    /// new words, as the old app's did. A Confirm tooltip already waiting or showing keeps its old help until it goes,
+    /// as every tooltip keeps the words it began with.
     ///
     /// Nothing changes, and `false` comes back, once the question has closed (answered, cancelled, dismissed, its
     /// subject gone, or the connection reset; also from inside its own answer's action, which runs once it closed),
@@ -1879,7 +1874,6 @@ fn build<T: Clone + 'static>(
     } else {
         confirm_focus.clone()
     };
-    let wording = u32::from(question.wait_until_shown);
     let prompt = cx.new(|_| Prompt {
         question,
         on_confirm: Some(on_confirm),
@@ -1893,7 +1887,7 @@ fn build<T: Clone + 'static>(
         opener: None,
         clicked: None,
         attempt_mark: None,
-        wording,
+        wording: 1,
         drawn_wording: 0,
         confirm_focus,
         cancel_focus,

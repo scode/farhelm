@@ -215,11 +215,11 @@ pub(crate) fn reference_offer(opener: gpui::FocusHandle, mark: crate::focus::Mar
 
 /// R-KTTYS: the helm states exactly what it will do before touching the host "and proceeds only on confirmation". The
 /// confirmation is where the user reads what will change on their machine, so it must show the helm's plan, steps,
-/// paths and all, offer the old app's three answers in their order, and start on Set up, the action the user asked
-/// for. Specified: a `provisionable` reply closes Add host and opens "Set up host · dev@newbox" with its summary, the
-/// plan's lead, step names, short paths and explanation, Copy plan and the footer note; the answers read Cancel, "Set
-/// up, don't ask again" and Set up in that order; focus is on Set up; nothing more was sent.
-/// A preference change during the probe cannot give the earlier Add permission to install.
+/// paths and all, offer the old app's three answers in their order, and start on Cancel, because it opens only once the
+/// host has been checked (R-DJG9G). Specified: a `provisionable` reply closes Add host and opens "Set up host ·
+/// dev@newbox" with its summary, the plan's lead, step names, short paths and explanation, Copy plan and the footer
+/// note; the answers read Cancel, "Set up, don't ask again" and Set up in that order; focus is on Cancel; nothing more
+/// was sent. A preference change during the probe cannot give the earlier Add permission to install.
 #[gpui::test]
 fn a_plan_opens_the_setup_confirmation_in_place_of_add_host(cx: &mut TestAppContext) {
     let (mut helm, cx, _add) = open_rail_with(cx, vec![preferences(false)]);
@@ -262,8 +262,26 @@ fn a_plan_opens_the_setup_confirmation_in_place_of_add_host(cx: &mut TestAppCont
         .filter_map(|node| node.label.map(|label| label.to_string()))
         .collect();
     assert_eq!(answers, ["Cancel", "Set up, don't ask again", "Set up"]);
-    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     assert_eq!(helm.commands(), [], "nothing was sent before an answer");
+}
+
+/// Why this matters: the question opens when the host's check ends, seconds after Add or Re-run, so an Enter meant for
+/// something else can land on it. That Enter must not install anything on the machine (R-DJG9G, R-YNKQ8).
+///
+/// Specified: with the question on screen, one Enter closes it and sends nothing.
+#[gpui::test]
+fn enter_on_a_late_host_question_changes_nothing(cx: &mut TestAppContext) {
+    let (mut helm, cx, _add) = open_rail_with(cx, vec![preferences(false)]);
+    probe_a_plan(&mut helm, cx);
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Set up host · dev@newbox"),
+        "the premise: the question opened"
+    );
+    keys(cx, "enter");
+    assert_eq!(label(cx, "prompt"), None, "Enter closed the question");
+    assert_eq!(helm.commands(), [], "and set up nothing");
 }
 
 /// Restoring the question while Add is checking the host takes effect before installation can start.
@@ -854,7 +872,7 @@ fn remove_starts_during_host_setup_sign_in_and_defers_ready_replay(cx: &mut Test
 /// own key. Specified: the menu of a host whose setup failed starts on Retry and offers Re-run ("Try the failed setup
 /// again"); choosing it closes the menu and sends `POST /api/hosts/probe` for `dev@build-box` with the recorded install
 /// paths (none) and no new entry, under the host's key, while the row reads "Setting up…"; the plan opens "Set up host
-/// · build-box" with focus on Set up; Set up sends `POST /api/hosts/provision` for `p-1` under the host's key, focus
+/// · build-box" with focus on Cancel; Set up sends `POST /api/hosts/provision` for `p-1` under the host's key, focus
 /// returns to the row's toggle, and a refusal of it shows under the row with nothing opened.
 /// The preference in the Re-run frame can require a question even if skipping is enabled while the probe is out.
 #[gpui::test]
@@ -888,7 +906,7 @@ fn re_run_probes_the_registered_destination_and_sets_up_under_the_hosts_key(
         label(cx, "prompt").as_deref(),
         Some("Set up host · build-box")
     );
-    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
     click(cx, "prompt-confirm");
     assert!(!any_open(cx), "the question closed");
     let (setup, body) = one_command(&mut helm, Method::Post, "/api/hosts/provision");

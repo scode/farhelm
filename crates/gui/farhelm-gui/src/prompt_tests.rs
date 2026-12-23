@@ -146,8 +146,8 @@ fn a_confirmation_acts_only_on_what_it_showed(cx: &mut TestAppContext) {
                 cx,
             )
         });
-        cx.run_until_parked();
-        check(cx);
+        // Shown first, so that only the first answer can be what refuses the second (R-45WFZ).
+        show_next_frame(cx);
         let asked = asked.expect("the question opened");
 
         // The subject changes after the question opened.
@@ -175,6 +175,133 @@ fn a_confirmation_acts_only_on_what_it_showed(cx: &mut TestAppContext) {
             "{kind}, answers {order:?}: only the first ran, on the frozen target"
         );
         assert!(!is_open(cx, asked.layer), "{kind}: the question closed");
+    }
+}
+
+/// One answer sent before a question is on screen: the keys that reach it from Confirm, where the question starts, the
+/// key that then answers, the control it lands on, and what the answer runs. `None` is a dismissal, which never waits.
+type EarlyAnswer = (
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+);
+
+const EARLY_ANSWERS: [EarlyAnswer; 4] = [
+    ("", "enter", "prompt-confirm", Some("confirmed alpha")),
+    (
+        "shift-tab",
+        "space",
+        "prompt-alternative-0",
+        Some("kept alpha"),
+    ),
+    ("shift-tab shift-tab", "enter", "prompt-cancel", None),
+    ("", "escape", "prompt-confirm", None),
+];
+
+/// The question the early-answer cases ask: [`question`] about "alpha" with one extra answer, recorded in `ran`.
+fn question_with_extra(ran: &Ran) -> Question<String> {
+    let kept = ran.clone();
+    question("alpha").alternative(keep_it_answer(), move |frozen: String, _, _| {
+        kept.borrow_mut().push(format!("kept {frozen}"))
+    })
+}
+
+/// Send `early` to a question that has been drawn and never shown, then again once it is on screen, and check what ran
+/// each time. The first press goes in as raw input: [`keys`] shows a frame first and would close the gap under test.
+fn assert_waits_for_the_screen(
+    cx: &mut VisualTestContext,
+    kind: &str,
+    early: EarlyAnswer,
+    ran: &Ran,
+    is_open: impl Fn(&mut VisualTestContext) -> bool,
+) {
+    let (reach, key, control, runs) = early;
+    if !reach.is_empty() {
+        cx.simulate_keystrokes(reach);
+    }
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some(control),
+        "{kind}: the premise: the press lands on {control}"
+    );
+    cx.simulate_keystrokes(key);
+    check(cx);
+    assert!(
+        ran.borrow().is_empty(),
+        "{kind}: {key} on {control} before the question was shown ran {:?}",
+        ran.borrow()
+    );
+    let Some(runs) = runs else {
+        assert!(!is_open(cx), "{kind}: {key} on {control} cancelled at once");
+        return;
+    };
+    assert!(
+        is_open(cx),
+        "{kind}: the early {key} left the question open"
+    );
+
+    show_next_frame(cx);
+    assert!(
+        ran.borrow().is_empty() && is_open(cx),
+        "{kind}: the early {key} was dropped, not kept for later"
+    );
+    keys(cx, key);
+    assert_eq!(
+        *ran.borrow(),
+        [runs],
+        "{kind}: a fresh {key} on the shown question ran {control} once"
+    );
+    assert!(!is_open(cx), "{kind}: and closed it");
+}
+
+/// Why this matters: a question opens under the user's hands, often from a reply that arrives while they type, and
+/// GPUI draws it before it handles the next key but puts that frame on screen only afterwards. A key already on its way
+/// would otherwise confirm something the user has never seen (R-45WFZ). Dismissing is always safe, so Cancel and
+/// Escape must not wait.
+///
+/// Specified for centered, anchored and inline questions, each with an extra answer and focus starting on Confirm: a raw
+/// Enter on Confirm and a raw Space on the extra answer, sent once the question is drawn but before it is shown, run
+/// nothing and leave it open; showing the frame does not replay them; the same key pressed again then runs that answer
+/// once and closes the question. Enter on Cancel, and Escape, close it before it is shown and run nothing.
+///
+/// The inline question gets an app of its own, because its launcher harness and the row's each bootstrap one.
+#[gpui::test]
+fn a_question_takes_no_answer_until_it_is_on_screen(
+    cx: &mut TestAppContext,
+    launcher_cx: &mut TestAppContext,
+) {
+    let (cx, row) = open_row(cx);
+    for (kind, presentation) in row.presentations() {
+        for early in EARLY_ANSWERS {
+            let ran = Ran::default();
+            let (presentation, confirmed) = (presentation.clone(), ran.clone());
+            let question = question_with_extra(&ran);
+            let asked = cx.update(|window, cx| {
+                let mark = Mark::take(cx);
+                prompt::ask_for_test(
+                    presentation,
+                    question,
+                    None,
+                    &mark,
+                    move |frozen, _, _| confirmed.borrow_mut().push(format!("confirmed {frozen}")),
+                    window,
+                    cx,
+                )
+            });
+            settle(cx);
+            let layer = asked.expect("the question opened").layer;
+            assert_waits_for_the_screen(cx, kind, early, &ran, |cx| is_open(cx, layer));
+        }
+    }
+
+    let (cx, launcher) = open_launcher(launcher_cx);
+    for early in EARLY_ANSWERS {
+        let ran = Ran::default();
+        let inline = ask_inline_in(cx, &launcher, question_with_extra(&ran), &ran);
+        assert_waits_for_the_screen(cx, "inline", early, &ran, |cx| {
+            cx.update(|_, cx| inline.is_open(cx))
+        });
     }
 }
 
@@ -1012,7 +1139,8 @@ fn a_click_on_an_anchored_question_over_a_terminal_stays_with_the_question(
                 cx,
             )
         });
-        cx.run_until_parked();
+        // The raw presses below do not show a frame themselves, and Confirm waits for one (R-45WFZ).
+        show_next_frame(cx);
         check(cx);
         match layer {
             Some(layer) => layer,
@@ -1621,6 +1749,8 @@ fn an_inline_question_answers_once_and_returns_focus_inside_its_dialog(cx: &mut 
     }
     let (ran, attempts): (Ran, Attempts) = Default::default();
     let inline = ask_inline_in(cx, &launcher, yolo(&ran, &attempts), &ran);
+    // Shown first: an unseen question refuses Confirm anyway (R-45WFZ), which would hide a missing first-answer rule.
+    show_next_frame(cx);
     cx.update(|window, cx| {
         inline.cancel(window, cx);
         inline.confirm(window, cx);
@@ -3358,14 +3488,14 @@ fn a_reword_changes_the_words_in_place_and_keeps_focus_where_it_is(cx: &mut Test
 
 /// Why this matters: the answers of a reworded question must act on what it now shows, or the bulk question would
 /// delete the targets of its first wording after the user read the second. And an answer the user gave to the old
-/// words must not authorize the new ones (R-45WFZ: an old answer cannot authorize a replacement question). The key
+/// words must not authorize the new ones (R-45WFZ: a reword starts the wait for the screen again). The key
 /// is the case that matters: GPUI draws a dirty window before it handles a key, but shows that frame only at the next
 /// frame, so an Enter already queued when a reword lands is handled with the new words drawn and not yet on screen.
 /// Focus starts on Confirm, so that Enter is the likeliest answer of all.
 ///
-/// Specified, on a question about two sessions with focus on Confirm: after a reword to one session, an Enter
-/// dispatched as input before the next frame is shown runs nothing and leaves the question open; once that frame has
-/// been shown, Enter confirms once, on the one session, and closes the question.
+/// Specified, on a question about two sessions that is on screen with focus on Confirm: after a reword to one session,
+/// an Enter dispatched as input before the next frame is shown runs nothing and leaves the question open; once that
+/// frame has been shown, Enter confirms once, on the one session, and closes the question.
 #[gpui::test]
 fn an_answer_after_a_reword_acts_on_the_new_value_once_it_is_shown(cx: &mut TestAppContext) {
     let cx = open(cx, |_, _| div().into_any_element());
@@ -3376,6 +3506,9 @@ fn an_answer_after_a_reword_acts_on_the_new_value_once_it_is_shown(cx: &mut Test
         Some("prompt-confirm"),
         "the premise: focus starts on Confirm"
     );
+    // The first words go on screen, so that only the reword can refuse the Enter below. A question not shown yet
+    // refuses it anyway.
+    show_next_frame(cx);
     let reworded = cx.update(|window, cx| open.reword(bulk(&["alpha"], 1, &built), window, cx));
     assert!(reworded, "the premise: the question was reworded");
     // The new wording has drawn but still has to be presented. Raw input preserves that gap.

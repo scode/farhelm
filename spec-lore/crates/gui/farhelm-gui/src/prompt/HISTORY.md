@@ -41,6 +41,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   that they match plain Replace's own question. This narrows the exception to R-CYFE7 rather than ending it: the rest of
   the source warning stays live, because it visibly changes with the source; source: triage outcome
   `trailing-replace-with-silently-rebinds-failed-run.md`, question 4.
+- 2026-12-22 (R-45WFZ, R-GYPW2): the maintainer decided that every question's answers other than Cancel wait until the
+  question is on screen, and approved the wording. No question opts out, because none needed to. Before, only six
+  questions opted in, besides reworded questions, inline questions whose live warning or launch changed, and refusals;
+  source: the maintainer's planning answers of 2026-12-22 for the `act-on-shown-frame` plan.
 
 ## Earlier behavior
 

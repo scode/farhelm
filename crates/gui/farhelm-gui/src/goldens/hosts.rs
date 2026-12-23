@@ -236,7 +236,7 @@ pub(super) fn host_add_dialog_agent_setup(state: &SceneState, window: &mut Windo
 }
 
 /// The setup confirmation for the reference screens' plan (reference `host-add-setup-plan`), as a probe's plan opens it
-/// in place of Add host: the plan, Copy plan, the footer note and the three answers, focus on Set up. The opener is the
+/// in place of Add host: the plan, Copy plan, the footer note and the three answers, focus on Cancel. The opener is the
 /// scene's ring handle. The fake and the connection are kept for the scene's life, like Add host's.
 pub(super) fn host_add_setup_plan_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
     let (mut helm, handle, events) = FakeHelm::new();
@@ -589,7 +589,7 @@ pub(super) fn host_add_tensorlake_recipe_editor_setup(
 /// The creation question Continue opens for `gpubox` (against reference `host-add-setup-plan`, the SSH setup's
 /// confirmation, since the reference stack had no Tensorlake account): its title and size, the helm's plan for a
 /// sandbox from `rust-dev` in the helm's words with Copy plan, the billing callout with its pricing link, and Cancel,
-/// Back and Create sandbox, focus on Create sandbox. Use a cold first launch to show the Prepare explanation.
+/// Back and Create sandbox, focus on Cancel. Use a cold first launch to show the Prepare explanation.
 /// The plan is the scene's own, so no Tensorlake account is reached.
 pub(super) fn host_add_tensorlake_creation_setup(
     state: &SceneState,
@@ -1083,7 +1083,7 @@ pub(super) fn host_uninstall_refusal_setup(_: &SceneState, window: &mut Window, 
 
 /// The uninstall confirmation for the reference screens' `build-box` (no reference: the old dialog was not captured),
 /// as its menu's Uninstall opens it once the helm's plan arrives: the host's mark, name, phase and build, the numbered
-/// plan with its paths and Copy plan, the kept data in its amber note, and Cancel and Uninstall, focus on Uninstall. The
+/// plan with its paths and Copy plan, the kept data in its amber note, and Cancel and Uninstall, focus on Cancel. The
 /// question opens once the connection has a UI session, as the removal confirmation's scene does; the fake, the
 /// connection and the watch are kept for the scene's life.
 pub(super) fn host_uninstall_confirmation_setup(

@@ -314,13 +314,13 @@ surface with `prompt::ask_inline` or `prompt::ask_inline_fallible` (the owner dr
 centered question that the product spec rewords while it is open is asked with `prompt::ask_rewordable`, whose
 `prompt::Open` the feature keeps and rewords in place (`Open::reword`).
 
-Lint exceptions: 1: GPUI's next-frame callback (`Window::on_next_frame`) in `prompt::when_shown`, which tells a reworded
-question when a frame showing its new words goes on screen, so that an answer given before then (a key GPUI handles with
-the new words drawn but not yet shown) cannot authorize them. It asks for one frame per reword and schedules nothing
-over time, which stays the ticker's (the component layer and lint rules' owner decided this on 2026-11-16). Since
-submenus-open-on-hover, the focus coordinator's `focus::highlight` also asks for one frame after each pointer-driven
-menu focus move, so Enter or Space on a menu command acts only once that highlight is on screen; it too schedules
-nothing over time.
+Lint exceptions: 1: GPUI's next-frame callback (`Window::on_next_frame`) in `prompt::when_shown`, the one-shot signal
+that a frame is on screen (R-TS3VJ). A question asks for it whenever what it asks has yet to be shown, so that an
+earlier answer cannot authorize it (R-45WFZ), and `prompt::ActionFrame` asks for it for each new action snapshot. It
+schedules nothing over time, which stays the ticker's (the component layer and lint rules' owner decided this on
+2026-11-16). Since submenus-open-on-hover, the focus coordinator's `focus::highlight` also asks for one frame after each
+pointer-driven menu focus move, so Enter or Space on a menu command acts only once that highlight is on screen; it too
+schedules nothing over time.
 
 ### Actions and keymap
 

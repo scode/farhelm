@@ -326,8 +326,7 @@ fn ask(
             );
         },
     )
-    .starts_on_cancel()
-    .wait_until_shown();
+    .starts_on_cancel();
     prompt::ask_inline_fallible(
         question,
         mark,

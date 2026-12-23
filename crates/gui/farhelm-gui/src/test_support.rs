@@ -779,9 +779,9 @@ pub(crate) fn blank_screen(cols: u16, rows: u16) -> Vec<GridOutput> {
 /// Show the frame drawn last, as the platform's frame loop does: let whatever is queued run and draw, run the window's
 /// next-frame callbacks (which GPUI runs at the next frame it shows, when the frame drawn last is on screen or goes up
 /// right after them, with no input in between), and let what they queued run.
-/// Tests have no frame loop, so without this nothing that waits for a frame to be shown ever learns it was: a reworded
-/// question's answers other than Cancel act only once a frame showing its new words is on screen
-/// ([`crate::prompt::Open::reword`]), so a test that rewords and then answers calls this in between.
+/// Tests have no frame loop, so without this nothing that waits for a frame to be shown ever learns it was. A question's
+/// answers other than Cancel wait for that (R-45WFZ), when it opens and again after a reword or a refusal, so a test that
+/// answers one without [`click`] or [`keys`], which call this themselves, calls it first.
 pub(crate) fn show_next_frame(cx: &mut VisualTestContext) {
     settle(cx);
     cx.update(|window, cx| {
@@ -1245,8 +1245,8 @@ mod shared_helper_tests {
     /// Why this matters: tests have no frame loop, so a drawn frame is never shown unless a test asks for it, and a
     /// reworded question answers with Confirm only once a frame showing its new words is on screen. A helper that drew
     /// without showing would leave such a test's Enter doing nothing, and the test would pass or fail on something
-    /// else. Specified: a question with focus on Confirm, reworded from "alpha" to "beta", takes no Enter before the
-    /// helper runs; after it, Enter confirms once, on "beta".
+    /// else. Specified: a question on screen with focus on Confirm, reworded from "alpha" to "beta", takes no Enter
+    /// before the helper runs; after it, Enter confirms once, on "beta".
     #[gpui::test]
     fn show_next_frame_lets_a_reworded_question_answer(cx: &mut TestAppContext) {
         use super::{question, show_next_frame};
@@ -1275,6 +1275,8 @@ mod shared_helper_tests {
             Some("prompt-confirm"),
             "the premise: focus starts on Confirm"
         );
+        // On screen first, so that only the reword can refuse the Enter below.
+        show_next_frame(cx);
         let reworded = cx.update(|window, cx| asked.reword(question("beta"), window, cx));
         assert!(reworded, "the premise: the question was reworded");
         cx.simulate_keystrokes("enter");

@@ -59,6 +59,8 @@ never on what is current when the answer arrives.
 - R-QBE86: Cancel and the confirming answer sit at the ends, extra answers between them in the order added.
 - R-0G28N: Extra answers act on the shown value, the first answer pressed wins, and focus never starts on one.
 - R-70PPJ: Cancel may be relabelled or given its own hover help without changing what it does.
+- R-45WFZ: A non-Cancel answer does nothing until a frame showing what the question now asks is on screen: when it
+  opens, after a reword or a change to its live warning or launch, and after a refusal, whose reason must be on screen.
 
 **Bodies and presentations**
 
@@ -80,7 +82,6 @@ never on what is current when the answer arrives.
 - R-BW9DK: The centered bulk Stop, Delete, Suspend and Stop and suspend questions can be reworded in place.
 - R-DAVT7: A reword replaces the words and the frozen value together; layer, answers and focus stay.
 - R-MND9D: A reword does nothing once the question closed or while an attempt is in flight.
-- R-45WFZ: A non-Cancel answer after a reword does nothing until a frame showing the new words is on screen.
 - R-0Q647: Dismissing a bulk question returns focus where it was before it opened (R-DK175), whether asked from the
   marked bar or from the marked menu (confirming still moves focus to the marked count per R-WDCMN).
 - R-16YDR: The bulk question gives its text a keyboard scroll stop when its rows can run past the dialog.
@@ -88,8 +89,9 @@ never on what is current when the answer arrives.
 **Fallible answers**
 
 - R-GYPW2: An answer that can fail keeps its question open and all answers frozen until it reports (except R-PT006).
-  Success closes the question. Failure shows the reason in the question and re-arms the answers, except that an answer
-  leaving it unknown whether its action took effect may close it instead (R-D49ES).
+  Success closes the question. Failure shows the reason in the question, re-arms Cancel at once and the other answers
+  once the reason is on screen (R-45WFZ), except that an answer leaving it unknown whether its action took effect may
+  close it instead (R-D49ES).
 - R-TRBNN: The host remove confirmation stays up through its request and shows the helm's refusal.
 - R-VMEW7: A focused answer keeps focus while busy unless moved; after a refusal, inline questions keep focus and
   centered ones move it to Cancel (R-HJR7J); once settled, Escape or fresh Enter on Cancel dismisses immediately, while
@@ -369,13 +371,15 @@ handed the old value.
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_reword_after_the_question_closed_does_nothing,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_reword_waits_out_an_attempt_in_flight
 
-### R-45WFZ: Old answers cannot authorize new words
+### R-45WFZ: Answers wait until the question is on screen
 
 Beyond R-G7ACS (a changed bulk target rewords the question and nothing dispatches by itself): an answer other than
-Cancel that arrives after a reword and before a frame showing the new words is on screen does nothing. Shown, not drawn,
+Cancel does nothing until a frame showing what the question now asks is on screen. The wait starts when the question
+opens and again after each reword, each change to the live warning or launch an inline question's answers carry, and
+each refusal, whose reason must be on screen. An ignored press isn't replayed. No question opts out. Shown, not drawn,
 because GPUI draws a dirty window before it handles a key and shows that frame only at the next frame.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_takes_no_answer_until_it_is_on_screen,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_answer_after_a_reword_acts_on_the_new_value_once_it_is_shown
 
 ### R-0Q647: Where the bulk question returns focus
@@ -399,11 +403,11 @@ test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_given_a_scroll_stop_
 ### R-GYPW2: Fallible answers
 
 An answer whose action can fail keeps its question open, every answer frozen, until the action reports how it went:
-success closes the question as any answer does, and failure shows the reason inside it and arms the answers again (the
-product's YOLO question "stays up with the reason" when stopping to ask fails). A feature whose failed action may
-already have taken effect may settle the attempt as closing, so its answer cannot act a second time on what the first
-left: the configuration import question closes on an answer that leaves it unknown whether the import committed, and
-Settings reports that on its page (R-D49ES, R-5YFKT).
+success closes the question as any answer does, and failure shows the reason inside it, arms Cancel again at once, and
+arms the other answers once the reason is on screen (R-45WFZ) (the product's YOLO question "stays up with the reason"
+when stopping to ask fails). A feature whose failed action may already have taken effect may settle the attempt as
+closing, so its answer cannot act a second time on what the first left: the configuration import question closes on an
+answer that leaves it unknown whether the import committed, and Settings reports that on its page (R-D49ES, R-5YFKT).
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_failing_answer_keeps_its_question_up_with_the_reason,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_failing_confirming_answer_keeps_a_centered_question_up_with_the_reason

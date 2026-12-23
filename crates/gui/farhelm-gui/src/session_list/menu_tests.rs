@@ -1592,6 +1592,8 @@ fn a_question_answers_once_for_what_it_showed_even_after_the_session_changed(
                 .iter()
                 .any(|text| text == "Still running — deleting kills the agent:")
         );
+        // Confirm waits for the question to be on screen (R-45WFZ), and the raw clicks below show no frame.
+        test_support::show_next_frame(cx);
         push(&mut fake, &["a", "b"], &[(ended(key), 1)], cx);
         cx.update(|_, cx| {
             let store = session::current_store(cx).unwrap();

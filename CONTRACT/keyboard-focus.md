@@ -67,9 +67,10 @@ the test in R-8E0C9.
 
 **Opening and closing**
 
-- R-YNKQ8: The confirmations for session Stop, Delete, Replace and Restart, tab close, host setup, ordinary host removal
-  and uninstall, and permanent trash deletion start on the confirming button, or on Cancel when it is disabled; deleting
-  a disposable sandbox or container host, or replacing the configuration through an import, starts on Cancel (R-4PAGG).
+- R-YNKQ8: The confirmations for session Stop, Delete, Replace and Restart, tab close, ordinary host removal and
+  permanent trash deletion start on the confirming button, or on Cancel when it is disabled; host setup, uninstalling
+  Farhelm from a host and creating a sandbox in Add host start on Cancel (R-DJG9G), as does deleting a disposable
+  sandbox or container host, or replacing the configuration through an import (R-4PAGG).
 - R-4PAGG: Prompts that warn of an unexpected risk, and confirmations that irreversibly delete a disposable sandbox or
   container host or replace the active configuration through an import, start on Cancel.
 - R-VHSJ2: The Restart with launcher starts on Cancel.
@@ -239,7 +240,9 @@ user touched nothing puts focus on that question's Cancel.
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_the_user_waited_for_opens_its_session,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_yolo_question_that_takes_focus_scrolls_its_row_into_view,
 test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::the_plain_replace_question_leaves_focus_once_the_user_moved_on,
-review
+test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::enter_on_a_late_host_question_changes_nothing,
+test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::enter_on_a_late_host_question_changes_nothing,
+test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::enter_on_a_late_host_question_changes_nothing, review
 
 ### R-P7CB7: Another app is not by itself moving on
 

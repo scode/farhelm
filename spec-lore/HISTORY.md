@@ -28,6 +28,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   create from the chosen recipe at the saved size its probe finds, even when that size changed after the form showed it.
   The trailing review had proposed asking after all in that case; source: triage outcome
   `trailing-add-host-skip-ignores-displayed-size.md` (Q10)
+- 2026-12-22 (R-YNKQ8, R-DJG9G, R-HW2HV): the maintainer decided that host setup, uninstalling Farhelm from a host and
+  creating a sandbox in Add host start on Cancel, and approved R-YNKQ8's wording. These questions open only once Farhelm
+  has checked the host, so an Enter pressed just after one appeared went ahead. R-YNKQ8 listed setup and uninstall among
+  the confirmations that start on the confirming button, while R-DJG9G said that questions arriving later start on their
+  harmless answer; source: the maintainer's second planning page of 2026-12-22 for the `act-on-shown-frame` plan.
 - 2026-12-22 (R-ZASES): the maintainer chose to correct the folder-trust help in Settings and to pin what it must
   disclose. A plain-language rewrite had shortened it to say that restarting a session keeps its trust choice and that
   sandbox sessions trust their folder. Restart with and sandboxes created with Add host follow the switch, so both were

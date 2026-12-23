@@ -2654,10 +2654,12 @@ impl RealPane {
     }
 
     /// Press Enter where focus is, as the keyboard would: on an open question's Confirm, which is where a question's
-    /// focus starts, it confirms. Reports whether a binding or the focused control took the key.
+    /// focus starts, it confirms. The frame drawn last is shown first, since Confirm waits for its question to be on
+    /// screen (R-45WFZ). Reports whether a binding or the focused control took the key.
     fn enter(&mut self) -> bool {
         self.cx
             .update_window(self.window, |_, window, cx| {
+                window.simulate_next_frame(cx);
                 let key = Keystroke::parse_with_os("enter", cx.platform_info().os).unwrap();
                 window.dispatch_keystroke(key, cx)
             })
