@@ -9,7 +9,7 @@ mod common;
 
 use farhelm_grid_model::{
     GridModel, GridOutput, LinkDisclosure, LinkKind, LinkWarning, Position, SelectionMode,
-    WarningReason, colors, style_flags, tunnel_port, web_target,
+    WarningReason, colors, loopback_port, style_flags, tunnel_port, web_target,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -1219,6 +1219,51 @@ fn tunnel_ports_are_offered_only_for_normalized_loopback_and_wildcard_hosts() {
         long.as_str(),
     ] {
         assert_eq!(tunnel_port(uri), None, "{uri:?}");
+    }
+}
+
+/// A link no tunnel can carry still reaches this Mac's own loopback when a browser opens it, so the Mac app must see it
+/// as loopback to warn about it and refuse Cmd-click (R-47Y29). Judging that by the tunnel rule let every spelling the
+/// tunnel rule refuses open the wrong machine's server.
+///
+/// Specified: a hyperlink with raw spaces, no slashes, control characters, port 0 or more than 4096 bytes is refused by
+/// [`tunnel_port`], yet its parsed target gives its loopback port, with port 0 reported as 0. A target on any other
+/// host gives none however it is spelled, and what [`web_target`] refuses is never asked about.
+#[test]
+fn loopback_is_judged_by_the_parsed_host_even_where_no_tunnel_can_go() {
+    let long = format!("http://localhost:5173/{}", "x".repeat(4096));
+    let folded = format!("http://localhost:5173/{}/../end", "x".repeat(4096));
+    for (uri, port) in [
+        (" http://localhost:5173/admin", 5173),
+        ("http:localhost:5173/admin", 5173),
+        ("http:/localhost:5173/admin", 5173),
+        ("http:\\\\localhost:5173\\admin", 5173),
+        ("ht\ntp://local\thost:5173/admin", 5173),
+        ("http:127.1", 80),
+        (" https://[::]/ ", 443),
+        ("http:sub.localhost.:8080", 8080),
+        ("http://localhost:0/", 0),
+        ("http://localhost:000/", 0),
+        (long.as_str(), 5173),
+        (folded.as_str(), 5173),
+    ] {
+        assert_eq!(tunnel_port(uri), None, "the premise: no tunnel for {uri:?}");
+        let target = web_target(uri, false).expect("the premise: a click opens it");
+        assert_eq!(loopback_port(&target), Some(port), "{uri:?}");
+    }
+    for uri in [
+        " http://192.168.1.1:5173/",
+        "http:server:5173",
+        "http://localhost.example.test:0/",
+        "http://localhost@example.test/",
+        "http://example.test/localhost:5173",
+        "http://[::ffff:127.0.0.1]:5173/",
+    ] {
+        let target = web_target(uri, false).expect("the premise: a click opens it");
+        assert_eq!(loopback_port(&target), None, "{uri:?}");
+    }
+    for uri in ["file://localhost/x", "ftp://localhost/", "http://"] {
+        assert_eq!(web_target(uri, false), None, "{uri:?}");
     }
 }
 

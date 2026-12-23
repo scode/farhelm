@@ -537,5 +537,8 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   default was left to check, and Enter sent the typed fragment with its files. Making that wait for the same frame, and
   ending the note over a menu the user had seen empty once it is shown empty again, are executor decisions within that
   scope.
+- 2026-12-22 (R-99F5K, R-NFHM0): a remote session's loopback address over 4096 bytes or on port 0 gets the same wait and
+  hover as one a tunnel can carry, and its Cmd-click is refused. Before, it opened on this Mac with no hover; source:
+  the maintainer's triage decision on outcome `trailing-non-strict-loopback-uri-bypasses-mac-refusal.md`.
 
 retired: R-89Q4W

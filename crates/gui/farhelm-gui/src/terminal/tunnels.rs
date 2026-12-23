@@ -16,12 +16,17 @@
 //!   changes, since withdrawing it closes every tunnel. An approval card's Tunnel and open creates tunnels from outside
 //!   the terminal, and says so through [`opened_elsewhere`], which re-reads every view of that session at once and
 //!   again [`ELSEWHERE_SETTLE`] later: the helm answers the card before it has opened the tunnel.
-//! - **The offer.** On a Mac, a link whose host is the remote host's own loopback ([`tunnel_port`]) shows a hint in the
-//!   destination display beside the pointer, naming the port and host and saying that a plain click still opens it on
-//!   this Mac ([`Tunnels::destination`]). Cmd alone opens it through a tunnel ([`is_open_gesture`]). Until the first
+//! - **The offer.** On a Mac, a link whose host is the remote host's own loopback ([`loopback_link`]) shows a hint in
+//!   the destination display beside the pointer, naming the port and host and saying that a plain click still opens it
+//!   on this Mac ([`Tunnels::destination`]). Cmd alone opens it through a tunnel ([`is_open_gesture`]). Until the first
 //!   successful read, neither click may open a loopback link. Sessions on the local host get no offer, since the
 //!   helm answers `available: false` for them. The platform is a value ([`Platform`]) so the rule can be tested on
 //!   Linux too.
+//! - **Loopback links no tunnel can carry.** The helm tunnels only a strictly written address of limited length with a
+//!   real port ([`tunnel_port`]), but the browser is more forgiving, so a program can link to `http:localhost:5173` and
+//!   it would open on this Mac. Such a link waits for the same read and shows the same display, whose hint says that no
+//!   tunnel is available, and Cmd-click is refused with an explanation (R-47Y29). It never falls back to opening here:
+//!   the user asked for the remote host, and would get this Mac's server on that port instead.
 //! - **Consent.** The first tunnel asks the security warning ([`consent_question`]); Allow saves the shared
 //!   `tunnel_consent` preference, and only then is the tunnel opened. Whether to ask is read from the pushed
 //!   preference at the click, so a consent given or withdrawn in Settings counts at once. The warning is a fallible
@@ -58,7 +63,7 @@
 //! it without moving focus back; Escape closes it and returns focus to where it was before the list opened (R-Z7T07,
 //! R-DK175): to the pill if the pill held focus then, or if focus is on the pill as Escape is pressed.
 
-use farhelm_grid_model::tunnel_port;
+use farhelm_grid_model::{loopback_port, tunnel_port, web_target};
 use farhelm_helm_client::{ApiPath, Method};
 use farhelm_input_mapping::Platform;
 use farhelm_proto::ui_channel::{PREFERENCES_KEY, Preferences};
@@ -256,12 +261,11 @@ pub(crate) fn opened_elsewhere(session: &str, cx: &mut App) {
 }
 
 /// Whether a click with `modifiers` held, on `platform`, is the tunnel gesture: Cmd and no other modifier, on a Mac
-/// (R-EAST9). Anything else on a link that offers a tunnel opens it as printed, on this Mac, as [`Tunnels::destination`]
-/// says a plain click does; Cmd with Shift, Control, Option or fn has other meanings or none.
+/// (R-EAST9). Anything else on a remote loopback link opens it on this Mac, as [`Tunnels::destination`]'s hint says a
+/// plain click does; Cmd with Shift, Control, Option or fn has other meanings or none.
 ///
-/// The one rule for every surface that offers a tunnel, a terminal and a directly integrated agent's transcript, so
-/// the gesture cannot drift from the hint's "⌘-click" words on one of them. It says nothing about whether the link was
-/// offered a tunnel, or whether its display was in view at the press: each caller checks those first.
+/// It says nothing about whether the link was offered a tunnel, or whether its display was in view at the press:
+/// [`Destination::admit`] decides those, for every surface.
 pub(crate) fn is_open_gesture(modifiers: Modifiers, platform: Platform) -> bool {
     platform == Platform::Mac
         && modifiers.platform
@@ -269,6 +273,14 @@ pub(crate) fn is_open_gesture(modifiers: Modifiers, platform: Platform) -> bool 
         && !modifiers.alt
         && !modifiers.shift
         && !modifiers.function
+}
+
+/// The port of a link that opens on the loopback of whatever machine follows it, judged by where the link parses to
+/// ([`loopback_port`]) rather than by how it is written; `None` for every other link, and for one a click never opens.
+/// `plain` is [`web_target`]'s: whether the link is printed text, or a program's hyperlink, which may be written in ways
+/// a printed address may not.
+pub(crate) fn loopback_link(uri: &str, plain: bool) -> Option<u16> {
+    web_target(uri, plain).as_ref().and_then(loopback_port)
 }
 
 /// What the session's tunnels tell a terminal or transcript about a web link. Only `Remote` adds words to the
@@ -279,25 +291,51 @@ pub(crate) enum Destination {
     Direct,
     /// A loopback address on a Mac, before the first successful read.
     Unknown,
-    /// The exact host and port the user must see before either click can open the link.
-    Remote(HostSentence),
+    /// A remote host's own loopback. The user must see `hint`, which names the host and port, before either click can
+    /// open the link.
+    Remote {
+        hint: HostSentence,
+        /// Whether the helm can open the link through a tunnel ([`tunnel_port`]). When it can't, Cmd-click is refused.
+        tunnelable: bool,
+    },
 }
+
+/// Where an admitted click on a web link goes ([`Destination::admit`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Route {
+    /// Open the parsed address in this Mac's browser.
+    Browser,
+    /// Hand the link as printed to [`Tunnels::open`].
+    Tunnel,
+}
+
+/// The refusal of a Cmd-click on a remote loopback link no tunnel can carry. The refused link stays held back until the
+/// pointer hovers it again, so the words say how to get to the click that does open it.
+pub(crate) const NO_TUNNEL: &str = "Can't open this link through a tunnel. To open it on this Mac instead, move the \
+                                    pointer away, hover again and click without ⌘.";
 
 impl Destination {
     /// The line to add to the hover. A program hyperlink can already have a panel while the read is outstanding.
     pub(crate) fn hint(self) -> Option<HostSentence> {
         match self {
-            Self::Remote(hint) => Some(hint),
+            Self::Remote { hint, .. } => Some(hint),
             Self::Direct | Self::Unknown => None,
         }
     }
 
-    /// A reply after mouse down can invalidate a click, never supply the disclosure it lacked at the press.
-    pub(crate) fn check(
+    /// Decide a completed click on a web link, or say why it is refused. `self` and `visibility` are what the press saw,
+    /// `current` what is true at the release: a reply after mouse down can invalidate a click, never supply the
+    /// disclosure it lacked at the press.
+    ///
+    /// Terminals and directly integrated agents' transcripts both open links only by this answer, so neither can send a
+    /// Cmd-click on a remote loopback link to this Mac's browser (R-47Y29).
+    pub(crate) fn admit(
         &self,
         current: Self,
         visibility: Result<(), super::disclosure::Hidden>,
-    ) -> Result<(), &'static str> {
+        modifiers: Modifiers,
+        platform: Platform,
+    ) -> Result<Route, &'static str> {
         if *self == Self::Unknown {
             return Err(
                 "Farhelm couldn't tell whether the session is on this Mac. Move the pointer away and hover again.",
@@ -306,7 +344,13 @@ impl Destination {
         if *self != current {
             return Err("The link destination changed. Move the pointer away and hover again.");
         }
-        visibility.map_err(super::disclosure::Hidden::link_words)
+        visibility.map_err(super::disclosure::Hidden::link_words)?;
+        match self {
+            Self::Remote { tunnelable, .. } if is_open_gesture(modifiers, platform) => {
+                tunnelable.then_some(Route::Tunnel).ok_or(NO_TUNNEL)
+            }
+            _ => Ok(Route::Browser),
+        }
     }
 }
 
@@ -509,16 +553,23 @@ impl Tunnels {
         );
     }
 
-    /// The same decision drives the hover and both clicks on a terminal or transcript link (R-EAST9). A Mac needs
-    /// the helm's answer only for [`tunnel_port`]'s loopback addresses. A local session gets an explicit negative
-    /// answer, so it can open those directly. The hint names the host as the pushed registry does now
-    /// ([`Tunnels::host`]), so a display drawn after a rename names the new name, and one drawn before it is drawn
-    /// again with it: the display compares its hint with this answer each frame.
-    pub(crate) fn destination(&self, uri: &str, platform: Platform, cx: &App) -> Destination {
+    /// The same decision drives the hover and both clicks on a terminal or transcript link (R-EAST9, R-47Y29). A Mac
+    /// needs the helm's answer only for loopback links ([`loopback_link`], which takes the same `uri` and `plain`), and
+    /// for all of them, whether or not a tunnel could carry the link: it decides whether opening here is right at all.
+    /// A local session gets an explicit negative answer, so it can open those directly. The hint names the host as the
+    /// pushed registry does now ([`Tunnels::host`]), so a display drawn after a rename names the new name, and one drawn
+    /// before it is drawn again with it: the display compares its hint with this answer each frame.
+    pub(crate) fn destination(
+        &self,
+        uri: &str,
+        plain: bool,
+        platform: Platform,
+        cx: &App,
+    ) -> Destination {
         if platform != Platform::Mac {
             return Destination::Direct;
         }
-        let Some(port) = tunnel_port(uri) else {
+        let Some(port) = loopback_link(uri, plain) else {
             return Destination::Direct;
         };
         let Some(snapshot) = &self.snapshot else {
@@ -527,14 +578,18 @@ impl Tunnels {
         if !snapshot.available {
             return Destination::Direct;
         }
-        Destination::Remote(
-            HostSentence::new(HINT_ID)
-                .text(format!("This is port {port} on "))
-                .host(&self.host(cx))
-                .text(
-                    ", not on this Mac. ⌘-click to open it through a tunnel. A plain click opens it on this Mac.",
-                ),
-        )
+        // The helm reads the raw link again and is stricter than the browser, so this asks about the link as written.
+        let tunnelable = tunnel_port(uri).is_some();
+        let hint = HostSentence::new(HINT_ID)
+            .text(format!("This is port {port} on "))
+            .host(&self.host(cx))
+            .text(if tunnelable {
+                ", not on this Mac. ⌘-click to open it through a tunnel. A plain click opens it on this Mac."
+            } else {
+                ", not on this Mac. Farhelm can't open this link through a tunnel, so ⌘-click won't open it. A plain \
+                 click opens it on this Mac."
+            });
+        Destination::Remote { hint, tunnelable }
     }
 
     /// Open `url` through a tunnel, as a Cmd-click on its link asks: after the security warning when consent has not

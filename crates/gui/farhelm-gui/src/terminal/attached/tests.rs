@@ -7160,6 +7160,146 @@ fn a_loopback_click_needs_a_successful_tunnel_read(cx: &mut TestAppContext) {
     }
 }
 
+/// The hint a remote loopback link carries when the helm could not open it through a tunnel, on the host the fake helm
+/// names.
+fn no_tunnel_hint(port: u16) -> String {
+    format!(
+        "This is port {port} on build-box, not on this Mac. Farhelm can't open this link through a tunnel, so \
+         ⌘-click won't open it. A plain click opens it on this Mac."
+    )
+}
+
+/// **Why** A browser accepts loopback addresses the helm will not tunnel. When the Mac app asked only whether a tunnel
+/// was possible, those links looked like ordinary ones: a Cmd-click meant for the remote server opened whatever listens
+/// on the same port of this Mac, with no warning (R-47Y29).
+///
+/// **Spec** In a remote session, for hyperlinks spelled loosely or on port 0, and for printed addresses on port 0 or
+/// over 4096 bytes (longer than the supervisor sends a hyperlink's target, so only a printed one can be), wrapped over
+/// rows: before the helm's answer Cmd-click is refused. After it the display names the port and host and says no
+/// tunnel can open the link; a press before that display reached the screen is refused. Then Cmd-click is refused with
+/// its own explanation, and a plain click opens the parsed address on this Mac. No click asks for consent or sends the
+/// helm anything, though consent is already given.
+#[gpui::test]
+fn a_loopback_link_no_tunnel_can_carry_warns_and_refuses_a_cmd_click(cx: &mut TestAppContext) {
+    // Three-byte characters, one cell each, take it past the limit while the terminal's search still covers it whole.
+    let overlong = format!("http://localhost:5173/{}/../end", "€".repeat(1356));
+    assert_eq!(overlong.len(), 4097);
+    let admin = "http://localhost:5173/admin";
+    for (printed, uri, port, opens) in [
+        (false, " http://localhost:5173/admin", 5173, admin),
+        (false, "http:localhost:5173/admin", 5173, admin),
+        (false, "http://localhost:0/", 0, "http://localhost:0/"),
+        (true, "http://localhost:0/", 0, "http://localhost:0/"),
+        (true, overlong.as_str(), 5173, "http://localhost:5173/end"),
+    ] {
+        let case = format!("printed: {printed}, {:.40}", uri);
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.on_a_mac();
+        h.tunnel_consent(true);
+        // Every press is on row 8, below the refusal line, so that it lands on the link.
+        if printed {
+            let cols = usize::from(FITTED.0);
+            let cells: Vec<char> = uri.chars().collect();
+            // One run per cell, since the stream allows no longer run of anything but ASCII. An address of many rows
+            // starts higher, so that it ends on the screen.
+            let first = 8.min(usize::from(FITTED.1) - cells.len().div_ceil(cols));
+            let rows: Vec<_> = cells
+                .chunks(cols)
+                .enumerate()
+                .map(|(index, chunk)| {
+                    let runs: Vec<_> = chunk
+                        .iter()
+                        .enumerate()
+                        .map(|(col, cell)| serde_json::json!([col, 1, cell, [0, -1, -1]]))
+                        .collect();
+                    let wraps = (index + 1) * cols < cells.len();
+                    serde_json::json!([first + index, {"w":wraps,"r":runs}])
+                })
+                .collect();
+            h.attach_rows(serde_json::json!(rows), serde_json::json!([]));
+        } else {
+            h.attach_rows(
+                serde_json::json!([[8, {"w":false,"r":[[0,15,"open dev server",[0,-1,-1],0]]}]]),
+                serde_json::json!([["1", uri]]),
+            );
+        }
+        h.choose(&h.owner.clone());
+        let mut cells = 1..;
+        let mut next = |h: &mut Harness<'_>| h.at_cell(cells.next().unwrap(), 8);
+        let refusal = |h: &mut Harness<'_>| test_support::label(h.cx, "terminal-link-refusal");
+
+        let on = next(&mut h);
+        h.rest_on(on);
+        assert_eq!(h.hovered().as_deref(), Some(uri), "the premise: {case}");
+        h.click_with(on, cmd());
+        assert!(
+            refusal(&mut h)
+                .is_some_and(|words| words.contains("whether the session is on this Mac")),
+            "{case}"
+        );
+        // Also shows that the refused click sent nothing: the read is the only command there may be.
+        h.answer_tunnel_read(true);
+
+        let on = next(&mut h);
+        h.draw_hover(on);
+        assert_eq!(h.hint(), Some(no_tunnel_hint(port)), "{case}");
+        h.assert_early_press_refused(on, Modifiers::none());
+
+        let on = next(&mut h);
+        h.rest_on(on);
+        assert_eq!(h.link_visibility(on), Ok(()), "the premise: {case}");
+        h.click_with(on, cmd());
+        assert_eq!(
+            refusal(&mut h).as_deref(),
+            Some(tunnels::NO_TUNNEL),
+            "{case}"
+        );
+        assert!(h.cx.debug_bounds("prompt").is_none(), "{case}");
+        assert_eq!(h.helm.commands(), [], "{case}");
+        assert_eq!(h.cx.opened_url(), None, "{case}");
+
+        let on = next(&mut h);
+        h.rest_on(on);
+        h.click_with(on, Modifiers::none());
+        assert_eq!(h.cx.opened_url().as_deref(), Some(opens), "{case}");
+        assert_eq!(h.helm.commands(), [], "{case}");
+        app.quit();
+    }
+}
+
+/// The protection is only for a remote session's links on a Mac. A loosely spelled loopback link of a local session, or
+/// anywhere off a Mac, already names the right machine, so refusing its Cmd-click or claiming it is on another host
+/// would be wrong. Specified: once the helm answers that the session is local, and off a Mac without asking the helm at
+/// all, the display carries no hint and Cmd-click opens the parsed address.
+#[gpui::test]
+fn a_loosely_spelled_loopback_link_opens_directly_where_loopback_is_right(cx: &mut TestAppContext) {
+    for platform in [Platform::Mac, Platform::Linux] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let owner = h.owner.clone();
+        h.cx.update(|_, cx| owner.update(cx, |owner, _| owner.set_platform(platform)));
+        h.attach_hyperlink("open", "http:localhost:5173/admin");
+        h.choose(&owner);
+        let on = h.at_cell(1, 0);
+        h.rest_on(on);
+        if platform == Platform::Mac {
+            h.answer_tunnel_read(false);
+            test_support::show_next_frame(h.cx);
+        }
+        assert_eq!(h.disclosure_shown(), (true, false), "{platform:?}");
+        assert_eq!(h.hint(), None, "{platform:?}");
+        h.click_with(on, cmd());
+        assert_eq!(
+            h.cx.opened_url().as_deref(),
+            Some("http://localhost:5173/admin"),
+            "{platform:?}"
+        );
+        assert_eq!(h.helm.commands(), [], "{platform:?}");
+        app.quit();
+    }
+}
+
 /// The target of a program hyperlink already has a panel while the host check is outstanding. A visible URL
 /// alone cannot authorize either destination, even if the panel warns that the label names another site.
 #[gpui::test]

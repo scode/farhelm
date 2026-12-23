@@ -52,12 +52,15 @@ terminal is in the terminal-links part.
 
 **Tunnels: the offer and consent**
 
-- R-EAST9: In the Mac app, a loopback link in a remote session's directly integrated agent transcript, or in a terminal
-  when Farhelm handles terminal link clicks (R-VSRPH), offers Cmd-click to tunnel and open it; the hover names host and
-  port, says a plain click opens on the Mac, and keeps any mismatch warning.
-- R-47Y29: In the Mac app, until Farhelm knows whether a session runs on this Mac, a click or Cmd-click on a loopback
-  link (R-RN9SB) in its terminal or directly integrated agent's transcript is refused with an explanation; in a remote
-  session either click also needs the host-and-port hover on screen at mouse down.
+- R-EAST9: In the Mac app, a tunnelable loopback link in a remote session's directly integrated agent transcript, or in
+  a terminal when Farhelm handles terminal link clicks (R-VSRPH), offers Cmd-click to tunnel and open it; the hover
+  names host and port, says a plain click opens on the Mac, and keeps any mismatch warning (non-tunnelable loopback
+  links: R-47Y29).
+- R-47Y29: In the Mac app, for every actionable link whose parsed host is loopback (R-RN9SB) in a terminal or directly
+  integrated agent's transcript, clicks and Cmd-clicks are refused with an explanation until Farhelm knows whether the
+  session runs on this Mac; in a remote session either click also needs the remote-host hover presented fully visible
+  and uncovered on screen at mouse down and unchanged at release, and Cmd-click on a loopback link that cannot be
+  tunneled is refused with an explanation rather than opening on this Mac.
 - R-RN9SB: The tunnel offer covers `localhost` and its subdomains, `127.0.0.0/8`, `::1`, `0.0.0.0` and `::`, not LAN
   addresses or other single-label names; sessions on the local host get no offer.
 - R-34JY5: In the Mac app, a link card for a remote session's loopback URL offers Tunnel and open first, naming host and
@@ -242,9 +245,11 @@ review
 
 ### R-EAST9: The Cmd-click tunnel offer
 
-The hover explains that a plain click still opens the link on the Mac, and preserves any OSC hyperlink mismatch warning.
-In a terminal, the offer follows the terminal link-handling choice (R-VSRPH), so passing clicks only to the program
-disables it; a directly integrated agent's transcript always handles link clicks directly (R-Z6HX9, R-99F5K).
+A loopback link is tunnelable when its raw URL is one the helm accepts for a tunnel: a strictly written http or https
+address of at most 4096 bytes whose port isn't 0. The hover explains that a plain click still opens the link on the Mac,
+and preserves any OSC hyperlink mismatch warning. In a terminal, the offer follows the terminal link-handling choice
+(R-VSRPH), so passing clicks only to the program disables it; a directly integrated agent's transcript always handles
+link clicks directly (R-Z6HX9, R-99F5K).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_loopback_address_in_a_remote_session_offers_a_tunnel_on_a_mac,
@@ -256,18 +261,28 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cmd_click_asks_the_warn
 ### R-47Y29: Loopback clicks require a known destination
 
 A loopback URL (`localhost`, `127.0.0.1`, and the rest of R-RN9SB's set) printed inside a session is local only when the
-session itself runs on this Mac, not merely because the URL is a loopback address from a remote host's perspective. In
-the Mac app, until Farhelm knows whether a session runs on this Mac, both plain clicks and Cmd-clicks on eligible
-loopback links in a terminal or directly integrated agent's transcript are refused with an explanation, and an answer
-that arrives after mouse down cannot authorize that press. In a remote session, either click also requires the
-host-and-port hover (R-EAST9) to be visible on screen at mouse down and unchanged at release (module mechanics in
-R-SZ05K).
+session itself runs on this Mac, not merely because the URL is a loopback address from a remote host's perspective. The
+rule covers every link a click would open whose parsed destination host is in R-RN9SB's set, including one whose raw URL
+cannot be tunneled (R-EAST9): over 4096 bytes, on port 0, or a program's hyperlink written in a way a browser accepts
+but the tunnel check does not (`http:localhost:5173`, or with a space in front).
+
+In the Mac app, until Farhelm knows whether a session runs on this Mac, both plain clicks and Cmd-clicks on such links
+in a terminal (when Farhelm handles its link clicks, R-VSRPH) or directly integrated agent's transcript are refused with
+an explanation, and an answer that arrives after mouse down cannot authorize that press. In a remote session, either
+click also requires the remote-host hover to have been presented on screen, fully visible and uncovered, at mouse down
+and to be unchanged at release (module mechanics in R-SZ05K). The hover names the host and port and says a plain click
+opens the link on this Mac. It also carries the tunnel offer (R-EAST9), or, for a link that cannot be tunneled, says
+that no tunnel can open it and Cmd-click won't. Cmd-click on such a link is then refused with an explanation: it opens
+nothing on this Mac and sends the helm nothing.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_loopback_click_needs_a_successful_tunnel_read,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_loopback_click_needs_a_successful_tunnel_read,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_tunnel_offer_arriving_mid_click_does_not_turn_it_into_a_tunnel,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_tunnel_reply_after_a_transcript_press_cannot_authorize_the_click,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_loopback_link_no_tunnel_can_carry_warns_and_refuses_a_cmd_click,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_loosely_spelled_loopback_link_opens_directly_where_loopback_is_right,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_shorter_serialization_cannot_qualify_an_overlong_link_for_a_tunnel,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_tunnel_offer_needs_its_hint_in_the_painted_osc_panel,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_changed_tunnel_hint_invalidates_a_transcript_press
 

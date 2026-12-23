@@ -13,8 +13,8 @@
 //! characters are visible.
 //!
 //! A printed web address gets the panel too when, on a Mac, it points at a remote session's own loopback: the panel
-//! then ends with the tunnel hint, which says that a plain click opens the address on this Mac and Cmd-click through a
-//! tunnel ([`super::tunnels`]). A hyperlink's panel keeps its warning and adds the hint after it.
+//! then ends with the tunnel hint, which says that a plain click opens the address on this Mac, and that Cmd-click opens
+//! it through a tunnel or can't ([`super::tunnels`]). A hyperlink's panel keeps its warning and adds the hint after it.
 //!
 //! A click opens the hyperlink only while the panel is fully visible. It records its hitbox and the window's content
 //! area every frame ([`Drawn`]). In both the terminal and a directly integrated agent's transcript, the user must also
@@ -517,8 +517,9 @@ pub(crate) struct DisclosureView {
     mark: Option<Range<usize>>,
     /// The loud form, when the grid model found a reason to doubt the link.
     warning: Option<Warning>,
-    /// The tunnel offer for a remote host's loopback link, drawn last, after the warning if there is one, which it
-    /// never replaces (R-EAST9: the hover "preserves any OSC hyperlink mismatch warning").
+    /// What the session's tunnels say about a remote host's loopback link ([`super::tunnels::Destination::hint`]), drawn
+    /// last, after the warning if there is one, which it never replaces (R-EAST9: the hover "preserves any OSC hyperlink
+    /// mismatch warning").
     hint: Option<HostSentence>,
     drawn: Drawn,
 }

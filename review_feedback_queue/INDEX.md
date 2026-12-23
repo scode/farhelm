@@ -13,11 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-non-strict-loopback-uri-bypasses-mac-refusal.md`](trailing-non-strict-loopback-uri-bypasses-mac-refusal.md)
-  — `Tunnels::destination` classifies loopback links only via strict `tunnel_port` (<=4096 bytes, `plain == true`),
-  while OSC 8 disclosure/opening uses lenient `web_target(_, false)` and printed links allow >4096-byte URLs that
-  normalize shorter, letting remote loopback links bypass Mac locality refusal and open locally even on Cmd-click.
-
 - [`trailing-acp-gap-keeps-stale-tool-actions.md`](trailing-acp-gap-keeps-stale-tool-actions.md) — `AcpDriver::on_gap`
   leaves pre-gap running `CallRef` entries and `CallAction` details intact in `AcpState::calls` and ignores calls
   started inside the gap, letting post-gap permission requests reuse stale actions or empty details before Allow.

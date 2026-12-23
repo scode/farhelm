@@ -1054,15 +1054,16 @@ the display closed, so the raised line never covers it (R-2B4KQ). A new press in
 down.
 
 A web address opens as printed except for the disclosure and tunnel rules in R-99F5K. In the Mac app, hovering over a
-loopback address (R-RN9SB's set) reads the session's tunnels through the terminal's code. For a remote session the
-destination display shows the terminal's tunnel hint. No program owns a transcript's clicks (R-XVKZJ). A changed hint
-after a fresh read reopens the display with the new words, even for the same link. Refuse either click with the
-terminal's explanation unless the display was visible at the press. The terminal's gesture test sends a click with Cmd
-alone through the session's tunnel, subject to consent. The tunnel offer's length check and the tunnel request both use
-the address as printed, the UTF-8 bytes a shell tab and the helm count, never its parsed serialization, so encoding
-cannot move a link across the limit. Other clicks open the parsed serialization (R-MFT3Y) through the app's browser
-opener. Other web addresses have no display. The tunnel notice sits under the links' message line in the transcript's
-top overlay, hidden while the surface is inert.
+loopback address (its parsed host in R-RN9SB's set, whether or not it can be tunneled) reads the session's tunnels
+through the terminal's code. For a remote session the destination display shows the terminal's tunnel hint. No program
+owns a transcript's clicks (R-VSRPH). A changed hint after a fresh read reopens the display with the new words, even for
+the same link. Refuse either click with the terminal's explanation unless the display had been presented, fully visible
+and uncovered, at the press. The terminal's click decision (R-SZ05K) sends a click with Cmd alone through the session's
+tunnel, subject to consent, or refuses it when no tunnel can carry the address. The tunnel offer's length check and the
+tunnel request both use the address as printed, the UTF-8 bytes a shell tab and the helm count, never its parsed
+serialization, so encoding cannot move a link across the limit. Other clicks open the parsed serialization (R-MFT3Y)
+through the app's browser opener. Other web addresses have no display. The tunnel notice sits under the links' message
+line in the transcript's top overlay, hidden while the surface is inert.
 
 enforced_by: test:tests.rs::a_printed_web_address_opens_on_click,
 test:tests.rs::a_recording_copies_only_what_it_discloses,
