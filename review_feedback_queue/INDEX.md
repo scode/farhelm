@@ -13,11 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-claude-legacy-cleanup-skips-agent-credentials.md`](trailing-claude-legacy-cleanup-skips-agent-credentials.md)
-  — Failed legacy settings cleanup on a recipe host skips clearing Farhelm's own `agent-credentials` file after schema
-  107/109 (when Codex matches) or after Take over (when both cleanups fail), leaving retired or previous-helm launch
-  credentials active (borderline `highest`/`high`).
-
 - [`trailing-tunnel-hint-presentation-clears-while-covered.md`](trailing-tunnel-hint-presentation-clears-while-covered.md)
   — `disclosure::witnessed` schedules `prompt::when_shown` once on the first paint and clears `awaiting_presentation`
   even when that frame was clipped or covered, allowing a later uncovered dirty draw to accept a click before

@@ -1,33 +1,5 @@
 # Triage outcomes
 
-## trailing-claude-legacy-cleanup-skips-agent-credentials.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed on `main` (`649b5362`). In `crates/farhelm-helm/src/provisioning/credential_delivery.rs`
-  (`apply_agent_environment`), `Option<EndpointStamp>::None` is overloaded for both an unknown on-disk slot (cleared to
-  `NULL` by schema 107/109/111 or `forget_delivered_files` after Take over) and a slot withheld for retry after legacy
-  settings cleanup fails. The sync gate
-  `record.claude_environment != claude_stamp || record.codex_environment != codex_stamp` evaluates to `false` when an
-  unknown slot is withheld and the other slot matches (or both unknown slots are withheld after Take over), skipping
-  `sync_file` and leaving retired or previous-helm launch credentials active in `agent-credentials`. This contradicts
-  `CONTRACT/environments-credentials.md` (`R-VRQS8`: "The refresh removes the old Claude token from Farhelm's launch
-  credentials file (R-RCF9H)"), `crates/farhelm-helm/src/credentials/CONTRACT.md` (`R-5QXB1`: "A failed legacy cleanup
-  keeps its stamp for retry and withholds that agent's entry; the other agent and GitHub still proceed, and the warning
-  names the agent."; `R-VFXDK`: "drops the state-file stamps ... before the connection's delivery pass, so the pass
-  writes or removes both files whatever the record said"), and `crates/farhelm-helm/src/credentials/INTERNALS.md`
-  (`R-0FYHC`: "Unknown slots retry.").
-- Decision: Recorded `fix code` without asking under the clearly-settled triage rule
-  (`review_feedback_queue/.agents/triage.md`, "Preparing each item"): `R-VRQS8`, `R-5QXB1`, `R-VFXDK`, and `R-0FYHC`
-  state the required behavior directly and the fix needs no design or spec choice.
-- Completion criteria: Update `apply_agent_environment` in `crates/farhelm-helm/src/provisioning/credential_delivery.rs`
-  so `sync_file` still runs whenever an applicable on-disk slot is unknown (`record.claude_environment.is_none()` or
-  `codex.is_some() && record.codex_environment.is_none()`) even if its legacy cleanup fails and withholds the slot,
-  keeping the failed slot's stamp `None` for retry. Add regression tests in `credential_delivery_tests.rs` for both the
-  schema-migration settled-Codex path and the Take-over dual-failure path. Size gate: block and return to the user if
-  the diff (code, tests, and docs, excluding `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, queue removal, and
-  changelog fragment) exceeds about 100 lines.
-- Execution: planned in `plans/queue/recipe-claude-legacy-credential-cleanup.md`
-
 ## trailing-tunnel-hint-presentation-clears-while-covered.md
 
 - Outcome: `fix spec+code`

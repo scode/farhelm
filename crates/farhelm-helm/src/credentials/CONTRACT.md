@@ -416,6 +416,7 @@ test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::take_ov
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_take_over_settlement_cut_short_is_finished_by_the_next_connection,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_take_over_settlement_survives_the_actor_being_replaced,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_take_over_reset_warns_and_retries_on_reconnect,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::failed_cleanups_after_a_take_over_still_remove_the_launch_file,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_take_over_removal_retries_locally_without_a_warning,
 review
 
@@ -641,7 +642,8 @@ uses the replaced name.
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::stamped_claude_cleanup_gates_only_its_launch_environment,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::codex_cleanup_failure_preserves_the_claude_slot
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::codex_cleanup_failure_preserves_the_claude_slot,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::failed_claude_cleanup_still_removes_a_retired_launch_token
 
 ### R-17FTZ: Concurrent settings edits
 
