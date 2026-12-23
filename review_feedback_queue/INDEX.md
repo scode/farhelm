@@ -13,11 +13,6 @@ consequences.
 
 ## Highest priority: security or data loss
 
-- [`trailing-acp-overlong-tool-call-dropped.md`](trailing-acp-overlong-tool-call-dropped.md) — `Core::on_stdout`
-  drops >4 MiB (`MAX_PARTIAL`) agent stdout lines without notifying `AcpDriver`, letting a follow-up permission request
-  approve with empty or stale details (retained after `DR5` `DISAGREE`; `session/load` sub-part covered by
-  `direct-agent-clear-recovery.md` PR 02).
-
 - [`trailing-acp-max-open-tools-eviction-forgets-action.md`](trailing-acp-max-open-tools-eviction-forgets-action.md) —
   Evicting a running call past `MAX_OPEN_TOOLS` (`direct_agent/acp.rs:2981`) forgets its `CallAction`, so a subsequent
   `session/request_permission` treats it as a fresh call with empty details and allows approval.

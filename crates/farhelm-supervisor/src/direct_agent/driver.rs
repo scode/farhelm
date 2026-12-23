@@ -410,10 +410,12 @@ pub(crate) trait DirectAgentDriver: Send {
     /// answer, a request it must answer, or a head it cannot read) is
     /// handled as [`Self::on_gap`] handles lost output, with `unsent`
     /// counted from where the line began (as near as the runtime can place
-    /// it, never earlier); one that cannot be (a message
-    /// nothing waits on, which a large update is) changes nothing. Without
-    /// that distinction an agent's large update, replayed by every
-    /// `session/load`, would fail every Restart of its conversation.
+    /// it, never earlier); one that cannot be (a message nothing waits on,
+    /// which a large update is) leaves everything the driver waits on
+    /// waiting, and at most costs the driver what it knew of the agent's work
+    /// that the message may have changed. Without that distinction an agent's
+    /// large update, replayed by every `session/load`, would fail every
+    /// Restart of its conversation.
     fn on_dropped(
         &mut self,
         head: &[u8],

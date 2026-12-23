@@ -110,7 +110,11 @@
 //! calls do: a call may have changed, ended or started in the lost part.
 //! [`AcpState::tool_state_lost`] records that, and until the agent answers a
 //! turn or `/clear` opens a fresh conversation, only a call the agent
-//! starts after the loss can be asked about.
+//! starts after the loss can be asked about. A notification dropped for its
+//! length in a ready session is such a loss too, since it may have been a
+//! tool call message, but a milder one: the calls running then go on, and
+//! can be asked about again once the agent has given their whole action
+//! again.
 //!
 //! A checkpoint carries [`AcpState`] whole. That includes pending
 //! request IDs in both directions, the permission requests waiting
@@ -503,14 +507,15 @@ pub(crate) struct AcpState {
 /// ([`AcpState::tool_state_lost`]), so that a cancelled request's warning can
 /// name the cause. Frozen with [`AcpState`] (format 7).
 ///
-/// NOTE: Only `Gap` is set so far. The other two are part of the format from
-/// the start so that the changes which will set them need no further format.
+/// NOTE: Nothing sets `EvictedRunning` yet. It is part of the format from the
+/// start so that the change which will set it needs no further format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum ToolStateLoss {
     /// Output was lost ([`DirectAgentDriver::on_gap`]).
     Gap,
-    /// A notification about a tool call was dropped for its length.
+    /// A notification, which may have been about a tool call, was dropped for
+    /// its length ([`DirectAgentDriver::on_dropped`]).
     DroppedNotification,
     /// More calls ran at once than the driver remembers
     /// ([`MAX_OPEN_TOOLS`]), so it forgot one that was still running.
@@ -557,8 +562,9 @@ struct CallRef {
     /// does not know it whole: the call
     /// ended (a request then names a new call), the agent reported
     /// something of it the stream cannot carry ([`CallRef::unshowable`]),
-    /// it was adopted from format 1 or 2, which kept no actions, or keeping
-    /// it would pass [`MAX_RETAINED_ACTION_BYTES`].
+    /// it was adopted from format 1 or 2, which kept no actions, keeping
+    /// it would pass [`MAX_RETAINED_ACTION_BYTES`], or a notification that
+    /// may have changed it was dropped ([`AcpDriver::lose_kept_actions`]).
     ///
     /// Written only when set, and read as unknown when absent, so a format
     /// 3 state from before calls kept their actions reads as knowing none.
@@ -3884,11 +3890,12 @@ impl AcpDriver {
         };
         // A running call whose action the driver did not keep (past the
         // bounds on kept actions, holding a field Farhelm cannot read or
-        // content the stream cannot show, or adopted from a format 1 or 2
-        // checkpoint) is never asked about,
-        // even by a request that gives every field: the driver does not know
-        // the call's own title then, so it cannot tell whether the request's
-        // title hides a command the user would then approve unseen (below).
+        // content the stream cannot show, adopted from a format 1 or 2
+        // checkpoint, or running when a notification was dropped) is never
+        // asked about, even by a request that gives every field: the driver
+        // does not know the call's own title then, so it cannot tell whether
+        // the request's title hides a command the user would then approve
+        // unseen (below).
         // The agent's own update giving the call's whole action makes it
         // known again.
         let base = match running.map(|index| &self.state.calls[index]) {
@@ -4428,6 +4435,24 @@ impl AcpDriver {
         self.state.tool_state_lost = Some(ToolStateLoss::Gap);
     }
 
+    /// A notification was dropped for its length in a ready session. It may
+    /// have started a call or changed what a running one does, so no running
+    /// call's kept action can be trusted, and requests about calls the agent
+    /// does not start from here on are refused
+    /// ([`AcpState::tool_state_lost`], R-2G0T3).
+    ///
+    /// Unlike after lost output ([`AcpDriver::lose_tool_state`]) the running
+    /// calls stay running: only one message is missing, so what the agent
+    /// says of them next still reaches their drawers, and an update giving a
+    /// call's whole action makes it one that can be asked about again.
+    fn lose_kept_actions(&mut self) {
+        for call in self.state.calls.iter_mut().filter(|call| call.running) {
+            call.action = None;
+            call.unshowable = false;
+        }
+        self.state.tool_state_lost = Some(ToolStateLoss::DroppedNotification);
+    }
+
     /// Forget every call a finished `session/load` replayed, so that
     /// nothing of the earlier run's calls reaches this run's requests,
     /// starts or updates (R-A6JEC, R-2G0T3, R-5B6V2); returns the endings
@@ -4480,9 +4505,9 @@ impl AcpDriver {
 /// does not reach the payload, or is not an object, is not one.
 ///
 /// Members after the payload are never seen, so a request that put its `id`
-/// last would read as a notification and only be warned about, which is
-/// how every dropped line was handled before; an answer has no `method` and
-/// never reads as one.
+/// last would read as a notification and be handled as a dropped one is
+/// ([`DirectAgentDriver::on_dropped`]), never answered; an answer has no
+/// `method` and never reads as one.
 fn is_notification_head(head: &[u8]) -> bool {
     /// The envelope members seen so far, filled in by walking the object's
     /// members until the payload: serde reports the cut-off input as an
@@ -4961,12 +4986,26 @@ impl DirectAgentDriver for AcpDriver {
         out: &mut Effects,
     ) {
         // A notification answers nothing and asks nothing, so whatever this
-        // driver waits on is still to come; the runtime's warning is all a
-        // dropped one gets, as before lost-output recovery covered dropped
-        // lines. Everything else, an unreadable head included, may have been
-        // an answer or a request and is lost output (R-2G0T3).
+        // driver waits on is still to come: a dropped one settles no request,
+        // no setting change and no turn. Everything else, an unreadable head
+        // included, may have been an answer or a request and is lost output
+        // (R-2G0T3).
         if !is_notification_head(head) {
             self.on_gap(unsent, plan, now_ms, out);
+            return;
+        }
+        // It may have been a tool call message, though (a whole-file diff is
+        // what makes one this long), and the head does not reliably reach
+        // far enough to say. The phase leaves out a `session/load`'s replay,
+        // which runs in `Phase::Opening`: the calls it reports are the
+        // earlier run's, and are forgotten once it finishes
+        // ([`AcpDriver::forget_replayed_calls`]).
+        //
+        // NOTE: Unlike for a gap, it leaves out a running clear as well
+        // (R-2G0T3). The old conversation may then go on with a call that the
+        // dropped message was about.
+        if self.state.phase == Phase::Ready {
+            self.lose_kept_actions();
         }
     }
 

@@ -342,6 +342,14 @@ cited rule; nothing here is a current rule.
   call from before the loss. Formats 1–6 only marked the turn uncertain. The maintainer chose to count that as lost
   output on adoption and leave a request waiting there open to refusal only, since a restore can't answer the agent.
   Source: triage outcome `trailing-acp-gap-keeps-stale-tool-actions.md`, plan acp-gap-stale-tool-actions.
+- 2026-12-23 (R-2G0T3): a notification dropped past 4 MiB in a ready session now also costs the running calls their kept
+  actions and starts the lost-tool-state guard. Until then it only warned, so a permission request right after a dropped
+  tool call message (a whole-file diff, say) could show an older action, or a bare title, and still offer Allow. The
+  calls stay running, unlike after a gap, since only one message is missing. What the 2026-12-14 entry settled stands: a
+  dropped notification fails no start and settles no waiting request, setting change or turn, and one replayed by
+  `session/load` has no effect beyond the warning. So does one dropped while a conversation clear runs, since the
+  approved guard covers only a ready session. The maintainer confirmed the guard at triage and the wording at planning
+  (2026-12-22). Source: triage outcome `trailing-acp-overlong-tool-call-dropped.md`, plan acp-overlong-tool-call-guard.
 
 ## Direct-agent timing
 
