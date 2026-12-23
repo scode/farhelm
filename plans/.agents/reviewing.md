@@ -216,9 +216,10 @@ shows that you got a fact wrong, check it yourself and correct the fact.
 When the council stops because a model is missing, tell the maintainer which one and how it failed, and go on with the
 review. Give the plans it didn't finish an `unavailable` entry with the reason.
 
-The picker offers agree, partly and disagree. Blank means not reviewed. When something written in a council box also
-asks for work to be done, ask on the page whether it is meant as an instruction before doing it. In a one-at-a-time
-walkthrough, give the council's opinion after the maintainer has decided on the plan, and ask what they think of it.
+The picker offers agree, partly, disagree and skip. Skip and blank both mean not reviewed, never agreement, even when
+the maintainer wrote something in the box. When something written in a council box also asks for work to be done, ask on
+the page whether it is meant as an instruction before doing it. In a one-at-a-time walkthrough, give the council's
+opinion after the maintainer has decided on the plan, and ask what they think of it.
 
 When the review ends, record their answers per `product-council/.agents/reviewing.md`, "Recording the review", and land
 all the records in one PR (`product-council/AGENTS.md`, "The log"), including the ones they didn't get to. Do this

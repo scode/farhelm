@@ -749,12 +749,12 @@ class ReviewPage(unittest.TestCase):
         """The council's opinion is only there to be judged, so nothing about it may pass for the maintainer's decision.
 
         Specified: `cmd_review_page` puts one council block after the approve picker of each plan that has leftovers
-        and after the effort picker, with its own `council:` picker offering agree, partly and disagree and never
-        approve; shows each item's outcome; copies the members' answers from the decision record, without the review
-        section after them; escapes all of it; and shows an entry without an opinion as such, with nothing to pick. A
-        clean plan gets no block, and an entry for one is refused, since the council must not be run for it. Also
-        refused: a plan with leftovers or an effort without an entry, an unknown outcome, and a record that cannot be
-        read or holds no answers.
+        and after the effort picker, with its own `council:` picker offering agree, partly, disagree and skip
+        and never approve; shows each item's outcome; copies the members' answers from the decision record, without the
+        review section after them; escapes all of it; and shows an entry without an opinion as such, with nothing to
+        pick. A clean plan gets no block, and an entry for one is refused, since the council must not be run for it.
+        Also refused: a plan with leftovers or an effort without an entry, an unknown outcome, and a record that cannot
+        be read or holds no answers.
         """
         opinion = {
             "record": "record.md",
@@ -799,7 +799,7 @@ class ReviewPage(unittest.TestCase):
             self.assertEqual(re.findall(r'data-pick="([^"]+)"', page),
                              ["a", "council:a", "effort:big", "council:effort:big", "b", "clean"])
             block = page[page.index('data-pick="council:a"'):]
-            self.assertEqual(re.findall(r'data-value="(\w+)"', block)[:3], ["agree", "partly", "disagree"])
+            self.assertEqual(re.findall(r'data-value="(\w+)"', block)[:4], ["agree", "partly", "disagree", "skip"])
             self.assertEqual(page.count('data-value="approve"'), 3)
             for text in ("The &lt;gap&gt;", "Leave &lt;it&gt;.", "Rare &amp; mild.", "&lt;said&gt;",
                          '<span class="badge amber">tentative</span>', "seat &lt;C&gt; failed"):
