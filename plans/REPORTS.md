@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`layout-lines-keep-lone-cr`](reports/layout-lines-keep-lone-cr.report.md) landed 2026-12-22 in #5962: Fix layout_lines to strip only \r\n or \n while preserving lone EOF \r for escaping, remove transcript.rs's prompt_lines workaround, preserve v0.47 diff_as_drawn compatibility, and align R-BGGMT.
 - [`acp-duplicate-call-id-isolation`](reports/acp-duplicate-call-id-isolation.report.md) landed 2026-12-22 in #5958: Key call_action, note_report, keep_action, and on_request's unshowable check by resolved CallRef index so duplicate call.id entries from adopted/older checkpoints stay isolated.
 - [`acp-diff-non-string-text-reject`](reports/acp-diff-non-string-text-reject.report.md) landed 2026-12-22 in #5959: Make body_part return None when a diff block's newText is missing/non-string or oldText is non-null/non-string so permission requests fail closed.
 - [`acp-malformed-tool-call-field-parse`](reports/acp-malformed-tool-call-field-parse.report.md) landed 2026-12-22 in #5963: Replace all-or-nothing parse() on tool_call, tool_call_update, and PermissionParams with field-by-field Value parsing and a single malformed flag so malformed display fields fail closed.
