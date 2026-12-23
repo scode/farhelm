@@ -288,10 +288,6 @@ consequences.
   `undeletable_direct_host` is unreachable after `check_failed_run` in `DeleteGuard::FailedRun`
   (`service/core.rs:14611-14616`), hiding the `NewerTag`/`Foreign` cause and remedy.
 
-- [`trailing-failed-direct-restart-drops-pinned-child.md`](trailing-failed-direct-restart-drops-pinned-child.md) —
-  `end_agent_host_rooted` (`service/core/direct_agents.rs:2467`) drops its already-pinned child root and skips
-  `agent_host_confirmed_gone` when `shut_down_agent_host` returns an error on failed Restart unwind.
-
 - [`trailing-host-launch-manifest-omits-destructive-consent.md`](trailing-host-launch-manifest-omits-destructive-consent.md)
   — Spec manifest: `crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md:4` omits `destructive-consent`
   from `implements` despite owning `R-BB0YW`.
@@ -574,10 +570,6 @@ consequences.
 
 - [`trailing-rename-body-no-scroll-stop.md`](trailing-rename-body-no-scroll-stop.md) — Rename dialog's scrollable body
   (escaped current title / unavailability / refusal) has no keyboard scroll stop.
-
-- [`trailing-reopened-direct-runtime-drops-adopted-process.md`](trailing-reopened-direct-runtime-drops-adopted-process.md)
-  — Reopening a direct-agent runtime after a failed Delete or Restart drops adopted_process, disabling signal fallback
-  on retries.
 
 - [`trailing-restore-modes-quadratic-before-validate.md`](trailing-restore-modes-quadratic-before-validate.md) —
   AcpDriver::restore deduplicates state.meta.modes with O(N^2) Vec::contains before SessionMeta::validate() bounds the

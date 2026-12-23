@@ -79,7 +79,9 @@ use super::{
 };
 use crate::agent_kind::IntegrationSnapshot;
 use crate::direct_agent::driver::{LaunchPlan, held_prompt_label};
-use crate::direct_agent::runtime::{CarriedRun, ClosingReading, Link, RuntimeConfig, Stopped};
+use crate::direct_agent::runtime::{
+    CarriedRun, ClosingReading, KnownRun, Link, RuntimeConfig, Stopped,
+};
 use crate::direct_agent::{DirectAgentHandle, DirectStatus};
 use crate::hosts::agent_client::AgentConnection;
 use crate::hosts::stop::{HostOutcome, StopLimits};
@@ -1339,7 +1341,7 @@ fn runtime_config(
         checkpoint_interval: crate::direct_agent::runtime::CHECKPOINT_INTERVAL,
         #[cfg(any(test, feature = "test-seams"))]
         wire_tap: None,
-        pinned_child: None,
+        known: KnownRun::default(),
     }
 }
 
@@ -1809,7 +1811,7 @@ impl Supervisor {
         kind: AgentKind,
         socket: &Path,
     ) -> DirectAgentHandle {
-        self.start_direct_runtime_as(id, generation, kind, socket, false, None)
+        self.start_direct_runtime_as(id, generation, kind, socket, false, KnownRun::default())
     }
 
     /// [`Self::start_direct_runtime`] with the YOLO latch's rule chosen by
@@ -1818,9 +1820,9 @@ impl Supervisor {
     /// create's recovery can be (R-P951M, R-3CZP5). Either way the host
     /// counts as driven here from now on
     /// ([`Supervisor::agent_hosts_driven_here`]), so a later adoption of it
-    /// by this process is a reconnect. `pinned_child` is the child a
-    /// runtime this one replaces on the same host had pinned
-    /// ([`RuntimeConfig::pinned_child`]); `None` for a fresh runtime.
+    /// by this process is a reconnect. `known` is what is already known of
+    /// the run on this host ([`KnownRun`] says which runtimes have any);
+    /// empty for a fresh runtime.
     fn start_direct_runtime_as(
         &self,
         id: &str,
@@ -1828,12 +1830,12 @@ impl Supervisor {
         kind: AgentKind,
         socket: &Path,
         after_supervisor_start: bool,
-        pinned_child: Option<ProcessRoot>,
+        known: KnownRun,
     ) -> DirectAgentHandle {
         let handle = DirectAgentHandle::start(RuntimeConfig {
             #[cfg(any(test, feature = "test-seams"))]
             wire_tap: self.seams.direct_wire_tap.clone(),
-            pinned_child,
+            known,
             ..runtime_config(id, generation, kind, socket, after_supervisor_start)
         });
         if let Some(name) = socket_name(socket) {
@@ -2165,7 +2167,7 @@ impl Supervisor {
             entry.snapshot.kind,
             &host.socket,
             after_supervisor_start,
-            None,
+            KnownRun::default(),
         );
         let direct = self
             .publishable_direct(Some(DirectHost {
@@ -2826,11 +2828,13 @@ impl Supervisor {
 
     /// [`Self::end_agent_host`] that first pins the host's child over the
     /// connection it ends the host over (`hosts::terminal::pin_child`), and
-    /// returns that child while it runs: for a caller whose sweep comes
-    /// after the end (a failed Restart's new host). Ending the host only
-    /// hangs up its child's process group, so a child that ignored the
-    /// hangup, or kept no marker, is reached only from this root (R-KQHJK,
-    /// R-SB991).
+    /// returns that child if it ran, beside whether the host ended: for a
+    /// caller whose sweep comes after the end (a failed Restart's new host).
+    /// Ending the host only hangs up its child's process group, so a child
+    /// that ignored the hangup, or kept no marker, is reached only from this
+    /// root (R-KQHJK, R-SB991). An end that could not be confirmed gives the
+    /// root too, since that child can outlive its host. A fresh look comes
+    /// before calling it unconfirmed: a host found gone then counts as ended.
     ///
     /// A child the host says runs but that cannot be read is an `Err` and
     /// the host is left running, as an unconfirmed end is: without its root
@@ -2842,9 +2846,11 @@ impl Supervisor {
         &self,
         socket: &Path,
         session_id: &str,
-    ) -> Result<Option<ProcessRoot>, String> {
-        let Some(mut connection) = self.session_agent_host(socket, session_id).await? else {
-            return Ok(None);
+    ) -> (Result<(), String>, Option<ProcessRoot>) {
+        let mut connection = match self.session_agent_host(socket, session_id).await {
+            Ok(Some(connection)) => connection,
+            Ok(None) => return (Ok(()), None),
+            Err(why) => return (Err(why.into()), None),
         };
         // This connection started no stream and sent no input, so no
         // record can come before an `Info` reply.
@@ -2852,27 +2858,32 @@ impl Supervisor {
             Ok((Child::Running(root), _)) => Some(root),
             Ok((Child::Reaped, _)) => None,
             Ok((Child::Unpinned, info)) => {
-                return Err(format!(
+                let why = format!(
                     "the agent host at {} says its child {} runs, but the child could not be \
                      read, so its process tree could not be confirmed ended; the host was left \
                      running",
                     socket.display(),
                     info.child_pid
-                ));
+                );
+                return (Err(why), None);
             }
             Err(error) => {
                 drop(connection);
                 if self.agent_host_confirmed_gone(socket).await {
-                    return Ok(None);
+                    return (Ok(()), None);
                 }
-                return Err(format!(
+                let why = format!(
                     "the agent host at {} stopped answering before its child was read: {error}",
                     socket.display()
-                ));
+                );
+                return (Err(why), None);
             }
         };
-        self.shut_down_agent_host(socket, connection).await?;
-        Ok(root)
+        let ended = match self.shut_down_agent_host(socket, connection).await {
+            Err(_) if self.agent_host_confirmed_gone(socket).await => Ok(()),
+            ended => ended,
+        };
+        (ended, root)
     }
 
     /// Ask the agent host behind `connection` (at `socket`) to shut down,
@@ -3665,15 +3676,16 @@ impl Supervisor {
                 let (remaining, root) = match left {
                     HostLeft::Nothing => (None, None),
                     HostLeft::MayRemain { socket } => {
-                        // A root read before the fence failed still roots
-                        // the sweep below: that agent may outlive its host.
-                        let (ended, root) = match self.end_agent_host_rooted(&socket, &id).await {
-                            Ok(root) => (
+                        // A root read before the end or the fence failed
+                        // still roots the sweep below: that agent may outlive
+                        // its host.
+                        let (ended, root) = self.end_agent_host_rooted(&socket, &id).await;
+                        let ended = match ended {
+                            Ok(()) => {
                                 self.fence_failed_direct_start(&id, generation, &failed)
-                                    .await,
-                                root,
-                            ),
-                            Err(why) => (Err(anyhow::anyhow!(why)), None),
+                                    .await
+                            }
+                            Err(why) => Err(anyhow::anyhow!(why)),
                         };
                         match ended {
                             Ok(()) => (None, root),
@@ -3753,6 +3765,7 @@ impl Supervisor {
                             generation,
                             scope,
                             remaining.as_deref(),
+                            root,
                         )
                         .await;
                     }
@@ -3981,11 +3994,11 @@ impl Supervisor {
                     entry.snapshot.kind,
                     old.socket(),
                     false,
-                    // The closed runtime's pin goes with it: a host that has
-                    // died is never adopted again, so the new runtime would
-                    // otherwise have nothing to root a later Stop or Restart
-                    // at (`RuntimeConfig::pinned_child`).
-                    old.pinned_child(),
+                    // A host that has died or hangs is never adopted again.
+                    // Without this the new runtime would have lost the
+                    // processes a later Stop, Restart or Delete must reach,
+                    // and what the user did last (`KnownRun`).
+                    old.known_run(),
                 )
             });
         let (outcome, launch_boot_ended) = match aborted {
@@ -4025,6 +4038,16 @@ impl Supervisor {
     /// the launch's processes could not be confirmed swept, so there is no
     /// host to read; the launch record names the launch for the next
     /// Restart or Delete to settle.
+    ///
+    /// `child` is the new host's child when the unwind pinned it, which the
+    /// runtime on that host starts with: the sweep may not have confirmed it
+    /// ended, and the runtime may never adopt that host to pin it itself
+    /// (R-KQHJK). Without a `socket` there is no runtime to hold it and it is
+    /// dropped: on a launch with no scope, nothing then reaches an unmarked
+    /// child that the failed sweep left running. That takes a failed start
+    /// and a failed sweep together, which R-XJFA6 accepts. The previous run's
+    /// own knowledge is not handed on; this is another run on another host
+    /// ([`KnownRun`]).
     async fn publish_ambiguous_direct_restart(
         &self,
         entry: &Arc<SessionEntry>,
@@ -4032,6 +4055,7 @@ impl Supervisor {
         generation: i64,
         scope: Option<String>,
         socket: Option<&Path>,
+        child: Option<ProcessRoot>,
     ) {
         let id = &entry.info.id;
         let mut info = entry.info.clone();
@@ -4042,9 +4066,14 @@ impl Supervisor {
         // Under the session map's lock, for the reason
         // `reopen_previous_runtime` gives (R-4TAK1).
         let mut sessions = self.sessions.lock().await;
-        let direct = socket
-            .filter(|_| !self.hosts_stopping())
-            .map(|socket| self.start_direct_runtime(id, generation, launch.agent_kind(), socket));
+        let direct = socket.filter(|_| !self.hosts_stopping()).map(|socket| {
+            let known = KnownRun {
+                pinned_child: child,
+                ..KnownRun::default()
+            };
+            let kind = launch.agent_kind();
+            self.start_direct_runtime_as(id, generation, kind, socket, false, known)
+        });
         let published = super::relaunched_entry_with(
             entry,
             info,
@@ -4406,11 +4435,9 @@ mod failed_restart_tests {
                 AgentConnection::connect_with(&socket, ClientDeadlines::default()).await,
                 Err(ConnectError::Gone(_))
             ));
-            assert!(
-                sup.end_agent_host_rooted(&socket, &id)
-                    .await
-                    .unwrap()
-                    .is_none()
+            assert_eq!(
+                sup.end_agent_host_rooted(&socket, &id).await,
+                (Ok(()), None)
             );
             assert!(starter.is_running().unwrap());
 
@@ -4480,6 +4507,7 @@ mod listed_status_tests {
         let witnessed = DirectStatus {
             link: Link::Connected,
             core: Some(core.clone()),
+            refused_before: false,
         };
         let refused = DirectStatus {
             link: Link::Unavailable {
@@ -4488,6 +4516,7 @@ mod listed_status_tests {
                 run_id: None,
             },
             core: Some(core),
+            refused_before: false,
         };
         // The Error carries the same answer as its `agent_ended`, so the
         // premise compares the word and its text.
@@ -4525,7 +4554,11 @@ mod listed_status_tests {
     /// read Unknown, identify no run and cannot tell whether an agent runs.
     #[test]
     fn a_permanent_refusal_alone_changes_the_listing() {
-        let without_core = |link: Link| DirectStatus { link, core: None };
+        let without_core = |link: Link| DirectStatus {
+            link,
+            core: None,
+            refused_before: false,
+        };
         let connecting = without_core(Link::Connecting);
         let refused = without_core(Link::Unavailable {
             reason: "the host cannot be used".into(),
@@ -4573,6 +4606,7 @@ mod listed_status_tests {
         let connected = DirectStatus {
             link: Link::Connected,
             core: Some(core.clone()),
+            refused_before: false,
         };
         let lost = DirectStatus {
             link: Link::Unavailable {
@@ -4581,6 +4615,7 @@ mod listed_status_tests {
                 run_id: None,
             },
             core: Some(core),
+            refused_before: false,
         };
         assert!(listed_status(&connected) != listed_status(&lost));
     }
@@ -4633,6 +4668,7 @@ mod stop_ordering_tests {
             let old = DirectAgentHandle::reporting(DirectStatus {
                 link: Link::Connected,
                 core: None,
+                refused_before: false,
             });
             let mut entry = entry_with(None, LastOutcome::Running);
             entry.direct = Some(old);
@@ -4658,6 +4694,7 @@ mod stop_ordering_tests {
                                 2,
                                 None,
                                 Some(&socket),
+                                None,
                             )
                             .await;
                         }

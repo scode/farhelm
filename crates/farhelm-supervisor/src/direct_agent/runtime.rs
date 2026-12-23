@@ -2512,6 +2512,12 @@ pub(crate) struct DirectStatus {
     pub(crate) link: Link,
     /// The core's status, once one was restored.
     pub(crate) core: Option<CoreStatus>,
+    /// Whether an earlier runtime refused this host for good, for a runtime
+    /// reopened on it after a failed Delete ([`KnownRun::refused`]). Kept
+    /// apart from `link`, which says what this runtime itself found: it still
+    /// connects, and may find the host usable or gone, and either one clears
+    /// this ([`publish_status`], [`retire`]).
+    pub(crate) refused_before: bool,
 }
 
 impl DirectStatus {
@@ -2587,14 +2593,16 @@ impl DirectStatus {
     }
 
     /// Whether the runtime refused its host for good, including one closed
-    /// since. The session then reads authoritative Unknown over everything
-    /// but an Error (R-N0Z5E, `service::status::session_status`), and the
-    /// session list tells the helm so
+    /// since, or was reopened on a host refused before and has not settled
+    /// it again ([`Self::refused_before`]). The session then reads
+    /// authoritative Unknown over everything but an Error (R-N0Z5E,
+    /// `service::status::session_status`), and the session list tells the
+    /// helm so
     /// (`farhelm_proto::SessionInfo::unknown_authoritative`).
     /// [`Self::stopped_for_good`] is the narrower question a refusal asks:
     /// it needs the cause, which a closed runtime no longer holds.
     pub(crate) fn refused_for_good(&self) -> bool {
-        self.link.refused_for_good()
+        self.refused_before || self.link.refused_for_good()
     }
 
     /// The session's status (`CONTRACT.md`, R-N0Z5E). An `Error` says the
@@ -2687,43 +2695,53 @@ struct SharedState {
     /// The agent host's child as this runtime last pinned it, at its latest
     /// adoption of the host (`serve`): its pid with its start identity, read
     /// between two `Info`s that both said it runs (`hosts::terminal::
-    /// pin_child`). `None` before the first adoption and once an adoption
-    /// found the child reaped. Kept through a lost connection, a host that
-    /// ended and the runtime's close, since the child can outlive its host
-    /// (one that ignored the hangup) and a closed runtime's host is still
-    /// ended after it (Restart, Delete); every use rechecks it against the
-    /// process table ([`DirectAgentHandle::pinned_child_root`]), so a pid
-    /// reused since never passes for the child.
+    /// pin_child`). Until the first adoption it is what the runtime was
+    /// started with ([`KnownRun::pinned_child`], usually `None`); an adoption
+    /// that found the child reaped makes it `None`. Kept through a lost
+    /// connection, a host that ended and the runtime's close, since the child
+    /// can outlive its host (one that ignored the hangup) and a closed
+    /// runtime's host is still ended after it (Restart, Delete); every use
+    /// rechecks it against the process table
+    /// ([`DirectAgentHandle::pinned_child_root`]), so a pid reused since
+    /// never passes for the child.
     child: Option<ProcessRoot>,
-    /// Whether the core this runtime dropped, on finding its host unusable
-    /// for good or gone ([`retire`]), knew its agent
-    /// continues no conversation. Such a runtime never adopts a host again,
-    /// so this stays what that core knew, and the session list keeps not offering
-    /// Restart (R-3XDE5) rather than offer one only to refuse it.
+    /// Whether the agent is known to continue no conversation while there is
+    /// no core to ask: what the core this runtime dropped knew, on finding
+    /// its host unusable for good or gone ([`retire`]), or, before the first
+    /// adoption, what the runtime was started with
+    /// ([`KnownRun::continues_none`]). The session list then keeps not
+    /// offering Restart (R-3XDE5) rather than offer one only to refuse it.
     continues_none: bool,
     /// The prompts the core this runtime dropped ([`retire`])
     /// still held for its agent. Nothing sends them once the host is gone
     /// or refused for good, and no driver drops them with a warning, since
     /// no exit record is read; a later Restart names each in the new run's
     /// transcript instead (R-ACCKR; [`DirectAgentHandle::carried_run`]), as
-    /// it does for a run whose core it closes. Empty until a core is dropped.
+    /// it does for a run whose core it closes. Until a core is dropped it
+    /// holds what the runtime was started with ([`KnownRun::queued`],
+    /// usually nothing).
     dropped_queue: Vec<QueuedPrompt>,
     /// The model and effort the core this runtime dropped ([`retire`])
     /// would have offered for saving, with the position its agent accepted
     /// them at. A switch can be accepted and its host die before a tick has
     /// saved it, and the next plain Restart must still use it (R-K32D7).
-    /// `None` until a core is dropped, and when that core had none.
+    /// `None` when that core had none. Until a core is dropped it holds what
+    /// the runtime was started with ([`KnownRun::config_overrides`], usually
+    /// `None`).
     dropped_config_overrides: Option<DirectConfigOverrides>,
     /// The last error output of the core this runtime dropped ([`retire`]),
     /// as [`DirectAgentHandle::stderr_tail_text`] gives it. A launch that
     /// never started is often classified only after its host has gone, and
     /// its error still quotes the agent (R-NB4RF). `None` until a core is
-    /// dropped.
+    /// dropped, in a reopened runtime too: the text is quoted only once the
+    /// run's exit was processed, which takes a core.
     dropped_stderr_tail: Option<String>,
     /// The agent host's own process as this runtime adopted it: the peer of
     /// the connection whose `Info` carried this session's tag (`serve`),
-    /// pinned to its start identity. `None` before the first adoption, or
-    /// when the connection could not name its peer. Kept, like `child`,
+    /// pinned to its start identity. Until the first adoption it is the one
+    /// the runtime was started with ([`KnownRun::adopted_host`], usually
+    /// `None`); `None` too when the adopting connection could not name its
+    /// peer. Kept, like `child`,
     /// through a lost connection and the runtime's close: it is what Delete
     /// and a Restart fall back to signalling when the host they end no
     /// longer answers (R-FYA95, R-AZJV7). The verified signal re-checks the
@@ -2772,18 +2790,59 @@ pub(crate) struct RuntimeConfig {
     /// put that checkpoint out of reach, instead of racing a fixed
     /// two seconds on a loaded machine.
     pub(crate) checkpoint_interval: Duration,
-    /// The host's child as an earlier runtime on the same host last pinned
-    /// it, which this runtime holds as its own pin until its first adoption
-    /// pins again: what a runtime reopened on its host after a Restart that
-    /// did not complete or a failed Delete carries over from the one it
-    /// replaces. Without it a reopened runtime whose host has died (so it
-    /// never adopts, and never pins) would give no root for an agent that
-    /// ignored the host's hangup and still runs, and the next Restart or
-    /// Stop would leave that agent running (R-KQHJK, R-SB991). Carrying it is safe because every use
+    /// What is already known of the host and its run, which this runtime
+    /// answers with until it adopts the host. Empty for every fresh runtime;
+    /// see [`KnownRun`] for the two that are not.
+    pub(crate) known: KnownRun,
+}
+
+/// What a runtime knows of its host and run before it has adopted the host.
+///
+/// A runtime reopened on its host after a failed Delete, or after a Restart
+/// that did not complete, starts with what the closed one knew and a later
+/// Stop, Restart or Delete needs ([`DirectAgentHandle::known_run`]). Its host
+/// may have died or stopped answering by then, so it may never adopt it, and
+/// what is not handed on is lost: the processes to clean up, and what the
+/// user last did. The runtime
+/// started on a failed Restart's new host, which could not be confirmed
+/// ended, starts with the child that Restart pinned and nothing else.
+///
+/// It must describe the run on the very host the runtime is started for. A
+/// new launch gets none: an old run's model choice saved for it would undo
+/// the clearing a Restart with another launch makes (R-RXD4A).
+///
+/// The closed runtime's last error output is left out
+/// (`SharedState::dropped_stderr_tail` says why), and so is the status it
+/// published: the YOLO marker, a recorded exit, a run's error, and a
+/// conversation the session had not recorded. Until it adopts the host, a
+/// reopened runtime answers none of those. The one exception is that the
+/// host was refused for good ([`Self::refused`]).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct KnownRun {
+    /// The host's child as it was last pinned. Without it a runtime that
+    /// never adopts would give no root for an agent that ignored the host's
+    /// hangup and still runs, and the next Restart or Stop would leave that
+    /// agent running (R-KQHJK, R-SB991). Safe to hand on because every use
     /// rechecks it against the process table
-    /// ([`DirectAgentHandle::pinned_child_root`]). `None` for every other
-    /// runtime.
+    /// ([`DirectAgentHandle::pinned_child_root`]).
     pub(crate) pinned_child: Option<ProcessRoot>,
+    /// The host's own process as it was adopted. Without it a Delete could
+    /// not end a host that no longer answers, and would refuse (R-FYA95).
+    /// Safe to hand on because the verified signal rechecks it.
+    pub(crate) adopted_host: Option<HostProcess>,
+    /// The model and effort last accepted, saved or not, with the position
+    /// they were accepted at. The store takes only a later position than it
+    /// holds, so handing on a saved pair changes nothing (R-ZRWZT).
+    pub(crate) config_overrides: Option<DirectConfigOverrides>,
+    /// The prompts still held for the agent, for a Restart to name (R-ACCKR).
+    pub(crate) queued: Vec<QueuedPrompt>,
+    /// Whether the agent is known to continue no conversation (R-3XDE5).
+    pub(crate) continues_none: bool,
+    /// Whether the host was refused for good. Without it the exit in the
+    /// session's record would show again, for as long as the host hangs, and
+    /// an Uninstall could pass over an agent that may still run (R-N0Z5E).
+    /// It holds until the runtime adopts the host or finds it gone.
+    pub(crate) refused: bool,
 }
 
 /// A running direct agent's runtime, cheap to clone. Equal only to its
@@ -2845,11 +2904,14 @@ pub(crate) struct NotServing(pub(crate) String);
 impl DirectAgentHandle {
     /// Start the runtime's task for the host `config` names. It connects,
     /// adopts the host and runs until [`Self::close`].
-    pub(crate) fn start(config: RuntimeConfig) -> DirectAgentHandle {
+    pub(crate) fn start(mut config: RuntimeConfig) -> DirectAgentHandle {
+        // The state holds it from here on; the task never needs it.
+        let known = std::mem::take(&mut config.known);
         let (viewers, _) = broadcast::channel(VIEWER_BACKLOG);
         let (status, _) = watch::channel(DirectStatus {
             link: Link::Connecting,
             core: None,
+            refused_before: known.refused,
         });
         let shared = Arc::new(Shared {
             state: Mutex::new(SharedState {
@@ -2857,12 +2919,12 @@ impl DirectAgentHandle {
                 viewers,
                 closed: false,
                 checkpoint_stored: false,
-                child: config.pinned_child,
-                continues_none: false,
-                dropped_queue: Vec::new(),
-                dropped_config_overrides: None,
+                child: known.pinned_child,
+                continues_none: known.continues_none,
+                dropped_queue: known.queued,
+                dropped_config_overrides: known.config_overrides,
                 dropped_stderr_tail: None,
-                host: None,
+                host: known.adopted_host,
             }),
             status,
             unwritten: watch::channel(0).0,
@@ -2925,7 +2987,9 @@ impl DirectAgentHandle {
 
     /// The settings to save for Restart: the published core's, or, once its
     /// host is gone or refused for good, what that core last offered
-    /// (`SharedState::dropped_config_overrides`). During adoption the
+    /// (`SharedState::dropped_config_overrides`). Before a reopened
+    /// runtime adopts its host, it is the closed runtime's
+    /// ([`KnownRun::config_overrides`]). During adoption the
     /// checkpoint can be behind a switch already committed to the store, so
     /// `serve` keeps the recovering core private until catch-up. A gap can
     /// still hide that switch, so the store also compares acceptance
@@ -3019,10 +3083,11 @@ impl DirectAgentHandle {
     /// second connection to the host the runtime holds (R-K6QFQ).
     ///
     /// `Ok(None)` when there is nothing to root at: no adoption has pinned a
-    /// child yet (a runtime still connecting, or never able to read its
-    /// host), the last adoption found the child reaped, or the pinned process
-    /// has ended. `Err` when the process table cannot be read; the caller
-    /// refuses rather than sweep without a root that may still run (R-TMNM3).
+    /// child yet and the runtime was started with none (one still
+    /// connecting, or never able to read its host), the last adoption found
+    /// the child reaped, or the pinned process has ended. `Err` when the
+    /// process table cannot be read; the caller refuses rather than sweep
+    /// without a root that may still run (R-TMNM3).
     pub(crate) fn pinned_child_root(&self) -> Result<Option<ProcessRoot>, String> {
         let pinned = self
             .shared
@@ -3039,7 +3104,8 @@ impl DirectAgentHandle {
     /// The agent host's process as this runtime adopted it, not rechecked
     /// (`SharedState::host`): what `Supervisor::end_agent_host_adopted`
     /// signals, through the verified signal, when the host it ends no
-    /// longer answers. `None` before the first adoption.
+    /// longer answers. `None` before the first adoption, unless the runtime
+    /// was started with one ([`KnownRun::adopted_host`]).
     pub(crate) fn adopted_process(&self) -> Option<HostProcess> {
         self.shared
             .state
@@ -3048,17 +3114,34 @@ impl DirectAgentHandle {
             .host
     }
 
-    /// The child this runtime last pinned (or carried over from the runtime
-    /// it replaced, [`RuntimeConfig::pinned_child`]) as it was pinned, not
-    /// rechecked: for handing on to a runtime reopened on the same host,
-    /// whose every use rechecks it. Anything that roots a sweep uses
-    /// [`Self::pinned_child_root`] instead.
-    pub(crate) fn pinned_child(&self) -> Option<ProcessRoot> {
-        self.shared
-            .state
-            .lock()
-            .expect("direct agent state lock")
-            .child
+    /// What this runtime knows that one reopened on the same host
+    /// starts with ([`KnownRun`]), read together under the state lock: from
+    /// its core, or, with none, from what it kept of a dropped one or was
+    /// itself started with. So it survives any number of reopenings on a
+    /// host nobody can adopt. The identities are as they were pinned, not
+    /// rechecked; whatever roots a sweep uses [`Self::pinned_child_root`].
+    pub(crate) fn known_run(&self) -> KnownRun {
+        let state = self.shared.state.lock().expect("direct agent state lock");
+        let (config_overrides, queued, continues_none) = match state.core.as_ref() {
+            Some(core) => (
+                core.offered_config_overrides(),
+                core.driver.queued_prompts(),
+                core.continues_no_conversation(),
+            ),
+            None => (
+                state.dropped_config_overrides.clone(),
+                state.dropped_queue.clone(),
+                state.continues_none,
+            ),
+        };
+        KnownRun {
+            pinned_child: state.child,
+            adopted_host: state.host,
+            config_overrides,
+            queued,
+            continues_none,
+            refused: self.shared.status.borrow().refused_for_good(),
+        }
     }
 
     /// The runtime's status now, and a watch of it.
@@ -3292,7 +3375,8 @@ impl DirectAgentHandle {
     /// continue a conversation, so the session is not offered Restart
     /// (R-3XDE5; `service::status::continues_no_conversation`). `false`
     /// until a core is restored: the flag is in the checkpointed driver
-    /// state, so a new runtime knows it only once it has adopted the host.
+    /// state, so a new runtime knows it only once it has adopted the host,
+    /// unless it was started knowing it ([`KnownRun::continues_none`]).
     /// A runtime whose host is gone, or that found it unusable for good,
     /// keeps what its dropped core knew (`SharedState::continues_none`).
     /// Read here rather than in [`DirectStatus`], whose core status the
@@ -3348,7 +3432,9 @@ impl DirectAgentHandle {
     /// (R-K32D7; a cleared one not yet saved included, [`Core::carried_run`]),
     /// and the prompts it still held, which the Restart names as not
     /// delivered. A core dropped with its host still gives its prompts
-    /// (`SharedState::dropped_queue`), though nothing else.
+    /// (`SharedState::dropped_queue`), though nothing else, and a runtime
+    /// reopened after a failed Delete or Restart that never adopted the
+    /// host gives the closed one's ([`KnownRun::queued`]).
     /// A core still catching up with its host's tail is not the one read
     /// here: `serve` installs a core only once it has caught up, or once its
     /// output waits for room (`INTERNALS.md`, R-K32D7).
@@ -3624,7 +3710,8 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
 /// in the same update as the link: the core can have moved on since it was
 /// last published (a checkpoint making a cleared conversation reportable
 /// just before a send failed), and nothing publishes it again. With no core
-/// to drop, all of these stay as they are.
+/// to drop, all of these stay as they are, which keeps what a reopened
+/// runtime was started with ([`KnownRun`]) when its host turns out gone.
 ///
 /// The state lock is taken before the watch, the order [`publish_status`]
 /// documents.
@@ -3640,6 +3727,9 @@ fn retire(shared: &Shared, link: Link) {
     });
     end_receivers(state);
     shared.status.send_modify(|status| {
+        if link == Link::Gone {
+            status.refused_before = false;
+        }
         status.link = link;
         if last.is_some() {
             status.core = last;
@@ -3767,6 +3857,7 @@ fn publish_status(shared: &Shared, adopted: bool) {
         let changed = current.core.as_ref() != Some(&status) || adopted;
         if adopted {
             current.link = Link::Connected;
+            current.refused_before = false;
         }
         current.core = Some(status);
         changed

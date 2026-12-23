@@ -903,7 +903,11 @@ fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() 
         yolo_latched: false,
         ended_before_opening: false,
     };
-    let status = |link: Link, core: Option<CoreStatus>| DirectStatus { link, core };
+    let status = |link: Link, core: Option<CoreStatus>| DirectStatus {
+        link,
+        core,
+        refused_before: false,
+    };
     let exited = Some(core(Some(ExitV1 {
         code: Some(3),
         signal: None,
@@ -1003,6 +1007,7 @@ fn a_direct_agent_s_yolo_latch_is_the_listing_s_yolo_marker() {
     let status = |core| DirectStatus {
         link: Link::Connected,
         core,
+        refused_before: false,
     };
     assert!(status(Some(core(true))).yolo_latched());
     assert!(!status(Some(core(false))).yolo_latched());
@@ -1037,6 +1042,7 @@ async fn the_hold_wait_waits_for_a_direct_agent_s_mark_or_its_end() {
     let (status, receiver) = tokio::sync::watch::channel(DirectStatus {
         link: Link::Connecting,
         core: None,
+        refused_before: false,
     });
 
     sup.track_pending_direct_hold("s", 0, &spec, receiver.clone(), Arc::default());
@@ -1055,6 +1061,7 @@ async fn the_hold_wait_waits_for_a_direct_agent_s_mark_or_its_end() {
     status.send_replace(DirectStatus {
         link: Link::Gone,
         core: None,
+        refused_before: false,
     });
     sup.track_pending_direct_hold("s", 0, &spec, receiver, Arc::default());
     assert!(
@@ -1116,6 +1123,7 @@ async fn the_hold_wait_takes_a_witnessed_exit_whatever_became_of_the_runtime() {
         let (status, receiver) = tokio::sync::watch::channel(DirectStatus {
             link: link.clone(),
             core: Some(core(None)),
+            refused_before: false,
         });
         // Closed by the stop, so the close alone settles nothing.
         let by_stop = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -1127,6 +1135,7 @@ async fn the_hold_wait_takes_a_witnessed_exit_whatever_became_of_the_runtime() {
         status.send_replace(DirectStatus {
             link: link.clone(),
             core: Some(core(Some(exit))),
+            refused_before: false,
         });
         sup.track_pending_direct_hold("s", 0, &spec, receiver, by_stop);
         assert!(
@@ -1166,6 +1175,7 @@ async fn the_hold_wait_still_waits_for_a_runtime_the_stop_closed() {
     let (_status, closed) = tokio::sync::watch::channel(DirectStatus {
         link: Link::Closed { refused: false },
         core: None,
+        refused_before: false,
     });
 
     sup.track_pending_direct_hold("s", 0, &spec, closed.clone(), Arc::default());
@@ -1206,6 +1216,7 @@ async fn a_runtime_published_after_the_stop_began_is_closed_for_the_stop() {
         DirectAgentHandle::reporting(DirectStatus {
             link: Link::Connected,
             core: None,
+            refused_before: false,
         })
     };
     let plain = reporting();
@@ -1273,7 +1284,11 @@ async fn tab_open_fixture(
 
 /// A `reporting` runtime status with `link` and no core.
 fn link_only(link: crate::direct_agent::runtime::Link) -> crate::direct_agent::DirectStatus {
-    crate::direct_agent::DirectStatus { link, core: None }
+    crate::direct_agent::DirectStatus {
+        link,
+        core: None,
+        refused_before: false,
+    }
 }
 
 /// Why: a direct agent's runtime connects asynchronously after a create, a
@@ -1390,6 +1405,7 @@ async fn a_direct_restart_resumes_no_conversation_its_kind_refuses() {
             yolo_latched: false,
             ended_before_opening: false,
         }),
+        refused_before: false,
     });
     let mut entry = entry_with(None, LastOutcome::Running);
     entry.info.launch = direct_row("s1", 1).launch;
@@ -1591,15 +1607,45 @@ async fn stored_unscoped_direct_session(
     .await
 }
 
+/// What a supervisor starts a Restart's new agent host from.
+#[cfg(target_os = "linux")]
+struct RestartPrograms {
+    /// Runs as the launch shim, so it is the new host's child: the agent.
+    shim: PathBuf,
+    /// The host program.
+    host: PathBuf,
+}
+
+#[cfg(target_os = "linux")]
+impl RestartPrograms {
+    /// Real agent hosts, started from this test binary, whose agent runs the
+    /// sh script `agent`, whatever the shim's arguments say.
+    fn running(state: &StateDir, agent: &str) -> Self {
+        Self {
+            shim: executable(state, "fake-farhelm", agent),
+            host: crate::hosts::test_program::unit_test_host_program(),
+        }
+    }
+}
+
+/// Write `script` as an executable sh program called `name` in `state`, and
+/// return its path.
+#[cfg(target_os = "linux")]
+fn executable(state: &StateDir, name: &str, script: &str) -> PathBuf {
+    let path = state.path().join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{script}")).expect("write the program");
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("make the program executable");
+    path
+}
+
 /// The fixture behind [`stored_direct_session_prepared`] and
 /// [`stored_unscoped_direct_session`]: with `scoped`, the row records a
 /// scoped launch and the reloading supervisor's fake scope manager reports
 /// a signalled scope gone; without, the row records an unscoped launch and
-/// the fake reports no usable user manager. With `restart_exe`, the
-/// reloading supervisor starts hosts from this test binary and runs that
-/// program as its launch shim, so a Restart there can start a new agent
-/// host whose child is that program; without it every new host start
-/// fails.
+/// the fake reports no usable user manager. With `restart`, the reloading
+/// supervisor can start new agent hosts, from the programs it names; without
+/// it every new host start fails.
 #[cfg(target_os = "linux")]
 #[allow(clippy::too_many_arguments)] // One private fixture; its thin wrappers name the common shapes.
 async fn stored_direct_session_shaped(
@@ -1609,7 +1655,7 @@ async fn stored_direct_session_shaped(
     captured: Option<&str>,
     faults: FaultHooks,
     scoped: bool,
-    restart_exe: Option<PathBuf>,
+    restart: Option<RestartPrograms>,
     before_reload: impl FnOnce(),
 ) -> StoredDirect {
     use crate::direct_agent::runtime::tests::agent_host_in;
@@ -1643,12 +1689,13 @@ async fn stored_direct_session_shaped(
     } else {
         crate::scope::ScopeManager::fake(false, sink)
     };
-    let host_program = restart_exe
-        .is_some()
-        .then(crate::hosts::test_program::unit_test_host_program);
+    let (shim, host_program) = match restart {
+        Some(RestartPrograms { shim, host }) => (shim, Some(host)),
+        None => (dummy_exe(), None),
+    };
     let sup = Supervisor::new_with_seams(
         state.path(),
-        restart_exe.unwrap_or_else(dummy_exe),
+        shim,
         SupervisorTimeouts::default(),
         SupervisorSeams {
             scopes: Arc::new(scopes),
@@ -2270,6 +2317,7 @@ async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
             run_id: None,
         },
         core: None,
+        refused_before: false,
     };
     let socket = socket_passing_the_check(&state);
     let refused = direct_restart_may_stop(Some((&unusable, &socket))).expect_err("refused");
@@ -2783,6 +2831,7 @@ fn restart_refuses_a_runtime_that_cannot_tell_yet() {
     let status = |link: Link| DirectStatus {
         link,
         core: Some(core.clone()),
+        refused_before: false,
     };
     let state = StateDir::new();
     let socket = socket_passing_the_check(&state);
@@ -2832,7 +2881,11 @@ fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
     use crate::service::core::unreadable_direct_stop_refusal;
     let state = StateDir::new();
     let socket = socket_passing_the_check(&state);
-    let status = |link: Link| DirectStatus { link, core: None };
+    let status = |link: Link| DirectStatus {
+        link,
+        core: None,
+        refused_before: false,
+    };
     let refusal = |reason: &str, stopped: Stopped| {
         unreadable_direct_stop_refusal(
             &status(Link::Unavailable {
@@ -3033,6 +3086,7 @@ fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
                 run_id: None,
             },
             core: None,
+            refused_before: false,
         };
         let stop = unreadable_direct_stop_refusal(&status, &socket);
         let restart = direct_restart_may_stop(Some((&status, &socket)))
@@ -3530,10 +3584,6 @@ async fn a_plain_restart_uses_a_switch_whose_host_died_before_it_was_saved() {
         &format!("{read} printf '%s\\n' \"$line\" >> '{}';", asked.display()),
     );
     assert_ne!(recording, agent, "premise: the agent records its input");
-    let exe = state.path().join("fake-farhelm");
-    std::fs::write(&exe, format!("#!/bin/sh\n{recording}")).expect("write the fake shim");
-    std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-        .expect("make the fake shim executable");
     let stored = stored_direct_session_shaped(
         &state,
         &agent,
@@ -3541,7 +3591,7 @@ async fn a_plain_restart_uses_a_switch_whose_host_died_before_it_was_saved() {
         Some("s1"),
         FaultHooks::default(),
         true,
-        Some(exe),
+        Some(RestartPrograms::running(&state, &recording)),
         || {},
     )
     .await;
@@ -3552,7 +3602,11 @@ async fn a_plain_restart_uses_a_switch_whose_host_died_before_it_was_saved() {
     let pid = |pid: u32| libc::pid_t::try_from(pid).expect("a pid");
     kill_until_gone(
         pid(runtime.adopted_process().expect("an adopted host").pid),
-        pid(runtime.pinned_child().expect("a pinned agent").pid),
+        pid(runtime
+            .known_run()
+            .pinned_child
+            .expect("a pinned agent")
+            .pid),
     )
     .await;
     until(&runtime, "the runtime to read its host as gone", |status| {
@@ -3623,10 +3677,6 @@ async fn a_direct_restart_whose_confirmation_fails_reports_it_and_keeps_the_new_
     let state = StateDir::new();
     // The new run's agent is the same scripted agent, started as the launch
     // shim would be; it ignores the shim's arguments.
-    let exe = state.path().join("fake-farhelm");
-    std::fs::write(&exe, format!("#!/bin/sh\n{SH_AGENT}")).expect("write the fake shim");
-    std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-        .expect("make the fake shim executable");
     let stored = stored_direct_session_shaped(
         &state,
         SH_AGENT,
@@ -3634,7 +3684,7 @@ async fn a_direct_restart_whose_confirmation_fails_reports_it_and_keeps_the_new_
         Some("s1"),
         FaultHooks::default(),
         true,
-        Some(exe),
+        Some(RestartPrograms::running(&state, SH_AGENT)),
         || {},
     )
     .await;
@@ -3835,6 +3885,210 @@ async fn check_ambiguous_restart(replace_launch: bool) {
     );
 
     runtime.close();
+    stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .expect("end the previous host");
+}
+
+/// How the new agent host of [`check_failed_start_with_a_running_agent`]
+/// ends up when the unwind asks it to shut down.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NewHost {
+    /// It stops answering, so nothing says whether it ended.
+    Hangs,
+    /// It is gone, though the shutdown itself was not confirmed.
+    Dies,
+}
+
+/// Why: a Restart whose new host started and could not be confirmed ended
+/// had already pinned that host's agent, and then forgot it with the failed
+/// shutdown. On a launch with no scope the agent, having ignored the hangup,
+/// ran on with nothing left to find it by: the sweep had no root, and the
+/// session went on without one too (R-BQ832, R-KQHJK, R-SB991).
+///
+/// Specified: the new host stops answering as it is asked to shut down. Its
+/// agent, unmarked and ignoring the hangup, and that agent's child have
+/// ended when the Restart fails. The session stays on the new launch, and
+/// its runtime there, which never adopted the host, starts with that agent
+/// as its pin and with nothing of the previous run: neither its host's
+/// process nor its choice (R-RXD4A).
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_restart_sweeps_the_agent_of_a_new_host_it_cannot_end() {
+    check_failed_start_with_a_running_agent(NewHost::Hangs).await;
+}
+
+/// Why: as [`a_failed_restart_sweeps_the_agent_of_a_new_host_it_cannot_end`].
+/// A new host that died just as it was asked to shut down also counted as
+/// possibly running, which kept the session on a launch with nothing in it.
+///
+/// Specified: the new host is gone once its shutdown has failed. Its agent
+/// and that agent's child have ended when the Restart fails, and the session
+/// is back on its previous run.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_restart_whose_new_host_died_sweeps_its_agent_and_restores_the_previous_run() {
+    check_failed_start_with_a_running_agent(NewHost::Dies).await;
+}
+
+/// Restart an unscoped session onto a host whose start is reported failed
+/// while the host serves its socket with a running agent, and check what the
+/// unwind makes of `outcome`.
+///
+/// The host program is a stand-in that waits for its socket to be bound and
+/// then kills itself, as a first stage that died after its host reported
+/// ready. A stand-in host in this process binds it, because a real one would
+/// obey the shutdown the failed start sends and leave nothing to unwind. Its
+/// agent is a real process tree this test starts.
+#[cfg(target_os = "linux")]
+async fn check_failed_start_with_a_running_agent(outcome: NewHost) {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::StandInAgentHost;
+    use crate::hosts::HostTag;
+    use std::sync::atomic::Ordering;
+
+    let state = StateDir::new();
+    let new_socket = state.path().join("new-socket");
+    let host_program = executable(
+        &state,
+        "fake-host",
+        &format!(
+            "printf '%s' \"$4\" > '{path}.tmp' && /bin/mv '{path}.tmp' '{path}'\n\
+             while [ ! -S \"$4\" ]; do /bin/sleep 0.01; done\n\
+             kill -9 $$\n",
+            path = new_socket.display()
+        ),
+    );
+    // Set once the stand-in serves; the first shutdown takes it.
+    let serving: Arc<std::sync::Mutex<Option<(StandInAgentHost, PathBuf)>>> = Arc::default();
+    let faults = FaultHooks {
+        agent_host_shutdown_fault: Some(Arc::new({
+            let serving = Arc::clone(&serving);
+            move || {
+                let mut serving = serving.lock().unwrap();
+                let Some((host, socket)) = serving.as_ref() else {
+                    return Ok(());
+                };
+                match outcome {
+                    // Left in place: it is this test's to end.
+                    NewHost::Hangs => host.mute.store(true, Ordering::SeqCst),
+                    NewHost::Dies => {
+                        host.task.abort();
+                        std::fs::remove_file(socket).expect("remove the new host's socket");
+                        *serving = None;
+                    }
+                }
+                Err("injected: the new host did not confirm its end".to_string())
+            }
+        })),
+        ..FaultHooks::default()
+    };
+    let stored = stored_direct_session_shaped(
+        &state,
+        &agent_offering_models(),
+        launch(None),
+        Some("s1"),
+        faults,
+        false,
+        Some(RestartPrograms {
+            shim: dummy_exe(),
+            host: host_program,
+        }),
+        || {},
+    )
+    .await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until_caught_up(&runtime, "the session to open").await;
+    select_pro(&runtime).await;
+
+    // The new host's agent. In a process group of its own: the test must
+    // not share one with a tree that gets killed.
+    let dir = tree_dir(&state, "tree");
+    let mut agent = std::os::unix::process::CommandExt::process_group(
+        std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg(unmarked_tree_script(&dir))
+            .env_clear()
+            .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+            .stdin(std::process::Stdio::null()),
+        0,
+    )
+    .spawn()
+    .expect("start the new host's agent");
+    let tree = UnmarkedTree::read(&dir).await;
+    let tag = HostTag {
+        session_id: stored.id.clone(),
+        created_ns: crate::hosts::tag::creation_stamp(),
+        role: crate::hosts::HostRole::Agent { generation: 2 },
+    }
+    .encode()
+    .expect("a tag");
+    let bind = async {
+        super::host_terminals::poll_until("the new host's start", || new_socket.exists()).await;
+        let socket = PathBuf::from(std::fs::read_to_string(&new_socket).unwrap());
+        let host = StandInAgentHost::serve(&socket, tag, tree.agent.pid);
+        *serving.lock().unwrap() = Some((host, socket.clone()));
+        socket
+    };
+    let (failed, socket) = tokio::join!(
+        stored.sup.restart_session(&stored.id, true, None, None),
+        bind
+    );
+    let chain = format!("{:#}", failed.expect_err("the new host's start failed"));
+    // Collects the agent if the sweep ended it. Never a blocking wait: an
+    // agent the sweep missed must fail the check below, not hang the test.
+    let _ = agent.try_wait();
+    tree.assert_reaped(&format!("{outcome:?}: the Restart failed with {chain}"));
+
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+    let published = entry.direct.clone().expect("a runtime is published");
+    assert_eq!(row.generation, 2);
+    assert_eq!(
+        chain.contains("may still be running"),
+        outcome == NewHost::Hangs,
+        "{chain}"
+    );
+    match outcome {
+        NewHost::Hangs => {
+            assert_eq!(row.outcome, LastOutcome::Launching);
+            assert_eq!(published.socket(), socket, "on the new host");
+            assert!(
+                published.status().core.is_none(),
+                "premise: it never adopted that host"
+            );
+            let known = published.known_run();
+            assert_eq!(known.pinned_child, Some(tree.agent));
+            assert_eq!(known.adopted_host, None);
+            assert_eq!(known.config_overrides, None);
+            assert_eq!(
+                published.pinned_child_root(),
+                Ok(None),
+                "the pinned agent has ended"
+            );
+        }
+        NewHost::Dies => {
+            assert_eq!(row.outcome, LastOutcome::Running);
+            assert_eq!(published.socket(), stored.socket, "back on its host");
+            // The Restart had already stopped that run's agent. Waiting for
+            // its exit is also what makes the teardown below safe: a runtime
+            // closed while it still connects can take the host over from the
+            // connection that ends it.
+            until(&published, "the previous run to be read again", |status| {
+                status.link == Link::Connected
+                    && status.core.as_ref().is_some_and(|core| core.exit.is_some())
+            })
+            .await;
+        }
+    }
+
+    published.close();
+    if let Some((host, _)) = serving.lock().unwrap().take() {
+        host.task.abort();
+    }
     stored
         .sup
         .end_agent_host(&stored.socket, &stored.id)
@@ -4983,6 +5237,7 @@ fn restart_waits_for_prompts_a_clear_holds_only_while_its_agent_runs() {
         status: DirectStatus {
             link,
             core: Some(core.clone()),
+            refused_before: false,
         },
         clear_holds_prompts,
     };
@@ -5047,6 +5302,7 @@ fn a_restart_refused_over_another_runs_host_says_delete_is_blocked_too() {
                 run_id: found,
             },
             core: Some(shown.clone()),
+            refused_before: false,
         });
         let reading = runtime
             .close_if(|reading| restart_may_close(reading, true))
@@ -5252,6 +5508,7 @@ async fn a_failed_delete_reopens_a_runtime_it_closed_before_its_link_says_so() {
     let handle = DirectAgentHandle::reporting(DirectStatus {
         link: Link::Connected,
         core: None,
+        refused_before: false,
     });
     let mut entry = entry_with(None, LastOutcome::Running);
     entry.snapshot.kind = AgentKind::AntigravityAcp;
@@ -5283,6 +5540,398 @@ async fn a_failed_delete_reopens_a_runtime_it_closed_before_its_link_says_so() {
     reopened.close();
 }
 
+/// Why: a host refused for good may still run an agent, so its session lists
+/// as an authoritative Unknown even when its record holds an exit. The
+/// Delete that works there closes the runtime, and one that then fails used
+/// to reopen it without the refusal: the recorded exit showed again, for as
+/// long as the host hung, and an Uninstall counted the session as ended
+/// (R-N0Z5E).
+///
+/// Specified, for a session recorded as Exited: a runtime closed after it
+/// refused its host for good, and reopened, lists as an authoritative Unknown
+/// while the host does not answer, and so does one reopened a second time.
+/// Once the host is found gone, the recorded exit shows.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_delete_keeps_a_refused_host_s_session_unknown() {
+    use crate::direct_agent::runtime::tests::{config_at, until};
+    use crate::direct_agent::runtime::{KnownRun, Link};
+    use crate::service::status::entry_info;
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .expect("supervisor");
+    let agents = crate::hosts::ensure_agents_dir(state.path()).expect("the agent socket directory");
+    let socket = crate::hosts::HostName::random()
+        .expect("a socket name")
+        .socket_in(&agents);
+    // The kernel accepts connections for it and nothing ever answers, as with
+    // a host that hangs.
+    let hung = std::os::unix::net::UnixListener::bind(&socket).expect("bind the hung host");
+    let refused = DirectAgentHandle::start(config_at(
+        socket,
+        KnownRun {
+            refused: true,
+            ..KnownRun::default()
+        },
+    ));
+    let exited = LastOutcome::Exited {
+        exit_code: Some(0),
+        annotation: None,
+    };
+    let mut entry = entry_with(None, exited);
+    entry.snapshot.kind = AgentKind::AntigravityAcp;
+    entry.info.agent_kind = AgentKind::AntigravityAcp;
+    entry.direct = Some(refused);
+    let mut entry = Arc::new(entry);
+    sup.sessions
+        .lock()
+        .await
+        .insert("s1".to_string(), Arc::clone(&entry));
+
+    for reopening in ["first", "second"] {
+        entry.direct.as_ref().expect("a runtime").close();
+        sup.reopen_closed_direct_runtime(&entry).await;
+        entry = Arc::clone(&sup.sessions.lock().await["s1"]);
+        assert!(
+            !entry.direct.as_ref().expect("a runtime").is_closed(),
+            "premise: the {reopening} reopening published a fresh runtime"
+        );
+        let shown = entry_info(&entry);
+        assert_eq!(shown.status, SessionStatus::Unknown, "{reopening}");
+        assert!(shown.unknown_authoritative, "{reopening}");
+    }
+
+    drop(hung);
+    let reopened = entry.direct.clone().expect("a runtime");
+    until(&reopened, "the host to be found gone", |status| {
+        status.link == Link::Gone
+    })
+    .await;
+    let shown = entry_info(&entry);
+    assert!(
+        matches!(shown.status, SessionStatus::Exited { exit_code: Some(0) }),
+        "{:?}",
+        shown.status
+    );
+    assert!(!shown.unknown_authoritative);
+    reopened.close();
+}
+
+/// Refuse the removal of any session's row in `state`'s database, and so
+/// fail a Delete at its last step, once it has ended the session's hosts.
+#[cfg(target_os = "linux")]
+fn refuse_row_removal(state: &StateDir) -> rusqlite::Connection {
+    let db = rusqlite::Connection::open(state.path().join("supervisor.db")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse_delete BEFORE DELETE ON sessions
+         BEGIN SELECT RAISE(ABORT, 'refused row removal'); END;",
+    )
+    .unwrap();
+    db
+}
+
+/// Delete session `stored` so that its agent host ends and the Delete then
+/// fails, and return the runtime put back in place of `runtime`, once it has
+/// read its host as gone.
+///
+/// The host is suspended first, so `runtime` never sees the agent that the
+/// Delete stops end, and still holds what the user last did when it is
+/// closed: the case where only the closed runtime knew it.
+#[cfg(target_os = "linux")]
+async fn lose_the_host_to_a_failed_delete(
+    state: &StateDir,
+    stored: &StoredDirect,
+    runtime: &DirectAgentHandle,
+) -> DirectAgentHandle {
+    use crate::direct_agent::runtime::Link;
+    write_agent_launch_record(state, &stored.id, 1, &stored.socket);
+    let adopted = runtime.adopted_process().expect("premise: an adopted host");
+    let _stopped = HeldStopped::stop(adopted.pid).await;
+    let db = refuse_row_removal(state);
+    let refused = delete_reply(
+        &stored.sup,
+        &stored.id,
+        farhelm_proto::DeleteGuard::Unconditional,
+    )
+    .await;
+    assert!(
+        matches!(&refused, ControlMsg::Error { message, .. }
+            if message.contains("refused row removal")),
+        "premise: the Delete fails at its last step: {refused:?}"
+    );
+    db.execute_batch("DROP TRIGGER refuse_delete").unwrap();
+    let reopened = published_runtime(&stored.sup, &stored.id).await;
+    assert_ne!(
+        &reopened, runtime,
+        "premise: a fresh runtime took its place"
+    );
+    until(&reopened, "the ended host to read as gone", |status| {
+        status.link == Link::Gone
+    })
+    .await;
+    assert!(
+        reopened.status().core.is_none(),
+        "premise: the fresh runtime never adopted the host"
+    );
+    reopened
+}
+
+/// Why: a Delete that fails after ending the agent's host puts a fresh
+/// runtime on a host that is gone, which therefore learns nothing about the
+/// run. The model the user had just picked and the prompt still waiting for
+/// the agent were then forgotten: the next Restart went back to the launch's
+/// model and never said that the prompt was not sent (R-K32D7, R-ACCKR,
+/// R-BQ832).
+///
+/// Specified: an agent accepts a switch to "pro" that nothing has saved, and
+/// a `/clear` it leaves unanswered holds a prompt. A Delete then ends the
+/// host and fails. A plain Restart saves the choice for the new run, whose
+/// transcript opens with a warning naming the prompt.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last_did() {
+    let state = StateDir::new();
+    let agent = with_models(&clear_gated_agent(&state.path().join("never-opened")));
+    let stored = stored_direct_session_shaped(
+        &state,
+        &agent,
+        launch(None),
+        Some("s1"),
+        FaultHooks::default(),
+        true,
+        Some(RestartPrograms::running(&state, &agent_offering_models())),
+        || {},
+    )
+    .await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until_caught_up(&runtime, "the session to open").await;
+    switch_before_restart(&stored.sup, &stored.id, &runtime).await;
+    let accepted = runtime.settled_config_overrides();
+    runtime
+        .input(DirectAgentInput::NewConversation)
+        .expect("begin the clear");
+    runtime
+        .input(DirectAgentInput::SendPrompt {
+            text: "still held".to_string(),
+            attachments: Vec::new(),
+            recordings: Vec::new(),
+        })
+        .expect("send a prompt during the clear");
+    assert!(runtime.clear_holds_prompts(), "premise: the prompt is held");
+
+    let reopened = lose_the_host_to_a_failed_delete(&state, &stored, &runtime).await;
+    assert_eq!(
+        stored.sup.saved_direct_config_for_test(&stored.id),
+        None,
+        "premise: the failed Delete saved no choice"
+    );
+    assert_eq!(reopened.settled_config_overrides(), accepted);
+
+    stored
+        .sup
+        .restart_session(&stored.id, true, None, None)
+        .await
+        .expect("a session whose host is gone restarts");
+    let saved = stored.sup.saved_direct_config_for_test(&stored.id);
+    assert_eq!(
+        saved.as_ref().and_then(|pair| pair.model.as_deref()),
+        Some("pro")
+    );
+    let restarted = published_runtime(&stored.sup, &stored.id).await;
+    until_caught_up(&restarted, "the restarted session to open").await;
+    let transcript = restarted.carried_run().transcript;
+    assert!(
+        matches!(
+            transcript.first(),
+            Some(DirectAgentOutput::Notice {
+                kind: NoticeKind::Warning,
+                ..
+            })
+        ),
+        "nothing of the ended run comes before the warning: {transcript:?}"
+    );
+    let warnings: Vec<_> = transcript
+        .into_iter()
+        .filter_map(|event| match event {
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::Warning,
+                text,
+            } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        warnings,
+        ["A queued prompt was not delivered (\"still held\"): the agent was restarted"]
+    );
+
+    restarted.close();
+    stored
+        .sup
+        .end_agent_host(restarted.socket(), &stored.id)
+        .await
+        .expect("end the new host");
+}
+
+/// Why: a session whose agent can continue no conversation is not offered
+/// Restart, since the Restart would only be refused (R-3XDE5). A Delete that
+/// failed after ending the host put a runtime back that no longer knew it,
+/// and the session offered Restart again.
+///
+/// Specified: a session captured as `c-1` whose agent can continue nothing
+/// offers no Restart, and still offers none after a Delete ended its host
+/// and failed.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_delete_that_ended_the_host_still_withdraws_restart() {
+    use crate::direct_agent::driver::DriverPhase;
+    let state = StateDir::new();
+    let stored = stored_direct_session_running(
+        &state,
+        AGENT_CONTINUING_NOTHING,
+        restart_of_c1(),
+        Some("c-1"),
+    )
+    .await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the run to fail", |status| {
+        (status.core.as_ref()).is_some_and(|core| matches!(core.phase, DriverPhase::Failed(_)))
+    })
+    .await;
+    let offer = async || {
+        let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+        crate::service::status::session_restart_offer(&entry)
+    };
+    assert_eq!(offer().await, RestartOffer::NotCaptured, "premise");
+
+    lose_the_host_to_a_failed_delete(&state, &stored, &runtime).await;
+    assert_eq!(offer().await, RestartOffer::NotCaptured);
+}
+
+/// Why: a Delete that may stop the agent ends a host that no longer answers
+/// by signalling the process its runtime adopted (R-FYA95). After a Delete
+/// failed and put a fresh runtime on that host, the runtime had adopted
+/// nothing and could not, so every further Delete kept the session and the
+/// host ran on.
+///
+/// Specified: a no-tabs Delete can't confirm the agent's host ended and
+/// fails, and the host stops answering at that moment. The runtime put back
+/// knows the host's process without having adopted it, and a second no-tabs
+/// Delete ends that process and the session.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_delete_after_a_failed_one_ends_a_host_that_stopped_answering() {
+    use crate::hosts::HostProcess;
+    use farhelm_proto::DeleteGuard;
+
+    let state = StateDir::new();
+    // The host to suspend, taken by the first shutdown, and then its hold.
+    let to_stop: Arc<std::sync::Mutex<Option<HostProcess>>> = Arc::default();
+    let held: Arc<std::sync::Mutex<Option<HeldStopped>>> = Arc::default();
+    let faults = FaultHooks {
+        agent_host_shutdown_fault: Some(Arc::new({
+            let (to_stop, held) = (Arc::clone(&to_stop), Arc::clone(&held));
+            move || {
+                let Some(host) = to_stop.lock().unwrap().take() else {
+                    return Ok(());
+                };
+                let stopping = HeldStopped::stop_now(host.pid);
+                // The Delete puts the fresh runtime on this host as soon as
+                // this returns, so the host has to be stopped by then.
+                tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current().block_on(stopping.until_stopped());
+                });
+                *held.lock().unwrap() = Some(stopping);
+                Err("injected: the host did not end".to_string())
+            }
+        })),
+        ..FaultHooks::default()
+    };
+    let stored =
+        stored_direct_session_with(&state, SH_AGENT, launch(None), Some("s1"), faults).await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until_caught_up(&runtime, "the session to open").await;
+    write_agent_launch_record(&state, &stored.id, 1, &stored.socket);
+    let adopted = runtime.adopted_process().expect("premise: an adopted host");
+    *to_stop.lock().unwrap() = Some(adopted);
+
+    let refused = delete_reply(&stored.sup, &stored.id, DeleteGuard::NoTabs).await;
+    assert!(
+        matches!(&refused, ControlMsg::Error { message, .. }
+            if message.contains("injected: the host did not end")),
+        "premise: the first Delete fails: {refused:?}"
+    );
+    assert!(held.lock().unwrap().is_some(), "premise: the host hangs");
+    let reopened = published_runtime(&stored.sup, &stored.id).await;
+    assert_ne!(reopened, runtime);
+    assert!(
+        reopened.status().core.is_none(),
+        "premise: the fresh runtime did not adopt the host"
+    );
+    assert_eq!(reopened.adopted_process(), Some(adopted));
+
+    let deleted = delete_reply(&stored.sup, &stored.id, DeleteGuard::NoTabs).await;
+    assert!(
+        matches!(deleted, ControlMsg::SessionDeleted { .. }),
+        "{deleted:?}"
+    );
+    assert_ne!(
+        HostProcess::current(adopted.pid),
+        Some(adopted),
+        "the host's process ended"
+    );
+}
+
+/// Why: a runtime reopened on a live host answers with the choice the closed
+/// one had until it adopts the host. From then on only the restored run
+/// knows what the agent accepted, and an answer still taken from the closed
+/// runtime would hide a newer choice (R-K32D7).
+///
+/// Specified: with the host suspended, a runtime reopened in place of one
+/// whose agent accepted "pro" offers that choice before it holds any run.
+/// Once the host runs again and is adopted, a further choice shows, at its
+/// own later position.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_reopened_runtime_offers_the_closed_ones_choice_until_it_adopts_the_host() {
+    let state = StateDir::new();
+    let stored =
+        stored_direct_session_running(&state, &agent_offering_models(), launch(None), Some("s1"))
+            .await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until_caught_up(&runtime, "the session to open").await;
+    select_pro(&runtime).await;
+    let accepted = runtime.settled_config_overrides();
+    let adopted = runtime.adopted_process().expect("premise: an adopted host");
+
+    let stopped = HeldStopped::stop(adopted.pid).await;
+    runtime.close();
+    let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+    stored.sup.reopen_closed_direct_runtime(&entry).await;
+    let reopened = published_runtime(&stored.sup, &stored.id).await;
+    assert_ne!(reopened, runtime);
+    assert_eq!(reopened.settled_config_overrides(), accepted);
+    assert!(
+        reopened.status().core.is_none(),
+        "premise: it offered the choice before adopting the host"
+    );
+
+    drop(stopped);
+    until_caught_up(&reopened, "the host to be adopted again").await;
+    select_pro(&reopened).await;
+    assert!(
+        reopened.settled_config_overrides().unwrap().accepted_at > accepted.unwrap().accepted_at,
+        "the restored run's own choice shows"
+    );
+
+    reopened.close();
+    stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .expect("end the host");
+}
+
 /// Why: the ticker commits a direct agent's reported conversation once per
 /// value per runtime, so a refused value warns once rather than on every
 /// tick. A store error is different: it is usually transient, and keeping
@@ -5299,6 +5948,7 @@ fn a_commit_attempt_lost_to_the_store_is_tried_again() {
     let handle = DirectAgentHandle::reporting(DirectStatus {
         link: Link::Connecting,
         core: None,
+        refused_before: false,
     });
     assert!(handle.first_commit_attempt("c1"));
     assert!(!handle.first_commit_attempt("c1"), "tried once per value");
@@ -5309,6 +5959,17 @@ fn a_commit_attempt_lost_to_the_store_is_tried_again() {
         "a forgotten attempt is tried again"
     );
 }
+
+/// An agent that advertises no way to continue a conversation, so a run
+/// asked to continue one fails.
+#[cfg(target_os = "linux")]
+const AGENT_CONTINUING_NOTHING: &str = r#"
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n' ;;
+  esac
+done
+"#;
 
 /// A Restart's initial checkpoint for an Antigravity (ACP) agent: continue
 /// conversation `c-1`, carrying nothing.
@@ -5356,13 +6017,6 @@ fn restart_of_c1() -> Vec<u8> {
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn an_agent_that_can_continue_nothing_withdraws_restart_and_keeps_the_capture() {
     use crate::direct_agent::driver::DriverPhase;
-    const NEITHER: &str = r#"
-while IFS= read -r line; do
-  case "$line" in
-    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n' ;;
-  esac
-done
-"#;
     const LOAD_FAILS: &str = r#"
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
@@ -5372,7 +6026,7 @@ while IFS= read -r line; do
   esac
 done
 "#;
-    for (script, offered) in [(NEITHER, false), (LOAD_FAILS, true)] {
+    for (script, offered) in [(AGENT_CONTINUING_NOTHING, false), (LOAD_FAILS, true)] {
         let state = StateDir::new();
         let stored =
             stored_direct_session_running(&state, script, restart_of_c1(), Some("c-1")).await;
@@ -5463,6 +6117,7 @@ async fn bulk_replace_refuses_an_ended_run_whose_conversation_was_never_recorded
         let ended = DirectAgentHandle::reporting(DirectStatus {
             link: Link::Gone,
             core: Some(core.clone()),
+            refused_before: false,
         });
         // As if the store had failed the commit: the row stays without it.
         ended.first_commit_attempt("c-9");
@@ -5538,6 +6193,7 @@ async fn bulk_replace_refuses_a_launch_error_beside_a_run_still_going() {
         entry.direct = Some(DirectAgentHandle::reporting(DirectStatus {
             link: Link::Connected,
             core: Some(core),
+            refused_before: false,
         }));
         let entry = Arc::new(entry);
         let info = crate::service::status::entry_info(&entry);
@@ -7980,13 +8636,27 @@ struct UnmarkedTree {
 
 #[cfg(target_os = "linux")]
 impl UnmarkedTree {
-    /// Wait for the tree an [`unmarked_tree_script`] writing to `dir` started
-    /// under the agent host at `socket`, and assert the premise the tests
-    /// rest on: both processes run, the started one is the agent's own
-    /// child, the agent is the child of the host serving `socket` (whose
-    /// command line names that socket), and neither carries a marker the
-    /// sweep could find it by.
+    /// [`Self::read`] for a tree under the agent host at `socket`, asserting
+    /// also the premise that the agent is the child of the host serving
+    /// `socket` (whose command line names that socket).
     async fn reported(dir: &Path, socket: &Path) -> UnmarkedTree {
+        let tree = Self::read(dir).await;
+        let name = socket.file_name().unwrap().as_encoded_bytes();
+        let host_argv = crate::procs::read_process_argv(tree.host).unwrap_or_default();
+        assert!(
+            host_argv.iter().any(|arg| arg.ends_with(name)),
+            "premise: the agent is the child of the agent host at {}: {host_argv:?}",
+            socket.display()
+        );
+        tree
+    }
+
+    /// Wait for the tree an [`unmarked_tree_script`] writing to `dir`
+    /// started, and assert the premise the tests rest on: both processes
+    /// run, the started one is the agent's own child, and neither carries a
+    /// marker the sweep could find it by. `host` is whatever process started
+    /// the agent.
+    async fn read(dir: &Path) -> UnmarkedTree {
         let read_pid = |name: &str| -> Option<u32> {
             std::fs::read_to_string(dir.join(name))
                 .ok()?
@@ -8014,13 +8684,6 @@ impl UnmarkedTree {
         assert_eq!(
             parent, agent.pid,
             "premise: the started process is the agent's own child"
-        );
-        let name = socket.file_name().unwrap().as_encoded_bytes();
-        let host_argv = crate::procs::read_process_argv(host).unwrap_or_default();
-        assert!(
-            host_argv.iter().any(|arg| arg.ends_with(name)),
-            "premise: the agent is the child of the agent host at {}: {host_argv:?}",
-            socket.display()
         );
         for process in [agent, child] {
             let environ = std::fs::read(format!("/proc/{}/environ", process.pid))

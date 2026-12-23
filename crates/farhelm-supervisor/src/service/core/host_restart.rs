@@ -1732,7 +1732,7 @@ mod tests {
     async fn a_deleted_restarts_replacement_with_an_unreadable_child_is_shut_down_without_a_pin_at_startup()
      {
         use super::super::direct_agents::AgentLaunchRecord;
-        use crate::direct_agent::runtime::tests::UnpinnableAgentHost;
+        use crate::direct_agent::runtime::tests::StandInAgentHost;
         use crate::hosts::tag::{HostRole, HostTag};
         use crate::scope::ScopeManager;
 
@@ -1749,7 +1749,7 @@ mod tests {
             role: HostRole::Agent { generation },
         };
         let replacement =
-            UnpinnableAgentHost::serve(&agents.join(name.to_string()), tag.encode().unwrap());
+            StandInAgentHost::unpinnable(&agents.join(name.to_string()), tag.encode().unwrap());
         let record = AgentLaunchRecord {
             socket: name,
             starter: ended_starter(),

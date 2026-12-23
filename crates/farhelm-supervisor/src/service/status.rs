@@ -1671,6 +1671,7 @@ mod tests {
                     yolo_latched: false,
                     ended_before_opening: false,
                 }),
+                refused_before: false,
             })
         };
         let with = |recorded: LastOutcome, error: Option<&str>| {
@@ -1771,8 +1772,13 @@ mod tests {
             let mut entry = entry_with(None, recorded);
             entry.info.agent_kind = kind;
             entry.run.failed_before_host = failed_before_host;
-            entry.direct = runtime
-                .map(|(link, core)| DirectAgentHandle::reporting(DirectStatus { link, core }));
+            entry.direct = runtime.map(|(link, core)| {
+                DirectAgentHandle::reporting(DirectStatus {
+                    link,
+                    core,
+                    refused_before: false,
+                })
+            });
             entry
         };
         let ended = |entry: &SessionEntry, what: &str| match entry_info(entry).status {
@@ -1917,6 +1923,7 @@ mod tests {
             entry.direct = Some(DirectAgentHandle::reporting(DirectStatus {
                 link: link.clone(),
                 core,
+                refused_before: false,
             }));
             entry
         };
@@ -2121,6 +2128,7 @@ mod tests {
                     yolo_latched: false,
                     ended_before_opening: error.starts_with(ENDED_BEFORE_OPENING),
                 }),
+                refused_before: false,
             }));
             entry
         };

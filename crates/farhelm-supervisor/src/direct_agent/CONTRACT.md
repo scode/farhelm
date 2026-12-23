@@ -687,7 +687,8 @@ still shows.
 Once a runtime refuses its host for good, including after it is later closed, it reads authoritative Unknown even over a
 previous cached reading, a witnessed exit, or a durably recorded non-Error outcome (Exited or Interrupted; R-BDDCN,
 R-PR742). Only Error still shows: from the durable record, a runtime failure report not yielded to a user Stop, or a
-cached launch error, with `agent_ended` false per R-CF6Z6.
+cached launch error, with `agent_ended` false per R-CF6Z6. A runtime reopened on that host after a failed Delete keeps
+the refusal until it adopts the host or finds it gone.
 
 Error is the product's Error for a directly integrated agent (R-NDD3T, R-158VX): the run could not open its protocol
 session (a failed start, including a startup message lost to a stdin the agent closed while staying alive, R-650Q4) or
@@ -715,6 +716,7 @@ a Stop afterwards does not read it as one that never opened. An agent that ends 
 enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::status_follows_the_session_state,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_core_reads_unknown_unless_its_host_is_connected,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::closing_a_runtime_that_refused_its_host_never_reports_its_agent_ended,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_delete_keeps_a_refused_host_s_session_unknown,
 test:crates/farhelm-supervisor/src/service/core/direct_agents.rs::losing_the_host_alone_changes_the_listing,
 test:crates/farhelm-supervisor/src/service/core/direct_agents.rs::a_permanent_refusal_alone_changes_the_listing,
 test:crates/farhelm-supervisor/src/service/status.rs::a_host_refused_for_good_lists_as_an_authoritative_unknown,
@@ -1218,8 +1220,9 @@ choice is unavailable, the agent rejects it or the RPC fails, warn in the transc
 place. On such a fallback at Restart or `/clear`, update an existing pair to what the agent kept once setup finishes
 normally, even if neither option remains. A failed Guarded setup or setup cut short by lost output or broken stdin never
 makes that update. Report a new pair for storage only from a caught-up runtime in `Phase::Ready`, with no cleared
-conversation awaiting its checkpoint. The last settled pair remains available during a clear, after its failure, and
-after the run's host is gone or refused for good (R-K32D7).
+conversation awaiting its checkpoint. The last settled pair remains available during a clear, after its failure, after
+the run's host is gone or refused for good, and in a runtime reopened on the same host until it adopts that host
+(R-K32D7).
 
 Save the host's output offset at the end of the reply that accepts a switch or finishes setup after a fallback, even
 when the pair looks unchanged. A pair carried into a new host starts at zero. A gap can hide an answer already saved in
@@ -1241,6 +1244,8 @@ Such a run saved while starting fails at its next setup step. A run an earlier b
 control-character ID is handled the same way.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last_did,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reopened_runtime_offers_the_closed_ones_choice_until_it_adopts_the_host,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_plain_restart_uses_a_switch_whose_host_died_before_it_was_saved,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_conversation_id_past_the_bound_fails_the_start_and_names_held_prompts,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_conversation_past_the_bound_takes_no_work_and_names_each_held_prompt,
@@ -1273,6 +1278,7 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_load_cut_sho
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_load_keeps_the_runs_own_checkout_notices_ahead_of_its_replay,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_checkout_notice_during_a_load_survives_the_load_failing,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_that_can_continue_nothing_withdraws_restart_and_keeps_the_capture,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_delete_that_ended_the_host_still_withdraws_restart,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_restart_whose_agent_cannot_continue_fails_and_withdraws_restart,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_continues_none_refusal_names_the_kept_conversation,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_initial_prompt_sent_at_opening_starts_its_turn_now
@@ -1718,7 +1724,9 @@ and ahead of anything the step ending the load sends, a prompt held while the ag
 stdin breaks outside a clear keeps its queue; each prompt it sends from it afterwards is lost with the warning R-650Q4
 gives.
 
-enforced_by: test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_queue_behind_the_running_turn,
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last_did,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_queue_behind_the_running_turn,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_prompt_queue_has_a_byte_budget,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompt_waits_for_a_permission_request_made_between_turns,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::every_queue_change_is_one_whole_queue_update_ahead_of_the_echo,

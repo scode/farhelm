@@ -159,8 +159,9 @@ pub(crate) struct PreparedTeardown<'a> {
     container_runtime: Option<crate::container::ContainerRuntime>,
     /// Whether this teardown came without checked hosts, as only an
     /// unconditional Delete (or a test's direct teardown) does: the one
-    /// consent that lets the agent-host phase signal a runtime's host it
-    /// never adopted once that host stops answering (R-JTD92, R-FYA95).
+    /// consent that lets the agent-host phase signal the process found
+    /// serving a runtime's socket, when the runtime knows no adopted process
+    /// and the host stops answering (R-JTD92, R-FYA95).
     unguarded: bool,
 }
 
