@@ -6810,12 +6810,13 @@ fn costly_held_prompt() -> DirectAgentInput {
 /// Specified: the bound leaves room below `MAX_INTENTS` and
 /// `MAX_INTENT_BYTES` for the record to drain into. With a 128-byte
 /// conversation ID made of quotes, a turn made uncertain by a gap, eight
-/// permission requests whose ids escape to twice their length, and sixteen
-/// held prompts that fill the queue's byte budget with percent-encoded
-/// attachments, a cancel sends the cancel, eight answers and all sixteen
-/// prompts in one step (the most messages any step sends), within the
-/// bound; answering a permission request that holds those prompts back
-/// sends the answer and every prompt, within the bound too.
+/// permission requests (about a call started after the gap) whose ids
+/// escape to twice their length, and sixteen held prompts that fill the
+/// queue's byte budget with percent-encoded attachments, a cancel sends the
+/// cancel, eight answers and all sixteen prompts in one step (the most
+/// messages any step sends), within the bound; answering a permission
+/// request that holds those prompts back sends the answer and every prompt,
+/// within the bound too.
 #[test]
 fn no_step_sends_more_than_the_declared_bound() {
     use crate::direct_agent::checkpoint::{MAX_INTENT_BYTES, MAX_INTENTS};
@@ -6825,9 +6826,15 @@ fn no_step_sends_more_than_the_declared_bound() {
 
     let conversation = "\"".repeat(MAX_SENT_CONVERSATION_ID);
     let mut agent = Agent::new(plan());
-    agent.open(json!({}), json!({ "sessionId": conversation }));
+    agent.open(json!({}), json!({ "sessionId": &conversation }));
     agent.input(prompt("run")).expect("turn 1");
     agent.gap();
+    // The requests' call, started after the gap: a request about a call not
+    // seen since would be cancelled, never held.
+    agent.line(json!({ "jsonrpc": "2.0", "method": "session/update",
+        "params": { "sessionId": conversation, "update": {
+            "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Run it",
+            "kind": "execute", "status": "in_progress" } } }));
     for index in 0..MAX_PENDING_PERMISSIONS {
         agent.line(costly_permission_request(index));
     }
@@ -10426,4 +10433,475 @@ fn a_clear_cut_short_discards_its_pending_fallback() {
             pair(Some("pro"), Some("high"))
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Requests after lost output (R-2G0T3)
+// ---------------------------------------------------------------------------
+
+/// Ask, as request `id`, about a call the driver never saw start, with a
+/// summary title alone: what an agent sends when it takes the client to
+/// know the call's command already. Returns whether the driver held it.
+///
+/// A held request is answered and its call reported finished, so that it
+/// holds back no later prompt and leaves nothing running. A cancelled one
+/// must say that lost output is why, which no other refusal does, so a test
+/// cannot pass on one of those.
+fn unseen_call_can_be_asked_about(agent: &mut Agent, id: &str) -> bool {
+    let from = agent.events.len();
+    let call = format!("unseen-{id}");
+    // The run's conversation, whichever it is by now.
+    let conversation = agent.driver.view().conversation;
+    let mut request = ask(id, json!({ "toolCallId": call, "title": "Run command" }));
+    request["params"]["sessionId"] = json!(conversation);
+    agent.line(request);
+    let since = events_since(agent, from);
+    let Some(wait) = agent.driver.view().pending_permissions.pop() else {
+        assert!(answered_cancelled(agent, id), "neither held nor answered");
+        assert_eq!(requests_shown(&since), []);
+        assert!(
+            since.iter().any(|event| matches!(event,
+                DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
+                    if text.contains("after some of its output was lost"))),
+            "{since:?}"
+        );
+        return false;
+    };
+    assert!(!answered_cancelled(agent, id));
+    agent
+        .input(DirectAgentInput::RespondPermission {
+            request_id: wait.request_id,
+            option_id: "o1".to_string(),
+        })
+        .expect("a refusal");
+    agent.line(json!({ "jsonrpc": "2.0", "method": "session/update",
+        "params": { "sessionId": conversation, "update": {
+            "sessionUpdate": "tool_call_update", "toolCallId": call, "status": "completed" } } }));
+    true
+}
+
+/// An idle session whose agent can also resume its conversation: the
+/// session reports its conversation only then, and
+/// [`unseen_call_can_be_asked_about`] names it.
+fn resumable() -> Agent {
+    let mut agent = idle(plan());
+    assert_eq!(agent.driver.view().conversation.as_deref(), Some("s1"));
+    assert!(
+        unseen_call_can_be_asked_about(&mut agent, "premise"),
+        "premise: with nothing lost, a request can come before its call"
+    );
+    agent.events.clear();
+    agent
+}
+
+/// Why: the triage of `trailing-acp-gap-keeps-stale-tool-actions`. The
+/// driver kept what a running call did across lost output, though the lost
+/// part could have changed the call or given its ID to another, and it took
+/// a call started in the lost part for a new one with nothing more to show.
+/// Either way the ask bar offered Allow over something other than what it
+/// would approve (R-N40W8, R-2G0T3). A new call could also take the older
+/// one's stream ID, and with it its drawer (R-5B6V2).
+///
+/// Specified: `t1` runs titled `git status` when output is lost. It is
+/// reported cancelled once, without a finish time (R-MG4R6), and keeps no
+/// action. Afterwards a request naming `t1`, one about a call never seen,
+/// one naming no call, and one about an unseen call that gives every field
+/// are each answered cancelled with a warning naming the loss, none of them
+/// shown. An update giving `t1` a whole new action does not make it one that
+/// can be asked about. Once the agent starts `t1` again it has a new stream
+/// ID, and a request about it is held showing the new command.
+#[test]
+fn after_a_gap_only_a_call_started_since_can_be_asked_about() {
+    let mut agent = resumable();
+    agent.input(prompt("look")).expect("prompt");
+    let from = agent.events.len();
+    let start = |title: &str| {
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": title,
+                "kind": "execute", "status": "in_progress",
+                "content": [ text_part(title) ] })
+    };
+    agent.update(start("git status"));
+    let [(_, before)] = tool_events(&events_since(&agent, from))
+        .try_into()
+        .expect("one start");
+    // The checkpoint's record of that call, beside those of other calls.
+    let kept = |agent: &Agent| {
+        let calls = agent.driver.save()["calls"].clone();
+        calls
+            .as_array()
+            .and_then(|calls| calls.iter().find(|call| call["id"] == json!(before)))
+            .cloned()
+            .expect("the call is remembered")
+    };
+    assert!(
+        kept(&agent).get("action").is_some(),
+        "premise: the call's action is kept"
+    );
+
+    let from = agent.events.len();
+    agent.gap();
+    let finished: Vec<_> = events_since(&agent, from)
+        .into_iter()
+        .filter(|event| matches!(event, DirectAgentOutput::ToolCallFinished { .. }))
+        .collect();
+    assert_eq!(
+        finished,
+        [DirectAgentOutput::ToolCallFinished {
+            id: before.clone(),
+            finished_at_ms: None,
+            outcome: ToolOutcome::Cancelled,
+            body: None,
+        }]
+    );
+    assert_eq!(agent.driver.save()["tool_state_lost"], "gap");
+    assert_eq!(kept(&agent)["running"], false);
+    assert!(kept(&agent).get("action").is_none());
+
+    let from = agent.events.len();
+    let whole = json!({ "toolCallId": "t2", "title": "ls", "locations": [],
+                        "content": [ text_part("ls") ] });
+    for (id, call) in [
+        ("retired", json!({ "toolCallId": "t1" })),
+        (
+            "unseen",
+            json!({ "toolCallId": "t2", "title": "Run command" }),
+        ),
+        ("unnamed", json!({ "title": "Run command" })),
+        ("whole", whole),
+    ] {
+        let warned = warnings(&agent).len();
+        agent.line(ask(id, call));
+        assert!(answered_cancelled(&agent, id), "{id}");
+        let warnings = warnings(&agent);
+        assert_eq!(
+            &warnings[warned..],
+            [
+                "the agent asked for permission after some of its output was lost, and Farhelm \
+                 cannot tell exactly what the request would allow; the request was cancelled"
+            ],
+            "{id}"
+        );
+    }
+    let mut update = start("rm -rf build");
+    update["sessionUpdate"] = json!("tool_call_update");
+    agent.update(update);
+    agent.line(ask("updated", json!({ "toolCallId": "t1" })));
+    assert!(answered_cancelled(&agent, "updated"));
+    assert_eq!(requests_shown(&events_since(&agent, from)), []);
+    assert!(agent.driver.view().pending_permissions.is_empty());
+
+    let from = agent.events.len();
+    agent.update(start("rm -rf build"));
+    let [(_, after)] = tool_events(&events_since(&agent, from))
+        .try_into()
+        .expect("one start");
+    assert_ne!(after, before, "a new call");
+    agent.line(ask(
+        "fresh",
+        json!({ "toolCallId": "t1", "title": "Run command" }),
+    ));
+    let [request] = agent
+        .driver
+        .view()
+        .pending_permissions
+        .try_into()
+        .expect("held");
+    assert_eq!(request.tool_call, Some(after));
+    assert_eq!(
+        request.body.first(),
+        Some(&ToolBody::Text {
+            text: "rm -rf build".to_string()
+        }),
+        "the call's own title leads"
+    );
+}
+
+/// Why: the agent answers a turn only once it is done with the calls it
+/// ran there, so that answer is what makes a request naming an unseen call
+/// one about a new call again (R-2G0T3). An error ends the turn at the agent
+/// just as much. Keeping the guard past it would refuse harmless requests
+/// for the rest of the run.
+///
+/// Specified: after output lost during a turn, a request about an unseen
+/// call is cancelled until the agent answers that turn's prompt, with a
+/// result or with an error, and held from then on.
+#[test]
+fn the_agents_answer_to_the_turn_ends_the_lost_output_guard() {
+    for error in [false, true] {
+        let mut agent = resumable();
+        agent.input(prompt("go")).expect("prompt");
+        let turn = agent.expect_request("session/prompt");
+        agent.gap();
+        assert!(!unseen_call_can_be_asked_about(&mut agent, "before"));
+        agent.line(if error {
+            json!({ "jsonrpc": "2.0", "id": turn, "error": { "code": -32000, "message": "no" } })
+        } else {
+            json!({ "jsonrpc": "2.0", "id": turn, "result": { "stopReason": "end_turn" } })
+        });
+        assert!(agent.driver.view().turn.is_none(), "premise: it ended");
+        assert!(
+            unseen_call_can_be_asked_about(&mut agent, "after"),
+            "error: {error}"
+        );
+    }
+}
+
+/// Why: a turn can end here while the agent is still at work on it. A
+/// prompt sent mid-turn supersedes it, its tool calls going on
+/// (R-S4ME6), and a cancel of an uncertain turn ends it at once, though the
+/// agent may not have read the cancel. Were the guard dropped then, the next
+/// request could be about a call from the lost output (R-2G0T3).
+///
+/// Specified: a prompt held behind a permission request goes out as the gap
+/// withdraws that request, superseding turn 1. A request about an unseen
+/// call is then cancelled, still so after turn 1's late answer, and held
+/// once turn 2 is answered. Likewise after the user cancels an uncertain
+/// turn: cancelled before and after that turn's late answer, and during the
+/// next turn, until the agent answers it.
+#[test]
+fn the_lost_output_guard_outlives_a_turn_ended_here() {
+    let answer =
+        |id: Value| json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } });
+
+    let mut agent = resumable();
+    agent.input(prompt("one")).expect("prompt");
+    let first = agent.expect_request("session/prompt");
+    agent.line(permission_request(7));
+    agent.input(prompt("two")).expect("held");
+    agent.gap();
+    let second = agent.expect_request("session/prompt");
+    assert_eq!(
+        agent.driver.view().turn.map(|turn| turn.uncertain),
+        Some(false),
+        "premise: the second turn lost nothing of its own"
+    );
+    assert!(!unseen_call_can_be_asked_about(&mut agent, "superseded"));
+    agent.line(answer(first));
+    assert!(!unseen_call_can_be_asked_about(&mut agent, "late"));
+    agent.line(answer(second));
+    assert!(unseen_call_can_be_asked_about(&mut agent, "answered"));
+
+    let mut agent = resumable();
+    agent.input(prompt("one")).expect("prompt");
+    let first = agent.expect_request("session/prompt");
+    agent.gap();
+    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+    assert!(agent.driver.view().turn.is_none(), "premise: ended here");
+    assert!(!unseen_call_can_be_asked_about(&mut agent, "cancelled"));
+    agent.line(answer(first));
+    assert!(!unseen_call_can_be_asked_about(&mut agent, "late"));
+    agent.input(prompt("two")).expect("prompt");
+    let second = agent.expect_request("session/prompt");
+    assert!(!unseen_call_can_be_asked_about(&mut agent, "next turn"));
+    agent.line(answer(second));
+    assert!(unseen_call_can_be_asked_about(&mut agent, "answered"));
+}
+
+/// Why: an agent can start calls between turns, so output lost while the
+/// session is idle hides them as well, and no answer is due that would say
+/// it is done with them (R-2G0T3).
+///
+/// Specified: after a gap in an idle session a request about an unseen call
+/// is cancelled, before the next prompt and during its turn, and held once
+/// that turn is answered. With a `/clear` in place of the prompt, one in
+/// the new conversation is held at once; when the agent refuses the clear,
+/// the old conversation goes on and so does the guard.
+#[test]
+fn an_idle_gaps_guard_lasts_until_the_next_answer_or_a_clear() {
+    let mut agent = resumable();
+    agent.gap();
+    assert!(!unseen_call_can_be_asked_about(&mut agent, "idle"));
+    agent.input(prompt("go")).expect("prompt");
+    let turn = agent.expect_request("session/prompt");
+    assert!(!unseen_call_can_be_asked_about(&mut agent, "in the turn"));
+    agent.line(json!({ "jsonrpc": "2.0", "id": turn, "result": { "stopReason": "end_turn" } }));
+    assert!(unseen_call_can_be_asked_about(&mut agent, "answered"));
+
+    let mut agent = resumable();
+    agent.gap();
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    agent.fail("session/new", "not now");
+    assert_eq!(agent.driver.view().conversation.as_deref(), Some("s1"));
+    assert!(!unseen_call_can_be_asked_about(&mut agent, "not cleared"));
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "configOptions": with_mode(config(), mode_option("default")) }),
+    );
+    assert_eq!(agent.driver.state.phase, Phase::Ready, "premise: set up");
+    assert_eq!(agent.driver.view().conversation.as_deref(), Some("s2"));
+    assert!(unseen_call_can_be_asked_about(&mut agent, "cleared"));
+}
+
+/// Why: a `/clear` whose answer may be among the lost output is given up,
+/// and the old conversation goes on (R-BWGME) with whatever call its agent
+/// started between turns. The session is ready throughout, so the loss
+/// must cost that call its details as in any ready session (R-2G0T3).
+///
+/// Specified: with `t1` started between turns and a clear waiting for its
+/// `session/new`, a gap reports `t1` cancelled, and the clear ends in the
+/// old conversation. A request naming `t1` is then cancelled, and so is one
+/// about an unseen call.
+#[test]
+fn a_gap_that_ends_a_clear_leaves_the_old_conversation_guarded() {
+    let mut agent = resumable();
+    agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1",
+                         "title": "git status", "kind": "execute", "status": "in_progress" }));
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("a call between turns refuses no clear");
+    let from = agent.events.len();
+    agent.gap();
+    assert_eq!(agent.driver.state.phase, Phase::Ready, "premise: given up");
+    assert_eq!(agent.driver.view().conversation.as_deref(), Some("s1"));
+    assert!(matches!(
+        tool_events(&events_since(&agent, from))[..],
+        [("finish", _)]
+    ));
+    agent.line(ask("retired", json!({ "toolCallId": "t1" })));
+    assert!(answered_cancelled(&agent, "retired"));
+    assert!(!unseen_call_can_be_asked_about(&mut agent, "unseen"));
+}
+
+/// Why: a gap leaves a clear running when its `session/new` has not reached
+/// the agent (R-BWGME), but the lost output was still the old
+/// conversation's. If the agent then refuses the clear, that conversation
+/// goes on, and must not go on as if nothing had been lost (R-2G0T3).
+///
+/// Specified: with `t1` started between turns and the clear's request
+/// unsent, a gap reports `t1` cancelled and leaves the clear running. When
+/// the agent refuses it, a request naming `t1` is cancelled, and so is one
+/// about an unseen call. When the agent opens `s2` instead, a request about
+/// an unseen call of `s2` is held.
+#[test]
+fn a_gap_before_a_clear_is_sent_guards_only_the_old_conversation() {
+    for refused in [true, false] {
+        let mut agent = resumable();
+        agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1",
+                             "title": "git status", "kind": "execute", "status": "in_progress" }));
+        agent
+            .input(DirectAgentInput::NewConversation)
+            .expect("a call between turns refuses no clear");
+        let from = agent.events.len();
+        let mut out = agent.live_step();
+        agent.driver.on_gap(
+            &[OutboundKind::NewConversation],
+            &agent.plan,
+            agent.now,
+            &mut out,
+        );
+        agent.take(out);
+        assert_eq!(
+            agent.driver.state.phase,
+            Phase::Clearing,
+            "premise: the clear goes on"
+        );
+        assert!(matches!(
+            tool_events(&events_since(&agent, from))[..],
+            [("finish", _)]
+        ));
+        if refused {
+            agent.fail("session/new", "not now");
+            assert_eq!(agent.driver.view().conversation.as_deref(), Some("s1"));
+            agent.line(ask("retired", json!({ "toolCallId": "t1" })));
+            assert!(answered_cancelled(&agent, "retired"));
+        } else {
+            agent.answer(
+                "session/new",
+                json!({ "sessionId": "s2",
+                        "configOptions": with_mode(config(), mode_option("default")) }),
+            );
+            assert_eq!(agent.driver.view().conversation.as_deref(), Some("s2"));
+        }
+        assert_eq!(agent.driver.state.phase, Phase::Ready, "premise: settled");
+        assert_eq!(
+            unseen_call_can_be_asked_about(&mut agent, "unseen"),
+            !refused
+        );
+    }
+}
+
+/// Why: a checkpoint is what the next supervisor knows of the loss. Without
+/// the guard in it, a restart after lost output would bring back the very
+/// approval the guard withholds (R-2G0T3, R-AE47K).
+///
+/// Specified: a turn that lost output, saved and restored, shows nothing
+/// new on the restore, still has its turn open, and still cancels a request
+/// about an unseen call; a call started after the loss and saved running can
+/// still be asked about. The agent's answer to the turn then ends the
+/// guard.
+#[test]
+fn the_lost_output_guard_survives_a_restore() {
+    let mut agent = resumable();
+    agent.input(prompt("go")).expect("prompt");
+    let turn = agent.expect_request("session/prompt");
+    agent.gap();
+    agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1",
+                         "title": "cargo test", "kind": "execute", "status": "in_progress" }));
+    agent.driver = AcpDriver::restore(
+        &ADAPTER,
+        agent.driver.save(),
+        QueuedPromptIds::starting_at_one(),
+    )
+    .expect("restores");
+    let mut out = Effects::default();
+    agent.driver.on_restored(&mut out);
+    assert!(out.is_empty(), "nothing left to settle");
+    assert!(agent.driver.view().turn.is_some_and(|turn| turn.uncertain));
+    assert!(!unseen_call_can_be_asked_about(&mut agent, "unseen"));
+    agent.line(ask("fresh", json!({ "toolCallId": "t1" })));
+    let [request] = agent
+        .driver
+        .view()
+        .pending_permissions
+        .try_into()
+        .expect("held");
+    assert_eq!(request.title, "cargo test");
+    agent.line(json!({ "jsonrpc": "2.0", "id": turn, "result": { "stopReason": "end_turn" } }));
+    assert!(unseen_call_can_be_asked_about(&mut agent, "answered"));
+}
+
+/// Why: the format holds two causes no code sets yet, so that the changes
+/// that will set them need no new format. A later supervisor's checkpoint
+/// can reach this one with either, and the user must not be told of lost
+/// output that never was (R-2G0T3).
+///
+/// Specified: a state saved with each cause restores, and a request about
+/// an unseen call is cancelled with a warning naming that cause and no
+/// other. A cause this build does not know makes the state unreadable.
+#[test]
+fn each_kind_of_loss_is_named_in_the_warning() {
+    let mut agent = resumable();
+    let mut saved = agent.driver.save();
+    for (loss, cause) in [
+        ("gap", "after some of its output was lost,"),
+        (
+            "dropped_notification",
+            "after it sent a message too long for Farhelm to read,",
+        ),
+        (
+            "evicted_running",
+            "after running more tools at once than Farhelm keeps track of,",
+        ),
+    ] {
+        saved["tool_state_lost"] = json!(loss);
+        agent.driver =
+            AcpDriver::restore(&ADAPTER, saved.clone(), QueuedPromptIds::starting_at_one())
+                .expect("restores");
+        agent.line(ask(loss, json!({ "toolCallId": "t1" })));
+        assert!(answered_cancelled(&agent, loss));
+        assert_eq!(
+            warnings(&agent).last().expect("a warning"),
+            &format!(
+                "the agent asked for permission {cause} and Farhelm cannot tell exactly what the \
+                 request would allow; the request was cancelled"
+            )
+        );
+    }
+    saved["tool_state_lost"] = json!("solar_flare");
+    assert!(AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).is_err());
 }

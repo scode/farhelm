@@ -60938,3 +60938,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   grid-model/terminal/direct-agent tests.
 - Execution: Fixed as decided. Change `zlnyxvrl`, bookmark
   `plan/non-strict-loopback-mac-refusal/01-mac-loopback-parsed-host`, [#6009](https://github.com/scode/farhelm/pull/6009/changes).
+
+## trailing-acp-gap-keeps-stale-tool-actions.md
+
+- Outcome: `fix spec+code`
+- Assessment: Confirmed on `main` (`649b5362`) by source inspection. `AcpDriver::on_gap`
+  (`crates/farhelm-supervisor/src/direct_agent/acp.rs:4666-4743`) withdraws pending permissions and marks the turn
+  uncertain, but leaves pre-gap running `CallRef` entries and their `CallAction`s intact in `self.state.calls` and does
+  not mark tool-call tracking uncertain for calls started inside the gap—letting post-gap permission requests show stale
+  or empty details with an active Allow button, and letting new calls reuse old stream IDs.
+- Decision: Maintainer chose "Fix all 4 with a unified lost-tool-state guard + field-by-field parsing" on Q6
+  (`fix spec+code` for this item): invalidate pre-gap kept actions and guard follow-up permission requests after an
+  output gap using the unified lost-tool-state mechanism (shared with `trailing-acp-overlong-tool-call-dropped.md` and
+  `trailing-acp-max-open-tools-eviction-forgets-action.md`), and update `R-2G0T3` / `R-5B6V2`.
+- Completion criteria: Update `AcpDriver::on_gap` to invalidate kept pre-gap `CallRef::action`s (and end/retire pre-gap
+  running call identity as needed under `R-5B6V2`) and activate the unified lost-tool-state guard so post-gap permission
+  requests for calls not freshly started after the gap are cancelled rather than approved with stale or empty details
+  (persisting the guard across restarts via a checkpoint format bump if needed for cleanest durability, per `R-AE47K`),
+  update `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` (`R-2G0T3`) and
+  `crates/farhelm-proto/src/direct_agent/CONTRACT.md` (`R-5B6V2`), and add unit tests.
+- Execution: Fixed as decided. Change `yyzyvuoy`, bookmark
+  `plan/acp-gap-stale-tool-actions/01-acp-gap-tool-state-guard`,
+  [#6002](https://github.com/scode/farhelm/pull/6002/changes).

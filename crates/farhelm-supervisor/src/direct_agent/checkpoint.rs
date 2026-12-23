@@ -58,6 +58,10 @@
 //! driver state. In either transcript they're optional display data.
 //! Losing them means showing the prompt in full.
 //!
+//! Format 7 keeps the driver's record that it lost track of the agent's
+//! tool calls. Without it a supervisor restart after lost output would let
+//! a request about an unseen call be approved again (R-2G0T3).
+//!
 //! All formats decode through the same reader. The
 //! parts that hold the stream's own types (transcript events, the driver's
 //! session meta and plan) are kept as JSON values and decoded tolerantly:
@@ -111,8 +115,11 @@ pub(crate) const FORMAT_V4: u16 = 4;
 /// From format 5 on, finish times in either transcript are observations.
 pub(crate) const FORMAT_V5: u16 = 5;
 
-/// This build writes format 6 even when no prompt carries recordings.
+/// Format 6 introduced a waiting prompt's recordings.
 pub(crate) const FORMAT_V6: u16 = 6;
+
+/// This build writes format 7 even when no tool state was lost.
+pub(crate) const FORMAT_V7: u16 = 7;
 
 /// The most a checkpoint this build writes may hold. Well under the agent
 /// host's `MAX_CHECKPOINT` (16 MiB): the budgets below keep a checkpoint
@@ -146,12 +153,12 @@ pub(crate) const MAX_INTENT_BYTES: usize = 2 * 1024 * 1024;
 /// The most stderr lines kept for an error excerpt.
 pub(crate) const MAX_STDERR_TAIL: usize = 5;
 
-// ---- Formats 1 to 6 ---------------------------------------------------------------
+// ---- Formats 1 to 7 ---------------------------------------------------------------
 //
 // Frozen: R-AE47K. Fields are never renamed, retyped or removed, and none
 // is added without a new format. The outer body keeps format 1's shape.
 
-/// The common body, as this build writes it (in format 6).
+/// The common body, as this build writes it (in format 7).
 #[derive(Debug, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CheckpointV1Out {
@@ -305,12 +312,12 @@ impl Unreadable {
     /// newer build that writes a format this one knows keeps its frozen
     /// fields as they were (R-AE47K), so this build still reads it.
     pub(crate) fn is_newer_format(&self) -> bool {
-        matches!(self, Self::Format(format) if *format > FORMAT_V6)
+        matches!(self, Self::Format(format) if *format > FORMAT_V7)
     }
 }
 
 /// Encode a body as a checkpoint of the format this build writes,
-/// [`FORMAT_V6`]. A body over [`CHECKPOINT_BUDGET`] is shed from the oldest
+/// [`FORMAT_V7`]. A body over [`CHECKPOINT_BUDGET`] is shed from the oldest
 /// transcript until it fits, with the drop marked; the set-aside transcript
 /// of an interrupted history load goes first.
 ///
@@ -319,7 +326,7 @@ pub(crate) fn encode(mut body: CheckpointV1Out) -> Vec<u8> {
     loop {
         let mut blob = Vec::with_capacity(64 * 1024);
         blob.extend_from_slice(&MAGIC);
-        blob.extend_from_slice(&FORMAT_V6.to_be_bytes());
+        blob.extend_from_slice(&FORMAT_V7.to_be_bytes());
         serde_json::to_writer(&mut blob, &body).expect("a checkpoint body always encodes");
         if blob.len() <= CHECKPOINT_BUDGET {
             return blob;
@@ -366,7 +373,7 @@ pub(crate) fn decode(blob: &[u8]) -> Result<Restored, Unreadable> {
         FORMAT_V1 => decode_body(version, &blob[6..])
             .and_then(only_format_one)
             .and_then(|restored| driver_fits(FORMAT_V1, restored)),
-        FORMAT_V2..=FORMAT_V6 => {
+        FORMAT_V2..=FORMAT_V7 => {
             decode_body(version, &blob[6..]).and_then(|restored| driver_fits(version, restored))
         }
         other => Err(Unreadable::Format(other)),

@@ -1,0 +1,93 @@
+{
+  "snapshot": {
+    "meta": {
+      "mid_turn_prompts": true
+    },
+    "pending_permissions": [
+      {
+        "options": [
+          {
+            "id": "o0",
+            "kind": "allow_once",
+            "label": "Allow"
+          },
+          {
+            "id": "o1",
+            "kind": "reject_once",
+            "label": "Reject"
+          }
+        ],
+        "request_id": "p0",
+        "requested_at_ms": 8,
+        "title": "cargo test",
+        "tool_call": "c0123456789abcdef-4294967297"
+      }
+    ],
+    "phase": "ready",
+    "run": "unknown",
+    "t": "snapshot",
+    "transcript": [
+      {
+        "t": "user_prompt",
+        "text": "go"
+      },
+      {
+        "started_at_ms": 4,
+        "t": "turn_started",
+        "turn": 1
+      },
+      {
+        "id": "c0123456789abcdef-0",
+        "kind": "execute",
+        "started_at_ms": 5,
+        "t": "tool_call_started",
+        "title": "git status"
+      },
+      {
+        "t": "output_gap"
+      },
+      {
+        "id": "c0123456789abcdef-0",
+        "outcome": "cancelled",
+        "t": "tool_call_finished"
+      },
+      {
+        "kind": "output_lost",
+        "t": "notice",
+        "text": "some of the agent's output was lost; if the turn seems stuck, cancel it"
+      },
+      {
+        "id": "c0123456789abcdef-4294967297",
+        "kind": "execute",
+        "started_at_ms": 7,
+        "t": "tool_call_started",
+        "title": "cargo test"
+      },
+      {
+        "options": [
+          {
+            "id": "o0",
+            "kind": "allow_once",
+            "label": "Allow"
+          },
+          {
+            "id": "o1",
+            "kind": "reject_once",
+            "label": "Reject"
+          }
+        ],
+        "request_id": "p0",
+        "requested_at_ms": 8,
+        "t": "permission_requested",
+        "title": "cargo test",
+        "tool_call": "c0123456789abcdef-4294967297"
+      }
+    ],
+    "turn": {
+      "started_at_ms": 4,
+      "turn": 1,
+      "uncertain": true
+    }
+  },
+  "status": "CoreStatus { run_id: None, phase: Ready, turn: Some(ActiveTurn { turn: 1, started_at_ms: 4, uncertain: true }), waiting: true, exit: None, error: None, last_activity_ms: 8, conversation: None, yolo_latched: false, ended_before_opening: false }"
+}

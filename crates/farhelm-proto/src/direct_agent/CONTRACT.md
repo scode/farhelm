@@ -35,7 +35,8 @@ than a grid is R-HJEGZ.
   Optional reply, tool, permission and turn-finish times are live observations only (Unix ms, omissions in detail).
   Timing never identifies an approval.
 - R-5B6V2: Each tool call gets a unique supervisor-minted `id` across `/clear`, Restart, and lost output (pre-format-3
-  checkpoints and lost-output cases in detail); a start matching a running call's agent ID keeps its `id`.
+  checkpoints and lost-output cases in detail); a start matching a running call's agent ID keeps its `id` unless an
+  output gap retired that call.
 - R-119V8: A viewer's `new_conversation` input asks the driver to discard held prompts on a ready run and, if possible,
   open a fresh conversation (R-BWGME); it carries no fields.
 - R-W3HK1: Each message is one `t`-tagged JSON object in one data frame, in both directions; the format follows the
@@ -83,10 +84,11 @@ work leaves the block's time alone.
 
 A tool first reported complete has neither `ToolCallStarted.started_at_ms` nor `ToolCallFinished.finished_at_ms`.
 Reporting a running call again (R-5B6V2) keeps its original start, even if undated or trimmed, and can supply its first
-live finish. A tool cancelled solely because the turn ended has no observed finish, even when the turn ends live.
-Duplicate finishes never revise the measured duration. `PermissionRequest.requested_at_ms` and
-`PermissionResolved.resolved_at_ms` date the wait. A withdrawal ends it without implying the user answered.
-`same_ask_content` compares every request field except the time, including option order (R-N40W8).
+live finish. A tool cancelled solely because the turn ended, a load replay finished, or output was lost has no observed
+finish, even when that happens live. Duplicate finishes never revise the measured duration.
+`PermissionRequest.requested_at_ms` and `PermissionResolved.resolved_at_ms` date the wait. A withdrawal ends it without
+implying the user answered. `same_ask_content` compares every request field except the time, including option order
+(R-N40W8).
 
 `TurnUncertain` names the open turn whose continuity was lost. From then on the turn has no measurable duration. Even a
 live completion, cancellation or supersession leaves `TurnFinished.finished_at_ms` absent for that turn. The
@@ -115,7 +117,9 @@ test:crates/farhelm-proto/src/direct_agent/tests.rs::the_mid_turn_flag_is_pinned
 test:crates/farhelm-proto/src/direct_agent/tests.rs::the_phase_is_pinned_and_required,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::the_restart_separator_text_is_pinned,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_input_variant_round_trips,
-test:crates/farhelm-proto/src/direct_agent/tests.rs::json_shape_is_pinned, review
+test:crates/farhelm-proto/src/direct_agent/tests.rs::json_shape_is_pinned,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::after_a_gap_only_a_call_started_since_can_be_asked_about,
+review
 
 ### R-5B6V2: A tool call's ID
 
@@ -135,10 +139,10 @@ it or the reader lags that far:
 A viewer keys per-call state, such as a fold, by the `id` alone.
 
 A start under the agent ID of a call still running is that call reported again and keeps its `id`; a start under the
-agent ID of a call that ended is a new call with a new `id`. A call's start, updates and finish, and a permission
-request about it, all carry the same `id`: a request that comes before its call's start names the `id` that start then
-joins, and one about a call that already ended names a call of its own. Checkpoints keep the minted IDs, their agent IDs
-and the run's count (R-AE47K).
+agent ID of a call that ended—including a pre-gap running call retired by an output gap (R-2G0T3)—is a new call with a
+new `id`. A call's start, updates and finish, and a permission request about it, all carry the same `id`: a request that
+comes before its call's start names the `id` that start then joins, and one about a call that already ended names a call
+of its own. Checkpoints keep the minted IDs, their agent IDs and the run's count (R-AE47K).
 
 One exception: calls a supervisor from before checkpoint format 3 wrote. Its transcripts and checkpoints show calls
 under the IDs their agent gave them, so those calls can share an `id` with each other, and one whose agent ID is shaped
@@ -156,6 +160,7 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::runs_with_their_ow
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_never_gives_an_earlier_id_to_a_new_call,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_running_call_adopted_from_format_two_keeps_its_stream_id,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_call_after_a_gap_never_takes_a_lost_calls_id,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::after_a_gap_only_a_call_started_since_can_be_asked_about,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::each_run_s_host_starts_with_a_tag_of_its_own,
 test:crates/farhelm-supervisor/src/direct_agent.rs::a_fresh_run_tag_is_never_zero_and_never_repeats
 

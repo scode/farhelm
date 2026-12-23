@@ -225,5 +225,9 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 - 2026-12-21 (R-Q6JN1, R-6A50T, R-BHMV9): Protocol 112 carries a recording's attachment index, duration and optional
   instruction range from submission through the queue and into the transcript. An older peer would ignore the list and
   undercount a held prompt (R-7KWMV), so the hello refuses it. Checkpoints from format 5 onward retain known times.
+- 2026-12-22 (R-5B6V2, R-MG4R6): Lost output now ends every running tool call as cancelled, with no finish time, so a
+  start under the same agent ID afterwards gets a new `id`. It used to rejoin the older call's drawer, though the lost
+  part could have ended that call and given its ID to another. No message changed, so the protocol version stays.
+  Source: triage outcome `trailing-acp-gap-keeps-stale-tool-actions.md`, plan acp-gap-stale-tool-actions.
 
 retired: R-DPFP7
