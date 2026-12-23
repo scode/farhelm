@@ -35,34 +35,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan decisions to revisit
 
-- **Revisit landing the fix for a hung session's Delete at about three times its size limit.** On 2026-12-22 the landing
-  monitor accepted it on your behalf. After a failed reconnect to a hung terminal, Delete and Replace now end the
-  process Farhelm was connected to. Triage had set a limit of about 100 lines before asking you, and about 300 count: 42
-  of code, the rest mostly tests. The alternatives were to drop the tests for shell tabs, which would still have been
-  over the limit, or to drop the fix. From plan `readoption-placeholder-adopted-process`.
-- **Revisit Delete still refusing over a shell tab Farhelm has lost and hidden.** On 2026-12-22 the landing monitor
-  accepted this on your behalf. The plan expected Delete to go ahead there, because the session shows no open tabs. It
-  still refuses, normally for a few seconds, until Farhelm has checked that no shell is left running. The alternative
-  was to go ahead at once, which could end a shell you weren't asked about. From plan
-  `readoption-placeholder-adopted-process`.
-- **Revisit landing the approval-details fix at about 250 changed lines.** On 2026-12-22 the landing monitor answered a
-  block on your behalf. The fix keeps an Antigravity (ACP) approval request from showing the details of a different
-  command, and triage set a limit of about 100 lines. It came to 153 lines added and 96 removed, mostly the two tests
-  triage asked for and the old lookups it deletes, so the monitor let it land whole. The alternative was to shrink it,
-  which would still be over the limit, or to split off the tests. From plan `acp-duplicate-call-id-isolation`.
-
-- **Revisit landing the bulk Replace fix at about 195 changed lines.** On 2026-12-22 the landing monitor answered a
-  block on your behalf. The fix makes bulk Replace check a directly integrated agent once instead of several times, so
-  it can't delete a session that still has a conversation to resume. Triage set a limit of about 100 lines, and it came
-  to 149 added and 46 removed. The alternative was a smaller version that looks at the agent twice, which triage had
-  asked to stop doing. From plan `bulk-replace-direct-agent-snapshot`.
-
-- **Revisit bulk Replace refusing an ended agent whose conversation was never saved.** On 2026-12-22 the landing monitor
-  accepted this on your behalf while answering a block. When a directly integrated agent has ended and the last
-  conversation it named was never saved, bulk Replace now refuses that session. You can still replace it on its own,
-  which gives up that conversation. The alternative was to let bulk Replace delete it without a word, as before. From
-  plan `bulk-replace-direct-agent-snapshot`.
-
 ## Immediate
 
 - **Answer Antigravity questions in the Farhelm interface.** Implement the
@@ -70,7 +42,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   forms. Match the [approved mockup](https://snippets.scode.org/s/farhelm-questions/) with idle opening, one step at a
   time, review and compact answers. Protect drafts, approvals and reconnects. Keep plain chat unchanged. Compare the
   real pane to the frozen scenes and exercise the live probe shapes with fixtures. Effort:
-  `efforts/direct-agent-experience.md`.
+  `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-antigravity-questions.md`.
 
 - **Fold routine work into one expandable row in the Farhelm interface.** Implement the
   [work group plan](efforts/direct-agent-experience.md#compact-work-groups) for Antigravity. Match the
@@ -82,14 +54,15 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 - **Move total turn time next to the pinned working indicator.** Show `Working (1m 5s)` in the Farhelm interface. Add
   the current tool's elapsed time beside its title after five seconds. No breakdown or new hover. Follow the
   [timing plan](efforts/direct-agent-experience.md#elapsed-time-beside-the-spinner). Effort:
-  `efforts/direct-agent-experience.md`.
+  `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-pinned-turn-time.md`.
 
 - **Treat Farhelm's own approval cards as covering a direct agent's permission request.** When an agent asks Farhelm for
   approval (to start a session, for example), its approval card renders over the top of the session without taking
   focus. In a short window or with a tall permission request, the card can hide part or all of the direct agent's ask
   bar while its 400 ms safety guard keeps running underneath, letting a keypress answer a request the user could not
   see. Count an open approval card as covering the ask bar (restarting the 400 ms guard and per-option visibility check
-  once it clears, updating `R-N40W8` and `R-K1HWE`). From plan `ask-bar-covered-guard`.
+  once it clears, updating `R-N40W8` and `R-K1HWE`). From plan `ask-bar-covered-guard`. Plan:
+  `plans/queue/approval-cards-cover-ask-bar.md`.
 
 ## Plan follow-ups
 
