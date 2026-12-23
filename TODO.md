@@ -65,6 +65,11 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Rename Antigravity (ACP) to Antigravity (Farhelm).** Use the new display name throughout the UI and in
+  human-readable CLI output. Update the display-name contract and tests. Keep the experimental marking, existing CLI
+  selectors, saved launches and ACP behavior intact. Leave Antigravity (TUI) and all other terminal names alone. See
+  [the naming decision](efforts/direct-agent-experience.md#what-to-call-the-two-interfaces).
+
 - **Make bulk Delete of marked sessions ask about open terminal tabs even when Skip session confirmations is on.**
   Delete's confirmation policy should not differ depending on whether you click Delete from a row, header, or shortcut
   versus from the marked-sessions bar. Keep the regular Delete policy — always ask to confirm before deleting a session
