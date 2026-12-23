@@ -25,7 +25,7 @@ use farhelm_proto::{DetachCode, FrameKind, TerminalSelector};
 /// because each step is a round trip through a forked host and a shell.
 const WAIT: Duration = Duration::from_secs(30);
 
-/// A supervisor whose session `s1` is an Antigravity (ACP) session driven
+/// A supervisor whose session `s1` is an Antigravity (Farhelm) session driven
 /// by a runtime adopting a fresh agent host, idle after its initial prompt
 /// (`hello`) was answered. The host and the runtime are returned so the
 /// test keeps the host alive and can watch the runtime.
@@ -1455,7 +1455,7 @@ struct StoredDirect {
     scope_ops: Arc<std::sync::Mutex<Vec<crate::scope::ScopeOp>>>,
 }
 
-/// Session `id`'s row for an Antigravity (ACP) agent at launch
+/// Session `id`'s row for an Antigravity (Farhelm) agent at launch
 /// `generation`, as a create commits it before anything starts: an
 /// `agent_host` row, still `Launching`, with no address (R-M8Q1Y). A test
 /// that wants a confirmed launch fills in the address and outcome.
@@ -1472,7 +1472,7 @@ fn direct_row(id: &str, generation: i64) -> crate::store::StoredSession {
         creation_seq: 0,
         cwd: "/tmp".to_string(),
         canonical_cwd: None,
-        // As the helm composes an Antigravity (ACP) launch: no resume
+        // As the helm composes an Antigravity (Farhelm) launch: no resume
         // command, since it resumes over its protocol.
         launch: SessionLaunch::Agent {
             selection: farhelm_proto::LaunchSelection {
@@ -1513,7 +1513,7 @@ fn direct_row(id: &str, generation: i64) -> crate::store::StoredSession {
     }
 }
 
-/// Plant session row `id` at launch generation 1 for an Antigravity (ACP)
+/// Plant session row `id` at launch generation 1 for an Antigravity (Farhelm)
 /// agent whose host runs `SH_AGENT` from `checkpoint`, recorded at that
 /// host's socket, with `captured` as its captured conversation, then start
 /// a supervisor that reloads it. That supervisor owns the state directory,
@@ -5971,7 +5971,7 @@ while IFS= read -r line; do
 done
 "#;
 
-/// A Restart's initial checkpoint for an Antigravity (ACP) agent: continue
+/// A Restart's initial checkpoint for an Antigravity (Farhelm) agent: continue
 /// conversation `c-1`, carrying nothing.
 #[cfg(target_os = "linux")]
 fn restart_of_c1() -> Vec<u8> {
@@ -7149,7 +7149,7 @@ async fn a_retried_create_adopts_its_launch_when_the_confirmation_cannot_be_writ
         .expect("end the host");
 }
 
-/// Start an Antigravity (ACP) host for session `id`'s launch 0 running the
+/// Start an Antigravity (Farhelm) host for session `id`'s launch 0 running the
 /// mode-flipping agent, drive it with a runtime of its own until the run
 /// has latched YOLO and that latch is in the host's stored checkpoint,
 /// then let that runtime go and write the launch's record: what an earlier

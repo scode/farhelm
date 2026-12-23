@@ -717,10 +717,6 @@ consequences.
   container", "Tensorlake, Podman, or both", and "Container is stopped" outside `environment_ui.rs`
   (`R-C2J4H`/`R-48XTJ`).
 
-- [`trailing-experimental-direct-agent-hardcodes-antigravity.md`](trailing-experimental-direct-agent-hardcodes-antigravity.md)
-  — `terminal/set.rs:751` (`main_tab_words`) and `direct_agent/view.rs:363` (`EXPERIMENTAL_NOTICE`) hardcode
-  "Antigravity (ACP)" in shared experimental direct-agent code (`R-MVNCQ`/`R-48XTJ`/`R-X7A0R`).
-
 - [`trailing-r-ejqpf-pick-vs-choose.md`](trailing-r-ejqpf-pick-vs-choose.md) — Spec text:
   `CONTRACT/launcher-flow.md:243` (`R-EJQPF`) quotes "Pick the host or folder again" while `launcher/draft.rs:467`
   (`FOLDER_INSTALLATION_MOVED`) renders "Choose the host or folder again".

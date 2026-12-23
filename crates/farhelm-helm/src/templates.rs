@@ -394,9 +394,9 @@ mod tests {
     /// Why: a command template declaring a shell or a directly integrated agent can never be applied, and the helm
     /// used to store one anyway, so every later use failed (R-MDN9D). Upgraded helms still hold such rows, which must
     /// stay readable so the editor can repair or delete them (R-7J8AC). Specified: `GET /api/templates` returns a
-    /// stored Command template declaring Antigravity (ACP) as stored; a `PUT` saving that shape, or one whose command
-    /// field alone makes it a command template with a shell, is refused with application's reason and writes nothing;
-    /// a `PUT` that changes the agent to one a command may declare repairs it.
+    /// stored Command template declaring Antigravity (Farhelm) as stored; a `PUT` saving that shape, or one whose
+    /// command field alone makes it a command template with a shell, is refused with application's reason and writes
+    /// nothing; a `PUT` that changes the agent to one a command may declare repairs it.
     #[farhelm_testtrace::test]
     async fn template_put_refuses_an_undeclarable_command_agent_without_writing() {
         use axum::http::StatusCode;
@@ -421,7 +421,7 @@ mod tests {
         for (fields, reason) in [
             (
                 json!({"kind": "command", "agent": "antigravity-acp", "command": "agy {farhelm_args}", "yolo": true}),
-                "Antigravity (ACP) runs only as an agent launch. Choose it on the Agent tab.",
+                "Antigravity (Farhelm) runs only as an agent launch. Choose it on the Agent tab.",
             ),
             (
                 json!({"agent": "bash", "command": "bash"}),

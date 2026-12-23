@@ -2217,6 +2217,14 @@ retired: R-0TFT7
   as stacked records, to "let all columns move together for now", and for scrolling past one to "still feel like you're
   scrolling the main view"; copying a table's Markdown was left for later; source: planning conversation for the
   `direct-agent-reply-tables` plan
+- 2026-12-22 (R-GXK7M, R-4DGJ9): the maintainer renamed the experimental agent's display name from Antigravity (ACP) to
+  Antigravity (Farhelm), so the name says who provides the interface rather than which protocol runs underneath. Only
+  the experimental choice carries such a suffix: Codex with Farhelm's interface is to be Codex (Farhelm), and the
+  terminal agents keep their names. The selector `antigravity-acp`, saved launches and the ACP behavior did not change.
+  Every live rule that used the old name was reworded with it; entries in this file from before the rename keep the old
+  name. The experimental notice and the Agent tab's help stopped naming the agent at all; source: TODO "Rename
+  Antigravity (ACP) to Antigravity (Farhelm)", `efforts/direct-agent-experience.md` ("What to call the two interfaces")
+  and the planning questions of the `rename-antigravity-farhelm` plan
 
 ## Agent CLI
 

@@ -11,7 +11,7 @@
 //! switches the agent on purpose. Enter uses an explicitly highlighted row or the typed text. Typing an exact
 //! family word can highlight its current model. A partial filter leaves the highlight alone.
 //!
-//! An agent type that borrows another's catalog ([`LaunchHarness::model_catalog`]: Antigravity (ACP) offers
+//! An agent type that borrows another's catalog ([`LaunchHarness::model_catalog`]: Antigravity (Farhelm) offers
 //! Antigravity's Gemini rows) offers those rows as its own here. Its rows are listed under it, and picking one or
 //! naming its family keeps the chosen type, while the catalog row itself still names its one owner.
 

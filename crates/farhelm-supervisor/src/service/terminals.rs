@@ -575,7 +575,7 @@ mod tests {
             );
         }
 
-        // An interrupted Antigravity (ACP) session has no terminal, so its
+        // An interrupted Antigravity (Farhelm) session has no terminal, so its
         // refusal must not mention one in either the cause or the way out.
         let acp_resumable = missing_terminal_message(
             "s-1",

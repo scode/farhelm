@@ -55,7 +55,7 @@ pub(crate) use runtime::{DirectAgentHandle, DirectEventBatch, DirectStatus};
 /// driver.
 pub(crate) const PROTOCOL_ACP: &str = "acp";
 
-/// Antigravity (ACP)'s adapter.
+/// Antigravity (Farhelm)'s adapter.
 static ANTIGRAVITY_ACP: antigravity::AntigravityAcp = antigravity::AntigravityAcp;
 
 /// Which agents need a mid-turn prompt drift test. Ask the same adapter a

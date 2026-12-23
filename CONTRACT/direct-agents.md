@@ -1,14 +1,14 @@
 +++
 kind = "area"
-scope = "Experimental directly integrated agents (Antigravity (ACP) first): experimental marking (prominent in the launcher, quiet in open sessions), the terminal-styled direct-agent surface and its ask bar, startup and readiness, prompt queue and copy, escaping, host-side durability, the bounded journal and its gap notice, the transcript after exit, shell tabs beside it"
+scope = "Experimental directly integrated agents (Antigravity (Farhelm) first): experimental marking (prominent in the launcher, quiet in open sessions), the terminal-styled direct-agent surface and its ask bar, startup and readiness, prompt queue and copy, escaping, host-side durability, the bounded journal and its gap notice, the transcript after exit, shell tabs beside it"
 +++
 
 # Directly integrated agents
 
 An experimental way to run an agent: instead of showing the agent's own terminal program, Farhelm speaks the agent's
-protocol and draws the session itself, as a terminal-styled transcript with a local prompt editor. Antigravity (ACP) is
-the first such agent; its launch choices are in the harness-antigravity part. Raw terminal mode stays the primary way to
-run every agent, unchanged (R-B9WN9). Launching one is in the launch-agent-options, session-creation and
+protocol and draws the session itself, as a terminal-styled transcript with a local prompt editor. Antigravity (Farhelm)
+is the first such agent; its launch choices are in the harness-antigravity part. Raw terminal mode stays the primary way
+to run every agent, unchanged (R-B9WN9). Launching one is in the launch-agent-options, session-creation and
 agent-cli-launch parts; its alerts are in notifications-alerts.
 
 ## Summary
@@ -128,10 +128,11 @@ words name no agent, since what is experimental comes from the agent type alone 
 
 In an open session the marking stays quiet: it costs no steady-state height in the session view (R-HD5JQ) and keeps its
 top row's fit (R-57121). The empty-fleet Welcome pane leaves experimental agents out (R-TSY1J). The agent CLI says so
-only through the agent's display name (`Antigravity (ACP)`); its listing gains no field (R-WF3TF).
+only through the agent's display name (`Antigravity (Farhelm)`); its listing gains no field (R-WF3TF).
 
 enforced_by: test:crates/farhelm-proto/src/launch.rs::antigravity_acp_borrows_antigravity_models_and_is_experimental,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agents_main_surface_is_its_transcript_and_its_tabs_stay_terminals,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_experimental_agents_tab_help_names_no_agent,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::an_experimental_agent_is_badged_and_warned_right_under_the_agent_choices,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::an_experimental_agents_result_is_badged_wide_and_narrow,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::an_experimental_agents_models_are_badged_wide_and_narrow,
@@ -352,7 +353,7 @@ as queued. Since the queue lives on the host, it outlives the desktop app, disco
 every viewer of the session sees the same one. Restart starts the new run with an empty queue and names each prompt the
 old run still held in a warning (one a reboot ended goes unnamed, R-8D35C). A prompt still on its way from the app when
 another run replaces the old one never goes to the new run; the app drops it with a note (R-A70GF). Which agents take a
-prompt mid-turn, and when such a prompt still waits, is their harness part's to say (Antigravity (ACP): R-7SXR6); a
+prompt mid-turn, and when such a prompt still waits, is their harness part's to say (Antigravity (Farhelm): R-7SXR6); a
 prompt waits while the agent starts and while a question is waiting, whatever its harness part says.
 
 With the editor empty (no text, no attachments and no upload under way), Escape retracts the newest queued prompt shown,

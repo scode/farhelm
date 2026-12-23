@@ -711,7 +711,11 @@ fn bare_yolo_and_guarded_work_before_a_harness_on_the_agent_tab_only() {
         agent.rows("GUARDED"),
         permissions(&[SearchPermission::Guarded])
     );
-    assert_eq!(agent.rows("ar"), permissions(&[SearchPermission::Guarded]));
+    // Part of `guarded` and of no agent's name, which would add that agent's row.
+    assert_eq!(
+        agent.rows("uard"),
+        permissions(&[SearchPermission::Guarded])
+    );
     assert_eq!(
         agent.rows("perms:y"),
         permissions(&[SearchPermission::Yolo])
@@ -1515,11 +1519,11 @@ fn unavailable_templates_are_the_reason_under_tl() {
 /// [`Row::label`], so a row that lost the flag would drop the badge and its spoken word together, and only a built-in
 /// agent type carries the mark (`super::recents::experimental_setup`).
 ///
-/// Specified: the Antigravity (ACP) agent type, a catalog model of it and a past launch's model of it are
+/// Specified: the Antigravity (Farhelm) agent type, a catalog model of it and a past launch's model of it are
 /// experimental, and so is a recent setup that ran it; the terminal Antigravity's rows are not, and neither is a recent
 /// setup of a registered custom agent, whatever agent type its selection carries. An experimental non-recent row's
 /// name ends with " · Experimental" after its words; a recent setup's name is its words unchanged. The Antigravity
-/// (ACP) row's hover help ends with the sentence that explains the badge.
+/// (Farhelm) row's hover help ends with the sentence that explains the badge.
 #[test]
 fn experimental_rows_are_flagged_named_and_explained() {
     use super::words::{EXPERIMENTAL_BADGE, EXPERIMENTAL_HINT};

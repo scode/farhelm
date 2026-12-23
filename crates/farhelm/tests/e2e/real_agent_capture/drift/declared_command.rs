@@ -302,7 +302,7 @@ fn declared_commands_refuse_unsupported_agents_and_bad_placeholders() {
     let resume = valid.resume.as_deref().unwrap();
     for (reason, invalid) in [
         (
-            "Antigravity (ACP) cannot be declared",
+            "Antigravity (Farhelm) cannot be declared",
             CommandLaunch {
                 command: "agy acp {farhelm_args}".into(),
                 resume: None,

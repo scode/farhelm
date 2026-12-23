@@ -147,7 +147,7 @@ fn more_text(lead: HandedBack, count: usize, why: HandedBack) -> String {
 }
 
 /// Session `s1` as the helm lists a directly integrated, experimental agent's session: the pinned session fixture with
-/// its agent kind and launch harness set to Antigravity (ACP).
+/// its agent kind and launch harness set to Antigravity (Farhelm).
 pub(crate) fn direct_sessions() -> CollectionState {
     let mut sessions = test_support::sessions(&["s1"]);
     let row = &mut sessions.entries[0].value;
@@ -678,10 +678,10 @@ fn taking_prompts_mid_turn(snapshot: DirectAgentOutput) -> DirectAgentOutput {
     DirectAgentOutput::Snapshot(snapshot)
 }
 
-/// Why: an agent that takes a prompt mid-turn (Antigravity (ACP)) can hold its turn open for as long as a background
-/// command lives, so a prompt queued behind that turn might never go. The supervisor sends it at once instead
-/// (R-ATSYP); the app, which holds nothing back, must neither wait for an earlier prompt's echo nor let one echo settle
-/// the other's row.
+/// Why: an agent that takes a prompt mid-turn (Antigravity (Farhelm)) can hold its turn open for as long as a
+/// background command lives, so a prompt queued behind that turn might never go. The supervisor sends it at once
+/// instead (R-ATSYP); the app, which holds nothing back, must neither wait for an earlier prompt's echo nor let one
+/// echo settle the other's row.
 ///
 /// Spec: with turn 1 running, no request pending, the metadata flag set and the editor focused, two submitted prompts
 /// both go out at once, in order, each guessed bound for the agent rather than the queue. Played in the order the
@@ -4464,6 +4464,25 @@ fn an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line(cx: &mut Tes
     );
     let (texts, _) = h.painted();
     assert!(texts.iter().any(|text| text == "Ended"), "{texts:?}");
+}
+
+/// Why: the notice once named the only experimental agent there was, in code every experimental agent shares, so a
+/// second one would have been introduced to its users under the first one's name (R-MVNCQ).
+///
+/// Spec: the first line of an experimental agent's transcript paints the notice's words whole, and they hold no
+/// agent's product name.
+#[gpui::test]
+fn the_experimental_notice_names_no_agent(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    let words = "Experimental: Farhelm renders this session directly instead of in a terminal. Behavior may still \
+                 change.";
+    let (texts, _) = h.painted();
+    assert!(texts.iter().any(|text| text == words), "{texts:?}");
+    for agent in farhelm_proto::LaunchHarness::ALL {
+        let name = agent.display_name();
+        assert!(!words.contains(name), "the notice names {name}");
+    }
 }
 
 /// Why: every attach's catch-up starts with the snapshot that rebuilds the transcript; an event before it would be
@@ -14728,8 +14747,8 @@ fn set_config(option_id: &str, value: &str) -> (DirectAgentInput, bool) {
     )
 }
 
-/// The fixture session's agent as the slash-command menu names it: the harness's product name for Antigravity (ACP),
-/// the launch [`direct_sessions`] lists.
+/// The fixture session's agent as the slash-command menu names it: the harness's product name for Antigravity
+/// (Farhelm), the launch [`direct_sessions`] lists.
 fn agent_name() -> &'static str {
     crate::harness::name(farhelm_proto::LaunchHarness::AntigravityAcp)
 }
@@ -20944,8 +20963,8 @@ fn every_command_row_is_named_with_its_origin(cx: &mut TestAppContext) {
 /// origin and state, not the drawn row: the test frame does not expose an svg's color, so that the row passes its own
 /// highlighted state to the mark is left to the row's code.
 ///
-/// Spec: for the fixture's Antigravity (ACP) session, the agent's rows draw the harness's own icon, in its identity ink
-/// at rest, and Farhelm's rows draw Farhelm's mark in the quiet foreground; on the highlighted row both draw in the
+/// Spec: for the fixture's Antigravity (Farhelm) session, the agent's rows draw the harness's own icon, in its identity
+/// ink at rest, and Farhelm's rows draw Farhelm's mark in the quiet foreground; on the highlighted row both draw in the
 /// fill's ink. The agent's name is the harness's product name.
 #[gpui::test]
 fn the_origin_marks_keep_their_inks_and_turn_inverse_when_highlighted(cx: &mut TestAppContext) {

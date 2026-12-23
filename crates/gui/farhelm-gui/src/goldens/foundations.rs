@@ -947,7 +947,7 @@ pub(super) fn radio_group_variants(_: &SceneState, _: &mut Window, _: &mut App) 
         .chips()
         .chosen(Some(chosen))
         .option(option("Antigravity"))
-        .option(option("Antigravity (ACP)").warning_badge("Experimental"))
+        .option(option("Antigravity (Farhelm)").warning_badge("Experimental"))
     };
     let glyphs = RadioGroup::new("glyphs", "Host", help("Golden scene group"), Role::Group)
         .chosen(Some("Local"))
@@ -989,7 +989,7 @@ pub(super) fn radio_group_variants(_: &SceneState, _: &mut Window, _: &mut App) 
         .child(div().w_full().child(links))
         // The two badged groups go on rows of their own: side by side they are wider than the scene.
         .child(badged("badge-rest", "Antigravity"))
-        .child(badged("badge-chosen", "Antigravity (ACP)"))
+        .child(badged("badge-chosen", "Antigravity (Farhelm)"))
         .into_any_element()
 }
 

@@ -1,5 +1,5 @@
 //! The fake ACP agent: a deterministic stand-in for a directly integrated
-//! agent (Antigravity (ACP), `agy acp`), speaking the Agent Client Protocol
+//! agent (Antigravity (Farhelm), `agy acp`), speaking the Agent Client Protocol
 //! version 1 (JSON-RPC 2.0, one JSON message per line) on stdin and stdout.
 //!
 //! Why it exists: the direct agent runtime's end-to-end tests must run

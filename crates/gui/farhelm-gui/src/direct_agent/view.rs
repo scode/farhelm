@@ -445,9 +445,11 @@ use crate::{local_time, render_count, theme, ticker};
 
 // ---- Words and ids -------------------------------------------------------------------------------------------------
 
-/// The experimental notice, the transcript's dim first line in an experimental integration's session (R-X7A0R).
-pub(crate) const EXPERIMENTAL_NOTICE: &str = "Experimental: Farhelm renders this Antigravity (ACP) \
-     session directly instead of in a terminal. Behavior may still change.";
+/// The experimental notice, the transcript's dim first line in an experimental integration's session (R-X7A0R). It
+/// names no agent: this surface draws every experimental integration alike, so a name here would be wrong for the next
+/// one (R-MVNCQ, R-48XTJ).
+pub(crate) const EXPERIMENTAL_NOTICE: &str = "Experimental: Farhelm renders this session directly instead of \
+     in a terminal. Behavior may still change.";
 
 /// What the pane says before the first snapshot arrives, the terminal's placeholder in this surface's words.
 pub(crate) const CONNECTING_TEXT: &str = "Connecting — catching up on this agent's transcript…";

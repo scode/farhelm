@@ -191,7 +191,7 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 
 ### R-GGZXH: What an agent launch carries
 
-The ten built-in agent types are Codex, Claude, Antigravity (TUI), the experimental Antigravity (ACP) (part
+The ten built-in agent types are Codex, Claude, Antigravity (TUI), the experimental Antigravity (Farhelm) (part
 `direct-agents`), Muse, Grok Build 2.x, Goose, Pi, OpenCode and OMP. Model, effort and permission are carried where that
 agent type supports them.
 
@@ -281,8 +281,8 @@ test:crates/farhelm-helm/src/launches.rs::request_defaults_compile_to_guarded_fl
 
 Claude uses `--permission-mode auto`, Grok uses the unified CLI's Guarded flags (R-1HHAJ), Codex `--approve-for-me` plus
 Guarded's settings in its per-session profile (below), Muse `--permission-profile :auto-review`, Antigravity (TUI)
-`--mode auto`, and OMP `--approval-mode write`. Antigravity (ACP)'s Guarded is a protocol mode the supervisor sets once
-the agent starts, with no flag (R-X38P6).
+`--mode auto`, and OMP `--approval-mode write`. Antigravity (Farhelm)'s Guarded is a protocol mode the supervisor sets
+once the agent starts, with no flag (R-X38P6).
 
 Codex's `--approve-for-me` applies only to the conversation the launch opens or resumes. A Guarded Codex launch's
 per-session profile (R-T7RS3) therefore also carries on-request approvals, the workspace-write sandbox and Codex's
@@ -372,7 +372,7 @@ Choosing another harness's model from the full model list switches the harness o
 a typed known model fills in its owning harness (a bare `gpt-6-luna` picks Codex).
 
 An experimental directly integrated variant that offers a primary harness's catalog does not make those models shared:
-Antigravity (ACP) offers Antigravity (TUI)'s Gemini models, Antigravity (TUI) stays their owner, and a bare
+Antigravity (Farhelm) offers Antigravity (TUI)'s Gemini models, Antigravity (TUI) stays their owner, and a bare
 `gemini-4-neon` picks Antigravity (TUI).
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::model_choices_follow_their_owning_agent,

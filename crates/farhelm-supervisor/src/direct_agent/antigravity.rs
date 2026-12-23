@@ -1,4 +1,4 @@
-//! Layer 3: what is Antigravity's own about Antigravity (ACP), on top of the
+//! Layer 3: what is Antigravity's own about Antigravity (Farhelm), on top of the
 //! general ACP driver (`super::acp`).
 //!
 //! [Google's ACP guide](https://antigravity.google/docs/ide/extensions/acp/)
@@ -76,7 +76,7 @@ pub(crate) trait AcpAdapter: Send + Sync {
     fn takes_prompt_mid_turn(&self) -> bool;
 }
 
-/// Antigravity (ACP)'s adapter.
+/// Antigravity (Farhelm)'s adapter.
 pub(crate) struct AntigravityAcp;
 
 /// The mode IDs Guarded accepts, most preferred first (module docs say why

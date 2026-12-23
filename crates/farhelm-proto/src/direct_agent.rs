@@ -1,7 +1,7 @@
 //! The direct-agent stream: how a directly integrated agent's session reaches its viewer, and what the viewer sends
 //! back. Experimental.
 //!
-//! A directly integrated agent (today only Antigravity (ACP), [`crate::AgentKind::AntigravityAcp`]) has no terminal
+//! A directly integrated agent (today only Antigravity (Farhelm), [`crate::AgentKind::AntigravityAcp`]) has no terminal
 //! as its main surface. The supervisor speaks the agent's own protocol and turns what the agent reports into
 //! [`DirectAgentOutput`] events; the desktop app renders them as a terminal-styled transcript with a local prompt
 //! editor, and sends [`DirectAgentInput`] messages for what the user does. An attachment's data channel carries one

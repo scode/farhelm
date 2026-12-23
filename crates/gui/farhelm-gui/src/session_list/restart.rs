@@ -632,9 +632,9 @@ mod tests {
     /// kept an earlier run's capture, where "never captured" is false. The feedback invitation stays, and a terminal
     /// agent's words must not change.
     ///
-    /// Specified, for an Antigravity (ACP) session offered `not_captured`, both as the hover help (after "— ") and as
-    /// the menu's description, running and exited alike: "Farhelm has no conversation it can resume for this
-    /// Antigravity (ACP) session; ", then [`POINTER`], then the "If you expected Restart here" invitation. A Claude
+    /// Specified, for an Antigravity (Farhelm) session offered `not_captured`, both as the hover help (after "— ") and
+    /// as the menu's description, running and exited alike: "Farhelm has no conversation it can resume for this
+    /// Antigravity (Farhelm) session; ", then [`POINTER`], then the "If you expected Restart here" invitation. A Claude
     /// session in the same two states gets the old words (timing while running, "never captured" once exited), with
     /// no mention of Restart with.
     #[test]
@@ -642,7 +642,7 @@ mod tests {
         let running = json!({"state": "running"});
         let exited = json!({"state": "exited", "exit_code": 0});
         let reason = format!(
-            "Farhelm doesn't have a conversation to resume for this Antigravity (ACP) session. {POINTER}. (If you \
+            "Farhelm doesn't have a conversation to resume for this Antigravity (Farhelm) session. {POINTER}. (If you \
              expected Restart here, please send feedback from the Help (?) menu.)"
         );
         for state in [running.clone(), exited.clone()] {

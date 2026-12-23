@@ -2,7 +2,8 @@
 summary = "The CLI agents are taught: farhelm spawn and farhelm agent verbs, listings, instructions, the relay client."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor"]
 wire_depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-supervisor/src/service"]
-implements = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","open-url-and-tunnels","agent-integration","session-identity","sessions-restart","templates-quick-launch","harness-cursor","harness-custom","harness-grok","session-creation","session-view","launch-agent-options","harness-codex"]
+implements = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","open-url-and-tunnels","agent-integration","session-identity","sessions-restart","templates-quick-launch","harness-cursor","harness-custom","harness-grok","session-creation","session-view","launch-agent-options","harness-codex","harness-antigravity"]
+implements_rules = ["R-X7A0R"]
 
 [[owns]]
 path = "crates/farhelm/src/agent_client.rs"
@@ -296,7 +297,7 @@ test:crates/farhelm/tests/agent_cli.rs::hosts_json_has_the_exact_discovery_envel
 
 ### R-7XYR0: A session's agent label
 
-Antigravity (ACP)'s agent kind and launch harness share the word `antigravity-acp`, so the label is one `--agent`
+Antigravity (Farhelm)'s agent kind and launch harness share the word `antigravity-acp`, so the label is one `--agent`
 accepts.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_sessions_agent_is_its_agent_kind_or_custom,

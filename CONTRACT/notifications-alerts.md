@@ -18,7 +18,7 @@ agent-integration part; the notice bell is in the notifications-notices part.
   default on except turn finished.
 - R-EPBN2: **Sounds** has four switches saving separate helm preferences, each row with its own play button.
 - R-XJ4F9: The sound switches are helm preferences shared by every client, not per-device settings.
-- R-E7RV8: Only Claude, Codex, Muse and Antigravity (ACP) report Waiting generally (Muse layout limits in R-WY0MX).
+- R-E7RV8: Only Claude, Codex, Muse and Antigravity (Farhelm) report Waiting generally (Muse layout limits in R-WY0MX).
   Antigravity (TUI) reports it for workspace trust only and may show Idle while awaiting an answer (accepted).
 - R-KTGQA: The open session stays quiet while its window is active.
 - R-J5VZS: Initial session and approval state is silent; status sounds follow the sidebar's host selector and filters,
@@ -127,7 +127,7 @@ enforced_by: test:crates/gui/farhelm-gui/src/sounds/owner/tests.rs::the_switches
 
 ### R-E7RV8: Which agents can trigger the waiting sound
 
-Claude, Codex and Muse report Waiting for recognized questions and approvals (R-9PXZ6, R-WY0MX). Antigravity (ACP)
+Claude, Codex and Muse report Waiting for recognized questions and approvals (R-9PXZ6, R-WY0MX). Antigravity (Farhelm)
 reports Waiting exactly while it asks a permission question over its protocol (R-CGZ9J).
 
 Accepted gap: Antigravity (TUI) reports Waiting only for workspace trust (R-FN3KM). It can show Idle while waiting for

@@ -77,12 +77,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   [timing plan](efforts/direct-agent-experience.md#elapsed-time-beside-the-spinner). Effort:
   `efforts/direct-agent-experience.md`.
 
-- **Rename Antigravity (ACP) to Antigravity (Farhelm).** Use the new display name throughout the UI and in
-  human-readable CLI output. Update the display-name contract and tests. Keep the experimental marking, existing CLI
-  selectors, saved launches and ACP behavior intact. Leave Antigravity (TUI) and all other terminal names alone. See
-  [the naming decision](efforts/direct-agent-experience.md#what-to-call-the-two-interfaces). Plan:
-  `plans/queue/rename-antigravity-farhelm.md`.
-
 The entries below come from the
 [2026-12-22 improvement assessment](lore/2026-12-22-structural-improvement-assessment.md), which holds the evidence, the
 constraints and the larger designs that were rejected. Item numbers refer to it.

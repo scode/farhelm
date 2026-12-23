@@ -219,7 +219,7 @@ impl LaunchHarness {
             Self::Grok => "Grok (old)",
             Self::GrokBuild => "Grok Build 2.x",
             Self::Antigravity => "Antigravity",
-            Self::AntigravityAcp => "Antigravity (ACP)",
+            Self::AntigravityAcp => "Antigravity (Farhelm)",
             Self::Bash => "Bash",
             Self::Zsh => "Zsh",
             Self::Custom => "Custom agent",
@@ -293,7 +293,7 @@ impl LaunchHarness {
     /// Whose release-catalog rows supply this harness's model and effort choices.
     ///
     /// Every harness owns its own rows except an experimental direct-integration variant, which offers exactly the
-    /// models and efforts of the harness it drives (Antigravity (ACP) offers Antigravity's Gemini rows). The rows
+    /// models and efforts of the harness it drives (Antigravity (Farhelm) offers Antigravity's Gemini rows). The rows
     /// keep naming that primary harness, so it stays the single owner of each model ID and family: a bare
     /// `--model gemini-4-neon` or a family word still picks Antigravity (TUI), never the experimental variant
     /// (R-CYK8Y). Wherever the question is "does this harness offer this model or effort", ask the row
@@ -379,9 +379,10 @@ impl LaunchHarness {
     /// skipped the stream-kind dispatch and must not silently run the agent without the user's message.
     pub fn initial_prompt_arguments(self, prompt: &str) -> Result<Vec<String>, String> {
         match self {
-            LaunchHarness::AntigravityAcp => Err(
-                "Antigravity (ACP) takes its initial prompt as the first protocol turn, not as an argument".into(),
-            ),
+            LaunchHarness::AntigravityAcp => Err(format!(
+                "{} takes its initial prompt as the first protocol turn, not as an argument",
+                self.display_name()
+            )),
             LaunchHarness::Goose => Err("Goose does not accept an initial prompt".into()),
             LaunchHarness::Pi => Err("Pi cannot accept an arbitrary literal initial prompt".into()),
             LaunchHarness::Custom => Err("a custom agent does not accept an initial prompt".into()),
@@ -707,9 +708,9 @@ impl LaunchHarness {
     /// These flags select the vendor's automatic guarded mode over a bypass
     /// default. They do not override allow rules, plugins or later mode
     /// switches. Empty slices name harnesses without this offered mode, and
-    /// Antigravity (ACP), whose Guarded is a protocol mode the supervisor sets
-    /// after the session starts rather than a flag; callers must still validate
-    /// the requested permission before compiling it.
+    /// Antigravity (Farhelm), whose Guarded is a protocol mode the supervisor
+    /// sets after the session starts rather than a flag; callers must still
+    /// validate the requested permission before compiling it.
     pub const fn guarded_flags(self) -> &'static [&'static str] {
         match self {
             LaunchHarness::Claude | LaunchHarness::Grok | LaunchHarness::GrokBuild => {
@@ -2084,8 +2085,8 @@ mod tests {
     /// `antigravity_acp` would break every documented command line and free the documented
     /// word for a custom agent to claim.
     ///
-    /// Specification: Antigravity (ACP) serializes as `antigravity-acp`, decodes from it, is
-    /// refused as a custom agent ID, and displays as `Antigravity (ACP)`.
+    /// Specification: Antigravity (Farhelm) serializes as `antigravity-acp`, decodes from it, is
+    /// refused as a custom agent ID, and displays as `Antigravity (Farhelm)`.
     #[test]
     fn antigravity_acp_has_its_hyphenated_wire_word() {
         assert_eq!(
@@ -2099,7 +2100,7 @@ mod tests {
         assert!(crate::custom_agents::validate_id("antigravity-acp").is_err());
         assert_eq!(
             LaunchHarness::AntigravityAcp.display_name(),
-            "Antigravity (ACP)"
+            "Antigravity (Farhelm)"
         );
     }
 
@@ -2107,7 +2108,7 @@ mod tests {
     /// efforts of the agent it drives, without becoming a second owner of them; a second owner
     /// would make a bare `--model gemini-4-neon` ambiguous (R-CYK8Y).
     ///
-    /// Specification: only Antigravity (ACP) borrows another harness's catalog rows, and it
+    /// Specification: only Antigravity (Farhelm) borrows another harness's catalog rows, and it
     /// borrows Antigravity's; only it is experimental; and no command launch may declare it,
     /// a shell, or anything else that is not an ordinary agent type.
     #[test]

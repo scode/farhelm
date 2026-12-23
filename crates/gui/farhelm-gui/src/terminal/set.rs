@@ -778,7 +778,8 @@ fn ask_to_close(
 /// The main tab's label and hover help for session `key`, in the strip and in the all-tabs list alike, and whether its
 /// agent is an experimental integration, whose tab carries the `exp` chip ([`agent_tab_face`], R-X7A0R). A shell
 /// session's main terminal runs the shell itself, and its row already says "No agent", so its tab names the shell rather
-/// than an agent that is not there. A row not listed yet keeps the agent wording.
+/// than an agent that is not there. A row not listed yet keeps the agent wording. The help names no particular agent,
+/// since what it says holds for every experimental integration (R-48XTJ).
 fn main_tab_words(key: &str, cx: &App) -> (&'static str, &'static str, bool) {
     let shell = session::current_store(cx).is_some_and(|store| {
         store
@@ -792,7 +793,7 @@ fn main_tab_words(key: &str, cx: &App) -> (&'static str, &'static str, bool) {
     } else if crate::direct_agent::is_experimental(key, cx) {
         (
             "Agent",
-            "Show the session's Antigravity (ACP) view (experimental)",
+            "Show the session's agent view (experimental)",
             true,
         )
     } else {

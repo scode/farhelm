@@ -1358,8 +1358,8 @@ impl Launcher {
 /// Why not [`badged`]: its tail ellipsis cut the end of a long template name or model ID, and two experimental results
 /// that differ only there (a model ID can run to 256 bytes before its agent suffix) drew identically in a narrow window.
 /// Middle truncation, which the wide pane uses for its words, cannot guarantee the distinguishing part survives: IDs
-/// can differ anywhere, and the model row's words end with an agent suffix such as " (Antigravity (ACP), past launch)"
-/// that takes part of the kept tail. The wide pane's experimental title wraps its badge the same way
+/// can differ anywhere, and the model row's words end with an agent suffix such as " (Antigravity (Farhelm), past
+/// launch)" that takes part of the kept tail. The wide pane's experimental title wraps its badge the same way
 /// (`start::typed_choice`), so the badge sits the same way in both layouts (R-W091R).
 fn badged_wrapping(
     words: impl IntoElement,

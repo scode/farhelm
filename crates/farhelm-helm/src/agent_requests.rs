@@ -8857,7 +8857,7 @@ mod tests {
             );
         }
 
-        // An Antigravity (ACP) session's Error can leave its agent running,
+        // An Antigravity (Farhelm) session's Error can leave its agent running,
         // idle: the card must ask for stop consent and the dispatch send no
         // guard that the supervisor would refuse for that same agent, while
         // a terminal agent's Error is a program that never ran.
@@ -15002,8 +15002,8 @@ mod tests {
     /// Why: `farhelm agent template create --command ... --agent antigravity-acp` used to pass every check, put an
     /// approval card in front of the user and store a template that application refuses on every use (R-MDN9D,
     /// R-YHNGN). Specified: with approval required and the desktop app attached, a create declaring
-    /// Antigravity (ACP) or Bash beside a command, and an edit adding Antigravity (ACP) to a stored command template,
-    /// are refused as invalid requests in application's words, with no card shown and the store unchanged.
+    /// Antigravity (Farhelm) or Bash beside a command, and an edit adding Antigravity (Farhelm) to a stored command
+    /// template, are refused as invalid requests in application's words, with no card shown and the store unchanged.
     #[farhelm_testtrace::test]
     async fn agent_template_writes_refuse_an_undeclarable_command_agent_before_any_card() {
         use farhelm_proto::LaunchHarness;
@@ -15040,7 +15040,7 @@ mod tests {
                     fields: command(LaunchHarness::AntigravityAcp),
                     host: None,
                 },
-                "Antigravity (ACP) runs only as an agent launch. Choose it on the Agent tab.",
+                "Antigravity (Farhelm) runs only as an agent launch. Choose it on the Agent tab.",
             ),
             (
                 AgentVerb::TemplateCreate {
@@ -15061,7 +15061,7 @@ mod tests {
                         ..Default::default()
                     },
                 },
-                "Antigravity (ACP) runs only as an agent launch. Choose it on the Agent tab.",
+                "Antigravity (Farhelm) runs only as an agent launch. Choose it on the Agent tab.",
             ),
         ];
         for (verb, reason) in writes {

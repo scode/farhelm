@@ -338,8 +338,8 @@ When a word names both an agent and a model family, such as `grok`, typing it al
 selected, even while models are loading. For custom agents the exact word is the registration ID. The display name is
 searchable (R-DG1QC) but has no such priority. With an agent selected, the word searches for models on that agent.
 `model:grok` explicitly searches for the model family. An experimental variant that borrows another harness's catalog
-does not own its families: with no agent chosen, `neon` preselects Antigravity (TUI)'s model, never Antigravity (ACP)'s
-(R-98DHP).
+does not own its families: with no agent chosen, `neon` preselects Antigravity (TUI)'s model, never Antigravity
+(Farhelm)'s (R-98DHP).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::exact_family_words_preselect_current_models_without_reordering,

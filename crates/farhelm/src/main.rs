@@ -3943,9 +3943,9 @@ mod tests {
         );
     }
 
-    /// Why: the experimental Antigravity (ACP) agent type is reached from the command line only by its hyphenated
+    /// Why: the experimental Antigravity (Farhelm) agent type is reached from the command line only by its hyphenated
     /// word (R-RH61W); if the word fell through to the custom-agent branch, a create would ask the helm for a
-    /// registration that cannot exist. Specified: `--agent antigravity-acp` on create becomes the Antigravity (ACP)
+    /// registration that cannot exist. Specified: `--agent antigravity-acp` on create becomes the Antigravity (Farhelm)
     /// agent edit with no custom ID, alongside `--prompt` and `--conversation`, and the refusal for an unknown agent
     /// names `antigravity-acp` among the built-in types.
     #[farhelm_testtrace::test]

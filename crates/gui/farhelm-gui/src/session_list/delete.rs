@@ -584,7 +584,7 @@ mod tests {
 
     /// A directly integrated agent's Error row never promises that nothing runs, while a terminal agent's still does.
     ///
-    /// Why it matters: an Antigravity (ACP) session shows Error when its program started but its protocol session
+    /// Why it matters: an Antigravity (Farhelm) session shows Error when its program started but its protocol session
     /// failed, and that agent's process stays, idle, until the user stops, replaces or deletes the session (R-NDD3T, the
     /// supervisor's R-N0Z5E). Treating that row as an ended agent made every consent drawn from it a guard the
     /// supervisor refuses for the very agent the row showed (R-9BG71): Stop answered "running again", and Delete and
@@ -659,9 +659,10 @@ mod tests {
     /// A directly integrated agent's Error row whose listing says the agent ended takes the ended-agent consents, and
     /// says it failed rather than that it may still run or never started.
     ///
-    /// Why it matters: before the listing could say so, a stopped failed Antigravity (ACP) session kept asking as if its
-    /// agent might run, guarded the run it had shown, and a batch Restart/Replace skipped it, although nothing was left
-    /// to end (R-9BG71, R-5939G). Saying "never started" instead would be untrue, since its program did start (R-1DHJ0).
+    /// Why it matters: before the listing could say so, a stopped failed Antigravity (Farhelm) session kept asking as
+    /// if its agent might run, guarded the run it had shown, and a batch Restart/Replace skipped it, although nothing
+    /// was left to end (R-9BG71, R-5939G). Saying "never started" instead would be untrue, since its program did start
+    /// (R-1DHJ0).
     ///
     /// Specified: with no tabs, Stop refuses an agent alive again and sends no failed run; Delete shows nothing alive,
     /// goes unasked under the nothing-alive guard with no failed run on its path, and its question and Replace's say

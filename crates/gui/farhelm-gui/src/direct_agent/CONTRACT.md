@@ -324,7 +324,8 @@ Beyond R-X7A0R: whether the surface shows the experimental notice and `· exp` i
 through `LaunchHarness::is_experimental`, the one place an integration is marked experimental. No code here names a
 harness.
 
-enforced_by: test:tests.rs::an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line, review
+enforced_by: test:tests.rs::an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line,
+test:tests.rs::the_experimental_notice_names_no_agent, review
 
 ### R-P8XKC: Enter sends, Shift+Enter breaks the line
 

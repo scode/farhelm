@@ -172,12 +172,13 @@ const MARK_WIDTH: f32 = 13.;
 const PART_GAP: f32 = 7.;
 
 /// The slot a command row keeps for its origin pill at its right, whatever the words before it: wide enough for the
-/// longest harness name the pill can hold ("Antigravity (ACP)") in the pill's small type. A slot of its own, rather
+/// longest harness name the pill can hold ("Antigravity (Farhelm)") in the pill's small type. A slot of its own, rather
 /// than the pill taking what the words leave, is what keeps the pill visible when a long description is cut: the
 /// words are cut at their own computed width ([`COMMAND_TEXT_WIDTH`]) and can never push it out (R-44AXK). The slot
 /// clips what does not fit, so a harness with a longer product name needs a wider slot; a test measures every
-/// harness's name against it.
-pub(crate) const ORIGIN_WIDTH: f32 = 124.;
+/// harness's name against it. The longest pill measures 125 px on Linux; the few pixels over that are slack for
+/// another platform's text shaping, and every one of them is taken from the words.
+pub(crate) const ORIGIN_WIDTH: f32 = 128.;
 
 /// The origin pill's type size and weight, and its padding and border on each side: what, with the name's shaped
 /// width, decides whether a pill fits its slot ([`ORIGIN_WIDTH`], [`CURRENT_WIDTH`]).

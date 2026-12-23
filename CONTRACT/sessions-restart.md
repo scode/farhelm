@@ -83,7 +83,7 @@ part.
 - R-3VMY2: For agents with conversation-identity integration, Restart resumes exactly the conversation captured for that
   session, even when sessions share a working directory (exceptions in R-KFY26, R-X7AK4 and R-Q6EV7's older launches).
 - R-4JAN2: Conversation-identity integration is required for Claude Code, Codex, Goose, Pi, Muse, Grok, Antigravity
-  (TUI) and the directly integrated harnesses (Antigravity (ACP)), subject to the accepted gaps in this part and the
+  (TUI) and the directly integrated harnesses (Antigravity (Farhelm)), subject to the accepted gaps in this part and the
   harness parts.
 - R-H4XZZ: Farhelm identifies an agent's conversation only from the harness's own explicit, accepted report (for a
   directly integrated harness, the conversation its protocol reports), never by scanning vendor state or inference.
@@ -455,9 +455,9 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_create_runs_once_and
 ### R-K9YVJ: A named Restart with keeps the old capture until reported
 
 The harnesses with an ordinary report path for a named start are Claude, Codex, Grok, Pi, Muse, OMP and Antigravity
-(TUI). Goose's named starts are in the harness-goose part. A directly integrated agent (Antigravity (ACP)) keeps the old
-capture the same way: its named Restart with hands the named conversation to the new run's protocol, which resumes or
-loads it (R-RG0ME), and the new run reports it there as soon as it opens it (R-H4XZZ).
+(TUI). Goose's named starts are in the harness-goose part. A directly integrated agent (Antigravity (Farhelm)) keeps the
+old capture the same way: its named Restart with hands the named conversation to the new run's protocol, which resumes
+or loads it (R-RG0ME), and the new run reports it there as soon as it opens it (R-H4XZZ).
 
 Accepted gap: Codex, Muse and Antigravity (TUI) report at the first prompt, so a plain Restart before then still enters
 the old conversation.
@@ -572,7 +572,7 @@ enforced_by: review
 
 ### R-JCVYT: Antigravity admission reads one record
 
-Antigravity (ACP) reports through its protocol (R-H4XZZ), so it has no callback and no transcript to read.
+Antigravity (Farhelm) reports through its protocol (R-H4XZZ), so it has no callback and no transcript to read.
 
 enforced_by: review
 

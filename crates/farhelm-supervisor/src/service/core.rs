@@ -12974,7 +12974,7 @@ impl Supervisor {
             RequestError::new(
                 ErrorKind::InvalidRequest,
                 format!(
-                    "prompt delivery to {name} is not supported; delivery is only supported for Claude, Codex and Antigravity (ACP)"
+                    "prompt delivery to {name} is not supported; delivery is only supported for Claude, Codex and Antigravity (Farhelm)"
                 ),
             )
         })?;
@@ -18971,11 +18971,11 @@ pub(crate) mod tests {
     /// without a resume command still has nowhere to put the conversation.
     ///
     /// Specified: a named Restart with is allowed for a launch with a resume
-    /// command and for an Antigravity (ACP) launch without one, and refused,
-    /// naming the missing resume command, for a terminal agent's launch
-    /// without one. A direct launch's named start is valid exactly when its
-    /// argv is the launch's own start command, which has no Farhelm argument
-    /// slot (a terminal agent's named start must have one).
+    /// command and for an Antigravity (Farhelm) launch without one, and
+    /// refused, naming the missing resume command, for a terminal agent's
+    /// launch without one. A direct launch's named start is valid exactly when
+    /// its argv is the launch's own start command, which has no Farhelm
+    /// argument slot (a terminal agent's named start must have one).
     #[farhelm_testtrace::test]
     fn a_named_restart_needs_a_resume_command_or_a_protocol_that_resumes() {
         ensure_named_restart_resumes(&named_test_launch()).expect("a resume command");
@@ -22368,7 +22368,7 @@ pub(crate) mod tests {
             assert!(
                 error
                     .to_string()
-                    .contains("only supported for Claude, Codex and Antigravity (ACP)"),
+                    .contains("only supported for Claude, Codex and Antigravity (Farhelm)"),
                 "{error:#}"
             );
             assert!(
@@ -33954,7 +33954,7 @@ exit 1
     /// shape a real session has rather than a resume-less fixture that
     /// would pass silently.
     ///
-    /// Antigravity (ACP) is the exception that has no bare program to look
+    /// Antigravity (Farhelm) is the exception that has no bare program to look
     /// up: it shares the `agy` binary with the Antigravity terminal agent,
     /// whose snapshot `program_snapshot("agy")` returns, yet a directly
     /// integrated agent resumes through its protocol and carries no resume

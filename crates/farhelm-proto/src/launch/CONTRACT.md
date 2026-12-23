@@ -286,8 +286,8 @@ test:crates/farhelm-proto/src/yolo.rs::structured_selections_are_classified_by_p
 
 Why: so the compiled command and the help shown to the user cannot describe different flags.
 
-Antigravity (ACP)'s `guarded_flags` is empty: its Guarded is the agent's protocol mode, which the supervisor sets once
-the agent starts (R-X38P6).
+Antigravity (Farhelm)'s `guarded_flags` is empty: its Guarded is the agent's protocol mode, which the supervisor sets
+once the agent starts (R-X38P6).
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::guarded_modes_pin_fresh_and_resume_argv,
 test:crates/farhelm-helm/src/launches.rs::antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data, review
@@ -405,8 +405,8 @@ model does not offer. On a change of agent type, a matching destination catalog 
 including an older entry; otherwise a custom model owned by the old agent type is cleared. With no agent type chosen, a
 model only one agent type offers picks that type. Models are compared in the agent type's own catalog spelling, as the
 launcher and the helm's compiler compare them. An agent type that borrows another's catalog rows
-(`LaunchHarness::model_catalog`: Antigravity (ACP) reads Antigravity (TUI)'s) is compared against those rows but never
-owns them, so a model alone still picks the lending type and a model survives a switch between the two.
+(`LaunchHarness::model_catalog`: Antigravity (Farhelm) reads Antigravity (TUI)'s) is compared against those rows but
+never owns them, so a model alone still picks the lending type and a model survives a switch between the two.
 
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::setting_a_model_reconciles_as_choosing_it_by_hand,
 test:crates/farhelm-proto/src/launcher.rs::older_catalog_models_pick_their_agent_for_templates_and_flags,
@@ -421,7 +421,7 @@ catalog, an effort or permission the agent type does not offer, an initial promp
 the template's own agent choice is retired (the launcher shows no prompt box for a retired selection, so the prompt
 would go unseen), a host the caller holds fixed, or a host no known install has (a host row in the identity-mismatch
 phase does not count, exactly as for the create default). On the Command tab it also refuses a shell or directly
-integrated agent such as Antigravity (ACP) as a declaration (R-YHNGN).
+integrated agent such as Antigravity (Farhelm) as a declaration (R-YHNGN).
 
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::a_field_that_does_not_apply_refuses_the_template_naming_it,
 test:crates/farhelm-proto/src/launcher.rs::a_cursor_template_requires_repair_before_save_or_application,

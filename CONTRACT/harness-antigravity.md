@@ -1,14 +1,14 @@
 +++
 kind = "harness"
-scope = "Antigravity (TUI): model and effort choices, permission flags, waiting on trust question, trust via --settings, report admission and format fragility, opt-in hooks; experimental Antigravity (ACP): agy acp, protocol-applied choices, protocol waiting, capture and instructions"
+scope = "Antigravity (TUI): model and effort choices, permission flags, waiting on trust question, trust via --settings, report admission and format fragility, opt-in hooks; experimental Antigravity (Farhelm): agy acp, protocol-applied choices, protocol waiting, capture and instructions"
 +++
 
 # Antigravity
 
 Antigravity's launch choices, workspace trust and the Antigravity-specific rules of conversation tracking. Antigravity
 comes as two agent types: Antigravity (TUI), Farhelm's ordinary integration of the `agy` terminal interface, and the
-experimental Antigravity (ACP), which speaks the Agent Client Protocol (part `direct-agents`). Every rule outside the
-Antigravity (ACP) section is about Antigravity (TUI). Hook setup (an opt-in shared with Grok) is in the
+experimental Antigravity (Farhelm), which speaks the Agent Client Protocol (part `direct-agents`). Every rule outside
+the Antigravity (Farhelm) section is about Antigravity (TUI). Hook setup (an opt-in shared with Grok) is in the
 agent-integration part, the Farhelm plugin folder's ownership in the harness-grok part (R-HR0F4), and the cross-harness
 Restart promises, including admission reading only the transcript's first record (R-JCVYT), in the sessions-restart
 part.
@@ -52,19 +52,19 @@ part.
 - R-F9NYV: Farhelm's Antigravity hook always writes an empty JSON object and a newline to stdout, even when reporting
   fails.
 
-**Antigravity (ACP)**
+**Antigravity (Farhelm)**
 
-- R-GXK7M: Antigravity (ACP) is an experimental agent type that runs `agy acp`; it offers Antigravity (TUI)'s models and
-  efforts, which the supervisor applies over the protocol rather than as flags.
-- R-X38P6: Antigravity (ACP) defaults to Guarded, a protocol mode the supervisor sets; YOLO adds
+- R-GXK7M: Antigravity (Farhelm) is an experimental agent type that runs `agy acp`; it offers Antigravity (TUI)'s models
+  and efforts, which the supervisor applies over the protocol rather than as flags.
+- R-X38P6: Antigravity (Farhelm) defaults to Guarded, a protocol mode the supervisor sets; YOLO adds
   `--dangerously-skip-permissions`; it offers no Custom permission flags; a Wrapper prefix is kept.
-- R-JE2Q9: An Antigravity (ACP) initial prompt is the session's first protocol turn, and `--conversation <ID>` opens
+- R-JE2Q9: An Antigravity (Farhelm) initial prompt is the session's first protocol turn, and `--conversation <ID>` opens
   that conversation through the protocol's session resume or load.
-- R-CGZ9J: Antigravity (ACP) reports Waiting exactly while it asks a permission question over the protocol, and its
+- R-CGZ9J: Antigravity (Farhelm) reports Waiting exactly while it asks a permission question over the protocol, and its
   conversation is captured and resumed natively over the protocol.
-- R-C30Z4: Antigravity (ACP) receives Farhelm's instructions through `_meta.antigravity.systemPrompt.append`; it gets no
-  persistent hooks and no `--settings` trust, and Settings offers no switch for either.
-- R-7SXR6: Antigravity (ACP) takes a prompt while a turn is open: the prompt ends the open turn as finished, and
+- R-C30Z4: Antigravity (Farhelm) receives Farhelm's instructions through `_meta.antigravity.systemPrompt.append`; it
+  gets no persistent hooks and no `--settings` trust, and Settings offers no switch for either.
+- R-7SXR6: Antigravity (Farhelm) takes a prompt while a turn is open: the prompt ends the open turn as finished, and
   commands the agent left running keep running into the new turn (exceptions in detail).
 
 ## Rules
@@ -188,15 +188,16 @@ test:crates/farhelm/tests/e2e/hook_identity.rs::antigravity_hook_writes_json_aft
 
 ### R-GXK7M: `agy acp` and its shared models
 
-The wire and CLI word is `antigravity-acp` and the display name `Antigravity (ACP)`. Antigravity (TUI) stays the only
-agent type that owns the Gemini model IDs and families without a prefix (R-CYK8Y): choosing one of them alone picks
+The wire and CLI word is `antigravity-acp` and the display name `Antigravity (Farhelm)`. Antigravity (TUI) stays the
+only agent type that owns the Gemini model IDs and families without a prefix (R-CYK8Y): choosing one of them alone picks
 Antigravity (TUI).
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data,
 test:crates/farhelm-proto/src/launcher.rs::a_direct_variant_shares_its_drivers_models_without_owning_them,
-test:crates/farhelm-proto/src/launch.rs::antigravity_acp_borrows_antigravity_models_and_is_experimental
+test:crates/farhelm-proto/src/launch.rs::antigravity_acp_borrows_antigravity_models_and_is_experimental,
+test:crates/farhelm-proto/src/launch.rs::antigravity_acp_has_its_hyphenated_wire_word
 
-### R-X38P6: Antigravity (ACP) permissions
+### R-X38P6: Antigravity (Farhelm) permissions
 
 Guarded adds no flag: the supervisor sets the agent's protocol mode once the session starts. The agent's own permission
 questions arrive over the protocol and are answered in the session's surface.
@@ -219,8 +220,8 @@ enforced_by: review
 
 ### R-C30Z4: Instructions without hooks
 
-`FARHELM_AGENT_INSTRUCTIONS=off` withholds the instructions here too (R-ANJE2). Antigravity (ACP) needs no hook setup
-and no workspace-trust setup, and Settings offers neither for it.
+`FARHELM_AGENT_INSTRUCTIONS=off` withholds the instructions here too (R-ANJE2). Antigravity (Farhelm) needs no hook
+setup and no workspace-trust setup, and Settings offers neither for it.
 
 enforced_by: review
 

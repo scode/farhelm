@@ -1,5 +1,5 @@
 +++
-summary = "Directly integrated agents in the supervisor: the runtime that drives an agent host and speaks the agent's protocol (ACP for Antigravity (ACP)), status derivation, checkpoints readable forever, write-ahead delivery of what the user does, the bounded transcript, pending permission requests across reconnects, viewers served a snapshot and live events, prompts delivered by other agents; and the lifecycle side: re-adoption across supervisor restarts, Restart, Stop, Delete, protocol capture and the agent-host orphan reclaim."
+summary = "Directly integrated agents in the supervisor: the runtime that drives an agent host and speaks the agent's protocol (ACP for Antigravity (Farhelm)), status derivation, checkpoints readable forever, write-ahead delivery of what the user does, the bounded transcript, pending permission requests across reconnects, viewers served a snapshot and live events, prompts delivered by other agents; and the lifecycle side: re-adoption across supervisor restarts, Restart, Stop, Delete, protocol capture and the agent-host orphan reclaim."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/agent-host"]
 implements = ["direct-agents","environments-credentials","agent-integration","agent-cli-launch","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts","destructive-consent","host-operation-waits","hosts-provisioning","session-view"]
 implements_rules = ["R-CH7N8"]
@@ -577,7 +577,7 @@ reason = "11 rule summaries come to 3.1 KB, over the 3.0 KB summary cap for a mo
 
 # Directly integrated agents in the supervisor
 
-A directly integrated agent (Antigravity (ACP) first) runs in an agent host (`crates/agent-host`), a process of
+A directly integrated agent (Antigravity (Farhelm) first) runs in an agent host (`crates/agent-host`), a process of
 Farhelm's own that owns the agent's standard streams. The supervisor's runtime for the session connects to that host,
 speaks the agent's protocol over its stdin and stdout, and turns what the agent does into the direct-agent stream
 (`crates/farhelm-proto/src/direct_agent`). Everything the runtime must remember across its own restarts it stores in the
@@ -1161,7 +1161,7 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_resumed_runs
 
 ### R-A6JEC: Launch settings and conversations
 
-The initial prompt is the protocol's first turn, never an argument. Antigravity (ACP) gets the Farhelm instructions
+The initial prompt is the protocol's first turn, never an argument. Antigravity (Farhelm) gets the Farhelm instructions
 through its system-prompt extension unless agent instructions are off (R-035YF, R-2353K).
 
 A launch that names a conversation, a named start (`--conversation`, R-JE2Q9) or a Restart, continues it by
@@ -1315,7 +1315,7 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_mode_reply_with_
 
 ### R-3CZP5: The YOLO latch and Guarded
 
-For Antigravity (ACP), read permission modes only from the `configOptions` entry with ID `mode`, regardless of its
+For Antigravity (Farhelm), read permission modes only from the `configOptions` entry with ID `mode`, regardless of its
 optional category. Use `session/set_config_option` for both mode and configuration inputs that change it. Ignore
 deprecated `modes` and `current_mode_update` silently. Finish any `SetMode` step or request an earlier supervisor saved
 in a checkpoint (R-AE47K). For that legacy request only, a successful `session/set_mode` reply confirms the requested
@@ -1348,7 +1348,7 @@ cleared latch does not come back. A restart never sets a latch the run did not, 
 never on the mode its agent opened in. After a checkpoint with unreadable metadata, a later switch can latch as soon as
 an opening reply, configuration update or setting reply supplies the modes again. A Restart's run starts with no latch.
 
-Apply Guarded (R-QJB3P) first. For Antigravity (ACP), prefer `auto`, then `default`. Only those exact lowercase IDs,
+Apply Guarded (R-QJB3P) first. For Antigravity (Farhelm), prefer `auto`, then `default`. Only those exact lowercase IDs,
 explicitly listed and free of the conflict above, count as asking modes. A missing, null or invalid `currentValue`
 leaves the current mode unknown for Guarded, even if the first choice or the requested mode would qualify.
 
@@ -1418,7 +1418,7 @@ unanswered, another clear is under way, or the session is not ready. In those ca
 and explain why. With nothing discarded this is an ordinary refusal (R-HCKBW). When the session is not ready, the input
 is always refused before discarding anything.
 
-When no such condition holds, the runtime asks the agent for a new conversation (Antigravity (ACP): `session/new`)
+When no such condition holds, the runtime asks the agent for a new conversation (Antigravity (Farhelm): `session/new`)
 within the same process and protocol session, carrying the Farhelm instructions the launch carried (R-A6JEC). It never
 sends the launch's initial prompt again (R-JE2Q9). The session stays Idle meanwhile (R-N0Z5E); a prompt sent meanwhile
 waits and goes to whichever conversation the clear leaves, unless another clear discards it or the run fails. Viewers
@@ -1612,12 +1612,12 @@ changing this order changes that rule too.
 
 A cancel names no turn. The runtime applies it to whichever turn is open when it handles the input, which may be a newer
 one than the viewer has seen. Once a cancel has been sent for the open turn, any permission request arriving for it is
-answered cancelled immediately; a second cancel for the same turn sends no second protocol cancel (Antigravity (ACP):
-`session/cancel`) and still answers as cancelled any permission request remaining pending (such as from an earlier
-checkpoint). When a turn finishes, any leftover pending permission requests are withdrawn. With no turn open, a cancel
-is accepted and changes nothing: nothing reaches the agent and no warning is raised. The desktop relies on this to send
-an interrupt before it knows whether a turn has started (R-DBDAA). The refusals every other input gets still apply: a
-cancel to an agent that has ended, or that is not reading its input (R-PS4ZX), is refused like any other.
+answered cancelled immediately; a second cancel for the same turn sends no second protocol cancel (Antigravity
+(Farhelm): `session/cancel`) and still answers as cancelled any permission request remaining pending (such as from an
+earlier checkpoint). When a turn finishes, any leftover pending permission requests are withdrawn. With no turn open, a
+cancel is accepted and changes nothing: nothing reaches the agent and no warning is raised. The desktop relies on this
+to send an interrupt before it knows whether a turn has started (R-DBDAA). The refusals every other input gets still
+apply: a cancel to an agent that has ended, or that is not reading its input (R-PS4ZX), is refused like any other.
 
 A retraction (`RetractQueued`, `crates/farhelm-proto/src/direct_agent`) names a waiting prompt by the id the viewer was
 shown (R-ACCKR) and takes it out of the queue, in any phase, sending the agent nothing; its queue update names the id,

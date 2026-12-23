@@ -541,7 +541,7 @@ enum LauncherScene {
     YoloSettingSaved,
     CustomYolo,
     HookSetup,
-    /// Antigravity (ACP) chosen in New, with a recent setup of it in the wide pane, or (narrow) its search result.
+    /// Antigravity (Farhelm) chosen in New, with a recent setup of it in the wide pane, or (narrow) its search result.
     Experimental {
         narrow: bool,
     },
@@ -2116,8 +2116,8 @@ fn custom_recents_history() -> serde_json::Value {
     })
 }
 
-/// One earlier Antigravity (ACP) setup in the scene's folder, which the wide pane lists as the draft's matching recent
-/// setup, and one Claude setup the chosen agent filters out.
+/// One earlier Antigravity (Farhelm) setup in the scene's folder, which the wide pane lists as the draft's matching
+/// recent setup, and one Claude setup the chosen agent filters out.
 fn experimental_history() -> serde_json::Value {
     let entry = |selection| {
         json!({
@@ -2137,7 +2137,7 @@ fn experimental_history() -> serde_json::Value {
 /// Capture once the callout and the row's badge both paint. The narrow scene types `antigravity` first, so the
 /// popover lists the agent type's result; the wide scene's row is the recent setup the pane lists first.
 fn show_experimental(state: &SceneState, narrow: bool, window: &mut Window, cx: &mut App) {
-    const RESULT: &str = "Harness: Antigravity (ACP) · Experimental";
+    const RESULT: &str = "Harness: Antigravity (Farhelm) · Experimental";
     if narrow {
         let launcher =
             entry::open_launcher(window, cx).expect("the launcher is ready for the agent query");

@@ -477,11 +477,11 @@ fn restart_says_why_it_is_unavailable_and_sends_nothing(cx: &mut TestAppContext)
 /// with is in the Restart menu, so it is only honest if Restart with really is reachable there, beside the greyed
 /// Restart; that is checked in the same menu.
 ///
-/// Specified: `a` is a running Antigravity (ACP) agent launch (no resume command) offered `not_captured`. Restart is
-/// named "Restart unavailable" and its hover help says Farhelm has no conversation it can resume for this Antigravity
-/// (ACP) session, then the Restart with pointer (naming the Restart menu and the launch condition), then Replace, then
-/// the "If you expected Restart here" invitation. Restart's caret opens the menu named "Restart", whose plain choice's
-/// help is the same reason, and whose Restart with… opens the launcher. Nothing is sent.
+/// Specified: `a` is a running Antigravity (Farhelm) agent launch (no resume command) offered `not_captured`. Restart
+/// is named "Restart unavailable" and its hover help says Farhelm has no conversation it can resume for this
+/// Antigravity (Farhelm) session, then the Restart with pointer (naming the Restart menu and the launch condition),
+/// then Replace, then the "If you expected Restart here" invitation. Restart's caret opens the menu named "Restart",
+/// whose plain choice's help is the same reason, and whose Restart with… opens the launcher. Nothing is sent.
 #[gpui::test]
 fn a_direct_agents_unavailable_restart_points_to_restart_with(cx: &mut TestAppContext) {
     let mut row = offering(&session("a"), 0, "not_captured", "antigravity-acp");
@@ -493,7 +493,7 @@ fn a_direct_agents_unavailable_restart_points_to_restart_with(cx: &mut TestAppCo
     });
     let (mut fake, cx) = open_main(cx, snapshot_of(vec![row], false));
     pending(&mut fake);
-    let reason = "Farhelm doesn't have a conversation to resume for this Antigravity (ACP) session. Open the Restart \
+    let reason = "Farhelm doesn't have a conversation to resume for this Antigravity (Farhelm) session. Open the Restart \
                   menu and choose Restart with… to enter a conversation ID with an agent that can continue it (if an \
                   earlier start or restart failed, its error message includes the ID), or Replace starts the session \
                   over. (If you expected Restart here, please send feedback from the Help (?) menu.)";

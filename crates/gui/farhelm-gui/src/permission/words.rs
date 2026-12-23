@@ -160,7 +160,7 @@ const fn guarded_mode(harness: LaunchHarness) -> Option<&'static str> {
         LaunchHarness::Omp => Some(
             "Guarded · OMP write mode\nOMP approves workspace edits on its own and asks before other actions.",
         ),
-        // Antigravity (ACP)'s Guarded is the same auto mode as the TUI's (falling back to the default mode), but
+        // Antigravity (Farhelm)'s Guarded is the same auto mode as the TUI's (falling back to the default mode), but
         // set over the protocol once the agent starts rather than by a flag (R-X38P6). Approval cards and template
         // summaries name a guarded choice for every harness that offers one, so it needs words even before the
         // direct surface exists.
@@ -192,15 +192,15 @@ mod tests {
 
     use super::permission_help;
 
-    /// Why: Antigravity (ACP) is put in Guarded over its protocol rather than by flags, and its Guarded help used to
-    /// carry an empty "Flags:" line in the launcher's hover and the session row's shield description, as if Farhelm had
-    /// lost them. Specified: Guarded help for an agent with no Guarded flags has no "Flags:" paragraph but keeps its
-    /// mode explanation and the caveat; an agent whose Guarded mode is flags still lists them.
+    /// Why: Antigravity (Farhelm) is put in Guarded over its protocol rather than by flags, and its Guarded help used
+    /// to carry an empty "Flags:" line in the launcher's hover and the session row's shield description, as if Farhelm
+    /// had lost them. Specified: Guarded help for an agent with no Guarded flags has no "Flags:" paragraph but keeps
+    /// its mode explanation and the caveat; an agent whose Guarded mode is flags still lists them.
     #[test]
     fn guarded_help_lists_flags_only_when_the_agent_has_them() {
         assert!(
             LaunchHarness::AntigravityAcp.guarded_flags().is_empty(),
-            "premise: Antigravity (ACP) sets Guarded without flags"
+            "premise: Antigravity (Farhelm) sets Guarded without flags"
         );
         let acp = permission_help(
             LaunchHarness::AntigravityAcp,

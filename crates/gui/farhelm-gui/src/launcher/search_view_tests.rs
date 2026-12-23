@@ -1132,11 +1132,11 @@ fn a_tl_row_applies_its_template_and_keeps_the_launch_kind(cx: &mut TestAppConte
     assert_eq!(applied.command.command, "true");
 }
 
-/// The launcher with two templates, `bench-acp` choosing the experimental Antigravity (ACP) and `bench-codex` choosing
-/// Codex, listed in that order, and `tl:bench` typed so the experimental one is the first result and the ordinary one
-/// the second. Removing `bench-acp` then shifts `bench-codex` into the slot it held, which is the live update the two
-/// tests below need: before results were keyed by their choice (R-SAMRN), that shift handed the removed row's hover,
-/// tooltip and pending press to its replacement.
+/// The launcher with two templates, `bench-acp` choosing the experimental Antigravity (Farhelm) and `bench-codex`
+/// choosing Codex, listed in that order, and `tl:bench` typed so the experimental one is the first result and the
+/// ordinary one the second. Removing `bench-acp` then shifts `bench-codex` into the slot it held, which is the live
+/// update the two tests below need: before results were keyed by their choice (R-SAMRN), that shift handed the removed
+/// row's hover, tooltip and pending press to its replacement.
 fn shifted_template_fixture(
     cx: &mut TestAppContext,
 ) -> (farhelm_helm_client::fake::FakeHelm, &mut VisualTestContext) {
@@ -2498,9 +2498,9 @@ fn result_named(cx: &mut VisualTestContext, name: &str) -> Option<String> {
 /// experimental one without ever seeing the warning the chip shows.
 ///
 /// Specified, at 1080 by 900 (the command pane) and at the minimum window size (the popover): typing `antigravity`
-/// lists a result named "Harness: Antigravity (ACP) · Experimental" that paints the word Experimental after its
+/// lists a result named "Harness: Antigravity (Farhelm) · Experimental" that paints the word Experimental after its
 /// words, and a result named "Harness: Antigravity" that paints no badge. Highlighted with Down, where the wide row
-/// also makes room for its Enter cap, the ACP result still paints its badge and "Antigravity (ACP)" whole, so the
+/// also makes room for its Enter cap, the ACP result still paints its badge and "Antigravity (Farhelm)" whole, so the
 /// badge never stands beside a name the row cut away.
 #[gpui::test]
 fn an_experimental_agents_result_is_badged_wide_and_narrow(cx: &mut TestAppContext) {
@@ -2521,7 +2521,7 @@ fn an_experimental_agents_result_is_badged_wide_and_narrow(cx: &mut TestAppConte
             "{layout}: the premise: the command field has focus"
         );
         type_in(cx, "antigravity");
-        let acp = result_named(cx, "Harness: Antigravity (ACP) · Experimental")
+        let acp = result_named(cx, "Harness: Antigravity (Farhelm) · Experimental")
             .unwrap_or_else(|| panic!("{layout}: the ACP result is named with its badge"));
         assert!(
             super::view_tests::shows_badge(cx, &acp),
@@ -2544,7 +2544,7 @@ fn an_experimental_agents_result_is_badged_wide_and_narrow(cx: &mut TestAppConte
         );
         assert!(
             super::view_tests::shows_badge(cx, &acp)
-                && super::view_tests::paints_words_whole(cx, &acp, "Antigravity (ACP)"),
+                && super::view_tests::paints_words_whole(cx, &acp, "Antigravity (Farhelm)"),
             "{layout}: the highlighted ACP result paints its name and badge whole: {:?}",
             super::view_tests::painted_under(cx, &acp)
         );
@@ -2597,10 +2597,10 @@ fn answer_history_and_catalog(
 /// R-W091R, R-KJ5VF). Why this matters: picking a model row chooses its agent type, so an unmarked model row would be a
 /// way to pick the experimental agent past every badge, and the two rows are drawn by separate code in each layout.
 ///
-/// Specified, with Antigravity (ACP) chosen in `/tmp`, a catalog offering the Antigravity model `gemini-4-neon` and a
-/// past Antigravity (ACP) launch with `gemini-old`, at 1080 by 900 and at the minimum window size: typing `gemini`
-/// lists a result for each model whose name ends with " · Experimental" and which paints the whole badge, and the
-/// hover help of each ends with the sentence that explains the badge.
+/// Specified, with Antigravity (Farhelm) chosen in `/tmp`, a catalog offering the Antigravity model `gemini-4-neon` and
+/// a past Antigravity (Farhelm) launch with `gemini-old`, at 1080 by 900 and at the minimum window size: typing
+/// `gemini` lists a result for each model whose name ends with " · Experimental" and which paints the whole badge, and
+/// the hover help of each ends with the sentence that explains the badge.
 #[gpui::test]
 fn an_experimental_agents_models_are_badged_wide_and_narrow(cx: &mut TestAppContext) {
     use super::recents_view_tests::{chosen, history, launched};
@@ -2669,12 +2669,12 @@ fn an_experimental_agents_models_are_badged_wide_and_narrow(cx: &mut TestAppCont
 /// pick, and a past launch's model lost the "past launch" note that says where it came from. Only real glyph widths
 /// say where a line runs out, so this runs on the real text system (R-VE9DD).
 ///
-/// Specified, at the minimum window size with Antigravity (ACP) chosen in `/tmp`, a catalog offering two Antigravity
-/// models whose IDs share a prefix of more than a hundred characters and end in `alpha` and `beta`, and a past
-/// Antigravity (ACP) launch with the same prefix ending in `gamma`: typing `gemini` lists the two catalog models, and
-/// typing on to the past launch's whole ID lists it; each result's words run past one line (the premise: otherwise a tail cut would not show), and each paints a text line
-/// holding its whole ID and one holding its agent suffix ("Antigravity (ACP)", plus "past launch" for `gamma`), both
-/// unclipped, along with the whole badge.
+/// Specified, at the minimum window size with Antigravity (Farhelm) chosen in `/tmp`, a catalog offering two
+/// Antigravity models whose IDs share a prefix of more than a hundred characters and end in `alpha` and `beta`, and a
+/// past Antigravity (Farhelm) launch with the same prefix ending in `gamma`: typing `gemini` lists the two catalog
+/// models, and typing on to the past launch's whole ID lists it; each result's words run past one line (the premise:
+/// otherwise a tail cut would not show), and each paints a text line holding its whole ID and one holding its agent
+/// suffix ("Antigravity (Farhelm)", plus "past launch" for `gamma`), both unclipped, along with the whole badge.
 #[test]
 fn long_experimental_model_ids_stay_whole_in_the_narrow_results() {
     use super::recents_view_tests::{chosen, history, launched};
@@ -2718,8 +2718,8 @@ fn long_experimental_model_ids_stay_whole_in_the_narrow_results() {
             (
                 "gemini",
                 vec![
-                    (&ids[0], "Antigravity (ACP)"),
-                    (&ids[1], "Antigravity (ACP)"),
+                    (&ids[0], "Antigravity (Farhelm)"),
+                    (&ids[1], "Antigravity (Farhelm)"),
                 ],
             ),
             (&past["gemini".len()..], vec![(&past, "past launch")]),
@@ -2752,8 +2752,8 @@ fn long_experimental_model_ids_stay_whole_in_the_narrow_results() {
 /// so a narrow badged template row could cut away the only part that tells two templates apart. Real glyph widths
 /// decide where the line runs out (R-VE9DD).
 ///
-/// Specified, at the minimum window size with templates choosing Antigravity (ACP) whose names share a prefix of more
-/// than a hundred characters and end in `alpha` and `beta`: typing `tl:acp-shared` lists a result for each, each
+/// Specified, at the minimum window size with templates choosing Antigravity (Farhelm) whose names share a prefix of
+/// more than a hundred characters and end in `alpha` and `beta`: typing `tl:acp-shared` lists a result for each, each
 /// result's name runs past one line (the premise), and each paints a text line holding its whole name, unclipped,
 /// along with the whole badge.
 #[test]
@@ -2814,7 +2814,7 @@ fn runs_past_one_line(cx: &mut VisualTestContext, row: &str, words: &str) -> boo
     matches!((words_height, badge_height), (Some(words), Some(badge)) if words > 1.5 * badge)
 }
 
-/// A templates collection holding `acp-review`, which chooses Antigravity (ACP), and `codex-review`, which chooses
+/// A templates collection holding `acp-review`, which chooses Antigravity (Farhelm), and `codex-review`, which chooses
 /// Codex, for the experimental template test.
 fn experimental_templates() -> farhelm_proto::ui_channel::CollectionState {
     templates_choosing(&[
@@ -2856,7 +2856,7 @@ fn templates_choosing(all: &[(&str, LaunchHarness)]) -> farhelm_proto::ui_channe
 /// the template chooses its agent type, and the start column's summary names the agent, so an unmarked row would
 /// name the experimental agent without its badge and offer a way to pick it past every warning.
 ///
-/// Specified, with templates `acp-review` (Antigravity (ACP)) and `codex-review` (Codex): in the wide start column,
+/// Specified, with templates `acp-review` (Antigravity (Farhelm)) and `codex-review` (Codex): in the wide start column,
 /// `launcher-template-acp-review` is named "Template: acp-review · Experimental", paints the whole badge, and its hover
 /// help opens with the sentence explaining it, ahead of the summary whose length the template decides, while `launcher-template-codex-review` is named plainly and paints no
 /// badge. At 1080 by 900 and at the minimum window size, `tl:review` lists "Template: acp-review · Experimental"

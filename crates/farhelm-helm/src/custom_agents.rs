@@ -497,7 +497,7 @@ mod tests {
     /// conflict check) and after it is deleted, and a PUT after the delete still does not recreate it.
     #[farhelm_testtrace::test]
     async fn a_registration_whose_id_became_a_built_in_word_stays_editable() {
-        check_reserved_registration("antigravity-acp", "Antigravity (ACP)").await;
+        check_reserved_registration("antigravity-acp", "Antigravity (Farhelm)").await;
     }
 
     /// The old Grok selector stays reserved. The new selector can collide

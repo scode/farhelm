@@ -308,14 +308,14 @@ rerunning the check.
 
 ### Real agent drift
 
-The `acp_mid_turn_prompt` category uses two Antigravity (ACP) YOLO sessions with two prompts each. It checks that a
+The `acp_mid_turn_prompt` category uses two Antigravity (Farhelm) YOLO sessions with two prompts each. It checks that a
 background command survives the second prompt and that cancelling the new turn stops it.
 
 Run `python3 -B scripts/run-harness-drift.py --category all` on Linux as part of this explicitly requested flow, before
 the sweep. That selects every drift category, including `model_selection`, `acp_base`, `browser_opener` and
 `credential_delivery`. The latter two run in private homes with no login or vendor turns (`browser_opener` checks Codex
 and Claude Code login URLs; `credential_delivery` checks custom-endpoint auth headers against a local HTTP server). The
-bare command runs only the terminal agents' `base` cases. Antigravity (ACP) checks the handshake, a real turn and
+bare command runs only the terminal agents' `base` cases. Antigravity (Farhelm) checks the handshake, a real turn and
 Restart. Both Antigravity integrations share one `agy` update. The runner upgrades each CLI in the live cases to its
 vendor's latest release before running them (`docs/harness-drift-tests.md`, "Upgrading the agents first"). The `base`,
 `wrapper_prefix` and `declared_command` cases each spend two turns per tracked terminal agent to check Restart. Record
