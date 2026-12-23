@@ -350,6 +350,14 @@ cited rule; nothing here is a current rule.
   `session/load` has no effect beyond the warning. So does one dropped while a conversation clear runs, since the
   approved guard covers only a ready session. The maintainer confirmed the guard at triage and the wording at planning
   (2026-12-22). Source: triage outcome `trailing-acp-overlong-tool-call-dropped.md`, plan acp-overlong-tool-call-guard.
+- 2026-12-23 (R-2G0T3): evicting a running tool call past the 256 the driver tracks now starts the lost-tool-state
+  guard. Until then the call was forgotten silently, so a permission request about it passed for one about a new call
+  and could be allowed with only its own short title on screen. The other tracked calls keep their actions, unlike after
+  a gap or a dropped notification, since nothing about them was lost. Format 7 already had this cause, so the saved
+  format does not change. An eviction during a `session/load` replay or while a conversation clear runs does not count:
+  the approved guard covers a live ready session. The maintainer confirmed the guard at triage and the wording at
+  planning (2026-12-22). Source: triage outcome `trailing-acp-max-open-tools-eviction-forgets-action.md`, plan
+  acp-max-open-tools-eviction-guard.
 
 ## Direct-agent timing
 

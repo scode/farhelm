@@ -1,22 +1,5 @@
 # Triage outcomes
 
-## trailing-acp-max-open-tools-eviction-forgets-action.md
-
-- Outcome: `fix spec+code`
-- Assessment: Confirmed on `main` (`649b5362`) by source inspection. Evicting the oldest running call past
-  `MAX_OPEN_TOOLS = 256` (`crates/farhelm-supervisor/src/direct_agent/acp.rs:4027-4053`) removes it from
-  `self.state.calls` without recording that an active call was forgotten, so a later `session/request_permission` treats
-  it as a fresh call with empty details and allows approval.
-- Decision: Maintainer chose "Fix all 4 with a unified lost-tool-state guard + field-by-field parsing" on Q6
-  (`fix spec+code` for this item): engage the unified lost-tool-state guard whenever a running call is evicted past
-  `MAX_OPEN_TOOLS` and document it in `R-2G0T3`.
-- Completion criteria: When `remember_call` (`crates/farhelm-supervisor/src/direct_agent/acp.rs`) evicts a still-running
-  call past `MAX_OPEN_TOOLS`, engage the unified lost-tool-state guard (persisting it across restarts via checkpoint
-  format bump if the unified guard is persisted, per `R-AE47K`) so permission requests for calls not freshly established
-  after eviction are cancelled rather than approved with empty details. Update
-  `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` (`R-2G0T3`) and add unit tests.
-- Execution: planned in `plans/queue/acp-max-open-tools-eviction-guard.md`
-
 ## trailing-acp-permission-ignores-raw-input-meta.md
 
 - Outcome: `fix spec`
