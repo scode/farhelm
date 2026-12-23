@@ -76,3 +76,77 @@ timed.
   history. After both were fixed, a second, narrower review was clean. Comments, the rule history and the changelog were
   then corrected without another review.
 - **Wording review:** skipped, because no text in the app changed.
+
+### Landing
+
+#### What else landed
+
+This plan was one of five that landed together, in this order: link previews that count only once seen whole
+(`tunnel-hint-covered-presentation-wait`, #5996), slash menu clicks after a dropped connection comes back
+(`slash-click-reconnect-presentation`, #5999), the slash menu's "Choose again" note
+(`slash-moved-default-pre-refusal-frame`, #5998), Enter after dictating to a terminal (`terminal-dictation-and-links`,
+#5997), and plain text that screen readers can read (`screen-reader-labels`, #6000).
+
+Two fixes for clicks in this menu came in after this plan was built: #5971, already on main, and the previous plan in
+this landing (#5999). They edit the same code and the same rule as this one. I merged the texts by hand and kept what
+each side says. Clicks have their own checks, and this plan's wait applies to Enter and Tab, so none of them undoes
+another. A click on another command also still works while the note is up. This settles the overlap that the executor's
+report warns about.
+
+#### The landing's review
+
+One reviewer checked the rebased change against the specs and for bugs, and found one thing to fix. The rule history
+said that you had decided all of this change at triage. You decided the case where the agent puts the first command
+back. The executor added the cases with an empty menu. Its report says they follow from your decision and only make the
+check stricter, but you didn't decide them yourself. I corrected the history entry. Nothing in how Farhelm behaves
+changed.
+
+Four more reviewers checked how the five plans and the recent changes on main work together. The first of them didn't
+read everything it was meant to, so three others covered the rest. They found nothing to fix here.
+
+The executor's report still stands, except that its test runs were made before the rebase. The runs under Checks replace
+the passing ones. The runs that show the new tests failing without the fix were not repeated.
+
+#### Leftover
+
+**The first Enter can still send unfinished text.** This happens when the agent withdraws every matching command just
+before the key. It is the open point in the executor's report, and it was so before. I left it for the executor's
+reason: the current rule says that Enter sends the text as typed when no command is highlighted, and changing that is
+your decision. I recommend refusing that Enter too, in one small plan with the open point of the previous plan (#5999).
+
+#### Checks
+
+Checks run now, on Linux, on the round's five plans together. The code that landed is the same as in commit f70b15ad.
+The commits on main have other IDs. The library suites ran just before the landing's two fixes, on commit 45d0da19. The
+app's code there is identical: the fixes changed one entry in the rule history and the setup check of one reference
+picture. The lint and the reference pictures ran on the landed version.
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`, in two halves on two boat
+  sandboxes: 5006 passed in all (runs 2aaf8c43-ec3c-43d5-bc93-a3a4a37fae40 and a9cde7e1-a636-404f-b8d6-26ece3b525dd).
+  The 4 other tests in the suite are ignored by design.
+- The tests of Farhelm's changes to the GUI library,
+  `cargo test --locked --manifest-path vendor/gpui-pre/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test reduce_motion`,
+  on a boat sandbox: 9 passed (run b7f1d5e8-b765-4528-99a0-a0449670ae4e). The patch file for this round's change to that
+  library matches the checked-in code.
+- The supervisor and protocol library suites, `cargo nextest run --locked -p farhelm-supervisor -p farhelm-proto --lib`,
+  on a boat sandbox: 2567 passed (run f6a9b4ff-a873-474e-ae39-4ffcbed81301). The 13 others are ignored by design.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed, on a boat sandbox.
+- `python3 scripts/check-gui-goldens.py`, which compares every scene of the app with its reference picture: all match
+  (run 1eb699cc-dd57-4a5c-8f55-ff5a2f34ba35). An earlier run of some of the scenes (run
+  edbd34fd-908b-4342-bd95-e713d2338258) failed only on the setup check described in the notes for
+  `screen-reader-labels`, before the landing corrected it.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py` and
+  `python3 -B scripts/test-gui-agent.py` passed on the landed version.
+
+Not a clean pass: `dprint check` on the changed Markdown files reports only an older entry in the archive of triage
+decisions. That file's older records are not edited, so it was left alone.
+
+Skipped:
+
+- The helm library suite, the end-to-end tests, the smoke test that drives the real app, and the installer and
+  provisioning tests, because this round changes only the desktop app and its copy of the GUI library.
+- A Mac and a real screen reader. The landing has neither.
+- On-demand CI. Landing does not require it.
