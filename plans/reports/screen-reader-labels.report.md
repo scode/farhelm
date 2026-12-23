@@ -104,3 +104,84 @@ code changed.
   "Things you should know", and no code changed for them. It also noted that update and launch status isn't announced
   although the rules promise it, which is under "Open questions and possible follow-ups".
 - The user-facing text review: clean.
+
+### Landing
+
+#### What else landed
+
+This plan was one of five that landed together, in this order: link previews that count only once seen whole
+(`tunnel-hint-covered-presentation-wait`, #5996), slash menu clicks after a dropped connection comes back
+(`slash-click-reconnect-presentation`, #5999), the slash menu's "Choose again" note
+(`slash-moved-default-pre-refusal-frame`, #5998), Enter after dictating to a terminal (`terminal-dictation-and-links`,
+#5997), and plain text that screen readers can read (`screen-reader-labels`, #6000).
+
+Many changes to the desktop app reached main after this plan was built. None of them adds text that would now be read
+twice or stay silent because of this plan. The plan that adds the sandbox size and billed preparation to the approval
+card still hasn't landed. The rebase had no conflicts.
+
+#### The landing's review
+
+Two reviewers, each with a part of the rules, checked the rebased change against the specs and for bugs. Four more
+reviewers checked how the five plans and the recent changes on main work together. The first of them didn't read
+everything it was meant to, so three others covered the rest. They found nothing to fix here.
+
+The comparison with reference pictures did find something, which the executor couldn't see because it skipped those
+pictures. One launcher picture sets up its scene by checking that a remembered wrapper command is named beside the
+folded "More options" row. This plan made that text part of the row's own name, so the check failed. I changed the check
+to look for the text there. The app itself was right, and looks the same.
+
+The executor's report still stands, except that its test runs were made before the rebase, and the pictures it skipped
+have now been compared. The runs under Checks replace the passing ones. The runs that show the new tests failing without
+the fix were not repeated.
+
+#### Leftover
+
+The executor's report names all of these. The missing trial with a real screen reader is under its "Things you should
+know", the rest under its open questions.
+
+- **Some approval text is still silent, so someone using a screen reader can't check everything they are allowing.** I
+  left it because you decided at planning to leave it for a follow-up. The product rules record it as a known gap, but
+  TODO.md doesn't track it. I recommend a plan for it, as the executor does.
+- **Text that appears or changes on its own is readable, but a screen reader isn't told about it.** I left it because
+  the plan put it out of scope: someone has to decide what may interrupt the user. For two of the cases, update progress
+  and the launch status at the bottom of the window, the rules already promise it. I recommend doing those two first.
+- **Nobody has checked every screen for silent text, or listened to the app with a screen reader.** I left the first
+  because the plan put it out of scope for its size. The second needs a person at a real machine, which the landing
+  doesn't have.
+
+#### Checks
+
+Checks run now, on Linux, on the round's five plans together. The code that landed is the same as in commit f70b15ad.
+The commits on main have other IDs. The library suites ran just before the landing's two fixes, on commit 45d0da19. The
+app's code there is identical: the fixes changed one entry in the rule history and the setup check of one reference
+picture. The lint and the reference pictures ran on the landed version.
+
+- The whole desktop app library suite, `cargo nextest run --locked -p farhelm-gui --lib`, in two halves on two boat
+  sandboxes: 5006 passed in all (runs 2aaf8c43-ec3c-43d5-bc93-a3a4a37fae40 and a9cde7e1-a636-404f-b8d6-26ece3b525dd).
+  The 4 other tests in the suite are ignored by design.
+- The tests of Farhelm's changes to the GUI library,
+  `cargo test --locked --manifest-path vendor/gpui-pre/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test reduce_motion`,
+  on a boat sandbox: 9 passed (run b7f1d5e8-b765-4528-99a0-a0449670ae4e). The patch file for this round's change to that
+  library matches the checked-in code.
+- The supervisor and protocol library suites, `cargo nextest run --locked -p farhelm-supervisor -p farhelm-proto --lib`,
+  on a boat sandbox: 2567 passed (run f6a9b4ff-a873-474e-ae39-4ffcbed81301). The 13 others are ignored by design.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed, on a boat sandbox.
+- `python3 scripts/check-gui-goldens.py`, which compares every scene of the app with its reference picture: all match
+  (run 1eb699cc-dd57-4a5c-8f55-ff5a2f34ba35). An earlier run of some of the scenes (run
+  edbd34fd-908b-4342-bd95-e713d2338258) failed only on the setup check described in the notes for
+  `screen-reader-labels`, before the landing corrected it.
+- `cargo fmt --all --check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/spec-for check`, `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py` and
+  `python3 -B scripts/test-gui-agent.py` passed on the landed version.
+
+Not a clean pass: `dprint check` on the changed Markdown files reports only an older entry in the archive of triage
+decisions. That file's older records are not edited, so it was left alone.
+
+Skipped:
+
+- The helm library suite, the end-to-end tests, the smoke test that drives the real app, and the installer and
+  provisioning tests, because this round changes only the desktop app and its copy of the GUI library.
+- A Mac and a real screen reader. The landing has neither.
+- On-demand CI. Landing does not require it.
