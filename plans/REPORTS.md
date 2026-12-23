@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`slash-moved-default-pre-refusal-frame`](reports/slash-moved-default-pre-refusal-frame.report.md) landed 2026-12-23 in #5998: Check frame.refusals via Slash::shown_again in moved_default_held and in_view so a moved-default refusal never retires on a pre-refusal frame, and update R-51AQN and R-P8XKC.
 - [`terminal-dictation-and-links`](reports/terminal-dictation-and-links.report.md) landed 2026-12-23 in #5997: Keep Enter back for text the user is composing when dictation audio is handed over for upload.
 - [`screen-reader-labels`](reports/screen-reader-labels.report.md) landed 2026-12-23 in #6000: Make plain labels readable by screen readers by default, including who is asking and Farhelm's own words on approval cards.
 - [`non-strict-loopback-mac-refusal`](reports/non-strict-loopback-mac-refusal.report.md) landed 2026-12-23 in #6009: Key macOS loopback locality gating, remote-host disclosure, and Cmd-click refusal off the parsed host (covering >4096-byte, port-0, and non-strict OSC 8 loopback links), keeping non-strict OSC 8 links clickable with full protection (Option A).
