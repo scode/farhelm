@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`config-bundle-unpack-oom-cap`](reports/config-bundle-unpack-oom-cap.report.md) landed 2026-12-22 in #5969: Wrap GzDecoder in config_bundle::unpack() with a bounded Read adapter failing with InvalidData -> Malformed past member caps plus framing overhead, and reject PAX/GNU extended headers.
 - [`slash-menu-click-unshown-frame`](reports/slash-menu-click-unshown-frame.report.md) landed 2026-12-23 in #5971: Require Slash::press to match Slash::presented against Slash::drawn (draft, rows, and scroll offset) and update R-51AQN.
 - [`guarded-clear-gap-fail-closed`](reports/guarded-clear-gap-fail-closed.report.md) landed 2026-12-23 in #5964: Make AcpDriver::clear_cut_short fail closed unconditionally on lost output after session/new opens a new conversation for a Guarded launch, and update R-BWGME and R-3CZP5.
 - [`bulk-replace-direct-agent-snapshot`](reports/bulk-replace-direct-agent-snapshot.report.md) landed 2026-12-23 in #5967: Add a single-lock snapshot helper on DirectAgentHandle and an entry_info_with_direct helper so check_bulk_replace cannot split-read direct-agent status and conversation.
