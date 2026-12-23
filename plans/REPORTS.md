@@ -2,7 +2,6 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
-- [`recipe-claude-legacy-credential-cleanup`](reports/recipe-claude-legacy-credential-cleanup.report.md) landed 2026-12-23 in #5986: Update apply_agent_environment's sync_file gate so unknown on-disk Claude or Codex launch slots always reconcile even when a failed legacy settings cleanup withholds that agent's stamp.
 - [`act-on-shown-frame`](reports/act-on-shown-frame.report.md) landed 2026-12-23 in #5988, #5991, #5994: Make every question wait until it is on screen, start Uninstall, host setup and sandbox creation on Cancel, guard the six switches in a host's settings, and leave a host alone when a marked Stop and suspend target drops out.
 - [`tunnel-hint-covered-presentation-wait`](reports/tunnel-hint-covered-presentation-wait.report.md) landed 2026-12-23 in #5996: Clear awaiting_presentation in disclosure::witnessed only after a presented frame where the panel fit and was uncovered, re-arming whenever clipped or covered.
 - [`slash-click-reconnect-presentation`](reports/slash-click-reconnect-presentation.report.md) landed 2026-12-23 in #5999: Track connection identity on Slash::presented in SlashMenu::recorder so post-reconnect slash clicks wait for presentation, removing the drawn-only R-5NHH8 caveat.
