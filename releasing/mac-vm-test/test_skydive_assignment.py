@@ -31,6 +31,12 @@ class Assignment(unittest.TestCase):
         self.assertEqual(re.findall(r'/Users/first/(?:trial|p2)/(\w+)', routine),
                          ['feed' if 'p2-feedback-send' in keys else 'install'])
         self.assertIn('click the matching panel button', routine)
+        # A silent transport loss and an accepted but delayed operation can
+        # look the same. Only the panel's positive rejection permits another press.
+        self.assertIn('newly changes its button', routine)
+        self.assertIn('“Not sent ·” with the same step, without Busy', routine)
+        self.assertIn('Stop on a second rejection', routine)
+        self.assertIn('An unchanged button alone is not proof of rejection', routine)
         self.assertNotIn('in guest Terminal and require', routine)
         for token in ('current-id', 'test-window', 'Reply once', 'title and focus', 'authentication',
                       'Window menu', 'unrelated windows', 'Never grant permissions or sign in',

@@ -6,25 +6,32 @@ import Foundation
 /// a double-click can arrive after a fast probe has already returned.
 /// A delayed mouse-up from a busy or superseded offer must do nothing.
 struct Click {
+    /// Only a complete click on the current offer can prove a rejection.
+    /// A stale mouse-up tells us nothing about the command on screen.
+    enum Outcome { case ignore, filtered, send }
     private var armedAt = Double.infinity
-    private var down = false
+    private var down = Outcome.ignore
     private var distinctAfter = 0.0
 
     mutating func arm(at time: Double) {
         armedAt = time
-        down = false
+        down = .ignore
     }
 
-    mutating func press(at time: Double, count: Int, interval: Double) {
+    mutating func press(at time: Double, count: Int, interval: Double, plain: Bool = true) {
         // Even two events delivered as separate single clicks mustn't
         // advance two frames at double-click speed.
-        down = count == 1 && time > armedAt && time > distinctAfter
+        if !(time > armedAt) {
+            down = .ignore
+        } else {
+            down = plain && count == 1 && time > distinctAfter ? .send : .filtered
+        }
         distinctAfter = max(distinctAfter, time + interval)
     }
 
-    mutating func release(inside: Bool) -> Bool {
-        defer { down = false }
-        return down && inside
+    mutating func release(inside: Bool) -> Outcome {
+        defer { down = .ignore }
+        return inside ? down : .ignore
     }
 }
 
@@ -33,22 +40,29 @@ struct Click {
 var click = Click()
 click.press(at: 1, count: 1, interval: 0.5)
 click.arm(at: 2)
-precondition(!click.release(inside: true)) // busy at mouse-down
+precondition(click.release(inside: true) == .ignore) // busy at mouse-down
 click.press(at: 1.5, count: 1, interval: 0.5)
-precondition(!click.release(inside: true)) // queued before the new label
+precondition(click.release(inside: true) == .ignore) // queued before the new label
 click.press(at: 3, count: 1, interval: 0.5)
-precondition(click.release(inside: true))
-precondition(!click.release(inside: true))
+precondition(click.release(inside: true) == .send)
+precondition(click.release(inside: true) == .ignore)
 click.arm(at: 3.1)
 click.press(at: 3.2, count: 1, interval: 0.5)
-precondition(!click.release(inside: true))
+precondition(click.release(inside: true) == .filtered) // single click too soon on the next step
 click.press(at: 3.8, count: 2, interval: 0.5)
-precondition(!click.release(inside: true))
+precondition(click.release(inside: true) == .filtered) // OS-reported double click
+click.press(at: 4.4, count: 1, interval: 0.5)
+precondition(click.release(inside: true) == .send) // distinct click on the still-pending offer
 click.press(at: 4.5, count: 1, interval: 0.5)
 click.arm(at: 5)
-precondition(!click.release(inside: true)) // stale press
+precondition(click.release(inside: true) == .ignore) // stale filtered press
+click.press(at: 5.1, count: 1, interval: 0.5, plain: false)
+precondition(click.release(inside: true) == .filtered) // modified click
 click.press(at: 6, count: 1, interval: 0.5)
-precondition(!click.release(inside: false))
+precondition(click.release(inside: false) == .ignore)
+click.press(at: 7, count: 1, interval: 0.5)
+click.arm(at: 7.1)
+precondition(click.release(inside: true) == .ignore) // valid press, but on the previous offer
 #else
 import AppKit
 
@@ -68,14 +82,21 @@ final class Button: NSButton {
 
     override func mouseDown(with event: NSEvent) {
         let plain = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
-        click.press(at: event.timestamp, count: isEnabled && plain ? event.clickCount : 0,
-                    interval: NSEvent.doubleClickInterval)
+        click.press(at: event.timestamp, count: event.clickCount,
+                    interval: NSEvent.doubleClickInterval, plain: isEnabled && plain)
     }
 
     override func mouseUp(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if click.release(inside: bounds.contains(point)) && isEnabled {
-            sendAction(action, to: target)
+        let outcome = click.release(inside: bounds.contains(point))
+        guard isEnabled, let panel = window as? Panel else { return }
+        switch outcome {
+        case .send:
+            panel.pressed(self)
+        case .filtered:
+            panel.filtered(self)
+        case .ignore:
+            break
         }
     }
 }
@@ -110,8 +131,6 @@ final class Panel: NSPanel {
             contentView!.addSubview(item)
         }
         for button in [run, terminal, move] {
-            button.target = self
-            button.action = #selector(pressed(_:))
             button.bezelStyle = .rounded
         }
         terminal.title = "Use Terminal"
@@ -148,7 +167,18 @@ final class Panel: NSPanel {
         }
     }
 
-    @objc func pressed(_ button: Button) {
+    /// Keep the previous receipt visible. Only the pending command button
+    /// gets this indication. Both submit and show replace its title, so the
+    /// indication cannot survive a dispatch or cross an offer boundary.
+    func filtered(_ button: Button) {
+        guard button === run, let offer = pending else { return }
+        run.title = "Not sent · " + offer.label
+        display()
+    }
+
+    /// Dispatch directly from the checked mouse-up. Native button actions
+    /// (including programmatic activation) are never an input route.
+    func pressed(_ button: Button) {
         if button === move {
             changeCorner()
         } else if let offer = pending {

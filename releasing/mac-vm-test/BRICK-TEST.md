@@ -205,6 +205,9 @@ six exchanges. Count the initial absolute helper in each assignment, including t
 the operator triggers installation, upgrade, restart and relaunch. Verify the assignment ID, guest focus and next label.
 Move the panel between corners as needed. Stop if it takes focus, disappears, requests permission or leaves a result
 uncertain. Only switch to Terminal at an idle, known boundary via the explicit handover in the assignment.
+The panel filters modified and rapid clicks even across a step change. Only a new “Not sent ·” on the same
+command with no Busy allows one further click after two seconds as directed in the assignment. Never infer a
+rejection from silence or repeat the product action.
 
 | Assignment               | Previous Terminal commands | Planned Terminal commands | Planned panel clicks |
 | ------------------------ | -------------------------: | ------------------------: | -------------------: |
