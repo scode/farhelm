@@ -21,10 +21,10 @@ Bucket uncertainty (`high`/`other`): placed in `high` under the unattended bucke
 `other` because Escape only retracts to the editor/history or cancels a turn without losing persisted user-owned work or
 crossing a security boundary.
 
-Partial coverage: `review_feedback_queue/trailing-parked-direct-agent-keeps-armed-state.md` already covers
-`tab_hidden()` and `SessionPane::park` leaving `escape_frame` armed across tab/session switches. This item records the
-uncovered remainder introduced or left open around `#5607`: missing connection identity across supervisor-restart queue
-ID resets, `stream_changed()` never clearing `escape_frame`, and `render()` capturing `escape_frame` while covered by
+Partial coverage: `escape_frame` staying armed across tab and session switches (`tab_hidden()` and `SessionPane::park`)
+was a separate item, `trailing-parked-direct-agent-keeps-armed-state.md`, and is fixed. This item records the uncovered
+remainder introduced or left open around `#5607`: missing connection identity across supervisor-restart queue ID resets,
+`stream_changed()` never clearing `escape_frame`, and `render()` capturing `escape_frame` while covered by
 `chrome::reconnect_card` or `chrome::inert_scrim`.
 
 ### escape_frame omits connection identity and stays armed behind reconnect_card and inert_scrim
@@ -74,8 +74,7 @@ GPUI tests verifying Escape before the first presented frame after (a) a reconne
 
 Fix: pass `self.connection` as the `offer` to `self.escape_frame.capture(newest, self.connection, window)`, clear
 `self.escape_frame.clear()` in `stream_changed()`, `set_inert(true)`, and `render()` whenever
-`self.inert || self.reconnecting() || !self.live` (and coordinate `tab_hidden()` / `SessionPane::park` with
-`trailing-parked-direct-agent-keeps-armed-state.md`).
+`self.inert || self.reconnecting() || !self.live`. `tab_hidden()`, which `SessionPane::park` calls, already clears it.
 
 ### Provenance
 

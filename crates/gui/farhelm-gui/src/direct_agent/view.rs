@@ -1701,7 +1701,7 @@ pub struct DirectAgentView {
     /// The newest waiting prompt each render drew (`None` with none drawn), which an empty editor's Escape acts on once
     /// that frame is on screen, not merely drawn (R-TS3VJ, [`DirectAgentView::escape`]). The same newest prompt drawn
     /// again keeps its snapshot, so streaming output never makes Escape wait for a frame; a change of the newest
-    /// prompt, or the queue emptying, starts a new one.
+    /// prompt, the queue emptying, or a return from out of view ([`DirectAgentView::tab_hidden`]) starts a new one.
     escape_frame: ActionFrame<Option<EscTarget>>,
     /// Drafts the user cleared with Ctrl+C or left behind by ending a history walk, and prompts handed back that found
     /// the editor holding a draft, oldest first, for the prompt history ([`Kept`]). It lives and dies with the view;
@@ -2016,8 +2016,12 @@ impl DirectAgentView {
     ///
     /// Disarm the ask bar for the same reason: nothing draws it while hidden, so no draw could notice it is gone, and
     /// its guard would run out off screen (R-K1HWE).
+    ///
+    /// Forget what Escape was shown too. The returning frame usually has the same newest prompt, or none, and would
+    /// reuse that record as already on screen, so a press could act before the frame is shown (R-DBDAA, R-TS3VJ).
     pub(crate) fn tab_hidden(&mut self, cx: &mut Context<Self>) {
         self.disarm_ask();
+        self.escape_frame.clear();
         self.cancel_voice(cx);
         self.cancel_gesture(cx);
         self.tables.dragged = None;
@@ -3656,8 +3660,9 @@ impl DirectAgentView {
             }
             // No queue on screen, and none waiting unseen: the press is an interrupt, if there is a turn to stop.
             Some(None) if self.waiting_target().is_none() => self.cancel_turn(),
-            // Nothing drawn yet, the latest frame is not on screen, the newest prompt shown is still on its way, or a
-            // prompt was queued since: what the user saw is unknown, gone or not the supervisor's to take back yet.
+            // Nothing drawn yet or since the surface was hidden, the latest frame is not on screen, the newest prompt
+            // shown is still on its way, or a prompt was queued since: what the user saw is unknown, gone or not the
+            // supervisor's to take back yet.
             _ => true,
         };
         cx.notify();

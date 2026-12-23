@@ -156,6 +156,8 @@ still counts as user input (R-KAMR0, R-8XZ82). There is no retry on a later even
 enforced_by: test:tests.rs::escape_retracts_the_newest_queued_prompt_before_it_cancels_the_turn,
 test:tests.rs::escape_aimed_at_a_queued_prompt_that_went_meanwhile_does_not_interrupt,
 test:tests.rs::escape_takes_back_only_the_newest_prompt_on_screen,
+test:tests.rs::escape_waits_for_a_returning_surface_to_be_shown,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::escape_waits_for_a_parked_surface_to_be_shown_again,
 test:tests.rs::escape_over_a_prompt_still_on_its_way_does_nothing,
 test:tests.rs::escape_with_chips_or_an_upload_and_nothing_queued_still_cancels,
 test:tests.rs::a_retracted_prompt_returns_with_its_attachments,

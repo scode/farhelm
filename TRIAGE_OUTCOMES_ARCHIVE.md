@@ -60758,3 +60758,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `kqqquuwl`, bookmark
   `plan/add-host-sandbox-skip-size-spec/01-add-host-skip-size-spec`,
   [#5979](https://github.com/scode/farhelm/pull/5979/changes).
+
+## trailing-parked-direct-agent-keeps-armed-state.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed on `main` (`649b5362`) for the two remaining sub-parts (`rendered_ask` and `escape_frame`; the
+  third sub-part about link gestures on park was already fixed when `SessionPane::park` began calling `tab_hidden`).
+  `DirectAgentView::tab_hidden` (`crates/gui/farhelm-gui/src/direct_agent/view.rs:1836-1843`) does not clear
+  `escape_frame` or reset `rendered_ask`, allowing Escape to act before the returned-to frame paints and letting
+  `rendered_ask` stay armed across tab switches and parking (the `rendered_ask` half overlaps
+  `trailing-ask-bar-guard-arms-while-covered.md`).
+- Decision: Maintainer chose "Fix all 5" on Q1 (`fix code` for this item): clear `escape_frame` on `tab_hidden` / park,
+  and reset `rendered_ask` alongside `trailing-ask-bar-guard-arms-while-covered.md`.
+- Completion criteria: Clear `self.escape_frame.clear()` in `DirectAgentView::tab_hidden` (and reset `self.rendered_ask`
+  presentation/guard state per `trailing-ask-bar-guard-arms-while-covered.md` if not already done by that PR), and add
+  GPUI tests verifying Escape cannot cancel a running turn or retract a queued prompt before the returned-to frame is
+  presented after tab switch or session park.
+- Execution: Fixed as decided. Change `yovpwykm`, bookmark
+  `plan/parked-direct-agent-escape-disarm/01-parked-escape-disarm`,
+  [#5992](https://github.com/scode/farhelm/pull/5992/changes).
