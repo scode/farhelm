@@ -12,7 +12,8 @@ to repeat after the visual redesign.
 
 **Resumed 2026-12-22 for [compact work groups](#compact-work-groups).** Use the
 [approved work group mockup](https://snippets.scode.org/s/farhelm-work-groups/) as the authority for that interaction.
-Keep the combined Mac walkthrough before Codex. This step can proceed now.
+Apply the later [pinned timing decision](#elapsed-time-beside-the-spinner) to the activity line. Keep the combined Mac
+walkthrough before Codex. This step can proceed now.
 
 For the rest of the pane use [the animated turn](https://snippets.scode.org/s/agent-turn/) as the visual target. The
 decisions here take precedence over the demo. Keep pinned children deferred on Antigravity and omit child history. The
@@ -260,14 +261,15 @@ any further conflict instead of silently choosing the older mock or hiding infor
 
 #### Scope and order
 
-Plan **one Immediate item in one sitting**, one executable plan with a short ordered PR stack. This is a desktop
-projection of the existing stream for Antigravity in the Farhelm interface. The shared view should work for future
-harnesses. No adapter, protocol, durable history, prompt, model instruction, terminal interface, global verbosity
-toggle, child integration or redraw architecture change. No dependency on the rename or the Mac walkthrough. Before
-claiming files check intervening prompt, table, recovery and transcript changes. Order overlapping row or fold work
-rather than developing two replacements for the same layout. In particular, if `direct-agent-prompt-ids` is still
-pending, put this plan after it. Preserve its prompt identity, queue and reconnect handling. Check the landed gap guard
-and lone-CR handling when refreshing the fixtures. Don't make the feature depend on unrelated slash menu work.
+Plan this alongside [pinned timing](#elapsed-time-beside-the-spinner) as two separate plans, work groups first. Use one
+executable plan with a short ordered PR stack for grouping. This is a desktop projection of the existing stream for
+Antigravity in the Farhelm interface. The shared view should work for future harnesses. No adapter, protocol, durable
+history, prompt, model instruction, terminal interface, global verbosity toggle, child integration or redraw
+architecture change. No dependency on the rename or the Mac walkthrough. Before claiming files check intervening prompt,
+table, recovery and transcript changes. Order overlapping row or fold work rather than developing two replacements for
+the same layout. In particular, if `direct-agent-prompt-ids` is still pending, put this plan after it. Preserve its
+prompt identity, queue and reconnect handling. Check the landed gap guard and lone-CR handling when refreshing the
+fixtures. Don't make the feature depend on unrelated slash menu work.
 
 1. **Characterize the stream and capture the baseline.** Extend the fake session and real renderer scenes in
    `crates/gui/farhelm-gui/src/goldens/direct_agent.rs`. Use the same deterministic input for the before and after
@@ -541,6 +543,109 @@ turn's existing header information, including plan progress. Don't repeat the ac
 Reconcile the sticky header in `CONTRACT/direct-agents.md` and R-F20D9 with this placement during implementation. Check
 motion in the running desktop pane. Hold back the first update, pause again after a thought and scroll a long command
 offscreen. A still image can't establish that the indicator keeps moving.
+
+### Elapsed time beside the spinner
+
+**Decision.** The right-aligned turn clock is too easy to miss. Move that same total immediately after the status. After
+five seconds also show how long the selected tool call has been open. This is the one change to the pinned line in the
+[work group reference](https://snippets.scode.org/s/farhelm-work-groups/). It overrides the clock placement and spelling
+in both animations. The [work group plan](#compact-work-groups) still governs the transcript.
+
+#### Target frames
+
+Read each line as a separate frame of the one line above the editor. Put the turn total immediately after Working in
+quieter legible text. During an approval label it explicitly as turn time. Keep it out of the flexible action title. No
+duplicate clock at the right edge.
+
+```text
+⠋ Sending
+⠙ Working (0s)
+⠹ Working (12s) · Thinking
+⠸ Working (1m 5s) · run cargo test
+⠼ Working (1m 6s) · run cargo test (6s)
+⠴ Working (1m 38s) · run cargo test (38s) (+2 more) · plan 3/7
+◆ Waiting for your answer · turn 1m 42s · plan 3/7
+⠦ Working (2m 5s) · run cargo test (1m 5s) · plan 3/7
+● Ready
+```
+
+- Use the existing phase priority, dot motion and reduced-motion indicator. Always show the known total on the ready
+  agent's open turn, including plain Working, Thinking, tools and permission waits. Start at the actual turn start.
+  Include waits and parallel work once. A queued prompt doesn't reset it. Sending has no clock. A permission request
+  between turns keeps its own ask-bar wait and has no turn total. Preserve setup, disconnect, exit and recovery states.
+  Remove both live times when the turn ends.
+- For Thinking and tools, prefix the existing action with `Working (total) · `. Follow the selected tool title
+  immediately with the optional call time, then the parallel count and plan. If the total is unavailable use
+  `Working · run …`. Never put an unlabeled call time in the total's position. With no action omit the separator. Omit
+  the entire turn-time field if unknown, including the word “turn” while waiting. Keep the spinner, status, total and
+  action together on the left.
+- Format both durations as whole seconds, floored, with unit letters, single spaces, no padding and no wrapping. Use
+  `0s`, `59s`, `1m 0s`, `1m 5s`, `1h 0m 0s`, `1h 0m 5s`, `1h 2m 3s`, `25h 0m 0s`. Keep lower units. Keep this formatter
+  local to the pinned line. Leave transcript durations, age hovers, drawers, approval waits, voice and other clocks as
+  specified elsewhere. No new hover, breakdown, estimates of inference time or counters.
+- Show the optional suffix when the displayed whole seconds exceed five. At 5,999 ms omit it. At 6,000 ms show `(6s)` on
+  the next draw. Use the selected unfinished call's original observed start. This includes time pending and awaiting
+  approval. It isn't a measure of CPU time or proof of execution. Hide the action and its suffix while waiting for
+  approval. On resumption recompute from the retained start. Don't time the label, individual output chunks, silence,
+  Thinking or Working. Those states have no independent reliable start.
+
+#### Data and rendering
+
+Plan this in the same sitting as compact work groups, as a separate small plan after that one if both are pending. They
+touch the same view and contracts. No dependency on new harness support. One implementation PR should cover the UI,
+rules, tests, visual evidence and changelog. Keep this desktop-only.
+
+1. In `crates/gui/farhelm-gui/src/direct_agent/transcript.rs`, reuse `Transcript::operation` unchanged for selection.
+   Expose the chosen `ToolCall`'s optional start through a narrow accessor. No extra scan or activity history. Repeated
+   reports and title changes keep the start. A newer report can switch the selected call. Recompute immediately, even
+   for identical titles. The suffix can jump or disappear as parallel calls exchange priority. Never hold the old timer
+   beside a new selection or change which action is reported to stabilize the clock. When it finishes, the next selected
+   call uses its own start. A call carried across prompts can be older than the current turn. Never clamp its age to the
+   turn or sum concurrent calls.
+2. In `view.rs`, share the underlying elapsed duration calculation with `elapsed` and `running_for` before formatting.
+   Use one frame's `drawn_at` and the existing live-stream gate. Omit missing or zero starts and invalid viewer time. A
+   future start saturates at zero. On replay use only retained observations. Never start a timer at attach. Honor
+   `OutputLost`, `TurnUncertain` and gap handling. A fresh update can restore a tool label without restoring its lost
+   start. Keep an uncertain turn total absent. A new independently dated tool after loss may show its own age if the
+   drawer can. A call first seen complete has no live suffix.
+3. Carry distinct status, action, total, optional call age, other-call count and plan through `ActivityLine`,
+   `activity_state` and `activity_line`. Keep host strings escaped and separate from app text. Give each visible time a
+   separate on-demand accessible label identifying turn or current tool and its value. Preserve the stable parent name,
+   turn number, full action and counts. Never announce ticks or disturb editor focus or approval guards.
+4. Use the existing single shared seconds subscription. A selected dated call needs it even **before** the threshold
+   when the turn is uncertain and its drawer is hidden. Don't rely on spinner pulses or visible drawer rows for that
+   tick. Keep normal hidden, parked, retired and reactivation behavior. No new timer, transcript generation change,
+   layout of hidden output, scroll movement or unread increment per tick.
+5. In the current-frame width calculation reserve the status, total, other-call count, plan and a readable action
+   prefix. Ellipsize a long title within its slot. If necessary shorten tool mode to `⠹ (1m 5s) · run … (6s)` or waiting
+   to `◆ Waiting · turn 1m 42s`. Keep the full accessible name. Omit the optional call age only after that, before using
+   the existing bounded text-size fallback. Budget the widest digits within the current units when choosing a variant so
+   every change of seconds doesn't toggle the layout. Use actual text without padding. Keep a single fixed-height line
+   and the total near the indicator at 320 px. Measure the rendered suffixes including spaces, hour transitions and
+   separators. Don't let the time clip behind a long host title.
+
+Reconcile the pinned-line wording in `CONTRACT/direct-agents.md` (R-P2FZ3, R-3WY57) and the direct-agent GUI contract
+(R-F20D9, including its clock-format rule). Keep the timing evidence, freshness, ticker and accessibility contracts.
+Update the corresponding summaries and enforcement links with the behavior. No protocol changes or new provider
+assumptions.
+
+#### Acceptance checks
+
+- With a controlled clock check the exact frames above, the five-second boundary on both sides, exact minutes, hours,
+  multi-day totals, future and absent starts. Check seconds continue without events with the group closed and reduced
+  motion on. Verify no extra subscription, announcements or transcript invalidation.
+- Exercise two parallel same-title calls, a repeated start, body and title updates, a selected call finishing, approval
+  and withdrawal inside and between turns, steering, a carried call older than the turn, loss followed by an update and
+  a new call, trimmed snapshots, live reattach, hidden view returning, Restart and every terminal state. Assert which
+  times disappear as well as which survive.
+- In `tests.rs`, replace the right-edge and colon assertions in
+  `the_activity_line_reserves_room_for_the_count_clock_and_plan` with adjacency and non-overlap checks. Update
+  `elapsed_work_and_reply_age_are_readable_without_announcing_ticks` for the new pinned label only. Verify both clock
+  labels with an open tool drawer, a one-hour wait with plan progress and the 59–61s transition at the fit boundary.
+  Compare the real rendered pane before and after at 1020 and 320 px, normal and maximum text sizes. Assert the total
+  sits immediately after the status even at wide widths. Check plan and parallel counts, long and wide host text, empty
+  titles, visibility at threshold, resizing, waiting with a draft and recording, and both work group fold states. Record
+  frames and transition evidence in the report. Use synthetic events, no paid turns.
 
 ### Redraw CPU on long conversations
 
