@@ -159,6 +159,47 @@ fn ensure(
     })
 }
 
+/// Spec: preparing a built snapshot is refused as a conflict, before any
+/// installation starts, when a configuration import commits while the
+/// preparation reads the API key and SSH access. An import that was refused
+/// does not stop it.
+///
+/// Why: a preparation bills a sandbox with the key it read, which the import
+/// may have cleared, and records its snapshot in whatever recipe has the name.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn an_import_committed_while_a_preparation_reads_its_inputs_refuses_it() {
+    use crate::environment::build::with_import_during;
+    let (f, preparer, frozen) = preparation_fixture().await;
+    let ops = f.api.ops().len();
+    let refused = with_import_during(
+        &f.builds,
+        true,
+        f.builds
+            .start_preparation(RECIPE, &frozen, Arc::clone(&f.events)),
+    )
+    .await
+    .map(|_| ())
+    .expect_err("the preparation read its key before the import committed");
+    assert_eq!(
+        crate::error_kind(&refused),
+        farhelm_proto::ErrorKind::Conflict,
+        "{refused:#}"
+    );
+    assert!(f.builds.registry().preparing.is_empty());
+    assert_eq!(f.api.ops().len(), ops, "nothing reached Tensorlake");
+
+    with_import_during(
+        &f.builds,
+        false,
+        f.builds
+            .start_preparation(RECIPE, &frozen, Arc::clone(&f.events)),
+    )
+    .await
+    .expect("a refused import replaced nothing");
+    ensure(&f, &frozen).await.unwrap().unwrap();
+    assert_eq!(preparer.calls.load(Ordering::SeqCst), 1);
+}
+
 /// Concurrent consumers subscribe to one installation; the resulting fresh
 /// record is reused without billed API calls or another progress wait.
 #[farhelm_testtrace::test(start_paused = true)]

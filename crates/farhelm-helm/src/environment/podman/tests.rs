@@ -1419,6 +1419,54 @@ async fn a_second_ssh_route_cannot_list_or_delete_a_recorded_container_as_an_orp
     );
 }
 
+/// Spec: at a container host, a Rebuild and a launch's own preparation are
+/// both refused with a 409 when a configuration import commits after they
+/// begin and before their job is registered, although the import has finished
+/// by then. Neither registers a job or runs a Podman command. A Rebuild that
+/// overlapped a refused import is admitted.
+///
+/// Why: the Rebuild carries the recipe it read before the import, and would
+/// record its images in the imported recipe of the same name. The kind
+/// matters too: without one the route answers 500, as if Farhelm had failed.
+#[farhelm_testtrace::test]
+async fn an_import_committed_before_place_work_is_admitted_refuses_it() {
+    use crate::environment::build::with_import_during;
+    let (_directory, provider, commands, place) = fixture().await;
+    let builds = provider.0.builds.clone();
+    let events = Arc::new(crate::feed::FleetEvents::new());
+    let (recipe, _) = provider
+        .0
+        .store
+        .tensorlake_recipe_row("dev")
+        .await
+        .unwrap()
+        .unwrap();
+    let at = Place::PodmanHost(place);
+    let rebuild = provider.rebuild_recipe("dev", at, events.clone());
+    let rebuild = with_import_during(&builds, true, rebuild).await;
+    let progress = super::failure_tests::Progress::default();
+    let launch = provider.ensure_prepared("dev", &recipe, at, events.clone(), &progress);
+    let launch = with_import_during(&builds, true, launch).await.map(|_| ());
+    for refused in [rebuild, launch] {
+        let refused = refused.expect_err("the import committed first");
+        assert_eq!(
+            crate::http_error(refused).status(),
+            axum::http::StatusCode::CONFLICT
+        );
+    }
+    assert!(builds.podman_job("dev", place).is_none());
+    assert_eq!(
+        commands.model.lock().unwrap().commands,
+        Vec::<Vec<String>>::new()
+    );
+
+    let rebuild = provider.rebuild_recipe("dev", at, events);
+    with_import_during(&builds, false, rebuild)
+        .await
+        .expect("a refused import replaced nothing");
+    assert!(builds.podman_job("dev", place).is_some());
+}
+
 /// Catalog deletion closes the same registry used by lazy preparation and
 /// Rebuild. Cancellation waits for an admitted command boundary instead of
 /// aborting a task while its provider mutation may still be running.
@@ -1434,6 +1482,7 @@ async fn shared_admission_joins_lazy_work_and_deletion_waits_for_its_boundary() 
             "dev",
             place,
             false,
+            builds.import_generation(),
             events.clone(),
             move |_, cancel| async move {
                 entered.send(cancel.clone()).unwrap();
@@ -1445,9 +1494,14 @@ async fn shared_admission_joins_lazy_work_and_deletion_waits_for_its_boundary() 
         .unwrap();
     let cancelled = at_boundary.await.unwrap();
     let joined = builds
-        .start_podman("dev", place, false, events.clone(), |_, _| async {
-            panic!("joined work must not start another task")
-        })
+        .start_podman(
+            "dev",
+            place,
+            false,
+            builds.import_generation(),
+            events.clone(),
+            |_, _| async { panic!("joined work must not start another task") },
+        )
         .unwrap();
     assert!(
         first.same_channel(&joined),
@@ -1455,18 +1509,28 @@ async fn shared_admission_joins_lazy_work_and_deletion_waits_for_its_boundary() 
     );
     assert!(
         builds
-            .start_podman("dev", place, true, events.clone(), |_, _| async {
-                panic!("Rebuild cannot join a lazy task")
-            })
+            .start_podman(
+                "dev",
+                place,
+                true,
+                builds.import_generation(),
+                events.clone(),
+                |_, _| async { panic!("Rebuild cannot join a lazy task") }
+            )
             .is_err()
     );
     let guard = Arc::new(builds.begin_delete("dev", &events).unwrap());
     assert!(builds.lock_podman_use("dev", place).await.is_err());
     assert!(
         builds
-            .start_podman("dev", place, false, events.clone(), |_, _| async {
-                panic!("deletion excludes new work")
-            })
+            .start_podman(
+                "dev",
+                place,
+                false,
+                builds.import_generation(),
+                events.clone(),
+                |_, _| async { panic!("deletion excludes new work") }
+            )
             .is_err()
     );
     let owner = builds.clone();

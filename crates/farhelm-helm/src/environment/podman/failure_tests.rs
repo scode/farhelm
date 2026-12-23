@@ -1027,6 +1027,7 @@ async fn launch_joins_rebuild_and_only_success_replaces_the_working_pair() {
                 "dev",
                 place,
                 true,
+                builds.import_generation(),
                 events.clone(),
                 move |view, cancel| async move {
                     let guard = provider.0.builds.lock_podman_use("dev", place).await?;

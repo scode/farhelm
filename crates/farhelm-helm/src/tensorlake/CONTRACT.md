@@ -216,9 +216,10 @@ bound, counted from the handler's start.
 **Recipe builds and prepared snapshots**
 
 - R-327ED: `POST /api/tensorlake/recipes/{name}/build` starts or joins a build and answers 202 with the view; 400
-  without API key or ssh key, 409 while deleting or while a configuration import holds recipe admission closed
-  (R-DRTZS). A build requested only for a missing snapshot may join an active build. If the snapshot is already built at
-  admission, return current state without starting another build. Explicit Rebuild remains separate.
+  without API key or ssh key, 409 while deleting, while a configuration import holds recipe admission closed, or when
+  one committed while the request was being admitted (R-DRTZS). A build requested only for a missing snapshot may join
+  an active build. If the snapshot is already built at admission, return current state without starting another build.
+  Explicit Rebuild remains separate.
 - R-WNNMX: The recipes GET reports `snapshot`, `build` (idle, building with step, failed with step and message, or
   interrupted) and `cleanup_pending`.
 - R-E7GT6: A build reads as interrupted when `build_started_at` is persisted with no live task; nothing reconciles at

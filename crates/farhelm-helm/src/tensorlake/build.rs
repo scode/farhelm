@@ -291,7 +291,8 @@ pub(crate) enum StartRefusal {
     NoSshKey(String),
     /// The recipe is being deleted.
     Deleting,
-    /// A configuration import is replacing the recipe catalog right now.
+    /// A configuration import is replacing the recipe catalog right now, or
+    /// replaced it while this request was reading what it would build with.
     ConfigImport,
     Storage(anyhow::Error),
 }
@@ -440,19 +441,26 @@ impl RecipeBuilds {
     ) -> Result<BuildStart, StartRefusal> {
         // The job stays registered until its last provider call settles.
         // A Delete can already have cancelled it, so even a join needs
-        // admission. Recheck after the asynchronous prerequisite reads.
-        let can_join = |registry: &crate::environment::build::Registry| {
+        // admission. Recheck after the asynchronous prerequisite reads. A
+        // whole import can commit during those reads, so the recheck compares
+        // against the imports seen before them.
+        let can_join = |registry: &crate::environment::build::Registry, imports_seen| {
             if registry.is_deleting(name) {
                 return Err(StartRefusal::Deleting);
             }
-            if registry.is_importing() {
-                return Err(StartRefusal::ConfigImport);
-            }
+            registry
+                .ensure_not_imported(imports_seen)
+                .map_err(|_| StartRefusal::ConfigImport)?;
             Ok(registry.active.contains_key(name))
         };
-        if can_join(&self.registry())? {
-            return Ok(BuildStart::Running);
-        }
+        let imports_seen = {
+            let registry = self.registry();
+            let imports_seen = registry.import_generation();
+            if can_join(&registry, imports_seen)? {
+                return Ok(BuildStart::Running);
+            }
+            imports_seen
+        };
         let (stored, state) = self
             .store
             .tensorlake_recipe_row(name)
@@ -481,7 +489,7 @@ impl RecipeBuilds {
         );
 
         let mut registry = self.registry();
-        if can_join(&registry)? {
+        if can_join(&registry, imports_seen)? {
             return Ok(BuildStart::Running);
         }
         let started_at = now_secs();
@@ -1621,13 +1629,14 @@ impl RecipeBuilds {
         frozen: &StoredRecipe,
         events: Arc<FleetEvents>,
     ) -> anyhow::Result<watch::Receiver<PrepareProgress>> {
-        {
+        let imports_seen = {
             let registry = self.registry();
             anyhow::ensure!(!registry.is_deleting(name), "the recipe is being deleted");
             if let Some(active) = registry.preparing.get(name) {
                 return Ok(active.progress.subscribe());
             }
-        }
+            registry.import_generation()
+        };
         let key = self.api_key().await?.ok_or_else(|| {
             anyhow::anyhow!("save a Tensorlake API key in Settings → Tensorlake first")
         })?;
@@ -1635,7 +1644,7 @@ impl RecipeBuilds {
         let tag = helm_tag(&self.store.registry_namespace().await?);
         let mut registry = self.registry();
         anyhow::ensure!(!registry.is_deleting(name), "the recipe is being deleted");
-        anyhow::ensure!(!registry.is_importing(), CONFIG_IMPORT_IN_PROGRESS);
+        registry.ensure_not_imported(imports_seen)?;
         if let Some(active) = registry.preparing.get(name) {
             return Ok(active.progress.subscribe());
         }

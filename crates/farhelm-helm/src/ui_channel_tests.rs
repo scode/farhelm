@@ -2294,12 +2294,23 @@ async fn a_place_jobs_admission_step_and_end_reach_the_connected_ui() {
     );
     let (step_gate, finish_gate, steps) = (step.clone(), finish.clone(), events.clone());
     builds
-        .start_podman("dev", local, true, events, move |progress, _| async move {
-            step_gate.notified().await;
-            crate::environment::podman::enter_build_step(&progress, &steps, "Installing packages");
-            finish_gate.notified().await;
-            anyhow::bail!("the test ends the job here")
-        })
+        .start_podman(
+            "dev",
+            local,
+            true,
+            builds.import_generation(),
+            events,
+            move |progress, _| async move {
+                step_gate.notified().await;
+                crate::environment::podman::enter_build_step(
+                    &progress,
+                    &steps,
+                    "Installing packages",
+                );
+                finish_gate.notified().await;
+                anyhow::bail!("the test ends the job here")
+            },
+        )
         .expect("the job is admitted");
 
     let admitted: RecipePlaceView = entry_of(
@@ -2447,6 +2458,7 @@ async fn recipe_places_keep_usable_history_and_single_provider_places() {
             "dev",
             active,
             true,
+            builds.import_generation(),
             harness.manager.events().clone(),
             |_, _| async move {
                 let _ = finished.await;

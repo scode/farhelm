@@ -330,7 +330,7 @@ async fn a_version_mismatch_imports_only_when_the_request_accepts_it() {
 /// that work go on against a row that no longer exists (R-DRTZS).
 /// Specifies: while a host's provisioning lock is held, the inspection and the import both name exactly that host as
 /// busy (the import with 409) and the host stays registered; once the lock is released the same import goes
-/// through. That the inspection's probe never takes the lock is the manager's own test
+/// through. Only the import that commits is counted for recipe work that began before it (R-DRTZS). That the inspection's probe never takes the lock is the manager's own test
 /// (`the_provision_lock_probe_sees_holders_and_waiters_without_taking_the_lock`); this one cannot tell a probe from a
 /// try that is released at once.
 #[farhelm_testtrace::test]
@@ -342,6 +342,7 @@ async fn an_import_is_refused_while_a_host_is_being_set_up() {
         .try_host_provision_lock(ssh)
         .expect("the host is idle");
     let expected = vec![super::busy_host(&row(&harness, ssh).await)];
+    let imports = harness.state.recipe_builds().import_generation();
 
     let inspection = inspect(&harness, &bundle).await;
     assert_eq!(inspection.blockers, expected);
@@ -350,10 +351,15 @@ async fn an_import_is_refused_while_a_host_is_being_set_up() {
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body, blocked_text(expected));
     assert_eq!(host_at(&harness, "dev@build.example").await, Some(ssh));
+    assert_eq!(harness.state.recipe_builds().import_generation(), imports);
 
     drop(busy);
     let (status, body) = import(&harness, &bundle, &inspection.bundle_sha256, false).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        harness.state.recipe_builds().import_generation(),
+        imports + 1
+    );
 }
 
 /// Why: a second import would otherwise meet the hosts the first one holds and be refused as a setup of this

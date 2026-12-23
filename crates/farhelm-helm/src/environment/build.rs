@@ -1,7 +1,8 @@
 //! One registry per helm admits work for both providers. A recipe can have
 //! independent snapshot jobs and a job at each container host. Delete closes
 //! admission across all of them before either provider looks for work to cancel.
-//! A configuration import closes it for the whole catalog.
+//! A configuration import closes it for the whole catalog, and refuses work
+//! that began reading its recipe and keys before the import committed.
 //!
 //! The registry mutex protects admission and the live progress channels. It
 //! never spans provider I/O. Separate async locks protect each source through
@@ -58,9 +59,19 @@ pub(crate) struct Registry {
     /// catalog ([`RecipeBuilds::admit_config_import`]). Every admission
     /// below (a build, a preparation, a place job, a Delete) refuses while it
     /// is set, so no job can record artifacts into a recipe row the import is
-    /// about to replace, and none can start against a definition it is about
-    /// to discard.
+    /// about to replace.
     importing: bool,
+    /// How many configuration imports have committed in this process.
+    ///
+    /// `importing` alone cannot protect a job's inputs. Admission reads the
+    /// recipe, the API key and SSH access before it takes this lock to
+    /// register the job, and a whole import can start, commit and reopen
+    /// admission during those reads. Admission notes this count before its
+    /// first read and compares it when it registers the job
+    /// ([`Self::ensure_not_imported`]). Only a commit advances it
+    /// ([`ConfigImportAdmission::clear_unrecorded_failures`]): a refused
+    /// import replaced nothing, so it must not refuse the work it overlapped.
+    import_generation: u64,
 }
 
 impl Registry {
@@ -70,9 +81,26 @@ impl Registry {
         self.deleting.contains(name)
     }
 
-    /// An import excludes jobs across the entire catalog.
-    pub(crate) fn is_importing(&self) -> bool {
-        self.importing
+    /// The count to note before reading anything a job will run with, for
+    /// [`Self::ensure_not_imported`] to compare once those reads are done.
+    pub(crate) fn import_generation(&self) -> u64 {
+        self.import_generation
+    }
+
+    /// Refuse work while a configuration import holds the catalog, or when one
+    /// has committed since `since` was noted: what the caller read after that
+    /// may be the replaced recipe, or an API key the import cleared (R-DRTZS).
+    ///
+    /// Call it under the same lock that registers the job. It carries the
+    /// conflict kind, so a route answers 409 rather than an internal error.
+    pub(crate) fn ensure_not_imported(&self, since: u64) -> anyhow::Result<()> {
+        if self.importing || self.import_generation != since {
+            return Err(anyhow::Error::new(crate::SupervisorError::helm(
+                farhelm_proto::ErrorKind::Conflict,
+                CONFIG_IMPORT_IN_PROGRESS.into(),
+            )));
+        }
+        Ok(())
     }
 }
 
@@ -117,6 +145,8 @@ impl Drop for PodmanJobAdmission {
 /// What a refusal because of a configuration import says, wherever a build,
 /// preparation, place job or Delete meets one. The import holds its barrier
 /// only for its own transaction, so trying again shortly is the right advice.
+/// Work that overlapped an import which has just finished gets the same words
+/// ([`Registry::ensure_not_imported`]): trying again is right there too.
 pub(crate) const CONFIG_IMPORT_IN_PROGRESS: &str =
     "a configuration import is replacing this Farhelm's configuration; try again when it finishes";
 
@@ -157,6 +187,13 @@ impl RecipeBuilds {
     /// can need this lock to publish or inspect the job's outcome.
     pub(crate) fn registry(&self) -> std::sync::MutexGuard<'_, Registry> {
         self.registry.lock().expect("build registry poisoned")
+    }
+
+    /// [`Registry::import_generation`] for a caller that does not hold the
+    /// registry. Calling through [`Self::registry`] inside another call's
+    /// arguments would keep the lock until that call returned.
+    pub(crate) fn import_generation(&self) -> u64 {
+        self.registry().import_generation()
     }
 
     /// Both catalog replies and place rows derive from this account state.
@@ -619,11 +656,16 @@ impl RecipeBuilds {
     /// `events` is bumped when a new job is admitted and when it ends (see
     /// [`PodmanJobAdmission`]), the two changes to the place view's
     /// `building` that no step announces; `work` bumps for its own steps.
+    ///
+    /// `imports_seen` is the [`Registry::import_generation`] the caller noted
+    /// before it read the recipe `work` carries. An import committed since
+    /// then refuses the job.
     pub(crate) fn start_podman<F, Fut>(
         self: &Arc<Self>,
         name: &str,
         place: crate::store::HostId,
         rebuild: bool,
+        imports_seen: u64,
         events: Arc<FleetEvents>,
         work: F,
     ) -> anyhow::Result<watch::Receiver<PodmanProgress>>
@@ -641,7 +683,7 @@ impl RecipeBuilds {
             !registry.deleting.contains(name),
             "the recipe is being deleted"
         );
-        anyhow::ensure!(!registry.importing, CONFIG_IMPORT_IN_PROGRESS);
+        registry.ensure_not_imported(imports_seen)?;
         if let Some(job) = registry.podman_jobs.get(&key) {
             anyhow::ensure!(
                 !rebuild || job.rebuild,
@@ -853,13 +895,19 @@ pub(crate) struct ConfigImportAdmission {
 }
 
 impl ConfigImportAdmission {
-    /// Forget every place-check failure kept only in memory, once an import
-    /// has committed. Those failures are keyed by recipe name and host ID;
-    /// after an import both name another installation's recipes and hosts,
-    /// so a kept failure would show against an imported recipe that never
-    /// ran there (R-88QNM).
+    /// Forget what this registry still holds from before an import. Call it
+    /// once the import has committed, and only then.
+    ///
+    /// Place-check failures kept only in memory are keyed by recipe name and
+    /// host ID; after an import both name another installation's recipes and
+    /// hosts, so a kept failure would show against an imported recipe that
+    /// never ran there (R-88QNM). Advancing the import generation does the
+    /// same for work still on its way to admission: it read the old catalog,
+    /// so it is refused when it arrives ([`Registry::ensure_not_imported`]).
     pub(crate) fn clear_unrecorded_failures(&self) {
-        self.builds.registry().podman_failures.clear();
+        let mut registry = self.builds.registry();
+        registry.podman_failures.clear();
+        registry.import_generation += 1;
     }
 }
 
@@ -867,6 +915,40 @@ impl Drop for ConfigImportAdmission {
     fn drop(&mut self) {
         self.builds.registry().importing = false;
     }
+}
+
+/// Run `start` with a whole configuration import between its entry and its
+/// first store read, and return what `start` answers.
+///
+/// This is the interleaving a barrier held only for the import's duration
+/// cannot see: admission is open when `start` begins and open again when it
+/// registers its job. Holding the store's connection keeps `start` in its
+/// first read while the import takes and releases the registry, so the order
+/// does not depend on timing. `committed` false is a refused import, which
+/// takes the barrier and replaces nothing.
+#[cfg(test)]
+pub(crate) async fn with_import_during<T>(
+    builds: &Arc<RecipeBuilds>,
+    committed: bool,
+    start: impl Future<Output = T>,
+) -> T {
+    let mut start = std::pin::pin!(start);
+    {
+        let db = builds.store.conn();
+        let _reads_wait = db.lock();
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(
+            start.as_mut().poll(&mut cx).is_pending(),
+            "premise: the start waits for its first store read"
+        );
+        let import = builds
+            .admit_config_import()
+            .expect("premise: nothing is registered yet, so the import is admitted");
+        if committed {
+            import.clear_unrecorded_failures();
+        }
+    }
+    start.await
 }
 
 /// A cache miss must never authorize a billed build for a session. A cache

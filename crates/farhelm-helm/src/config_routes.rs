@@ -422,6 +422,12 @@ async fn import_bundle(
         removed_hosts = applied.removed_ssh_hosts.len(),
         "configuration imported"
     );
+    // First, so that nothing that goes wrong below can reopen recipe admission
+    // without it. This is also what refuses a build that read the old recipe
+    // or API key before the commit and has not registered yet (R-DRTZS).
+    if let Some(recipes) = &recipes {
+        recipes.clear_unrecorded_failures();
+    }
     // Torn down while automatic-update admission is still closed, so no
     // automatic update can be admitted for a removed host whose actor has
     // not stopped yet. Its outbound tunnels retire with the actor.
@@ -439,9 +445,6 @@ async fn import_bundle(
     // also closes removed hosts' localhost tunnels, still under the gate, as
     // host removal does for one host (`hosts::close_removed_host_locked`).
     state.tunnels.close_all_locked().await;
-    if let Some(recipes) = &recipes {
-        recipes.clear_unrecorded_failures();
-    }
     drop(recipes);
     drop(publication);
     drop(host_writes);

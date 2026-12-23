@@ -53,7 +53,9 @@ path.
 - R-89PE4: End-to-end tests run the helm in their own process through `run_embedded` and use the credential it returns.
 - R-DRTZS: A configuration import takes host removal's locks for every host plus the tunnel gate, automatic-update
   admission, place-claim publication and recipe admission, in the detail's one fixed order; refuses busy work instead of
-  waiting, and reconciles the running helm (teardown, tunnels, registry sync) after its commit.
+  waiting, and reconciles the running helm (teardown, tunnels, registry sync) after its commit. A recipe build, Rebuild
+  or preparation that read its recipe, API key or SSH access before that commit, or an environment launch that read its
+  recipe before it, is refused if it registers after it; an Add host offer keeps its frozen definition (R-E9DEE).
 
 ## Rules
 
@@ -161,7 +163,13 @@ meanwhile refuses it; either early refusal also names every blocker an inspectio
 destination locks, the tunnel mutation gate, the automatic-update admission lock, every host's cache-write lock, the
 place-claim publication lock, and the recipe-build admission (closed for the import's duration). The gate precedes the
 cache-write locks because a session Delete forgets its cache rows under the gate. Recipe work, a host being added, and
-provisioning runs found in flight under those locks become blockers.
+provisioning runs found in flight under those locks become blockers. A recipe build, Rebuild or preparation that is
+still reading its recipe, API key or SSH access is not registered yet, so it is no blocker: if the import commits before
+it registers, it is refused as if the import were still running, since what it read may have been replaced or revoked.
+The same goes for an environment launch that read its recipe before the commit and registers its environment after it.
+An import that ends refused refuses only work that asked to start or register while it held recipe admission. The check
+for an import that has already committed does not cover a recipe Delete, or an Add host offer, which keeps the
+definition it froze (R-E9DEE).
 
 After the store commits, under those locks: each removed SSH host is torn down with host removal's teardown (actor
 stopped by ID, delivery and wake state forgotten; R-74XK6, R-GNCXH), and automatic sign-ins are cancelled when automatic
@@ -179,4 +187,8 @@ test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_and_a_session_del
 test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_replaces_the_hosts_the_running_helm_connects_to,
 test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_finishes_after_its_caller_leaves,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_configuration_import_closes_recipe_admission_until_it_ends,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::an_import_committed_while_a_build_reads_its_inputs_refuses_the_build,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::an_import_committed_while_a_preparation_reads_its_inputs_refuses_it,
+test:crates/farhelm-helm/src/environment/podman/tests.rs::an_import_committed_before_place_work_is_admitted_refuses_it,
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::an_import_committed_while_a_launch_reads_its_recipe_refuses_the_launch,
 review
