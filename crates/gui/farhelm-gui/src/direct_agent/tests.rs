@@ -23096,6 +23096,19 @@ impl Harness<'_> {
         settle(self.cx);
     }
 
+    /// The agent lists `alpha` first again, after [`Harness::swap_the_default_unseen`] put `ant` there, and the view
+    /// draws that without the frame going up.
+    fn restore_the_seen_default(&mut self) {
+        self.send(DirectAgentOutput::SessionMetaUpdated(SessionMeta {
+            commands: vec![command("alpha", None), command("ant", None)],
+            ..SessionMeta::default()
+        }));
+        assert!(
+            matches!(self.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "alpha"),
+            "the premise: the live default is `alpha` again"
+        );
+    }
+
     /// Enter or Tab refused the swapped default: nothing sent, the draft `/a` and its chip kept, and the editor saying
     /// the command is no longer shown, in a fresh frame (so the note outlives the draw after the refusal).
     fn assert_swapped_default_refused(&mut self) {
@@ -23267,14 +23280,7 @@ fn the_agent_restoring_the_seen_default_ends_its_note() {
             Some(agent_row("ant")),
             "the premise: the note went up over `ant` highlighted, so the frame shown no longer draws `alpha`"
         );
-        h.send(DirectAgentOutput::SessionMetaUpdated(SessionMeta {
-            commands: vec![command("alpha", None), command("ant", None)],
-            ..SessionMeta::default()
-        }));
-        assert!(
-            matches!(h.highlighted(), Some(super::slash::Entry::Agent { name, .. }) if name.raw() == "alpha"),
-            "the premise: the live default is `alpha` again"
-        );
+        h.restore_the_seen_default();
         // `last_label` reads the frame the restoring update drew, not a fresh one: the note must still be up in it,
         // or the test below could not tell a note that waits for a shown frame from one any draw drops.
         assert_eq!(
@@ -23296,6 +23302,191 @@ fn the_agent_restoring_the_seen_default_ends_its_note() {
         keys(h.cx, "enter");
         assert_eq!(h.sent(), [send_prompt_with("/alpha", &["/srv/keep"])]);
     });
+}
+
+/// Why: the triage of `trailing-moved-default-refusal-retires-on-pre-refusal-frame`. The frame last admitted as shown
+/// can be the one from before the refusal, which drew the seen default highlighted. When the agent put that default
+/// back before the frame with the note was admitted, the old frame matched it: the note went in the same draw, and an
+/// Enter sent the command, attached files included, while the screen still showed the other command and "Choose
+/// again" (R-51AQN, R-TS3VJ, R-DT3YT). Tab went the same way, and an Enter after it. Only a frame drawn after the
+/// refusal may end it.
+///
+/// Spec: with a chip attached, a frame showing `alpha` highlighted over `/a`, the agent listing `ant` first and an
+/// Enter refused before the next shown frame, the agent lists `alpha` first again. The draw for that keeps the note,
+/// and an Enter, or a Tab and an Enter, that beat the next shown frame send and complete nothing: the draft `/a`, its
+/// chip, the note and the editor's focus stay. Once a frame drawing `alpha` highlighted goes up, the note goes with no
+/// key pressed, and Enter sends `/alpha` with the chip.
+#[test]
+fn a_restored_default_shown_only_before_its_refusal_waits_for_a_frame_after_it() {
+    for early_keys in ["enter", "tab enter"] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.enter_on_a_default_swapped_unseen();
+            h.assert_swapped_default_refused();
+            h.restore_the_seen_default();
+            assert_eq!(
+                h.read(|view, _| view.presented_highlight("/a")),
+                Some(agent_row("alpha")),
+                "the premise: the frame last shown draws `alpha` highlighted"
+            );
+            assert!(
+                !h.read(|view, _| view.shown_since_refusal("/a", &agent_row("alpha"))),
+                "the premise: that frame is from before the refusal"
+            );
+            // `last_label` reads the frame the restoring update drew, which is where the note used to go.
+            assert_eq!(
+                test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+                Some("That command is no longer shown. Choose again."),
+                "the draw for the restored default keeps the note"
+            );
+            // Raw keys: `keys` would show a frame first, and these are keys that beat it.
+            h.cx.simulate_keystrokes(early_keys);
+            settle(h.cx);
+            h.assert_swapped_default_refused();
+            assert!(
+                h.editor_focused(),
+                "the keys left focus in the editor ({early_keys})"
+            );
+
+            test_support::show_next_frame(h.cx);
+            assert!(
+                h.read(|view, _| view.shown_since_refusal("/a", &agent_row("alpha"))),
+                "the premise: a frame drawn after the refusal, and shown, drew `alpha` highlighted"
+            );
+            assert_eq!(
+                test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
+                None,
+                "the note went by itself ({early_keys})"
+            );
+            keys(h.cx, "enter");
+            assert_eq!(h.sent(), [send_prompt_with("/alpha", &["/srv/keep"])]);
+        });
+    }
+}
+
+/// Why: a default refused over a menu that showed no row at all has no row to wait for, so a check that asks a shown
+/// frame for the restored row could never end its note: "Choose again" stayed beside "No matching command", with
+/// nothing there to choose (R-51AQN).
+///
+/// Spec: `/model car` with `carbon` withdrawn is shown as an open menu with no row. The agent lists `carbon` again and
+/// an Enter that beats the next shown frame is refused with the note. The agent withdraws `carbon` once more: the draw
+/// for that keeps the note, since the only frame shown without a row is from before the refusal, and once a later frame
+/// goes up the note goes with no key pressed. Nothing is sent and the draft stays.
+#[test]
+fn a_default_refused_over_an_empty_menu_ends_its_note_once_the_empty_menu_is_shown_again() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let meta = settings();
+        let mut withdrawn = meta.clone();
+        withdrawn.config_options[0]
+            .choices
+            .retain(|choice| choice.id != "carbon");
+        h.attach(advertising(
+            snapshot(Vec::new(), None, Vec::new()),
+            meta.clone(),
+        ));
+        h.choose();
+        h.type_in("/model car");
+        h.send(DirectAgentOutput::SessionMetaUpdated(withdrawn.clone()));
+        test_support::show_next_frame(h.cx);
+        assert!(h.menu_open(), "the premise: the menu stays open");
+        assert_eq!(
+            h.read(|view, _| view.presented_rows("/model car")),
+            Some(0),
+            "the premise: the frame shown lists no row"
+        );
+
+        h.send(DirectAgentOutput::SessionMetaUpdated(meta));
+        // A raw key: `keys` would show a frame first, and this one beats it.
+        h.cx.simulate_keystrokes("enter");
+        settle(h.cx);
+        // `label` also turns on the record `last_label` reads below.
+        assert_eq!(
+            test_support::label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+            Some("That command is no longer shown. Choose again."),
+            "the premise: Enter refused the row no frame had shown"
+        );
+
+        h.send(DirectAgentOutput::SessionMetaUpdated(withdrawn));
+        assert_eq!(
+            h.read(|view, _| view.presented_rows("/model car")),
+            Some(0),
+            "the premise: the frame last shown is still the empty one from before the refusal"
+        );
+        assert_eq!(
+            test_support::last_label(h.cx, CLEAR_REFUSAL_ID).as_deref(),
+            Some("That command is no longer shown. Choose again."),
+            "the draw for the withdrawal keeps the note"
+        );
+        test_support::show_next_frame(h.cx);
+        assert!(h.menu_open(), "the menu is still open, with no row");
+        assert_eq!(
+            test_support::last_label(h.cx, CLEAR_REFUSAL_ID),
+            None,
+            "the note went by itself"
+        );
+        assert!(h.sent().is_empty(), "nothing was sent");
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("/model car")
+        );
+    });
+}
+
+/// Why: with every row withdrawn there is no default for the keys' check to hold, and Enter reads the draft as typed.
+/// When the agent withdrew the row Enter had just refused, a second quick Enter sent the bare fragment, attached files
+/// included, while the screen could still show that row and "Choose again" (R-51AQN, R-TS3VJ).
+///
+/// Spec: with `/a` and a chip in the editor, Enter is refused over a default no frame has shown, once when the user had
+/// seen another row highlighted and once when they had seen an empty menu. The agent then withdraws every matching
+/// command, and an Enter that beats the next shown frame sends nothing and keeps the draft, the chip and the note. Once
+/// a frame showing the empty menu goes up, Enter reads the draft as typed and sends it with the chip.
+#[test]
+fn a_refused_default_withdrawn_at_once_never_sends_the_fragment_before_a_shown_frame() {
+    for seen_empty in [false, true] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            let nothing = || DirectAgentOutput::SessionMetaUpdated(SessionMeta::default());
+            if seen_empty {
+                h.swap_the_default_unseen();
+                h.send(nothing());
+                test_support::show_next_frame(h.cx);
+                assert_eq!(
+                    h.read(|view, _| view.presented_rows("/a")),
+                    Some(0),
+                    "the premise: the frame shown lists no row"
+                );
+                h.send(DirectAgentOutput::SessionMetaUpdated(SessionMeta {
+                    commands: vec![command("ant", None)],
+                    ..SessionMeta::default()
+                }));
+                // A raw key: `keys` would show a frame first, and this one beats it.
+                h.cx.simulate_keystrokes("enter");
+                settle(h.cx);
+            } else {
+                h.enter_on_a_default_swapped_unseen();
+            }
+            h.assert_swapped_default_refused();
+
+            h.send(nothing());
+            assert!(h.menu_open(), "the premise: the menu stays open");
+            assert!(
+                h.menu_rows().is_empty(),
+                "the premise: no row is left (seen empty: {seen_empty})"
+            );
+            h.cx.simulate_keystrokes("enter");
+            settle(h.cx);
+            h.assert_swapped_default_refused();
+
+            test_support::show_next_frame(h.cx);
+            keys(h.cx, "enter");
+            assert_eq!(
+                h.sent(),
+                [send_prompt_with("/a", &["/srv/keep"])],
+                "the empty menu was on screen, so Enter reads the draft as typed (seen empty: {seen_empty})"
+            );
+        });
+    }
 }
 
 // ---- A row's click and the menu it was pressed in --------------------------------------------------------------------

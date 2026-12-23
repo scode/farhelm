@@ -45,11 +45,6 @@ consequences.
   and permanently brick the desktop UI, plus decode_templates skips manifest/field invariants (borderline
   `highest`/`high`).
 
-- [`trailing-moved-default-refusal-retires-on-pre-refusal-frame.md`](trailing-moved-default-refusal-retires-on-pre-refusal-frame.md)
-  — `Slash::moved_default_held` and `in_view` ignore `Frame::refusals`, retiring `"Choose again"` and letting Enter send
-  on a pre-refusal shown frame when the agent restores the seen default before the refusal frame is admitted (borderline
-  `highest`/`high`).
-
 - [`trailing-agent-launch-env-card-omits-size-and-prepare.md`](trailing-agent-launch-env-card-omits-size-and-prepare.md)
   — `ApprovalAction::LaunchEnvironment` (`agent_requests.rs:4844-4905`, `approvals/model.rs:502-543`) omits the bound
   sandbox CPU/memory/disk size and conditional billed snapshot preparation that `Allow` authorizes (`R-623VR`,

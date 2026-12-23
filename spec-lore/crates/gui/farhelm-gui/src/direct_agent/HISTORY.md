@@ -530,5 +530,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   screen, where since 2026-12-14 it had only to be drawn. The window can draw it for a key first, and a `/clear` clicked
   then discarded the reconnected session's queued prompts unseen. That had been left as early input R-5NHH8 accepts; the
   maintainer chose the strict check instead, in triage of `trailing-slash-click-reconnect-guard-unpresented.md`.
+- 2026-12-23 (R-51AQN, R-P8XKC): A refused moved default waits for a frame drawn after the refusal, as a refused pick
+  has since 2026-12-14. When the agent put the seen default back at once, the frame from before the refusal still
+  matched it, so the note went and Enter sent while the screen could still show the other command. Source: the
+  maintainer's triage decision to fix all five slash-menu guards. When the agent instead withdrew every matching row, no
+  default was left to check, and Enter sent the typed fragment with its files. Making that wait for the same frame, and
+  ending the note over a menu the user had seen empty once it is shown empty again, are executor decisions within that
+  scope.
 
 retired: R-89Q4W

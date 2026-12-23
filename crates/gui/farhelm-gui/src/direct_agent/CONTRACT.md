@@ -336,28 +336,28 @@ menu is drawn, the fallback hint under the editor says Enter sends, which holds 
 while the slash-command menu is open and drawn, the fallback hint names the open menu's keys instead. Enter has three
 other meanings, each where the user cannot mean a prompt: while the slash-command menu is open it runs the highlighted
 command or choice (R-QHC43) or follows R-51AQN when the pick is hidden, the default highlight is unseen (out of view, or
-not the row the frame last shown highlighted), a pick Enter refused as gone has not been shown highlighted since, or
-nothing is highlighted; when the editor goes, an outside press closes the menu, the view is made again or a history walk
-closes a hidden menu and restores the draft, R-51AQN governs the pick the menu lost, whose loss never lets the draft run
-Farhelm's `/clear` in its place; otherwise, with the menu closed, a one-line draft that starts with its slash and is
-exactly `/clear`, or `/model` or `/effort` with or without a value (trailing spaces aside), runs that built-in command,
-while any other `/something`, and a built-in's name with a line break (U+2028 and U+2029 included) or with spaces before
-its slash, is sent as a prompt as typed, except that an agent's command Tab completed is not typed text: until its name
-is edited (for a name the escaping changed, a paste into it or one repeating its spelling counts, as R-51AQN says) or
-another row is picked, Enter sends it, with anything typed after it, as a click on its row would, even when the draft
-would otherwise read as a built-in (an agent's `clear ` completes to `/clear  `) or as a value command with one of its
-choices (an agent's `model pro` completes to `/model pro `, with the menu closed rather than listing Farhelm's models)
-and after the view is made again, and R-51AQN governs while a menu is open over that command, once the agent withdraws
-it, or once what is typed after it brings up Farhelm's own choices. A submitted prompt (sent, on its way or queued) that
-a history walk, a reattach or Escape's retraction put back is no typed text either: until its leading name is edited or
-what is typed after it brings up Farhelm's own choices, Enter sends it to the agent again as a prompt unless a drawn
-menu's highlighted row is run instead or Enter refuses the menu's pick as R-51AQN says (a hidden menu's arrow pick, a
-withdrawn pick Farhelm's `/clear` would stand in for, or an arrow's pick the agent withdrew before a shown frame drew it
-highlighted), even when its text is exactly `/clear` or names another built-in, with a command name it escaped read back
-as R-51AQN says; a draft cleared with Ctrl+C or saved on leaving a history walk comes back as the text it was, typed
-unless Farhelm wrote its name (R-51AQN). Only with neither draft text nor completed attachments does Enter answer a
-waiting permission request with the option Up and Down picked (R-N40W8). A completed attachment alone is a prompt for
-Enter, sent as above.
+not the row the frame last shown highlighted, or awaiting a post-refusal shown frame after a moved-default refusal), a
+pick refused as gone has not been shown highlighted since, or nothing is highlighted; when the editor goes, an outside
+press closes the menu, the view is made again or a history walk closes a hidden menu and restores the draft, R-51AQN
+governs the pick the menu lost, whose loss never lets the draft run Farhelm's `/clear` in its place; otherwise, with the
+menu closed, a one-line draft that starts with its slash and is exactly `/clear`, or `/model` or `/effort` with or
+without a value (trailing spaces aside), runs that built-in command, while any other `/something`, and a built-in's name
+with a line break (U+2028 and U+2029 included) or with spaces before its slash, is sent as a prompt as typed, except
+that an agent's command Tab completed is not typed text: until its name is edited (for a name the escaping changed, a
+paste into it or one repeating its spelling counts, as R-51AQN says) or another row is picked, Enter sends it, with
+anything typed after it, as a click on its row would, even when the draft would otherwise read as a built-in (an agent's
+`clear ` completes to `/clear  `) or as a value command with one of its choices (an agent's `model pro` completes to
+`/model pro `, with the menu closed rather than listing Farhelm's models) and after the view is made again, and R-51AQN
+governs while a menu is open over that command, once the agent withdraws it, or once what is typed after it brings up
+Farhelm's own choices. A submitted prompt (sent, on its way or queued) that a history walk, a reattach or Escape's
+retraction put back is no typed text either: until its leading name is edited or what is typed after it brings up
+Farhelm's own choices, Enter sends it to the agent again as a prompt unless a drawn menu's highlighted row is run
+instead or Enter refuses the menu's pick as R-51AQN says (a hidden menu's arrow pick, a withdrawn pick Farhelm's
+`/clear` would stand in for, or an arrow's pick the agent withdrew before a shown frame drew it highlighted), even when
+its text is exactly `/clear` or names another built-in, with a command name it escaped read back as R-51AQN says; a
+draft cleared with Ctrl+C or saved on leaving a history walk comes back as the text it was, typed unless Farhelm wrote
+its name (R-51AQN). Only with neither draft text nor completed attachments does Enter answer a waiting permission
+request with the option Up and Down picked (R-N40W8). A completed attachment alone is a prompt for Enter, sent as above.
 
 Farhelm inserts a voice preamble as literal prompt text (R-27FD6). Its unchanged leading name has the same protection as
 a put-back prompt. Automatic submission bypasses the command menu entirely, even for `/clear`.
@@ -369,6 +369,7 @@ test:tests.rs::a_pick_withdrawn_before_it_was_shown_is_refused,
 test:tests.rs::a_default_the_wheel_scrolled_out_of_view_is_not_run,
 test:tests.rs::a_default_moved_since_it_was_shown_is_not_run,
 test:tests.rs::a_default_the_agent_swapped_before_redraw_asks_to_choose_again,
+test:tests.rs::a_restored_default_shown_only_before_its_refusal_waits_for_a_frame_after_it,
 test:tests.rs::a_pick_lost_with_the_link_never_falls_back_to_clear,
 test:tests.rs::a_fragment_over_a_pick_lost_with_the_link_is_never_sent,
 test:tests.rs::a_completed_agent_clear_lost_with_the_link_still_goes_to_the_agent,
