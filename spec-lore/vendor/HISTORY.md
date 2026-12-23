@@ -13,3 +13,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 - undated (R-SKCWW): the `frame-source` layer was kept so that typing latency stays at or below the old app's, the app
   before the GPUI port; source: I0187.4
+- 2026-12-23 (R-SKCWW): the rule kept the layer because the frame source GPUI 0.3.12 used on macOS 14 and later,
+  `CAMetalDisplayLink`, showed a key press about three refreshes late. gpui 0.3.0 no longer uses that source: it paces a
+  window with the view's `CADisplayLink`, and on a Mac with a 60 Hz display typing was no slower without the layer in
+  any way the measurement could tell apart (`vendor/README.md`, "The dropped frame-source layer"). On a ProMotion
+  display one person typing blind leaned slightly towards the layer but was not sure of a difference; latency was not
+  measured there. The maintainer decided to drop it; source: the upgrade to gpui 0.3.0.
+
+retired: R-SKCWW

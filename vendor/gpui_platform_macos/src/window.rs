@@ -649,12 +649,8 @@ unsafe fn apply_simple_fullscreen_plan(
     }
 }
 
-/// Farhelm: keeps the shared `CVDisplayLink` registry on macOS 14 and later too, where upstream paces a window with its
-/// view's `CADisplayLink`. The reason is typing latency measured on a Mac (vendor/README.md, "GPUI").
-const USE_VIEW_DISPLAY_LINK: bool = false;
-
-/// What paces a window's frames. The choice depends only on the OS version
-/// and [`USE_VIEW_DISPLAY_LINK`], so it is made once per window.
+/// What paces a window's frames. The choice depends only on the OS version,
+/// so it is made once per window.
 enum FrameSource {
     /// macOS 14+: the view's `CADisplayLink`.
     View(Rc<DisplayLinkFrames>),
@@ -1156,12 +1152,11 @@ impl MacWindow {
             let native_view_ptr = NonNull::new_unchecked(native_view);
             let mut view_link = None;
             let state = Rc::new_cyclic(|weak_state| {
-                let frames = (USE_VIEW_DISPLAY_LINK
-                    && is_macos_version_at_least(NSOperatingSystemVersion {
-                        majorVersion: 14,
-                        minorVersion: 0,
-                        patchVersion: 0,
-                    }))
+                let frames = is_macos_version_at_least(NSOperatingSystemVersion {
+                    majorVersion: 14,
+                    minorVersion: 0,
+                    patchVersion: 0,
+                })
                 .then(|| {
                     let weak_state = weak_state.clone();
                     let native_view = native_view_ptr.cast::<NSView>();
