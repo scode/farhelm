@@ -518,10 +518,11 @@ pub(crate) fn normalize_selection(mut selection: LaunchSelection) -> LaunchSelec
 /// interprets only that prefix and quotes the composed suffix. A model stays
 /// one literal argument, even when it travels as JSON for OpenCode. Omitting
 /// it leaves the installed harness's configured default in charge.
-/// `{farhelm_args}` goes last in both commands, where the previous release
-/// appended Farhelm's arguments. The upgrade puts it there too
-/// (`SessionLaunch::from_pre_launch_kinds`) so new and upgraded sessions
-/// spawn alike.
+/// `{farhelm_args}` ends the options in both commands (R-DHX8N). Only a bare
+/// `--` in Custom flags and the words after it follow, because a CLI reads
+/// everything there as plain text. Without such a tail the placeholder comes
+/// last, where an upgraded session has it too
+/// (`SessionLaunch::from_pre_launch_kinds`, R-KXBBT).
 pub(crate) fn compile(selection: LaunchSelection) -> Result<SessionLaunch, String> {
     let selection = normalize_selection(selection);
     validate_selection(&selection)?;
@@ -669,28 +670,27 @@ pub(crate) fn compile(selection: LaunchSelection) -> Result<SessionLaunch, Strin
                 .cloned(),
         );
     }
-    // This final compiler-owned segment can also be replaced when cloning
-    // a stored launch, without recomposing its historical permission flags.
-    let positional_tail_len = custom_positional_tail_len(&selection);
-    let trust_at = argv.len() - positional_tail_len;
-    argv.splice(
-        trust_at..trust_at,
+    // Custom words came last, so any `--` tail is at the end. Set it aside:
+    // everything Farhelm adds from here on is an option or a subcommand, and
+    // goes before it.
+    let tail = argv.split_off(argv.len() - custom_positional_tail(&selection).len());
+    // This compiler-owned segment can also be replaced when cloning a stored
+    // launch, without recomposing its historical permission flags.
+    argv.extend(
         workspace_trust_arguments(selection.harness, selection.workspace_trust)
             .iter()
             .map(|word| (*word).to_string()),
     );
 
-    let resume = resume_arguments(selection.harness).map(|suffix| {
+    let resume = resume_arguments(selection.harness).map(|selector| {
         let mut resume = argv.clone();
-        let resume_at = resume.len() - positional_tail_len;
-        resume.splice(
-            resume_at..resume_at,
-            suffix.iter().map(|element| element.to_string()),
-        );
+        resume.extend(selector.iter().map(|element| element.to_string()));
         resume.push(FARHELM_ARGS_PLACEHOLDER.to_string());
+        resume.extend_from_slice(&tail);
         resume
     });
     argv.push(FARHELM_ARGS_PLACEHOLDER.to_string());
+    argv.extend(tail);
     Ok(SessionLaunch::Agent {
         custom_reporting: None,
         selection,
@@ -1045,32 +1045,20 @@ fn custom_permission_words(selection: &LaunchSelection) -> &[String] {
     }
 }
 
-/// Count the Custom words beginning with a harness's end-of-options marker.
-/// Workspace settings and conversation selectors belong before that tail
-/// because the CLI reads the rest as operands.
-#[warn(clippy::wildcard_enum_match_arm)]
-fn custom_positional_tail_len(selection: &LaunchSelection) -> usize {
-    match selection.harness {
-        LaunchHarness::Antigravity | LaunchHarness::GrokBuild => {
-            let words = custom_permission_words(selection);
-            words
-                .iter()
-                .position(|word| word == "--")
-                .map_or(0, |terminator| words.len() - terminator)
-        }
-        LaunchHarness::Claude
-        | LaunchHarness::AntigravityAcp
-        | LaunchHarness::Codex
-        | LaunchHarness::Cursor
-        | LaunchHarness::Goose
-        | LaunchHarness::Grok
-        | LaunchHarness::Muse
-        | LaunchHarness::Omp
-        | LaunchHarness::OpenCode
-        | LaunchHarness::Pi
-        | LaunchHarness::Bash
-        | LaunchHarness::Zsh
-        | LaunchHarness::Custom => 0,
+/// The Custom words from the first bare `--` on, which the CLI reads as
+/// operands, or nothing when there is no `--`.
+///
+/// Whatever Farhelm adds to a command goes before this tail (R-72T7N). That
+/// holds for every agent type that offers Custom, because each ends its options
+/// at `--`. For all of them but Antigravity, Farhelm also relies on that when it
+/// passes an initial prompt. The other agent types have no Custom words. A `--`
+/// that the user meant as the value of the option before it counts as the
+/// marker too, as it does in this file's checks of the option words.
+fn custom_positional_tail(selection: &LaunchSelection) -> &[String] {
+    let words = custom_permission_words(selection);
+    match words.iter().position(|word| word == "--") {
+        Some(marker) => &words[marker..],
+        None => &[],
     }
 }
 
@@ -1165,12 +1153,15 @@ fn legacy_workspace_trust_arguments(
 /// Replace only a stored agent launch's compiler-owned trust segment.
 ///
 /// Clones and inherited spawns keep the source's other words, including
-/// permission omissions and models no longer offered by today's catalog. The
-/// start command records the segment before its final Farhelm marker or
-/// Antigravity's Custom positional tail. Resume may insert a conversation
-/// selector ahead of that tail, but its trust segment stays at the same
-/// index. Older saved launches can also have the selector after the tail.
-/// Checking the shared boundary keeps user-authored words out of the edit.
+/// permission omissions and models no longer offered by today's catalog.
+///
+/// The segment ends at `{farhelm_args}` or, in some commands saved by an
+/// earlier helm, right before a Custom `--` tail that the placeholder follows.
+/// Start alone tells which (the comment at `trust_end` has the rule). Resume
+/// has its segment at the same index, whatever comes after it: the selector
+/// before or after the tail, and the placeholder before or after the tail.
+/// The edit leaves all of that where it was saved (R-B6R2W). Checking the
+/// shared boundary keeps user-authored words out of the edit.
 ///
 /// A Codex launch composed before protocol 106 still carries its trust as
 /// `-c {codex:trusted-cwd}` or `-c {codex:untrusted-cwd}` there. Changing its
@@ -1182,6 +1173,10 @@ fn legacy_workspace_trust_arguments(
 ///
 /// Callers must check the original launch against the agent YOLO guard first:
 /// rewriting a copy must never erase the evidence that a source was forged.
+///
+/// A refusal is the error that `farhelm agent clone` or
+/// `farhelm spawn --inherit-agent` prints, so it says what can't be done in
+/// words that its user knows.
 pub(crate) fn with_workspace_trust(
     mut launch: SessionLaunch,
     trust: Option<bool>,
@@ -1201,15 +1196,27 @@ pub(crate) fn with_workspace_trust(
     let old_words = workspace_trust_arguments(selection.harness, selection.workspace_trust);
     let new_words = workspace_trust_arguments(selection.harness, trust);
     let farhelm_slot = [FARHELM_ARGS_PLACEHOLDER.to_string()];
-    let old_prefix = start
-        .strip_suffix(&farhelm_slot)
-        .ok_or("the stored launch has no final Farhelm argument boundary")?;
-    let trust_end = old_prefix
-        .len()
-        .checked_sub(custom_positional_tail_len(selection))
-        .ok_or("the stored launch has no workspace-trust boundary")?;
-    const MISMATCH: &str =
-        "the stored launch's workspace-trust segment does not match its selection";
+    let tail = custom_positional_tail(selection);
+    let slot = start
+        .iter()
+        .position(|word| word == FARHELM_ARGS_PLACEHOLDER)
+        .ok_or("cannot change folder trust because the session's saved start command isn't in a format Farhelm recognizes")?;
+    let (old_prefix, after_slot) = (&start[..slot], &start[slot + 1..]);
+    if !after_slot.is_empty() && after_slot != tail {
+        return Err("cannot change folder trust because the session's saved start command has unexpected trailing arguments".into());
+    }
+    // Trust words end at the placeholder: today's helm puts both before the
+    // tail, and an earlier one put both after it for Codex and Muse. The one
+    // exception is a saved tail with the placeholder right behind it, where
+    // they end before the tail. That is where an earlier helm put
+    // Antigravity's, and where the others' go when the launch had none. A
+    // tail starts with `--` and no trust word is `--`, so trust words saved
+    // after a tail can't make the command look as if it ended in that tail.
+    let trust_end = match old_prefix.strip_suffix(tail) {
+        Some(options) if after_slot.is_empty() => options.len(),
+        _ => slot,
+    };
+    const MISMATCH: &str = "cannot change folder trust because the session's saved start command doesn't match its saved folder trust choice";
     // Where `words` would start if they end exactly at the trust boundary.
     let segment_start = |words: &[&str]| {
         trust_end.checked_sub(words.len()).filter(|&index| {
@@ -1238,8 +1245,10 @@ pub(crate) fn with_workspace_trust(
     };
     if let Some(resume) = resume {
         if !resume.starts_with(old_prefix) {
-            // A new delimited resume inserts exactly its selector between the
-            // shared option prefix and the literal tail from Start.
+            // An earlier helm's delimited resume inserts exactly its selector
+            // between the shared option prefix and the literal tail from Start.
+            // Today's needs no case of its own: Start ends its prefix at the
+            // placeholder there, before the tail, and Resume shares it.
             let (options, tail) = old_prefix.split_at(trust_end);
             let shares_delimited_boundary = !tail.is_empty()
                 && resume
@@ -1254,7 +1263,7 @@ pub(crate) fn with_workspace_trust(
                             .eq(expected.iter().copied())
                     });
             if !shares_delimited_boundary {
-                return Err("the stored resume command does not share its start command's workspace-trust boundary".into());
+                return Err("cannot change folder trust because the session's saved resume command doesn't match its start command".into());
             }
         }
         resume.splice(
@@ -1275,8 +1284,8 @@ pub(crate) fn with_workspace_trust(
 /// resume from the command line: OpenCode, the plain shells, and a
 /// directly integrated agent, which resumes through its protocol instead.
 ///
-/// These follow the start-command options. The compiler inserts them before
-/// any Custom positional tail so an end-of-options marker cannot turn the
+/// These follow the start-command options and come before `{farhelm_args}` and
+/// any Custom `--` tail (R-DHX8N), so an end-of-options marker cannot turn the
 /// selector into an operand. Goose's `session` subcommand is already in Start.
 fn resume_arguments(harness: LaunchHarness) -> Option<&'static [&'static str]> {
     match harness {
@@ -2058,9 +2067,9 @@ mod tests {
     ///
     /// Why: R-Q5K2X and R-DMGBE have Farhelm compose both commands from the
     /// same choices and Restart run the resume command as composed.
-    /// `{farhelm_args}` at the end is where the previous release appended
-    /// Farhelm's arguments, and where the upgrade puts it in converted
-    /// sessions, so a new launch and an upgraded one spawn alike.
+    /// None of these launches has Custom flags, so `{farhelm_args}` stands
+    /// last (R-DHX8N), as it does in converted sessions (R-KXBBT). A bare `--`
+    /// in Custom flags is `custom_delimiter_keeps_every_farhelm_argument_in_options`'s.
     #[farhelm_testtrace::test]
     fn every_agent_type_composes_start_and_resume_with_farhelm_args() {
         for harness in LaunchHarness::BUILT_INS.iter().copied() {
@@ -3641,6 +3650,100 @@ mod tests {
         );
     }
 
+    /// Why: the conversation selector resumes a session, and Farhelm's own
+    /// arguments bring the hooks that report the conversation and Codex's
+    /// `--no-daemon` and `--profile` (effort, trust and API endpoint). Behind a
+    /// bare `--` in Custom flags the agent reads them as prompt text, so the
+    /// session loses all of that and Restart can't resume it. An earlier helm
+    /// put `{farhelm_args}` there for every agent, and the selector for every
+    /// agent but Antigravity and Grok Build.
+    ///
+    /// Spec (R-DHX8N, R-72T7N): for each agent type that offers Custom, flags
+    /// with words on both sides of a `--` compile to the user's options, the
+    /// trust words where the agent has any, for Resume and a named start the
+    /// selector, then `{farhelm_args}`, and only then the `--` and the user's
+    /// words after it, in their order and spelling. A second `--` and
+    /// option-looking words there stay the user's.
+    #[test]
+    fn custom_delimiter_keeps_every_farhelm_argument_in_options() {
+        use farhelm_proto::session_launch::ANTIGRAVITY_TRUSTED_CWD_PLACEHOLDER;
+        let options = ["--mode", "ask me"];
+        let tail = ["--", "literal operand", "--", "--resume"];
+        // Program words, the trust words for trust on, and the selector.
+        type Case = (
+            LaunchHarness,
+            &'static [&'static str],
+            &'static [&'static str],
+            &'static str,
+        );
+        let cases: [Case; 6] = [
+            (LaunchHarness::Claude, &["claude"], &[], "--resume"),
+            (LaunchHarness::Codex, &["codex"], &[], "resume"),
+            (
+                LaunchHarness::Muse,
+                &["muse"],
+                &["--trust-workspace"],
+                "resume",
+            ),
+            (LaunchHarness::Omp, &["omp"], &[], "--resume"),
+            (
+                LaunchHarness::GrokBuild,
+                &["grok", "--no-leader"],
+                &[],
+                "--resume",
+            ),
+            (
+                LaunchHarness::Antigravity,
+                &["agy"],
+                &["--settings", ANTIGRAVITY_TRUSTED_CWD_PLACEHOLDER],
+                "--conversation",
+            ),
+        ];
+        for harness in LaunchHarness::BUILT_INS.iter().copied() {
+            assert_eq!(
+                harness.offers_permission(LaunchPermission::Custom),
+                cases.iter().any(|(covered, ..)| *covered == harness),
+                "{harness:?}: every agent type that offers Custom needs a case"
+            );
+        }
+        for (harness, program, trust, selector) in cases {
+            let mut choice = selection(harness);
+            choice.permissions = Some(LaunchPermission::Custom);
+            choice.permission_flags = Some(
+                options
+                    .iter()
+                    .chain(&tail)
+                    .map(|word| (*word).to_string())
+                    .collect(),
+            );
+            choice.workspace_trust = harness.offers_workspace_trust().then_some(true);
+            let launch = super::compile(choice).unwrap();
+            launch
+                .validate_new()
+                .expect("a composed launch passes the rules");
+
+            let slot = [FARHELM_ARGS_PLACEHOLDER];
+            let start = [program, &options, trust, &slot, &tail].concat();
+            assert_eq!(launch.start_argv().unwrap(), start, "{harness:?} fresh");
+            let resumed_with = |conversation| {
+                let selector = [selector, conversation];
+                [program, &options, trust, &selector, &slot, &tail].concat()
+            };
+            assert_eq!(
+                launch.resume_argv().unwrap().unwrap(),
+                resumed_with(CONVERSATION_PLACEHOLDER),
+                "{harness:?} resume"
+            );
+            assert_eq!(
+                super::named_start(&launch, "saved-thread".into())
+                    .unwrap()
+                    .argv,
+                resumed_with("saved-thread"),
+                "{harness:?} named start"
+            );
+        }
+    }
+
     /// The same saved selector feeds Restart and a one-time named start. If it falls after Custom's delimiter,
     /// Antigravity sees it as a positional word and can launch without selecting the intended conversation.
     #[test]
@@ -3668,9 +3771,9 @@ mod tests {
                 "auto",
                 "--settings",
                 "{}",
+                FARHELM_ARGS_PLACEHOLDER,
                 "--",
                 "literal operand",
-                FARHELM_ARGS_PLACEHOLDER,
             ]
         );
         let expected = [
@@ -3681,14 +3784,15 @@ mod tests {
             "{}",
             "--conversation",
             "saved-thread",
+            FARHELM_ARGS_PLACEHOLDER,
             "--",
             "literal operand",
-            FARHELM_ARGS_PLACEHOLDER,
         ];
         // Restart fills this resume command with the captured conversation
         // (the supervisor's
-        // `helm_shaped_launches_get_the_restart_the_helm_composed_for` pins that
-        // it lands where `expected` has it).
+        // `helm_shaped_launches_get_the_restart_the_helm_composed_for` pins, for
+        // this command and for the one an earlier helm saved, that it lands
+        // before the delimiter).
         assert_eq!(
             launch.resume_argv().unwrap().unwrap(),
             expected.map(|word| if word == "saved-thread" {
@@ -3741,9 +3845,9 @@ mod tests {
                     "grok",
                     "--no-leader",
                     "--always-approve",
+                    FARHELM_ARGS_PLACEHOLDER,
                     "--",
-                    flag,
-                    FARHELM_ARGS_PLACEHOLDER
+                    flag
                 ]
             );
         }
@@ -3769,9 +3873,9 @@ mod tests {
             "default",
             "--resume",
             "saved-thread",
+            FARHELM_ARGS_PLACEHOLDER,
             "--",
             "literal operand",
-            FARHELM_ARGS_PLACEHOLDER,
         ];
         assert_eq!(
             launch.resume_argv().unwrap().unwrap(),
@@ -4149,11 +4253,13 @@ mod tests {
     /// cannot be repaired by guessing. Rejecting the edit preserves the
     /// original-source YOLO proof instead of laundering arbitrary argv.
     ///
-    /// Spec: the edit is refused when the start command lacks its final
-    /// Farhelm marker, when a flag-based harness's trust words are not at the
+    /// Spec: the edit is refused when the start command lacks its Farhelm
+    /// marker, when a flag-based harness's trust words are not at the
     /// boundary, when a saved Codex command carries an earlier helm's marker
     /// for a different choice than its selection records, and when the resume
-    /// command does not share the start command's boundary.
+    /// command does not share the start command's boundary. Words after the
+    /// marker that aren't the Custom `--` tail are refused too, which
+    /// `stored_trust_replacement_accepts_every_delimiter_layout` covers.
     #[test]
     fn stored_trust_replacement_refuses_unrecognized_boundaries() {
         let mut choice = selection(LaunchHarness::Codex);
@@ -4226,6 +4332,223 @@ mod tests {
         };
         resume.as_mut().unwrap()[0] = "another-program".into();
         assert!(super::with_workspace_trust(wrong_resume, None).is_err());
+    }
+
+    /// Why: `farhelm agent clone` and `farhelm spawn --inherit-agent` copy a
+    /// saved command and only recompute its trust. Commands with a bare `--` in
+    /// Custom flags have been saved in several word orders, and refusing one
+    /// would break those copies for a session the user still has. Cutting at
+    /// the wrong place would change the user's words.
+    ///
+    /// Spec (R-B6R2W): in every saved layout a trust change edits only the
+    /// trust words and leaves the selector, `{farhelm_args}` and the `--` tail
+    /// where they were. Undoing the change restores the command when the trust
+    /// words were before the tail or absent. Two older layouts that kept them
+    /// behind the tail don't come back: a Codex marker is gone for good
+    /// (R-Q3STY), and Muse's option returns before the `--`, where Muse reads
+    /// it. Any other words after `{farhelm_args}`, and a command without it,
+    /// are refused.
+    #[test]
+    fn stored_trust_replacement_accepts_every_delimiter_layout() {
+        const SLOT: &[&str] = &[FARHELM_ARGS_PLACEHOLDER];
+        const OPTIONS: &[&str] = &["--mode", "auto"];
+        // The tail holds a trust-looking word that belongs to the user.
+        const TAIL: &[&str] = &["--", "literal operand", "--trust-workspace"];
+        let words = |parts: &[&[&str]]| -> Vec<String> {
+            parts
+                .concat()
+                .iter()
+                .map(|word| (*word).to_string())
+                .collect()
+        };
+        let saved = |harness, trust, start: Vec<String>, resume: Vec<String>| {
+            let mut choice = selection(harness);
+            choice.permissions = Some(LaunchPermission::Custom);
+            choice.permission_flags = Some(words(&[OPTIONS, TAIL]));
+            choice.workspace_trust = trust;
+            SessionLaunch::Agent {
+                custom_reporting: None,
+                selection: choice,
+                start,
+                resume: Some(resume),
+            }
+        };
+        let change = |launch: &SessionLaunch, trust| {
+            super::with_workspace_trust(launch.clone(), trust).unwrap()
+        };
+
+        for harness in [
+            LaunchHarness::Claude,
+            LaunchHarness::Codex,
+            LaunchHarness::Muse,
+            LaunchHarness::Antigravity,
+        ] {
+            let program: &[&str] = &[super::program(harness)];
+            let selector = super::resume_arguments(harness).unwrap();
+            let trust_words = |trust| super::workspace_trust_arguments(harness, trust);
+
+            // Today's layout, for both choices.
+            let current = |trust| {
+                let options = [program, OPTIONS, trust_words(trust)].concat();
+                saved(
+                    harness,
+                    trust,
+                    words(&[&options, SLOT, TAIL]),
+                    words(&[&options, selector, SLOT, TAIL]),
+                )
+            };
+            assert_eq!(
+                current(Some(true)),
+                super::compile(current(Some(true)).agent_selection().unwrap().clone()).unwrap(),
+                "premise: {harness:?}'s current layout is the one compiled today"
+            );
+
+            // The placeholder last, with any trust words before the tail. The
+            // selector followed the tail everywhere at first. The last helm
+            // to save this layout put it before the tail for Antigravity
+            // only, of the agents here, but nothing in the edit depends on
+            // the agent type.
+            let selector_after_tail = |trust| {
+                let options = [program, OPTIONS, trust_words(trust)].concat();
+                saved(
+                    harness,
+                    trust,
+                    words(&[&options, TAIL, SLOT]),
+                    words(&[&options, TAIL, selector, SLOT]),
+                )
+            };
+            let selector_before_tail = |trust| {
+                let options = [program, OPTIONS, trust_words(trust)].concat();
+                saved(
+                    harness,
+                    trust,
+                    words(&[&options, TAIL, SLOT]),
+                    words(&[&options, selector, TAIL, SLOT]),
+                )
+            };
+            let on = Some(true);
+            for (layout, untrusted, trusted) in [
+                ("current", current(None), current(on)),
+                (
+                    "selector after the tail",
+                    selector_after_tail(None),
+                    selector_after_tail(on),
+                ),
+                (
+                    "selector before the tail",
+                    selector_before_tail(None),
+                    selector_before_tail(on),
+                ),
+            ] {
+                // Each direction is the other's undo.
+                assert_eq!(change(&untrusted, on), trusted, "{harness:?}, {layout}, on");
+                assert_eq!(
+                    change(&trusted, None),
+                    untrusted,
+                    "{harness:?}, {layout}, off"
+                );
+            }
+        }
+
+        // An earlier helm put Codex's and Muse's trust words after the tail.
+        // The last column is what setting the same choice again writes today.
+        let trailing: [(LaunchHarness, Option<bool>, &[&str]); 3] = [
+            (LaunchHarness::Codex, Some(true), &[]),
+            (LaunchHarness::Codex, Some(false), &[]),
+            (LaunchHarness::Muse, Some(true), &["--trust-workspace"]),
+        ];
+        for (harness, recorded, new_words) in trailing {
+            let command = [&[super::program(harness)], OPTIONS].concat();
+            let selector = super::resume_arguments(harness).unwrap();
+            let old_words = historical_trust_words(harness, recorded);
+            let old_words: Vec<&str> = old_words.iter().map(String::as_str).collect();
+            assert!(
+                !old_words.is_empty(),
+                "premise: {harness:?} had trust words"
+            );
+            let old = saved(
+                harness,
+                recorded,
+                words(&[&command, TAIL, &old_words, SLOT]),
+                words(&[&command, TAIL, &old_words, selector, SLOT]),
+            );
+            let removed = change(&old, None);
+            assert_eq!(
+                removed,
+                saved(
+                    harness,
+                    None,
+                    words(&[&command, TAIL, SLOT]),
+                    words(&[&command, TAIL, selector, SLOT]),
+                ),
+                "{harness:?}, {recorded:?} removed"
+            );
+            assert_eq!(
+                change(&removed, recorded),
+                saved(
+                    harness,
+                    recorded,
+                    words(&[&command, new_words, TAIL, SLOT]),
+                    words(&[&command, new_words, TAIL, selector, SLOT]),
+                ),
+                "{harness:?}, {recorded:?} set again"
+            );
+        }
+
+        // A wrapper can end in a `--` of its own, and the words around the
+        // program can then match the tail. The tail after the placeholder is
+        // the one that counts.
+        let mut choice = selection(LaunchHarness::Muse);
+        choice.wrapper_prefix = Some(["run", "--"].map(String::from).into());
+        choice.permissions = Some(LaunchPermission::Custom);
+        choice.permission_flags = Some(["--", "muse"].map(String::from).into());
+        let wrapped = super::compile(choice.clone()).unwrap();
+        assert_eq!(
+            wrapped.start_argv().unwrap(),
+            ["run", "--", "muse", FARHELM_ARGS_PLACEHOLDER, "--", "muse"],
+            "premise: the words before the placeholder end like the tail"
+        );
+        choice.workspace_trust = Some(true);
+        assert_eq!(
+            change(&wrapped, Some(true)),
+            super::compile(choice).unwrap()
+        );
+
+        // Muse, whose trust words would otherwise be written into these.
+        let command = [&["muse"], OPTIONS].concat();
+        // The message matters: these also differ from the resume command, which
+        // is a refusal of its own.
+        let after_slot = "unexpected trailing arguments";
+        for (case, start, refusal) in [
+            (
+                "no placeholder",
+                words(&[&command, TAIL]),
+                "isn't in a format Farhelm recognizes",
+            ),
+            (
+                "part of the tail",
+                words(&[&command, SLOT, &TAIL[..2]]),
+                after_slot,
+            ),
+            (
+                "more than the tail",
+                words(&[&command, SLOT, TAIL, &["extra"]]),
+                after_slot,
+            ),
+            (
+                "other words",
+                words(&[&command, TAIL, SLOT, &["extra"]]),
+                after_slot,
+            ),
+        ] {
+            let resume = words(&[&command, &["resume", CONVERSATION_PLACEHOLDER], SLOT, TAIL]);
+            let launch = saved(LaunchHarness::Muse, None, start, resume);
+            let error = super::with_workspace_trust(launch, Some(true)).unwrap_err();
+            assert!(
+                error.contains(refusal),
+                "{case}: refused, but not for its own reason: {error}"
+            );
+        }
     }
 
     /// Why: a Codex launch saved before protocol 106 carries its trust as
@@ -4316,11 +4639,12 @@ mod tests {
     /// `--profile`, so a user's own profile option in Custom flags would make
     /// every such launch fail at start, after the session was created.
     ///
-    /// Spec (R-QTED7): Codex Custom flags holding `-p` or `--profile` in any
+    /// Spec (R-QTED7, R-DHX8N): Codex Custom flags holding `-p` or `--profile` in any
     /// spelling the CLI accepts (separate value, `-pVALUE`, `-p=VALUE`,
     /// `--profile=VALUE`) before a bare `--` are refused with a message that
     /// says Farhelm uses `--profile` itself; the same words compile after
-    /// `--`, in a wrapper prefix, and on another harness.
+    /// `--`, in a wrapper prefix, and on another harness. In the launch with
+    /// the `--`, `{farhelm_args}` stands before it.
     #[test]
     fn codex_custom_flags_refuse_a_profile_option_before_the_delimiter() {
         let spellings: [&[&str]; 6] = [
@@ -4348,12 +4672,19 @@ mod tests {
 
             let mut delimited = vec!["-s".to_string(), "read-only".into(), "--".into()];
             delimited.extend(words.iter().cloned());
-            choice.permission_flags = Some(delimited.clone());
+            choice.permission_flags = Some(delimited);
             choice.wrapper_prefix = Some(words.clone());
-            // Only that these compile: where `{farhelm_args}` lands relative
-            // to a user's `--` is a separate, pre-existing question (Codex
-            // takes no positional tail here), which this test does not pin.
-            super::compile(choice).expect("operands and wrapper words are not scanned");
+            let launch =
+                super::compile(choice).expect("operands and wrapper words are not scanned");
+            // Farhelm's own `--profile` travels in `{farhelm_args}`, so it has
+            // to stand before the user's `--`, where Codex reads options
+            // (R-DHX8N).
+            let mut expected = words.clone();
+            expected.extend(
+                ["codex", "-s", "read-only", FARHELM_ARGS_PLACEHOLDER, "--"].map(str::to_string),
+            );
+            expected.extend(words);
+            assert_eq!(launch.start_argv().unwrap(), expected);
         }
         for harmless in [&["--sandbox", "read-only"][..], &["--search"][..]] {
             let mut choice = selection(LaunchHarness::Codex);

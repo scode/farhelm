@@ -116,8 +116,8 @@ rule here names the shared type or function every side uses, so no side keeps it
   group, a `#` starting a word begins a comment, nothing expands.
 - R-EC7RJ: The compiler refuses the reserved supervisor placeholders (`RESERVED_PLACEHOLDERS`) as whole custom words,
   and the harness-reserved option words R-QTED7 names before a bare `--`. Custom option words go where YOLO flags go,
-  before any trust flags and the resume selector. For Antigravity (TUI) and Grok Build 2.x, a bare `--` and any
-  following words come after those options.
+  before any trust flags, the resume selector and `{farhelm_args}`. On every harness, a bare `--` and any following
+  words come after all of those.
 - R-XTVNJ: Templates store custom words explicitly paired with Custom; editing the permission to anything else clears
   them.
 - R-JY8JV: Custom is never the remembered permission (read, write validation, create projection), while recent setups
@@ -343,13 +343,14 @@ enforced_by: test:crates/farhelm-proto/src/launch.rs::custom_flags_preserve_lite
 
 ### R-EC7RJ: Where custom words go
 
-Codex has no trust flags since protocol 106: its trust travels in the launch's per-session profile, so its custom words
-sit right before the resume selector. The compiler also refuses the harness-reserved options R-QTED7 names before a bare
-`--`.
+Codex has no trust flags since protocol 106: its trust travels in the launch's per-session profile, so its custom option
+words sit right before the resume selector, or before `{farhelm_args}` in a start command. The compiler also refuses the
+harness-reserved options R-QTED7 names before a bare `--`.
 
 enforced_by:
 test:crates/farhelm-helm/src/launches.rs::custom_permissions_refuse_unsupported_modes_and_placeholder_words,
 test:crates/farhelm-helm/src/launches.rs::custom_permission_words_replace_flags_on_every_supported_harness,
+test:crates/farhelm-helm/src/launches.rs::custom_delimiter_keeps_every_farhelm_argument_in_options,
 test:crates/farhelm-helm/src/launches.rs::antigravity_custom_delimiter_keeps_both_conversation_selectors_in_options,
 test:crates/farhelm-helm/src/launches.rs::grok_build_custom_delimiter_never_turns_the_selector_into_prompt_text,
 test:crates/farhelm-helm/src/launches.rs::codex_custom_flags_refuse_a_profile_option_before_the_delimiter

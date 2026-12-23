@@ -59,10 +59,10 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
   when a stored launch's trust changes, or to refuse that change when the marker disagrees with the recorded choice.
 - R-BK5AV: Antigravity (TUI) trust true adds `--settings` with a canonical-directory JSON slot the supervisor fills, for
   plain folders and managed checkouts alike.
-- R-72T7N: The compiler puts the conversation selector before a bare `--` for Antigravity (TUI) and Grok Build 2.x.
-  Antigravity's trust option also goes before `--`.
-- R-B6R2W: Editing a stored launch's trust choice keeps its literal Custom tail and the selector placement already saved
-  for that session.
+- R-72T7N: The compiler puts trust options, the conversation selector and `{farhelm_args}` before a bare `--` in Custom
+  flags, on every harness.
+- R-B6R2W: Editing a stored launch's trust choice keeps its literal Custom tail and the placement of the selector and
+  `{farhelm_args}` already saved for that session.
 
 **Per-harness compilation**
 
@@ -87,8 +87,9 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
 - R-RW6WD: An omitted OMP permission means Guarded for new launches; older stored OMP launches without one keep their
   historical YOLO meaning.
 - R-DQ8F0: Muse's resume command adds `resume {conversation}`, keeping the composed permission flags and wrapper prefix.
-- R-JXPGW: Older stored Muse agent launches gain hooks through their existing `{farhelm_args}` but keep their missing
-  resume command and offer `NoResumeCommand` until recreated; there is no backfill or migration.
+- R-JXPGW: Older stored Muse agent launches gain hooks through their existing `{farhelm_args}` (except with a bare `--`
+  in Custom flags, R-Q6EV7) but keep their missing resume command and offer `NoResumeCommand` until recreated; there is
+  no backfill or migration.
 
 **Named starts**
 
@@ -330,19 +331,26 @@ checkouts. The supervisor resolves the directory when it fills the slot.
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::workspace_trust_compiles_only_for_supported_harnesses, review
 
-### R-72T7N: Antigravity (TUI) and Grok Build 2.x options stay before `--`
+### R-72T7N: Compiled options stay before `--`
 
-Both agents read the words after `--` as operands. Putting the selector there could turn a request to resume a
-conversation into prompt text.
+Every harness that offers Custom reads the words after `--` as operands. Putting the selector or Farhelm's arguments
+there could turn a request to resume a conversation into prompt text, or start the agent without its hooks. The initial
+prompt isn't part of the compiled command. The supervisor appends it last (R-Y27QW). Launches saved before this applied
+to every harness keep their layout (R-B6R2W).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::helm_shaped_launches_get_the_restart_the_helm_composed_for,
+test:crates/farhelm-helm/src/launches.rs::custom_delimiter_keeps_every_farhelm_argument_in_options,
 test:crates/farhelm-helm/src/launches.rs::antigravity_custom_delimiter_keeps_both_conversation_selectors_in_options,
 test:crates/farhelm-helm/src/launches.rs::grok_build_custom_delimiter_never_turns_the_selector_into_prompt_text
 
 ### R-B6R2W: Editing a stored trust choice
 
+A trust option that the edit adds goes before a bare `--` in Custom flags, even where an older Farhelm had saved one
+after it. Turning trust off and on again therefore doesn't restore that older order.
+
 enforced_by: test:crates/farhelm-helm/src/launches.rs::stored_trust_replacement_keeps_custom_words_and_command_launches,
+test:crates/farhelm-helm/src/launches.rs::stored_trust_replacement_accepts_every_delimiter_layout,
 test:crates/farhelm-helm/src/workspace_trust.rs::antigravity_trust_accepts_the_historical_custom_resume_boundary
 
 ### R-YC8TH: OpenCode
@@ -428,7 +436,7 @@ review
 
 ### R-JXPGW: Older Muse launches
 
-Such launches derive the Muse kind from their saved harness and gain hooks at their next start.
+Such launches derive the Muse kind from their saved harness and gain hooks at their next start, with the same exception.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::helm_shaped_launches_get_the_restart_the_helm_composed_for,

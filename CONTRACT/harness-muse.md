@@ -54,7 +54,7 @@ Claude's positional attribution (R-4425D) and pin rules (R-9V221 points at them)
 **Launches from before the integration**
 
 - R-HDBQ0: Existing Muse agent launches gain the Muse integration's hooks at their next start through their stored
-  `{farhelm_args}`.
+  `{farhelm_args}` (except with a bare `--` in Custom flags, R-Q6EV7).
 - R-SWTV0: Existing Muse launches keep their missing resume command; Restart explains there is none until the session is
   recreated; nothing backfills one.
 

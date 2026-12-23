@@ -5594,8 +5594,10 @@ mod tests {
     /// Antigravity examples paired with `crates/farhelm-helm/src/launches.rs`'s
     /// `older_muse_launches_keep_named_start_without_backfilling_resume` and
     /// `antigravity_custom_delimiter_keeps_both_conversation_selectors_in_options`.
-    /// Cursor's argv is historical. All three examples omit the selection
-    /// fields the snapshot never reads, including permission options.
+    /// Cursor's argv and the Antigravity one with `{farhelm_args}` last are
+    /// historical: an earlier helm saved them, and sessions still carry them.
+    /// All the examples omit the selection fields the snapshot never reads,
+    /// including permission options.
     #[test]
     fn helm_shaped_launches_get_the_restart_the_helm_composed_for() {
         fn agent_launch(
@@ -5665,6 +5667,49 @@ mod tests {
                 "auto",
                 "--settings",
                 "{}",
+                FARHELM_ARGS_PLACEHOLDER,
+                "--",
+                "literal operand",
+            ],
+            Some(&[
+                "agy",
+                "--mode",
+                "auto",
+                "--settings",
+                "{}",
+                "--conversation",
+                CONVERSATION_PLACEHOLDER,
+                FARHELM_ARGS_PLACEHOLDER,
+                "--",
+                "literal operand",
+            ]),
+        ));
+        assert_eq!(
+            antigravity.filled_resume_argv("saved-thread").unwrap(),
+            [
+                "agy",
+                "--mode",
+                "auto",
+                "--settings",
+                "{}",
+                "--conversation",
+                "saved-thread",
+                FARHELM_ARGS_PLACEHOLDER,
+                "--",
+                "literal operand",
+            ]
+        );
+
+        // Saved by an earlier helm, which kept `{farhelm_args}` last.
+        let older_antigravity = IntegrationSnapshot::of(&agent_launch(
+            LaunchHarness::Antigravity,
+            None,
+            &[
+                "agy",
+                "--mode",
+                "auto",
+                "--settings",
+                "{}",
                 "--",
                 "literal operand",
                 FARHELM_ARGS_PLACEHOLDER,
@@ -5683,7 +5728,9 @@ mod tests {
             ]),
         ));
         assert_eq!(
-            antigravity.filled_resume_argv("saved-thread").unwrap(),
+            older_antigravity
+                .filled_resume_argv("saved-thread")
+                .unwrap(),
             [
                 "agy",
                 "--mode",

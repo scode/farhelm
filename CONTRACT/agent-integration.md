@@ -341,6 +341,9 @@ Exceptions: a line the vendor prints because of a flag Farhelm passes (R-T520N);
 accept `--no-daemon` (R-TYPC1); Codex before 0.156.0 refusing that flag (R-0VWHZ); and Farhelm's own instructions
 pointer for the agent (R-ANJE2).
 
+An agent launch saved before Farhelm put its arguments ahead of a bare `--` in Custom flags (R-DHX8N), or a copy of its
+stored command, is another exception: the agent gets those arguments as plain text, which its UI can show (R-Q6EV7).
+
 An OpenCode launch may also fail visibly if a user-supplied command, wrapper or flag is incompatible with
 `--standalone`, or if an OpenCode version outside R-J5SR4’s support window rejects it. Farhelm does not retry without
 the flag.

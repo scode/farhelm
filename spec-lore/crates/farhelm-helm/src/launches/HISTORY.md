@@ -46,6 +46,12 @@ nothing here is a current rule.
   Saved launches keep their words. Changing a saved Codex launch's trust removes the old marker, which would otherwise
   outrank the profile, and the rules now say trust override where they said trust argument; source: PR 2 of the approved
   `codex-profile-launches` plan.
+- 2026-12-22 (R-72T7N, R-DHX8N, R-KXBBT, R-B6R2W): the `helm-hosts-and-launch-gaps` plan extended the end-of-options
+  handling from Antigravity (TUI) and Grok Build 2.x to every harness that offers Custom, and moved `{farhelm_args}`
+  ahead of the bare `--` as well. Until then Claude, Codex, Muse and OMP got the selector and Farhelm's own arguments as
+  operands. Launches already saved were not migrated. A saved command records what the user launched, and a new launch,
+  Clone, Replace with or a changed Restart with composes a correct one; source: the TODO entry on gaps in how the helm
+  handles hosts and launches, item 9 of `lore/2026-12-22-structural-improvement-assessment.md`
 
 ## Custom agents
 

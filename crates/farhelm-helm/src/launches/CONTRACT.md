@@ -140,10 +140,11 @@ R-..." adds only what this module promises on top of that product rule.
 - R-JB7V7: Nothing derives a resume command: the helm composes an agent launch's start and resume, a command launch
   carries its own, and a legacy session keeps its stored one.
 - R-DHX8N: The helm composes an agent start command with `{farhelm_args}` last and, for agent types with conversation
-  reporting, a resume command of the start choices, the resume selector, then `{farhelm_args}`. OpenCode gets no resume
-  command. A directly integrated agent's start command has no `{farhelm_args}` and it gets no resume command (detail).
+  reporting, a resume command of the start choices, the resume selector, then `{farhelm_args}`; in both, only a bare
+  `--` in Custom flags and the words after it follow `{farhelm_args}`. OpenCode gets no resume command. A directly
+  integrated agent's start command has no `{farhelm_args}` and it gets no resume command (detail).
 - R-KXBBT: `{farhelm_args}` sits where the previous release appended Farhelm's arguments, so an upgraded session and a
-  new one spawn alike.
+  new one spawn alike, except that a new launch puts it before a bare `--` in Custom flags (R-DHX8N).
 - R-0BF8P: A named conversation start travels as a transient `NamedConversationStart { conversation, argv }`; the raw
   conversation stays out of `LaunchSelection`, composer history and templates.
 - R-X51GJ: The helm serves the release model catalog at `GET /api/launch-catalog`: each model's family, harness, latest
@@ -386,14 +387,16 @@ standard streams, so its start command has no `{farhelm_args}` and it has no res
 conversation to resume reach it over the protocol (R-TW6AZ).
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::every_agent_type_composes_start_and_resume_with_farhelm_args,
+test:crates/farhelm-helm/src/launches.rs::custom_delimiter_keeps_every_farhelm_argument_in_options,
 test:crates/farhelm-helm/src/launches.rs::antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data
 
 ### R-KXBBT: Where Farhelm's arguments go
 
 Beyond R-XMAS1 (a legacy session's Farhelm arguments go where the previous release added them): the placeholder's
-position matches what the previous release appended.
+position matches what the previous release appended. The exception is a new launch whose Custom flags contain a bare
+`--`: there it goes before the `--` (R-DHX8N).
 
-enforced_by: review
+enforced_by: test:crates/farhelm-helm/src/launches.rs::custom_delimiter_keeps_every_farhelm_argument_in_options, review
 
 ### R-0BF8P: Named starts are transient input
 

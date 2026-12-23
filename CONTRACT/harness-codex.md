@@ -15,8 +15,7 @@ Muse and Pi trust switches too.
 **Launch**
 
 - R-RA9ED: Farhelm-launched Codex sessions run without Codex's shared background server, even with hooks off, so their
-  commands keep the session's environment and process ownership (legacy-session and running-process exceptions in
-  detail).
+  commands keep the session's environment and process ownership (exceptions in detail).
 - R-07Q6M: A Codex command launch gets `--no-daemon` through `{farhelm_args}` even with hooks off.
 - R-SDCTZ: Custom Codex commands that put `{farhelm_args}` after `exec`, pass `--remote`, or run `codex agents` or
   `codex queue` fail; Farhelm neither detects them nor parses commands to make the flag fit.
@@ -32,17 +31,18 @@ Muse and Pi trust switches too.
 - R-T7RS3: Farhelm carries a Codex launch's own settings in a temporary Farhelm-named per-session profile,
   `$CODEX_HOME/<name>.config.toml`, written `0600`, atomically and without following a symlink, and omitted when it
   would be empty; it never edits the user's `config.toml` or writes a bearer token, and is unlinked best-effort on a
-  failed launch's unwind, Restart and Delete, with no startup sweep (precedence exceptions, and homes Farhelm cannot
-  reach such as a container wrapper's or a command launch that moves `CODEX_HOME`, in detail). For a structured launch,
-  the home is the one Codex reports when asked, and an unanswered probe fails visibly; a command launch is not probed
-  and uses the login shell's `$CODEX_HOME` (`$HOME/.codex` when unset or empty), so a command, `PATH` wrapper, or runner
-  that changes `CODEX_HOME` runs silently without the profile (detail).
+  failed launch's unwind, Restart and Delete, with no startup sweep (precedence exceptions, older launches with a bare
+  `--` in Custom flags, and homes Farhelm cannot reach such as a container wrapper's or a command launch that moves
+  `CODEX_HOME`, in detail). For a structured launch, the home is the one Codex reports when asked, and an unanswered
+  probe fails visibly; a command launch is not probed and uses the login shell's `$CODEX_HOME` (`$HOME/.codex` when
+  unset or empty), so a command, `PATH` wrapper, or runner that changes `CODEX_HOME` runs silently without the profile
+  (detail).
 
 **Credentials**
 
 - R-V0VJX: Codex API endpoint supplies Farhelm's provider (ID `farhelm`) whenever Farhelm starts or resumes a Codex
-  session, including Restart and opening a saved conversation by ID (precedence and unreached-profile exceptions in
-  detail).
+  session, including Restart and opening a saved conversation by ID (precedence, unreached-profile and older-launch
+  exceptions in detail).
 - R-QRTWV: The Codex endpoint's optional bearer is kept in the private state file with Claude's credentials and goes
   into the environment of new sessions and terminal tabs.
 - R-0CBN3: A Codex command the user types into a tab uses the shell's ordinary Codex configuration, not Farhelm's
@@ -112,7 +112,10 @@ A Codex session's commands must inherit that Farhelm session's environment and s
 
 Exceptions: legacy sessions keep their old injection, which does not carry `--no-daemon`, so a legacy session can still
 use the shared server when hooks are off or its hook injection is skipped. An already-running Codex process keeps its
-old command until its next start, restart or resume (R-FMHBT).
+old command until its next start, restart or resume (R-FMHBT). An agent launch saved before Farhelm put its arguments
+ahead of a bare `--` in Custom flags (R-DHX8N) keeps its saved order, as do copies of the stored command, so Codex reads
+`--no-daemon` there as plain text and the session can still use the shared server. A newly composed launch doesn't have
+this gap.
 
 enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_no_daemon_preserves_the_hook_decision, review
 
@@ -194,6 +197,10 @@ launch, a missing one is ignored) and accepts `--enable`, `--profile`, `--approv
 Codex 0.177.1 lets a trusted project's `<project>/.codex/config.toml` override settings the profile carries, including
 the reasoning effort, the hooks, the custom endpoint and, for conversations after the first, Guarded's settings.
 
+An agent launch saved before Farhelm put its arguments ahead of a bare `--` in Custom flags (R-DHX8N), and copies of its
+stored command, run without the profile's settings, because Codex reads `--profile` there as plain text. Only `-c`
+options saved ahead of that `--` still apply.
+
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_profile_carries_each_override_only_when_present,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_guarded_profile_carries_exactly_its_three_settings,
@@ -221,6 +228,9 @@ Farhelm supplies the provider through its per-session Codex `--profile` (R-T7RS3
 profile did not go to (R-T7RS3: a structured launch's wrapper that runs Codex with its own home in a container or
 sandbox, or a command launch — which is not probed — that uses a home other than the login shell's `$CODEX_HOME` or
 `$HOME/.codex`, such as inline `CODEX_HOME=`, a `PATH` wrapper that changes `CODEX_HOME`, or another program).
+
+An agent launch saved before Farhelm put its arguments ahead of a bare `--` in Custom flags (R-DHX8N) also runs without
+the provider, as do copies of the stored command, because Codex reads `--profile` there as plain text.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_creates.rs::codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_bearer,

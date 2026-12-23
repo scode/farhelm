@@ -470,9 +470,6 @@ consequences.
   bounds StartupStep::Prompt to 64 KiB but leaves LaunchPlan fields (initial_prompt, cwd, system_prompt_append)
   completely unbounded.
 
-- [`trailing-codex-custom-bare-ddash-swallows-args.md`](trailing-codex-custom-bare-ddash-swallows-args.md) — Codex
-  Custom flags with a bare -- swallow {farhelm_args} (profile, effort, trust, hooks, endpoint, --no-daemon) and resume.
-
 - [`trailing-codex-home-probe-hangs-on-error.md`](trailing-codex-home-probe-hangs-on-error.md) — Home probe hangs for
   full 30s timeout and misreports TimedOut when app-server answers id 0 without a usable codexHome.
 
