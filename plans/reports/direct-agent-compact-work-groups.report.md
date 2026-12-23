@@ -184,3 +184,89 @@ Skipped:
   already behaved correctly in all three, so I corrected the text, added a test for the last one, and checked it locally
   without another review.
 - User-facing text review (Gemini 4 Neon, high effort): clean.
+
+### Landing
+
+#### What else landed
+
+This plan landed alone. Two code changes reached main after the version it was built on, both for sessions with this
+agent:
+
+- While one of Farhelm's own approval dialogs is open, a permission request from the agent takes no answer
+  (`approval-cards-cover-ask-bar`, #6044). It changes the same view as this plan, but not the same behavior. A waiting
+  request is never part of the new row, so the two don't affect each other.
+- When a message from the agent is damaged, Farhelm cancels later permission requests whose details may have been in it
+  (`lost-tool-details`, #6035). That doesn't change the new row, but reviewing the two together turned up a gap with
+  damaged messages, described under Leftover.
+
+The rest were documents, among them a refresh of the docs pages (#6042). The rebase had one conflict, in the file that
+records why the written product rules changed. Both sides had added an entry, and I kept both. No code conflicted.
+
+#### The landing's review
+
+One reviewer checked the rebased change against the specs, and another looked for bugs and for clashes with what had
+reached main. Neither found anything that had to be fixed in the code. They worked by reading and ran no tests. I also
+looked at the new pictures of the closed, open, divided and failed work, wide and narrow, and saw nothing wrong.
+
+I made two small text fixes and checked them locally, without another review:
+
+- The plan's note for the next docs refresh pointed to another note, which the refresh had deleted. I removed that
+  sentence. The pages still describe the old layout, so the note itself is still needed.
+- An older unreleased changelog entry promises a time for every turn. This plan's entry now says that an answer that
+  took no work no longer shows one. I left the older entry as it is, because the two are edited together when the
+  release notes are written.
+
+The landing changed no text in the app, so no wording review was needed.
+
+Two things in the executor's report are out of date. The two plans it recommends writing next are already written and in
+the queue: the turn's time next to the working indicator (`direct-agent-pinned-turn-time`), and answering Antigravity's
+questions in the pane (`direct-agent-antigravity-questions`). Its test runs were made before the rebase, and the ones
+under Checks replace them.
+
+#### Leftover
+
+The landing found one gap. When a message from the agent is damaged, Farhelm usually shows a notice, though not every
+time if it keeps happening. It doesn't treat the message as lost output, so what the report says about lost output
+doesn't apply here. The row can then say something slightly wrong:
+
+- If the damaged message was the one saying that a call had finished, and you send another prompt during the turn, the
+  row can say `1 unfinished` for a call that did finish.
+- If it was the turn's only answer, the pane can say `Turn complete` as if there had been none.
+
+I left it because the choice is yours: accept it in the written rules, or have Farhelm treat a damaged message as lost
+output. It needs no decision before you approve. I'd accept it: I expect it to be rare, though nobody has measured it,
+and it only affects wording. Treating it as lost output would also remove turn times and `unfinished` counts that are
+still right.
+
+The executor's other open points still stand: your walkthrough on a Mac, the redraw cost of long conversations, and
+grouping repeated subagent calls. The executor left them because what comes next in the effort is your call, and I left
+them for the same reason. The limits it lists also stand, for the reasons it gives.
+
+#### Checks
+
+Checks run now, on Linux, on commit bb56e5f5, which is the rebased plan. The two text fixes came after these runs. They
+touch only the changelog entry and the docs note, so I repeated only the checks of the changelog, `TODO.md` and the
+specs.
+
+- The desktop app's whole library suite, `cargo nextest run -p farhelm-gui --lib`; 5078 passed, and the 4 others are
+  ignored by design (run 0a401372-3d92-464e-8fcd-0e648b8a3bef).
+- The reference pictures, `python3 scripts/check-gui-goldens.py`; all matched the ones the plan published (run
+  047d95c9-6bf3-4992-a3a4-e96029d4f64f).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python3 -B scripts/spec-for check`, `python -B scripts/check-test-sleeps.py` with the
+  isolated interpreter, `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py`
+  and `dprint check` (Markdown formatting) on the documents this plan changes passed.
+
+Reused: the executor's speed measurement, its live run of the example turn and its comparison with your mockup. They
+were made before the rebase. Main has since changed the same view (#6044), but only how it handles a waiting permission
+request while an approval dialog is open, which none of the three covered.
+
+Skipped:
+
+- The helm, supervisor, end-to-end and installer tests. The plan changes only how the desktop app draws the
+  conversation.
+- A test with the real Antigravity. The plan excludes it, and nothing about how Farhelm talks to it changed.
+- A Mac. The plan adds nothing that runs only there. The walkthrough the executor recommends would cover it.
+- On-demand CI. Landing does not require it.
