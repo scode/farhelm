@@ -78,6 +78,7 @@ mod error;
 mod git;
 mod host;
 mod names;
+mod retry;
 
 use std::ffi::OsStr;
 use std::fs;

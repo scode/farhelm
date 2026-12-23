@@ -1581,6 +1581,64 @@ fn accepted_but_reported_failed_push(world: &World, change: impl FnOnce(&World))
     lost
 }
 
+/// One server error during a push stays invisible: the tool waits, looks at the remote and finishes, whether or not the
+/// server took the first attempt. When it did take it, nothing is sent twice, so the remote gains exactly one commit
+/// and the tool reports that one. The callers stop and call the maintainer on any failure, so a blip must not be one.
+#[test]
+fn a_push_rides_out_one_server_error() {
+    for landed in [false, true] {
+        let world = World::new(&["exec-1"]);
+        world.path("exec-1", "plan/a");
+        world.write("exec-1", "farhelm/plans/a/log.md", "v1\n");
+        let base = world.push("exec-1", &["plan/a"], "v1");
+        world.write("exec-1", "farhelm/plans/a/log.md", "v2\n");
+        let send = if landed {
+            format!("'{}' \"$@\" > /dev/null 2>&1", real_git().display())
+        } else {
+            ":".to_string()
+        };
+        let hook = format!(
+            "{send}\necho 'error: RPC failed; HTTP 500 curl 22 The requested URL returned error: 500' >&2\nexit 128"
+        );
+        let output = world
+            .tool("exec-1", &["push", "plan/a", "-m", "v2"])
+            .env("PATH", world.git_wrapper(&hook))
+            .output()
+            .unwrap();
+        assert_success(&output);
+        assert_eq!(stderr(&output), "", "landed={landed}");
+        assert!(
+            world.tmp.0.join("hook-ran").exists(),
+            "premise: the push failed once"
+        );
+
+        let main = world.remote_main().unwrap();
+        assert_eq!(
+            stdout(&output),
+            format!("pushed {main}\n"),
+            "landed={landed}"
+        );
+        let (parents, _, _) = commit_info(&world.remote, &main);
+        assert_eq!(
+            parents,
+            vec![base],
+            "landed={landed}: exactly one new commit"
+        );
+        assert_eq!(
+            world.remote_file("farhelm/plans/a/log.md").as_deref(),
+            Some("v2\n")
+        );
+        assert_eq!(world.clone_head("exec-1").as_deref(), Some(main.as_str()));
+        assert!(world.clone_status("exec-1").is_empty(), "landed={landed}");
+        let pushes = fs::read_to_string(world.argv_log())
+            .unwrap()
+            .lines()
+            .filter(|l| l.contains(" push --porcelain "))
+            .count();
+        assert_eq!(pushes, if landed { 1 } else { 2 }, "landed={landed}");
+    }
+}
+
 /// After a push the remote accepted but the client saw fail, the flow writes a note to the same log and resumes. The
 /// remote change carries this slot's own stamp, so the local file wins: the next `push` succeeds and carries the
 /// appended text on top of the accepted commit, and `path` keeps the appended file as a local edit, with nothing set
@@ -2384,13 +2442,26 @@ fn backup_mint_failure_is_reported_and_notified() {
     assert_eq!(bw.server.finish().len(), 1);
 }
 
+/// One server error from Cloudflare's API while minting is ridden out: the backup succeeds and nobody is notified.
+#[test]
+fn backup_rides_out_one_server_error_while_minting() {
+    let bw = BackupWorld::new(vec![(500, "{}".to_string()), minted()]);
+    bw.world.path("exec-1", "plan/a");
+    bw.world.write("exec-1", "farhelm/plans/a/log.md", "v1\n");
+    let main = bw.world.push("exec-1", &["plan/a"], "v1");
+    assert_success(&bw.backup());
+    assert_eq!(git(&bw.dest, &["rev-parse", "main"]).trim(), main);
+    assert!(bw.notifications().is_empty());
+    assert_eq!(bw.server.finish().len(), 2);
+}
+
 /// Without an ntfy topic file a failed backup still exits 1 but sends nothing: hosts without notifications configured
 /// must not fail differently.
 #[test]
 fn backup_without_a_topic_file_does_not_notify() {
-    let bw = BackupWorld::new(vec![(500, "{}".to_string())]);
+    let bw = BackupWorld::new(vec![(403, "{}".to_string())]);
     fs::remove_file(bw.world.home.join(".farhelm-ntfy-topic")).unwrap();
-    assert_exit(&bw.backup(), 1, "HTTP 500");
+    assert_exit(&bw.backup(), 1, "HTTP 403");
     assert!(bw.notifications().is_empty());
     bw.server.finish();
 }

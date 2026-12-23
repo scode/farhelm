@@ -1249,21 +1249,22 @@ systemd or SSH substrate ran.
 - `python3 scripts/record-test-run.py --kind development --selection 'xtask records tool' --concurrency 'cargo test default threads' -- cargo test --manifest-path xtask/Cargo.toml --target-dir target/xtask`
   — the agent records tool behind `cargo xtask records` (`xtask/`, its own workspace; `.agents/agent-records.md`): unit
   tests of the config, record names, push permissions, command line, git environment, git version floor, push-retry
-  classification and backoff, mint-response parsing, and the `Host:` trailer (tailscale's status output, the characters
-  allowed, the lookup's timeout), and integration tests that run the built tool against local bare repos with fake
-  checkouts and a config passed with `--config` (first clone, slot detection from a subdirectory, absent checkouts,
-  config and name errors, permission refusals, pushes carrying only the named records, nothing to push, the slot stamp,
-  the `Host:` trailer from a stand-in `tailscale` (present with a usable name and login, absent when tailscale is
-  missing, fails, hangs or prints junk, looked up once per push), two slots interleaving and three pushing at once
-  without force, same-slot serialization held by the clone's lock, remote changes merged around local edits, stale edits
-  from an ended claim set aside, an accepted push the client saw fail healing on the next call, overlaps in a pushed
-  record refused, late edits staying local, errors naming no remote URL, an older git refused before any token or clone,
-  symbolically linked record directories (from the remote and made locally) refused, the token only in the child
-  environment and on the wire as a Bearer header, and `backup` against a fake HTTP server refusing a rewritten history
-  and reporting a local ref lock failure as a failed fetch). Run it from the checkout root when anything under `xtask/`
-  or `.cargo/config.toml` changes, with `cargo fmt --manifest-path xtask/Cargo.toml -- --check` and
+  classification and backoff, retries of server errors (bounded, never for a refusal), mint-response parsing, and the
+  `Host:` trailer (tailscale's status output, the characters allowed, the lookup's timeout), and integration tests that
+  run the built tool against local bare repos with fake checkouts and a config passed with `--config` (first clone, slot
+  detection from a subdirectory, absent checkouts, config and name errors, permission refusals, pushes carrying only the
+  named records, nothing to push, the slot stamp, the `Host:` trailer from a stand-in `tailscale` (present with a usable
+  name and login, absent when tailscale is missing, fails, hangs or prints junk, looked up once per push), two slots
+  interleaving and three pushing at once without force, same-slot serialization held by the clone's lock, remote changes
+  merged around local edits, stale edits from an ended claim set aside, an accepted push the client saw fail healing on
+  the next call, one server error during a push or a token mint ridden out, overlaps in a pushed record refused, late
+  edits staying local, errors naming no remote URL, an older git refused before any token or clone, symbolically linked
+  record directories (from the remote and made locally) refused, the token only in the child environment and on the wire
+  as a Bearer header, and `backup` against a fake HTTP server refusing a rewritten history and reporting a local ref
+  lock failure as a failed fetch). Run it from the checkout root when anything under `xtask/` or `.cargo/config.toml`
+  changes, with `cargo fmt --manifest-path xtask/Cargo.toml -- --check` and
   `cargo clippy --manifest-path xtask/Cargo.toml --target-dir target/xtask --all-targets -- -D warnings` (the root
-  workspace's fmt and clippy runs do not reach `xtask/`); about a second after a 30-second first build, no credentials,
+  workspace's fmt and clippy runs do not reach `xtask/`); a few seconds after a 30-second first build, no credentials,
   no network beyond 127.0.0.1. Artifacts itself (its `stale ref` and busy answers to concurrent pushes, and that a write
   token can force-push) was checked by hand against throwaway repositories, not by these tests. CI does not run it.
 - `python3 -B scripts/test-records-git-credential.py` — the attended clones' credential helper

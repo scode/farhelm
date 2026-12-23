@@ -46,6 +46,7 @@ use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 
 use super::Failure;
+use super::retry::{self, Retries};
 
 /// A git release, compared by `major.minor`: every floor the tool has is a feature release, never a patch release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -269,6 +270,29 @@ impl GitCall {
     /// Runs git and returns its output whatever the exit status; for commands whose status is an answer
     /// (`merge-base --is-ancestor`, a rejected `push`).
     pub fn output(mut self) -> Result<GitOutput, Failure> {
+        self.spawn_and_wait()
+    }
+
+    /// Like `output`, for a command that reads from the remote: a failure that looks temporary (`retry` module) is run
+    /// again after a wait, until `retries` runs out. The last run's output is returned either way.
+    ///
+    /// Only for commands that are safe to repeat blindly, which a fetch is. A push is not: the server may have taken it
+    /// before the connection broke, so `SlotClone::push` looks at the remote before it sends again.
+    pub fn output_with_retries(mut self, retries: &mut Retries) -> Result<GitOutput, Failure> {
+        debug_assert!(self.stdin.is_none(), "stdin is consumed by the first run");
+        loop {
+            let output = self.spawn_and_wait()?;
+            if output.status.success()
+                || !retry::is_transient(&String::from_utf8_lossy(&output.stderr))
+                || !retries.wait()
+            {
+                return Ok(output);
+            }
+        }
+    }
+
+    /// One run of the command, with its stdin (if any) written from another thread.
+    fn spawn_and_wait(&mut self) -> Result<GitOutput, Failure> {
         let has_stdin = self.stdin.is_some();
         self.command
             .stdin(if has_stdin {
@@ -308,11 +332,23 @@ impl GitCall {
     pub fn run(self) -> Result<GitOutput, Failure> {
         let described = self.describe();
         let output = self.output()?;
+        Self::checked(&described, output, "")
+    }
+
+    /// `run` with `output_with_retries`' retries; the error says how many attempts were made.
+    pub fn run_with_retries(self, mut retries: Retries) -> Result<GitOutput, Failure> {
+        let described = self.describe();
+        let output = self.output_with_retries(&mut retries)?;
+        Self::checked(&described, output, &retries.note())
+    }
+
+    /// The output of a successful run, or a failure quoting git's stderr. `note` goes right after the exit status.
+    fn checked(described: &str, output: GitOutput, note: &str) -> Result<GitOutput, Failure> {
         if output.status.success() {
             Ok(output)
         } else {
             Err(Failure::failed(format!(
-                "{described} failed ({}): {}",
+                "{described} failed ({}){note}: {}",
                 output.status,
                 String::from_utf8_lossy(&output.stderr).trim()
             )))
@@ -334,7 +370,68 @@ impl GitCall {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
+
+    /// A server on 127.0.0.1 that answers every request with `status` and counts them. Returns its URL and the count.
+    /// The thread is never joined; it stays blocked in accept until the test binary exits.
+    fn failing_server(status: u16) -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/r.git", listener.local_addr().unwrap());
+        let count = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&count);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                // Read the whole request head first: closing with unread input would reset the connection.
+                let mut lines = BufReader::new(&stream).lines();
+                while lines.next().is_some_and(|l| l.is_ok_and(|l| !l.is_empty())) {}
+                counted.fetch_add(1, Ordering::SeqCst);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            }
+        });
+        (url, count)
+    }
+
+    /// Runs `git ls-remote` against a server that always answers `status`; returns the error and the request count.
+    fn read_from_failing_server(status: u16) -> (String, usize) {
+        let (url, count) = failing_server(status);
+        let error = Git::new(None)
+            .at(&std::env::temp_dir())
+            // The host's proxy settings must not route a request for 127.0.0.1 elsewhere.
+            .env("no_proxy", "127.0.0.1")
+            .args(["ls-remote", &url])
+            .run_with_retries(Retries::without_waiting())
+            .err()
+            .expect("the server never succeeds");
+        (error.message, count.load(Ordering::SeqCst))
+    }
+
+    /// A remote that stays broken still fails the command, after a bounded number of attempts, and the message says how
+    /// many: a real outage has to surface, and must not be hammered. This drives the real git, so it also checks that
+    /// the texts `retry` matches are the ones this host's git prints.
+    #[test]
+    fn a_lasting_server_error_fails_after_bounded_retries() {
+        let (message, requests) = read_from_failing_server(500);
+        assert_eq!(requests, 7, "{message}");
+        assert!(message.contains("(after 7 attempts)"), "{message}");
+        assert!(message.contains("500"), "{message}");
+    }
+
+    /// A refused token is not retried: waiting cannot fix it, and the caller should hear about it at once.
+    #[test]
+    fn a_refusal_is_not_retried() {
+        let (message, requests) = read_from_failing_server(403);
+        assert_eq!(requests, 1, "{message}");
+        assert!(!message.contains("attempts"), "{message}");
+    }
 
     const TOKEN: &str = "art_v1_secretsecret?expires=1760000000";
 

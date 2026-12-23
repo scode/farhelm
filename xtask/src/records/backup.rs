@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use super::config::{self, Artifacts, Config};
 use super::git::{BACKUP_MIN_GIT, Git};
+use super::retry::{self, Retries};
 use super::{Context, Failure};
 
 /// Lifetime of the minted read token: long enough for a slow fetch, short enough that a leaked one is worth little.
@@ -99,6 +100,7 @@ fn run_with(config: &Config, config_path: &Path, dest: &Path) -> Result<(), (Cau
 
     // --porcelain makes each ref's outcome a machine-readable line, so a refused non-fast-forward is told apart from
     // a transport failure without matching prose.
+    let mut retries = Retries::new();
     let output = git
         .at(dest)
         .args([
@@ -109,7 +111,7 @@ fn run_with(config: &Config, config_path: &Path, dest: &Path) -> Result<(), (Cau
             &config.remote,
             "refs/heads/*:refs/heads/*",
         ])
-        .output()
+        .output_with_retries(&mut retries)
         .map_err(|f| (Cause::Fetch, f))?;
     if output.status.success() {
         return Ok(());
@@ -132,7 +134,12 @@ fn run_with(config: &Config, config_path: &Path, dest: &Path) -> Result<(), (Cau
     };
     Err((
         cause,
-        Failure::failed(format!("{what}: {} {}", stdout.trim(), stderr.trim())),
+        Failure::failed(format!(
+            "{what}{}: {} {}",
+            retries.note(),
+            stdout.trim(),
+            stderr.trim()
+        )),
     ))
 }
 
@@ -181,6 +188,9 @@ fn ensure_bare_repo(git: &Git, dest: &Path) -> Result<(), Failure> {
 
 /// Mints a `read` repo token through the Cloudflare REST API. The API token goes only into the request's
 /// Authorization header; neither token appears in an error message.
+///
+/// A server error or a failed connection is retried (`retry` module). An attempt that did mint a token before its answer
+/// was lost leaves only an unused token behind, which expires within minutes.
 fn mint_read_token(artifacts: &Artifacts, api_token: &str) -> Result<String, Failure> {
     let url = format!(
         "{}/accounts/{}/artifacts/namespaces/{}/tokens",
@@ -193,18 +203,33 @@ fn mint_read_token(artifacts: &Artifacts, api_token: &str) -> Result<String, Fai
         .timeout_global(Some(Duration::from_secs(60)))
         .build()
         .into();
-    let mut response = agent
-        .post(&url)
-        .header("Authorization", &format!("Bearer {api_token}"))
-        .header("Content-Type", "application/json")
-        .send(&body)
-        .map_err(|e| Failure::failed(format!("minting a read token at {url} failed: {e}")))?;
-    let status = response.status().as_u16();
-    let text = response.body_mut().read_to_string().map_err(|e| {
-        Failure::failed(format!("reading the token response from {url} failed: {e}"))
-    })?;
-    parse_mint_response(status, &text)
-        .map_err(|message| Failure::failed(format!("minting a read token at {url}: {message}")))
+    let post = || -> Result<(u16, String), ureq::Error> {
+        let mut response = agent
+            .post(&url)
+            .header("Authorization", &format!("Bearer {api_token}"))
+            .header("Content-Type", "application/json")
+            .send(&body)?;
+        let status = response.status().as_u16();
+        Ok((status, response.body_mut().read_to_string()?))
+    };
+    let mut retries = Retries::new();
+    loop {
+        let answer = post();
+        let transient = match &answer {
+            Ok((status, _)) => retry::is_transient_status(*status),
+            Err(_) => true,
+        };
+        if transient && retries.wait() {
+            continue;
+        }
+        let note = retries.note();
+        let (status, text) = answer.map_err(|e| {
+            Failure::failed(format!("minting a read token at {url} failed{note}: {e}"))
+        })?;
+        return parse_mint_response(status, &text).map_err(|message| {
+            Failure::failed(format!("minting a read token at {url}{note}: {message}"))
+        });
+    }
 }
 
 /// Extracts the token from Cloudflare's v4 envelope: `{"success": true, "errors": [], "result": {"plaintext": ...}}`.
