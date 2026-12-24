@@ -272,21 +272,6 @@ pub(crate) enum SweepTarget {
     Tab(String),
 }
 
-/// Selects whether a failed cgroup kill is diagnostic or blocks publication.
-///
-/// Stop, Restart and Delete refuse: R-A2RY0 makes an
-/// operation whose cleanup cannot be confirmed fail visibly instead of
-/// reporting success or relaunching, because a still-loaded scope may hold
-/// a scrubbed daemon the sweep cannot see. `Warn` remains for cleanup paths
-/// that have no user operation to fail, such as a failed create's rollback.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ScopeKillFailure {
-    /// Preserve the sweep's result and report the scope failure in logs.
-    Warn,
-    /// Return an error after a successful sweep so teardown remains retryable.
-    Refuse,
-}
-
 impl SweepTarget {
     /// The tab id whose marker this sweep selects on, if any.
     fn selects_tab(&self) -> Option<&str> {
@@ -1425,15 +1410,13 @@ impl ScopeUnits {
 ///
 /// # When a scope failure fails the operation
 ///
-/// `scope_kill_failure` decides. The user's lifecycle operations (Stop,
-/// Restart, Delete, tab close) pass `Refuse`: R-A2RY0
-/// makes an operation whose cleanup cannot be confirmed fail visibly, and a
-/// scope that could not be confirmed gone, or could not be checked at all,
-/// may still hold a scrubbed daemon the sweep cannot see, so a clean sweep is
-/// not enough. Cleanup paths with no user operation to fail, such as a failed
-/// create's rollback, pass `Warn`: there the sweep's verdict is the answer,
-/// and a scope failure is logged, or carried into the error only when the
-/// sweep also failed.
+/// Always, whatever the caller. An operation whose cleanup cannot be
+/// confirmed fails visibly (R-A2RY0), and confirmed means confirmed under
+/// every mechanism used (R-TMNM3): a scope that could not be confirmed gone,
+/// or could not be checked at all, may still hold a scrubbed daemon the sweep
+/// cannot see, so a clean sweep is not enough. There is deliberately no
+/// lenient mode a caller could pick. One that has nothing left to refuse
+/// still says in its error or its log what was not confirmed.
 ///
 /// `units.recorded` holds scopes recorded by the main launch or terminal
 /// tabs. `units.derived` contains names inferred later from manager globs or
@@ -1443,8 +1426,8 @@ impl ScopeUnits {
 /// recorded set gets one re-probe; it is evidence that this host had a
 /// manager for the launch, whereas the derived set is not. A still-negative
 /// result skips derived names quietly, but turns each recorded name into a
-/// scope error for `scope_kill_failure` to judge, since that scope may still
-/// hold processes; the sweep runs either way.
+/// scope error, which fails the reap, since that scope may still hold
+/// processes; the sweep runs either way.
 ///
 /// `roots` are terminal root process identities, each captured by the
 /// caller immediately after it observes a live terminal and before any
@@ -1462,18 +1445,8 @@ pub(crate) async fn reap_process_tree(
     roots: impl IntoIterator<Item = (u32, u64)>,
     session_id: &str,
     target: &SweepTarget,
-    scope_kill_failure: ScopeKillFailure,
 ) -> anyhow::Result<Reaped> {
-    reap_process_tree_with_podman_deadline(
-        scopes,
-        units,
-        roots,
-        session_id,
-        target,
-        scope_kill_failure,
-        None,
-    )
-    .await
+    reap_process_tree_with_podman_deadline(scopes, units, roots, session_id, target, None).await
 }
 
 /// Startup supplies an earlier deadline for the optional Podman pass so it
@@ -1484,19 +1457,12 @@ pub(crate) async fn reap_process_tree_with_podman_deadline(
     roots: impl IntoIterator<Item = (u32, u64)>,
     session_id: &str,
     target: &SweepTarget,
-    scope_kill_failure: ScopeKillFailure,
     podman_deadline: Option<tokio::time::Instant>,
 ) -> anyhow::Result<Reaped> {
     let hangup_main = units.hangup_main;
-    reap_process_tree_with_sweep(
-        scopes,
-        units,
-        roots,
-        session_id,
-        scope_kill_failure,
-        podman_deadline,
-        |roots| kill_process_tree(roots, session_id, target, hangup_main),
-    )
+    reap_process_tree_with_sweep(scopes, units, roots, session_id, podman_deadline, |roots| {
+        kill_process_tree(roots, session_id, target, hangup_main)
+    })
     .await
 }
 
@@ -1517,7 +1483,6 @@ pub(crate) async fn reap_recorded_scope(
         None,
         session_id,
         &SweepTarget::AgentOnly,
-        ScopeKillFailure::Refuse,
         Some(podman_deadline),
     )
     .await
@@ -1531,7 +1496,6 @@ async fn reap_process_tree_with_sweep<F, Fut>(
     units: ScopeUnits,
     roots: impl IntoIterator<Item = (u32, u64)>,
     session_id: &str,
-    scope_kill_failure: ScopeKillFailure,
     _podman_deadline: Option<tokio::time::Instant>,
     sweep: F,
 ) -> anyhow::Result<Reaped>
@@ -1565,10 +1529,9 @@ where
     // mechanism; if it says yes, `kill_scope` settles every name normally.
     // A recorded unit that cannot be checked is an unconfirmed cleanup, not a
     // clean one: the launch ran in a scope, the scope may still hold a
-    // scrubbed daemon, and nothing here can look. It becomes a scope error so
-    // the caller's `ScopeKillFailure` policy decides, which for Stop, Restart,
-    // Delete and tab close means failing visibly (R-TMNM3: believing there
-    // is no user manager does not excuse skipping a scope the launch had). That failure keeps the sweep.
+    // scrubbed daemon, and nothing here can look. It becomes a scope error,
+    // which fails the reap (R-TMNM3: believing there is no user manager does
+    // not excuse skipping a scope the launch had). The sweep still runs.
     let mut needs_sweep = units.needs_sweep;
     let scope_only = units.scope_only;
     let mut scope_errors: Vec<String> = Vec::new();
@@ -1641,23 +1604,10 @@ where
     }
 
     let swept = match (sweep(validated).await, scope_error) {
-        (Ok(()), Some(e)) => match scope_kill_failure {
-            ScopeKillFailure::Warn => {
-                // The sweep proved the tree is gone, so this stop is complete
-                // by M2's own standard; the scope's trouble is worth knowing
-                // about but is not the user's problem.
-                warn!(
-                    session = %session_id, error = %e,
-                    "a cgroup scope could not be fully torn down, but the process-tree \
-                     sweep confirmed nothing is left running"
-                );
-                Ok(())
-            }
-            ScopeKillFailure::Refuse => Err(anyhow::anyhow!(
-                "the process-tree sweep found no survivors, but the named cgroup \
-                 scope(s) could not be confirmed gone ({e})"
-            )),
-        },
+        (Ok(()), Some(e)) => Err(anyhow::anyhow!(
+            "the process-tree sweep found no survivors, but the named cgroup \
+             scope(s) could not be confirmed gone ({e})"
+        )),
         (Ok(()), None) => Ok(()),
         (Err(sweep), Some(e)) => Err(sweep.context(format!(
             "a cgroup scope also could not be fully torn down ({e})"
@@ -1666,12 +1616,7 @@ where
     };
     match swept {
         Ok(()) => Ok(report),
-        Err(error)
-            if matches!(scope_kill_failure, ScopeKillFailure::Refuse)
-                && !report.podman_failures.is_empty() =>
-        {
-            Err(error.context(report))
-        }
+        Err(error) if !report.podman_failures.is_empty() => Err(error.context(report)),
         Err(error) => Err(error),
     }
 }
@@ -1821,9 +1766,9 @@ const SCOPE_GRACE_POLL: Duration = Duration::from_millis(200);
 /// agent that does not exit within [`KILL_GRACE`] reaches the SIGKILL,
 /// so on such hosts this was the COMMON path for a delete, not an edge
 /// case; treating that exit status as a failed teardown is what refused
-/// every Replace of a running claude session on 0.6.0-rc.4 (the
-/// `ScopeKillFailure::Refuse` policy PR #597 introduced for delete and
-/// delete, which is correct for a unit that SURVIVES and must stay).
+/// every Replace of a running claude session on 0.6.0-rc.4 (an unconfirmed
+/// scope fails the reap, which is correct for a unit that SURVIVES and must
+/// stay).
 /// The error text is deliberately not matched anywhere; the shape of
 /// the decision — retired unit wins, surviving unit refuses — is what
 /// stays true across systemd versions.
@@ -2150,10 +2095,6 @@ pub(crate) async fn stop_live_agent(
         roots,
         session_id,
         &SweepTarget::AgentOnly,
-        // Refuse, like Delete: a scope that cannot be confirmed collected may
-        // still hold survivors, so Stop reports the failure and Restart does
-        // not relaunch beside them (R-A2RY0).
-        ScopeKillFailure::Refuse,
     )
     .await;
     let report = match reaped {
@@ -2848,7 +2789,6 @@ mod tests {
             Some(root_identity),
             &session_id,
             &SweepTarget::AgentOnly,
-            ScopeKillFailure::Warn,
         )
         .await
         .expect("the sweep must confirm the marked process is gone");
@@ -2888,7 +2828,6 @@ mod tests {
             units,
             None,
             &session,
-            ScopeKillFailure::Refuse,
             Some(tokio::time::Instant::now()),
             |_| async { panic!("confirmed containment must not read the process table") },
         )
@@ -2915,7 +2854,6 @@ mod tests {
             ScopeUnits::recorded(Some(agent.clone())),
             None,
             &session,
-            ScopeKillFailure::Refuse,
             None,
             |_| async { anyhow::bail!("portable fallback reached") },
         )
@@ -2949,17 +2887,12 @@ mod tests {
                 );
             }
             units.normalize();
-            let error = reap_process_tree_with_sweep(
-                &scopes,
-                units,
-                None,
-                &session,
-                ScopeKillFailure::Refuse,
-                None,
-                |_| async { anyhow::bail!("portable fallback reached") },
-            )
-            .await
-            .expect_err("an uncontained target requires the sweep");
+            let error =
+                reap_process_tree_with_sweep(&scopes, units, None, &session, None, |_| async {
+                    anyhow::bail!("portable fallback reached")
+                })
+                .await
+                .expect_err("an uncontained target requires the sweep");
             assert_eq!(error.to_string(), "portable fallback reached");
         }
         let scopes =
@@ -2968,15 +2901,9 @@ mod tests {
             crate::scope::tab_unit_name(&session, &uuid::Uuid::new_v4().to_string()),
             false,
         );
-        let error = reap_process_tree_with_sweep(
-            &scopes,
-            units,
-            None,
-            &session,
-            ScopeKillFailure::Refuse,
-            None,
-            |_| async { anyhow::bail!("portable fallback reached") },
-        )
+        let error = reap_process_tree_with_sweep(&scopes, units, None, &session, None, |_| async {
+            anyhow::bail!("portable fallback reached")
+        })
         .await
         .expect_err("a guessed tab scope cannot suppress the sweep");
         assert_eq!(error.to_string(), "portable fallback reached");
@@ -2998,7 +2925,6 @@ mod tests {
             ScopeUnits::recorded(crate::scope::unit_name(&session, 0)),
             Some(root),
             &session,
-            ScopeKillFailure::Refuse,
             None,
             |roots| async move {
                 assert_eq!(roots, vec![root]);
@@ -3010,17 +2936,13 @@ mod tests {
         assert_eq!(error.to_string(), "portable fallback reached");
     }
 
-    /// Under `Warn`, a cgroup that never empties must not be reported as
-    /// reaped, and must still not fail a cleanup the sweep confirmed.
-    ///
-    /// Both halves matter for the `Warn` callers (rollback paths with no user
-    /// operation to fail). Skipping the confirmation would let `systemctl
-    /// kill`'s "signals delivered" pass for "processes gone"; treating the
-    /// unconfirmed unit as fatal there would fail a cleanup nobody can retry.
-    /// User lifecycle operations use `Refuse` instead; see
-    /// `reap_process_tree`'s docs.
+    /// A cgroup that never empties must not be reported as reaped, even when
+    /// every signal was delivered without complaint and the sweep came up
+    /// clean. Skipping the confirmation would let `systemctl kill`'s "signals
+    /// delivered" pass for "processes gone" (R-TMNM3). The companion below
+    /// covers a manager whose kills fail; here only the confirmation can tell.
     #[farhelm_testtrace::test]
-    async fn under_warn_a_scope_that_never_goes_away_is_reported_but_not_fatal() {
+    async fn a_scope_that_never_goes_away_fails_the_reap_after_a_clean_sweep() {
         let session_id = uuid::Uuid::new_v4().to_string();
         let mut child = spawn_marked_process(&session_id);
         let decoy = child.id();
@@ -3029,16 +2951,20 @@ mod tests {
         // the confirmation runs out its bound.
         let scopes = crate::scope::ScopeManager::fake(true, Arc::new(|_| {}));
         let unit = crate::scope::unit_name(&session_id, 0).expect("a UUID id must name a unit");
-        reap_process_tree(
+        let error = reap_process_tree(
             &scopes,
             ScopeUnits::recorded(Some(unit.clone())),
             None,
             &session_id,
             &SweepTarget::AgentOnly,
-            ScopeKillFailure::Warn,
         )
         .await
-        .expect("an unconfirmed scope must not fail a stop the sweep confirmed");
+        .expect_err("an unconfirmed scope must fail the reap");
+        let error = format!("{error:#}");
+        assert!(
+            error.contains(&unit) && error.contains("scope(s) could not be confirmed gone"),
+            "the error must name the unit it could not confirm: {error}"
+        );
         assert!(
             marked_process_gone(decoy),
             "the sweep must still have reaped the marked process"
@@ -3046,39 +2972,13 @@ mod tests {
         let _ = child.wait();
     }
 
-    /// The two policies split exactly on a manager that is present but cannot
-    /// kill: `Warn` lets the clean sweep stand, `Refuse` fails the operation.
-    ///
-    /// `Warn` is for cleanup with no user operation to fail, where a cgroup
-    /// error must not turn a sweep that succeeded completely into a failure.
-    /// `Refuse` is what Stop, Restart, Delete and tab close use (R-A2RY0):
-    /// the unconfirmed cgroup may still hold
-    /// processes, so the error stays visible after a clean sweep, naming the
-    /// unit and the verdict the manager could not confirm.
+    /// A manager that is present but cannot kill fails the reap even though
+    /// the sweep came up clean (R-A2RY0, R-TMNM3): the unconfirmed cgroup may
+    /// still hold processes, so the error stays visible, naming the unit and
+    /// the verdict the manager could not confirm.
     #[farhelm_testtrace::test]
-    async fn a_broken_user_manager_splits_warn_from_refuse() {
-        let session_id = uuid::Uuid::new_v4().to_string();
-        let mut child = spawn_marked_process(&session_id);
-        let decoy = child.id();
-
+    async fn a_broken_user_manager_fails_the_reap_after_a_clean_sweep() {
         let scopes = crate::scope::ScopeManager::fake_failing_kills(Arc::new(|_| {}));
-        let unit = crate::scope::unit_name(&session_id, 0).expect("a UUID id must name a unit");
-        reap_process_tree(
-            &scopes,
-            ScopeUnits::recorded(Some(unit.clone())),
-            None,
-            &session_id,
-            &SweepTarget::AgentOnly,
-            ScopeKillFailure::Warn,
-        )
-        .await
-        .expect("a failing scope kill must not fail a stop the sweep confirmed");
-        assert!(
-            marked_process_gone(decoy),
-            "the sweep must still have reaped the marked process"
-        );
-        let _ = child.wait();
-
         let refusal_session_id = uuid::Uuid::new_v4().to_string();
         let mut refusal_child = spawn_marked_process(&refusal_session_id);
         let refusal_decoy = refusal_child.id();
@@ -3090,10 +2990,9 @@ mod tests {
             None,
             &refusal_session_id,
             &SweepTarget::AgentOnly,
-            ScopeKillFailure::Refuse,
         )
         .await
-        .expect_err("refusal policy must preserve a failed scope-kill verdict");
+        .expect_err("a clean sweep must not hide a failed scope-kill verdict");
         let error = format!("{error:#}");
         assert!(
             error.contains(&refusal_unit),
@@ -3125,9 +3024,9 @@ mod tests {
     }
 
     /// A kill whose `systemctl` exit status reports failure, but whose unit
-    /// then RETIRES, is a successful teardown under both policies — and
-    /// under REFUSE in particular, since that is the policy that turned this
-    /// shape into a user-visible refusal.
+    /// then RETIRES, is a successful teardown. An unconfirmed scope fails the
+    /// reap, so reading the exit status alone would turn this shape into a
+    /// user-visible refusal.
     ///
     /// The shape is real, not hypothetical: on systemd 255 with cgroup v2,
     /// SIGKILL through `systemctl kill` on a scope holding a multithreaded
@@ -3143,63 +3042,54 @@ mod tests {
     ///
     /// What is specified: the full escalation still runs (existence check,
     /// TERM, re-check, KILL, confirmation — the failing reports must not
-    /// short-circuit it), the reap returns `Ok` under REFUSE and under WARN,
-    /// and the sweep still reaps the explicitly carried surviving root
-    /// either way. The fake scope never contains that owned child, so this
+    /// short-circuit it), the reap returns `Ok`, and the sweep still reaps
+    /// the explicitly carried surviving root. The fake scope never contains that owned child, so this
     /// intentionally tests required fallback after successful collection,
     /// not the scope-only omission tested above. The
     /// companion assertion in
-    /// `a_broken_user_manager_splits_warn_from_refuse` pins
+    /// `a_broken_user_manager_fails_the_reap_after_a_clean_sweep` pins
     /// the other half: the same failing kills against a unit that never
     /// retires still refuse, grounded in the unit outliving its SIGKILL.
     #[farhelm_testtrace::test]
     async fn a_failed_kill_exit_status_is_forgiven_once_the_unit_is_confirmed_gone() {
-        for policy in [ScopeKillFailure::Refuse, ScopeKillFailure::Warn] {
-            let session_id = uuid::Uuid::new_v4().to_string();
-            let mut child = FixtureChild(spawn_marked_process(&session_id));
-            let decoy = child.0.id();
-            let root = capture_process_identity(decoy)
-                .expect("owned child is readable")
-                .expect("owned child is alive before the reap");
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let mut child = FixtureChild(spawn_marked_process(&session_id));
+        let decoy = child.0.id();
+        let root = capture_process_identity(decoy)
+            .expect("owned child is readable")
+            .expect("owned child is alive before the reap");
 
-            let observed: Arc<std::sync::Mutex<Vec<crate::scope::ScopeOp>>> =
-                Arc::new(std::sync::Mutex::new(Vec::new()));
-            let sink = {
-                let observed = Arc::clone(&observed);
-                Arc::new(move |op: &crate::scope::ScopeOp| {
-                    observed.lock().unwrap().push(op.clone());
-                }) as crate::scope::ScopeOpSink
-            };
-            // Loaded until the SIGKILL is sent and gone from then on — an
-            // agent that ignores SIGTERM — while every kill reports failure,
-            // which is the systemd 255 shape.
-            let scopes =
-                crate::scope::ScopeManager::fake_failing_kills_vanishing_after_sigkill(sink);
-            let unit = crate::scope::unit_name(&session_id, 0).expect("a UUID id must name a unit");
+        let observed: Arc<std::sync::Mutex<Vec<crate::scope::ScopeOp>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = {
+            let observed = Arc::clone(&observed);
+            Arc::new(move |op: &crate::scope::ScopeOp| {
+                observed.lock().unwrap().push(op.clone());
+            }) as crate::scope::ScopeOpSink
+        };
+        // Loaded until the SIGKILL is sent and gone from then on — an
+        // agent that ignores SIGTERM — while every kill reports failure,
+        // which is the systemd 255 shape.
+        let scopes = crate::scope::ScopeManager::fake_failing_kills_vanishing_after_sigkill(sink);
+        let unit = crate::scope::unit_name(&session_id, 0).expect("a UUID id must name a unit");
 
-            reap_process_tree(
-                &scopes,
-                ScopeUnits::recorded(Some(unit.clone())),
-                Some(root),
-                &session_id,
-                &SweepTarget::AgentOnly,
-                policy,
-            )
-            .await
-            .unwrap_or_else(|e| {
-                panic!(
-                    "a retired unit must make failed kill reports advisory under {policy:?}: {e:#}"
-                )
-            });
+        reap_process_tree(
+            &scopes,
+            ScopeUnits::recorded(Some(unit.clone())),
+            Some(root),
+            &session_id,
+            &SweepTarget::AgentOnly,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("a retired unit must make failed kill reports advisory: {e:#}"));
 
-            let observed = observed.lock().expect("op sink mutex poisoned");
-            assert_escalation_shape(&observed, &unit, true);
-            assert!(
-                marked_process_gone(decoy),
-                "the surviving-root fallback must reap the marked process under {policy:?}"
-            );
-            let _ = child.0.wait();
-        }
+        let observed = observed.lock().expect("op sink mutex poisoned");
+        assert_escalation_shape(&observed, &unit, true);
+        assert!(
+            marked_process_gone(decoy),
+            "the surviving-root fallback must reap the marked process"
+        );
+        let _ = child.0.wait();
     }
 
     /// Assert the ORDER of a scope escalation without pinning how many times
@@ -3589,7 +3479,6 @@ mod tests {
             [(pid, start)],
             &id,
             &target,
-            ScopeKillFailure::Refuse,
         )
         .await
         .expect("Delete confirms the tab shell is gone");
@@ -3610,7 +3499,7 @@ mod tests {
         launch.validate_new().expect("a valid shell launch");
         let reap = async |scopes: &crate::scope::ScopeManager, unit, target: &SweepTarget| {
             let units = ScopeUnits::recorded(unit).with_main_launch(&launch);
-            reap_process_tree(scopes, units, None, &id, target, ScopeKillFailure::Refuse).await
+            reap_process_tree(scopes, units, None, &id, target).await
         };
         let scope = crate::scope::unit_name(&id, 0).unwrap();
         let scoped =
@@ -3673,7 +3562,6 @@ mod tests {
             None,
             &session_id,
             &SweepTarget::AgentOnly,
-            ScopeKillFailure::Warn,
         )
         .await
         .expect("scope names on a manager-less host must not fail a stop the sweep confirmed");
@@ -3712,16 +3600,9 @@ mod tests {
         let mut units = ScopeUnits::recorded(Some(recorded.clone()));
         units.extend_derived(vec![derived.clone()]);
 
-        reap_process_tree(
-            &scopes,
-            units,
-            None,
-            &session_id,
-            &SweepTarget::AgentOnly,
-            ScopeKillFailure::Warn,
-        )
-        .await
-        .expect("a fake scope that confirms gone must leave a successful sweep");
+        reap_process_tree(&scopes, units, None, &session_id, &SweepTarget::AgentOnly)
+            .await
+            .expect("a fake scope that confirms gone must leave a successful sweep");
 
         let observed = observed.lock().expect("op sink mutex poisoned");
         assert_eq!(
@@ -3741,9 +3622,9 @@ mod tests {
     }
 
     /// A second negative answer still leaves the portable sweep usable, but
-    /// a row-recorded scope is no longer silently discarded. The fake has no
-    /// process to reap here; `Ok(())` demonstrates that the sweep remains the
-    /// final verdict rather than turning the skipped cgroup into a failure.
+    /// a row-recorded scope is never silently discarded: nothing could look
+    /// inside it, so the reap fails and names it (R-TMNM3), without having
+    /// asked an absent manager to kill anything.
     #[farhelm_testtrace::test]
     async fn a_still_negative_reprobe_skips_a_recorded_scope_without_killing() {
         let session_id = uuid::Uuid::new_v4().to_string();
@@ -3757,16 +3638,16 @@ mod tests {
         };
         let scopes = crate::scope::ScopeManager::fake_reprobing(false, false, sink);
 
-        reap_process_tree(
+        let error = reap_process_tree(
             &scopes,
-            ScopeUnits::recorded(Some(recorded)),
+            ScopeUnits::recorded(Some(recorded.clone())),
             None,
             &session_id,
             &SweepTarget::AgentOnly,
-            ScopeKillFailure::Warn,
         )
         .await
-        .expect("the portable sweep remains complete when the re-probe stays negative");
+        .expect_err("a recorded scope nobody could check is unconfirmed");
+        assert!(error.to_string().contains(&recorded), "{error:#}");
 
         assert_eq!(
             *observed.lock().expect("op sink mutex poisoned"),
@@ -3787,15 +3668,9 @@ mod tests {
         let scopes = crate::scope::ScopeManager::fake_reprobing(false, false, Arc::new(|_| {}));
         let mut units = ScopeUnits::recorded(None);
         units.extend_tab(Some(tab.clone()), true);
-        let error = reap_process_tree_with_sweep(
-            &scopes,
-            units,
-            None,
-            &session,
-            ScopeKillFailure::Refuse,
-            None,
-            |_| async { Ok(()) },
-        )
+        let error = reap_process_tree_with_sweep(&scopes, units, None, &session, None, |_| async {
+            Ok(())
+        })
         .await
         .expect_err("the recorded tab scope can still contain survivors");
         assert!(error.to_string().contains(&tab), "{error:#}");
@@ -3831,7 +3706,6 @@ mod tests {
             Some((gone_pid, 1)),
             &session_id,
             &SweepTarget::AgentOnly,
-            ScopeKillFailure::Warn,
         )
         .await
         .expect("a dead root pid must not fail the sweep");

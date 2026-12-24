@@ -61,7 +61,7 @@ use super::connection::notify_detached;
 use super::core::{SessionEntry, Supervisor};
 use super::launch_artifacts::remove_launch_artifacts_for_session;
 use super::session_hosts::{HostSweepRoots, SessionHosts};
-use super::sweep::{ScopeKillFailure, ScopeUnits, SweepTarget, reap_process_tree};
+use super::sweep::{ScopeUnits, SweepTarget, reap_process_tree};
 use super::terminals::{ActiveAttach, AttachmentKey, join_forwarder};
 use super::uploads::abort_session_uploads;
 
@@ -464,6 +464,18 @@ impl Supervisor {
             })?;
             host_roots.agents.extend(root);
         }
+        // A session a failed create kept has no terminal and no runtime, only
+        // the agent process that create could not confirm gone
+        // (`RunCells::leftover_child`). Without it, a Delete on a launch with
+        // no scope could find nothing by marker, report success and drop the
+        // session while the agent runs on.
+        let leftover = entry.run.leftover_child_root().map_err(|why| {
+            TeardownError::Sweep(anyhow::anyhow!(
+                "could not check whether the failed session's agent is still running ({why}), so \
+                 Farhelm kept the session"
+            ))
+        })?;
+        host_roots.agents.extend(leftover);
         // Delete takes the agent and all tabs in one whole-session sweep.
         // Stop reaps the agent first and closes the tabs individually.
         // This sweep includes all the tab processes. It
@@ -615,7 +627,6 @@ impl Supervisor {
             root_identity.into_iter().chain(roots),
             session_id,
             &target,
-            ScopeKillFailure::Refuse,
         )
         .await
         .map_err(TeardownError::Sweep)?;

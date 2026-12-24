@@ -562,7 +562,7 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_stop_batch_holds_n
 ### R-3V5KZ: When Restart/Replace is offered
 
 **Restart/Replace** starts the marked sessions again after they ended, such as after a host reboot. It sits beside Stop.
-Ended means stopped, exited, interrupted or never started.
+Ended means stopped, exited, interrupted or failed (Error).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::restart_replace_is_offered_only_while_every_marked_session_has_ended

@@ -372,7 +372,7 @@ pub enum Icon {
     EndedExited,
     /// An X: a compact row's session that was interrupted (the old `EndedGlyph::Interrupted`).
     EndedInterrupted,
-    /// A triangle with an exclamation mark: a compact row's session whose agent never started (the old
+    /// A triangle with an exclamation mark: a compact row's session that shows Error (R-NDD3T; the old
     /// `EndedGlyph::Error`).
     EndedError,
     /// A clock: a compact row's session whose status is only last-known, its host not connected (the old

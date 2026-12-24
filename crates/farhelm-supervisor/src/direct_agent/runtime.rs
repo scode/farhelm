@@ -2815,6 +2815,9 @@ struct SharedState {
 pub(crate) struct RuntimeConfig {
     #[cfg(any(test, feature = "test-seams"))]
     pub(crate) wire_tap: Option<DirectWireTap>,
+    /// See `FaultHooks::agent_adoption_gate`.
+    #[cfg(any(test, feature = "test-seams"))]
+    pub(crate) adoption_gate: Option<crate::service::BoundaryGate>,
     /// The agent host's socket.
     pub(crate) socket: PathBuf,
     /// The tag the host must carry: its session, and the row's launch
@@ -3148,16 +3151,22 @@ impl DirectAgentHandle {
     /// process table cannot be read; the caller refuses rather than sweep
     /// without a root that may still run (R-TMNM3).
     pub(crate) fn pinned_child_root(&self) -> Result<Option<ProcessRoot>, String> {
-        let pinned = self
-            .shared
-            .state
-            .lock()
-            .expect("direct agent state lock")
-            .child;
-        match pinned {
+        match self.pinned_child_identity() {
             Some(root) => root.recheck(),
             None => Ok(None),
         }
+    }
+
+    /// The pinned child as adoption recorded it, NOT checked against the
+    /// process table: `HostStatus::pinned_child_identity`'s counterpart, for
+    /// the session a failed create keeps after this runtime is gone. Recheck
+    /// it at each use.
+    pub(crate) fn pinned_child_identity(&self) -> Option<ProcessRoot> {
+        self.shared
+            .state
+            .lock()
+            .expect("direct agent state lock")
+            .child
     }
 
     /// The agent host's process as this runtime adopted it, not rechecked
@@ -4031,6 +4040,10 @@ async fn serve(
             run_id: None,
         };
     }
+    #[cfg(any(test, feature = "test-seams"))]
+    if let Some(gate) = &config.adoption_gate {
+        gate().await;
+    }
     // Pin the agent's process, the host's child, before anything else
     // happens on this connection, so that by the time this adoption reports
     // the runtime connected the root Stop, Restart and Delete sweep from is
@@ -4072,7 +4085,8 @@ async fn serve(
     // adopted its host, unless its agent is known to have exited, both when
     // Restart decides and again in the check it closes the runtime under
     // (`restart_may_close`, through `close_if`). A change to those checks
-    // must keep this.
+    // must keep this. A failed create's rollback waits for this adoption
+    // before it closes the runtime (`LaunchedHost::child_to_sweep`).
     {
         let mut state = shared.state.lock().expect("direct agent state lock");
         state.child = child;

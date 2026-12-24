@@ -536,6 +536,12 @@ retired: R-CVE73
   child beside the session's terminal, reached from its pinned identity, and say that a host never read to pin its child
   gives no root; both rules cite tests with unmarked, hangup-ignoring direct-agent trees under Stop, Restart and Delete;
   source: triage of `trailing-direct-agent-missing-child-sweep-root`, plan agent-run-cleanup, PR 04, and its review.
+- 2026-12-24 (R-A2RY0, R-NDD3T, R-158VX): decided that a create that fails and cannot confirm its cleanup fails visibly
+  and keeps its session, so that a later Delete can retry, instead of dropping the session over a process that may still
+  run. R-A2RY0 now names failed creates. R-NDD3T and R-158VX, last widened together on 2026-12-10, now say that Error
+  also covers a session kept after such a failure, whether or not its program had started; source: the maintainer's
+  decisions of 2026-10-02 and 2026-10-11 in the `TODO.md` entry "Require a systemd user manager on Linux, with no
+  fallback", plan `failed-create-keeps-session`.
 
 ## Security
 

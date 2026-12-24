@@ -974,16 +974,20 @@ pub enum SessionStatus {
     /// shim's exec-failure sentinel (PLAN_M3.md item 3), never inferred
     /// from an exit code: an invocation that execs successfully and then
     /// exits 126 or 127 is `Exited`, not `Error`, because it DID run.
+    /// Or the session's create failed, the supervisor confirmed that no
+    /// terminal or agent host of it is left, and the session was kept, for
+    /// its checkout or so that a Delete can retry a cleanup that could not
+    /// be confirmed: its program may have run (R-NDD3T, R-158VX).
     /// Or, for a directly integrated agent, its program started but its
     /// protocol session could not be opened or kept (the supervisor's
     /// R-N0Z5E): its process may still be running, idle, and the status
     /// stays `Error` after it ends. `agent_ended` says when the supervisor
     /// knows it has ended.
-    /// `detail` is the sentinel's own errno-derived explanation, or the
-    /// directly integrated agent's failure report, carried as a plain
-    /// required `String` rather than `Option` (unlike
-    /// `Exited::exit_code`) because either source is only ever read when it
-    /// exists — there is no "error, but no detail" case the way there is
+    /// `detail` is the sentinel's own errno-derived explanation, the failed
+    /// create's own error, or the directly integrated agent's failure
+    /// report, carried as a plain required `String` rather than `Option`
+    /// (unlike `Exited::exit_code`) because each source is only ever read
+    /// when it exists — there is no "error, but no detail" case the way there is
     /// an "exited, but its terminal could not reduce it to a code" case.
     Error {
         detail: String,
@@ -999,9 +1003,9 @@ pub enum SessionStatus {
         /// or peer reads as `false`, so a reader that promises nothing runs
         /// never rests on a guess (R-399SH).
         ///
-        /// Always `false` for a terminal agent's `Error`, whose launch failure
-        /// already means nothing ran; [`SessionStatus::has_ended`] answers for
-        /// those. Omitted from the wire when `false`, so such an `Error` encodes
+        /// Always `false` for a terminal agent's `Error`, which counts as
+        /// ended without it: [`SessionStatus::has_ended`] answers for those
+        /// (R-CF6Z6). Omitted from the wire when `false`, so such an `Error` encodes
         /// exactly as it did before the field existed. `failed_run` stays
         /// populated when this is `true`, so a Stop, Delete or Replace sent for
         /// the run while it may still have been running still matches it after
@@ -1052,10 +1056,13 @@ impl SessionStatus {
     }
 
     /// Whether this status is one of the ended ones: exited, lost to a
-    /// reboot, or failed to start. For every agent but a directly
-    /// integrated one that also means its process is finished; such an
-    /// agent's `Error` can leave its process running (see the variant), so
-    /// consent that promises nothing runs asks
+    /// reboot, or failed (`Error`). For every agent but a directly
+    /// integrated one that also means it no longer runs in a terminal. It can
+    /// still have survived the end of its terminal host, or a process it
+    /// started can have survived it, which Stop, Restart and Delete sweep for
+    /// under the same ended-agent consent (R-M5PQW). A directly integrated
+    /// agent's `Error` can leave the agent running in its host (see the
+    /// variant), so consent that promises nothing runs asks
     /// [`SessionInfo::agent_known_ended`] instead.
     ///
     /// The complement of [`SessionStatus::is_live`] over the KNOWN states,

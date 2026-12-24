@@ -689,7 +689,7 @@ async fn a_retained_direct_start_failure_lists_its_agent_ended_and_deletes_as_en
     row.terminal_address.clear();
     row.failed_before_host = true;
     sup.store.insert_session(row.clone(), None).await.unwrap();
-    sup.publish_retained_stored_session(&row, false).await;
+    sup.publish_retained_stored_session(&row, false, None).await;
     let shown = entry_info(&sup.sessions.lock().await["s1"]);
     assert!(
         matches!(
@@ -1464,7 +1464,7 @@ struct StoredDirect {
 /// that wants a confirmed launch fills in the address and outcome.
 /// The Restart refusal test also uses the launch on macOS, where the
 /// Linux scope fixtures above and below are unavailable.
-fn direct_row(id: &str, generation: i64) -> crate::store::StoredSession {
+pub(super) fn direct_row(id: &str, generation: i64) -> crate::store::StoredSession {
     crate::store::StoredSession {
         id: id.to_string(),
         title: id.to_string(),
@@ -1633,7 +1633,7 @@ impl RestartPrograms {
 /// Write `script` as an executable sh program called `name` in `state`, and
 /// return its path.
 #[cfg(target_os = "linux")]
-fn executable(state: &StateDir, name: &str, script: &str) -> PathBuf {
+pub(super) fn executable(state: &StateDir, name: &str, script: &str) -> PathBuf {
     let path = state.path().join(name);
     std::fs::write(&path, format!("#!/bin/sh\n{script}")).expect("write the program");
     std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
@@ -8619,7 +8619,7 @@ async fn a_refused_host_s_guarded_delete_names_the_delete_that_works() {
 /// group, leaves them running; and neither reads its stdin, so the runtime
 /// reads the agent as running from its adoption on.
 #[cfg(target_os = "linux")]
-fn unmarked_tree_script(dir: &Path) -> String {
+pub(super) fn unmarked_tree_script(dir: &Path) -> String {
     let agent = dir.join("agent");
     let child = dir.join("child");
     format!(
@@ -8638,7 +8638,7 @@ fn unmarked_tree_script(dir: &Path) -> String {
 /// table. Dropping it kills whichever of the two is still that very process,
 /// so a failing test leaves no `sleep 600` behind.
 #[cfg(target_os = "linux")]
-struct UnmarkedTree {
+pub(super) struct UnmarkedTree {
     host: u32,
     agent: crate::hosts::terminal::ProcessRoot,
     child: crate::hosts::terminal::ProcessRoot,
@@ -8666,7 +8666,7 @@ impl UnmarkedTree {
     /// run, the started one is the agent's own child, and neither carries a
     /// marker the sweep could find it by. `host` is whatever process started
     /// the agent.
-    async fn read(dir: &Path) -> UnmarkedTree {
+    pub(super) async fn read(dir: &Path) -> UnmarkedTree {
         let read_pid = |name: &str| -> Option<u32> {
             std::fs::read_to_string(dir.join(name))
                 .ok()?
@@ -8721,7 +8721,7 @@ impl UnmarkedTree {
 
     /// Assert the agent and its child have both ended: neither pid runs
     /// under the start identity it had (a zombie has ended too).
-    fn assert_reaped(&self, what: &str) {
+    pub(super) fn assert_reaped(&self, what: &str) {
         for (role, process) in [("agent", self.agent), ("agent's child", self.child)] {
             assert_eq!(
                 process.recheck(),
@@ -8733,7 +8733,7 @@ impl UnmarkedTree {
     }
 
     /// Assert the agent and its child both still run.
-    fn assert_running(&self, what: &str) {
+    pub(super) fn assert_running(&self, what: &str) {
         for (role, process) in [("agent", self.agent), ("agent's child", self.child)] {
             assert_eq!(
                 process.recheck(),
@@ -8749,13 +8749,25 @@ impl UnmarkedTree {
 impl Drop for UnmarkedTree {
     fn drop(&mut self) {
         for process in [self.agent, self.child] {
-            if process.recheck() == Ok(Some(process)) {
-                // SAFETY: `kill` takes no pointers; the pid was just
-                // checked to be this test's own process under its start
-                // identity.
-                unsafe {
-                    libc::kill(process.pid as libc::pid_t, libc::SIGKILL);
-                }
+            drop(KillProcess(process));
+        }
+    }
+}
+
+/// Kills this process when dropped, if it is still that very process, so that
+/// a failing test leaves nothing running that no host or scope of the test
+/// would end.
+#[cfg(target_os = "linux")]
+pub(super) struct KillProcess(pub(super) crate::hosts::terminal::ProcessRoot);
+
+#[cfg(target_os = "linux")]
+impl Drop for KillProcess {
+    fn drop(&mut self) {
+        if self.0.recheck() == Ok(Some(self.0)) {
+            // SAFETY: `kill` takes no pointers; the pid was just checked to
+            // be this test's own process under its start identity.
+            unsafe {
+                libc::kill(self.0.pid as libc::pid_t, libc::SIGKILL);
             }
         }
     }
@@ -8763,7 +8775,7 @@ impl Drop for UnmarkedTree {
 
 /// A directory under `state` for one [`unmarked_tree_script`] to write to.
 #[cfg(target_os = "linux")]
-fn tree_dir(state: &StateDir, name: &str) -> PathBuf {
+pub(super) fn tree_dir(state: &StateDir, name: &str) -> PathBuf {
     let dir = state.path().join(name);
     std::fs::create_dir(&dir).expect("the tree's directory");
     dir

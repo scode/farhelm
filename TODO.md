@@ -396,12 +396,6 @@ are not.
   protection checks, and where (the website build, a check against the live site, an alert to the maintainer), is to be
   decided when the entry is planned.
 
-- **Keep a session whose failed create could not be cleaned up.** Decided 2026-10-02 and 2026-10-11. When a create fails
-  after the agent started, keep the session if systemd does not confirm the scope's kill
-  (`create-rollback-orphans-unconfirmed-scope.md`), or if the database confirmation failed and the process sweep failed
-  too (`failed-confirmation-discard-session-despite-failed-process.md`), so that a later Delete can retry. The create
-  fails visibly either way. Plan: `plans/queue/failed-create-keeps-session.md`.
-
 - **Require a systemd user manager on Linux, with no fallback.** Decided 2026-10-02: on Linux, a usable `systemd --user`
   is simply required, and Farhelm has no fallback for working without one; macOS has no systemd and keeps the portable
   process sweep. A Linux host whose user manager is missing, hung or broken is a broken host, like one with an I/O error

@@ -31,9 +31,7 @@ use super::launch_artifacts::{
 };
 use super::listing::list_all;
 use super::status::entry_info;
-use super::sweep::{
-    Reaped, ScopeKillFailure, ScopeUnits, SweepTarget, reap_process_tree, stop_live_agent,
-};
+use super::sweep::{Reaped, ScopeUnits, SweepTarget, reap_process_tree, stop_live_agent};
 use super::teardown::TeardownError;
 use super::terminals::{
     ActiveAttach, AttachInput, AttachmentKey, DETACH_REASON_REPLACED, DETACH_REASON_TAKEOVER,
@@ -996,6 +994,21 @@ async fn handle_stop_session(
             }
             None => None,
         };
+        // A session a failed create kept has neither a terminal nor a
+        // runtime, but may remember the agent process that create could not
+        // confirm gone (`RunCells::leftover_child`). It lists as ended, so it
+        // is a root for the leftover reap only.
+        let kept_identity = match entry.run.leftover_child_root() {
+            Ok(root) => root.map(|root| (root.pid, root.start)),
+            Err(why) => {
+                let message = format!(
+                    "nothing was stopped — could not check whether the failed session's agent is \
+                     still running ({why}). Try again."
+                );
+                reply_error(&tx, req_id, ErrorKind::Internal, message).await;
+                return;
+            }
+        };
 
         // What this stop records, and why the two branches differ.
         //
@@ -1205,21 +1218,20 @@ async fn handle_stop_session(
             // it spawned does, which is the case at hand.
             //
             // A pinned child that outlived its host is rooted into the same
-            // sweep (`leftover_identity` above, or a direct agent's
-            // `direct_identity`).
+            // sweep (`leftover_identity` above, a direct agent's
+            // `direct_identity`, or a kept failed create's `kept_identity`).
             //
             // Agent cleanup stays separate from tab closes below. The live
             // agent helper is shared with Restart, which must keep tabs.
             let reaped = reap_process_tree(
                 &sup.seams.scopes,
                 ScopeUnits::recorded(entry.scope.clone()).with_main_launch(&entry.info.launch),
-                leftover_identity.into_iter().chain(direct_identity),
+                leftover_identity
+                    .into_iter()
+                    .chain(direct_identity)
+                    .chain(kept_identity),
                 &session_id,
                 &SweepTarget::AgentOnly,
-                // Refuse, as the live-agent path does: survivors of an agent
-                // that already exited sit in its scope as well, and a stop
-                // that cannot confirm the scope gone must say so (R-A2RY0).
-                ScopeKillFailure::Refuse,
             )
             .await;
             sup.notify_podman_cleanup(&entry, Reaped::from_result(&reaped))
@@ -10260,6 +10272,7 @@ mod tests {
                 direct: None,
                 run: RunCells {
                     failed_before_host: false,
+                    leftover_child: None,
                     launch_boot_ended: false,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -10456,6 +10469,7 @@ mod tests {
             direct: None,
             run: RunCells {
                 failed_before_host: false,
+                leftover_child: None,
                 launch_boot_ended: false,
                 launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),

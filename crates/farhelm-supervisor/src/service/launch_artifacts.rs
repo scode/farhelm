@@ -415,10 +415,31 @@ pub(crate) async fn clear_launch_artifacts_fail_closed(
 impl LaunchArtifacts {
     /// Retain every file-removal failure before a refused create settles its key.
     /// The caller has confirmed the terminal's absence and swept this attempt's processes;
-    /// no consumer remains for its spec or any of its markers. Attempt every file
-    /// so one obstruction cannot strand the other leftovers. Missing files are
-    /// already clean, and every other failure joins the error recorded for retry.
+    /// no consumer remains for its spec, any of its markers, or its profile
+    /// ([`Self::remove_failed_create_but_profile_fail_closed`] is for a sweep
+    /// that could not be confirmed).
     pub(super) async fn remove_failed_create_fail_closed(
+        &self,
+        error: anyhow::Error,
+    ) -> anyhow::Error {
+        let error = self
+            .remove_failed_create_but_profile_fail_closed(error)
+            .await;
+        // Best-effort: a profile left in the agent's home is tidiness, not
+        // evidence or a credential (it never holds a token), so it does not
+        // join the error a retry is fenced by.
+        self.remove_profile_best_effort().await;
+        error
+    }
+
+    /// The failed create's files that need only its host gone: everything but
+    /// the profile and its record, which stay for the kept session's Restart
+    /// or Delete while the agent may still be running (R-1C96D). The host's
+    /// own record goes, since no host is left for a retry to fence. Attempt
+    /// every file so one obstruction cannot strand the other leftovers.
+    /// Missing files are already clean, and every other failure joins the
+    /// error recorded for retry.
+    pub(super) async fn remove_failed_create_but_profile_fail_closed(
         &self,
         mut error: anyhow::Error,
     ) -> anyhow::Error {
@@ -447,22 +468,19 @@ impl LaunchArtifacts {
         {
             error = error.context(cleanup);
         }
-        // Best-effort: a profile left in the agent's home is tidiness, not
-        // evidence or a credential (it never holds a token), so it does not
-        // join the error a retry is fenced by.
-        self.remove_profile_best_effort().await;
         error
     }
 
     /// Remove a failed create's files after its process and terminal cleanup attempts.
     /// Attempt every file. Cleanup warnings must preserve the create failure being unwound.
     ///
-    /// Not the profile or its record, for the same reason as the host record
-    /// ([`Self::remove_host_record_best_effort`]): this runs whether or not the
-    /// create's terminal was confirmed ended, and an agent that may still run
-    /// keeps the profile it started with. The caller unlinks it
-    /// ([`Self::remove_profile_best_effort`]) only once the terminal is gone;
-    /// otherwise both stay for the retained record's Restart or Delete.
+    /// Not the host record or the profile (and its record): this runs whether
+    /// or not either cleanup was confirmed. The caller removes the host record
+    /// ([`Self::remove_host_record_best_effort`]) once the terminal is gone,
+    /// and unlinks the profile ([`Self::remove_profile_best_effort`]) only
+    /// once the process sweep is confirmed too, since an agent that may still
+    /// run keeps the profile it started with; otherwise they stay for the kept
+    /// session's Restart or Delete (R-1C96D).
     pub(super) async fn remove_failed_create_best_effort(&self) -> bool {
         let spec_removed = Self::remove_file_best_effort(self.spec(), "launch spec").await;
         let status_removed =
@@ -509,7 +527,8 @@ impl LaunchArtifacts {
     /// runs before a failed create knows whether its terminal ended: the
     /// record is what a later retry fences a host that may still run by, so
     /// it goes only once nothing at its socket can run. A failed create's
-    /// profile follows the same moment (see that method).
+    /// profile needs more than that: its process sweep confirmed as well,
+    /// since the agent can outlive its host (R-1C96D).
     pub(super) async fn remove_host_record_best_effort(&self) -> bool {
         Self::remove_file_best_effort(self.host(), "launch host record").await
     }
@@ -545,8 +564,9 @@ impl LaunchArtifacts {
     /// confirmed that nothing the relaunch started still runs, and an agent
     /// that may still run keeps the profile it started with. The caller
     /// unlinks it ([`Self::remove_profile_best_effort`]) only once that sweep
-    /// succeeded, as a failed create does once its terminal is gone;
-    /// otherwise both stay for the retained record's Restart or Delete.
+    /// succeeded, as a failed create does once its terminal is gone and its
+    /// own sweep succeeded; otherwise both stay for the retained record's
+    /// Restart or Delete (R-1C96D).
     pub(super) async fn remove_unconsumed_relaunch_fail_closed(
         &self,
         mut error: anyhow::Error,

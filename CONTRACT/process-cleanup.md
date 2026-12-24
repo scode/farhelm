@@ -50,7 +50,7 @@ directory has vanished (R-2S528).
 - R-CWRRM: Detached services started by shell initialization before the agent launches are outside the agent's cleanup
   guarantee.
 
-**Programs that ignore the hangup**
+**Ignored hangups**
 
 - R-MP3CE: Farhelm adds no significant complexity for programs that ignore SIGHUP when their terminal host is killed
   with SIGKILL; only cheap sanity checks.
@@ -72,8 +72,8 @@ directory has vanished (R-2S528).
 
 **Unconfirmed cleanup**
 
-- R-A2RY0: When Farhelm cannot confirm an operation's cleanup finished, the operation fails visibly: Restart does not
-  relaunch, and Stop, Delete and tab close report it (exceptions in detail).
+- R-A2RY0: An operation whose cleanup Farhelm cannot confirm fails visibly: Restart does not relaunch, a create keeps
+  its session so Delete can retry, and Stop, Delete and tab close say so (exceptions in detail).
 - R-TMNM3: Cleanup counts as confirmed only under every mechanism used: a scoped launch or tab needs its scope confirmed
   gone even if the sweep found nothing, and an unexaminable process counts as unconfirmed.
 - R-M2CHK: Processes Farhelm has no way to identify on hosts without a usable user manager do not make an operation
@@ -274,7 +274,9 @@ from the agent process the supervisor identified when it took up the host, even 
 Accepted gap: when the agent died of the hangup and only a process it started ignored it, that process is found only
 within the containment limits (R-YQ043, R-VWAAM, R-EWWP0).
 
-enforced_by: test:crates/farhelm/tests/e2e/host_terminals.rs::stop_reaps_a_child_that_outlived_its_killed_host,
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_kept_sessions_next_operation_reaps_the_agent_its_create_had_pinned,
+test:crates/farhelm/tests/e2e/host_terminals.rs::stop_reaps_a_child_that_outlived_its_killed_host,
 test:crates/farhelm/tests/e2e/host_terminals.rs::restart_reaps_a_child_that_outlived_its_killed_host,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_reaps_a_direct_agents_unmarked_tree_from_its_pinned_child,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_reaps_the_unmarked_trees_of_the_current_and_earlier_runs,
@@ -321,10 +323,19 @@ enforced_by: review
 
 The operation fails visibly instead of reporting success or carrying on. A later attempt may retry the cleanup.
 
+A create that lost to a Delete has no session to keep; its error names what was not confirmed. When the failed create
+was the first in a new sandbox or container, the helm may still discard that environment, and the kept session with it
+(R-DS5H8, R-RQ73C).
+
 Exceptions: the accepted limits of hosts without a usable user manager (R-M2CHK), and coinciding rare faults and exactly
 timed crashes (R-XJFA6, in the durability part).
 
-enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::restart_refuses_while_the_prior_scope_is_unconfirmed,
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_create_whose_host_never_started_keeps_its_session_when_its_sweep_cannot_confirm,
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_confirmation_with_an_unconfirmed_scope_keeps_its_session_until_its_delete,
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_create_lost_to_a_delete_names_the_scope_it_could_not_confirm,
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::deleting_a_kept_session_ends_the_hidden_daemon_in_its_real_scope,
+test:crates/farhelm-supervisor/src/service/core.rs::restart_refuses_while_the_prior_scope_is_unconfirmed,
 test:crates/farhelm-supervisor/src/service/teardown.rs::stop_refuses_when_the_scope_cannot_be_confirmed,
 test:crates/farhelm-supervisor/src/service/teardown.rs::delete_keeps_a_session_when_scope_kill_fails_and_retries,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_close_whose_last_sweep_fails_keeps_the_tab_for_the_reap

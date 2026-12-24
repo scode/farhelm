@@ -90,8 +90,10 @@ pub(super) fn guard(row: &SessionRow) -> DeleteGuard {
 /// statuses share one wording because Delete kills the whole process tree in each case. Unknown status says the program
 /// may still be running, and so does an Error that can leave a directly integrated agent running
 /// ([`super::stop::may_run_after_error`]) until the listing shows that agent ended ([`super::stop::shows_agent_ended`]);
-/// then the question says it failed and ended, never that it never started, which would be untrue (R-1DHJ0). The ended
-/// wordings apply when the question is about remaining terminal tabs.
+/// then the question says it failed and ended. No Error says that the program never started: a session kept after its
+/// create failed can be one whose program ran (R-NDD3T), and the listing does not say which, so a terminal agent's or a
+/// shell's Error names only the failed launch, which is true of both (R-1DHJ0, R-T55JR). The ended wordings apply when
+/// the question is about remaining terminal tabs.
 pub(super) fn consequence(row: &SessionRow) -> String {
     use farhelm_proto::SessionStatus;
     // A shell session runs a shell where others run an agent; Stop and Replace name it the same way.
@@ -118,7 +120,7 @@ pub(super) fn consequence(row: &SessionRow) -> String {
             )
         }
         SessionStatus::Error { .. } => {
-            format!("the {program} never started; deleting discards the session:")
+            format!("the {program}'s launch failed; deleting discards the session:")
         }
     };
     with_tabs("deleting", row.info.tabs.len(), &agent)
@@ -519,8 +521,8 @@ mod tests {
     use crate::session_list::tests::session;
     use serde_json::json;
 
-    /// Delete's question must agree with the session row about what is running. A running, unknown or never-started
-    /// Bash session names the shell in the consequence. A running agent session still names the agent.
+    /// Delete's question must agree with the session row about what is running. A running, unknown or failed Bash
+    /// session names the shell in the consequence. A running agent session still names the agent.
     #[test]
     fn a_shell_sessions_delete_question_names_the_shell() {
         let bash = json!({
@@ -548,7 +550,7 @@ mod tests {
             .row();
         assert_eq!(
             consequence(&failed),
-            "The shell never started; deleting discards the session:"
+            "The shell's launch failed; deleting discards the session:"
         );
         assert_eq!(
             consequence(&session("a").row()),
@@ -582,20 +584,24 @@ mod tests {
         }
     }
 
-    /// A directly integrated agent's Error row never promises that nothing runs, while a terminal agent's still does.
+    /// A directly integrated agent's Error row never promises that nothing runs, while a terminal agent's counts as
+    /// ended; and no failed session's question says that its program never started.
     ///
     /// Why it matters: an Antigravity (Farhelm) session shows Error when its program started but its protocol session
     /// failed, and that agent's process stays, idle, until the user stops, replaces or deletes the session (R-NDD3T, the
     /// supervisor's R-N0Z5E). Treating that row as an ended agent made every consent drawn from it a guard the
     /// supervisor refuses for the very agent the row showed (R-9BG71): Stop answered "running again", and Delete and
-    /// Replace answered "still running", so the app could not end it at all. A terminal agent's Error is a program that
-    /// never ran, so its row keeps the guards that refuse an agent started behind the user's back.
+    /// Replace answered "still running", so the app could not end it at all. A terminal agent's Error counts as ended
+    /// (R-NDD3T), so its row keeps the guards that refuse an agent started behind the user's back. It does not prove
+    /// that nothing ran: a create that failed after its program started keeps its session in the same state when its
+    /// cleanup could not be confirmed, and telling the user then that the agent never started would be false.
     ///
     /// A cached direct Error may lack the run id. Require an explicit refusal for that case while still guarding
     /// against new tabs independently. Delete asks unless confirmations are skipped and says the agent may still
     /// run. Replace says the same, Restart's reason says the agent failed, and an environment's Stop names the agent.
-    /// A terminal agent's Error row keeps Stop's agent guard, deletes under the nothing-alive guard and says it never
-    /// started. An environment's Stop names nothing left to stop.
+    /// A terminal agent's Error row keeps Stop's agent guard, deletes under the nothing-alive guard and says its launch
+    /// failed. An environment's Stop names nothing left to stop. Delete's, Replace's and Restart's words for a failed
+    /// agent of either kind and for a failed shell never contain "never started".
     #[test]
     fn a_direct_agents_error_row_does_not_promise_that_nothing_runs() {
         let error =
@@ -604,7 +610,19 @@ mod tests {
             .agent_kind("antigravity-acp")
             .status(error.clone())
             .row();
-        let terminal = session("a").agent_kind("claude").status(error).row();
+        let terminal = session("a")
+            .agent_kind("claude")
+            .status(error.clone())
+            .row();
+        let shell = session("a")
+            .launch(json!({
+                "kind": "agent",
+                "selection": {"harness": "bash", "permissions": null},
+                "start": ["bash", "{farhelm_args}"],
+                "resume": null,
+            }))
+            .status(error)
+            .row();
 
         let stop = super::super::stop::guard(&direct);
         assert!(!stop.refuse_if_agent_running);
@@ -642,7 +660,7 @@ mod tests {
         assert!(
             super::super::restart::menu_description(&terminal)
                 .accessible_name()
-                .contains("agent never started")
+                .contains("agent's launch failed")
         );
         assert_eq!(
             super::super::environment::stop_target(&terminal),
@@ -652,8 +670,35 @@ mod tests {
         assert_eq!(guard(&terminal), DeleteGuard::NothingAlive);
         assert_eq!(
             consequence(&terminal),
-            "The agent never started; deleting discards the session:"
+            "The agent's launch failed; deleting discards the session:"
         );
+        assert!(
+            super::super::replace::consequence(&terminal).starts_with(
+                "The agent's launch failed, but replacing still discards any conversation"
+            ),
+            "{}",
+            super::super::replace::consequence(&terminal)
+        );
+        assert!(
+            super::super::replace::consequence(&shell).starts_with("The shell's launch failed"),
+            "{}",
+            super::super::replace::consequence(&shell)
+        );
+
+        for (label, row) in [("direct", &direct), ("agent", &terminal), ("shell", &shell)] {
+            for said in [
+                consequence(row),
+                super::super::replace::consequence(row),
+                super::super::restart::menu_description(row)
+                    .accessible_name()
+                    .to_string(),
+                super::super::restart::hover_help(row, "help")
+                    .accessible_name()
+                    .to_string(),
+            ] {
+                assert!(!said.contains("never started"), "{label}: {said}");
+            }
+        }
     }
 
     /// A directly integrated agent's Error row whose listing says the agent ended takes the ended-agent consents, and
@@ -661,8 +706,8 @@ mod tests {
     ///
     /// Why it matters: before the listing could say so, a stopped failed Antigravity (Farhelm) session kept asking as
     /// if its agent might run, guarded the run it had shown, and a batch Restart/Replace skipped it, although nothing
-    /// was left to end (R-9BG71, R-5939G). Saying "never started" instead would be untrue, since its program did start
-    /// (R-1DHJ0).
+    /// was left to end (R-9BG71, R-5939G). Saying "never started" or that the launch failed instead would hide that its
+    /// program did start (R-1DHJ0).
     ///
     /// Specified: with no tabs, Stop refuses an agent alive again and sends no failed run; Delete shows nothing alive,
     /// goes unasked under the nothing-alive guard with no failed run on its path, and its question and Replace's say

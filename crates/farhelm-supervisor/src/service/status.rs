@@ -411,8 +411,8 @@ pub(crate) fn session_status_now(entry: &SessionEntry) -> (SessionStatus, Option
 /// `false`: a running agent, an unreadable host or one refused for good
 /// (R-1PMHJ, R-BQ832), a closed runtime, and a direct session with no runtime
 /// for any other reason, since neither proves anything about its process. A
-/// terminal agent's `Error` is always `false`: its launch failure already
-/// means nothing ran, and `SessionStatus::has_ended` answers for it.
+/// terminal agent's `Error` is always `false`: `SessionStatus::has_ended`
+/// already counts every such `Error` as ended (R-CF6Z6).
 ///
 /// Every `Error` this module builds takes its flag from here, so the
 /// runtime's report, the durable record and a cached launch error cannot

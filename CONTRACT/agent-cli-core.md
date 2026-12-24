@@ -316,9 +316,11 @@ enforced_by: review
 Retries after a timeout or an ambiguous outcome are the case this covers.
 
 Exceptions: a retry is still asked about like a new request (R-MPB3Y), and a retry whose request changed or no longer
-resolves is refused rather than replayed (R-H61H7, R-WAKXR, R-3VCPS).
+resolves is refused rather than replayed (R-H61H7, R-WAKXR, R-3VCPS). A retry of a create that failed and kept its
+session answers with the recorded failure until that session is deleted (R-9XRNS).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_confirmation_with_an_unconfirmed_scope_keeps_its_session_until_its_delete,
 test:crates/farhelm/tests/e2e/create_idempotency.rs::a_retried_create_returns_the_same_session_across_a_supervisor_restart,
 review
 

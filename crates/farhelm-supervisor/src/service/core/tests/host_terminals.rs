@@ -1070,6 +1070,16 @@ async fn a_prompt_to_a_host_agent_is_gated_on_its_paste_mode() {
 
 /// Send `message` through the control dispatcher and return its reply.
 pub(super) async fn control_reply(sup: &Arc<Supervisor>, message: ControlMsg) -> ControlMsg {
+    control_reply_within(sup, message, WAIT).await
+}
+
+/// [`control_reply`] for a request that may take up to `wait`, such as a
+/// create whose cleanup runs out a bound of its own.
+pub(super) async fn control_reply_within(
+    sup: &Arc<Supervisor>,
+    message: ControlMsg,
+    wait: Duration,
+) -> ControlMsg {
     let (tx, mut rx) = mpsc::channel(CONNECTION_WRITER_QUEUE);
     let mut channels = ConnectionChannels::default();
     let mut tasks = tokio::task::JoinSet::new();
@@ -1085,7 +1095,7 @@ pub(super) async fn control_reply(sup: &Arc<Supervisor>, message: ControlMsg) ->
         },
     )
     .await;
-    let reply = tokio::time::timeout(WAIT, rx.recv())
+    let reply = tokio::time::timeout(wait, rx.recv())
         .await
         .expect("a reply in time")
         .expect("the reply channel is open");

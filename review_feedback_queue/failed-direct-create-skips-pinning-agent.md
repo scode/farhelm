@@ -42,6 +42,11 @@ When starting an agent host fails with `HostLeft::MayRemain`, a create and a Res
 That reason applies to a create as well. If the sweep finds nothing, the session row is removed and nothing refers to
 the agent any more.
 
+A terminal agent's create has the same gap (`FailedStart::Terminal` in `crates/farhelm-supervisor/src/service/core.rs`):
+it ends a host that may remain with `end_launch_host(None, ...)` and sweeps with no root. So does a terminal host that
+reported ready but could not be adopted (`AdoptError::Unavailable`). A create that fails after its host was adopted is
+not affected: it roots its sweep at the adopted host's child.
+
 How `MayRemain` arises: the first stage did not report ready within 20 seconds and then either could not be reaped, or
 the host did not end within the five-second cleanup (`crates/farhelm-supervisor/src/hosts/spawn.rs:72-77`, `581-621`). A
 slow or stuck start is enough. macOS launches never have a scope.

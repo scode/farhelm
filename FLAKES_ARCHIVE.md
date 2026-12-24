@@ -5135,3 +5135,46 @@ reached the test among Farhelm variables.
 Class: fixture-premise
 
 Cause: established
+
+## 2026-12-24 — `a_transcript_saved_while_the_old_agent_stops_is_resumed` in `crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs`
+
+This test failed alone in a 1626-test run of the supervisor crate on Linux x86-64, after 6.1 s. Another checkout's work
+shared the machine; its load average was about 50 on 18 logical CPUs. The test checks, once Restart has stopped the old
+agent, that the agent's process is gone, by asking whether its process ID still exists. An exited process keeps its ID
+until its terminal host reaps it, and Restart does not wait for that: its sweep rightly counts such a process as gone.
+The run's trace shows the sweep's SIGKILL 3 ms before the host reported the exit, so the check ran in between. The stop
+took five seconds because the stand-in agent survived SIGTERM, for a reason that was not looked into.
+
+```text
+the fixture premise: the transcript was saved after the old agent's process was gone
+```
+
+- Retained run `c4842b9e-9da4-4952-8c66-8bdab6b40ac8`, private to the machine that made it. Base
+  `bca101c58dec46022df80753acd1675b93f110ec` with the uncommitted change of
+  `plan/failed-create-keeps-session/01-keep-session`, which does not change what a Restart of a running agent does. The
+  selection was
+  `cargo nextest run -p farhelm-supervisor -E 'test(service::) + test(store::) + test(hosts::) + test(direct_agent::)'`
+  with four slots and zero retries. Kernel 6.8.0-155-generic, rustc 1.100.1, locale `C.UTF-8`. The only `FARHELM_*`
+  names were `FARHELM_TEST_RUN_DEFAULT_ROOT` and `FARHELM_TEST_TRACE_DIR`.
+- Reproduced in 1 of 6 single-test runs with a temporary stand-in agent that ignores SIGTERM and SIGHUP, so that every
+  stop ends in SIGKILL. The failing run (`52b47917-ba3a-4f54-84b2-4e2887feb4d4`) printed the process's state at the
+  check, a zombie; the five passing runs found no process.
+- PR #5137 added the test. The check had not changed since.
+
+Class: fixture-premise
+
+Cause: established
+
+## 2026-12-24 — fixed `a_transcript_saved_while_the_old_agent_stops_is_resumed` in `crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs`
+
+Fixed in `plan/failed-create-keeps-session/01-keep-session`. The check reads the process's state and counts an exited
+process that is not reaped yet as gone, as the sweep does. A process that still runs, or whose state cannot be read,
+still fails it.
+
+Ten single-test runs passed with the fixed check and the stand-in that ignores SIGTERM and SIGHUP, on the same machine.
+That is weak evidence on its own, since the old check failed only one run in six. The fix rests on the state the failing
+run printed.
+
+Class: fixture-premise
+
+Cause: established

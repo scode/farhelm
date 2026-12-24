@@ -14,7 +14,8 @@ CONTRACT.
 - R-FPGPW: A failed host start is classified from the first stage's exit status; a host that may still run is ended, and
   only an unconfirmed end keeps the launching row with its record.
 - R-3ZX8N: A create that lost to Delete or failed to confirm sweeps the agent's tree, then ends its host through
-  `Shutdown` within 15 s, else by its socket within `stop-terminal-hosts`'s limits.
+  `Shutdown` within 15 s, else by its socket within `stop-terminal-hosts`'s limits. A failed confirmation drops its
+  session only when both are confirmed.
 - R-FHJE0: A retried create whose row shows no launch checks, in order, the published entry, the launch record, the
   recorded first stage, then the recorded socket (steps in detail).
 - R-02JKD: An empty recorded socket counts as absence only once no live process names it; while one does, the socket is
@@ -100,12 +101,15 @@ test:crates/farhelm/tests/e2e/host_creates.rs::a_retry_ends_an_interrupted_first
 
 ### R-FPGPW: Classifying a failed host start
 
-A refusal, or an unfinished start the spawn confirmed ended, leaves nothing, and the create rolls back as for a launch
-that started nothing. A host that may still run (an unfinished start not confirmed ended, or a host that reported ready
-but cannot be used) is ended through the host protocol or by the verified signal; only when that end cannot be confirmed
-is the launching row kept, with its launch record.
+A refusal, or an unfinished start the spawn confirmed ended, leaves no host, and the create rolls back. If the process
+cleanup cannot be confirmed, the session is kept as a failed one (R-A2RY0, R-3ZX8N). A host that may still run (an
+unfinished start not confirmed ended, or a host that reported ready but cannot be used) is ended through the host
+protocol or by the verified signal; only when that end cannot be confirmed is the launching row kept, with its launch
+record.
 
-enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::a_start_that_dies_after_readiness_leaves_nothing,
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_create_whose_host_never_started_keeps_its_session_when_its_sweep_cannot_confirm,
+test:crates/farhelm/tests/e2e/host_creates.rs::a_start_that_dies_after_readiness_leaves_nothing,
 test:crates/farhelm/tests/e2e/host_creates.rs::an_unusable_new_host_is_ended_and_the_create_rolled_back,
 test:crates/farhelm/tests/e2e/host_creates.rs::an_unusable_host_that_cannot_be_ended_keeps_the_launching_record,
 test:crates/farhelm/tests/e2e/host_creates.rs::a_host_the_spawn_may_have_left_is_ended_by_the_create
@@ -118,7 +122,19 @@ snapshot encode can hold); otherwise, with the runtime stopped so that it cannot
 within `stop-terminal-hosts`'s per-host limits. The socket file a host ended by a signal leaves is then removed, after
 judging it gone again first.
 
-enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::a_create_that_loses_to_delete_ends_its_host,
+When the confirmation failed and the host ended but the sweep was not confirmed, the session is kept as a failed one (or
+as a launching record when that cannot be written either) with its private profile, so that Delete can retry the
+cleanup. When the host itself could not be ended, the session is kept as a launching record (R-SQ25T). A create that
+lost to Delete has no session to keep and names the unconfirmed part in its error.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_confirmation_with_an_unconfirmed_scope_keeps_its_session_until_its_delete,
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_confirmation_reaps_the_agent_its_host_pinned_and_leaves_no_session,
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_kept_session_whose_host_was_ended_by_a_signal_deletes_as_ended,
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_create_whose_host_cannot_be_ended_stays_an_unconfirmed_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_rollback_ends_an_agent_host_whose_child_it_cannot_read,
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_create_lost_to_a_delete_names_the_scope_it_could_not_confirm,
+test:crates/farhelm/tests/e2e/host_creates.rs::a_create_that_loses_to_delete_ends_its_host,
 test:crates/farhelm/tests/e2e/host_creates.rs::ending_a_host_whose_runtime_is_encoding_falls_back_in_bounded_time,
 test:crates/farhelm-supervisor/src/service/core.rs::a_delete_that_lands_mid_launch_wins_and_the_create_tears_down
 

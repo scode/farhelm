@@ -131,10 +131,10 @@ durability-and-upgrades and session-creation parts; the rules for changing the s
   the full request and key lifetime, has settled `Failed`, has no surviving session and is inside the 24-hour window.
 - R-TCFSK: `create_unaccepted` is reply metadata only: the stored refusal and its replay do not change, and missing
   proof, including a failed proof lookup, stays inconclusive.
-- R-DS43B: Rollback settles a reservation `Failed` only after confirming the session's terminal is gone; a retained or
-  ambiguous launch never qualifies.
-- R-C927G: Accepted gap: a `Failed` settlement does not prove every descendant of the failed launch stopped; a survivor
-  beside the fresh attempt needs two coinciding faults.
+- R-DS43B: Rollback settles a reservation `Failed` only after confirming the session's terminal is gone, and never for a
+  session kept as a launching record; a failed session that is kept gives no refusal proof (R-FVQNC).
+- R-C927G: Accepted gap: the refusal proof (R-FVQNC) does not mean nothing of the failed launch survived: a process that
+  left its scope, or that Farhelm cannot identify on an unscoped launch, can run on beside the fresh attempt.
 
 **Reconciliation**
 
@@ -478,17 +478,21 @@ enforced_by: test:crates/farhelm-proto/src/lib.rs::create_refusal_proof_defaults
 
 ### R-DS43B: Only a confirmed-gone terminal settles `Failed`
 
-This applies to the ordinary rollback paths: a retained or ambiguous launch does not qualify for the refusal proof.
+This applies to the ordinary rollback paths. A launching record stays pending. A kept failed session settles `Failed`,
+but does not qualify for the refusal proof while it exists.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_confirmation_with_an_unconfirmed_scope_keeps_its_session_until_its_delete,
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_create_whose_host_cannot_be_ended_stays_an_unconfirmed_launch,
+review
 
 ### R-C927G: The refusal proof and surviving descendants
 
-The rollback after a failed terminal creation accepts a systemd scope kill it could not confirm once the portable sweep
-finds nothing, and after a failed database confirmation a sweep error only adds to the returned error. A survivor of
-either can keep running beside the fresh attempt this proof allows. That needs two coinciding faults and falls under the
-two-fault exception (R-XJFA6). Keeping the session when such cleanup is unconfirmed is deferred (`TODO.md`'s entry on
-requiring a systemd user manager on Linux).
+When a failed create's rollback cannot confirm its process cleanup, the session is kept as a failed one, and R-FVQNC
+gives no proof while it exists. Confirmed follows R-TMNM3, so it does not cover a process outside the scope that
+scope-only cleanup trusts (R-YQ043), or one Farhelm has no way to identify on a launch without a scope (R-M2CHK). A
+create interrupted by a supervisor crash and refused on its retry is settled without a sweep, once no evidence of a
+launch is found (R-3MGAF, R-XJFA6).
 
 enforced_by: review
 

@@ -29,15 +29,14 @@ entry's scope from row.launch_scoped alone (core.rs:7808). launch_scoped is writ
 store.rs, not by the reboot path. Delete: prepare_teardown puts that unit in ScopeUnits::recorded
 (delete_scope_selection, core.rs:15007-15012). With the manager unusable after the one re-probe, units_matching errors
 and, because units.has_recorded() is true, teardown returns TabScopeEnumeration (teardown.rs:499-522). Restart: with no
-live agent, the leftover reap uses ScopeUnits::recorded(entry.scope) under ScopeKillFailure::Refuse and its error is
-returned with ? before relaunching (core.rs:13687-13703). Stop of an ended agent does the same (handlers.rs:1219-1229)
-and replies with the error. In both, reap_process_tree adds 'scope ... could not be checked' for each recorded unit when
-the manager is unusable (sweep.rs, about 1578-1600), and Refuse turns that into an error even when the process sweep
-found nothing (sweep.rs, about 1660). A direct agent's Restart starts from the same ScopeUnits::recorded(entry.scope)
-(core/direct_agents.rs:2545) under ScopeKillFailure::Refuse (:2569), and restart_direct_session returns that error
-before claiming a new generation (:3536), so it refuses too. A transient scope unit and its processes cannot outlive a
-reboot, so there is nothing to confirm; R-M2A6W also says the system never presumes the old process survived a reboot.
-entry.run.launch_boot_ended is available and none of these paths consult it.
+live agent, the leftover reap uses ScopeUnits::recorded(entry.scope) and its error is returned with ? before relaunching
+(core.rs:13687-13703). Stop of an ended agent does the same (handlers.rs:1219-1229) and replies with the error. In both,
+reap_process_tree adds 'scope ... could not be checked' for each recorded unit when the manager is unusable (sweep.rs,
+about 1578-1600), and that is an error even when the process sweep found nothing (sweep.rs, about 1660). A direct
+agent's Restart starts from the same ScopeUnits::recorded(entry.scope) (core/direct_agents.rs:2545), and
+restart_direct_session returns that error before claiming a new generation (:3536), so it refuses too. A transient scope
+unit and its processes cannot outlive a reboot, so there is nothing to confirm; R-M2A6W also says the system never
+presumes the old process survived a reboot. entry.run.launch_boot_ended is available and none of these paths consult it.
 
 Verify by reading, or with a never-usable fake manager and a row with launch_scoped and launch_boot_ended both set.
 

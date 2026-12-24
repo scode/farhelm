@@ -154,9 +154,11 @@ inside a sandbox or container in agent-cli-environments.
 **Retries**
 
 - R-CZKAR: While its session exists, an approved managed-checkout create's keyed retry returns or finishes that
-  attempt's session without another card; a request never approved asks as usual.
+  attempt's session, or answers with the recorded failure when that create failed and kept its session, without another
+  card; a request never approved asks as usual.
 - R-MPB3Y: Other retries are new requests that ask again; approving one that carries the first key while its session
-  exists returns that session instead of creating another.
+  exists returns that session, or the recorded failure when that create failed and kept its session, instead of creating
+  another.
 - R-SGV7M: After Delete of the created session, every keyed retry is a fresh request under the ordinary approval rules.
 - R-HNG9K: A completed managed-checkout attempt returns its recorded result without another card.
 
@@ -711,6 +713,7 @@ enforced_by: test:crates/farhelm-helm/src/client.rs::concurrent_agent_answers_ar
 ### R-CZKAR: An approved checkout retry
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_kept_checkout_session_replays_its_failure_and_deletes_with_its_checkout,
 test:crates/farhelm-helm/src/agent_requests.rs::managed_checkout_recovery_cannot_borrow_another_hosts_approval,
 test:crates/farhelm-helm/src/agent_requests.rs::template_base_checkout_names_are_previewed_before_approval_and_replayed,
 review
@@ -718,6 +721,7 @@ review
 ### R-MPB3Y: Other retries ask again
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_confirmation_with_an_unconfirmed_scope_keeps_its_session_until_its_delete,
 test:crates/farhelm/tests/e2e/create_idempotency.rs::a_retried_create_returns_the_same_session_across_a_supervisor_restart,
 review
 

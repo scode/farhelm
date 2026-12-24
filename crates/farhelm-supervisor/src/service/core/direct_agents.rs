@@ -1341,6 +1341,8 @@ fn runtime_config(
         checkpoint_interval: crate::direct_agent::runtime::CHECKPOINT_INTERVAL,
         #[cfg(any(test, feature = "test-seams"))]
         wire_tap: None,
+        #[cfg(any(test, feature = "test-seams"))]
+        adoption_gate: None,
         known: KnownRun::default(),
     }
 }
@@ -1367,6 +1369,12 @@ pub(super) enum LaunchedHost {
     Direct(DirectHost),
 }
 
+/// How long a failed create's rollback waits for a direct agent's runtime
+/// that is still connecting to its host ([`LaunchedHost::child_to_sweep`]):
+/// one connection attempt's own deadline. A runtime still connecting after it
+/// counts as one that could not read its host.
+const ROLLBACK_ADOPTION_WAIT: std::time::Duration = crate::hosts::client::CONNECT_DEADLINE;
+
 impl LaunchedHost {
     /// What the row records as its terminal address: the socket's name.
     pub(super) fn recorded_address(&self) -> &str {
@@ -1386,6 +1394,62 @@ impl LaunchedHost {
                 format!("the agent host at {}", direct.socket.display())
             }
         }
+    }
+
+    /// The host's child as this launch's runtime pinned it at adoption, not
+    /// rechecked: what a session that a failed create keeps remembers
+    /// (R-KQHJK). `None` when no adoption pinned one, or when the child had
+    /// ended by then. A rollback about to sweep asks [`Self::child_to_sweep`].
+    pub(super) fn pinned_child(&self) -> Option<ProcessRoot> {
+        match self {
+            LaunchedHost::Terminal(terminal) => terminal.status().pinned_child_identity(),
+            LaunchedHost::Direct(direct) => direct.handle.pinned_child_identity(),
+        }
+    }
+
+    /// The host's child, not rechecked, for a failed create's rollback to
+    /// root its sweep at. `Ok(None)` when it had ended or its host is gone,
+    /// and `Err`, saying why, when the runtime could not read it, so that the
+    /// cleanup counts as unconfirmed (R-TMNM3).
+    ///
+    /// A terminal host is adopted, its child pinned, before a create goes on.
+    /// A direct agent's runtime adopts its host in the background, so a
+    /// create that fails at once can be here first, and this waits for it, up
+    /// to [`ROLLBACK_ADOPTION_WAIT`]. Without the child, an agent that hides
+    /// its marker, or what an agent started, would outlive the rollback
+    /// unseen on a launch with no scope (R-KQHJK, R-SB991). The runtime must
+    /// not have been closed yet. A connection of the rollback's own would not
+    /// do instead: a host serves one client, so the two would take it from
+    /// each other.
+    pub(super) async fn child_to_sweep(&self) -> Result<Option<ProcessRoot>, String> {
+        if let LaunchedHost::Direct(direct) = self {
+            let mut watch = direct.handle.subscribe_status();
+            // The outcome is read below, after the watch is let go: reading
+            // the runtime's state while holding it can deadlock with the
+            // runtime publishing its status.
+            let _ = tokio::time::timeout(
+                ROLLBACK_ADOPTION_WAIT,
+                watch.wait_for(|status| !matches!(status.link, Link::Connecting)),
+            )
+            .await;
+            // With no child pinned, an adopted host is one whose child had
+            // ended. The host's own process is only one sign of an adoption:
+            // the connection may not have been able to name it.
+            let adopted = direct.handle.adopted_process().is_some();
+            if self.pinned_child().is_none() && !adopted {
+                let host = self.description();
+                return match direct.handle.status().link {
+                    Link::Connected | Link::Gone => Ok(None),
+                    Link::Unavailable { reason, .. } => {
+                        Err(format!("{host} is unavailable: {reason}"))
+                    }
+                    Link::Connecting | Link::Closed { .. } => {
+                        Err(format!("{host} did not answer in time"))
+                    }
+                };
+            }
+        }
+        Ok(self.pinned_child())
     }
 
     /// The terminal a retained launching record publishes. A direct agent's
@@ -1835,6 +1899,8 @@ impl Supervisor {
         let handle = DirectAgentHandle::start(RuntimeConfig {
             #[cfg(any(test, feature = "test-seams"))]
             wire_tap: self.seams.direct_wire_tap.clone(),
+            #[cfg(any(test, feature = "test-seams"))]
+            adoption_gate: self.seams.faults.agent_adoption_gate().cloned(),
             known,
             ..runtime_config(id, generation, kind, socket, after_supervisor_start)
         });
@@ -2565,7 +2631,6 @@ impl Supervisor {
                 .map(|root| (root.pid, root.start)),
             id,
             &super::SweepTarget::AgentOnly,
-            super::ScopeKillFailure::Refuse,
         )
         .await?;
         Ok(())
@@ -3511,17 +3576,32 @@ impl Supervisor {
         // (whose child then pins as reaped). A change to those checks must
         // keep this, or a pin written after this read would leave the
         // agent's tree without its root.
-        let running = match old.as_ref().map(DirectAgentHandle::pinned_child_root) {
-            Some(Ok(root)) => root,
-            Some(Err(why)) => {
+        //
+        // With no runtime, a session a failed create kept may still remember
+        // the agent process that create could not confirm gone
+        // (`RunCells::leftover_child`).
+        let running = match &old {
+            Some(old) => old.pinned_child_root(),
+            None => entry.run.leftover_child_root(),
+        };
+        let running = match running {
+            Ok(root) => root,
+            Err(why) => {
                 self.reopen_previous_runtime(entry, None).await;
+                if old.is_none() {
+                    // A kept failed session: there may never have been an
+                    // agent host to speak of.
+                    return Err(anyhow::anyhow!(
+                        "not restarting — could not check whether the failed session's agent is \
+                         still running ({why}). Try again."
+                    ));
+                }
                 return Err(anyhow::anyhow!(
                     "could not read whether the agent host's child still runs ({why}), so its \
                      process tree could not be confirmed stopped and nothing was restarted; try \
                      again"
                 ));
             }
-            None => None,
         };
         // Until a generation is claimed, a failure leaves the previous run as
         // it was, so its host is read again (`reopen_previous_runtime`).
@@ -3730,7 +3810,6 @@ impl Supervisor {
                     root.map(|root| (root.pid, root.start)),
                     &id,
                     &super::SweepTarget::AgentOnly,
-                    super::ScopeKillFailure::Refuse,
                 )
                 .await;
                 let swept = match injected {

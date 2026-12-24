@@ -233,6 +233,12 @@ pub enum LastOutcome {
     /// [`Transition::SentinelError`]. `detail` is the shim's own recorded
     /// report (errno, argv0, or which pre-exec step failed), surfaced
     /// verbatim on the wire as `SessionStatus::Error`'s `detail`.
+    ///
+    /// Or its create failed, no host of the launch is left, and the session
+    /// was kept
+    /// ([`SessionStore::settle_create_refusal_retaining_session`]). The
+    /// program may have run then, and `detail` is the create's error
+    /// (R-NDD3T, R-158VX).
     Error { detail: String },
 }
 
@@ -416,7 +422,8 @@ impl Transition {
     /// - **Terminal classes never change class from an ORDINARY
     ///   observation.** `Interrupted` and `Error` describe something no
     ///   `ObservedExit`/`RediscoveredExit`/`StopCompleted` can contradict —
-    ///   a reboot destroyed the evidence, or the agent never ran at all.
+    ///   a reboot destroyed the evidence, or the launch or its create failed
+    ///   for good (R-NDD3T).
     ///   `SentinelError` is the one transition that still crosses this
     ///   boundary, and only into `Interrupted` or an unannotated `Exited`
     ///   (never into `Error` itself, which stays genuinely immutable); see
@@ -4603,15 +4610,18 @@ impl SessionStore {
 
     /// The R1.2 retained-create-refusal settlement: ONE transaction that
     /// (a) turns the launching row into a VISIBLE Error row (retained, not
-    /// deleted — the user's handle for inspecting/deleting the checkout),
+    /// deleted — the user's handle for inspecting and deleting the checkout,
+    /// or for retrying a process cleanup that could not be confirmed),
     /// (b) leaves the working-copy registry rows and memberships exactly
     /// as they are (this session may be the last ownership record of an
     /// allocated checkout), and (c) settles the pending intent as `Failed`
     /// with the same refusal, so a retry replays the error instead of
     /// relaunching. Used for failures AFTER an allocation (spec write, host
-    /// start, confirmation) and for the ambiguous-Planned refusal on
-    /// recovery — never for a launch that may still be running (those stay
-    /// `Launching` and pending, exactly as before).
+    /// start, confirmation), for the ambiguous-Planned refusal on
+    /// recovery, and, with or without a checkout, for a failed host start or
+    /// confirmation whose process cleanup could not be confirmed. Never for
+    /// a launch whose host may still be running (those stay `Launching` and
+    /// pending).
     ///
     /// The row update is gated on `outcome_state IN ('launching',
     /// 'interrupted')` and must affect exactly one row: a row that has
@@ -4849,7 +4859,7 @@ impl SessionStore {
                     // R1.2's retained-create-refusal rows are the one exception:
                     // an `error` outcome with an EMPTY address (and no conversation
                     // report) is a refusal the refusal transaction wrote over a
-                    // launch that provably never reached a terminal — it is NOT launch
+                    // launch that left no host (R-N0C8H) — it is NOT launch
                     // evidence, and a retry whose durability was unresolved may
                     // still take the launch over. Anything the shim actually ran
                     // leaves an address, a sentinel, a scope, or a conversation report
