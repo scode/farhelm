@@ -197,3 +197,89 @@ pictures of the other screens show no difference.
   it, and the pictures were identical after it.
 - User-facing text review: clean. Gemini 4 Neon read every new, changed or moved word on screen and for screen readers
   and had no findings.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. Since the executor last moved it onto a newer main, main gained only planning files
+and lines in `TODO.md`: three newly written plans for Farhelm's own interface and the state of the queue. No code
+changed, and moving the plan onto main left its own changes exactly as they were. Two of the three new plans, on table
+columns and on drawing only the rows in reach, build on the code this plan changes. A reviewer checked all three against
+it and found nothing that conflicts: the parts of the code that the table plan names still exist, the plan for drawing
+only the rows in reach already counts the spare room above a short conversation, and the Codex plan fits with the
+`Ready` line being gone.
+
+#### The landing's review
+
+The spec-compliance review was not repeated. It was complete on the executor's finished work with nothing left open, no
+other plan landed with this one, main gained only planning files and lines in `TODO.md`, and the plan's own changes
+stayed the same.
+
+The report says that no code reviewer had read two parts: the wait after the slash menu moves, and the new way a value's
+width is measured. So a new reviewer read the code of both PRs, those two parts with special care. It worked by reading
+and ran nothing. It found no bug that needs a fix, and nothing in the report that isn't true. The landing changed
+nothing.
+
+I also looked at three of the new reference pictures: a running turn in a wide pane, and an agent before the first
+prompt and a finished turn in narrow ones. They look the way the report describes.
+
+#### Leftovers
+
+- **Nothing on screen shows that the slash menu is ignoring clicks.** For 0.4 seconds after the menu moves, a click on a
+  command does nothing, and the menu looks the same as always. A permission request that ignores clicks for the same
+  reason dims its buttons meanwhile. The report describes the wait but not this. I left it because it is a choice about
+  how the menu should look: dimming would show the wait, but the whole menu would also flicker each time a turn starts
+  or ends while it is open. I would leave it as it is unless clicks that do nothing bother you.
+- **The number of queued prompts or the `· exp` under it may lose up to a pixel of height** in the lowest panes at the
+  smallest text size, when the two stand one above the other. The reviewer calculated this by hand and nobody has seen
+  it. I left it because it is too small to matter.
+- **Two pages of the user docs are out of date**, the one on Antigravity and "Work in a session". They still describe
+  the `Ready` line and the settings under the editor. They stay that way until the next docs refresh, because code
+  changes may not edit them. The executor left a note for that refresh, but the report doesn't mention it.
+
+The executor's leftovers still stand:
+
+- Four older findings about these parts stay in the review queue, because they weren't part of this plan and haven't
+  been triaged. Two of them look resolved already.
+- The narrow reference pictures of a running and of a finished turn don't show the green block, because the draft in
+  them is longer than the two rows that fit. That limit is older than this plan. A test covers the block in such a field
+  instead.
+- Nothing on the prompt would tell a Codex (Farhelm) user what Enter and Ctrl+Enter do. The executor recommends that the
+  Queue action names its key, but couldn't change another plan. Nothing carries this over unless you ask for it.
+
+#### Checks
+
+Checks run now, on the plan as it landed (commit 9fbaff36).
+
+On the test worker (Linux on arm64):
+
+- All unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`; 5232 passed, and the 4 others
+  are ignored by design (run 216f0b4d-e835-4271-a786-0767f3f08801). They include the 865 tests that the executor ran,
+  and cover the rest of the app too, which the executor left out.
+- The tests of the app's package, `cargo nextest run --locked -p farhelm-desktop`; 189 passed (run
+  4f77b56f-e10a-4f07-b7e3-a25e0ff5e338).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+
+On the development machine, these passed: `cargo fmt --all --check`, `python3 -B scripts/spec-for check`,
+`python -B scripts/check-test-sleeps.py` with the isolated interpreter, `python3 releasing/check-changelog.py format`,
+`python3 -B scripts/todo-picker.py check`, `python3 -B scripts/check-gui-lints.py`,
+`python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py`, and `dprint check` (Markdown formatting)
+on the documents the plan changes. `python3 scripts/gui-goldens.py fetch` got every reference picture the plan names
+from where they are published.
+
+Reused: the executor's comparison of all the app's reference pictures (run 0d0f9d32-aa8b-4fe4-a985-8f43b8528934), made
+on commit 752b8899. It still counts because the app's code and the list of pictures are the same there as in what
+landed.
+
+Skipped:
+
+- The tests of the helm, the supervisor and the `farhelm` command, and the end-to-end tests. The plan changes only rule
+  text and one comment there.
+- The desktop app's end-to-end tests. They never open a session with the Farhelm interface.
+- A real agent, because its turns use up a paid account and such tests run only when you ask for them. A running app
+  with a Farhelm interface session, because no automated test opens one, and the unit tests and pictures already draw
+  this interface with the app's real fonts. Anything on a Mac, because none was available. The executor tried none of
+  the three either.
+- On-demand CI. Landing does not require it.
