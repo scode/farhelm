@@ -1277,8 +1277,8 @@ pub(crate) fn launch_scope_unit(id: &str, generation: i64, scoped: bool) -> Opti
 /// Scope names a teardown may try before its portable sweep.
 ///
 /// `recorded` holds units the saved launch or tab state says actually existed.
-/// That evidence justifies one re-probe after a cached
-/// negative manager verdict. `derived` is rediscovered or re-derived state:
+/// That evidence is why a cached negative manager verdict is asked about
+/// again each time. `derived` is rediscovered or re-derived state:
 /// useful on a usable manager, but deliberately skippable where the manager
 /// is absent because it does not prove a unit ever existed. Keeping the two
 /// sets separate prevents a launch-glob result for the current generation
@@ -1353,7 +1353,9 @@ impl ScopeUnits {
         }
     }
 
-    /// A recorded launch or tab scope earns a re-probe before Delete enumerates scope names.
+    /// Whether anything on record says that a unit existed. Then a manager
+    /// that is definitely unusable refuses a Delete instead of leaving it to
+    /// the sweep (R-TMNM3).
     pub(crate) fn has_recorded(&self) -> bool {
         !self.recorded.is_empty()
     }
@@ -1423,7 +1425,7 @@ impl ScopeUnits {
 /// launch and tab identities. Existence
 /// is still re-checked before every kill because no name proves its unit was
 /// retained rather than collected. When the cached verdict is negative, the
-/// recorded set gets one re-probe; it is evidence that this host had a
+/// recorded set earns a new probe; it is evidence that this host had a
 /// manager for the launch, whereas the derived set is not. A still-negative
 /// result skips derived names quietly, but turns each recorded name into a
 /// scope error, which fails the reap, since that scope may still hold
@@ -1523,9 +1525,9 @@ where
     // A derived name on a manager-less host is ordinary: delete names tabs
     // without knowing whether that launch used a scope, and manager globs
     // are only a best-effort source. A unit recorded by the launch or tab
-    // proves a manager existed when it started, so it gets one chance to
-    // overturn a stale negative cache.
-    // If that chance still says no, the sweep below remains the whole
+    // proves a manager existed when it started, so the manager is asked
+    // again when the cached answer is negative.
+    // If it still says no, the sweep below remains the whole
     // mechanism; if it says yes, `kill_scope` settles every name normally.
     // A recorded unit that cannot be checked is an unconfirmed cleanup, not a
     // clean one: the launch ran in a scope, the scope may still hold a
@@ -1535,32 +1537,35 @@ where
     let mut needs_sweep = units.needs_sweep;
     let scope_only = units.scope_only;
     let mut scope_errors: Vec<String> = Vec::new();
-    let earns_reprobe = units.has_recorded();
     let hangup_main = units.hangup_main;
-    let units: Vec<&String> =
-        if scopes.available().await || (earns_reprobe && scopes.reprobe().await) {
-            units.recorded.iter().chain(&units.derived).collect()
-        } else {
-            if !units.derived.is_empty() {
-                debug!(
-                    session = %session_id,
-                    "this host has no systemd user manager, so derived scope names are skipped; \
-                     the process-tree sweep is the whole mechanism"
-                );
-            }
-            for unit in &units.recorded {
-                warn!(
-                    session = %session_id, unit = %unit,
-                    "this launch or tab ran in a scope but this host's systemd user manager is not \
-                     usable now, so the scope cannot be checked"
-                );
-                scope_errors.push(format!(
-                    "scope {unit} could not be checked because this host's systemd user manager is \
+    let usable = if units.has_recorded() {
+        scopes.reprobe().await.is_ok()
+    } else {
+        scopes.available().await
+    };
+    let units: Vec<&String> = if usable {
+        units.recorded.iter().chain(&units.derived).collect()
+    } else {
+        if !units.derived.is_empty() {
+            debug!(
+                session = %session_id,
+                "this host has no systemd user manager, so derived scope names are skipped; \
+                 the process-tree sweep is the whole mechanism"
+            );
+        }
+        for unit in &units.recorded {
+            warn!(
+                session = %session_id, unit = %unit,
+                "this launch or tab ran in a scope but this host's systemd user manager is not \
+                 usable now, so the scope cannot be checked"
+            );
+            scope_errors.push(format!(
+                "scope {unit} could not be checked because this host's systemd user manager is \
                      not usable now, so its cgroup may still hold processes"
-                ));
-            }
-            Vec::new()
-        };
+            ));
+        }
+        Vec::new()
+    };
     // Podman's own stop gives conmon time to update its records before the
     // same scope is signalled. A failed stop leaves the usual reaper in charge.
     #[cfg(target_os = "linux")]
@@ -3580,10 +3585,10 @@ mod tests {
         let _ = child.wait();
     }
 
-    /// Durable launch evidence is the one exception to a cached negative
-    /// manager verdict. A row that says its launch was scoped proves the
-    /// first probe might be stale; once the re-probe succeeds, every named
-    /// unit is again safe to ask about, including the derived one.
+    /// Durable launch evidence overrides a cached negative manager verdict.
+    /// A row that says its launch was scoped proves the first probe might be
+    /// stale; once a new probe succeeds, every named unit is again safe to
+    /// ask about, including the derived one.
     #[farhelm_testtrace::test]
     async fn a_recorded_scope_reprobes_and_restores_the_full_kill_set() {
         let session_id = uuid::Uuid::new_v4().to_string();
@@ -3599,6 +3604,10 @@ mod tests {
         let scopes = crate::scope::ScopeManager::fake_reprobing_vanishing(false, true, 3, sink);
         let mut units = ScopeUnits::recorded(Some(recorded.clone()));
         units.extend_derived(vec![derived.clone()]);
+        assert!(
+            !scopes.available().await,
+            "fixture premise: the cached verdict is a stale negative"
+        );
 
         reap_process_tree(&scopes, units, None, &session_id, &SweepTarget::AgentOnly)
             .await
@@ -3608,7 +3617,7 @@ mod tests {
         assert_eq!(
             &observed[..2],
             [crate::scope::ScopeOp::Probe, crate::scope::ScopeOp::Probe],
-            "the durable unit must spend exactly the one permitted re-probe"
+            "one new probe for the durable unit, and none after it was answered"
         );
         for unit in [&recorded, &derived] {
             assert!(
@@ -3624,7 +3633,8 @@ mod tests {
     /// A second negative answer still leaves the portable sweep usable, but
     /// a row-recorded scope is never silently discarded: nothing could look
     /// inside it, so the reap fails and names it (R-TMNM3), without having
-    /// asked an absent manager to kill anything.
+    /// asked an absent manager to kill anything. The reap itself probes once:
+    /// asking twice in a row learns nothing and can cost 15 seconds.
     #[farhelm_testtrace::test]
     async fn a_still_negative_reprobe_skips_a_recorded_scope_without_killing() {
         let session_id = uuid::Uuid::new_v4().to_string();
@@ -3637,6 +3647,10 @@ mod tests {
             }) as crate::scope::ScopeOpSink
         };
         let scopes = crate::scope::ScopeManager::fake_reprobing(false, false, sink);
+        assert!(
+            !scopes.available().await,
+            "fixture premise: the first check found no manager"
+        );
 
         let error = reap_process_tree(
             &scopes,

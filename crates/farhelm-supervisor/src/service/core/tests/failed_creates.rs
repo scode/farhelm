@@ -1198,7 +1198,7 @@ async fn a_create_lost_to_a_delete_names_the_scope_it_could_not_confirm() {
 /// to start from, ends the daemon and removes the session.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn deleting_a_kept_session_ends_the_hidden_daemon_in_its_real_scope() {
-    let scopes = ScopeManager::systemd();
+    let scopes = ScopeManager::for_platform();
     if !scopes.available().await {
         eprintln!(
             "SKIPPED deleting_a_kept_session_ends_the_hidden_daemon_in_its_real_scope: no usable \
@@ -1249,7 +1249,7 @@ async fn deleting_a_kept_session_ends_the_hidden_daemon_in_its_real_scope() {
     );
 
     let failing = failing
-        .restart_supervisor(Arc::new(ScopeManager::systemd()))
+        .restart_supervisor(Arc::new(ScopeManager::for_platform()))
         .await;
     let shown = failing.assert_kept(&message).await;
     let deleted = failing.delete(&shown).await;

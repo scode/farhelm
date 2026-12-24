@@ -2800,7 +2800,7 @@ pub(crate) async fn wait_for_pid_file(path: &std::path::Path, secs: u64) -> u32 
 /// but equally `exists`/`kill` (which the stop path's `kill_scope` reads,
 /// see sweep.rs) — can only ever agree with what this function saw, never
 /// re-probe and never re-race. The one probe still runs through the
-/// production entry point (`ScopeManager::systemd().available()`) rather
+/// production entry point (`ScopeManager::for_platform().available()`) rather
 /// than a hand-rolled `which systemd-run`, so it keeps asking the same
 /// question the supervisor asks, by the same experiment.
 ///
@@ -2829,7 +2829,11 @@ pub(crate) async fn wait_for_pid_file(path: &std::path::Path, secs: u64) -> u32 
 pub(crate) async fn probed_scope_manager(
     test: &str,
 ) -> Option<Arc<farhelm_supervisor::scope::ScopeManager>> {
-    probe_scope_manager(test, farhelm_supervisor::scope::ScopeManager::systemd()).await
+    probe_scope_manager(
+        test,
+        farhelm_supervisor::scope::ScopeManager::for_platform(),
+    )
+    .await
 }
 
 /// Gate a scope test on the manager it will inject, including any seam the

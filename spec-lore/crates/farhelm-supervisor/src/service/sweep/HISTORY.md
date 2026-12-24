@@ -9,6 +9,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   unwrapped shape) was audited on systemd 255; source: I0456.39.
 - 2026-09-30 (R-EJ80N, R-YR8KD): decided that teardown on a recorded scope waits out the one-minute re-probe interval
   after a timed-out probe instead of probing again for each request; source: I0456.22.
+- 2026-12-23 (R-EJ80N, R-YR8KD, R-QTPAC): decided that Delete waits out that minute too when no scope is recorded, since
+  it asks the manager for the session's scopes either way. This replaces the limit to recorded scopes in the 2026-09-30
+  decision, for Delete only. A second definite "no" had been final for the supervisor's life, and Delete had asked again
+  only for a session with a recorded scope, so a tab's scope could be skipped on a check that failed once. After a
+  definite "no", Delete now always asks again, and other teardown does whenever a scope is recorded; source: the
+  maintainer's decision of 2026-10-02 in the `TODO.md` entry "Require a systemd user manager on Linux, with no fallback"
+  and planning answers of 2026-12-23, plan `require-systemd-linux`.
 
 ## The macOS marker residual
 

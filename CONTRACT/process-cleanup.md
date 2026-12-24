@@ -75,7 +75,8 @@ directory has vanished (R-2S528).
 - R-A2RY0: An operation whose cleanup Farhelm cannot confirm fails visibly: Restart does not relaunch, a create keeps
   its session so Delete can retry, and Stop, Delete and tab close say so (exceptions in detail).
 - R-TMNM3: Cleanup counts as confirmed only under every mechanism used: a scoped launch or tab needs its scope confirmed
-  gone even if the sweep found nothing, and an unexaminable process counts as unconfirmed.
+  gone even if the sweep found nothing (accepted gap in detail: some sessions from earlier releases), and an
+  unexaminable process counts as unconfirmed.
 - R-M2CHK: Processes Farhelm has no way to identify on hosts without a usable user manager do not make an operation
   fail.
 - R-WJ1HG: If Podman cannot confirm a container stopped, process cleanup decides; Stop, Restart and tab close notify,
@@ -327,8 +328,8 @@ A create that lost to a Delete has no session to keep; its error names what was 
 was the first in a new sandbox or container, the helm may still discard that environment, and the kept session with it
 (R-DS5H8, R-RQ73C).
 
-Exceptions: the accepted limits of hosts without a usable user manager (R-M2CHK), and coinciding rare faults and exactly
-timed crashes (R-XJFA6, in the durability part).
+Exceptions: the accepted limits of hosts without a usable user manager (R-M2CHK), the accepted gap in R-TMNM3, and
+coinciding rare faults and exactly timed crashes (R-XJFA6, in the durability part).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_create_whose_host_never_started_keeps_its_session_when_its_sweep_cannot_confirm,
@@ -345,13 +346,21 @@ test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_close_whose_last_sweep_fails_k
 "Confirmed" is judged by every mechanism the processes in question were placed under. A current belief that the host has
 no usable systemd user manager does not excuse skipping a scope that such a launch or tab may have: a broken manager
 does not silently pass. Scope-only cleanup is the maintainer's decision to trust containment and trade the always-run
-sweep for cost, with R-V41AF's exceptions; where no user manager exists, the sweep is the whole mechanism.
+sweep for cost, with R-V41AF's exceptions; for a launch or tab without a scope, the sweep is the whole mechanism.
+
+Accepted gap: when neither the session's launch nor any tab Delete still finds has a recorded scope, and a check made
+for this Delete finds definitely no user manager, Delete goes ahead with the sweep alone. A scope left by an earlier
+launch of the session, or by a tab whose host no longer says it had one, is then not looked for. Only a session an
+earlier release started without a scope can be in this state.
 
 Why: the scope can hold processes the sweep cannot see.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/sweep.rs::an_unreadable_root_process_is_unconfirmed_not_gone,
 test:crates/farhelm-supervisor/src/service/teardown.rs::stop_refuses_when_a_recorded_scope_cannot_be_checked,
-test:crates/farhelm-supervisor/src/service/sweep.rs::a_recorded_tab_scope_the_manager_cannot_check_fails_the_reap
+test:crates/farhelm-supervisor/src/service/sweep.rs::a_recorded_tab_scope_the_manager_cannot_check_fails_the_reap,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_finds_a_forgotten_tab_scope_of_an_unscoped_session,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_refuses_over_a_manager_it_could_not_ask,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_without_a_manager_or_a_recorded_scope_relies_on_the_sweep
 
 ### R-M2CHK: Unidentifiable processes do not fail an operation
 
