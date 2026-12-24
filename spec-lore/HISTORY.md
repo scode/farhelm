@@ -2370,6 +2370,13 @@ retired: R-0TFT7
   seconds. Both use unpadded units (`1m 5s`) on that line only. This supersedes the 2026-12-22 placement and, for that
   line, the 2026-12-20 choice of `m:ss`. A breakdown of the turn and a new hover were rejected. Source:
   `efforts/direct-agent-experience.md` ("Elapsed time beside the spinner"), plan `direct-agent-pinned-turn-time`.
+- 2026-12-24 (R-PW8TS): the maintainer approved letting later rows refine a table's columns, after three short names had
+  settled a column that four long ones then wrapped in, five lines each, beside unused room. The first rows still judge
+  what is a date, a list or prose. Letting every maximum take space was rejected: of 1,043 cases compared with a line
+  counter it made 29 taller, and the approved three-way choice none. For a selection drag or a link press, the
+  maintainer chose to hold the columns of every table in the transcript rather than of the one pressed, while dragging
+  or panning a table holds only its own. Source: `efforts/direct-agent-experience.md` ("Adaptive table widths") and the
+  planning questions of the `direct-agent-adaptive-table-widths` plan
 
 ## Agent CLI
 

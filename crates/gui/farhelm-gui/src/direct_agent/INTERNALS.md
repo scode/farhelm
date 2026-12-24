@@ -40,9 +40,10 @@ links are found and followed.
   survives, and prune both group folds with the members they are on. A closed work group is one row whose contents are
   not laid out. Rebuild rows on generation bumps, reusing unchanged index entries. A work-group header is the same row
   only while everything it says is the same. Clock ticks leave generation, row identity and selection alone (detail).
-  Recompute geometry separately from content. Panning redraws without rebuilding row content. Keep sparse rows sparse
-  and retire horizontal state with its table occurrence. A waiting form is held apart from the items too, and a trim
-  never touches it.
+  Recompute geometry separately from content. Panning redraws without rebuilding row content. Keep sparse rows sparse,
+  bound per-table adaptive sizing evidence and live rescoring (retaining no `ShapedLine` per cell, zero rescoring on
+  clock/spinner ticks), and retire horizontal and sizing state with its table occurrence (dropping stale evidence on
+  replacement, eviction or metric change). A waiting form is held apart from the items too, and a trim never touches it.
 
 **Focus**
 
@@ -442,9 +443,18 @@ group lays out nothing but its header, and working out which items belong to whi
 retained items per change, not one per call or per frame. Model changes bump the row generation. Reuse sentences and
 link targets for unchanged entries at the same index. A completed delimiter can also change the preceding row. Recompute
 geometry separately from content. Panning redraws without rebuilding row content. Keep sparse rows sparse and retire
-horizontal state with its table occurrence. The selection is dropped when one of its rows changes, or a row above it,
-since its indices could then name other rows. A work group's header above it is the exception: it changes with every
-call the agent makes, moves nothing, and the user may be copying from that very work.
+horizontal and sizing state with its table occurrence. The selection is dropped when one of its rows changes, or a row
+above it, since its indices could then name other rows. A work group's header above it is the exception: it changes with
+every call the agent makes, moves nothing, and the user may be copying from that very work.
+
+What a table's rows say about its columns (R-PW8TS) is kept per table in `Sizes`. Measure each complete row once, at
+most 4,096 bytes of a cell, and keep only the widths of the pieces its lines can break into, never a `ShapedLine`. Keep
+nothing for cells a row leaves out. Drop all of it with the table's `TableId`, which no replaced or evicted reply shares
+with a later one, and measure again when the text size changes. A draw with no new row, state or width for a table
+neither measures nor compares anything, clock and spinner ticks included. While a table is arriving, go through at most
+128 of its rows and 64 KiB of its text again to compare other columns. In a longer one, compare only widths that were
+counted all along, else let columns grow into unused room, and leave the rest to the one full comparison when it is
+complete.
 
 A work group's header is made from later items than its first member: a late failure, the turn's end, a cut. Compare the
 whole derived header, with its counts, failures, marks and frozen time, so that any change to it is a changed row and
@@ -473,7 +483,10 @@ test:transcript.rs::a_new_runs_request_shows_none_of_an_earlier_runs_call_under_
 test:tests.rs::a_resolution_in_the_background_releases_the_bars_drawing,
 test:transcript.rs::a_trim_forgets_the_thought_counts_of_the_turns_it_drops,
 test:transcript.rs::a_trim_keeps_the_choice_about_a_call_that_is_reported_again,
-test:transcript.rs::a_trim_forgets_a_refusal_once_nothing_holds_it, review
+test:transcript.rs::a_trim_forgets_a_refusal_once_nothing_holds_it,
+test:tests/tables.rs::a_redraw_leaves_the_columns_alone, test:tests/tables.rs::only_what_a_row_says_sizes_its_columns,
+test:columns.rs::a_long_table_defers_what_it_cannot_weigh, test:columns.rs::huge_cells_are_not_gone_through_again,
+test:columns.rs::a_complete_table_does_not_depend_on_how_it_arrived, review
 
 ### R-40VYY: Focus goes on to the editor
 
@@ -1282,11 +1295,12 @@ heading comes, goes or changes its height.
 A link click needs one primary press and its matching release on the same link. The press also starts a row selection.
 Another press or a release of a different button anywhere in the window cancels both the pending click and the
 unfinished selection. So does the set choosing a shell tab, which also withdraws the row probes until the next draw, so
-a press dispatched to the old frame starts nothing. A completed selection survives the switch while its rows stay the
-same. A drag past the selection threshold, movement past the click jitter anywhere in the window or going inert cancels
-the click. Going inert also ends the selection and the link's hover, which closes its display and withdraws its check;
-while inert, a press or move that reaches the rows of the frame drawn before the veil starts no click, selection or
-hover, and a repaint looks no hover up.
+a press dispatched to the old frame starts nothing. The window losing focus cancels both as well, since the release can
+then go to another window. A completed selection survives either while its rows stay the same. A drag past the selection
+threshold, movement past the click jitter anywhere in the window or going inert cancels the click. Going inert also ends
+the selection and the link's hover, which closes its display and withdraws its check; while inert, a press or move that
+reaches the rows of the frame drawn before the veil starts no click, selection or hover, and a repaint looks no hover
+up.
 
 The terminal's file links take the row, byte range in the row's shown text and path as printed. They handle the check,
 display, click, refusals, save, copy and status line. The display opens by the pointer.
@@ -1354,6 +1368,8 @@ test:tests.rs::a_newer_file_status_replaces_a_link_refusal, test:tests/tables.rs
 test:tests/tables.rs::a_press_ends_when_its_table_is_panned,
 test:tests/tables.rs::a_link_moved_by_a_heading_waits_for_the_pointer,
 test:tests/tables.rs::a_table_elsewhere_leaves_a_link_alone,
+test:tests/tables.rs::a_shrinking_table_disturbs_nothing_below, test:tests/tables.rs::columns_hold_still_under_a_press,
+test:tests/tables.rs::a_row_that_lifts_a_pressed_link_frees_the_columns,
 test:tests.rs::a_file_display_drawn_over_its_pointer_is_held_back_and_a_click_explains_why,
 test:tests.rs::a_link_refusal_is_raised_above_an_approval_card_while_the_link_is_held_back,
 test:tests.rs::the_link_hover_follows_rows_that_move_under_a_still_pointer,

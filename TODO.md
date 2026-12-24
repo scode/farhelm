@@ -51,12 +51,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   interruption, reattachment, clear and Restart. Keep terminal Codex unchanged. Expose the choice only after the launch
   and recovery checks pass. Effort: `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-codex.md`.
 
-- **Adapt reply table widths as complete rows arrive.** Follow the
-  [sizing brief](efforts/direct-agent-experience.md#adaptive-table-widths). Use spare space first, move columns only for
-  a material improvement while streaming and always choose the final layout when the table closes. Keep the reader's
-  place and match replay. Effort: `efforts/direct-agent-experience.md`. Plan:
-  `plans/queue/direct-agent-adaptive-table-widths.md`.
-
 - **Keep long conversations and tables responsive in the Farhelm interface.** Follow the
   [rendering brief](efforts/direct-agent-experience.md#render-only-the-rows-in-reach). Limit repeated layout and drawing
   to the rows in reach. Preserve offscreen reading, keyboard access, selection, copying and scroll position. Measure

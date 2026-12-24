@@ -1114,6 +1114,9 @@ impl TranscriptLinks {
             && landed.as_ref().is_none_or(|old| old.same_link(hit))
         {
             *landed = found;
+            // A table further up can have taken away the link that was here, with this one in its place. It must not
+            // leave its destination on display over another link.
+            self.hover_to(None, cx);
             return;
         }
         if self.folded_at.take().is_some() {
@@ -1314,14 +1317,26 @@ impl TranscriptLinks {
                 });
                 let up = view.clone();
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture && event.button != MouseButton::Left {
-                        let _ = up.update(cx, DirectAgentView::cancel_gesture);
+                    if phase == DispatchPhase::Capture {
+                        let _ = up.update(cx, |view, cx| {
+                            if event.button != MouseButton::Left {
+                                view.cancel_gesture(cx);
+                            }
+                            // Whatever this releases is let go of further along in the event, before the next draw.
+                            view.redraw_held_tables(cx);
+                        });
                     }
                 });
                 let view = view.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                     if phase == DispatchPhase::Bubble {
-                        let _ = view.update(cx, |view, _| view.links.press_moved(event.position));
+                        let _ = view.update(cx, |view, cx| {
+                            let pressing = view.links.pressing();
+                            view.links.press_moved(event.position);
+                            if pressing && !view.links.pressing() {
+                                view.redraw_held_tables(cx);
+                            }
+                        });
                     }
                 });
             },
@@ -1330,8 +1345,7 @@ impl TranscriptLinks {
         .size_0()
     }
 
-    /// Whether a press on a link is pending, for tests.
-    #[cfg(test)]
+    /// Whether a press on a link is pending: its release would open the link if it comes close enough by.
     pub(super) fn pressing(&self) -> bool {
         self.press.is_some()
     }

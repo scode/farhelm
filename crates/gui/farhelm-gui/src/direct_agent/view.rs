@@ -2277,6 +2277,8 @@ pub struct DirectAgentView {
     places: RowPlaces,
     /// How the transcript's tables are laid out and panned.
     tables: Tables,
+    /// Draws again once a table that was being panned, or whose pane was being resized, may move its columns.
+    table_wake: Option<ticker::Deadline>,
     /// The transcript's width that the tables on screen were laid out for.
     table_room: Pixels,
     /// Where the pointer last was over the transcript, to tell a move from the events GPUI repeats in place.
@@ -2460,6 +2462,7 @@ impl DirectAgentView {
             cache: None,
             places: RowPlaces::default(),
             tables: Tables::default(),
+            table_wake: None,
             table_room: px(0.),
             pointer: None,
             refusal: None,
@@ -2566,7 +2569,8 @@ impl DirectAgentView {
         self.escape_frame.clear();
         self.cancel_voice(cx);
         self.cancel_gesture(cx);
-        self.tables.dragged = None;
+        self.tables.let_go();
+        self.table_wake = None;
         // The slash menu closes only once a frame leaves the editor out, so a press held on one of its rows could still
         // run that row, `/clear` included, on the hidden conversation. `cancel_gesture` is only about the transcript's
         // own link press and row drag.
@@ -2608,7 +2612,7 @@ impl DirectAgentView {
             // veil and the card, and withdraws its file check, as when the pointer leaves the link.
             self.links.went_inert();
             // The scrollbar goes with its drag, so it never reports the release.
-            self.tables.dragged = None;
+            self.tables.let_go();
             // Nor a press held on a slash-menu row, which would run if the surface came back before the menu closed with
             // the next frame (R-51AQN).
             self.slash.pressed = None;
@@ -5975,6 +5979,22 @@ impl DirectAgentView {
         }
         let dragging = self.selection.is_some_and(|selection| selection.dragging);
         self.links.repainted(pointer, dragging, cx);
+        // Text that moves takes a press away without an event of its own.
+        if !self.holds_on() && self.tables.dragged.is_none() {
+            self.redraw_held_tables(cx);
+        }
+    }
+
+    /// Whether the user has pressed a row or a link and not let go yet.
+    fn holds_on(&self) -> bool {
+        self.links.pressing() || self.selection.is_some_and(|selection| selection.dragging)
+    }
+
+    /// Draw again if a table's columns have waited for the user to let go ([`Tables::lay_out`]).
+    pub(super) fn redraw_held_tables(&mut self, cx: &mut Context<Self>) {
+        if self.tables.waits_for_hand() {
+            cx.notify();
+        }
     }
 
     // ---- Selection -------------------------------------------------------------------------------------------------
@@ -7407,17 +7427,34 @@ impl DirectAgentView {
             font_family: TERMINAL_FONT.into(),
             ..Default::default()
         };
+        let hand = self.holds_on();
         let grids = self.tables.lay_out(
             &cache.tables,
             &cache.rows,
+            &cache.sentences,
             self.table_room - px(2. * PANE_PADDING) - self.metrics.char_width() * 2.,
             &Face {
                 style: &style,
                 metrics: self.metrics,
             },
+            hand,
             window,
             cx,
         );
+        // One deadline at a time. If the table is still being panned when it comes, that draw starts the next.
+        match self.tables.wake() {
+            None => self.table_wake = None,
+            Some(_) if self.table_wake.is_some() => {}
+            Some(left) => {
+                let view = cx.weak_entity();
+                self.table_wake = Some(ticker::after(left, cx, move |cx| {
+                    let _ = view.update(cx, |view, cx| {
+                        view.table_wake = None;
+                        cx.notify();
+                    });
+                }));
+            }
+        }
         if let Some(focused) = focused
             && !self.inert
             && !grids.iter().any(|grid| grid.draws(&focused))
@@ -7520,6 +7557,8 @@ impl DirectAgentView {
             &self.scroll,
             move |step, window, cx| {
                 let _ = view.update(cx, |view, cx| {
+                    let now = cx.background_executor().now();
+                    view.tables.pans.stepped(table, now);
                     view.pan_table(table, |at| at + step, window, cx)
                 });
             },
@@ -9344,6 +9383,10 @@ impl Render for DirectAgentView {
             self.activation = Some(cx.observe_window_activation(window, |view, window, cx| {
                 if !ticker::is_active(window, cx) {
                     view.disarm_guards();
+                    // The end of a drag can go to the window that has focus now, and tables hold their columns still
+                    // until they hear of it.
+                    view.cancel_gesture(cx);
+                    view.tables.let_go();
                 }
                 cx.notify();
             }));
