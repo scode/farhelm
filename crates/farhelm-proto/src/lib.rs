@@ -330,9 +330,10 @@ pub const SUPERVISOR_SCHEMA_VERSION: i64 = 44;
 /// the bell and the ntfy alert.
 pub const AGENT_NOTIFY_REASON_CAP: usize = 500;
 
-/// The most connections one host's outbound tunnels carry at once (R-8GDN4).
-/// The supervisor and the helm each count to it on their own, so a change to it
-/// is behavior the two sides rely on (R-BHMV9).
+/// The most connections one host's outbound tunnels carry at once (R-8GDN4),
+/// and separately its localhost tunnels (R-ES0QW). The supervisor and the helm
+/// each count outbound ones on their own, so a change to it is behavior the two
+/// sides rely on (R-BHMV9).
 pub const MAX_TCP_TUNNEL_CONNECTIONS: usize = 256;
 
 /// A claim cannot exceed the recipe's existing mapping limit.

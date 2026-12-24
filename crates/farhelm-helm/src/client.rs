@@ -1214,6 +1214,13 @@ pub struct SupervisorClient {
     /// full. A program that keeps retrying would otherwise log a line per
     /// attempt.
     outbound_cap_logged: AtomicBool,
+    /// The desktop app's localhost tunnel connections this host carries, all
+    /// its sessions together, counted apart from outbound tunnels (R-ES0QW). A
+    /// count per client is a count per host, since a host has one live client
+    /// and every relay ends with it.
+    localhost_relays: Arc<Semaphore>,
+    /// What [`Self::outbound_cap_logged`] is, for the localhost tunnels.
+    localhost_cap_logged: AtomicBool,
     /// The connection-wide ration of bulk frames allowed to occupy the
     /// shared writer queue at once — see [`UPLOAD_ENQUEUE_FRAMES`].
     upload_enqueue: Arc<Semaphore>,
@@ -1876,6 +1883,8 @@ impl SupervisorClient {
                 farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS,
             )),
             outbound_cap_logged: AtomicBool::new(false),
+            localhost_relays: Arc::new(Semaphore::new(farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS)),
+            localhost_cap_logged: AtomicBool::new(false),
             upload_enqueue: Arc::new(Semaphore::new(UPLOAD_ENQUEUE_FRAMES)),
             upload_stall,
             next_req: AtomicU64::new(1),
@@ -2081,6 +2090,7 @@ impl SupervisorClient {
         }
         self.tcp_tunnel_admission.close();
         self.tcp_tunnel_refusals.close();
+        self.localhost_relays.close();
         *self
             .tcp_tunnel_claim
             .lock()

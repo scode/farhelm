@@ -314,11 +314,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   agent instructions and docs, un-ignoring the end-to-end delivery tests, and writing a new changelog fragment. The
   design is kept as history in `spec-lore/crates/farhelm-helm/src/agent_requests/HISTORY.md` (R-FYSVC).
 
-- **Cap the Mac app's own localhost tunnels.** Recipe tunnels are capped at 64 tunneled connections per host, but the
-  relays the helm opens for the desktop app's localhost tunnels take no permit, so their number is unbounded
-  (`crates/farhelm-supervisor/src/service/tcp_relays.rs`, around the relay start). Asked for by the maintainer on
-  2026-11-08 while planning the chunk-size change. Plan: `plans/queue/localhost-tunnel-cap.md`.
-
 - **Search sessions by content or action.** Let the user find a session by what happened in it — which session ran a
   certain task, command, or produced a given output — rather than only by name. What gets indexed and how the search is
   exposed are TBD.
