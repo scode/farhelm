@@ -1140,10 +1140,15 @@ mod tests {
     /// Admission cannot leave an unbounded set of undecided sockets. Pending
     /// sockets and sockets already handed to a relay consume the same budget,
     /// shared even by distinct connection owners; the next socket closes.
+    ///
+    /// The budget here is small because each permit costs two descriptors in
+    /// this process, and the real one would pass a common open-file limit. Six
+    /// sockets give each owner both a pending and an admitted one.
     #[farhelm_testtrace::test]
     async fn host_cap_counts_pending_and_admitted_sockets_across_connections() {
+        const BUDGET: usize = 6;
         let mut owners = [TunnelClaims::default(), TunnelClaims::default()];
-        let budget = Arc::new(Semaphore::new(MAX_TCP_TUNNEL_CONNECTIONS));
+        let budget = Arc::new(Semaphore::new(BUDGET));
         let (tx, mut rx) = mpsc::channel(64);
         let mut ports = Vec::new();
         for owner in &mut owners {
@@ -1157,7 +1162,7 @@ mod tests {
         }
         let mut peers = Vec::new();
         let mut admitted = Vec::new();
-        for index in 0..MAX_TCP_TUNNEL_CONNECTIONS {
+        for index in 0..BUDGET {
             let owner = index % owners.len();
             let peer = TcpStream::connect((Ipv4Addr::LOCALHOST, ports[owner]))
                 .await
@@ -1199,7 +1204,7 @@ mod tests {
         for peer in &mut peers {
             closed(peer).await;
         }
-        assert_eq!(budget.available_permits(), MAX_TCP_TUNNEL_CONNECTIONS);
+        assert_eq!(budget.available_permits(), BUDGET);
     }
 
     /// Listener and pending-socket ownership must survive neither normal

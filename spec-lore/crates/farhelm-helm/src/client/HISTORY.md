@@ -37,3 +37,5 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-19 (R-6E396, R-37Z8X): The maintainer approved the watchdog for ordinary SSH supervisor connections with
   outbound tunnels in the `ssh-host-outbound-tunnels` plan. Keeping it off other ordinary SSH connections lets an older
   helper that rejects the option still reach the hello, in particular during Update discovery.
+- 2026-12-23 (R-8GDN4): the maintainer found 64 connections very low and asked for the same limit, at least 256, on
+  localhost tunnels, which had none; source: the `localhost-tunnel-cap` plan

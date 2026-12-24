@@ -297,7 +297,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// remembered launcher defaults never travel here: the helm resolves them
 /// into a concrete launch bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_115` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_116` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -308,7 +308,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 115;
+pub const PROTOCOL_VERSION: u32 = 116;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -330,8 +330,10 @@ pub const SUPERVISOR_SCHEMA_VERSION: i64 = 44;
 /// the bell and the ntfy alert.
 pub const AGENT_NOTIFY_REASON_CAP: usize = 500;
 
-/// Bound pending and active recipe tunnel sockets per supervisor and per helm.
-pub const MAX_TCP_TUNNEL_CONNECTIONS: usize = 64;
+/// The most connections one host's outbound tunnels carry at once (R-8GDN4).
+/// The supervisor and the helm each count to it on their own, so a change to it
+/// is behavior the two sides rely on (R-BHMV9).
+pub const MAX_TCP_TUNNEL_CONNECTIONS: usize = 256;
 
 /// A claim cannot exceed the recipe's existing mapping limit.
 pub const MAX_TCP_TUNNEL_PORTS: usize = 32;
@@ -7252,6 +7254,9 @@ mod tests {
     /// pending forms, three events whose tags an older viewer cannot decode
     /// and the answer an older supervisor cannot. A viewer that ignored the
     /// pending forms would show a stuck agent and no way to answer it.
+    /// Version 116 raises `MAX_TCP_TUNNEL_CONNECTIONS` from 64 to 256. No
+    /// message carries the number, but a helm still at 64 would refuse most
+    /// of a burst that a supervisor at 256 accepts (R-8GDN4).
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -7262,8 +7267,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_115() {
-        assert_eq!(PROTOCOL_VERSION, 115);
+    fn protocol_version_is_pinned_at_116() {
+        assert_eq!(PROTOCOL_VERSION, 116);
     }
 
     /// Discovery is a read-only relay with a fixed reply tag and only the fields needed to choose
@@ -7487,7 +7492,7 @@ mod tests {
             assert_eq!(message.request_req_id(), request);
             assert_eq!(message.reply_req_id(), reply);
         }
-        assert_eq!(MAX_TCP_TUNNEL_CONNECTIONS, 64);
+        assert_eq!(MAX_TCP_TUNNEL_CONNECTIONS, 256);
         assert_eq!(MAX_TCP_TUNNEL_PORTS, 32);
     }
 
