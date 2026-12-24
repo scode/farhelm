@@ -3881,15 +3881,14 @@ async fn remove_host_for_agent(
             crate::store::HostStoreError::LocalHostImmutable,
         ));
     }
-    // Removing a Tensorlake host deletes its sandbox, files and sessions
-    // included. Agents get no part in a sandbox's lifecycle in phase 1 (they
-    // cannot request one either), so this is refused before any card rather
-    // than offered as an ordinary removal the card would misdescribe.
+    // Removing such a host deletes the machine behind it, files and sessions
+    // included. An agent can ask for a new sandbox or container (R-VZRF9) but
+    // never delete one (R-7S8S4, R-2YMN1), so this is refused before any card
+    // rather than offered as an ordinary removal the card would misdescribe.
     if row.kind.removal_deletes_machine() {
-        return Err(crate::sessions::invalid_request(format!(
-            "{host_name} is a Tensorlake sandbox; removing it deletes the sandbox, so only the \
-             user can do that, in Farhelm"
-        )));
+        return Err(crate::sessions::invalid_request(
+            crate::environment::agent_removal_refusal(&host_name, row.kind.environment_provider()),
+        ));
     }
     if host == origin.host {
         return Err(crate::sessions::invalid_request(
@@ -4539,16 +4538,46 @@ fn existing_places(rows: &[crate::store::HostRow]) -> Vec<farhelm_proto::Place> 
     farhelm_proto::Place::all(&container_hosts)
 }
 
+/// Refuse `create --recipe NAME` with no `--container-host` when the recipe
+/// cannot run at `account`, the place such a request means (R-VZRF9).
+///
+/// This comes before anything about the account is looked at, because no
+/// account setup fixes it. A missing API key used to be reported first, so an
+/// agent could have the user set up Tensorlake for a recipe that only a
+/// container can run. The refusal names the missing flag and never picks a
+/// host: one could be the user's own machine, which the agent did not ask for.
+///
+/// A recipe that does not exist passes here and gets the ordinary refusal
+/// from template application.
+async fn require_recipe_without_host(
+    state: &AppState,
+    recipe: &str,
+    account: farhelm_proto::Place,
+) -> anyhow::Result<()> {
+    let Some((definition, _)) = state.store.tensorlake_recipe_row(recipe).await? else {
+        return Ok(());
+    };
+    if definition.base.supports(account.provider()) {
+        return Ok(());
+    }
+    Err(crate::sessions::invalid_request(format!(
+        "recipe {recipe:?} cannot run in a Tensorlake sandbox. To run it in a container, name \
+         the host with --container-host, using a name from farhelm agent hosts. Nothing was \
+         started."
+    )))
+}
+
 /// Resolve a create that may land in a new environment, `None` when its
 /// final placement is an installed host instead (a hostless create naming a
 /// recipe template that a later template overrides).
 ///
 /// An explicit recipe replaces whatever placement the named templates carry,
 /// as any flag wins over a template. The container host is named by display
-/// name and must be a host that can hold containers; everything else about
-/// the recipe and the place is checked by template application, which knows
-/// the installed hosts, the recipes and every existing place, and then
-/// again before the card and by the launch task.
+/// name and must be a host that can hold containers, and a recipe that needs
+/// one is refused without it. Everything else about the recipe and the place
+/// is checked by template application, which knows the installed hosts, the
+/// recipes and every existing place, and then again before the card and by
+/// the launch task.
 async fn plan_environment_create(
     state: &Arc<AppState>,
     origin: AgentOrigin,
@@ -4560,7 +4589,11 @@ async fn plan_environment_create(
     let explicit_given = explicit.is_some();
     if let Some(explicit) = explicit {
         let place = match explicit.container_host {
-            None => farhelm_proto::Place::TensorlakeAccount,
+            None => {
+                let account = farhelm_proto::Place::TensorlakeAccount;
+                require_recipe_without_host(state, &explicit.recipe, account).await?;
+                account
+            }
             Some(name) => {
                 let (host, host_name) = resolve_host(state, origin, name).await?;
                 if !rows
@@ -4792,23 +4825,22 @@ async fn launch_environment_for_agent(
         .places()
         .await?
         .into_iter()
-        .find(|candidate| candidate.place == place);
-    match available {
-        None => {
-            return Err(anyhow::Error::new(crate::SupervisorError::helm(
+        .find(|candidate| candidate.place == place)
+        .ok_or_else(|| {
+            crate::SupervisorError::helm(
                 ErrorKind::Unavailable,
                 "that place cannot run sandboxes or containers right now; nothing was started"
                     .to_string(),
-            )));
-        }
-        Some(available) => {
-            if let Some(reason) = available.reason {
-                return Err(anyhow::Error::new(crate::SupervisorError::helm(
-                    ErrorKind::Unavailable,
-                    format!("{reason}; nothing was started"),
-                )));
-            }
-        }
+            )
+        })?;
+    let unavailable = |reason: &str| {
+        crate::SupervisorError::helm(
+            ErrorKind::Unavailable,
+            format!("{reason}; nothing was started"),
+        )
+    };
+    if let Some(reason) = &available.reason {
+        return Err(unavailable(reason).into());
     }
     // The recipe checks the launch task makes before it registers anything,
     // made here too so a launch that is already impossible never gets a card.
@@ -4850,14 +4882,12 @@ async fn launch_environment_for_agent(
         plan.repo.clone(),
     )?;
     request.prepare_sandbox_launch(&state.store).await?;
-    crate::environment::ProviderHandle::preflight_agent_launch(place, &state.tensorlake)
-        .await
-        .map_err(|error| {
-            crate::SupervisorError::helm(
-                ErrorKind::Unavailable,
-                format!("{error}; nothing was started"),
-            )
-        })?;
+    // What only a session's launch needs at this place, a local SSH key for
+    // one. It comes after the recipe and request checks, so a launch the
+    // agent itself has to correct says that first.
+    if let Some(reason) = available.creation.session_reason {
+        return Err(unavailable(reason).into());
+    }
     let place_pin = crate::environment::PlacePin::capture(state, place).await?;
     let place_name = match place.host() {
         Some(host) => crate::hosts::host_views(state)
@@ -17843,6 +17873,82 @@ mod tests {
         );
     }
 
+    /// Spec (R-VZRF9): `create --recipe` with no `--container-host`, for a
+    /// recipe whose base a Tensorlake sandbox cannot run, is refused before any
+    /// card. The refusal names the missing flag and where to find a host for
+    /// it, and is the same with no Tensorlake API key saved as with the account
+    /// ready to launch.
+    ///
+    /// Why: the missing key used to be reported first, which sent the user off
+    /// to set up a billed account that could never run the recipe, and no
+    /// refusal said what the agent had left out. A connected host that could
+    /// hold the container is in the fleet and must not be picked instead,
+    /// because nobody named it.
+    #[farhelm_testtrace::test]
+    async fn a_container_only_recipe_without_a_host_names_the_missing_flag() {
+        for account_ready in [false, true] {
+            let (h, local, _, containers) = container_fleet().await;
+            if account_ready {
+                built_agent_recipe(&h, false).await;
+                h.state.tensorlake.ensure_host_key().await.unwrap();
+            }
+            let settings = h.state.tensorlake.settings().await.unwrap();
+            assert_eq!(
+                (
+                    settings.api_key_set,
+                    matches!(
+                        settings.ssh_key,
+                        farhelm_proto::tensorlake::SshKeyStatus::Ready { .. }
+                    )
+                ),
+                (account_ready, account_ready),
+                "premise: the account's state"
+            );
+            let mut save = crate::environment::recipes::tests_support::save();
+            save.base = farhelm_proto::tensorlake::recipes::RecipeBase::ContainerImage {
+                reference: "registry.example/dev:1".into(),
+                user: "dev".into(),
+            };
+            assert!(
+                h.store
+                    .create_tensorlake_recipe("container-only".into(), save)
+                    .await
+                    .unwrap()
+                    .is_ok(),
+                "premise: a recipe whose base only a container can run"
+            );
+            let before = owned_rows(&h).await;
+            let _gui = h.manager.ui_seat().hold();
+            let handler = HelmAgentRequests::for_state(&h.state);
+            let launch = handler.handle(
+                origin_of(&h, local),
+                "local-live",
+                AgentVerb::CreateEnvironment {
+                    recipe: "container-only".into(),
+                    container_host: None,
+                    templates: Vec::new(),
+                    edits: environment_edits(),
+                },
+            );
+            let (kind, message) = refused(
+                tokio::time::timeout(std::time::Duration::from_secs(5), launch)
+                    .await
+                    .expect("the refusal must not wait for a card's answer"),
+            );
+            assert_eq!(kind, ErrorKind::InvalidRequest, "{message}");
+            assert!(
+                message.contains("--container-host") && message.contains("farhelm agent hosts"),
+                "account ready: {account_ready}: {message}"
+            );
+            assert!(h.state.approvals.list().is_empty());
+            assert_eq!(owned_rows(&h).await, before);
+            assert_eq!(
+                containers.builds.load(std::sync::atomic::Ordering::SeqCst),
+                0
+            );
+        }
+    }
+
     /// Script an environment supervisor that answers every create with an
     /// echo of it, recording the launch each create carried, so a test can
     /// compare what was dispatched with what was approved.
@@ -18772,9 +18878,9 @@ mod tests {
     /// card is shown and the host stays.
     ///
     /// Why: removing a Tensorlake host deletes its sandbox, files and
-    /// sessions included (D6), and phase 1 keeps agents out of a sandbox's
-    /// lifecycle; the ordinary remove card would describe a forget that
-    /// cannot happen.
+    /// sessions included (D6), and an agent may ask for a sandbox but never
+    /// delete one (R-7S8S4); the ordinary remove card would describe a forget
+    /// that cannot happen.
     #[farhelm_testtrace::test]
     async fn host_remove_refuses_a_tensorlake_host_without_a_card() {
         let (h, _local, remote) = host_fleet().await;

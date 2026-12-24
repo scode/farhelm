@@ -402,9 +402,10 @@ enum AgentCmd {
         /// a sandbox or container can omit it to create there.
         #[arg(long, value_name = "NAME")]
         host: Option<String>,
-        /// Create the session in a new sandbox or container built from this
-        /// recipe, behind a card that always asks; a Tensorlake sandbox unless
-        /// --container-host is given. Folder is the new home (--gh clones there).
+        /// Create the session in a new Tensorlake sandbox built from this
+        /// recipe, or in a new container with --container-host (required for
+        /// a recipe that runs only in a container). Always asks the user for
+        /// approval. Folder is the new home (--gh clones there).
         #[arg(
             long,
             value_name = "NAME",
@@ -3265,8 +3266,8 @@ mod tests {
     /// Spec: `farhelm agent create --recipe` becomes the environment verb,
     /// with `--container-host` only beside `--recipe`; `--recipe` refuses
     /// `--host` and `--idempotency-key`; `clone` may omit `--host` (R-7M02H,
-    /// R-PQX7A). Help explains why a recipe launch
-    /// can leave the folder unset.
+    /// R-PQX7A). Help explains why a recipe launch can leave the folder unset,
+    /// and which recipes need a container host (R-VZRF9).
     ///
     /// Why: sending a recipe as an ordinary create would let a helm that
     /// predates environment launches create an ordinary session somewhere
@@ -3291,6 +3292,10 @@ mod tests {
             .join(" ");
         assert!(help.contains("A recipe launch defaults to the new environment's home."));
         assert!(help.contains("--cwd accepts only the literal '~'."));
+        assert!(help.contains(
+            "in a new container with --container-host (required for a recipe that runs only in a \
+             container)."
+        ));
         let Cmd::Agent { command } = agent(&[
             "create",
             "--recipe",

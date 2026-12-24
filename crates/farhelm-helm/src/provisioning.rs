@@ -3951,7 +3951,9 @@ mod tests {
         assert!(backend.operations.lock().unwrap().is_empty());
     }
 
-    /// Update must never substitute for a container's copied-state admission.
+    /// Update must never substitute for a container's copied-state admission,
+    /// and neither must an ordinary SSH probe that names the container's stored
+    /// destination, which is no SSH endpoint at all (R-EH3SH).
     /// A confirmed container can still be an interrupted first installation,
     /// whose absent coordinates must survive without even probing its image.
     #[farhelm_testtrace::test]
@@ -3983,12 +3985,26 @@ mod tests {
         let backend = FakeBackend::absent(root.path().to_path_buf());
         let service = service(&harness, backend.clone(), root.path());
 
-        let refusal = service.plan_update(host).await.unwrap_err();
+        let update = service.plan_update(host).await.unwrap_err();
+        let probe = service
+            .probe(ProbeRequest {
+                target: ProbeDestination::Ssh {
+                    destination: row.destination.clone().unwrap(),
+                    tailscale: None,
+                },
+                remote_farhelm: None,
+                remote_state_dir: None,
+                new_entry: None,
+            })
+            .await
+            .unwrap_err();
 
-        assert!(
-            refusal.to_string().contains("initial container setup"),
-            "{refusal:#}"
-        );
+        for refusal in [update, probe] {
+            assert!(
+                refusal.to_string().contains("initial container setup"),
+                "{refusal:#}"
+            );
+        }
         assert_eq!(backend.probes.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert!(backend.operations.lock().unwrap().is_empty());
         assert_eq!(harness.store.list_hosts().await.unwrap(), before);

@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-23 (R-VZRF9): the maintainer chose to keep refusing `farhelm agent create --recipe` when the recipe runs only
+  in a container and no container host is named, and to have the refusal say how to fix it. Starting it on the host New
+  container would pick was the alternative; that host can be the user's own machine, though the agent never named it.
+  Source: the planning questions page of the `sandbox-template-places` plan.
 - 2026-12-23 (R-N40W8): the maintainer asked that a permission request say why it can't be answered while an approval
   card waits, with keys going on to type, and that it look unanswerable until its 400 ms guard is over. Nothing had said
   why the request was dead, and a new one looked ready while it ignored every answer. The maintainer chose to keep it

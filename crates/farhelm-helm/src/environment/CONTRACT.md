@@ -460,7 +460,7 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::only_an_ssh_row_can_name
 
 ### R-EH3SH: The Podman row's synthetic destination
 
-enforced_by: review
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::update_refuses_unfinished_container_before_probing, review
 
 ### R-2TAVV: The credential guard serves both providers
 

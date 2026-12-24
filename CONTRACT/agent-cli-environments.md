@@ -64,7 +64,8 @@ new-environment card.
 **Asking for a new environment**
 
 - R-VZRF9: `farhelm agent create --recipe <name>` launches in a new environment: a Tensorlake sandbox, or with
-  `--container-host <host>` a container on that host.
+  `--container-host <host>` a container on that host. A container-only recipe without that flag is refused before any
+  card, whatever the Tensorlake account's state, naming the flag.
 - R-7M02H: `--recipe` is exclusive with `--host`, and `--container-host` requires `--recipe`.
 - R-V8Z4G: A template whose target is a recipe launches a new environment through `--template` when the create names no
   `--host`; an explicit `--recipe` replaces a template's target.
@@ -256,8 +257,12 @@ review
 The environment is built from that recipe. The container host is named by the display name `farhelm agent hosts`
 reports.
 
+Without `--container-host`, a recipe whose base cannot run in a Tensorlake sandbox (R-88WM4) is refused before any card,
+whatever state the Tensorlake account is in, and the refusal names that flag and `farhelm agent hosts`.
+
 enforced_by: test:crates/farhelm/src/main.rs::recipe_flags_send_the_environment_verb_and_refuse_placement_mixes,
-test:crates/farhelm-helm/src/agent_requests.rs::environment_launches_always_ask_and_deny_creates_nothing
+test:crates/farhelm-helm/src/agent_requests.rs::environment_launches_always_ask_and_deny_creates_nothing,
+test:crates/farhelm-helm/src/agent_requests.rs::a_container_only_recipe_without_a_host_names_the_missing_flag
 
 ### R-7M02H: Recipe flag combinations
 
