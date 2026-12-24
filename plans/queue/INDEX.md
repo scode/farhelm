@@ -6,7 +6,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 5a2638] `sandbox-launcher-polish.md` — Always offer New sandbox in the launcher, replace its key-registration block with a Settings link, and offer Save as template for new sandboxes and containers.
 - [pending] `sandbox-template-places.md` — Treat the Tensorlake account and container hosts alike as places in templates, remembered defaults and launch checks, and tell agents which flag a container-only recipe needs. (after `sandbox-launcher-polish.md`)
 - [in-flight c1c45f] `git-credentials-ssh-hosts.md` — Have Git on a host use the GitHub token chosen for it, without `gh` and without writing any Git configuration file.
-- [in-flight d3674e] `localhost-tunnel-cap.md` — Carry up to 256 tunnel connections at once per host, and give the Mac app's localhost tunnels that limit too.
+- [complete] `localhost-tunnel-cap.md` — Carry up to 256 tunnel connections at once per host, and give the Mac app's localhost tunnels that limit too.
 - [in-flight 86c435] `failed-create-keeps-session.md` — Keep the session when starting it fails and its cleanup can't be confirmed, so that Delete can retry.
 - [pending] `require-systemd-linux.md` — Refuse to start or restart a session or open a terminal tab on Linux without a working systemd user manager. (after `failed-create-keeps-session.md`)
 - [pending] `settings-links-at-control.md` — Put a button beside messages that name a setting, which opens Settings at that control. (after `sandbox-launcher-polish.md`)
