@@ -95,3 +95,66 @@ Skipped:
   corrected and checked locally without another review.
 - User-facing text review (Gemini 4 Neon, high effort): one proposal, the capital letter and the period described above,
   not applied.
+
+### Landing
+
+#### What else landed
+
+This plan landed in the same round as the one that rewords six messages with an agent's name in them (#6069). The two
+share nothing but `TODO.md`, where each removed its own finished entry. That was the only conflict.
+
+The Antigravity question forms (#6059, #6060, #6061, #6065) and the fix for permission requests that could show an
+outdated command (#6068) reached main after the version this plan was built on. Neither touches recipes, imports or
+adding hosts.
+
+#### The landing's review
+
+Two reviewers checked the rebased plan against the specs, each for half of the rules, and read its code and tests for
+bugs. One of them also followed every place that checks for a finished import, step by step, against an import that
+starts, finishes or is refused at each point. They found no way around the check, and no host or sandbox that a refusal
+leaves behind. If Continue had to create Farhelm's SSH key, that key stays, as intended. They worked by reading and ran
+no tests. The landing changed no code and no wording.
+
+The report needs one small correction. It says that an open Add sandbox question stays valid when an import is itself
+refused. That holds once the import has ended. An answer given while such an import is still running is refused too, and
+you have to press Continue again. The rule you confirmed says the same.
+
+#### Leftovers
+
+The landing leaves nothing new behind. The three tests that did nothing (see Checks) are a gap I already reported when
+the Antigravity question forms landed. I left it again because it has nothing to do with this plan and needs a small fix
+of its own. The executor's open point still stands: the refusal starts with a small letter, and the wording review
+suggests a capital and two sentences. I left it because you chose the exact words. It doesn't need a decision before you
+approve.
+
+#### Checks
+
+Checks run now, on Linux, on commit 0238f6cc, which holds both of this round's plans, rebased. This is what landed.
+
+- The library tests of the helm and of the app's connection to it,
+  `cargo nextest run -p farhelm-helm -p farhelm-helm-client --lib`; 2463 reported as passed, and 2 others are ignored by
+  design (run 551e0738-3848-4ed9-aa64-fe2f88c143c3). Three of them did nothing: two that install Farhelm on a host and
+  one that uninstalls it. They look for Farhelm's test build in a folder that the newer Rust version (#6051) no longer
+  uses. Neither plan caused that, and neither changes what those tests cover.
+- The desktop app's whole library suite, `cargo nextest run -p farhelm-gui --lib`; 5161 passed, and the 4 others are
+  ignored by design (run 9b38a852-2176-4876-b05c-e58dde1fcb2e).
+- The reference pictures, `python3 scripts/check-gui-goldens.py`; all matched (run
+  b397df11-a7d4-489e-b84f-2737538ebd5a).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- These passed too: `cargo fmt --all --check`, `python3 -B scripts/spec-for check`,
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check`, `python3 -B scripts/check-gui-lints.py`,
+  `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py` and `dprint check` (Markdown formatting)
+  on the documents that the plans change.
+
+Reused: the executors' runs with a check or a wording broken on purpose, and their reviews of the wording. The rebase
+left the code and the words of both plans unchanged.
+
+Skipped:
+
+- The supervisor's tests and the end-to-end tests. Neither plan changes the supervisor or the messages between it and
+  the helm. The import plan does change the helm, but the helm's library tests above run a whole import against each of
+  the three refusals.
+- A real import against a real Tensorlake account. It would cost money, and the moment is too short to hit on purpose.
+- On-demand CI. Landing does not require it.

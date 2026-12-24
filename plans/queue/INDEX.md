@@ -3,7 +3,6 @@
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
 - [complete] `permission-request-blocked-reason.md` — Say why a permission request can't be answered yet, and dim its answers until they work. (after `direct-agent-antigravity-questions.md`)
-- [landing 8641e4] `config-import-remaining-guards.md` — Refuse an Add sandbox answer, recipe Delete or custom-agent environment launch that began before a configuration import committed.
 - [complete] `link-preview-refusal-advice.md` — Tell the user to enlarge the window after a refused link click only when the link's preview doesn't fit.
 - [in-flight 5a6332] `returned-prompt-count-first.md` — Put the count of other returned prompts before the quoted one, and count the prompts lost when the agent ends.
 - [complete] `guarded-clear-any-loss.md` — Fail a guarded `/clear` on agent output lost after its new conversation opened, even before the model or effort request was sent.
