@@ -1449,13 +1449,14 @@ async fn a_direct_restart_resumes_no_conversation_its_kind_refuses() {
 /// A direct-agent session as a supervisor finds it at startup, for tests
 /// that drive the lifecycle verbs through the store and the reload: the
 /// supervisor, the session's id, its agent host's socket, and every scope
-/// operation the supervisor has made.
+/// operation the supervisor has made (none, ever, where the fixture has no
+/// scopes).
 #[cfg(target_os = "linux")]
-struct StoredDirect {
-    sup: Arc<Supervisor>,
-    id: String,
+pub(super) struct StoredDirect {
+    pub(super) sup: Arc<Supervisor>,
+    pub(super) id: String,
     socket: std::path::PathBuf,
-    scope_ops: Arc<std::sync::Mutex<Vec<crate::scope::ScopeOp>>>,
+    pub(super) scope_ops: Arc<std::sync::Mutex<Vec<crate::scope::ScopeOp>>>,
 }
 
 /// Session `id`'s row for an Antigravity (Farhelm) agent at launch
@@ -1585,11 +1586,9 @@ async fn stored_direct_session_prepared(
 }
 
 /// [`stored_direct_session_running`] for a launch made with no scope, on a
-/// host whose systemd user manager is not usable (a fake scope manager that
-/// answers "absent" and records every operation): the shape of macOS and of
-/// Linux without a user manager, where the process sweep is the whole of
-/// cleanup and reaches only a marked process or the tree of a root it is
-/// given (R-VWAAM).
+/// platform without scopes (`ScopeManager::disabled`): the shape of macOS,
+/// where the process sweep is the whole of cleanup and reaches only a marked
+/// process or the tree of a root it is given (R-VWAAM).
 #[cfg(target_os = "linux")]
 async fn stored_unscoped_direct_session(
     state: &StateDir,
@@ -1611,7 +1610,7 @@ async fn stored_unscoped_direct_session(
 
 /// What a supervisor starts a Restart's new agent host from.
 #[cfg(target_os = "linux")]
-struct RestartPrograms {
+pub(super) struct RestartPrograms {
     /// Runs as the launch shim, so it is the new host's child: the agent.
     shim: PathBuf,
     /// The host program.
@@ -1622,7 +1621,7 @@ struct RestartPrograms {
 impl RestartPrograms {
     /// Real agent hosts, started from this test binary, whose agent runs the
     /// sh script `agent`, whatever the shim's arguments say.
-    fn running(state: &StateDir, agent: &str) -> Self {
+    pub(super) fn running(state: &StateDir, agent: &str) -> Self {
         Self {
             shim: executable(state, "fake-farhelm", agent),
             host: crate::hosts::test_program::unit_test_host_program(),
@@ -1645,12 +1644,12 @@ pub(super) fn executable(state: &StateDir, name: &str, script: &str) -> PathBuf 
 /// [`stored_unscoped_direct_session`]: with `scoped`, the row records a
 /// scoped launch and the reloading supervisor's fake scope manager reports
 /// a signalled scope gone; without, the row records an unscoped launch and
-/// the fake reports no usable user manager. With `restart`, the reloading
+/// the platform has no scopes. With `restart`, the reloading
 /// supervisor can start new agent hosts, from the programs it names; without
 /// it every new host start fails.
 #[cfg(target_os = "linux")]
 #[allow(clippy::too_many_arguments)] // One private fixture; its thin wrappers name the common shapes.
-async fn stored_direct_session_shaped(
+pub(super) async fn stored_direct_session_shaped(
     state: &StateDir,
     script: &str,
     checkpoint: Vec<u8>,
@@ -1689,7 +1688,7 @@ async fn stored_direct_session_shaped(
     let scopes = if scoped {
         crate::scope::ScopeManager::fake_vanishing_after_signal("SIGTERM", sink)
     } else {
-        crate::scope::ScopeManager::fake(false, sink)
+        crate::scope::ScopeManager::disabled()
     };
     let (shim, host_program) = match restart {
         Some(RestartPrograms { shim, host }) => (shim, Some(host)),
@@ -2090,7 +2089,7 @@ fn a_restart_names_each_prompt_its_run_still_held() {
 /// Whether `ops` signalled any scope: what a sweep that stops an agent
 /// does, and what a refused Restart must not.
 #[cfg(target_os = "linux")]
-fn any_kill(ops: &std::sync::Mutex<Vec<crate::scope::ScopeOp>>) -> bool {
+pub(super) fn any_kill(ops: &std::sync::Mutex<Vec<crate::scope::ScopeOp>>) -> bool {
     ops.lock()
         .unwrap()
         .iter()
@@ -6294,7 +6293,7 @@ fn write_agent_launch_record(
 /// a supervisor that is gone again before this returns, as one that crashed
 /// between its host's start and the row's confirmation leaves it.
 #[cfg(target_os = "linux")]
-async fn plant_row(
+pub(super) async fn plant_row(
     state: &StateDir,
     row: crate::store::StoredSession,
     claim: Option<crate::store::IntentClaim>,
@@ -6321,7 +6320,7 @@ async fn restarted_supervisor(state: &StateDir) -> Arc<Supervisor> {
 /// whose retried create must find the launch through its scope, as a host
 /// with systemd scopes does before it ever reads the launch record.
 #[cfg(target_os = "linux")]
-async fn restarted_supervisor_with(
+pub(super) async fn restarted_supervisor_with(
     state: &StateDir,
     scopes: crate::scope::ScopeManager,
 ) -> Arc<Supervisor> {
@@ -9241,13 +9240,13 @@ async fn delete_reaps_unmarked_trees_under(guard: farhelm_proto::DeleteGuard) {
 
 /// Session `id`'s unconfirmed launch 0, recorded at `socket` with `starter`
 /// as its first stage and `s1` as its captured conversation, made with no
-/// scope, and the supervisor that starts next on `state` with a fake scope
-/// manager that records every operation in the returned sink. With
-/// `scopes_usable` the fake reports a usable user manager and a signalled
-/// scope gone, so a Restart's sweep signals launch 0's derived unit (a
-/// `Kill` in the sink shows a sweep ran); without, it reports no usable user
-/// manager, so the process sweep from its roots is the whole of cleanup and
-/// no `Kill` is ever recorded.
+/// scope, and the supervisor that starts next on `state`. With
+/// `scopes_usable` that supervisor has a fake scope manager, which records
+/// every operation in the returned sink and reports a usable user manager
+/// and a signalled scope gone, so a Restart's sweep signals launch 0's
+/// derived unit (a `Kill` in the sink shows a sweep ran). Without, the
+/// platform has no scopes: the process sweep from its roots is the whole of
+/// cleanup, and the sink stays empty.
 ///
 /// The caller arranges for that supervisor's reload to leave the launch
 /// unadopted (a first stage that still runs, or a host whose tag is not
@@ -9290,7 +9289,7 @@ async fn unadopted_launch(
     let scopes = if scopes_usable {
         crate::scope::ScopeManager::fake_vanishing_after_signal("SIGTERM", sink)
     } else {
-        crate::scope::ScopeManager::fake(false, sink)
+        crate::scope::ScopeManager::disabled()
     };
     let sup = restarted_supervisor_with(state, scopes).await;
     assert_unadopted(&sup, id).await;

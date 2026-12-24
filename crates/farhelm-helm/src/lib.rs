@@ -1870,9 +1870,9 @@ pub(crate) async fn run_owned<T: Send + 'static>(
 /// the closest HTTP status for each kind (`Unavailable`→503,
 /// `Timeout`→504, both gateway-shaped rather than lumped into `Internal`).
 /// Both were born for the agent relay's own request/reply pair; a REST call
-/// meets `Unavailable` when a supervisor refuses a management request
-/// because every one of its management slots is taken, and the UI shows
-/// that refusal's text on the action like any other error.
+/// meets `Unavailable` when a supervisor refuses a request before doing
+/// anything (see [`supervisor_reply_status`]), and the UI shows that
+/// refusal's text on the action like any other error.
 ///
 /// The body itself is deliberately unsanitized regardless of status:
 /// R-0GZCQ requires concrete, actionable errors in the client, and the
@@ -2023,9 +2023,10 @@ fn supervisor_reply_status(kind: ErrorKind) -> axum::http::StatusCode {
         ErrorKind::CheckoutConflict => axum::http::StatusCode::CONFLICT,
         // Clients display these without acting on the status, and each
         // already describes a failure upstream of the helm. `Unavailable`
-        // is how a busy supervisor refuses a management request ("try
-        // again"); a supervisor lying with it can only make its own host's
-        // actions show an error.
+        // is how a supervisor refuses a request before doing anything: any
+        // management request while it is busy, and a Restart while a Linux
+        // host's systemd user manager is not usable. A supervisor lying with
+        // it can only make its own host's actions show an error.
         ErrorKind::Internal => axum::http::StatusCode::INTERNAL_SERVER_ERROR,
         ErrorKind::Unavailable => axum::http::StatusCode::SERVICE_UNAVAILABLE,
         ErrorKind::Timeout => axum::http::StatusCode::GATEWAY_TIMEOUT,

@@ -16,6 +16,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   definite "no", Delete now always asks again, and other teardown does whenever a scope is recorded; source: the
   maintainer's decision of 2026-10-02 in the `TODO.md` entry "Require a systemd user manager on Linux, with no fallback"
   and planning answers of 2026-12-23, plan `require-systemd-linux`.
+- 2026-12-23 (R-EJ80N, R-YR8KD): decided that Restart checks again at once, even within that minute, which replaces the
+  2026-09-30 decision for Restart. Waiting made a user who had just fixed the host wait for nothing, and one Restart
+  costs at most one check of 15 seconds; same source.
 
 ## The macOS marker residual
 

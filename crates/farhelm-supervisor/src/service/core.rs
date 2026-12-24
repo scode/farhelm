@@ -1742,6 +1742,33 @@ impl RequestError {
     }
 }
 
+/// Refuse something that has to run in a systemd scope on a host without a
+/// usable user manager. `consequence` says what did not happen.
+///
+/// `Unavailable`, because nothing was done and the same request works once
+/// the manager does.
+fn no_manager_refusal(why: crate::scope::NoManager, consequence: &str) -> RequestError {
+    RequestError::new(
+        ErrorKind::Unavailable,
+        format!(
+            "{why}, so {consequence}. Farhelm needs it to run sessions on Linux. Check it on the \
+             host with `systemctl --user status`, then try again."
+        ),
+    )
+}
+
+/// Refuse something that has to run in a systemd scope for a session whose
+/// ID cannot name one.
+///
+/// Only a hand-edited or damaged database holds such an ID, so this is no
+/// fault of the request's, and trying again does not help.
+fn unnameable_scope_refusal(consequence: &str) -> RequestError {
+    RequestError::new(
+        ErrorKind::Internal,
+        format!("This session's ID is damaged, so {consequence}."),
+    )
+}
+
 /// What a sealed supervisor says when it refuses a new session or a new
 /// run. Neutral about the provider on purpose: the supervisor inside an
 /// environment does not know whether it is a sandbox or a container, and the
@@ -13748,6 +13775,8 @@ impl Supervisor {
         refuse_unconsented_stop(alive_pid.is_some(), stop_if_running, &entry)?;
         self.check_restart_version(executable_launch, &argv, &launch_cwd)
             .await?;
+        self.check_restart_scope(session_id, entry.generation)
+            .await?;
         // A host start an earlier request (or supervisor) left behind can
         // still start an agent nothing below would reach: settled here, under
         // the claim and before anything is stopped, and any program found
@@ -14023,9 +14052,9 @@ impl Supervisor {
                 },
                 // Re-evaluated here rather than inherited from the run
                 // being replaced (PLAN_M3.md item 10): the selection is a
-                // fact about a LAUNCH, and a restart is a new launch — on a
-                // host that has gained or lost its user manager since, the
-                // previous run's answer is simply the wrong one.
+                // fact about a LAUNCH, and a restart is a new launch — for a
+                // session started when the host had no usable user manager,
+                // the previous run's answer is simply the wrong one.
                 self.scope_selected(&id).await,
                 clear_capture,
                 // The new launch's kind goes into the row with its
@@ -15998,6 +16027,31 @@ impl Supervisor {
             return false;
         }
         true
+    }
+
+    /// Refuse a Restart whose new agent could not run in a systemd scope.
+    ///
+    /// Asked while the old agent still runs, because the user would otherwise
+    /// lose it and get nothing in return. That is also why a manager found
+    /// usable earlier is asked one more question, about the scope of the
+    /// session's current launch: it may have died since. One that dies after
+    /// this check can still leave the session stopped.
+    ///
+    /// Nothing to check on a platform without scopes.
+    pub(super) async fn check_restart_scope(
+        &self,
+        id: &str,
+        generation: i64,
+    ) -> Result<(), RequestError> {
+        const REFUSED: &str = "the session was not restarted, and nothing was stopped";
+        let scopes = &self.seams.scopes;
+        let unusable = |why| no_manager_refusal(why, REFUSED);
+        if !scopes.require().await.map_err(unusable)? {
+            return Ok(());
+        }
+        let unit = crate::scope::unit_name(id, generation)
+            .ok_or_else(|| unnameable_scope_refusal(REFUSED))?;
+        scopes.confirm_answering(&unit).await.map_err(unusable)
     }
 
     /// Add this launch's conversation reporter to `argv`, or explain in the
@@ -18298,6 +18352,9 @@ pub(crate) mod tests {
     mod failed_creates;
     pub(crate) mod host_terminals;
     mod persistent_hooks;
+    // As for `failed_creates`: real hosts, and `/proc`.
+    #[cfg(target_os = "linux")]
+    mod user_manager;
 
     /// Wrapper syntax must execute, but every composed suffix element remains
     /// exactly one argument, even when it contains shell syntax or a marker.

@@ -49,8 +49,8 @@ the environment Delete's lock order, and what is left of the retired supervisor-
   and generation at every use, never stored.
 - R-00GZB: Stop kills through the scope first: SIGTERM, the sweep's grace, SIGKILL, then confirms the unit was actually
   collected.
-- R-YR8KD: The manager probe is cached, except that a timed-out one (15 s overall, 5 s per query) is no answer, and
-  teardown with scope evidence, and every Delete, asks again after a definite negative.
+- R-YR8KD: The manager probe is cached, except that a timed-out one (15 s overall, 5 s per query) is no answer, Restart
+  asks again after any negative, and teardown with scope evidence, and every Delete, after a definite one.
 - R-JYC0E: Without scope-only conditions the portable sweep runs unchanged; a named scope must be seen live before
   signalling and confirmed collected after, else the sweep stays.
 - R-HBEHS: Scope-name provenance and containment completeness are separate: an absent guessed name proves nothing, and
@@ -255,12 +255,14 @@ test:crates/farhelm-supervisor/src/service/sweep.rs::a_failed_kill_exit_status_i
 
 ### R-YR8KD: Caching the manager probe
 
-The user manager is probed once and the answer cached, with two exceptions. A probe that runs out of time (15 seconds
-overall, 5 per query) is not an answer: that launch runs without its own scope, and the first launch or teardown at
-least a minute later probes again (teardown meanwhile follows R-EJ80N). A definite negative stays cached for launches,
-but teardown probes again after it each time it holds evidence of a scope (a unit its durable row says was scoped, or a
-tab whose host's tag records that it was opened in a scope), and always for Delete. Callers that arrive while a probe
-runs share its answer.
+The user manager is probed once and the answer cached, with three exceptions. A probe that runs out of time (15 seconds
+overall, 5 per query) is not an answer: a create or tab open that meets one runs without its own scope, and the first
+create, tab open or teardown at least a minute later probes again (teardown meanwhile follows R-EJ80N). A definite
+negative stays cached for creates and tab opens, but teardown probes again after it each time it holds evidence of a
+scope (a unit its durable row says was scoped, or a tab whose host's tag records that it was opened in a scope), and
+always for Delete. Restart probes again after any negative, however recent, and is refused if there is still no usable
+manager (R-CEY1Z). It also asks a manager believed usable one question before it stops anything, since the cached answer
+outlives the manager. Callers that arrive while a probe runs share its answer.
 
 Why: a busy manager is not an absent one.
 
@@ -271,6 +273,8 @@ test:crates/farhelm-supervisor/src/scope.rs::a_negative_verdict_is_never_final_f
 test:crates/farhelm-supervisor/src/scope.rs::a_definite_negative_after_a_timeout_follows_the_negative_rules,
 test:crates/farhelm-supervisor/src/scope.rs::a_new_timeout_restarts_teardowns_wait_and_a_definite_negative_ends_it,
 test:crates/farhelm-supervisor/src/scope.rs::overlapping_teardowns_share_a_probe_but_not_a_cancelled_one,
+test:crates/farhelm-supervisor/src/scope.rs::a_start_reprobes_any_negative_at_once_and_teardown_shares_the_answer,
+test:crates/farhelm-supervisor/src/scope.rs::one_question_finds_a_manager_that_died_after_its_probe,
 test:crates/farhelm-supervisor/src/service/sweep.rs::a_recorded_scope_reprobes_and_restores_the_full_kill_set
 
 ### R-JYC0E: When the scope replaces the sweep
@@ -324,7 +328,7 @@ test:crates/farhelm-supervisor/src/scope.rs::tab_unit_names_are_keyed_by_both_id
 Delete collects tab scope units both from the session's tab hosts and independently from the systemd manager using the
 session-specific tab-unit glob (`scope::tab_unit_glob`). The second source preserves a cleanup handle when no host
 supplies a tab's ID any more. A listing that fails refuses Delete before the portable sweep, including when the manager
-was found usable earlier and has died since, because a usable answer is never checked again. A definite "no usable
+was found usable earlier and has died since, because a usable answer is never probed again. A definite "no usable
 manager" from a check made for this Delete refuses it only for a session with a recorded scope; without one the sweep is
 what is left.
 

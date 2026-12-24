@@ -31,6 +31,9 @@ directory has vanished (R-2S528).
 
 **Scoped launches (Linux with a usable user manager)**
 
+- R-CEY1Z: On Linux, Restart checks for a usable systemd user manager before it stops anything. When the check finds
+  none, Restart is refused visibly and the agent, its terminal and its tabs keep running; a manager that fails after
+  that check can still leave the session stopped (detail).
 - R-YQ043: For a launch or tab in a systemd scope, cleanup trusts the scope instead of scanning every process; a program
   that moved itself out of the scope, or carries the session's marker without ever having been in it, survives.
 - R-V41AF: The machine-wide sweep is omitted only when every listed containment condition holds; Delete with incomplete
@@ -150,6 +153,21 @@ directory when it has vanished since creation. The session itself remains, and D
 enforced_by:
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::a_vanished_working_directory_refuses_the_restart_and_keeps_the_annotation,
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::opening_a_tab_after_the_working_directory_vanished_names_it, review
+
+### R-CEY1Z: Linux sessions need a systemd user manager
+
+A Linux host whose systemd user manager is missing, hung or broken is a broken host, like one with a full disk. A failed
+check of the manager is never final: the next Restart checks again. Restart checks before it stops the running agent,
+even when an earlier check found the manager usable. A manager that fails between that check and the new launch can
+still leave the session stopped, with the failure shown. A session that an earlier release started without a scope keeps
+running under the limits of unscoped launches until it is restarted. macOS has no scopes and is not affected.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::a_terminal_agents_restart_is_refused_before_the_stop_without_a_user_manager,
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::a_direct_agents_restart_is_refused_before_the_stop_without_a_user_manager,
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::a_restart_of_a_session_whose_id_cannot_name_a_scope_is_refused,
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::a_restart_on_a_platform_without_scopes_needs_no_user_manager,
+review
 
 ### R-YQ043: Scope-only cleanup and what it lets go
 
