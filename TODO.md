@@ -54,7 +54,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 - **Adapt reply table widths as complete rows arrive.** Follow the
   [sizing brief](efforts/direct-agent-experience.md#adaptive-table-widths). Use spare space first, move columns only for
   a material improvement while streaming and always choose the final layout when the table closes. Keep the reader's
-  place and match replay. Effort: `efforts/direct-agent-experience.md`.
+  place and match replay. Effort: `efforts/direct-agent-experience.md`. Plan:
+  `plans/queue/direct-agent-adaptive-table-widths.md`.
 
 - **Bottom-align short conversations and compact the Farhelm prompt.** Follow the
   [approved prompt](https://snippets.scode.org/s/farhelm-prompt/) and
@@ -67,7 +68,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 - **Keep long conversations and tables responsive in the Farhelm interface.** Follow the
   [rendering brief](efforts/direct-agent-experience.md#render-only-the-rows-in-reach). Limit repeated layout and drawing
   to the rows in reach. Preserve offscreen reading, keyboard access, selection, copying and scroll position. Measure
-  streaming separately from redraws. Effort: `efforts/direct-agent-experience.md`.
+  streaming separately from redraws. Effort: `efforts/direct-agent-experience.md`. Plan:
+  `plans/queue/direct-agent-viewport-rendering.md`.
 
 ## Plan follow-ups
 
