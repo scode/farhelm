@@ -182,7 +182,9 @@ use super::checkpoint::{
     self, CheckpointV1Out, ExitV1, IntentV1, MAX_INTENT_BYTES, MAX_INTENTS, MAX_PARTIAL,
     MAX_STDERR_TAIL, Restored, RuntimeV1Out, Unreadable,
 };
-use super::driver::{DirectAgentDriver, DriverPhase, Effects, LaunchPlan, OutboundKind, Rehydrate};
+use super::driver::{
+    DirectAgentDriver, DriverPhase, Effects, LaunchPlan, OutboundKind, Rehydrate, SessionEnd,
+};
 use super::transcript::{
     Transcript, clamp_text, current_run_checkout_notices, current_run_warnings, fit_event, snapshot,
 };
@@ -884,6 +886,16 @@ impl Core {
         self.exit.is_some() || self.stdout_closed
     }
 
+    /// Whether what the agent still writes to stdout is passed over: it
+    /// exited, or its protocol was given up on while it runs
+    /// ([`Self::break_protocol`]). A stream that closed and had the run read
+    /// Error for it counts too. It has no output left, but what is lost of
+    /// stderr would otherwise show as a gap in a run that is already over
+    /// (R-ZE9PQ).
+    fn output_is_over(&self) -> bool {
+        self.exit.is_some() || (self.stdout_closed && self.error.is_some())
+    }
+
     /// Start the protocol, when nothing of it has started yet. Returns
     /// whether that is settled: `false` while the step must wait for room
     /// ([`Self::step_room`]) or for deferred output to resume, so the task
@@ -990,8 +1002,9 @@ impl Core {
             // output past what the host drains before journaling the exit.
             // Neither is a conversation anyone can still answer, so it is
             // passed over: no activity, no driver step, and `Exited` stays
-            // the run's last stdout event (R-ZE9PQ).
-            Stream::Stdout if self.exit.is_some() => self.offset = end,
+            // the run's last stdout event (R-ZE9PQ). An agent whose protocol
+            // was given up on is not heard any more either.
+            Stream::Stdout if self.output_is_over() => self.offset = end,
             Stream::Stdout => self.on_stdout(start, data, now_ms),
             Stream::Stderr => {
                 self.offset = end;
@@ -1031,6 +1044,11 @@ impl Core {
         let mut at = start;
         let mut rest = data;
         while !rest.is_empty() {
+            // An earlier line of this record can have ended the protocol.
+            if self.output_is_over() {
+                self.offset = at + rest.len() as u64;
+                return;
+            }
             let len = rest
                 .iter()
                 .position(|b| *b == b'\n')
@@ -1140,7 +1158,8 @@ impl Core {
         }
         // Output lost after the exit is a descendant's (`on_output`): the
         // agent is gone, so there is nothing to tell viewers or the driver.
-        if self.exit.is_some() {
+        // The same goes for an agent whose protocol was given up on.
+        if self.output_is_over() {
             self.offset = to;
             self.dirty = true;
             self.stdout = Lines {
@@ -1242,7 +1261,7 @@ impl Core {
         } else {
             Effects::observed(now_ms)
         };
-        self.end_driver(now_ms, out);
+        self.end_driver(SessionEnd::AgentEnded, now_ms, out);
         if ended_before_opening && self.error.is_none() {
             self.error = Some(ENDED_BEFORE_OPENING.to_string());
         }
@@ -1346,7 +1365,7 @@ impl Core {
         }
         self.error = Some("the agent closed its output while still running".to_string());
         self.dirty = true;
-        self.end_driver(now_ms, Effects::default());
+        self.end_driver(SessionEnd::AgentEnded, now_ms, Effects::default());
         self.notice(NoticeKind::Error, self.error.clone().unwrap_or_default());
     }
 
@@ -1411,14 +1430,34 @@ impl Core {
         }
         self.error = Some(INPUT_CLOSED_BEFORE_OPENING.to_string());
         self.dirty = true;
-        self.end_driver(now_ms, Effects::default());
+        self.end_driver(SessionEnd::AgentEnded, now_ms, Effects::default());
         self.notice(NoticeKind::Error, self.error.clone().unwrap_or_default());
+    }
+
+    /// Give up on a protocol the agent broke ([`Effects::protocol_broken`]),
+    /// with the state a closed stdout leaves once its grace has run out
+    /// ([`Self::settle_closed_output`]): the session has failed, nothing
+    /// unwritten goes out and no input is taken. There is no grace, since
+    /// the agent's exit would not explain this away.
+    fn break_protocol(&mut self, reason: String, now_ms: u64) {
+        if self.exit.is_some() || self.error.is_some() {
+            return;
+        }
+        self.stdout_closed = true;
+        self.stdout = Lines {
+            partial: Vec::new(),
+            skipping: false,
+        };
+        self.error = Some(reason.clone());
+        self.dirty = true;
+        self.end_driver(SessionEnd::ProtocolBroken, now_ms, Effects::default());
+        self.notice(NoticeKind::Error, reason);
     }
 
     /// Grace expiry closes the session locally, so only a live child
     /// exit supplies an observed endpoint for unfinished work.
-    fn end_driver(&mut self, now_ms: u64, mut out: Effects) {
-        self.driver.on_end(now_ms, &mut out);
+    fn end_driver(&mut self, why: SessionEnd, now_ms: u64, mut out: Effects) {
+        self.driver.on_end(why, now_ms, &mut out);
         self.apply(out, now_ms);
         // Nothing unwritten can reach the agent any more.
         for intent in std::mem::take(&mut self.intents) {
@@ -1426,8 +1465,9 @@ impl Core {
                 self.notice(
                     NoticeKind::Warning,
                     format!(
-                        "{} was not delivered: the agent ended",
-                        capitalized(intent.kind.noun())
+                        "{} was not delivered: {}",
+                        capitalized(intent.kind.noun()),
+                        why.words()
                     ),
                 );
             }
@@ -1491,7 +1531,15 @@ impl Core {
             return Ok(());
         }
         if self.ended() {
-            return Err("the agent is no longer running".to_string());
+            // A lost session's agent can still be at work, perhaps on a
+            // command the user approved, so its refusal must not say the
+            // agent stopped (R-FW5K0).
+            let why = if self.exit.is_none() && self.error.is_some() {
+                SessionEnd::ProtocolBroken.words()
+            } else {
+                "the agent is no longer running"
+            };
+            return Err(why.to_string());
         }
         // Refused rather than deferred: the viewer, or the agent that
         // delivered a prompt, hears why and can send it again later. While
@@ -1761,7 +1809,7 @@ impl Core {
 
     // ---- Effects -----------------------------------------------------------
 
-    fn apply(&mut self, out: Effects, _now_ms: u64) {
+    fn apply(&mut self, out: Effects, now_ms: u64) {
         let Effects {
             event_time: _,
             outbound,
@@ -1769,6 +1817,7 @@ impl Core {
             rehydrate,
             fresh_transcript,
             queue_removed,
+            protocol_broken,
         } = out;
         // A removal at the user's request waits for a checkpoint before any
         // viewer sees it (module docs, "Publishing a removal from the
@@ -1879,6 +1928,9 @@ impl Core {
         // it ([`Self::emit`]); every later step's events follow it.
         self.note_phase();
         self.dirty = true;
+        if let Some(reason) = protocol_broken {
+            self.break_protocol(reason, now_ms);
+        }
     }
 
     fn emit(&mut self, event: DirectAgentOutput) {
@@ -2255,11 +2307,12 @@ impl Core {
     /// named the new conversation, whose empty transcript is what viewers
     /// then hold, and that conversation never took a prompt. A session
     /// that opened and then lost its protocol stream while the agent kept
-    /// running (R-8SQ2T, the one error a ready run gets) is `SessionLost`,
-    /// so a viewer never calls it a failed start. A clear in progress stays
-    /// `Ready`, as the driver's phase does: the agent is not starting again.
-    /// An agent's exit is told by its own `Exited` event and changes no
-    /// phase but an unopened run's, which its driver ends as `Failed`.
+    /// running (R-8SQ2T), or whose agent broke the protocol (R-FW5K0), is
+    /// `SessionLost`, so a viewer never calls it a failed start. A clear in
+    /// progress stays `Ready`, as the driver's phase does: the agent is not
+    /// starting again. An agent's exit is told by its own `Exited` event and
+    /// changes no phase but an unopened run's, which its driver ends as
+    /// `Failed`.
     pub(crate) fn direct_agent_phase(&self) -> DirectAgentPhase {
         match self.driver.phase() {
             DriverPhase::NotStarted | DriverPhase::Starting => DirectAgentPhase::Starting,

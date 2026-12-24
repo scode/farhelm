@@ -430,3 +430,17 @@ cited rule; nothing here is a current rule.
   user can only answer what they see whole. An answered question is never cut in the history either. Its bounds were
   chosen so that the largest form with the largest answer fits one event, because half an answer would misreport what
   the user told the agent; source: plan direct-agent-antigravity-questions.
+- 2026-12-23 (new R-FW5K0; R-GB1W8, R-HCKBW, R-A6JEC, R-3CZP5): the supervisor answers ACP forms itself wherever the
+  user could not answer them as meant, instead of showing a cut-down version. The agent's line is read a second time for
+  this, since the ordinary JSON reading keeps only the last of two members with one name and loses their order. Lost
+  output cancels the waiting forms, as it does permission requests, rather than failing the run: a cancel means the same
+  to the agent whether or not it had already moved on. The maintainer confirmed at planning (2026-12-23) that a
+  suggested text answer with hidden or direction-changing characters is refused here, and that a form plainly asking for
+  a credential is refused without a promise to catch every one; source: plan direct-agent-antigravity-questions.
+- 2026-12-23 (R-FW5K0, R-N0Z5E, R-ZE9PQ, R-8SQ2T): two waiting requests under one ID now end the session's protocol, two
+  permission requests included, which used to be held side by side. Which of them an answer settles is up to the agent,
+  so an Allow could have reached the wrong command. The state is the one a closed stdout already left, not a new one, so
+  that a checkpoint needs nothing more to restore it; source: plan direct-agent-antigravity-questions.
+- 2026-12-23 (R-FW5K0, R-GB1W8): stray output that starts like a message is no longer quoted where the agent may ask
+  forms, although the quote helps to find a fault in the agent. One bad character is enough to make a form unreadable,
+  and the warning would then have repeated the start of it; source: plan direct-agent-antigravity-questions.

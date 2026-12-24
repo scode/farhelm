@@ -39,7 +39,9 @@
 //!    notifications mapped onto the stream's protocol-neutral events, and
 //!    the agent's `session/request_permission` requests held until the user
 //!    answers. `session/cancel` answers every pending request as cancelled,
-//!    as ACP requires of a client.
+//!    as ACP requires of a client. The agent's forms (`elicitation/create`)
+//!    are held the same way on a connection that was offered them
+//!    ([`AcpDriver::on_elicitation`], [`elicitation`]).
 //! 5. **A fresh conversation** (`/clear`, [`DirectAgentInput::NewConversation`]):
 //!    once ready, discard the prompts still queued here, even if the
 //!    conversation stays. Only while idle (no turn, permission request,
@@ -125,7 +127,8 @@
 //! request IDs in both directions, the permission requests and forms
 //! ([`elicitation`]) waiting for an answer (with the agent's own JSON-RPC
 //! IDs, so an answer given after a supervisor restart still reaches the
-//! request it answers), the turn in progress, the queued prompts and the YOLO latch.
+//! request it answers), the turn in progress, the queued prompts and the
+//! YOLO latch.
 //! The latch is kept as saved through every restore. A switch during
 //! initial setup becomes visible only if the run starts. From then on
 //! only a supervisor restart may clear it, never set it
@@ -140,8 +143,8 @@ use farhelm_proto::direct_agent::{
     DIRECT_AGENT_MAX_LIST, DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, DIRECT_AGENT_MAX_QUEUED_PROMPTS,
     DirectAgentInput, DirectAgentOutput, ModeInfo, NoticeKind, PermissionOption,
     PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus,
-    PromptRecording, SessionMeta, StopReason, ToolBody, ToolKind, ToolLocation, ToolOutcome,
-    diff_as_drawn, queued_prompt_bytes,
+    PromptRecording, QuestionAction, QuestionAnswer, QuestionOutcome, SessionMeta, StopReason,
+    ToolBody, ToolKind, ToolLocation, ToolOutcome, diff_as_drawn, queued_prompt_bytes,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -154,7 +157,7 @@ use super::checkpoint::{
 };
 use super::driver::{
     DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OutboundKind, Rehydrate,
-    StepBound, held_prompt_label, is_false,
+    SessionEnd, StepBound, held_prompt_label, is_false,
 };
 use super::transcript::{
     MAX_KEPT_LIST, clamp_label, clamp_text, fit_body, fit_locations, fits_stream_id, tool_wire_id,
@@ -311,6 +314,15 @@ const MAX_STARTUP_STEPS: usize = 8;
 /// not serve (file system and terminal requests among them, which its
 /// capabilities never offered).
 const METHOD_NOT_FOUND: i64 = -32601;
+
+/// JSON-RPC's "invalid params", the answer to a form whose parameters are
+/// not what ACP defines or whose mode was never offered.
+const INVALID_PARAMS: i64 = -32602;
+
+/// What the run's error says when the agent uses one JSON-RPC ID for two
+/// requests that are both waiting ([`AcpDriver::on_request`]).
+const REQUEST_ID_REUSED: &str =
+    "the agent asked two things under one request ID, so an answer could reach the wrong one";
 
 /// The longest conversation ID this driver sends, in bytes: the size bound
 /// [`AcpAdapter::accepts_conversation`] holds a fresh conversation to after
@@ -1829,6 +1841,7 @@ impl AcpDriver {
         self.state.startup.clear();
         self.state.requests.clear();
         self.withdraw_permissions(true, out);
+        self.withdraw_questions(true, out);
         self.drop_queued(why, out);
     }
 
@@ -3493,6 +3506,10 @@ impl AcpDriver {
         if how == TurnEnd::Over {
             self.withdraw_permissions(true, out);
         }
+        // A form goes with the turn it was asked in whichever way that turn
+        // ends. An agent that ended has had its forms withdrawn already,
+        // without an answer (`on_end`).
+        self.withdraw_questions(true, out);
         out.event(DirectAgentOutput::TurnFinished {
             turn: turn.turn,
             stop_reason,
@@ -3522,6 +3539,18 @@ impl AcpDriver {
                 request_id: wait.request_id,
                 outcome: PermissionOutcome::Cancelled,
             });
+        }
+    }
+
+    /// Take back every waiting form without an answer of the user's: the
+    /// agent is told each is cancelled when `answer`, as
+    /// [`Self::withdraw_permissions`] does, and viewers that it is gone.
+    fn withdraw_questions(&mut self, answer: bool, out: &mut Effects) {
+        for wait in std::mem::take(&mut self.state.questions) {
+            if answer {
+                refuse_form(&wait.rpc_id, "cancel", OutboundKind::Protocol, out);
+            }
+            out.event(wait.resolved(QuestionOutcome::Withdrawn, out.event_time));
         }
     }
 
@@ -3815,8 +3844,10 @@ impl AcpDriver {
         }
     }
 
-    /// A request from the agent. Only `session/request_permission` is
-    /// served; anything else is refused as "method not found".
+    /// A request from the agent. `session/request_permission` is served, and
+    /// `elicitation/create` on a connection that was offered forms
+    /// ([`Self::on_elicitation`]); anything else is refused as "method not
+    /// found".
     ///
     /// Everything of the request this driver keeps or echoes back is held to
     /// the stream's identifier bound (`fits_agent_id`): its JSON-RPC `id`,
@@ -3828,7 +3859,25 @@ impl AcpDriver {
     /// does not fit cannot be answered without echoing it, so it is dropped
     /// with a notice; one whose `id` fits but whose options do not is
     /// answered as cancelled, with a notice.
-    fn on_request(&mut self, id: Value, method: &str, params: Value, out: &mut Effects) {
+    ///
+    /// An `id` another waiting request already has breaks the protocol
+    /// ([`Effects::protocol_broken`]). Whatever is sent under it could
+    /// settle the other request, a user's Allow included, so nothing is
+    /// sent, not even that the method is unknown. A request stops waiting
+    /// here when its answer is taken, so an ID reused after that is taken
+    /// as free, though the agent may not have read the answer yet
+    /// (R-FW5K0's accepted gap).
+    ///
+    /// `line` is the request as the agent wrote it, which a form is read
+    /// from: `params` has lost its order and any repeated member.
+    fn on_request(
+        &mut self,
+        id: Value,
+        method: &str,
+        params: Value,
+        line: &[u8],
+        out: &mut Effects,
+    ) {
         if !fits_rpc_id(&id) {
             out.notice(
                 NoticeKind::Warning,
@@ -3838,6 +3887,16 @@ impl AcpDriver {
                     clamp_label(method)
                 ),
             );
+            return;
+        }
+        let permission_ids = self.state.permissions.iter().map(|wait| &wait.rpc_id);
+        let question_ids = self.state.questions.iter().map(|wait| &wait.rpc_id);
+        if permission_ids.chain(question_ids).any(|live| *live == id) {
+            out.protocol_broken = Some(REQUEST_ID_REUSED.to_string());
+            return;
+        }
+        if method == "elicitation/create" && self.state.forms_offered {
+            self.on_elicitation(id, line, out);
             return;
         }
         if method != "session/request_permission" {
@@ -4146,6 +4205,189 @@ impl AcpDriver {
         self.state.permissions.push(wait);
     }
 
+    /// A form the agent asks the user to fill in: hold it for the user, or
+    /// answer it at once and say why.
+    ///
+    /// What it gets depends on what is wrong with it, in this order. A form
+    /// that is not what ACP defines is an error. One that belongs to no turn
+    /// the user can see is cancelled, like a permission request then. One
+    /// Farhelm cannot show as the agent means it is declined, never cut or
+    /// reworded into something it can: the user would answer another
+    /// question than the agent asked. The notices name the reason and never
+    /// the form's contents, since a declined one may ask for a secret.
+    fn on_elicitation(&mut self, id: Value, line: &[u8], out: &mut Effects) {
+        let asked = match elicitation::read(line) {
+            Ok(asked) => asked,
+            Err(why) => {
+                out.send(
+                    OutboundKind::Protocol,
+                    &json!({ "jsonrpc": "2.0", "id": id,
+                             "error": { "code": INVALID_PARAMS,
+                                        "message": format!("invalid params: {why}") } }),
+                );
+                out.notice(
+                    NoticeKind::Warning,
+                    // The reason is about the protocol, so it is the agent's.
+                    "The agent asked for input in a way Farhelm doesn't support, so it was refused."
+                        .to_string(),
+                );
+                return;
+            }
+        };
+        let turn = self.state.turn.as_ref();
+        let out_of_scope = if let Phase::Failed { .. } = self.state.phase {
+            Some("after its session failed to start")
+        } else if self.state.phase == Phase::Clearing {
+            Some("while the conversation was being cleared")
+        } else if self.loading() {
+            Some("while the conversation was being loaded")
+        } else if self.state.phase != Phase::Ready {
+            Some("while its session was starting")
+        } else if asked.session_id.is_none() {
+            Some("that doesn't belong to this conversation")
+        } else if asked.session_id != self.state.session_id {
+            Some("for another conversation")
+        } else if turn.is_none() {
+            Some("outside a turn")
+        } else {
+            None
+        };
+        if let Some(why) = out_of_scope {
+            refuse_form(&id, "cancel", OutboundKind::Protocol, out);
+            out.notice(
+                NoticeKind::Warning,
+                format!("The agent asked a question {why}, so it was cancelled."),
+            );
+            return;
+        }
+        let Some(turn) = turn else { return };
+        if turn.cancel_sent {
+            // The race of an ordinary interrupt, as for a permission request
+            // the agent wrote before it read the cancel (`on_request`).
+            refuse_form(&id, "cancel", OutboundKind::Protocol, out);
+            return;
+        }
+        let turn = turn.turn;
+        let decline = |why: &str, out: &mut Effects| {
+            refuse_form(&id, "decline", OutboundKind::Protocol, out);
+            out.notice(
+                NoticeKind::Warning,
+                format!("The agent asked a question {why}, so it was declined."),
+            );
+        };
+        let fields = match asked.fields {
+            Ok(fields) => fields,
+            Err(why) => return decline(why, out),
+        };
+        if self.state.questions.len() >= MAX_PENDING_QUESTIONS {
+            return decline("while too many questions were waiting", out);
+        }
+        // Only a call the driver knows to be running now, under the ID the
+        // stream gave it. A call the agent has not reported, or one lost with
+        // some output, is no call a viewer could find (R-5B6V2).
+        let tool_call = asked
+            .tool_call_id
+            .as_deref()
+            .and_then(|raw| self.running_call(&tool_wire_id(raw)))
+            .map(|index| self.state.calls[index].id.clone());
+        let wait = QuestionWait {
+            rpc_id: id.clone(),
+            request_id: elicitation::mint_question_id(self.state.run_tag, self.state.next_question),
+            turn,
+            tool_call,
+            message: asked.message,
+            title: asked.title,
+            description: asked.description,
+            fields,
+            requested_at_ms: out.event_time,
+        };
+        // Judged with the forms already waiting, whose budget it shares.
+        self.state.questions.push(wait);
+        if questions_fit(&self.state.questions).is_err() {
+            self.state.questions.pop();
+            return decline(
+                "that is over Farhelm's size limit for waiting questions",
+                out,
+            );
+        }
+        self.state.next_question += 1;
+        if let Some(wait) = self.state.questions.last() {
+            out.event(DirectAgentOutput::QuestionRequested(wait.request()));
+        }
+    }
+
+    /// `$/cancel_request`: the agent no longer wants an answer to a request
+    /// of its own. Only a waiting form is taken back by it. ACP still
+    /// expects that request to be answered, so it is, as cancelled; the
+    /// notification itself never is.
+    ///
+    /// An ID nothing waits under says nothing: the user's answer won the
+    /// race, or the request was one this driver does not hold. A permission
+    /// request stays, as it always has: a cancel of the turn or its end is
+    /// what settles it (R-HCKBW).
+    fn on_cancel_request(&mut self, params: Option<&Value>, out: &mut Effects) {
+        let Some(id) = params.and_then(|params| params.get("requestId")) else {
+            return;
+        };
+        let waiting = &mut self.state.questions;
+        let Some(index) = waiting.iter().position(|wait| wait.rpc_id == *id) else {
+            return;
+        };
+        let wait = waiting.remove(index);
+        refuse_form(&wait.rpc_id, "cancel", OutboundKind::Protocol, out);
+        out.event(wait.resolved(QuestionOutcome::Withdrawn, out.event_time));
+    }
+
+    /// The user's answer to a waiting form: sent once, to the request it was
+    /// asked under, and the form is gone. A form is judged by what was kept
+    /// of it, never by what the viewer sent along, so a viewer that showed
+    /// something else cannot have it accepted.
+    ///
+    /// The `Err` is the viewer's to show beside the form it still has. It
+    /// repeats nothing the user typed (R-FW5K0).
+    fn respond_question(
+        &mut self,
+        request_id: &str,
+        action: QuestionAction,
+        content: Vec<QuestionAnswer>,
+        out: &mut Effects,
+    ) -> Result<(), String> {
+        const GONE: &str = "This question is no longer waiting for an answer.";
+        let waiting = &mut self.state.questions;
+        let index = waiting
+            .iter()
+            .position(|wait| wait.request_id == request_id)
+            .ok_or(GONE)?;
+        let outcome = match action {
+            QuestionAction::Submit => {
+                let wait = &waiting[index];
+                wait.request()
+                    .check_answers(&content)
+                    .map_err(|problem| problem.to_string())?;
+                let answer = wait.content(&content).ok_or(GONE)?;
+                out.send(
+                    OutboundKind::QuestionResponse,
+                    &json!({ "jsonrpc": "2.0", "id": wait.rpc_id,
+                             "result": { "action": "accept", "content": answer } }),
+                );
+                wait.answered(content)
+            }
+            QuestionAction::Decline => {
+                let rpc_id = &waiting[index].rpc_id;
+                refuse_form(rpc_id, "decline", OutboundKind::QuestionResponse, out);
+                QuestionOutcome::Declined
+            }
+            QuestionAction::Cancel => {
+                let rpc_id = &waiting[index].rpc_id;
+                refuse_form(rpc_id, "cancel", OutboundKind::QuestionResponse, out);
+                QuestionOutcome::Cancelled
+            }
+        };
+        let wait = waiting.remove(index);
+        out.event(wait.resolved(outcome, out.event_time));
+        Ok(())
+    }
+
     fn on_update(&mut self, update: Value, plan: &LaunchPlan, out: &mut Effects) {
         let kind = update
             .get("sessionUpdate")
@@ -4251,19 +4493,29 @@ impl AcpDriver {
     /// become a warning quoting it, so a stray banner is visible without a
     /// chatty agent flooding the transcript. A blank line is skipped
     /// silently.
+    ///
+    /// Where the agent may ask forms, a line that looks like a message is
+    /// not quoted. A form is only readable as a whole, so one bad character
+    /// brings it here, and what a form says stays out of warnings
+    /// (R-FW5K0).
     fn noise(&mut self, line: &[u8], out: &mut Effects) {
         if line.iter().all(u8::is_ascii_whitespace) {
             return;
         }
         self.state.noise_lines = self.state.noise_lines.saturating_add(1);
         if self.state.noise_lines <= NOISE_NOTICES {
-            out.notice(
-                NoticeKind::Warning,
+            const IGNORED: &str =
+                "ignored a line of the agent's output that is not a protocol message";
+            let message_like = matches!(line.trim_ascii_start().first(), Some(b'{' | b'['));
+            let warning = if self.state.forms_offered && message_like {
+                IGNORED.to_string()
+            } else {
                 format!(
-                    "ignored a line of the agent's output that is not a protocol message: {}",
+                    "{IGNORED}: {}",
                     clamp_text(&String::from_utf8_lossy(line), 240)
-                ),
-            );
+                )
+            };
+            out.notice(NoticeKind::Warning, warning);
         }
     }
 
@@ -4781,7 +5033,10 @@ impl DirectAgentDriver for AcpDriver {
         match (method, id) {
             (Some(method), Some(id)) => {
                 let params = message.get("params").cloned().unwrap_or(Value::Null);
-                self.on_request(id, method, params, out);
+                self.on_request(id, method, params, line, out);
+            }
+            (Some("$/cancel_request"), None) => {
+                self.on_cancel_request(message.get("params"), out);
             }
             (Some("session/update"), None) => {
                 let params = message.get("params").cloned().unwrap_or(Value::Null);
@@ -4901,6 +5156,7 @@ impl DirectAgentDriver for AcpDriver {
                     );
                 }
                 self.withdraw_permissions(true, out);
+                self.withdraw_questions(true, out);
                 if uncertain {
                     self.end_turn(StopReason::Cancelled, TurnEnd::Over, now_ms, out);
                 }
@@ -5036,10 +5292,14 @@ impl DirectAgentDriver for AcpDriver {
                 }
                 Ok(())
             }
-            // No connection is offered forms, so none can be waiting.
-            DirectAgentInput::RespondQuestion { .. } => {
-                Err("this question is no longer waiting for an answer".to_string())
-            }
+            // The submission's ID names it only in a refusal, which the
+            // attachment it came on writes (`service::direct_stream`).
+            DirectAgentInput::RespondQuestion {
+                request_id,
+                submission_id: _,
+                action,
+                content,
+            } => self.respond_question(&request_id, action, content, out),
         }
     }
 
@@ -5118,6 +5378,23 @@ impl DirectAgentDriver for AcpDriver {
         // it may have been withdrawn in it: both are resolved now rather
         // than left hanging (R-VVYHG).
         self.withdraw_permissions(true, out);
+        // The agent may have taken a form back in the lost output, so an
+        // answer to it could no longer mean what the user means by it. A
+        // cancel is what the agent gets either way.
+        let withdrawn = match self.state.questions.len() {
+            0 => None,
+            1 => Some("question was"),
+            _ => Some("questions were"),
+        };
+        if let Some(withdrawn) = withdrawn {
+            out.notice(
+                NoticeKind::Warning,
+                format!(
+                    "Some of the agent's output was lost, so its waiting {withdrawn} withdrawn."
+                ),
+            );
+        }
+        self.withdraw_questions(true, out);
         self.lose_tool_state(out);
         self.retire_setting_changes(out);
         if let Some(turn) = self.state.turn.as_mut() {
@@ -5159,22 +5436,27 @@ impl DirectAgentDriver for AcpDriver {
         self.lose_kept_actions();
     }
 
-    fn on_end(&mut self, now_ms: u64, out: &mut Effects) {
+    fn on_end(&mut self, why: SessionEnd, now_ms: u64, out: &mut Effects) {
         self.omit_replay_time(out);
         // An agent that dies mid-replay (a damaged conversation that crashes
         // its load, say) must not take the carried transcript with it.
         self.abandon_load(out);
         self.withdraw_permissions(false, out);
+        self.withdraw_questions(false, out);
         if self.state.turn.is_some() {
+            let unfinished = match why {
+                SessionEnd::AgentEnded => "it finished the turn",
+                SessionEnd::ProtocolBroken => "the turn finished",
+            };
             out.notice(
                 NoticeKind::Error,
-                "the agent ended before it finished the turn".to_string(),
+                format!("{} before {unfinished}", why.words()),
             );
             self.end_turn(StopReason::Error, TurnEnd::AgentEnded, now_ms, out);
         }
         // Each prompt still waiting for a turn is said to be lost, as the
         // runtime does for a message it could not write.
-        self.drop_queued("the agent ended", out);
+        self.drop_queued(why.words(), out);
         self.state.requests.clear();
         match self.state.phase {
             Phase::Ready | Phase::Failed { .. } => {}
@@ -5577,6 +5859,16 @@ fn cancel_permission(id: Value, refusal: &str, out: &mut Effects) {
     out.notice(
         NoticeKind::Warning,
         format!("the agent asked for permission {refusal}; the request was cancelled"),
+    );
+}
+
+/// Answer the agent's form `id` without its contents: `decline` or `cancel`,
+/// ACP's two ways to say no. `kind` says whether the user chose it, which
+/// decides whether losing it on the way is worth telling them.
+fn refuse_form(id: &Value, action: &str, kind: OutboundKind, out: &mut Effects) {
+    out.send(
+        kind,
+        &json!({ "jsonrpc": "2.0", "id": id, "result": { "action": action } }),
     );
 }
 
