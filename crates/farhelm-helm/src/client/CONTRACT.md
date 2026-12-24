@@ -185,7 +185,7 @@ starts "Beyond R-..." adds only what the client does past that product rule.
 
 - R-37Z8X: The helm, never the supervisor, picks an accepted tunnel connection's destination (from its own snapshot of
   the recipe or ordinary SSH host's tunnels) and its channel id, or refuses the acceptance.
-- R-8GDN4: Accepted outbound-tunnel connections are capped at 64 on each side: a supervisor-wide budget whose excess
+- R-8GDN4: Accepted outbound-tunnel connections are capped at 256 on each side: a supervisor-wide budget whose excess
   sockets close at once, and an independent helm permit pool held from event ingress; a helm refusal waits for the send
   queue rather than ending the host connection (bound in detail).
 - R-FFT4P: Session-authenticated peers cannot claim tunnel ports or manage either kind of relay.
@@ -626,12 +626,15 @@ enforced_by: review
 
 ### R-8GDN4: Accepted connections are bounded on both sides
 
-A supervisor-wide 64-connection budget covers accepted sockets still waiting for an answer and active accepted relays;
-excess sockets close at once. The helm, for each host connection, independently reserves one of its 64 permits at event
+A supervisor-wide 256-connection budget covers accepted sockets still waiting for an answer and active accepted relays;
+excess sockets close at once. The helm, for each host connection, independently reserves one of its 256 permits at event
 ingress, keeping it through queued events, destination dialing and active relays.
 
 A refusal the helm cannot send yet waits for room in the send queue. As many refusals can wait as there are permits. A
 supervisor that goes past that has broken its own budget, and the helm drops its connection.
+
+Accepted gap: Linux's open-file limit is left alone (R-HS9EM). With its usual soft limit of 1024, the Linux desktop app
+can run out of descriptors when about four hosts fill their outbound tunnels at once.
 
 Why: so an untrusted supervisor cannot exceed the helm's bound, and so a burst of connections does not itself end the
 host connection (an agent refusal that cannot be queued still does, R-XKS48).
@@ -640,7 +643,8 @@ enforced_by:
 test:/crates/farhelm-helm/src/client/tcp_relays.rs::accepted_admission_cap_includes_queue_and_cancelled_pending_relay,
 test:/crates/farhelm-helm/src/client/tcp_relays.rs::unadmitted_refusal_waits_for_writer_capacity,
 test:/crates/farhelm-helm/src/client/tcp_relays.rs::exhausted_refusals_retire_the_connection,
-test:/crates/farhelm-supervisor/src/service/tcp_relays.rs::host_cap_counts_pending_and_admitted_sockets_across_connections
+test:/crates/farhelm-supervisor/src/service/tcp_relays.rs::host_cap_counts_pending_and_admitted_sockets_across_connections,
+test:/crates/farhelm-proto/src/lib.rs::accepted_tcp_tunnel_messages_have_pinned_tags_and_classification
 
 ### R-FFT4P: Sessions cannot tunnel
 

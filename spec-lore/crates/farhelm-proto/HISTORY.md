@@ -250,5 +250,9 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   are shown only where the agent gave no title of its own. A refused response shares the refusals' bounded backlog, so
   one can be dropped; unlike a prompt it leaves something to settle it, since the question resolves or the viewer
   reconnects; source: plan direct-agent-antigravity-questions.
+- 2026-12-24 (R-8GDN4, R-BHMV9): Protocol 116 raises the cap on a host's outbound tunnel connections from 64 to 256. No
+  message changed, but each side counts on its own, and a helm at 64 would refuse most of a burst that a supervisor at
+  256 accepts. It got its own number because v0.48.0-rc.12 was already tagged with 115 and the old cap; source: plan
+  localhost-tunnel-cap.
 
 retired: R-DPFP7
