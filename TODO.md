@@ -37,6 +37,11 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Adapt reply table widths as complete rows arrive.** Follow the
+  [sizing brief](efforts/direct-agent-experience.md#adaptive-table-widths). Use spare space first, move columns only for
+  a material improvement while streaming and always choose the final layout when the table closes. Keep the reader's
+  place and match replay. Effort: `efforts/direct-agent-experience.md`.
+
 - **Bottom-align short conversations and compact the Farhelm prompt.** Follow the
   [approved prompt](https://snippets.scode.org/s/farhelm-prompt/) and
   [implementation brief](efforts/direct-agent-experience.md#bottom-aligned-conversation-and-compact-prompt). Keep the
