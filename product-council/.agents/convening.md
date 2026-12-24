@@ -42,6 +42,10 @@ deals with that directly, even when it means changing a part of Farhelm that the
 only extend whatever code the question came up in are how a council ends up agreeing on the wrong fix. If there is no
 such option, say why in the evidence.
 
+Look for what the maintainer has already ruled on the same subject, and put it in the evidence with its date and their
+words. Search `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md` and the maintainer reviews in
+`product-council/decisions/` by subject. Without it, the council may recommend reversing a ruling without knowing it.
+
 Follow `product-council/AGENTS.md`, "Write for someone who has not seen the code". Include doing nothing as an option
 where it is one. Describe every option fairly, and don't hint at a favorite: no recommendation, no "simple" next to one
 option and "invasive" next to another unless you checked it. If a reviewer or a plan recommended something, leave that

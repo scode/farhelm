@@ -4,12 +4,13 @@ The product council decides product questions so that fewer of them wait for the
 families answer a question independently, debate where they differ, and end with a decision or a recommendation. Every
 result is logged, and the maintainer spot-checks the log.
 
-The council is not part of any flow. Code review triage, landed-plan review or a one-off question can all use it. It is
-used when the maintainer asks for it, or when a flow's own instructions say to. Nothing here changes who decides in a
-flow whose instructions don't mention it.
+The council is used when the maintainer asks for it, or when a flow's own instructions say to. Nothing here changes who
+decides in a flow whose instructions don't mention it.
 
-The landed-plan review shows the council's opinion on every plan with something left over (`plans/.agents/reviewing.md`,
-"The council's opinion"). There it is only an opinion to be judged: nobody acts on it, however confident it is.
+Two flows show the maintainer the council's opinion by default: the landed-plan review, on every plan with something
+left over (`plans/.agents/reviewing.md`, "The council's opinion"), and triage of review feedback, on every question it
+asks (`review_feedback_queue/.agents/triage.md`, "The council's opinion"). In both it is only an opinion to be judged.
+However confident it is, it decides nothing, and neither does the maintainer's feedback on it.
 
 ## Files
 
