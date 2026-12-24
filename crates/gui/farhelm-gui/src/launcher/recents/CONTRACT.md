@@ -45,9 +45,9 @@ What the launcher and history refresh rely on for remembered setups, saved folde
   same rows cannot satisfy it (models from new-environment history excepted).
 - R-M1HSH: The launcher has no workspace-trust state, segment or search action; recent setups ignore and omit historical
   trust and clear it when applied.
-- R-28N2Z: The launcher re-reads launch history on opening, on a destination connection change or when inline setup
-  saves or reloads a different checkout folder, and waits for the refreshed revision before asking for a new preview
-  (exceptions in detail).
+- R-28N2Z: The launcher re-reads launch history on opening, on a destination connection change, when inline setup saves
+  or reloads a different checkout folder or Settings closes while that setup is needed, and waits for the refreshed
+  revision before asking for a new preview (exceptions in detail).
 
 ## Rules
 
@@ -88,4 +88,7 @@ the history read fails, the launcher still requests the preview, using the last 
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::switching_hosts_during_checkout_setup_waits_for_the_new_hosts_revision,
-test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_failed_checkout_folder_recheck_still_retries_the_preview
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_failed_checkout_folder_recheck_still_retries_the_preview,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_folder_saved_in_settings_ends_the_setup,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::closing_settings_rechecks_no_folder_that_is_not_needed,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::closing_settings_leaves_a_checkout_waiting_for_its_host_alone

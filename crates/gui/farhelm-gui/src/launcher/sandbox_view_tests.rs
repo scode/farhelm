@@ -3,7 +3,8 @@
 //! refusals, the setup line, the footer's words when no recipe can be chosen (New container's too, from the
 //! same window), and "Create a sandbox for this session?": a press asking it, its answers, the setting that skips it,
 //! an edit retiring it, and a quick launch prepared out of sight waiting for the account and coming back to ask it.
-//! R-W2PMD, `CONTRACT/environments-sandbox-sessions.md` and `CONTRACT/keyboard-focus.md`.
+//! Then the buttons that lead from a refusal and from the setup line to the setting they name (R-9BKQW). R-W2PMD,
+//! `CONTRACT/environments-sandbox-sessions.md` and `CONTRACT/keyboard-focus.md`.
 //!
 //! The fleet is the helm's pinned fixture's first three hosts, as in `environment_view_tests`; the catalog holds
 //! `plain`, with no snapshot, then `ready`, with one, both on managed Ubuntu at 2 CPUs, 4 GB memory and 20 GB disk,
@@ -30,9 +31,10 @@ use super::launch_tests::{command_draft, is_status};
 use super::view_tests::{self, draft, fixture_hosts, name_of, pick_host_menu_row, shown_refusal};
 use crate::focus::Mark;
 use crate::host_text::tests::{painted_words, paints_isolated};
+use crate::notices::{self, Notice};
 use crate::session_list::host_rail::tests::hover_help;
 use crate::session_list::tests::painted;
-use crate::test_support::{self, any_open, focused_id, meta, settle};
+use crate::test_support::{self, any_open, focus_in, focused_id, meta, settle};
 use crate::theme;
 
 /// The registration command the ready key in these tests carries. Settings shows it and the launcher never does.
@@ -1211,17 +1213,9 @@ fn an_edit_retires_the_question(cx: &mut TestAppContext) {
     );
 }
 
-/// The old app's rule for a quick launch that would create a sandbox without the launcher on screen: reveal the
-/// launcher with the question instead of creating (`create_form.rs` at the reference commit). A quick launch decides
-/// out of sight whether to launch or show New, and a sandbox template's draft is decided against the account, so it
-/// also waits for the account read, as a decision before it would show New saying "Loading Tensorlake settings…".
-/// Specified: a launcher prepared out of sight on a sandbox draft of `ready`, with everything but its account read
-/// answered, sends nothing and shows nothing; once the read answers with a usable account, it still sends nothing, and
-/// the launcher is shown with the question, focus on Cancel; Create and launch then sends one confirmed environment
-/// create for `ready`.
-#[gpui::test]
-fn a_hidden_quick_launch_waits_for_the_account_and_comes_back_to_ask(cx: &mut TestAppContext) {
-    let (mut helm, cx) = opened(cx, &usable());
+/// Close the open launcher and prepare a quick launch into a sandbox of `ready` out of sight, as a template's shortcut
+/// does.
+fn prepare_sandbox_unseen(cx: &mut VisualTestContext) {
     test_support::click(cx, "launcher-cancel");
     assert!(!any_open(cx), "the premise: the opened launcher is gone");
     let mut prepared = command_draft();
@@ -1241,6 +1235,20 @@ fn a_hidden_quick_launch_waits_for_the_account_and_comes_back_to_ask(cx: &mut Te
             cx
         ));
     });
+}
+
+/// The old app's rule for a quick launch that would create a sandbox without the launcher on screen: reveal the
+/// launcher with the question instead of creating (`create_form.rs` at the reference commit). A quick launch decides
+/// out of sight whether to launch or show New, and a sandbox template's draft is decided against the account, so it
+/// also waits for the account read, as a decision before it would show New saying "Loading Tensorlake settings…".
+/// Specified: a launcher prepared out of sight on a sandbox draft of `ready`, with everything but its account read
+/// answered, sends nothing and shows nothing; once the read answers with a usable account, it still sends nothing, and
+/// the launcher is shown with the question, focus on Cancel; Create and launch then sends one confirmed environment
+/// create for `ready`.
+#[gpui::test]
+fn a_hidden_quick_launch_waits_for_the_account_and_comes_back_to_ask(cx: &mut TestAppContext) {
+    let (mut helm, cx) = opened(cx, &usable());
+    prepare_sandbox_unseen(cx);
     let held = answer_with(&mut helm, cx, Some(&usable()), |command| {
         command.path == "/api/tensorlake" || command.path == "/api/environment-sessions"
     });
@@ -1297,25 +1305,7 @@ fn a_hidden_quick_launch_on_a_too_small_disk_shows_why(cx: &mut TestAppContext) 
         remove: Vec::new(),
     });
     settle(cx);
-    test_support::click(cx, "launcher-cancel");
-    assert!(!any_open(cx), "the premise: the opened launcher is gone");
-    let mut prepared = command_draft();
-    prepared.choose_runs_on(
-        RunsOn::New(ProviderKind::Tensorlake),
-        Some(sandbox("ready")),
-    );
-    cx.update(|window, cx| {
-        let finish = |_: &mut LaunchDraft, _: super::draft::Catalog<'_>, _: &gpui::App| {
-            super::view::Prepared::Launch { notice: None }
-        };
-        assert!(super::view::prepare_unseen(
-            prepared,
-            Mark::take(cx),
-            finish,
-            window,
-            cx
-        ));
-    });
+    prepare_sandbox_unseen(cx);
     assert_eq!(
         environment_creates(&mut helm, cx, &account),
         [],
@@ -1329,6 +1319,415 @@ fn a_hidden_quick_launch_on_a_too_small_disk_shows_why(cx: &mut TestAppContext) 
     // The painted line is cut short in the list, so the option's help is where the whole reason is.
     let help = hover_help(cx, "launcher-recipe-option-ready").unwrap_or_default();
     assert!(help.contains(REASON), "{help:?}");
+}
+
+// ---- Buttons to the setting a message names (R-9BKQW) ---------------------------------------------------------------
+
+/// The button beside the launcher's refusal.
+const FIX: &str = "launcher-refusal-fix";
+
+/// The refusal when a press finds no setup details for the recipe.
+const NO_DETAILS: &str = "Not launched. Recipe setup details are unavailable. Check the recipe in Settings and try again.";
+
+/// [`opened`], with the recipe places as `places`, moved to New sandbox with a session name typed, and then `ready`
+/// changed to `recipe`. The change comes last because New sandbox only chooses a recipe that can start a sandbox by
+/// itself. Returns the draft so a test can show that nothing changed it.
+fn ready_to_press<'a>(
+    cx: &'a mut TestAppContext,
+    account: &Settings,
+    recipe: Value,
+    places: CollectionState,
+) -> (FakeHelm, &'a mut VisualTestContext, LaunchDraft) {
+    let (mut helm, cx) = window_with_more(
+        cx,
+        command_draft(),
+        fixture_hosts(&[0, 1, 2]),
+        plain_preferences(),
+        vec![catalog(), places],
+    );
+    answer_with(&mut helm, cx, Some(account), |_| false);
+    pick_host_menu_row(cx, "launcher-host-option-New sandbox");
+    test_support::click(cx, "launcher-name");
+    cx.simulate_input("kept");
+    helm.push(CollectionChanges {
+        collection: Collection::Recipes,
+        meta: meta(&["plain", "ready"]),
+        upsert: vec![KeyedEntry {
+            key: "ready".into(),
+            value: recipe,
+        }],
+        remove: Vec::new(),
+    });
+    settle(cx);
+    let before = draft(cx);
+    assert_eq!(before.target, Some(sandbox("ready")), "the premise");
+    assert_eq!(before.name.value(), "kept", "the premise");
+    (helm, cx, before)
+}
+
+/// The recipe places before the helm has any setup details.
+fn no_places() -> CollectionState {
+    CollectionState {
+        collection: Collection::RecipePlaces,
+        meta: meta(&[]),
+        entries: Vec::new(),
+    }
+}
+
+/// `ready` with `size` in place of its own.
+fn ready_sized(cpus: u32, disk_gb: u32) -> Value {
+    let mut recipe = built_json("ready");
+    recipe["size"] = json!({ "cpus": cpus, "memory_gb": 4, "disk_gb": disk_gb });
+    recipe
+}
+
+/// R-9BKQW, R-DK175: a refusal that names a setting has to take the user there and back for the cost of one press. A
+/// button that led to the wrong page, to the top of the right one, or back to a launcher that still showed the old
+/// reason would send them looking again. Specified, for each reason that names a setting: after a press, the alert's
+/// button names the page; pressing it opens Settings on that page with focus on the control; Escape returns to the
+/// launcher, on the button while it is still there, with the draft as it was and nothing billed; and once the setting is
+/// right the refusal is gone, without the launcher being reopened.
+#[gpui::test]
+fn a_refusals_button_opens_the_setting_it_names(cx: &mut TestAppContext) {
+    let ready = || sandbox_place("ready", 2, false);
+    let keyless = account(true, SshKeyStatus::NotCreated);
+    let cases = [
+        (
+            account(false, SshKeyStatus::NotCreated),
+            built_json("ready"),
+            ready(),
+            "Not launched. Save a Tensorlake API key in Settings → Tensorlake",
+            "Tensorlake",
+            "tensorlake-key",
+        ),
+        (
+            keyless,
+            built_json("ready"),
+            ready(),
+            "Not launched. Create Farhelm's SSH key in Settings → Tensorlake",
+            "Tensorlake",
+            "tensorlake-ssh-key-create",
+        ),
+        (
+            usable(),
+            ready_sized(0, 20),
+            ready(),
+            "Not launched. Set a valid sandbox size in Settings → Recipes",
+            "Recipes",
+            "recipe-edit-ready",
+        ),
+        (
+            usable(),
+            ready_sized(2, 10),
+            ready(),
+            "Not launched. Snapshot needs 20 GB of disk. In Settings → Recipes, choose Rebuild snapshot or increase the disk size.",
+            "Recipes",
+            "recipe-edit-ready",
+        ),
+        (
+            usable(),
+            built_json("ready"),
+            no_places(),
+            NO_DETAILS,
+            "Recipes",
+            "recipe-edit-ready",
+        ),
+    ];
+    for (account, recipe, places, words, page, control) in cases {
+        let mut app = cx.new_app();
+        let (mut helm, cx, before) = ready_to_press(&mut app, &account, recipe, places);
+        assert_eq!(cx.debug_bounds(FIX), None, "{words}: not before a press");
+        test_support::click(cx, "launcher-launch");
+        assert_eq!(environment_creates(&mut helm, cx, &account), [], "{words}");
+        assert_eq!(shown_refusal(cx).as_deref(), Some(words));
+        assert_eq!(
+            name_of(cx, FIX),
+            Some(format!("Open Settings → {page}")),
+            "{words}"
+        );
+
+        test_support::click(cx, FIX);
+        answer_with(&mut helm, cx, Some(&account), |_| false);
+        assert_eq!(
+            name_of(cx, "settings-heading").as_deref(),
+            Some(page),
+            "{words}"
+        );
+        assert!(
+            focus_in(cx, control),
+            "{words}: focus is on {:?}, not {control}",
+            focused_id(cx)
+        );
+
+        test_support::keys(cx, "escape");
+        assert_eq!(name_of(cx, "settings-heading"), None, "Settings closed");
+        assert!(any_open(cx), "{words}: the launcher is still open");
+        if words == NO_DETAILS {
+            // Nothing rechecks this one, so closing Settings drops it, button and all.
+            assert_eq!(shown_refusal(cx), None, "{words}");
+        } else {
+            // Nothing is fixed yet, and the account's new read is still out.
+            assert_eq!(shown_refusal(cx).as_deref(), Some(words));
+            assert_eq!(focused_id(cx).as_deref(), Some(FIX), "{words}");
+        }
+        assert_eq!(draft(cx), before, "{words}: the draft is untouched");
+
+        assert_eq!(environment_creates(&mut helm, cx, &usable()), []);
+        helm.push(CollectionChanges {
+            collection: Collection::Recipes,
+            meta: meta(&["plain", "ready"]),
+            upsert: vec![KeyedEntry {
+                key: "ready".into(),
+                value: built_json("ready"),
+            }],
+            remove: Vec::new(),
+        });
+        settle(cx);
+        assert_eq!(shown_refusal(cx), None, "{words}: fixed, and noticed");
+        assert_eq!(cx.debug_bounds(FIX), None, "{words}");
+        assert_eq!(draft(cx), before, "{words}");
+    }
+}
+
+/// R-9BKQW: a button that leads nowhere useful is worse than none, since the user spends a trip finding that out.
+/// Specified: with an unreadable SSH key, which nothing in Settings repairs, and with a recipe that has no snapshot,
+/// whose builds the launcher itself lists, a refused press shows its reason and no button.
+#[gpui::test]
+fn a_refusal_no_setting_fixes_has_no_button(cx: &mut TestAppContext) {
+    let unreadable = SshKeyStatus::Unavailable {
+        reason: "disk full".into(),
+    };
+    let unbuilt = recipe_json("ready", json!({ "kind": "tensorlake_ubuntu" }));
+    for (account, recipe, words) in [
+        (
+            account(true, unreadable),
+            built_json("ready"),
+            "Not launched. Farhelm's local SSH key is unavailable: disk full",
+        ),
+        (usable(), unbuilt, "Not launched. No snapshot yet"),
+    ] {
+        let mut app = cx.new_app();
+        let mut recipes = catalog();
+        recipes.entries[1].value = recipe;
+        let mut prefilled = command_draft();
+        prefilled.choose_runs_on(
+            RunsOn::New(ProviderKind::Tensorlake),
+            Some(sandbox("ready")),
+        );
+        let (mut helm, cx) = window_with_more(
+            &mut app,
+            prefilled,
+            fixture_hosts(&[0, 1, 2]),
+            plain_preferences(),
+            vec![recipes, sandbox_place("ready", 2, false)],
+        );
+        answer_with(&mut helm, cx, Some(&account), |_| false);
+        test_support::click(cx, "launcher-launch");
+        assert_eq!(shown_refusal(cx).as_deref(), Some(words));
+        assert_eq!(cx.debug_bounds(FIX), None, "{words}");
+    }
+}
+
+/// R-8E0C9, R-9BKQW: Create SSH key is drawn only once the account read answers, so focus has to wait for it, and a user
+/// who pressed a key meanwhile is somewhere else by then. Specified: while Settings' account read is out, focus is not
+/// on the button; when it answers with no SSH key, focus moves to Create SSH key; after a Tab first, focus stays where
+/// that Tab put it.
+#[gpui::test]
+fn the_ssh_key_button_gets_focus_once_the_account_answers(cx: &mut TestAppContext) {
+    const CREATE: &str = "tensorlake-ssh-key-create";
+    let keyless = account(true, SshKeyStatus::NotCreated);
+    for moved_on in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx, _) = ready_to_press(
+            &mut app,
+            &keyless,
+            built_json("ready"),
+            sandbox_place("ready", 2, false),
+        );
+        test_support::click(cx, "launcher-launch");
+        test_support::click(cx, FIX);
+        let read = hold_account_read(&mut helm, cx);
+        assert_eq!(
+            name_of(cx, "settings-heading").as_deref(),
+            Some("Tensorlake")
+        );
+        assert_eq!(
+            cx.debug_bounds(CREATE),
+            None,
+            "the premise: nothing to focus yet"
+        );
+        if moved_on {
+            test_support::keys(cx, "tab");
+        }
+        let before = focused_id(cx);
+        helm.reply(read.id, 200, Some(serde_json::to_value(&keyless).unwrap()));
+        settle(cx);
+        assert!(cx.debug_bounds(CREATE).is_some(), "the button is there now");
+        let expected = if moved_on {
+            before
+        } else {
+            Some(CREATE.to_owned())
+        };
+        assert_eq!(focused_id(cx), expected, "moved on: {moved_on}");
+    }
+}
+
+/// R-9BKQW: the refusal about missing setup details answers a press that is over, and nothing works it out again, so it
+/// would stand after the user had put the recipe right. Any way into Settings counts, since the user may take the
+/// button beside the snapshot builds instead. Specified: opened from either button, closing Settings takes the refusal
+/// away and leaves the draft and the launcher, with focus still inside it; and pressing Launch again, with the details
+/// still missing, says it again.
+#[gpui::test]
+fn closing_settings_drops_the_refusal_about_missing_setup_details(cx: &mut TestAppContext) {
+    for way_in in [FIX, "launcher-open-recipes"] {
+        let mut app = cx.new_app();
+        let (mut helm, cx, before) =
+            ready_to_press(&mut app, &usable(), built_json("ready"), no_places());
+        test_support::click(cx, "launcher-launch");
+        assert_eq!(shown_refusal(cx).as_deref(), Some(NO_DETAILS));
+        test_support::click(cx, way_in);
+        answer_with(&mut helm, cx, Some(&usable()), |_| false);
+        assert_eq!(
+            name_of(cx, "settings-heading").as_deref(),
+            Some("Recipes"),
+            "{way_in}"
+        );
+        test_support::keys(cx, "escape");
+        answer_with(&mut helm, cx, Some(&usable()), |_| false);
+        assert_eq!(shown_refusal(cx), None, "{way_in}");
+        assert!(any_open(cx), "{way_in}: the launcher is still open");
+        assert!(focus_in(cx, "launcher"), "{way_in}: {:?}", focused_id(cx));
+        assert_eq!(draft(cx), before, "{way_in}");
+        test_support::click(cx, "launcher-launch");
+        assert_eq!(
+            shown_refusal(cx).as_deref(),
+            Some(NO_DETAILS),
+            "{way_in}: nothing was fixed"
+        );
+    }
+}
+
+/// R-G2CDR, R-JEQ5E: "Session didn't start" tells the user to open the launcher to see why, so the reason has to be
+/// there when they do, even if they look at Settings first. Specified: a quick launch prepared out of sight finds no
+/// setup details after the user moved on, so it waits behind its notice; opening Settings as the gear does and closing it
+/// leaves the notice; and the launcher the notice opens still shows the reason, with its button.
+#[gpui::test]
+fn a_launcher_behind_its_notice_keeps_the_refusal_through_settings(cx: &mut TestAppContext) {
+    let account = usable();
+    let (mut helm, cx) = window_with_more(
+        cx,
+        command_draft(),
+        fixture_hosts(&[0, 1, 2]),
+        plain_preferences(),
+        vec![catalog(), no_places()],
+    );
+    answer_with(&mut helm, cx, Some(&account), |_| false);
+    prepare_sandbox_unseen(cx);
+    test_support::keys(cx, "x");
+    assert_eq!(environment_creates(&mut helm, cx, &account), []);
+    let waits = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| notices::posted(cx).contains(&Notice::LaunchNotStarted))
+    };
+    assert!(
+        waits(cx) && !any_open(cx),
+        "the premise: it waits behind its notice"
+    );
+
+    // This window draws the launcher alone, without the gear.
+    cx.update(|window, cx| {
+        let mark = crate::focus::Mark::take(cx);
+        let opener = cx.focus_handle();
+        assert!(crate::settings::open(&opener, &mark, window, cx).is_some());
+    });
+    answer_with(&mut helm, cx, Some(&account), |_| false);
+    assert!(name_of(cx, "settings-heading").is_some(), "the premise");
+    test_support::keys(cx, "escape");
+    answer_with(&mut helm, cx, Some(&account), |_| false);
+    assert!(waits(cx), "the notice still offers the launcher");
+
+    test_support::click(cx, "notice-open-launcher");
+    settle(cx);
+    assert_eq!(shown_refusal(cx).as_deref(), Some(NO_DETAILS));
+    assert_eq!(name_of(cx, FIX).as_deref(), Some("Open Settings → Recipes"));
+}
+
+/// R-E3V4R: the refusal is drawn below the footer, so its button has to come after the footer's in the Tab order, or a
+/// keyboard user would jump past it and back. Specified: with a refusal that has a button, Tab from Launch, the last
+/// footer action, reaches the button next, and Shift+Tab returns to Launch.
+#[gpui::test]
+fn tab_reaches_a_refusals_button_after_the_footer(cx: &mut TestAppContext) {
+    let keyless = account(true, SshKeyStatus::NotCreated);
+    let (_helm, cx, _) = ready_to_press(
+        cx,
+        &keyless,
+        built_json("ready"),
+        sandbox_place("ready", 2, false),
+    );
+    test_support::click(cx, "launcher-launch");
+    assert!(
+        test_support::bounds(cx, FIX).top() >= test_support::bounds(cx, "launcher-launch").bottom(),
+        "the premise: the button is below the footer"
+    );
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("launcher-launch"),
+        "the premise: the click focused Launch"
+    );
+    test_support::keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some(FIX));
+    test_support::keys(cx, "shift-tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-launch"));
+}
+
+/// R-9BKQW, R-DHHS2: the setup line's button says which page it opens, and while a key is missing the user should not
+/// have to look for the control on it. Specified: with no SSH key it lands on Create SSH key; with an unreadable SSH
+/// key, and while the line only reminds the user to register the key, it opens the Tensorlake page and leaves focus on
+/// the dialog. (`recipe_build_tests` covers a missing API key.)
+#[gpui::test]
+fn the_setup_lines_button_lands_on_a_missing_key_only(cx: &mut TestAppContext) {
+    const CREATE: &str = "tensorlake-ssh-key-create";
+    let unreadable = SshKeyStatus::Unavailable {
+        reason: "disk full".into(),
+    };
+    for (account, names, control) in [
+        (
+            account(true, SshKeyStatus::NotCreated),
+            &["plain", "ready"][..],
+            Some(CREATE),
+        ),
+        (account(true, unreadable), &["plain", "ready"], None),
+        (usable(), &["plain"], None),
+    ] {
+        let mut app = cx.new_app();
+        let mut recipes = catalog();
+        recipes.meta = meta(names);
+        recipes
+            .entries
+            .retain(|entry| names.contains(&entry.key.as_str()));
+        let (mut helm, cx) = window_with_more(
+            &mut app,
+            command_draft(),
+            fixture_hosts(&[0, 1, 2]),
+            plain_preferences(),
+            vec![recipes],
+        );
+        answer_with(&mut helm, cx, Some(&account), |_| false);
+        pick_host_menu_row(cx, "launcher-host-option-New sandbox");
+        test_support::click(cx, "launcher-open-setup");
+        answer_with(&mut helm, cx, Some(&account), |_| false);
+        assert_eq!(
+            name_of(cx, "settings-heading").as_deref(),
+            Some("Tensorlake")
+        );
+        let at = focused_id(cx);
+        match control {
+            Some(control) => assert_eq!(at.as_deref(), Some(control)),
+            None => assert!(
+                !focus_in(cx, "settings-body"),
+                "{account:?}: focus is on {at:?}"
+            ),
+        }
+    }
 }
 
 // ---- The extra wait to prepare a snapshot ---------------------------------------------------------------------------

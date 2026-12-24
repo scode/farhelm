@@ -198,7 +198,9 @@ pub(crate) fn build_placement_controls(
             PlacementMode::Authoring => (None, words.base_refusal(recipe).map(Line::from)),
             PlacementMode::Launch { account, .. } => (
                 words.recipe_listing(recipe),
-                words.recipe_refusal(recipe, account),
+                words
+                    .recipe_refusal(recipe, account)
+                    .map(|remedy| remedy.line()),
             ),
         };
         let id = format!("{prefix}-recipe-option");

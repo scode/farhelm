@@ -23,7 +23,7 @@ use super::view_tests::{
 };
 use crate::operations::OpKey;
 use crate::session;
-use crate::test_support::{self, any_open, focused_id, meta, settle};
+use crate::test_support::{self, any_open, focus_in, focused_id, meta, settle};
 
 /// `plain`'s button in the launcher.
 const BUILD: &str = "launcher-recipe-build-plain";
@@ -416,13 +416,14 @@ fn a_blocked_build_leads_to_settings_and_notices_the_fix(cx: &mut TestAppContext
     );
 }
 
-/// R-DHHS2, R-DK175, R-KR9GC: the setup line's button is the way out of the launcher for a user who has not
-/// set up Tensorlake, and the way back must cost them nothing: not the draft, not where they were typing, and not a
-/// second visit to notice the fix. Specified, with no API key: the line stands above the snapshot builds. Pressed from
-/// the keyboard, its button opens Settings on Tensorlake; closing Settings returns focus to the button and reads the
-/// account again; and once that read shows both keys, the line goes (`ready` has a snapshot) and focus moves to the
-/// closest control left, still in the launcher. Clicked under the macOS rule, where the click leaves focus in the
-/// command field, closing Settings leaves it there too. Nothing is billed and the draft is unchanged throughout.
+/// R-DHHS2, R-DK175, R-KR9GC: the setup line's button is the way out of the launcher for a user who has not set up
+/// Tensorlake, and the way back must cost them nothing: not the draft, not where they were typing, and not a second
+/// visit to notice the fix. Specified, with no API key: the line stands above the snapshot builds. Pressed from the
+/// keyboard, its button opens Settings on Tensorlake with focus on the API key field (R-9BKQW); closing Settings
+/// returns focus to the button and reads the account again; and once that read shows both keys, the line goes (`ready`
+/// has a snapshot) and focus moves to the closest control left, still in the launcher. Clicked under the macOS rule,
+/// where the click leaves focus in the command field, closing Settings leaves it there too. Nothing is billed and the
+/// draft is unchanged throughout.
 #[gpui::test]
 fn the_setup_button_leads_to_settings_and_gives_focus_back(cx: &mut TestAppContext) {
     const OPEN: &str = "launcher-open-setup";
@@ -469,6 +470,7 @@ fn the_setup_button_leads_to_settings_and_gives_focus_back(cx: &mut TestAppConte
             Some("Tensorlake"),
             "Settings shows Tensorlake"
         );
+        assert!(focus_in(cx, "tensorlake-key"), "{:?}", focused_id(cx));
         test_support::keys(cx, "escape");
         assert_eq!(name_of(cx, "settings-heading"), None, "Settings closed");
         assert!(at_start(cx), "{:?}", focused_id(cx));

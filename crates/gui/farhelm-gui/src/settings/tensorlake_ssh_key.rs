@@ -88,6 +88,8 @@ pub(super) struct SshKey {
     read_after_refusal: Option<u64>,
     /// Copy's confirmation, which "Command copied" shows while it lasts.
     copied: Entity<CopyFeedback>,
+    /// Create SSH key's focus handle, where a message about the missing key sends the user ([`super::Link`]).
+    create_focus: FocusHandle,
     /// Copy's focus handle, where a done Create SSH key moves focus.
     copy_focus: FocusHandle,
     /// The window the group is drawn in, for that move: an answer arrives without one.
@@ -115,6 +117,7 @@ impl SshKey {
             failure: None,
             read_after_refusal: None,
             copied,
+            create_focus: cx.focus_handle().tab_stop(true),
             copy_focus: cx.focus_handle().tab_stop(true),
             window: window.window_handle(),
             pressed: None,
@@ -146,6 +149,11 @@ impl SshKey {
             .read(cx)
             .settings()
             .map(|settings| settings.ssh_key.clone())
+    }
+
+    /// Create SSH key's focus handle, while the button is drawn: once the account has answered that there is no key.
+    pub(super) fn create_focus(&self, cx: &App) -> Option<FocusHandle> {
+        (self.status(cx) == Some(SshKeyStatus::NotCreated)).then(|| self.create_focus.clone())
     }
 
     /// Create SSH key, pressed at `mark`: ask the helm to generate the key. Does nothing while one is out or once the
@@ -244,6 +252,7 @@ impl Render for SshKey {
                     Role::Button,
                 )
                 .tier(Tier::Neutral)
+                .focus(&self.create_focus)
                 // Busy, not disabled, while it is out, so the pressed button keeps focus (R-7P3DR).
                 .busy(self.creating)
                 .on_click(move |_, _, cx| {

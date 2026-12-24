@@ -52,6 +52,8 @@ use farhelm_proto::{
     check_permission_flags, split_permission_flags, split_wrapper_prefix,
 };
 
+use gpui::SharedString;
+
 use super::draft::{
     Catalog, ENVIRONMENT_HOME, FOLDER_INSTALLATION_MOVED, Field, LaunchDraft, Mode, Restart,
     RestartBaseline, Tab, repo_identifier,
@@ -59,6 +61,7 @@ use super::draft::{
 use crate::environment_ui::{LaunchAvailability, ProviderUi, Remedy};
 use crate::host_text::{HostSentence, HostText, Line};
 use crate::hosts::offers::{HostKind, resumable};
+use crate::settings::Link;
 
 /// The facts used to check a draft. A creation proposal belongs to the individual
 /// submission, so a later catalog refresh cannot rewrite an outstanding answer.
@@ -98,7 +101,7 @@ impl Account {
     /// Keep a pending read distinct from a failed one so the launcher can explain either to the user.
     pub fn settings(&self) -> Result<&LaunchAvailability, &Remedy> {
         /// A `static` because [`Account::Reading`] has nothing to lend.
-        static LOADING: Remedy = Remedy::app(LOADING_ACCOUNT);
+        static LOADING: Remedy = Remedy::app(SharedString::new_static(LOADING_ACCOUNT));
         match self {
             Account::Reading => Err(&LOADING),
             Account::Unreadable(reason) => Err(reason),
@@ -237,12 +240,61 @@ pub(super) fn has_checkout_identity(host: &HostView) -> bool {
 
 /// Why a launch cannot start, shared by its button's help and inline refusal. Most reasons are the app's own words, but
 /// a new environment's can quote the helm or a container host, so the reason keeps which part is which until it is drawn.
-pub(super) struct Refusal(pub(super) Line);
+///
+/// It also carries the setting that fixes it, when one does, for the button beside it (R-9BKQW). Whoever decides the
+/// reason sets the link, and nothing works it out from the words. Anything that converts to a [`Line`] is a reason
+/// without a link.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Refusal {
+    words: Line,
+    fix: Option<Link>,
+}
 
 impl Refusal {
-    /// Append the reason after any lead the surface needs, such as "Not launched. ".
-    pub(super) fn append_to(&self, line: HostSentence) -> HostSentence {
-        line.line(&self.0)
+    /// The same reason, fixed at `link`.
+    pub(super) fn fixed_at(self, link: Link) -> Self {
+        Self {
+            fix: Some(link),
+            ..self
+        }
+    }
+
+    /// The reason alone, with no lead.
+    pub(super) fn words(&self) -> &Line {
+        &self.words
+    }
+
+    /// The setting that fixes it, if one does.
+    pub(super) fn fix(&self) -> Option<&Link> {
+        self.fix.as_ref()
+    }
+
+    /// The reason after `lead` ("Not launched. "). One that already is a sentence keeps its own element id.
+    pub(super) fn after(&self, lead: String) -> HostSentence {
+        match &self.words {
+            Line::App(words) => HostSentence::new("launcher-refusal-words")
+                .text(lead)
+                .text(words.clone()),
+            Line::Sentence(sentence) => sentence.clone().prepend_text(lead),
+        }
+    }
+}
+
+impl<Reason: Into<Line>> From<Reason> for Refusal {
+    fn from(reason: Reason) -> Self {
+        Self {
+            words: reason.into(),
+            fix: None,
+        }
+    }
+}
+
+impl From<Remedy> for Refusal {
+    fn from(remedy: Remedy) -> Self {
+        Self {
+            words: remedy.line(),
+            fix: remedy.fix().cloned(),
+        }
     }
 }
 
@@ -252,7 +304,7 @@ impl LaunchDraft {
     /// puts before its own waits (a `gh:` query not yet picked).
     pub(super) fn place_refusal(&self, target: Target<'_>) -> Option<Refusal> {
         match &self.target {
-            Some(environment) => environment_refusal(environment, target).map(Refusal),
+            Some(environment) => environment_refusal(environment, target),
             None => self.host_refusal(target.hosts),
         }
     }
@@ -268,10 +320,8 @@ impl LaunchDraft {
         target: Target<'_>,
         live: Option<&SessionLaunch>,
     ) -> Option<Refusal> {
-        self.place_refusal(target).or_else(|| {
-            self.draft_refusal(target, live)
-                .map(|words| Refusal(words.into()))
-        })
+        self.place_refusal(target)
+            .or_else(|| self.draft_refusal(target, live).map(Refusal::from))
     }
 
     /// The draft's own reasons, after the place has been found usable. None of these name host values.
@@ -347,12 +397,8 @@ impl LaunchDraft {
         target: Target<'_>,
         live: Option<&SessionLaunch>,
     ) -> Option<String> {
-        self.launch_refusal(target, live).map(|reason| {
-            reason
-                .append_to(HostSentence::new("test-launch-refusal"))
-                .accessible_name()
-                .to_string()
-        })
+        self.launch_refusal(target, live)
+            .map(|reason| reason.words().accessible_text().to_string())
     }
 
     /// The Agent tab's reasons: an agent type, flags and a wrapper that parse, choices the catalog still offers, and
@@ -499,7 +545,7 @@ impl LaunchDraft {
                 Some("Choose a connected host before launching".to_owned())
             }
         };
-        words.map(|words: String| Refusal(words.into()))
+        words.map(|words: String| words.into())
     }
 
     /// Request builders require an actual connection even when the press is allowed to wake the host.
@@ -854,11 +900,13 @@ impl LaunchDraft {
 /// A new environment's reason, if it has one, in the old launcher's order: the catalog has arrived and can be read, it
 /// lists the recipe, the provider can run it with the account as read ([`ProviderUi::recipe_refusal`]: a sandbox's API
 /// key, SSH key and snapshot), and a container's host can hold it.
-fn environment_refusal(environment: &LaunchTarget, target: Target<'_>) -> Option<Line> {
+fn environment_refusal(environment: &LaunchTarget, target: Target<'_>) -> Option<Refusal> {
     let recipes = match target.recipes {
         Recipes::Loading => return Some(LOADING_RECIPES.into()),
         // The read's own words, as the old launcher showed them.
-        Recipes::Unreadable(error) => return Some(host_words("recipe-catalog-error", error)),
+        Recipes::Unreadable(error) => {
+            return Some(host_words("recipe-catalog-error", error).into());
+        }
         Recipes::Listed(recipes) => recipes,
     };
     let name = environment.recipe();
@@ -869,10 +917,10 @@ fn environment_refusal(environment: &LaunchTarget, target: Target<'_>) -> Option
     let Some(recipe) = recipes.iter().find(|recipe| recipe.name == name) else {
         return Some(format!("Recipe \"{name}\" is unavailable").into());
     };
-    if let Some(reason) =
+    if let Some(remedy) =
         ProviderUi(environment.provider()).recipe_refusal(recipe, target.account.settings())
     {
-        return Some(reason);
+        return Some(remedy.into());
     }
     // A place on a container host needs that host; another place has no host of the user's to check.
     let id = environment.place().container_host()?;
@@ -882,7 +930,7 @@ fn environment_refusal(environment: &LaunchTarget, target: Target<'_>) -> Option
         .find(|host| host.id == id && is_container_host(host))
     {
         None => Some(CONTAINER_HOST_UNAVAILABLE.into()),
-        Some(host) => container_reason(host),
+        Some(host) => container_reason(host).map(Refusal::from),
     }
 }
 

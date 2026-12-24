@@ -16,7 +16,7 @@
 //!   goes to the Settings button instead, which stays from then on ([`Launcher::a_build_row_went`]).
 //! - **Leaving cancels nothing.** The work is the operation store's and the helm's.
 //! - **A way to fix what blocks a build.** Settings opens over the launcher, which keeps its draft. When Settings closes,
-//!   the launcher reads the account again ([`super::placement::reread_account`]), so a key the user just made counts.
+//!   the launcher reads the account again ([`Launcher::settings_closed`]), so a key the user just made counts.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -28,7 +28,7 @@ use gpui::{
     Styled as _, Subscription, Window, div, px,
 };
 
-use super::{Launcher, placement};
+use super::Launcher;
 use crate::components::{Button, HoverHelp, Tier, pulse_opacity};
 use crate::environment_ui::{AccountCheck, ProviderUi};
 use crate::focus::{self, Mark};
@@ -66,8 +66,8 @@ pub(super) struct RecipeBuilds {
 }
 
 impl RecipeBuilds {
-    /// Nothing followed yet. From here on the launcher settles refusals whenever it sees a build start, and reads the
-    /// account again whenever Settings closes.
+    /// Nothing followed yet. From here on the launcher settles refusals whenever it sees a build start, and catches up
+    /// whenever Settings closes ([`Launcher::settings_closed`]).
     pub(super) fn new(window: &Window, cx: &mut Context<Launcher>) -> Self {
         let window = window.window_handle();
         RecipeBuilds {
@@ -81,9 +81,8 @@ impl RecipeBuilds {
                 settings::settle_recipe_refusals(&mut launcher.recipe_builds.building, cx);
                 launcher.a_build_row_went(window, cx);
             }),
-            _settings_closed: cx.observe_global::<settings::Closings>(|_, cx| {
-                placement::reread_account(cx.weak_entity(), cx)
-            }),
+            _settings_closed: cx
+                .observe_global::<settings::Closings>(|launcher, cx| launcher.settings_closed(cx)),
         }
     }
 }

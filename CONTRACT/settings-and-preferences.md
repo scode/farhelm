@@ -61,8 +61,9 @@ error rule and its full list of best-effort exceptions are in the global part.
 - R-7GS15: The gear always opens the Sessions section and focuses its first switch, even at phone width; trust hints
   open the agent's page at its trust switch.
 - R-9BKQW: The messages listed in detail have a button that opens Settings at the control that addresses them, or on its
-  page when that control is not there. It changes no setting, and the dialog underneath keeps its draft. Other messages
-  may name a setting in words only.
+  page when that control is not there. It changes no setting, and the dialog underneath keeps its draft. When Settings
+  closes, the launcher brings those messages up to date (limits in detail). Other messages may name a setting in words
+  only.
 - R-JAXZF: When Settings closes, focus returns to where it was before Settings opened (R-DK175), if that is still
   available.
 
@@ -318,9 +319,25 @@ review
 
 ### R-9BKQW: Buttons that open the setting a message names
 
-The messages: a failed What's new opt-out.
+The messages: the launcher's refusal after Launch for a missing Tensorlake API key or SSH key, or for a recipe whose
+sandbox size is invalid, whose disk is too small for its snapshot or whose setup details are unavailable; New sandbox's
+setup line, while a key is missing (R-DHHS2); Add host's line about a missing Tensorlake API key (R-Y8MF7); and a failed
+What's new opt-out.
 
-enforced_by: test:crates/gui/farhelm-gui/src/whats_new/tests.rs::a_refused_opt_out_offers_its_setting, review
+The refusal about unavailable setup details goes away without a recheck, and the next Launch gives it again if it still
+holds; a launcher waiting behind its notice keeps it (R-G2CDR). Other settings keep their own rules: the checkout folder
+is reread only while its setup is needed (R-S17GV), and turning on sandbox creation without asking is never granted to a
+launcher that is already open (R-H5QV0).
+
+enforced_by: test:crates/gui/farhelm-gui/src/whats_new/tests.rs::a_refused_opt_out_offers_its_setting,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_refusals_button_opens_the_setting_it_names,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_refusal_no_setting_fixes_has_no_button,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_ssh_key_button_gets_focus_once_the_account_answers,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::closing_settings_drops_the_refusal_about_missing_setup_details,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_launcher_behind_its_notice_keeps_the_refusal_through_settings,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_setup_lines_button_lands_on_a_missing_key_only,
+test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::closing_settings_opened_from_add_host_returns_focus_where_it_was_in_add_host,
+review
 
 ### R-JAXZF: Focus after Settings closes
 

@@ -1626,38 +1626,7 @@ fn submit_inline_setup_in(
     mut helm: FakeHelm,
     cx: &mut VisualTestContext,
 ) -> (FakeHelm, &mut VisualTestContext, u64) {
-    let reads = sent(&mut helm, cx);
-    assert_eq!(to(&reads, "/api/launch-history?host=1").len(), 1);
-    for command in reads {
-        reply_checkout_launcher_read(&mut helm, command, true);
-    }
-    test_support::click(cx, "launcher-destination-Managed checkout");
-    settle(cx);
-    assert!(
-        cx.debug_bounds("launcher-checkout-setup").is_some(),
-        "the field shows"
-    );
-    let field_read = sent(&mut helm, cx);
-    let [get] = &to(&field_read, "/api/checkout-root")[..] else {
-        panic!("the field reads the default folder");
-    };
-    helm.reply(
-        get.id,
-        200,
-        Some(json!({"root": null, "compare_on_save": true})),
-    );
-    settle(cx);
-    edit(cx, |draft| draft.choose_repository(repo("acme", "bar")));
-    answer_preview(
-        &mut helm,
-        cx,
-        400,
-        json!("no checkout folder is configured"),
-    );
-    assert!(
-        cx.debug_bounds("launcher-checkout-setup").is_some(),
-        "choosing a repository keeps it"
-    );
+    show_inline_setup(&mut helm, cx);
     test_support::click(cx, "checkout-folder");
     test_support::keys(cx, "~ / c h e c k o u t s");
     test_support::click(cx, "checkout-folder-save");
@@ -1672,11 +1641,49 @@ fn submit_inline_setup_in(
     (helm, cx, save.id)
 }
 
+/// Bring the open launcher to the inline setup field on host1, which has no checkout folder: a repository is chosen and
+/// its preview was refused for lack of one.
+fn show_inline_setup(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    let reads = sent(helm, cx);
+    assert_eq!(to(&reads, "/api/launch-history?host=1").len(), 1);
+    for command in reads {
+        reply_checkout_launcher_read(helm, command, true);
+    }
+    test_support::click(cx, "launcher-destination-Managed checkout");
+    settle(cx);
+    assert!(
+        cx.debug_bounds("launcher-checkout-setup").is_some(),
+        "the field shows"
+    );
+    let field_read = sent(helm, cx);
+    let [get] = &to(&field_read, "/api/checkout-root")[..] else {
+        panic!("the field reads the default folder");
+    };
+    helm.reply(
+        get.id,
+        200,
+        Some(json!({"root": null, "compare_on_save": true})),
+    );
+    settle(cx);
+    edit(cx, |draft| draft.choose_repository(repo("acme", "bar")));
+    answer_preview(helm, cx, 400, json!("no checkout folder is configured"));
+    assert!(
+        cx.debug_bounds("launcher-checkout-setup").is_some(),
+        "choosing a repository keeps it"
+    );
+}
+
 /// Settle the held save and the reads it starts. The focus assertions depend on the setup field having been removed,
 /// so both paths wait for the host to confirm its new checkout folder.
 fn finish_inline_setup(helm: &mut FakeHelm, cx: &mut VisualTestContext, save: u64) {
     helm.reply(save, 204, None);
     settle(cx);
+    finish_folder_recheck(helm, cx);
+}
+
+/// Settle the recheck that follows a saved checkout folder: one read of the host's history and no preview until it
+/// answers, then one preview, with the setup field gone.
+fn finish_folder_recheck(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
     let after = sent(helm, cx);
     assert!(to(&after, PREVIEW).is_empty(), "wait for the new revision");
     assert_eq!(
@@ -1693,6 +1700,11 @@ fn finish_inline_setup(helm: &mut FakeHelm, cx: &mut VisualTestContext, save: u6
         let body = match command.path.as_str() {
             "/api/launch-history?host=1" => checkout_host_history(false, 4),
             "/api/checkout-root" => json!({"root": "~/checkouts", "compare_on_save": true}),
+            // Any Settings close reads the Tensorlake account again.
+            "/api/tensorlake" => {
+                helm.reply(command.id, 200, None);
+                continue;
+            }
             other => panic!("unexpected command after the save: {other}"),
         };
         helm.reply(command.id, 200, Some(body));
@@ -1745,6 +1757,171 @@ fn a_late_inline_checkout_save_keeps_focus_in_the_new_field(cx: &mut TestAppCont
     assert!(name_focused(cx), "the user moved to the name during Save");
     finish_inline_setup(&mut helm, cx, save);
     assert!(name_focused(cx), "the completed save left focus alone");
+}
+
+/// Open Settings' Checkouts page as nothing in the launcher does, since the inline field already covers a missing
+/// folder: a user can still get there from any other Settings page. Every read is answered, with no default folder set.
+fn open_checkout_settings(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        let mark = crate::focus::Mark::take(cx);
+        let opener = cx.focus_handle();
+        let section = crate::settings::Section::Checkouts;
+        assert!(crate::settings::open_at(section, &opener, &mark, window, cx).is_some());
+    });
+    answer_settings_reads(helm, cx);
+    assert_eq!(
+        name_of(cx, "settings-heading").as_deref(),
+        Some("Checkouts"),
+        "the premise"
+    );
+}
+
+/// Answer whatever Settings reads as it opens. None of it may be a launch-history read or a preview, which belong to
+/// the launcher underneath.
+fn answer_settings_reads(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    for command in sent(helm, cx) {
+        assert!(!asks_about_the_checkout(&command), "{command:?}");
+        let body = (command.path == "/api/checkout-root")
+            .then(|| json!({"root": null, "compare_on_save": true}));
+        helm.reply(command.id, 200, body);
+    }
+    settle(cx);
+}
+
+/// Launch's help, which is why it cannot launch while it cannot. Hovering, unlike a press, moves no focus.
+fn launch_help(cx: &mut VisualTestContext) -> Option<String> {
+    crate::session_list::host_rail::tests::hover_help(cx, "launcher-launch")
+}
+
+/// Whether `command` is one of the launcher's own checks of a managed checkout.
+fn asks_about_the_checkout(command: &FakeCommand) -> bool {
+    command.path == PREVIEW || command.path.starts_with("/api/launch-history")
+}
+
+/// R-S17GV, R-28N2Z, R-9BKQW: a user who sets the default folder in Settings rather than in the launcher's own field has
+/// done what the launcher asked, so it must notice without being reopened. It must not take their place in the form
+/// either: focus is Settings' to give back. Specified, with the setup field showing and focus in the session name: a
+/// default folder saved in Settings, then Settings closed, reads the host's history once; until that answers, Launch
+/// says it waits for the preview and creates nothing; then one new preview goes out and the setup field is gone, with
+/// focus still in the name.
+#[gpui::test]
+fn a_folder_saved_in_settings_ends_the_setup(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_on(cx, command_draft(1));
+    show_inline_setup(&mut helm, cx);
+    click_in_body(cx, "launcher-name");
+    let name_focused = |cx: &mut VisualTestContext| {
+        read(cx, |launcher, window, cx| {
+            launcher.name.focus_handle(cx).is_focused(window)
+        })
+    };
+    assert!(name_focused(cx), "the premise");
+    open_checkout_settings(&mut helm, cx);
+    test_support::click(cx, "checkout-folder");
+    test_support::keys(cx, "~ / c h e c k o u t s");
+    test_support::click(cx, "settings-footer-save-checkouts");
+    let put = sent(&mut helm, cx);
+    let [save] = &put[..] else {
+        panic!("one save: {put:?}");
+    };
+    assert_eq!(save.path, "/api/checkout-root");
+    helm.reply(save.id, 204, None);
+    settle(cx);
+    answer_settings_reads(&mut helm, cx);
+
+    test_support::keys(cx, "escape");
+    assert_eq!(name_of(cx, "settings-heading"), None, "Settings closed");
+    assert!(name_focused(cx), "closing returned focus to the name");
+    assert_eq!(launch_help(cx).as_deref(), Some(WAIT_FOR_PREVIEW));
+    finish_folder_recheck(&mut helm, cx);
+    assert!(name_focused(cx), "the recheck moved no focus");
+}
+
+/// R-S17GV, R-G2CDR: the same for a quick launch that never showed the launcher. Its refusal waits behind "Session
+/// didn't start", and the user may well set the folder in Settings before opening it. Specified: a repository quick
+/// launch refused for a missing folder after the user moved on waits behind its notice; opening and closing Settings
+/// sends no launcher check for it; and the launcher the notice opens, once the host says its folder is set, shows no
+/// setup field, asks for one new preview, and creates nothing by itself.
+#[gpui::test]
+fn a_folder_set_before_opening_a_refused_quick_launch_counts(cx: &mut TestAppContext) {
+    let (mut helm, cx, sent_after) = quick_launch_into_a_checkout(cx);
+    let [preview] = &to(&sent_after, PREVIEW)[..] else {
+        panic!("the preview goes out at once");
+    };
+    test_support::keys(cx, "x");
+    helm.reply(
+        preview.id,
+        400,
+        Some(json!("no checkout folder is configured")),
+    );
+    settle(cx);
+    assert!(
+        !test_support::any_open(cx),
+        "the premise: it waits behind its notice"
+    );
+    open_checkout_settings(&mut helm, cx);
+    test_support::keys(cx, "escape");
+    answer_settings_reads(&mut helm, cx);
+    assert!(!test_support::any_open(cx), "the premise: Settings closed");
+
+    test_support::click(cx, "notice-open-launcher");
+    let reads = sent(&mut helm, cx);
+    assert_eq!(to(&reads, "/api/launch-history?host=1").len(), 1);
+    for command in reads {
+        assert_ne!(command.path, "/api/sessions");
+        let body = match command.path.as_str() {
+            "/api/launch-history?host=1" => Some(checkout_host_history(false, 4)),
+            "/api/launch-catalog" | REPOSITORIES => Some(json!([])),
+            _ => None,
+        };
+        helm.reply(command.id, 200, body);
+    }
+    settle(cx);
+    assert_eq!(cx.debug_bounds("launcher-checkout-setup"), None);
+    assert_eq!(launch_help(cx).as_deref(), Some(WAIT_FOR_PREVIEW));
+    assert_single_refreshed_preview(&mut helm, cx, "/home/user/checkouts/bar-1");
+}
+
+/// R-28N2Z, R-ZN25R: each recheck makes Launch wait for a new preview, so nobody pays for it who is not waiting for a
+/// folder. Specified: on a host that says it needs a checkout folder, a draft in a plain folder, and a managed checkout
+/// on a host that has its folder, are left alone when Settings closes: no history read and no preview, and the
+/// preview the checkout has stays good.
+#[gpui::test]
+fn closing_settings_rechecks_no_folder_that_is_not_needed(cx: &mut TestAppContext) {
+    for managed in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = launcher_on(&mut app, command_draft(1));
+        for command in sent(&mut helm, cx) {
+            reply_checkout_launcher_read(&mut helm, command, !managed);
+        }
+        settle(cx);
+        if managed {
+            test_support::click(cx, "launcher-destination-Managed checkout");
+            edit(cx, |draft| draft.choose_repository(repo("acme", "bar")));
+            answer_preview(&mut helm, cx, 200, preview_reply("/work/bar-1", "bar-1", 3));
+        }
+        let before = launch_help(cx);
+        assert_ne!(before.as_deref(), Some(WAIT_FOR_PREVIEW), "the premise");
+        open_checkout_settings(&mut helm, cx);
+        test_support::keys(cx, "escape");
+        answer_settings_reads(&mut helm, cx);
+        assert_eq!(name_of(cx, "settings-heading"), None, "Settings closed");
+        assert_eq!(launch_help(cx), before, "managed: {managed}");
+    }
+}
+
+/// R-MQ2SJ: a launcher that hid to wake its host reads the folder with the new connection's preview, so a visit to
+/// Settings meanwhile must not disturb the press. Specified: while a checkout press waits for its suspended host,
+/// opening and closing Settings sends no launch-history read and no preview, and the wake goes on. A suspended host has
+/// no answer about its folder, so this does not reach the recheck's own guard for a hidden launcher;
+/// [`a_checkout_wake_ignores_a_late_folder_save_reply`] goes through that.
+#[gpui::test]
+fn closing_settings_leaves_a_checkout_waiting_for_its_host_alone(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = suspended_checkout(cx, None);
+    press_checkout_wake(&mut helm, cx);
+    open_checkout_settings(&mut helm, cx);
+    test_support::keys(cx, "escape");
+    answer_settings_reads(&mut helm, cx);
+    assert_checkout_preparing(cx);
 }
 
 /// If the launch-history recheck fails, the supervisor can still preview the newly saved checkout folder.

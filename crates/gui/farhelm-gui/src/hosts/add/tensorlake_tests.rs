@@ -13,7 +13,7 @@ use super::tests::{destination, open_dialog, open_rail_with, type_text};
 use crate::hosts::tests::start_work;
 use crate::operations::{OpKey, Work};
 use crate::test_support::{
-    any_open, click, focused_id, frame, keys, label, meta, one_command, settle,
+    any_open, click, focus_in, focused_id, frame, keys, label, meta, one_command, settle,
 };
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
@@ -124,23 +124,6 @@ fn shows(cx: &mut VisualTestContext, words: &str) -> bool {
         .join(" ");
     let drawn = drawn.split_whitespace().collect::<Vec<_>>().join(" ");
     drawn.contains(words)
-}
-
-/// Whether focus is inside the control `id`, from a fresh frame: the focused element or one around it has that id.
-/// GPUI Kit's text inputs share one inner focus id (`input-state`), so [`focused_id`] cannot tell one field from
-/// another; the field's own id is on an element around that one.
-fn focus_in(cx: &mut VisualTestContext, id: &str) -> bool {
-    let nodes = frame(cx);
-    nodes.iter().filter(|node| node.flags.focused).any(|node| {
-        let mut at = Some(node);
-        while let Some(node) = at {
-            if node.element_id.as_deref() == Some(id) {
-                return true;
-            }
-            at = node.parent.map(|parent| &nodes[parent]);
-        }
-        false
-    })
 }
 
 /// The value the closed Recipe select shows, from a fresh frame.
@@ -275,8 +258,8 @@ fn without_a_key_the_body_opens_settings_and_reads_the_account_again_when_it_clo
 /// host to the page.
 ///
 /// Specified: with no key saved and focus on the sandbox tab, a click on "Open Settings → Tensorlake" opens Settings
-/// over Add host; Escape closes Settings with Add host still open and focus on the sandbox tab under macOS's click
-/// rule, and on the button under Linux's, which the click focused.
+/// over Add host with focus on the API key field (R-9BKQW, R-Y8MF7); Escape closes Settings with Add host still open
+/// and focus on the sandbox tab under macOS's click rule, and on the button under Linux's, which the click focused.
 #[gpui::test]
 fn closing_settings_opened_from_add_host_returns_focus_where_it_was_in_add_host(
     cx: &mut TestAppContext,
@@ -303,6 +286,11 @@ fn closing_settings_opened_from_add_host_returns_focus_where_it_was_in_add_host(
             helm.reply(command.id, 200, body);
         }
         cx.run_until_parked();
+        assert!(
+            focus_in(cx, "tensorlake-key"),
+            "Settings opened at the key field, not at {:?}",
+            focused_id(cx)
+        );
         keys(cx, "escape");
         assert!(any_open(cx), "Add host is still open");
         let expected = if click_focuses {

@@ -32,7 +32,7 @@ use crate::components::HoverHelp;
 use crate::host_text::{HostSentence, HostText, Line};
 use crate::hosts::identity::display_name;
 use crate::local_time::{self, Zone};
-use crate::settings::Section;
+use crate::settings::{Link, Section};
 
 /// What Settings says about a recipe whose disk is smaller than its snapshot needs, one text per place that says it
 /// ([`ProviderUi::disk_shortfall_words`]).
@@ -77,38 +77,63 @@ pub(crate) fn read_launch_availability(
     }
 }
 
-/// What the user must fix before an account can be used: the app's words, then the helm's reason when it gave one. It
-/// is kept in parts because the reason is host text. Where it is drawn it needs its own direction isolate, while an
-/// accessible name takes the escaped words alone.
+/// What the user must fix before an account or a recipe can be used: the app's words, then the helm's reason when it
+/// gave one, and the setting that fixes it when there is one. The words and the reason are kept apart because the reason
+/// is host text. Where it is drawn it needs its own direction isolate, while an accessible name takes the escaped words
+/// alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Remedy {
-    words: &'static str,
+    words: SharedString,
     reason: Option<HostText>,
+    /// Where to fix it, set by the code that chose the words (R-9BKQW). `None` when no setting would help.
+    fix: Option<Link>,
 }
 
 impl Remedy {
-    /// The app's own words, with nothing from the helm.
-    pub(crate) const fn app(words: &'static str) -> Self {
+    /// The app's own words, with nothing from the helm and no setting to open.
+    pub(crate) const fn app(words: SharedString) -> Self {
         Self {
             words,
             reason: None,
+            fix: None,
+        }
+    }
+
+    /// The app's own words for something the user fixes at `fix`.
+    fn fixed_at(words: impl Into<SharedString>, fix: Link) -> Self {
+        Self {
+            fix: Some(fix),
+            ..Self::app(words.into())
         }
     }
 
     /// The helm's words alone, such as a failed read's.
     pub(crate) fn host(reason: HostText) -> Self {
         Self {
-            words: "",
             reason: Some(reason),
+            ..Self::app(SharedString::new_static(""))
         }
+    }
+
+    /// The setting that fixes it, if one does.
+    pub(crate) fn fix(&self) -> Option<&Link> {
+        self.fix.as_ref()
     }
 
     /// The sentence to draw, as the element `id`. One remedy can be on screen several times, so the caller names it.
     pub(crate) fn sentence(&self, id: impl Into<gpui::ElementId>) -> HostSentence {
-        let sentence = HostSentence::new(id).text(self.words);
+        let sentence = HostSentence::new(id).text(self.words.clone());
         match &self.reason {
             Some(reason) => sentence.host(reason),
             None => sentence,
+        }
+    }
+
+    /// The words alone, for a place that draws them inside something else: a recipe's option, or after "Not launched."
+    pub(crate) fn line(&self) -> Line {
+        match &self.reason {
+            Some(_) => self.sentence("remedy").into(),
+            None => self.words.clone().into(),
         }
     }
 }
@@ -168,17 +193,21 @@ pub(crate) const SNAPSHOT_RETRY_HELP: &str =
 /// available so the user can find it before any setup (R-W2PMD).
 fn tensorlake_refusal(account: &Settings) -> Option<Remedy> {
     if !account.api_key_set {
-        return Some(Remedy::app(
+        return Some(Remedy::fixed_at(
             "Save a Tensorlake API key in Settings → Tensorlake",
+            Link::TensorlakeKey,
         ));
     }
     match &account.ssh_key {
-        SshKeyStatus::NotCreated => Some(Remedy::app(
+        SshKeyStatus::NotCreated => Some(Remedy::fixed_at(
             "Create Farhelm's SSH key in Settings → Tensorlake",
+            Link::TensorlakeSshKey,
         )),
+        // The key exists and the helm cannot read it. No setting changes that, so there is no link.
         SshKeyStatus::Unavailable { reason } => Some(Remedy {
-            words: "Farhelm's local SSH key is unavailable: ",
+            words: "Farhelm's local SSH key is unavailable: ".into(),
             reason: Some(HostText::from_host(reason.as_str())),
+            fix: None,
         }),
         SshKeyStatus::Ready { .. } => None,
     }
@@ -907,18 +936,18 @@ impl ProviderUi {
     ///
     /// `account` is the Tensorlake account as the launcher read it, or why it has none yet (its read is still out, or the
     /// read's own failure), which a provider that needs it gives as its reason. That and the key's unavailable reason can
-    /// hold the helm's words, so the refusal is a [`Line`] that keeps them as host text until it is drawn or announced.
+    /// hold the helm's words, so the refusal is a [`Remedy`], which keeps them as host text until it is drawn or
+    /// announced, and which carries the setting that fixes it.
     /// Whether the user has registered the key with the account cannot be read from here, so it never refuses. The
     /// launcher's setup line reminds the user instead (R-DHHS2, [`ProviderUi::setup_words`]).
     pub(crate) fn recipe_refusal(
         self,
         recipe: &RecipeView,
         account: Result<&LaunchAvailability, &Remedy>,
-    ) -> Option<Line> {
+    ) -> Option<Remedy> {
         self.creation_refusal(recipe)
-            .map(Line::from)
             .or_else(|| self.account_refusal(account))
-            .or_else(|| self.artifact_refusal(recipe).map(Line::from))
+            .or_else(|| self.artifact_refusal(recipe))
     }
 
     /// Whether entering this provider's Runs on segment may choose `recipe`: what [`ProviderUi::recipe_refusal`] says
@@ -930,37 +959,41 @@ impl ProviderUi {
     }
 
     /// Both Add host and a session launch need a complete definition before they can ask for
-    /// consent. Templates only name a base-compatible recipe for later.
-    pub(crate) fn creation_refusal(self, recipe: &RecipeView) -> Option<String> {
-        self.base_refusal(recipe).or_else(|| match self.0 {
-            ProviderKind::Tensorlake => recipe
-                .applicable_size()
-                .is_none()
-                .then(|| "Set a valid sandbox size in Settings → Recipes".to_owned()),
-            ProviderKind::Podman => None,
-        })
+    /// consent. Templates only name a base-compatible recipe for later. A base the provider cannot run gets no link: the
+    /// way out is another recipe.
+    pub(crate) fn creation_refusal(self, recipe: &RecipeView) -> Option<Remedy> {
+        self.base_refusal(recipe)
+            .map(|words| Remedy::app(words.into()))
+            .or_else(|| match self.0 {
+                ProviderKind::Tensorlake => recipe.applicable_size().is_none().then(|| {
+                    Remedy::fixed_at(
+                        "Set a valid sandbox size in Settings → Recipes",
+                        Link::Recipe(recipe.name.clone()),
+                    )
+                }),
+                ProviderKind::Podman => None,
+            })
     }
 
     /// What this provider's account must hold before the launcher creates anything there. A sandbox needs the
     /// account's API key and Farhelm's own SSH key, in that order. A container needs no account, so it never waits for
     /// the account's read.
-    fn account_refusal(self, account: Result<&LaunchAvailability, &Remedy>) -> Option<Line> {
+    fn account_refusal(self, account: Result<&LaunchAvailability, &Remedy>) -> Option<Remedy> {
         match self.0 {
             ProviderKind::Tensorlake => match account {
-                Ok(account) => account.refusal.as_ref(),
-                Err(reason) => Some(reason),
-            }
-            .map(|remedy| remedy.sentence("account-refusal").into()),
+                Ok(account) => account.refusal.clone(),
+                Err(reason) => Some(reason.clone()),
+            },
             ProviderKind::Podman => None,
         }
     }
 
     /// What `recipe` must have built before this provider can start from it: a sandbox starts from the recipe's
     /// snapshot, which the account holds and which must fit the recipe's disk; a container's place builds its own image
-    /// on first launch.
-    fn artifact_refusal(self, recipe: &RecipeView) -> Option<String> {
+    /// on first launch. A missing snapshot gets no link, because the launcher offers its own Build snapshot.
+    fn artifact_refusal(self, recipe: &RecipeView) -> Option<Remedy> {
         if self.needs_first_snapshot(recipe) {
-            Some("No snapshot yet".to_owned())
+            Some(Remedy::app("No snapshot yet".into()))
         } else {
             self.disk_refusal(recipe)
         }
@@ -977,13 +1010,16 @@ impl ProviderUi {
     /// Why nothing new can start from the snapshot `recipe` already has: its disk was made smaller than the snapshot
     /// needs, however fresh the snapshot is. It names both ways out, the billed rebuild and a larger disk, because choosing
     /// the recipe again never helps.
-    fn disk_refusal(self, recipe: &RecipeView) -> Option<String> {
+    fn disk_refusal(self, recipe: &RecipeView) -> Option<Remedy> {
         match self.0 {
             ProviderKind::Tensorlake => {
                 let short = recipe.disk_shortfall(recipe.snapshot.as_ref()?)?;
-                Some(format!(
-                    "Snapshot needs {} GB of disk. In Settings → Recipes, choose Rebuild snapshot or increase the disk size.",
-                    short.snapshot_gb
+                Some(Remedy::fixed_at(
+                    format!(
+                        "Snapshot needs {} GB of disk. In Settings → Recipes, choose Rebuild snapshot or increase the disk size.",
+                        short.snapshot_gb
+                    ),
+                    Link::Recipe(recipe.name.clone()),
                 ))
             }
             ProviderKind::Podman => None,
@@ -1020,10 +1056,12 @@ impl ProviderUi {
     }
 
     /// Why Add host cannot create this provider's environment from `recipe`. Add host builds a missing snapshot itself,
-    /// so unlike the launcher it never refuses for one, but it never replaces a snapshot that is too large either.
+    /// so unlike the launcher it never refuses for one, but it never replaces a snapshot that is too large either. Words
+    /// only: Add host shows them on a recipe's disabled option, which cannot hold a button.
     pub(crate) fn add_refusal(self, recipe: &RecipeView) -> Option<String> {
         self.creation_refusal(recipe)
             .or_else(|| self.disk_refusal(recipe))
+            .map(|remedy| remedy.line().accessible_text().to_string())
     }
 
     /// Whether `recipe` could launch here once a snapshot is built: the launcher offers its Build snapshot then

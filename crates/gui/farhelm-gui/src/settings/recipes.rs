@@ -485,6 +485,8 @@ pub(super) struct Recipes {
     editor: Option<Entity<Editor>>,
     /// New recipe's focus handle, where focus goes when an editor closes.
     new_recipe: FocusHandle,
+    /// The recipe a [`super::Link`] opened this page for, with the focus handle its Edit button draws with.
+    linked: Option<(String, FocusHandle)>,
     /// The window the section is drawn in, for moving focus when a reply closes the editor: a reply has no window at
     /// hand.
     window: AnyWindowHandle,
@@ -508,6 +510,7 @@ impl Recipes {
             }),
             editor: None,
             new_recipe: cx.focus_handle().tab_stop(true),
+            linked: None,
             window: window.window_handle(),
         };
         // Once per opening, as the old section did when Settings opened, check every host that can hold containers;
@@ -560,6 +563,19 @@ impl Recipes {
     /// The open editor, if any: what Settings asks to pin its answers ([`Editor::actions`]) while Recipes is shown.
     pub(super) fn editor(&self) -> Option<Entity<Editor>> {
         self.editor.clone()
+    }
+
+    /// A message about the recipe `name` opened this page ([`super::Link`]): give its Edit button a focus handle.
+    pub(super) fn link_to(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.linked = Some((name.to_owned(), cx.focus_handle().tab_stop(true)));
+        cx.notify();
+    }
+
+    /// The linked recipe's Edit, while it is drawn: the pushed list still has the recipe and no editor replaces it.
+    pub(super) fn linked_focus(&self, cx: &App) -> Option<FocusHandle> {
+        let (name, focus) = self.linked.as_ref()?;
+        let listed = catalog(cx)?.rows.iter().any(|recipe| recipe.name == *name);
+        (self.editor.is_none() && listed).then(|| focus.clone())
     }
 
     /// Open an editor in place of the list, for `existing` or a new recipe, with focus on its Back once it is drawn,
@@ -648,7 +664,7 @@ impl Recipes {
         let edit = {
             let weak = cx.weak_entity();
             let editing = view.clone();
-            Button::new(
+            let edit = Button::new(
                 format!("recipe-edit-{name}"),
                 "Edit",
                 HoverHelp::tooltip("Edit this recipe").beside_list(false),
@@ -660,7 +676,11 @@ impl Recipes {
                 let _ = weak.update(cx, |section, cx| {
                     section.open_editor(Some(&editing), window, cx)
                 });
-            })
+            });
+            match &self.linked {
+                Some((linked, focus)) if *linked == name => edit.focus(focus),
+                Some(_) | None => edit,
+            }
         };
         div()
             .id(ElementId::Name(format!("recipe-{name}").into()))

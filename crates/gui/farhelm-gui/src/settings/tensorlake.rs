@@ -163,6 +163,11 @@ impl Tensorlake {
         self.stored(cx).map(|_| self.ask_focus.clone())
     }
 
+    /// Create SSH key's focus handle, while the SSH key group draws it.
+    pub(super) fn create_ssh_key_focus(&self, cx: &App) -> Option<gpui::FocusHandle> {
+        self.ssh_key.read(cx).create_focus(cx)
+    }
+
     /// Whether the switch's save is out, which holds a close ([`super::SettingsDialog::close_busy`]).
     pub(super) fn holds_close(&self) -> bool {
         self.ask.is_saving()

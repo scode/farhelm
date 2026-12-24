@@ -276,7 +276,7 @@ impl Launcher {
     /// A refusal or answer from an earlier installation cannot authorize a wake or a launch here.
     pub(super) fn yolo_installation_changed(&mut self, cx: &mut Context<Self>) {
         self.yolo = None;
-        self.note = Some(super::Note::WakeRefusal(yolo_installation_refusal()));
+        self.note = Some(super::Note::WakeRefusal(yolo_installation_refusal().into()));
         cx.notify();
     }
 
@@ -500,7 +500,8 @@ impl Owner {
                 .as_ref()
                 .is_some_and(|target| launcher.matches_yolo_target(target, cx))
             {
-                launcher.note = Some(super::Note::WakeRefusal(yolo_installation_refusal()));
+                launcher.note =
+                    Some(super::Note::WakeRefusal(yolo_installation_refusal().into()));
             } else if launcher.refusal(cx).is_some() {
                 // The launcher's own refusal (Save as template open, a host change or the source busy) is often
                 // transient. Show it the way a refused press does, recomputed every frame, so it goes as soon as its
@@ -510,7 +511,8 @@ impl Owner {
             } else {
                 launcher.note = Some(super::Note::WakeRefusal(
                     HostSentence::new("launcher-yolo-launch-changed")
-                        .text("Your session settings changed. Review them and press Launch again."),
+                        .text("Your session settings changed. Review them and press Launch again.")
+                        .into(),
                 ));
             }
             cx.notify();

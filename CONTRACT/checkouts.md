@@ -85,8 +85,8 @@ checkouts-trash part.
 - R-HMS9P: When the installed host has no checkout folder in effect, the managed-checkout destination offers an
   explicit-save folder field that sets the default.
 - R-V8TGG: A refused launcher folder save discards the edit and reloads the stored folder.
-- R-S17GV: A successful save, or a reload finding a different folder, rechecks setup and refreshes the preview in place;
-  a refusal stays visible even if the field goes away.
+- R-S17GV: A successful save, a reload finding a different folder, or closing Settings while setup is needed rechecks
+  setup and refreshes the preview in place; a refusal stays visible even if the field goes away.
 - R-395MX: Selecting a repository before folder setup does not hide the setup field.
 - R-HFWQP: A host with its own checkout folder keeps it and is never offered launcher folder setup.
 - R-PDMY7: The template editor keeps its ordinary destination control, without the folder setup field.
@@ -476,6 +476,10 @@ The launcher is not reopened.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_stale_inline_checkout_save_refreshes_the_preview_and_keeps_the_refusal,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_folder_saved_in_settings_ends_the_setup,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_folder_set_before_opening_a_refused_quick_launch_counts,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::closing_settings_rechecks_no_folder_that_is_not_needed,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::closing_settings_leaves_a_checkout_waiting_for_its_host_alone,
 review
 
 ### R-395MX: The setup field stays

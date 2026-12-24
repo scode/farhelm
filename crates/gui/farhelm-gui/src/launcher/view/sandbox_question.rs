@@ -40,7 +40,9 @@ use crate::components::{HoverHelp, Tier};
 use crate::environment_ui::{CreationQuestion, ProviderUi};
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
+use crate::launcher::request::Refusal;
 use crate::prompt::{self, Answer, Inline, Question};
+use crate::settings::Link;
 
 /// Freeze the scope and wording together. A quick launch can wait out of sight
 /// through catalog updates before its inline question first appears.
@@ -116,12 +118,10 @@ impl Launcher {
             return true;
         }
         let Some(proposal) = proposal else {
-            self.wake_refused(
-                HostSentence::new("launcher-proposal-missing").text(
-                    "Recipe setup details are unavailable. Check the recipe in Settings and try again.",
-                ),
-                cx,
+            let reason = Refusal::from(
+                "Recipe setup details are unavailable. Check the recipe in Settings and try again.",
             );
+            self.wake_refused(reason.fixed_at(Link::Recipe(body.recipe.clone())), cx);
             return true;
         };
         if let Some(reason) = &proposal.unavailable_reason {

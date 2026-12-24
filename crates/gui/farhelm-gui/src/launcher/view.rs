@@ -304,8 +304,9 @@ pub enum Note {
     /// Why the environment proposal was unavailable, the host could not be prepared, a checkout preview failed once the host
     /// woke, or why a YOLO answer could no longer start the launch it was given for (a changed draft or host
     /// installation). Holds the reason only: the launcher draws it beside Launch after the mode's own lead ("Not
-    /// launched." or "Restart error.").
-    WakeRefusal(HostSentence),
+    /// launched." or "Restart error."). One with a link goes away when Settings closes over this launcher
+    /// ([`Launcher::settings_closed`]).
+    WakeRefusal(Refusal),
 }
 
 /// How long a quick launch's banner stays once its templates applied, unless an edit takes it away first: the old
@@ -673,6 +674,8 @@ pub(crate) struct Launcher {
     recipe_builds: recipe_build::RecipeBuilds,
     /// The setup line's button (`placement`), where closing Settings returns if it held focus.
     open_setup: gpui::FocusHandle,
+    /// The refusal alert's button, which opens the setting the refusal names. Closing Settings returns there as well.
+    open_fix: gpui::FocusHandle,
     /// What the last agent-choice edit cleared or refused, said under the agent choices until the next one.
     notice: Option<String>,
     /// Whether the main action was pressed since the draft last changed, which shows the launcher's live refusal
@@ -1075,6 +1078,7 @@ impl Launcher {
             account: Account::Reading,
             recipe_builds: recipe_build::RecipeBuilds::new(window, cx),
             open_setup: cx.focus_handle().tab_stop(true),
+            open_fix: cx.focus_handle().tab_stop(true),
             save_panel: None,
             save_refusal: None,
             _fields: fields,
@@ -1379,26 +1383,26 @@ impl Launcher {
     /// launcher did: restarting then would quietly keep the session's old model while the field shows another.
     fn refusal(&self, cx: &App) -> Option<Refusal> {
         if crate::hosts::host_change_in_flight(cx) {
-            return Some(Refusal(launch::HOST_CHANGE_IN_FLIGHT.into()));
+            return Some(launch::HOST_CHANGE_IN_FLIGHT.into());
         }
         if self.source_busy(cx) {
-            return Some(Refusal(SOURCE_BUSY.into()));
+            return Some(SOURCE_BUSY.into());
         }
         if self.save_panel.is_some() {
-            return Some(Refusal(TEMPLATE_PANEL_OPEN.into()));
+            return Some(TEMPLATE_PANEL_OPEN.into());
         }
         let hosts = self.hosts(cx);
         if let Some(reason) = self.custom_restart_refusal(cx) {
             return self
                 .draft
                 .host_refusal(&hosts)
-                .or_else(|| Some(Refusal(reason.into())));
+                .or_else(|| Some(reason.into()));
         }
         if matches!(self.draft.mode, Mode::RestartWith(_)) && self.model_pending(cx) {
             return self
                 .draft
                 .host_refusal(&hosts)
-                .or_else(|| Some(Refusal("Choose a model before restarting".into())));
+                .or_else(|| Some("Choose a model before restarting".into()));
         }
         let recipes = Recipes::for_draft(&self.draft, self.store.read(cx).collections());
         let target = Target {
@@ -1413,7 +1417,7 @@ impl Launcher {
             return self
                 .draft
                 .place_refusal(target)
-                .or_else(|| Some(Refusal(SELECT_REPOSITORY.into())));
+                .or_else(|| Some(SELECT_REPOSITORY.into()));
         }
         self.draft
             .launch_refusal(target, self.live_launch(cx).as_ref())
@@ -3125,15 +3129,22 @@ impl Render for Launcher {
         // status in place when the press would repeat the same reason.
         let registration_reason =
             unread_registration.and_then(|registration| registration.refusal(""));
-        let alert = match (&refusal, &self.refusal_words(cx)) {
-            (Some(reason), _)
-                if self.pressed
-                    && Some(&reason.0) != registration_reason.map(Line::from).as_ref() =>
-            {
-                Some(reason.append_to(
-                    HostSentence::new("launcher-refusal-words").text(format!("{lead} ")),
-                ))
-            }
+        // The app's own reason: an ended preparation's, or else the draft's after a press.
+        let reason = match &self.note {
+            Some(Note::WakeRefusal(reason)) => Some(reason),
+            _ => refusal.as_ref().filter(|reason| {
+                self.pressed && Some(reason.words()) != registration_reason.map(Line::from).as_ref()
+            }),
+        };
+        let fix = reason.and_then(Refusal::fix).cloned().map(|link| {
+            link.button(
+                "launcher-refusal-fix",
+                &self.open_fix,
+                "Open Settings to fix this. Your draft stays here.",
+            )
+        });
+        let alert = match (reason, &self.refusal_words(cx)) {
+            (Some(reason), _) => Some(reason.after(format!("{lead} "))),
             // The helm's timeout reply is not a refusal: the create may still happen, and its words say so.
             // Words complete as they stand are shown without the lead too: an environment create's failed run, which
             // the helm already words "Not launched. …", and the launcher's own words for an unknown outcome.
@@ -3153,17 +3164,12 @@ impl Render for Launcher {
             ),
             _ => None,
         };
-        let alert = match &self.note {
-            Some(Note::WakeRefusal(reason)) => {
-                Some(reason.clone().prepend_text(format!("{lead} ")))
-            }
-            _ => alert,
-        }
-        .map(|sentence| refusal_alert("launcher-refusal", sentence, palette));
+        let alert = alert.map(|sentence| refusal_alert("launcher-refusal", sentence, fix, palette));
         let yolo_setting_saved = self.yolo_setting_saved.as_ref().map(|reason| {
             refusal_alert(
                 "launcher-yolo-setting-saved",
                 reason.clone().prepend_text(format!("{lead} ")),
+                None,
                 palette,
             )
         });
@@ -3280,7 +3286,7 @@ impl Render for Launcher {
             palette.on_accent_dim
         };
         let help = match &refusal {
-            Some(Refusal(words)) => HoverHelp::line(words.clone()),
+            Some(reason) => HoverHelp::line(reason.words().clone()),
             None => HoverHelp::tooltip(match self.draft.mode {
                 // The old stop-first wording while the agent works, so the help never contradicts "Stop and restart".
                 Mode::RestartWith(_) if self.source_working(cx) => {
@@ -3392,15 +3398,25 @@ impl Launcher {
 }
 
 /// `.launch-composer-refusal-alert` under `id`, saying `sentence`: a bordered alert with a warning sign, in the warning
-/// colors (red is kept for danger in the launcher). The press's reason and the helm's words use it.
-fn refusal_alert(id: &'static str, sentence: HostSentence, palette: &theme::Palette) -> AnyElement {
+/// colors (red is kept for danger in the launcher). The press's reason and the helm's words use it. `action`, the button
+/// that opens the setting the reason names, follows the words on their line, or goes below them when there is no room.
+///
+/// The sign and the words are one item, so that the button, which is taller than a line, is centered on both. The sign
+/// stays at the first line when the words wrap.
+fn refusal_alert(
+    id: &'static str,
+    sentence: HostSentence,
+    action: Option<Button>,
+    palette: &theme::Palette,
+) -> AnyElement {
     div()
         .id(id)
         .debug_selector(move || id.into())
         .role(Role::Alert)
         .aria_label(sentence.accessible_name())
         .flex()
-        .items_start()
+        .flex_wrap()
+        .items_center()
         .gap(px(8.))
         .py(px(8.))
         .px(px(10.))
@@ -3410,8 +3426,16 @@ fn refusal_alert(id: &'static str, sentence: HostSentence, palette: &theme::Pale
         .bg(theme::color(palette.warn_bg_dim))
         .text_size(metrics::TEXT_MD)
         .text_color(theme::color(palette.warn_bright))
-        .child(div().flex_none().child("⚠"))
-        .child(div().min_w_0().child(sentence))
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .min_w_0()
+                .child(div().flex_none().child("⚠"))
+                .child(div().min_w_0().child(sentence)),
+        )
+        .children(action)
         .into_any_element()
 }
 
@@ -3509,12 +3533,36 @@ impl Launcher {
     /// restoring the form for the original press.
     pub(in crate::launcher) fn wake_refused(
         &mut self,
-        reason: HostSentence,
+        reason: impl Into<Refusal>,
         cx: &mut Context<Self>,
     ) {
         self.folder_wait = None;
         self.disarm_checkout_launch();
-        self.note = Some(Note::WakeRefusal(reason));
+        self.note = Some(Note::WakeRefusal(reason.into()));
         cx.notify();
+    }
+
+    /// Settings closed, whoever opened it: bring what it may have changed up to date (R-9BKQW). Recipes, custom agents
+    /// and hosts are pushed, so a refusal about them follows on its own. What is left:
+    ///
+    /// - The Tensorlake account is not pushed, so it is read again ([`placement::reread_account`]).
+    /// - A wake refusal is not worked out again, since the press it answers is over. One that names a setting has served
+    ///   its purpose once the user has been there, and the next Launch says it again if it still holds. A launcher
+    ///   hidden behind its "Session didn't start" notice keeps it: the notice sends the user there to read why
+    ///   (R-G2CDR).
+    /// - The checkout folder is read again only while a managed checkout is waiting for one to be set, because every
+    ///   reread makes Launch wait for a new preview. Focus is Settings' to return, so unlike a save in the inline field
+    ///   this hands it nowhere. Without a managed checkout, `needs_root` still answers for a plain folder's host.
+    fn settings_closed(&mut self, cx: &mut Context<Self>) {
+        placement::reread_account(cx.weak_entity(), cx);
+        if self.layer.is_some()
+            && matches!(&self.note, Some(Note::WakeRefusal(reason)) if reason.fix().is_some())
+        {
+            self.note = None;
+            cx.notify();
+        }
+        if self.draft.checkout.is_some() && self.needs_root(cx) == Some(true) {
+            self.recheck_checkout_root(cx);
+        }
     }
 }

@@ -3706,6 +3706,11 @@
       "reference": null
     },
     {
+      "golden": "launcher-refusal-opens-settings",
+      "title": "New sandbox refused after Launch for a missing SSH key, with a button to the setting the refusal names",
+      "reference": null
+    },
+    {
       "golden": "launcher-new-sandbox-setup",
       "title": "New sandbox before Tensorlake is set up, saying which setup is missing with a button to Settings",
       "reference": null
