@@ -8,4 +8,4 @@ dialogs, reconnect or switch back to the session, so a key or click meant for so
 
 The wait is 400 ms and already applied to a new request. It used to run out while the request was covered or out of
 sight. The click that brings an inactive window forward therefore no longer answers. An open approval dialog holds the
-request back even when the two don't overlap, and the request's answers are dimmed until it closes.
+request back even when the two don't overlap, and the request now says so. Its answers stay dimmed until they work.

@@ -210,6 +210,13 @@
 //! something unread. Losing any of these disarms the record ([`RenderedAsk::disarm`]), and the next uncovered frame to
 //! be shown starts over. The pick stays, since the question is still the same one.
 //!
+//! The bar looks answerable only while it is (R-N40W8, R-K1HWE). `DirectAgentView::ask_bar` draws from
+//! `DirectAgentView::ask_ready`, the same check every key and click passes, so there is no second list of reasons to
+//! fall out of step with it. The buttons are dimmed and the line of keys is blank whenever that check refuses. Only an
+//! agent approval card also gets words ([`ASK_BLOCKED_TEXT`]): it can wait for long with the bar in plain sight, while
+//! the guard is over before anyone could read a reason, and a dialog, a menu or another window speaks for itself.
+//! The guard's end is the one change nothing else would redraw for, so it brings a ticker deadline ([`AskShown`]).
+//!
 //! One scrolling box holds the complete title and, when the request is about a tool call, that call's locations and
 //! body. When even the answers need to scroll, a press can reveal a clipped answer, but only another press after
 //! presentation can send it.
@@ -397,7 +404,7 @@
 
 pub(crate) mod question_dock;
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
@@ -1185,6 +1192,7 @@ pub(crate) const ENDED_ID: &str = "direct-agent-ended";
 pub(crate) const CONNECTING_ID: &str = "direct-agent-connecting";
 pub(crate) const ASK_DETAILS_ID: &str = "direct-agent-ask-details";
 pub(crate) const ASK_KEYS_ID: &str = "direct-agent-ask-keys";
+pub(crate) const ASK_BLOCKED_ID: &str = "direct-agent-ask-blocked";
 pub(crate) const CHIP_ID: &str = "direct-agent-chip";
 pub(crate) const CHIPS_ID: &str = "direct-agent-chips";
 pub(crate) const SELECTION_ID: &str = "direct-agent-select";
@@ -1232,8 +1240,14 @@ fn row_id(component: &'static str, row: &Row) -> SharedString {
 
 /// How long a permission request must have been on screen before a key or a click answers it (see "Answering by key"
 /// in the module docs): long enough that a key or click already on its way as the request arrived, or as it changed,
-/// is not taken as an answer, short enough not to slow a user who read it.
+/// is not taken as an answer, short enough not to slow a user who read it. The request looks unanswerable until it is
+/// over (R-N40W8), so a longer guard would also make every new request look slow to become ready.
 pub(crate) const ASK_GUARD: Duration = Duration::from_millis(400);
+
+/// Why a permission request takes no answer while an agent approval card waits (R-N40W8, R-WSGMQ). The one copy of the
+/// words for the bar's line of keys, the answer buttons' hover help and the end of their accessible names. The
+/// maintainer chose them.
+pub(crate) const ASK_BLOCKED_TEXT: &str = "Answer the approval above first";
 
 /// How far, in pixels, a press must travel before it is a drag that selects rows rather than a click.
 const DRAG_SLOP: f32 = 4.;
@@ -1789,6 +1803,18 @@ struct Chip {
     path: String,
 }
 
+/// The guard's start, together with the wake-up for its end. They share a cell so that every guard has a wake-up, and
+/// one that is cut short takes its own with it: a guard left without one would leave the bar dimmed until something else
+/// redrew it (R-K1HWE).
+struct AskShown {
+    /// When the frame was shown, on the executor's clock, which the tests advance.
+    at: Instant,
+    /// Asks for a draw once [`ASK_GUARD`] has passed, since nothing else changes then and the bar would stay dimmed
+    /// (R-2HHWP). It decides nothing: [`DirectAgentView::ask_ready`] compares the clock itself, so a late wake-up only
+    /// leaves the dimmed look up a little longer.
+    _redraw: ticker::Deadline,
+}
+
 /// The action and ordered choices a key or click would answer. The guard starts over when these, the request ID or
 /// the connection change (R-N40W8, R-K1HWE). Request time is display metadata. A reconnect can lose it without
 /// changing the question, in which case the new guard must still leave a highlighted Reject where the user put it.
@@ -1813,11 +1839,11 @@ struct RenderedAsk {
     /// The primary press that began on a fully shown, eligible button of this drawing. GPUI can
     /// retain its pending click while scrolling, including from a partly clipped button.
     pressed: Option<(usize, Point<Pixels>)>,
-    /// When this drawing was first presented uncovered, on the executor's clock, which the tests advance: the guard's
-    /// start. `None` until a frame that drew it uncovered has been shown (`prompt::when_shown`), since a drawn frame
-    /// alone does not mean the user saw it (R-TS3VJ), and again after [`Self::disarm`]. The pending callback holds the
-    /// cell it is to fill, so replacing the cell is what cancels it.
-    shown_at: Rc<Cell<Option<Instant>>>,
+    /// When this drawing was first presented uncovered: the guard's start. Empty until a frame that drew it uncovered
+    /// has been shown (`prompt::when_shown`), since a drawn frame alone does not mean the user saw it (R-TS3VJ), and
+    /// again after [`Self::disarm`]. The pending callback holds the cell it is to fill, so replacing the cell cancels
+    /// it, and drops the deadline a filled cell holds.
+    shown: Rc<OnceCell<AskShown>>,
     /// The option Up and Down picked, which Enter in an empty editor answers.
     pick: usize,
 }
@@ -1831,7 +1857,7 @@ impl RenderedAsk {
     /// The pick and the scroll positions stay. It is the same question, and moving a highlighted Reject back to the
     /// Allow listed first would be worse than any guard (R-N40W8, R-K1HWE).
     fn disarm(&mut self) {
-        self.shown_at = Rc::new(Cell::new(None));
+        self.shown = Rc::default();
         for frame in self.visible.borrow_mut().iter_mut() {
             frame.clear();
         }
@@ -4365,11 +4391,16 @@ impl DirectAgentView {
     /// [`ASK_GUARD`] must have passed since presentation. A changed request must be drawn and presented again. Whether
     /// the editor holds a draft ([`Self::has_draft`]) is the caller's to ask, since Alt with a digit and clicks answer
     /// past one.
+    ///
+    /// The bar's look comes from here too ([`Self::ask_bar`]), so this must stay about the request as a whole. What
+    /// refuses a single option (one partly out of view, or one whose ID another option shares) belongs in
+    /// [`Self::answer_rendered`]: here it would dim and refuse the request's good options with it. The look is only as
+    /// fresh as the last draw, so every handler still asks for itself.
     fn ask_ready(&self, window: &Window, cx: &App) -> bool {
         let Some(ask) = &self.rendered_ask else {
             return false;
         };
-        let Some(shown_at) = ask.shown_at.get() else {
+        let Some(shown) = ask.shown.get() else {
             return false;
         };
         ask.connection == self.connection
@@ -4383,7 +4414,7 @@ impl DirectAgentView {
             && cx
                 .background_executor()
                 .now()
-                .saturating_duration_since(shown_at)
+                .saturating_duration_since(shown.at)
                 >= ASK_GUARD
     }
 
@@ -6582,9 +6613,9 @@ fn alt_digit(digit: impl std::fmt::Display) -> String {
 
 /// The ask bar's line of the keys that answer `options` now (see "Answering by key"): only the letters whose kind of
 /// option the request offers, and the digits it has options for (`1` or `1–N`, at most 9), so no hint names a key
-/// the request has no answer for. The bar hides the line while an approval card keeps every one of them from
-/// answering. With a draft (text or a completed attachment, `DirectAgentView::has_draft`), only Alt with a
-/// digit answers.
+/// the request has no answer for. It knows nothing of whether they answer yet: the bar keeps the line's room but
+/// hides it while the request takes no answer (`DirectAgentView::ask_bar`). With a draft (text or a completed
+/// attachment, `DirectAgentView::has_draft`), only Alt with a digit answers.
 fn ask_hint(options: &[PermissionOption], draft: bool) -> String {
     let count = options.len().min(9);
     let digits = match count {
@@ -8148,8 +8179,11 @@ impl DirectAgentView {
     /// cached, so this is where that cover is noticed. An approval card comes through the store, so
     /// [`Self::follow_store`] has already disarmed the bar for it.
     ///
-    /// An approval card is also the one cover that can leave the bar in plain sight, with the editor focused, for as
-    /// long as the card waits. The bar then looks unanswerable: its buttons are busy and its line of keys is hidden.
+    /// The buttons are busy and the line of keys is hidden while [`Self::ask_ready`] refuses, so a bar that would ignore
+    /// an answer never looks ready for one. An approval card is the one cover that can leave the bar in plain sight,
+    /// with the editor focused, for as long as the card waits, so then the line, the buttons' help and their names say
+    /// so ([`ASK_BLOCKED_TEXT`]). Nothing may move when the look changes, since the user may be about to click, so both
+    /// the hidden line and the buttons keep the size they have when ready.
     fn ask_bar(
         &mut self,
         wait: Option<String>,
@@ -8176,7 +8210,7 @@ impl DirectAgentView {
                 visible: Rc::new(RefCell::new(
                     ask.options.iter().map(|_| ActionFrame::default()).collect(),
                 )),
-                shown_at: Rc::new(Cell::new(None)),
+                shown: Rc::default(),
                 pick,
             });
             self.next_ask_drawing += 1;
@@ -8186,11 +8220,20 @@ impl DirectAgentView {
             self.disarm_ask();
         }
         let rendered = self.rendered_ask.as_ref()?;
-        // A redraw before the first frame is shown asks again for that same frame, which changes nothing.
-        if uncovered && rendered.shown_at.get().is_none() {
-            let shown = rendered.shown_at.clone();
+        // A redraw before the first frame is shown asks again for that same frame. The cell is already full by then,
+        // so the second callback changes nothing.
+        if uncovered && rendered.shown.get().is_none() {
+            let shown = rendered.shown.clone();
+            let view = cx.weak_entity();
             crate::prompt::when_shown(window, move |_, cx| {
-                shown.set(Some(cx.background_executor().now()));
+                shown.get_or_init(|| AskShown {
+                    // Read the clock before starting the deadline, or the draw it asks for could come just too early
+                    // for `ask_ready` and leave the bar dimmed with nothing left to redraw it.
+                    at: cx.background_executor().now(),
+                    _redraw: ticker::after(ASK_GUARD, cx, move |cx| {
+                        let _ = view.update(cx, |_, cx| cx.notify());
+                    }),
+                });
             });
         }
         let (pick, drawing) = (rendered.pick, rendered.drawing);
@@ -8198,7 +8241,7 @@ impl DirectAgentView {
         // options name Alt with a digit and no option stands out as Enter's pick.
         let draft = self.has_draft(cx);
         let card_waits = approval_card_open(cx);
-        let busy = !self.is_live() || self.answering.is_some() || card_waits;
+        let busy = !self.ask_ready(window, cx);
         let warning = tone_color(Tone::Warning);
         // Share the first title line so the wait never pushes the answers below the fold.
         // The controls' smaller type leaves the action room to wrap at maximum terminal size.
@@ -8310,15 +8353,29 @@ impl DirectAgentView {
                 + key.as_ref().map_or(px(0.), |key| {
                     compact_width(window, key.clone().into()) + px(6.)
                 });
+            // A busy button is not announced as one, so its name has to carry the reason (`Button::busy`). It is a
+            // sentence of its own because the drawn label and the width measured from it must not change.
+            let blocked_name = card_waits.then(|| {
+                HostSentence::new(format!("direct-agent-ask-blocked-{identity}"))
+                    .host(&HostText::from_host(option.label.as_str()))
+                    .text(": ")
+                    .text(ASK_BLOCKED_TEXT)
+                    .accessible_name()
+            });
             let view = cx.weak_entity();
             let primary = index == pick && !draft;
             let button = Button::new(
                 format!("{ASK_OPTION_ID}-{identity}"),
                 label,
-                HoverHelp::tooltip("Send this answer to the agent"),
+                HoverHelp::tooltip(if card_waits {
+                    ASK_BLOCKED_TEXT
+                } else {
+                    "Send this answer to the agent"
+                }),
                 Role::Button,
             )
-            // The key hint is drawn beside the label, outside the button's name: the name stays the agent's option.
+            .when_some(blocked_name, Button::accessible_name)
+            // The key hint is drawn beside the label and is no part of the button's name.
             .on_dark(true)
             .content(
                 div()
@@ -8329,7 +8386,9 @@ impl DirectAgentView {
                     .children(key.map(|key| {
                         div()
                             .flex_none()
-                            .when(!primary || busy, |key| {
+                            // Fainter than the name it stands beside, but not on a busy button: its name is the
+                            // fainter of the two there, and a key that does nothing would stand out.
+                            .when(!primary && !busy, |key| {
                                 key.text_color(theme::color(theme::DARK.fg_dim))
                             })
                             .child(key)
@@ -8409,9 +8468,25 @@ impl DirectAgentView {
                         .line_height(px(17.))
                         .pl(self.gutter())
                         .text_color(tone_color(Tone::Dim))
-                        // Hidden rather than left out, so nothing under it moves when a card comes or goes.
-                        .when(card_waits, |keys| keys.invisible())
-                        .child(hint),
+                        .relative()
+                        // Hidden rather than left out, so nothing under it moves when the keys come or go. The hint can
+                        // take two lines in a narrow pane, and that room stays too.
+                        .child(div().when(busy, |keys| keys.invisible()).child(hint))
+                        .when(card_waits, |keys| {
+                            keys.child(
+                                // Laid over the hidden keys, so its own size never counts.
+                                div()
+                                    .id(ASK_BLOCKED_ID)
+                                    .debug_selector(|| ASK_BLOCKED_ID.into())
+                                    .absolute()
+                                    .top_0()
+                                    .left(self.gutter())
+                                    .whitespace_nowrap()
+                                    .role(Role::Status)
+                                    .aria_label(ASK_BLOCKED_TEXT)
+                                    .child(ASK_BLOCKED_TEXT),
+                            )
+                        }),
                 )
                 .into_any_element(),
         )

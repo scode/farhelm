@@ -41,12 +41,12 @@ use gpui::{
 use super::transcript::{DrawerHead, FoldKey, Tone};
 use super::view::{
     ACTIVITY_CONNECTING, ACTIVITY_ENDED, ACTIVITY_FAILED, ACTIVITY_LINE_ID, ACTIVITY_LOST,
-    ACTIVITY_NOT_CONNECTED, ACTIVITY_READY, ACTIVITY_STARTING, ASK_BAR_ID, ASK_DETAILS_ID,
-    ASK_GUARD, ASK_OPTIONS_ID, ATTACHMENT_NOTE_ID, CLEAR_REFUSAL_ID, CLOSED_UNSENT_TEXT,
-    COMPOSER_ID, CONNECTING_ID, CONNECTING_TEXT, ENDED_ID, ENDED_TEXT, EXP_ID, FAILED_TEXT,
-    HandedBack, LOST_TEXT, More, NOT_READY_TEXT, NOTE_ID, REFUSAL_ID, REPLACED_UNCONFIRMED_TEXT,
-    REPLACED_UNSENT_TEXT, STATUS_ID, TRANSCRIPT_STOP_ID, UNCERTAIN_ID, UNSENT_TEXT, VIEW_ID,
-    elapsed,
+    ACTIVITY_NOT_CONNECTED, ACTIVITY_READY, ACTIVITY_STARTING, ASK_BAR_ID, ASK_BLOCKED_ID,
+    ASK_BLOCKED_TEXT, ASK_DETAILS_ID, ASK_GUARD, ASK_KEYS_ID, ASK_OPTIONS_ID, ATTACHMENT_NOTE_ID,
+    CLEAR_REFUSAL_ID, CLOSED_UNSENT_TEXT, COMPOSER_ID, CONNECTING_ID, CONNECTING_TEXT, ENDED_ID,
+    ENDED_TEXT, EXP_ID, FAILED_TEXT, HandedBack, LOST_TEXT, More, NOT_READY_TEXT, NOTE_ID,
+    REFUSAL_ID, REPLACED_UNCONFIRMED_TEXT, REPLACED_UNSENT_TEXT, STATUS_ID, TRANSCRIPT_STOP_ID,
+    UNCERTAIN_ID, UNSENT_TEXT, VIEW_ID, elapsed,
 };
 use super::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
 use crate::session::Connection;
@@ -5578,6 +5578,17 @@ pub(crate) fn option_node(nodes: &[gpui::DriverNode], index: usize) -> &gpui::Dr
         .unwrap_or_else(|| panic!("missing answer {index}"))
 }
 
+/// How the ask bar presents its request as a whole ([`Harness::ask_look`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AskLook {
+    /// Every answer takes a press and the line names the keys that answer.
+    Ready,
+    /// No answer takes a press and the line is blank.
+    Dimmed,
+    /// No answer takes a press and the line says to answer the approval above first.
+    Blocked,
+}
+
 impl Harness<'_> {
     /// A normal press presents the button first. Tests racing presentation dispatch input directly.
     fn click_option(&mut self, index: usize) {
@@ -5586,6 +5597,40 @@ impl Harness<'_> {
         let button = option_node(&frame, index);
         assert_eq!(button.visible_bounds, button.bounds);
         self.click_at(button.bounds.center());
+    }
+
+    /// The bar's look in the frame drawn last. This asks for no frame of its own, so a look that changed did so because
+    /// the app redrew it. Panics on a mixture, such as one answer dimmed beside another that isn't, since the look
+    /// belongs to the request as a whole (R-N40W8).
+    fn ask_look(&mut self) -> AskLook {
+        // The first call turns the window's driver record on, which draws once.
+        self.cx.update(|window, _| window.set_driver_enabled(true));
+        settle(self.cx);
+        let nodes = self.cx.update(|window, _| window.driver_nodes().to_vec());
+        let takes_a_press: Vec<bool> = nodes
+            .iter()
+            .filter(|node| {
+                node.role == Some(gpui::Role::Button)
+                    && node
+                        .element_id
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with(super::view::ASK_OPTION_ID))
+            })
+            .map(|node| node.flags.click)
+            .collect();
+        let keys: Vec<String> = crate::session_list::tests::texts_within(&nodes, ASK_KEYS_ID)
+            .into_iter()
+            .map(|text| text.text.to_string())
+            .collect();
+        let all = |wanted: bool| {
+            !takes_a_press.is_empty() && takes_a_press.iter().all(|&takes| takes == wanted)
+        };
+        match keys.as_slice() {
+            [] if all(false) => AskLook::Dimmed,
+            [words] if words == ASK_BLOCKED_TEXT && all(false) => AskLook::Blocked,
+            [first, ..] if first != ASK_BLOCKED_TEXT && all(true) => AskLook::Ready,
+            _ => panic!("a mixed look: answers {takes_a_press:?}, keys {keys:?}"),
+        }
     }
 }
 
@@ -6503,12 +6548,14 @@ impl Harness<'_> {
     }
 
     /// With an answerable request back in view and no frame shown since, `key` must do nothing until a whole
-    /// [`ASK_GUARD`] has passed from the frame that shows it, and must then send `option`.
+    /// [`ASK_GUARD`] has passed from the frame that shows it, and must then send `option`. The bar is dimmed for just as
+    /// long, and the clock alone ends that: the last look is taken before the key that answers.
     fn answers_only_after_a_new_guard(&mut self, key: &'static str, option: &str) {
         assert!(
             test_support::drawn(self.cx, ASK_BAR_ID),
             "the premise: the bar is drawn again"
         );
+        assert_eq!(self.ask_look(), AskLook::Dimmed, "drawn, not yet shown");
         keyboard(self, key, false);
         assert!(
             self.sent().is_empty(),
@@ -6520,7 +6567,9 @@ impl Harness<'_> {
         advance(self.cx, ASK_GUARD - Duration::from_millis(1));
         keyboard(self, key, false);
         assert!(self.sent().is_empty(), "the guard runs its full length");
+        assert_eq!(self.ask_look(), AskLook::Dimmed, "for the whole guard");
         advance(self.cx, Duration::from_millis(1));
+        assert_eq!(self.ask_look(), AskLook::Ready, "the guard is over");
         keyboard(self, key, false);
         assert_eq!(self.sent(), [answered("r1", option)]);
     }
@@ -6549,6 +6598,7 @@ fn open_empty_dialog(window: &mut Window, cx: &mut gpui::App) -> crate::layers::
 ///
 /// A request the user already read past its guard, with the second answer highlighted, is covered and uncovered. Enter
 /// must wait out a new guard and then send the highlighted answer, so the cover restarted the guard and kept the pick.
+/// The covered bar, where it is drawn at all, is dimmed, and names the reason only for an approval card.
 ///
 /// A request that arrives while covered waits there for longer than the guard. `y` must still wait out a whole guard
 /// from the frame that first shows it uncovered.
@@ -6564,8 +6614,17 @@ fn a_cover_restarts_the_guard(cx: &mut TestAppContext, cover: Cover) {
     h.choose();
     advance(h.cx, ASK_GUARD);
     keyboard(&mut h, "down", false);
+    assert_eq!(h.ask_look(), AskLook::Ready, "the premise: past its guard");
     let uncover = h.cover(cover);
     advance(h.cx, ASK_GUARD * 2);
+    match cover {
+        // A hidden surface draws nothing to look at.
+        Cover::Tab => {}
+        Cover::ApprovalCard => assert_eq!(h.ask_look(), AskLook::Blocked),
+        Cover::Veil | Cover::Dialog | Cover::Inactive | Cover::PinnedInactive => {
+            assert_eq!(h.ask_look(), AskLook::Dimmed)
+        }
+    }
     uncover(&mut h);
     h.answers_only_after_a_new_guard("enter", "o-always");
     app.quit();
@@ -6877,9 +6936,11 @@ fn a_click_or_key_on_the_frame_before_an_approval_card_draws_answers_nothing(
 /// clicks, so the clicks alone would pass with this check gone. The test asks the view what counts as read too.
 ///
 /// Spec: in a pane too short for all the answers, the last one is scrolled into view, shown, and past the guard, and
-/// counts as read. With an approval card waiting it doesn't, however many frames are shown. Once the card goes, the
-/// answer is still in view, so the scroll position was kept, but it counts as read only when the uncovered bar has been
-/// shown, not when it is drawn. A click on it sends nothing until then, nor inside the guard after it, and then answers.
+/// counts as read. All the answers look answerable then, the ones scrolled out of view included, since the look goes by
+/// the request as a whole (R-N40W8). With an approval card waiting the last answer doesn't count as read, however many
+/// frames are shown. Once the card goes, the answer is still in view, so the scroll position was kept, but it counts as
+/// read only when the uncovered bar has been shown, not when it is drawn. A click on it sends nothing until then, nor
+/// inside the guard after it, and then answers.
 #[test]
 fn an_approval_card_resets_per_option_visibility() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -6891,6 +6952,11 @@ fn an_approval_card_resets_per_option_visibility() {
         h.wheel_answers(-10_000.);
         advance(h.cx, ASK_GUARD);
         assert!(h.option_read(23), "the premise: the last answer was shown");
+        assert_eq!(
+            h.ask_look(),
+            AskLook::Ready,
+            "answers scrolled out of view look like the others"
+        );
         let uncover = h.cover(Cover::ApprovalCard);
         advance(h.cx, ASK_GUARD * 2);
         h.present();
@@ -6922,33 +6988,41 @@ fn an_approval_card_resets_per_option_visibility() {
 }
 
 /// Why: a waiting card usually leaves the ask bar in plain sight and the editor focused, for as long as the user takes
-/// over the card. A bar that still offered its keys and buttons then would look broken, and the keys it named would type
-/// into the editor or walk the prompt history instead (R-K1HWE).
+/// over the card. A bar that still offered its keys and buttons then would look broken, since the keys it named would
+/// type into the editor or walk the prompt history instead. A dimmed bar alone doesn't say what to do about it, so the
+/// line, the answers' help and their names do (R-N40W8, R-K1HWE).
 ///
-/// Spec: with a request past its guard, the bar draws its line of keys and its answers take a press. While an approval
-/// card waits the line of keys draws no text and the answers take no press, and the line and the editor under it keep
-/// their places. Once the card goes the bar is as it was.
+/// Spec: with a request past its guard, the bar draws its line of keys, and its answers take a press, are named for
+/// themselves and say in their help that they send the answer. While an approval card waits, the line says to answer the
+/// approval above first, as status text assistive technology can read. The answers take no press, their help shown from
+/// then on says the same, and their names are their own followed by the same words. The name drawn on each does not
+/// change. A keyboard's `y` answers nothing and goes on to the editor, where typing works. Once the card goes and the
+/// guard has passed, the bar is as it was.
 #[gpui::test]
 fn the_ask_bar_offers_no_answers_while_an_approval_card_waits(cx: &mut TestAppContext) {
     use crate::approvals::region_tests::waiting;
-    use crate::session_list::tests::texts_within;
+    use crate::session_list::tests::within;
 
-    /// What the bar offers and where: the painted line of keys, whether the first answer takes a press, and the bounds
-    /// of the line and the editor.
-    fn offered(h: &mut Harness<'_>) -> (String, bool, [gpui::Bounds<gpui::Pixels>; 2]) {
+    /// The first answer's drawn text, its accessible name and its hover help, shown afresh.
+    fn first_answer(h: &mut Harness<'_>) -> (Vec<String>, String, String) {
+        // A tooltip already showing keeps its words (R-KYSGE), so leave the button before resting on it.
+        h.rest_on(gpui::point(px(1.), px(1.)));
+        advance(h.cx, Duration::from_secs(1));
+        assert!(!h.tooltip_shown(), "the premise: no help is showing");
         let nodes = test_support::frame(h.cx);
-        let keys = texts_within(&nodes, super::view::ASK_KEYS_ID)
+        let answer = option_node(&nodes, 0);
+        let id = answer.element_id.as_deref().expect("the answer has an ID");
+        let drawn = within(&nodes, id)
             .into_iter()
-            .map(|text| text.text.to_string())
+            .flat_map(|node| node.texts.iter().map(|text| text.text.to_string()))
             .collect();
-        (
-            keys,
-            option_node(&nodes, 0).flags.click,
-            [
-                node_bounds(&nodes, super::view::ASK_KEYS_ID),
-                node_bounds(&nodes, COMPOSER_ID),
-            ],
-        )
+        let name = answer.label.as_ref().expect("the answer has a name");
+        h.rest_on(answer.bounds.center());
+        advance(h.cx, crate::layers::HOVER_DELAY);
+        let help =
+            h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+                .expect("the answer's help shows");
+        (drawn, name.to_string(), help.text.to_string())
     }
 
     let mut h = harness_with(cx, vec![waiting(&[])]);
@@ -6959,17 +7033,203 @@ fn the_ask_bar_offers_no_answers_while_an_approval_card_waits(cx: &mut TestAppCo
     ));
     h.choose();
     advance(h.cx, ASK_GUARD);
-    h.present();
-    let before = offered(&mut h);
-    assert!(
-        before.0.contains("y allow") && before.1,
-        "the premise: the bar offers its answers: {before:?}"
-    );
+    assert_eq!(h.ask_look(), AskLook::Ready);
+    let before = first_answer(&mut h);
+    assert_eq!(before.1, "Allow once");
+    assert_eq!(before.2, "Send this answer to the agent");
+
     let uncover = h.cover(Cover::ApprovalCard);
-    assert_eq!(offered(&mut h), (String::new(), false, before.2));
+    assert_eq!(h.ask_look(), AskLook::Blocked);
+    let nodes = test_support::frame(h.cx);
+    let line = nodes
+        .iter()
+        .find(|node| node.element_id.as_deref() == Some(ASK_BLOCKED_ID))
+        .expect("the reason is a node of its own");
+    assert_eq!(line.role, Some(gpui::Role::Status));
+    assert_eq!(line.label.as_deref(), Some(ASK_BLOCKED_TEXT));
+    assert_eq!(
+        first_answer(&mut h),
+        (
+            before.0.clone(),
+            format!("Allow once: {ASK_BLOCKED_TEXT}"),
+            ASK_BLOCKED_TEXT.to_owned(),
+        )
+    );
+    assert!(
+        keyboard(&mut h, "y", false),
+        "the key goes on to the editor"
+    );
+    h.type_in("y");
+    assert_eq!(
+        h.read(|view, cx| view.composer_state().unwrap().text(cx)),
+        "y"
+    );
+    assert!(h.sent().is_empty());
+    keys(h.cx, "backspace");
+
     uncover(&mut h);
     h.present();
-    assert_eq!(offered(&mut h), before);
+    advance(h.cx, ASK_GUARD);
+    assert_eq!(h.ask_look(), AskLook::Ready);
+    assert_eq!(first_answer(&mut h), before);
+}
+
+/// Why: an answer's label is the agent's text, and the reason joins it in one name. Joined carelessly, a control or
+/// direction-changing character in the label could hide or reorder the app's words after it (R-TVR0D, R-67S0N).
+///
+/// Spec: with an approval card waiting, an answer labelled with a right-to-left override and a bell is named by its
+/// label with both spelled out, then the reason.
+#[gpui::test]
+fn a_held_back_answers_name_keeps_its_label_escaped(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+    let mut h = harness_with(cx, vec![waiting(&[])]);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![ask_offering(
+            "r1",
+            "Run make",
+            &[(
+                "o-once",
+                "Allow\u{202e}ti\u{7}",
+                PermissionOptionKind::AllowOnce,
+            )],
+        )],
+    ));
+    h.approvals(&["card"], &[]);
+    h.present();
+    let nodes = test_support::frame(h.cx);
+    assert_eq!(
+        option_node(&nodes, 0).label.as_deref(),
+        Some(format!("Allow<U+202E>ti<U+0007>: {ASK_BLOCKED_TEXT}").as_str())
+    );
+}
+
+/// Why: a new request ignores answers until its guard is over, and used to look ready meanwhile. Nothing else happens
+/// when the guard ends, so without a wake-up of its own the bar would stay dimmed until the next key, pointer movement or
+/// output (R-N40W8, R-K1HWE).
+///
+/// Spec: a request arriving in an open session is dimmed when drawn, when shown and until 1 ms before its guard is
+/// over. Then, with nothing but the clock moving, it looks answerable, and `y` answers it. With that answer on its way
+/// the bar is dimmed again.
+#[gpui::test]
+fn a_new_request_looks_answerable_only_once_its_guard_is_over(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r1", None,
+    )));
+    h.answers_only_after_a_new_guard("y", "o-once");
+    assert_eq!(h.ask_look(), AskLook::Dimmed, "an answer is on its way");
+}
+
+/// Why: a request can be replaced, or covered and uncovered, inside its guard. The bar must then stay dimmed for the
+/// whole of the newer guard, and that guard needs a wake-up of its own, since the first one's went with it (R-K1HWE).
+///
+/// Spec: halfway through a request's guard it is resolved and another arrives, or an approval card comes and goes. The
+/// bar is still dimmed when the first guard would have ended, and until 1 ms before a whole guard has passed since the
+/// bar was shown again. Then the clock alone makes it look answerable.
+#[gpui::test]
+fn a_guard_cut_short_does_not_end_the_next_ones_dimmed_look(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::waiting;
+    for replaced in [true, false] {
+        let mut app = cx.new_app();
+        let mut h = harness_with(&mut app, vec![waiting(&[])]);
+        h.attach(snapshot(
+            Vec::new(),
+            turn_one(),
+            vec![three_way_ask("r1", None)],
+        ));
+        advance(h.cx, ASK_GUARD / 2);
+        if replaced {
+            h.send(resolved("r1", "o-no"));
+            h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+                "r2", None,
+            )));
+        } else {
+            h.approvals(&["card"], &[]);
+            assert_eq!(h.ask_look(), AskLook::Blocked);
+            h.approvals(&[], &["card"]);
+        }
+        test_support::show_next_frame(h.cx);
+        assert_eq!(h.ask_look(), AskLook::Dimmed, "replaced {replaced}");
+        advance(h.cx, ASK_GUARD / 2);
+        assert_eq!(h.ask_look(), AskLook::Dimmed, "replaced {replaced}");
+        advance(h.cx, ASK_GUARD / 2 - Duration::from_millis(1));
+        assert_eq!(h.ask_look(), AskLook::Dimmed, "replaced {replaced}");
+        advance(h.cx, Duration::from_millis(1));
+        assert_eq!(h.ask_look(), AskLook::Ready, "replaced {replaced}");
+        app.quit();
+    }
+}
+
+/// Why: the look changes under the user's pointer, 0.4 s after every request and whenever a card comes or goes. If an
+/// answer moved then, a click aimed at one could land on another (R-N40W8, R-F20D9). A narrow pane is where the line of
+/// keys wraps, so its room differs from the reason's.
+///
+/// Spec: in a wide pane and in the 320 px one, with real text widths, the bar, each answer, the line of keys and the
+/// editor have the same bounds while dimmed, ready and held back by an approval card. The reason stays inside the line of
+/// keys and is one line in both panes, while in the narrow one the keys take more.
+#[test]
+fn nothing_moves_when_the_ask_bars_look_changes() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        use crate::approvals::region_tests::waiting;
+        let mut one_line = None;
+        for narrow in [false, true] {
+            let mut app = cx.new_app();
+            let mut h = harness_with(&mut app, vec![waiting(&[])]);
+            h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+            h.choose();
+            if narrow {
+                h.minimum_pane();
+            }
+            h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+                "r1", None,
+            )));
+            h.present();
+            let mut places = Vec::new();
+            let mut place = |h: &mut Harness<'_>, look| {
+                assert_eq!(h.ask_look(), look, "narrow {narrow}");
+                let nodes = test_support::frame(h.cx);
+                let mut bounds = [ASK_BAR_ID, ASK_OPTIONS_ID, ASK_KEYS_ID, COMPOSER_ID]
+                    .map(|id| node_bounds(&nodes, id))
+                    .to_vec();
+                bounds.extend([0, 1, 2].map(|index| option_node(&nodes, index).bounds));
+                places.push(bounds);
+                nodes
+            };
+            place(&mut h, AskLook::Dimmed);
+            advance(h.cx, ASK_GUARD);
+            place(&mut h, AskLook::Ready);
+            h.approvals(&["card"], &[]);
+            h.present();
+            let nodes = place(&mut h, AskLook::Blocked);
+            assert!(
+                places.iter().all(|bounds| bounds == &places[0]),
+                "narrow {narrow}: {places:#?}"
+            );
+            let line = node_bounds(&nodes, ASK_KEYS_ID);
+            let reason = node_bounds(&nodes, ASK_BLOCKED_ID);
+            assert_eq!(
+                line.intersect(&reason),
+                reason,
+                "the reason fits the line's room"
+            );
+            assert_eq!(
+                line.size.height > reason.size.height,
+                narrow,
+                "the premise: only the narrow pane wraps the keys"
+            );
+            // The wide pane's keys are one line, and the reason is no taller there. That gives the height to expect.
+            assert_eq!(
+                reason.size.height,
+                *one_line.get_or_insert(line.size.height),
+                "narrow {narrow}: the reason is one line"
+            );
+            app.quit();
+        }
+    });
 }
 
 /// Why: the notice that an approval was answered too late stands where the cards do and stays until it is dismissed. It
@@ -7090,9 +7350,10 @@ fn the_slash_menu_leaves_the_guard_alone(cx: &mut TestAppContext) {
 /// choice must do nothing, and the request's history line must name the request the bar showed (R-N40W8).
 ///
 /// Spec: `r1` "Run make" waits, and a second `r1` with another title arrives; past [`ASK_GUARD`] the bar still shows
-/// "Run make", and Enter and a click on its first answer send nothing. Resolving `r1` leaves `asked: Run make →
-/// Reject`. Then `r2` offers two answers under `o-x` and a third, `o-never`: past its guard, Enter on the first and a
-/// click on the second send nothing, and a click on the third answers with `o-never`.
+/// "Run make", dimmed, and Enter and a click on its first answer send nothing. Resolving `r1` leaves `asked: Run make →
+/// Reject`. Then `r2` offers two answers under `o-x` and a third, `o-never`: past its guard the bar looks answerable, as
+/// the request is, Enter on the first and a click on the second send nothing, and a click on the third answers with
+/// `o-never`.
 #[gpui::test]
 fn ambiguous_requests_and_answers_send_nothing(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -7110,6 +7371,11 @@ fn ambiguous_requests_and_answers_send_nothing(cx: &mut TestAppContext) {
     advance(h.cx, ASK_GUARD);
     let (_, labels) = h.painted();
     assert!(labels.iter().any(|label| label == "Run make"), "{labels:?}");
+    assert_eq!(
+        h.ask_look(),
+        AskLook::Dimmed,
+        "neither request can be answered"
+    );
     keys(h.cx, "enter");
     h.click_option(0);
     assert!(
@@ -7142,6 +7408,7 @@ fn ambiguous_requests_and_answers_send_nothing(cx: &mut TestAppContext) {
         option_node(&duplicate, 0).element_id,
         option_node(&duplicate, 1).element_id
     );
+    assert_eq!(h.ask_look(), AskLook::Ready, "the third answer still works");
     keys(h.cx, "enter");
     h.click_option(1);
     assert!(
@@ -12385,8 +12652,8 @@ fn a_drawers_head_says_what_a_click_does(cx: &mut TestAppContext) {
 /// Why: the ask bar's key line is how the user learns which keys answer; naming a key whose kind of option the request
 /// does not offer, or a digit past its options, promises an answer that does nothing.
 ///
-/// Spec: a request offering Allow once and Reject once says `y allow · n reject · 1–2, or ↑↓ then Enter` with the
-/// editor empty, and the Alt chord for `1–2` with a draft typed.
+/// Spec: past its guard, a request offering Allow once and Reject once says `y allow · n reject · 1–2, or ↑↓ then
+/// Enter` with the editor empty, and the Alt chord for `1–2` with a draft typed.
 #[gpui::test]
 fn the_ask_bar_names_only_the_keys_that_answer(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -12394,6 +12661,7 @@ fn the_ask_bar_names_only_the_keys_that_answer(cx: &mut TestAppContext) {
     ask.options.remove(1);
     h.attach(snapshot(Vec::new(), turn_one(), vec![ask]));
     h.choose();
+    advance(h.cx, ASK_GUARD);
     let (texts, _) = h.painted();
     assert!(
         texts
@@ -17051,7 +17319,7 @@ fn startup_ask(mode: Option<Recording>) {
         for id in [
             ASK_DETAILS_ID,
             ASK_OPTIONS_ID,
-            super::view::ASK_KEYS_ID,
+            ASK_KEYS_ID,
             ATTACHMENT_NOTE_ROW_ID,
             CLEAR_REFUSAL_ID,
             CHIPS_ID,
@@ -17424,12 +17692,7 @@ fn many_upload_failures_leave_a_long_draft_and_a_request_their_room() {
         assert!(h.has_element(ASK_BAR_ID), "the premise: the request is up");
         let frame = test_support::frame(h.cx);
         let answers = [0, 1, 2].map(|i| option_node(&frame, i).element_id.as_deref().unwrap());
-        let mut rows = vec![
-            COMPOSER_ID,
-            ASK_BAR_ID,
-            ASK_DETAILS_ID,
-            super::view::ASK_KEYS_ID,
-        ];
+        let mut rows = vec![COMPOSER_ID, ASK_BAR_ID, ASK_DETAILS_ID, ASK_KEYS_ID];
         rows.extend(answers);
         let asking = h.assert_prompt_area_fits(&rows);
         assert_strip_in_its_slot(drafting);
@@ -29488,7 +29751,7 @@ fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes(
                 .find(|node| node.label.as_deref() == Some(WRAPPING_ASK_TITLE))
                 .expect("the full request title");
             let details = bounds(ASK_DETAILS_ID);
-            let hint = bounds(super::view::ASK_KEYS_ID);
+            let hint = bounds(ASK_KEYS_ID);
             let answers = [0, 1, 2].map(|i| {
                 let answer = option_node(nodes, i);
                 assert_eq!(answer.bounds, answer.visible_bounds);
