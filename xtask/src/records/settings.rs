@@ -61,7 +61,7 @@ const MAX_BOATS: u32 = 32;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BoatSize {
-    /// What `scripts/boat/boat-tests.ts` uses when it is given no `--type`.
+    /// What `kd boatpool open` uses when it is given no `--type`.
     #[default]
     Large,
     /// Needs a bigger boat.dev plan than `Large`. Nothing here checks the account: boat refuses the start instead.

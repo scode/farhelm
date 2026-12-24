@@ -1,20 +1,15 @@
 #!/bin/bash
-# Run the GPUI app's end-to-end suites on a bootstrapped boat sandbox, against binaries built on the development machine
-# (`boat-tests.ts gui` builds them the way `scripts/gui-agent.py start` would and unpacks them into the tree at the
-# development machine's own absolute path, so the scripts find them where `cargo metadata` says the target directory
-# is). Each suite runs through the recorder with `--no-build`, one after the other: each starts its own headless Mutter
-# and app, and both render with lavapipe, which is CPU-bound.
+# Run the GPUI app's end-to-end suites on a boat, against binaries built on the development machine (`boat-tests.ts gui`
+# builds them the way `scripts/gui-agent.py start` would and unpacks them into the tree at the development machine's own
+# absolute path, so the scripts find them where `cargo metadata` says the target directory is). Each suite runs through
+# the recorder with `--no-build`, one after the other: each starts its own headless Mutter and app, and both render with
+# lavapipe, which is CPU-bound.
 #
 # Usage: run-gui.sh <checkout> <suite>... where a suite is `smoke` (scripts/gui-e2e-smoke.py) or `lifecycle`
 # (scripts/gui-lifecycle.py). Writes /home/user/out/gui/summary.txt and one console log per suite.
 set -u
-# Boat's exec hands every command the ambient capability CAP_DAC_READ_SEARCH (observed 2026-11-13 and 2026-11-17), so
-# the unprivileged `user` reads files whose mode forbids it. Re-exec once without inheritable or ambient capabilities,
-# as an ordinary login would run, so nothing in a run can lean on that.
-if [ -z "${BOAT_CAPS_DROPPED:-}" ] && ! grep -qE '^CapAmb:[[:space:]]*0+$' /proc/self/status; then
-  export BOAT_CAPS_DROPPED=1
-  exec setpriv --inh-caps=-all --ambient-caps=-all bash "$0" "$@"
-fi
+# Also refuses to go on when this is not a boat.
+bash "$(dirname "$0")/clean.sh" || exit 1
 M=$1; shift
 OUT=/home/user/out/gui
 mkdir -p "$OUT"

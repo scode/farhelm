@@ -1,21 +1,17 @@
 #!/bin/bash
-# Capture the docs website's screenshots on a bootstrapped boat sandbox, against binaries built on the development
-# machine and unpacked at its own absolute path (`boat-tests.ts docs`, which ships them as `gui` does). A capture runs
-# the whole staged fleet and the app under software rendering, CPU-bound work that a shared development machine under
-# load starves until the capture's idle waits time out; a sandbox gives it cores of its own.
+# Capture the docs website's screenshots on a boat, against binaries built on the development machine and unpacked at
+# its own absolute path (`boat-tests.ts docs`, which ships them as `gui` does). A capture runs the whole staged fleet
+# and the app under software rendering, CPU-bound work that a shared development machine under load starves until the
+# capture's idle waits time out; a sandbox gives it cores of its own.
 #
-# Usage: run-docs.sh <checkout> <shipped|build> [<page[/shot]>...]. `shipped` runs the binaries the development machine sent;
-# `build` has the capture build them here first, which is what lets a full capture write its publishable record
-# (`capture.json`), since the capture then vouches for binaries built from the shipped source. With selectors, one
-# draft capture for the whole share; without, the full capture. Writes /home/user/out/docs/summary.txt, docs.log,
-# and shots.tar.gz holding the captured PNGs and, when the run could write one, the full capture's record.
+# Usage: run-docs.sh <checkout> <shipped|build> [<page[/shot]>...]. `shipped` runs the binaries the development machine
+# sent; `build` has the capture build them here first, which is what lets a full capture write its publishable record
+# (`capture.json`), since the capture then vouches for binaries built from the shipped source. With selectors, one draft
+# capture for the whole share; without, the full capture. Writes /home/user/out/docs/summary.txt, docs.log, and
+# shots.tar.gz holding the captured PNGs and, when the run could write one, the full capture's record.
 set -u
-# As in run-gui.sh: drop the ambient capability boat's exec hands every command, so a run sees an ordinary login's
-# permissions.
-if [ -z "${BOAT_CAPS_DROPPED:-}" ] && ! grep -qE '^CapAmb:[[:space:]]*0+$' /proc/self/status; then
-  export BOAT_CAPS_DROPPED=1
-  exec setpriv --inh-caps=-all --ambient-caps=-all bash "$0" "$@"
-fi
+# Also refuses to go on when this is not a boat.
+bash "$(dirname "$0")/clean.sh" || exit 1
 M=$1
 MODE=$2
 shift 2
@@ -58,7 +54,7 @@ sudo -n -u fhshots env -i HOME=/home/fhshots USER=fhshots LOGNAME=fhshots LANG=C
   RUSTUP_HOME=/usr/local/rustup XDG_RUNTIME_DIR="/run/user/$uid" \
   DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" "${docs[@]}" >"$OUT/docs.log" 2>&1
 code=$?
-# Hand the tree back, so the next run's reset can replace it.
+# Hand the tree back to `user`, as whom kd syncs into it next.
 sudo -n chown -R user:user "$M"
 {
   echo "docs-screenshots: exit $code"

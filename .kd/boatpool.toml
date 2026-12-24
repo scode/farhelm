@@ -1,0 +1,42 @@
+# What `kd boatpool exec` prepares on a boat for this repository, once per boat and again when this list or the script
+# changes. `.agents/boat.md` describes how boats are used here.
+#
+# There is no `min_free_gb` on purpose: kd would refuse a command on a full disk before `scripts/boat/on-boat.sh` gets
+# the chance to make room.
+setup = "scripts/boat/sandbox/setup.sh"
+packages = [
+  # Rootless Podman, for the real environment Rust test (`podman_environments`).
+  "podman",
+  "uidmap",
+  "passt",
+  "slirp4netns",
+  "fuse-overlayfs",
+  # The one Rust test that starts a real tmux server prints SKIPPED and passes without it, which is lost coverage.
+  "tmux",
+  # The GPUI app runs: a private headless Mutter, a session bus and Mesa's software renderer.
+  "mutter",
+  "dbus-user-session",
+  "mesa-vulkan-drivers",
+  "libegl-mesa0",
+  "libxkbcommon0",
+  "libfontconfig1",
+  # Draws the docs screenshots' callouts onto their captures (`scripts/docs_callouts.py`).
+  "librsvg2-bin",
+  # Symbols agents print that the app's bundled fonts lack (`●` from DejaVu, `⎿` from FreeMono). The image has no
+  # fallback fonts, so a docs capture would draw them as empty boxes.
+  "fonts-dejavu-core",
+  "fonts-freefont-ttf",
+  # The GPUI app's build packages, plus GIO's for the desktop app and xkbcommon's X11 part.
+  "build-essential",
+  "pkg-config",
+  "libfontconfig-dev",
+  "libfreetype-dev",
+  "libxkbcommon-dev",
+  "libxkbcommon-x11-dev",
+  "libxcb1-dev",
+  "libglib2.0-dev",
+  # The Podman test payload builder's prerequisites, for a workspace test run built on the boat.
+  "musl-tools",
+  "file",
+  "binutils",
+]

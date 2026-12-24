@@ -1126,9 +1126,6 @@ consequences.
   AcpState::meta (and restored plan) has no byte budget live or on restore, letting large advertised settings push
   checkpoints past CHECKPOINT_BUDGET (wiping transcript) or MAX_CHECKPOINT (bricking the runtime).
 
-- [`trailing-boat-tests-renew-toctou-usable-members.md`](trailing-boat-tests-renew-toctou-usable-members.md) —
-  boat-tests.ts runRenew does not re-check usable members under the second pool lock.
-
 - [`trailing-bounded-cmd-ended-skips-kill-group.md`](trailing-bounded-cmd-ended-skips-kill-group.md) —
   run_until_answered leaves same-group descendants running when the probe exits without answering.
 
