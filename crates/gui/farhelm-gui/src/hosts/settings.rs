@@ -1,5 +1,6 @@
 //! The host settings dialog: one host's connection, identity mark, checkout folder, permissions and, on an ordinary SSH
-//! host, its credentials and outbound tunnels. Open it from the host's actions menu.
+//! host, its credentials and outbound tunnels. Open it from the host's actions menu, or from the button beside a
+//! message about a changed identity ([`settings_button`]).
 //!
 //! R-G8CKR and R-MQYRV (every host's settings dialog, its destination, alias, identity appearance and Checkouts
 //! section), `CONTRACT/checkouts.md` (a host's own checkout folder), `CONTRACT/agent-cli-approvals.md` (the
@@ -161,8 +162,9 @@ const CLOSE_HELP: &str = "Close host settings";
 /// The appearance picker's name for [`Refused`], the stem of its line ids (`-error`, `-busy`).
 const APPEARANCE: &str = "host-settings-appearance";
 
-/// Open host `host`'s settings dialog on top of everything else in `window`: the entry point the host menu's Settings
-/// calls. `opener` is the control the user opened it from (the menu's toggle), which the dialog names
+/// Open host `host`'s settings dialog on top of everything else in `window`: the entry point that the host menu's Settings
+/// and [`settings_button`] call. `opener` is the control the user opened it from (the menu's toggle, for the button in a
+/// Hosts row too, or the button itself on a session's card), which the dialog names
 /// ([`ReturnTo::Control`]); closing returns focus to it only when it held focus as the dialog opened, and otherwise to
 /// what did (R-DK175), so after a macOS click on the toggle focus goes back to whatever held it before the menu opened.
 /// `mark` is the [`Mark`] taken in the handler of the user's action.
@@ -215,6 +217,48 @@ pub fn open_settings(
     #[cfg(test)]
     layers::record_opened(&dialog, cx);
     Some(layer)
+}
+
+/// A button that opens host `host`'s settings, to put beside a message whose remedy is there (R-9BKQW,
+/// [`phase::fixed_in_settings`]). The dialog opens on the SSH destination's Edit, which is what such a message asks for.
+/// `opener` is as in [`open_settings`].
+///
+/// Its help shows at the sidebar's edge, as for a Hosts row's Update and menu buttons (R-WN3S5). The card over a session
+/// asks for it below instead (R-RKT1Z).
+///
+/// `busy` says that the host has work in flight or a run going on ([`busy`]). The button is greyed then, as the host
+/// menu's Settings is, so that a host's settings never change under its own setup or Update.
+pub(crate) fn settings_button(
+    id: impl Into<SharedString>,
+    host: i64,
+    opener: &FocusHandle,
+    busy: bool,
+) -> Button {
+    let opener = opener.clone();
+    let help = if busy {
+        "Wait for the current work on this host to finish"
+    } else {
+        "Fix this host's SSH destination"
+    };
+    Button::new(
+        id,
+        "Open Host settings",
+        HoverHelp::tooltip(help).ring_radius(metrics::RADIUS_SM - px(1.)),
+        Role::Button,
+    )
+    .tier(Tier::Neutral)
+    .compact()
+    .disabled(busy)
+    .on_click(move |_, window, cx| {
+        let mark = Mark::take(cx);
+        let _ = open_settings(host, &opener, &mark, window, cx);
+    })
+}
+
+/// Whether host `host`'s menu greys its Settings now, for a [`settings_button`] outside the Hosts panel. `false` for a
+/// host the registry does not list: nothing is known to run on it, and a press finds that out and opens nothing.
+pub(crate) fn busy(host: i64, cx: &App) -> bool {
+    super::menu::current(host, cx).is_some_and(|(_, offered)| !offered.settings_enabled)
 }
 
 /// Start the same route edit the host settings switch sends so the golden can show a server refusal.

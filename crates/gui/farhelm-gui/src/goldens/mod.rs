@@ -1412,7 +1412,7 @@ static SCENES: &[Scene] = &[
     },
     Scene {
         name: "session-unavailable",
-        size: (1036., 348.),
+        size: (1548., 348.),
         draw: session_unavailable_cards,
         setup: no_setup,
     },

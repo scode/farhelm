@@ -2711,7 +2711,7 @@
     },
     {
       "golden": "session-unavailable",
-      "title": "The unavailable card over the terminal area of a session whose host cannot be reached, with the band above it holding the last-known status and age: a running session on a host that does not answer, and an exited one on a host that needs an update",
+      "title": "The unavailable card over the terminal area of a session whose host cannot be reached, with the band above it holding the last-known status and age: a running session on a host that does not answer, an exited one on a host that needs an update, and a running one on a host that reports another identity, with its button to Host settings",
       "reference": "session-unavailable"
     },
     {
