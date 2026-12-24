@@ -140,7 +140,7 @@ pub(super) struct Dock {
     decided: bool,
     /// Changes whenever a press begun on one of the buttons may no longer count. It is part of their ids.
     drawing: u64,
-    /// When the form came into view, uncovered, as [`RenderedAsk::shown_at`].
+    /// When the form came into view, uncovered, as [`RenderedAsk::shown`].
     shown_at: Rc<Cell<Option<Instant>>>,
     /// The press under way on an [`Act`]'s button, which began while that button could be used.
     pressed: Option<(Act, Point<Pixels>)>,

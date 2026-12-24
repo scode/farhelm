@@ -9,6 +9,12 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-23 (R-N40W8): the maintainer asked that a permission request say why it can't be answered while an approval
+  card waits, with keys going on to type, and that it look unanswerable until its 400 ms guard is over. Nothing had said
+  why the request was dead, and a new one looked ready while it ignored every answer. The maintainer chose to keep it
+  dimmed in an inactive window and behind a menu or dialog too, until 400 ms after the user is back, over an ordinary
+  look while they are away. What the guard accepts did not change. Source: the TODO entry "Explain why a permission
+  request can't be answered yet" and the planning questions page of the `permission-request-blocked-reason` plan.
 - 2026-12-23 (R-YC4WY, R-N40W8, R-K1HWE, R-WSGMQ): the maintainer confirmed the contract for a form a directly
   integrated agent asks the user to fill in: it stands in the prompt editor's place, never in a dialog, gives way to
   permission requests, and shares their 400 ms guard for Submit, Decline and Cancel question, which an open agent

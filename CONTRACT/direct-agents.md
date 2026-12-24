@@ -64,9 +64,10 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 - R-N40W8: A pending permission request pins above the editor showing the exact untruncated action and options; keys and
   clicks act only on the shown request and option on the current connection after a 400 ms guard measured from an
   uncovered, visible presentation in an active window, requiring fresh keypresses (`Alt+1/2/3` with a draft; guard
-  reset, visibility and empty-editor rules in detail). An answer key consumed by dictation (R-6VHWT) neither answers nor
-  selects an option. A permission request comes before any form that waits, and submitting, declining or cancelling a
-  form waits for the same guard (R-YC4WY).
+  reset, visibility and empty-editor rules in detail). The bar is dimmed and its line of answer keys is blank while it
+  takes no answer, except that the line says why while an approval card holds it back (detail). An answer key consumed
+  by dictation (R-6VHWT) neither answers nor selects an option. A permission request comes before any form that waits,
+  and submitting, declining or cancelling a form waits for the same guard (R-YC4WY).
 - R-YC4WY: An agent can ask the user to fill in a form. The form takes the prompt editor's place, as escaped plain text
   without links, warns against secrets where it takes text, and gets the user's answer, a decline or a cancel. It opens
   by itself only the first time it is in view, uncovered, while focus is in an empty editor that has been left alone for
@@ -373,6 +374,12 @@ shown again, while keeping the highlighted option for an unchanged request. The 
 is presented on a new connection or a new request, changed action, changed details or changed or reordered answers
 appear. An unchanged uncovered redraw in an active window leaves the guard alone.
 
+While the request takes neither keys nor clicks, the 400 ms guard included, its buttons are dimmed and the line naming
+the answer keys is blank, its room kept. This goes by the request as a whole: an option scrolled partly out of view, or
+one whose ID another option shares, keeps its ordinary look while the request takes answers. While an agent approval
+card waits, the line says to answer the approval above first instead of being blank. Each button's hover text says the
+same, and so does its spoken name, after the option's own name. The keys go to the editor meanwhile.
+
 For permission shortcuts and option navigation, an empty editor has neither text nor completed attachments. Alt plus a
 digit can still answer with either in the draft. An answer key consumed by dictation (R-6VHWT) neither answers nor
 selects an option.
@@ -402,6 +409,11 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_approval_card_that_com
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_approval_card_cancels_a_press_on_an_answer,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_click_or_key_on_the_frame_before_an_approval_card_draws_answers_nothing,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_approval_card_resets_per_option_visibility,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_offers_no_answers_while_an_approval_card_waits,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_held_back_answers_name_keeps_its_label_escaped,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_new_request_looks_answerable_only_once_its_guard_is_over,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_guard_cut_short_does_not_end_the_next_ones_dimmed_look,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::nothing_moves_when_the_ask_bars_look_changes,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_late_answer_notice_alone_leaves_the_guard_alone,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surfaces_waiting_request_gets_a_new_guard_on_return,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_precedes_permission_answers,

@@ -37,15 +37,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
-- **Explain why a permission request can't be answered yet.** While a Farhelm approval dialog is open, an Antigravity
-  (Farhelm) permission request takes no answer, but nothing says why, and `y` types into the prompt. Where the line of
-  answer keys was, show a short text such as "Answer the approval above first", and let keys keep typing. Make the
-  dimmed buttons' hover text and spoken name say the same (the hover text still says "Send this answer to the agent"),
-  keeping each option's own name. Also keep the buttons dimmed and the answer keys hidden until the 0.4-second pause is
-  over, whenever a request appears or can be answered again, as Farhelm's own approval dialogs already do for their
-  pause. Look at the result to make sure that new requests don't feel sluggish. From plan
-  `approval-cards-cover-ask-bar`. Plan: `plans/queue/permission-request-blocked-reason.md`.
-
 ## Plan follow-ups
 
 - **Adjust the refusal message when a link click arrives before its preview was shown whole.** Clicking a link whose

@@ -22,6 +22,7 @@ use crate::direct_agent::tests::questions::{
     Staged, answered_with, drink, export_batch, export_format, settled, stage_form,
 };
 use crate::direct_agent::tests::work::Trace;
+use crate::direct_agent::view::ASK_GUARD;
 use crate::direct_agent::{DirectAgentTarget, DirectAgentView, tests::*};
 use crate::terminal::{CellMetrics, TextSize, text_size};
 use crate::voice::{self, controller};
@@ -133,6 +134,14 @@ impl Frame {
         Some((trace(now - at), at))
     }
 
+    /// Whether a permission request waits in this scene, so that it has to be presented first ([`present_request`]).
+    fn asks(self) -> bool {
+        matches!(
+            self,
+            Self::Approval | Self::VoiceApproval | Self::VoiceQueued
+        )
+    }
+
     /// Where a `Question` scene has the user in the form. `None` for every scene without an open form.
     fn form(self) -> Option<Staged> {
         match self {
@@ -151,6 +160,8 @@ struct Fixture {
     opened: Opened,
     view: Rc<RefCell<Option<Entity<DirectAgentView>>>>,
     staged: Cell<bool>,
+    /// Whether a waiting permission request has been shown and its guard waited out ([`present_request`]).
+    presented: Cell<bool>,
 }
 
 /// Open against the same fake helm as the input tests. The fake transfer service leaves the recording in flight
@@ -168,6 +179,7 @@ pub(super) fn setup(state: &SceneState, frame: Frame, cx: &mut App) {
         opened: opened.clone(),
         view: view.clone(),
         staged: Cell::new(false),
+        presented: Cell::new(false),
     }));
     let source = connection.clone();
     once_ui_session(state, (helm, transfers), connection, cx, move |cx| {
@@ -225,6 +237,14 @@ pub(super) fn staging_status(state: &SceneState, cx: &App) -> Option<String> {
     ))
 }
 
+/// Show the waiting request to the user and wait out its guard, so that the scene has the answerable look (R-N40W8).
+/// Until then the bar is dimmed, and headless draws alone would leave it so: they never deliver the next-frame callback
+/// that starts the guard. The window must already have been drawn active, or there is no such callback yet.
+fn present_request(state: &SceneState, window: &mut Window, cx: &mut App) {
+    window.simulate_next_frame(cx);
+    state.advance_clock.set(Some(ASK_GUARD));
+}
+
 /// A live view's first draw creates the editor. Stage the draft, recording or second attachment once at that
 /// boundary, then let the golden harness settle the resulting frames before it compares pixels.
 pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> bool {
@@ -248,6 +268,10 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
     };
     let frame = fixture.frame;
     if fixture.staged.replace(true) {
+        if frame.asks() && !fixture.presented.replace(true) {
+            present_request(state, window, cx);
+            return true;
+        }
         if frame == Frame::Upload {
             assert!(
                 view.read(cx)
@@ -263,6 +287,10 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
         assert!(view.read(cx).rendered_request().is_some());
         editor.set_text_at_end("Keep the missing quota case.", window, cx);
     }
+    if frame.asks() {
+        // A request in a window nobody is using takes no answer. The next step presents it (`present_request`).
+        window.activate_window();
+    }
     match frame {
         Frame::Listening | Frame::VoiceApproval => {
             // An inactive window deliberately leaves the level meter at rest.
@@ -273,7 +301,12 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
                 unreachable!()
             };
             level.publish(&[4096, -4096]);
-            state.advance_clock.set(Some(Duration::from_secs(3)));
+            // The drawn times count from here. With a request waiting, its guard takes up the last of the three seconds.
+            let mut rest = Duration::from_secs(3);
+            if frame == Frame::VoiceApproval {
+                rest -= ASK_GUARD;
+            }
+            state.advance_clock.set(Some(rest));
         }
         Frame::Upload => view.update(cx, |agent, cx| {
             agent.voice_attach(

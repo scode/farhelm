@@ -72,8 +72,10 @@ links are found and followed.
 - R-K1HWE: Beyond R-N40W8, read answer keys in root `capture_key_down` and editor arrow/Enter hooks against the executor
   clock's 400 ms guard; ignore repeats, IME composition, and plain keys without native key identity (mapping, cover,
   inactivity and hide resets in detail). Keys and clicks require a wholly visible, presented option in an uncovered,
-  active window. A key scrolls to a hidden answer without taking it. What sends or refuses a form (R-YC4WY) keeps the
-  same guard, and before the user takes the form up, everything that could be typing goes to the editor (detail).
+  active window. A key scrolls to a hidden answer without taking it. Draw the buttons busy and hide the line of keys
+  while `ask_ready` refuses; an approval card puts its reason there (detail). What sends or refuses a form (R-YC4WY)
+  keeps the same guard, and before the user takes the form up, everything that could be typing goes to the editor
+  (detail).
 - R-1S9PD: Drafts share 32 attachment slots across chips and in-flight uploads; refuse over-budget offers whole before
   upload, keep refusals beside prompt notes, send only finished chips' paths, and refuse new offers on closed surfaces
   while their draft's chips (uploads admitted before closure that finish after it included) stay visible and removable
@@ -883,13 +885,17 @@ ms guard on any change to them. Losing any of those conditions, or hiding the su
 disarms the guard, each option's presentation and a click begun before it, and keeps the highlighted answer. The next
 uncovered frame shown in an active window starts the guard over and presents each option again. Approval cards reach the
 view through the store, so `follow_store` disarms the bar when the first card arrives and when the last one clears, even
-with no draw in between, and asks for a redraw when a request is waiting. A card can wait for long with the bar in plain
-sight and the editor focused, so meanwhile the answer buttons are drawn busy and the bar's line of keys is hidden, its
-room kept. The keys then go to the editor. Identical uncovered redraws in an active window keep the guard. Refuse
-ambiguous or stale answers. A new connection that shows the identical request restarts the guard but keeps the
-highlighted answer. A change to the request puts the highlight back on its first answer. The time the supervisor
-observed the request is display metadata (R-6A50T). Omitting it to fit a snapshot changes neither the answer target nor
-the options and must never move the highlight from Reject to Allow.
+with no draw in between, and asks for a redraw when a request is waiting. The answer buttons are drawn busy and the line
+of keys is hidden, its room kept, whenever `ask_ready` refuses. What refuses only one option or one key changes neither:
+a clipped option, an option ID that another option shares, a composing input method. The look follows at the next draw,
+so every handler still checks for itself. A card can wait for long with the bar in plain sight and the editor focused,
+so meanwhile the line says why, as do the buttons' help and names. The keys then go to the editor. A ticker deadline
+(R-2HHWP) that starts with the guard and is cancelled with it asks for the draw that ends the pause; it decides nothing
+about an answer. Identical uncovered redraws in an active window keep the guard. Refuse ambiguous or stale answers. A
+new connection that shows the identical request restarts the guard but keeps the highlighted answer. A change to the
+request puts the highlight back on its first answer. The time the supervisor observed the request is display metadata
+(R-6A50T). Omitting it to fit a snapshot changes neither the answer target nor the options and must never move the
+highlight from Reject to Allow.
 
 Key each button and its label by request presentation and option identity (R-SAMRN). Keep ambiguous duplicates distinct
 and unanswerable. Help prefers below on hover and keyboard focus (R-RKT1Z).
@@ -973,6 +979,10 @@ test:tests.rs::an_approval_card_cancels_a_press_on_an_answer,
 test:tests.rs::a_click_or_key_on_the_frame_before_an_approval_card_draws_answers_nothing,
 test:tests.rs::an_approval_card_resets_per_option_visibility,
 test:tests.rs::the_ask_bar_offers_no_answers_while_an_approval_card_waits,
+test:tests.rs::a_held_back_answers_name_keeps_its_label_escaped,
+test:tests.rs::a_new_request_looks_answerable_only_once_its_guard_is_over,
+test:tests.rs::a_guard_cut_short_does_not_end_the_next_ones_dimmed_look,
+test:tests.rs::nothing_moves_when_the_ask_bars_look_changes,
 test:tests.rs::a_late_answer_notice_alone_leaves_the_guard_alone,
 test:tests.rs::a_click_on_the_frame_before_a_cover_answers_nothing,
 test:tests.rs::a_window_pinned_active_answers_though_the_platform_calls_it_inactive,

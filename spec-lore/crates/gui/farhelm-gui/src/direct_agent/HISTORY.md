@@ -576,5 +576,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   which cut the action and then shrank the text. Keeping eight columns of the action rather than five is an executor
   decision, matching the shortest readable name of a work group. Source: `efforts/direct-agent-experience.md` ("Elapsed
   time beside the spinner"), plan `direct-agent-pinned-turn-time`.
+- 2026-12-23 (R-K1HWE): the ask bar's look is drawn from `ask_ready`, the check every key and click passes. The bar used
+  to have its own shorter list of reasons, so it looked ready through the guard, in an inactive window and behind a menu
+  while it ignored every answer. Adding the missing reasons to that list was rejected, since the two would drift apart
+  again. Only an approval card gets words, because the guard is too short to read anything in and the other covers
+  explain themselves. Options that share an ID keep the ordinary look, since the request's other options still answer.
+  Source: the maintainer's TODO entry and the plan `permission-request-blocked-reason`.
 
 retired: R-89Q4W
