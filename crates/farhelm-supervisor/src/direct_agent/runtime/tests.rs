@@ -5849,68 +5849,155 @@ fn failed_for_lost_clear_setup(core: &Core) -> bool {
         if detail.contains("lost while the new conversation was being set up"))
 }
 
-/// Why: a clear's setup steps (the Guarded mode switch, the carried model
-/// and effort) wait on the agent's answer just as its `session/new` does,
-/// so an adopted setup step the host had not written yet must survive a
-/// replayed gap the same way; otherwise a Guarded run fails for lost
-/// output while the host goes on to write the step anyway (R-650Q4,
-/// R-BWGME). Output lost past what `Info` vouched for may have held the
-/// answer, so that still ends the wait.
+/// A supervisor's core that adopted a host mid-clear, with the clear's first
+/// setup step accepted by the host and not yet written, after a gap in the
+/// output it replays. Guarded's mode switch is that step if `guarded`, else
+/// the carried model. `Info`'s output ends `output_past_gap` bytes past the
+/// gap's end (negative: before it), so a positive one proves that the agent
+/// had not seen the step when the lost output was produced. The prompt
+/// `after the clear` waits for the new conversation.
+fn adopted_clear_setup_after_a_gap(guarded: bool, output_past_gap: i64) -> Core {
+    use crate::direct_agent::checkpoint::tests::clearing_core_of;
+    let mut core = clearing_core_of(guarded, true);
+    let (start, bytes) = core.next_unsent().expect("the clear's first setup step");
+    assert_eq!(
+        core.intents.front().map(|intent| intent.kind),
+        Some(OutboundKind::ClearSetup),
+        "premise: the first unsent message is the clear's setup step"
+    );
+    let request: serde_json::Value = serde_json::from_slice(&bytes).expect("a JSON-RPC request");
+    assert_eq!(
+        request["params"]["configId"],
+        if guarded { "mode" } else { "model" },
+        "premise: the setting the step makes"
+    );
+    let at = core.offset();
+    let gap_end = at + 10;
+    core.reconcile(&info_with_output(
+        start + bytes.len() as u64,
+        start,
+        gap_end.saturating_add_signed(output_past_gap),
+    ));
+    assert!(core.has_inherited(), "premise: the setup step is inherited");
+    core.take_fresh();
+    core.on_gap(at, gap_end, 1_021);
+    stdout(&mut core, b"cut off\n", 1_022);
+    core
+}
+
+/// The conversation and text of each prompt `core` still has to deliver to
+/// the agent, oldest first.
+fn prompts_going_out(core: &Core) -> Vec<(String, String)> {
+    core.intents
+        .iter()
+        .filter(|intent| intent.kind == OutboundKind::Prompt)
+        .map(|intent| {
+            let request: serde_json::Value =
+                serde_json::from_slice(&intent.bytes).expect("a JSON-RPC request");
+            let text = |value: &serde_json::Value| value.as_str().expect("a string").to_string();
+            (
+                text(&request["params"]["sessionId"]),
+                text(&request["params"]["prompt"][0]["text"]),
+            )
+        })
+        .collect()
+}
+
+/// The held prompt of `clearing_core_of(_, true)`, sent to the conversation
+/// its clear opened.
+fn the_held_prompt() -> Vec<(String, String)> {
+    vec![("conv-2".to_string(), "after the clear".to_string())]
+}
+
+/// Why: a clear's setup steps (the carried model and effort) wait on the
+/// agent's answer just as its `session/new` does, so an adopted setup step
+/// the host had not written yet must survive a replayed gap the same way;
+/// otherwise the held prompt goes out ahead of a setting the host still
+/// writes, and the user is warned of a loss that cannot have happened
+/// (R-650Q4, R-BWGME). Output lost past what `Info` vouched for may have held
+/// the answer, so that still ends the wait. A Guarded clear is the
+/// exception, in
+/// `an_adopted_guarded_clear_fails_on_a_gap_before_its_setup_is_written`.
 ///
-/// Specified: with a Guarded clear's mode switch accepted and unwritten at
-/// adoption, a gap ending before `Info`'s output end leaves the run going,
-/// and once the agent answers the switch, the carried model goes out as
-/// the clear's next setup step. The same gap ending past `Info`'s output
-/// end fails the run, saying output was lost while the new conversation
-/// was set up (R-3CZP5).
+/// Specified: in a run that is not Guarded, with the clear's model step
+/// accepted and unwritten at adoption, a gap ending before `Info`'s output
+/// end warns of nothing and keeps the prompt waiting; once the agent answers
+/// the step, the prompt goes to the new conversation. The same gap ending
+/// past `Info`'s output end warns that the model or effort may not be the
+/// old ones and lets the prompt go at once.
 #[test]
 fn an_adopted_clear_setup_unwritten_through_a_gap_keeps_waiting() {
-    use crate::direct_agent::checkpoint::tests::clearing_core;
-    // `Info`'s output ends `output_past_gap` bytes past the gap's end
-    // (negative: before it).
-    let adopted_then_gap = |output_past_gap: i64| {
-        let mut core = clearing_core(true);
-        let (start, bytes) = core.next_unsent().expect("the clear's mode switch");
-        assert_eq!(
-            core.intents.front().map(|intent| intent.kind),
-            Some(OutboundKind::ClearSetup),
-            "premise: the first unsent message is the clear's setup step"
-        );
-        let at = core.offset();
-        let gap_end = at + 10;
-        core.reconcile(&info_with_output(
-            start + bytes.len() as u64,
-            start,
-            gap_end.saturating_add_signed(output_past_gap),
-        ));
-        assert!(core.has_inherited(), "premise: the setup step is inherited");
-        core.take_fresh();
-        core.on_gap(at, gap_end, 1_021);
-        stdout(&mut core, b"cut off\n", 1_022);
-        core
-    };
-
-    let mut kept = adopted_then_gap(10);
-    assert_eq!(
-        kept.status().phase,
-        DriverPhase::Ready,
+    let mut kept = adopted_clear_setup_after_a_gap(false, 10);
+    assert_eq!(kept.status().phase, DriverPhase::Ready);
+    let said = warnings(&kept.take_fresh());
+    assert!(said.is_empty(), "nothing was given up: {said:?}");
+    assert!(
+        prompts_going_out(&kept).is_empty(),
         "the clear keeps waiting for its setup answer"
     );
-    stdout(&mut kept, &clear_mode_reply(), 1_023);
-    let carry = kept.intents.back().expect("the carried model goes out");
-    assert_eq!(carry.kind, OutboundKind::ClearSetup);
-    let request: serde_json::Value =
-        serde_json::from_slice(&carry.bytes).expect("a JSON-RPC request");
-    assert_eq!(request["method"], "session/set_config_option");
-    assert_eq!(request["params"]["configId"], "model");
-    assert_eq!(request["params"]["value"], "pro");
-
-    let given_up = adopted_then_gap(-5);
-    assert!(
-        failed_for_lost_clear_setup(&given_up),
-        "output lost past Info may have held the answer: {:?}",
-        given_up.status().phase
+    // The model step's ID in a clear that is not Guarded.
+    stdout(
+        &mut kept,
+        b"{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{}}\n",
+        1_023,
     );
+    assert_eq!(prompts_going_out(&kept), the_held_prompt());
+
+    let mut given_up = adopted_clear_setup_after_a_gap(false, -5);
+    let said = warnings(&given_up.take_fresh());
+    assert!(
+        said.iter().any(|text| text.contains("model or effort")),
+        "output lost past Info may have held the answer: {said:?}"
+    );
+    assert_eq!(given_up.status().phase, DriverPhase::Ready);
+    assert_eq!(prompts_going_out(&given_up), the_held_prompt());
+}
+
+/// Why: lost output cannot have held the answer to a setup step the agent
+/// had not seen, but it can have held a report that the agent left its
+/// asking mode. A supervisor that adopts a Guarded run mid-clear has the
+/// proof that the step was unwritten, and must not take it for proof that
+/// the conversation is still guarded (R-BWGME, R-3CZP5).
+///
+/// Specified: with a Guarded clear's mode switch accepted and unwritten at
+/// adoption, a gap during the setup fails the run whether it ends before or
+/// past `Info`'s output end, saying output was lost while the new
+/// conversation was set up. The held prompt is dropped with a warning. The
+/// step itself is not taken back, so the host may still write it, and the
+/// agent's answer to it then revives nothing and sends nothing.
+#[test]
+fn an_adopted_guarded_clear_fails_on_a_gap_before_its_setup_is_written() {
+    for output_past_gap in [10, -5] {
+        let what = format!("Info's output ends {output_past_gap} past the gap");
+        let mut core = adopted_clear_setup_after_a_gap(true, output_past_gap);
+        assert!(
+            failed_for_lost_clear_setup(&core),
+            "{what}: {:?}",
+            core.status().phase
+        );
+        let said = warnings(&core.take_fresh());
+        assert!(
+            said.iter()
+                .any(|text| text.contains("was not delivered (\"after the clear\")")),
+            "{what}: {said:?}"
+        );
+        assert_eq!(
+            core.intents
+                .iter()
+                .map(|intent| intent.kind)
+                .collect::<Vec<_>>(),
+            [OutboundKind::ClearSetup],
+            "{what}: only the step the host already holds may still reach the agent"
+        );
+
+        stdout(&mut core, &clear_mode_reply(), 1_023);
+        assert!(
+            failed_for_lost_clear_setup(&core),
+            "{what}: a late answer does not revive the run: {:?}",
+            core.status().phase
+        );
+        assert_eq!(core.intents.len(), 1, "{what}: and sends nothing more");
+    }
 }
 
 /// A JSON-RPC reply to request `id` padded past the runtime's line bound,
@@ -6412,11 +6499,14 @@ fn a_restored_core_catches_up_through_the_tail_and_any_reported_exit() {
 /// setup answer the gap may have taken, and a discarded unrelated answer
 /// must not end a clear whose own request was written (R-BWGME).
 ///
-/// Specified: with a Guarded clear's mode switch out (its message handed to
-/// the connection) and the driver's answer to an unknown agent request
-/// unsent, a gap ends the setup, which fails the run for output lost
-/// while the new conversation was set up (R-3CZP5). With the switch written and
-/// the same answer discarded after it (the host acknowledges in order,
+/// Specified: with the model step of a clear that is not Guarded out (its
+/// message handed to the connection) and the driver's answer to an unknown
+/// agent request unsent, a gap ends the setup: the user is warned that the
+/// model or effort may not be the old ones, and the held prompt goes to the
+/// new conversation. The clear is not Guarded because a Guarded one fails on
+/// that gap whatever is unsent (R-3CZP5), which would show nothing about the
+/// kinds. With a Guarded clear's mode switch written and the same answer
+/// discarded after it (the host acknowledges in order,
 /// agent host R-2EFTN), the clear goes on: no warning that the new
 /// conversation was not set up, and once the switch is answered, a new
 /// message of the clear's own kind sets the new conversation's model to
@@ -6424,12 +6514,17 @@ fn a_restored_core_catches_up_through_the_tail_and_any_reported_exit() {
 /// so that a leftover switch cannot stand in for that message.
 #[test]
 fn a_clears_setup_is_told_apart_from_other_protocol_messages() {
-    use crate::direct_agent::checkpoint::tests::clearing_core;
+    use crate::direct_agent::checkpoint::tests::{clearing_core, clearing_core_of};
     let unknown =
         b"{\"jsonrpc\":\"2.0\",\"id\":\"q\",\"method\":\"fs/read_text_file\",\"params\":{}}\n";
 
-    let mut gapped = clearing_core(true);
-    let (start, _) = gapped.next_unsent().expect("the clear's mode switch");
+    let mut gapped = clearing_core_of(false, true);
+    let (start, _) = gapped.next_unsent().expect("the clear's model step");
+    assert_eq!(
+        gapped.intents.front().map(|intent| intent.kind),
+        Some(OutboundKind::ClearSetup),
+        "premise: the first unsent message is the clear's setup step"
+    );
     gapped.mark_sent(start);
     stdout(&mut gapped, unknown, 1_020);
     assert!(
@@ -6439,13 +6534,19 @@ fn a_clears_setup_is_told_apart_from_other_protocol_messages() {
             .any(|intent| intent.kind == OutboundKind::Protocol && intent.delivery.waits_to_send()),
         "premise: the method-not-found answer is unsent"
     );
+    assert!(
+        prompts_going_out(&gapped).is_empty(),
+        "premise: the clear holds the prompt"
+    );
+    gapped.take_fresh();
     let at = gapped.offset();
     gapped.on_gap(at, at + 10, 1_021);
+    let said = warnings(&gapped.take_fresh());
     assert!(
-        failed_for_lost_clear_setup(&gapped),
-        "the clear stops waiting: {:?}",
-        gapped.status().phase
+        said.iter().any(|text| text.contains("model or effort")),
+        "the clear stops waiting: {said:?}"
     );
+    assert_eq!(prompts_going_out(&gapped), the_held_prompt());
 
     // The host writes one pending input at a time and acknowledges in
     // order, so an unrelated answer queued after the mode switch can only

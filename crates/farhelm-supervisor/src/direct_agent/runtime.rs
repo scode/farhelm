@@ -32,12 +32,13 @@
 //! never saw them, so this is no duplicate), accepted ones still being
 //! written are watched until they are (one not begun yet still counts as
 //! unsent to output lost before `Info`'s end, [`Delivery::Inherited`],
-//! so a clear waiting on it is not given up), and one lost to a broken stdin is
-//! shown to the user as a notice, and handed to the driver to settle what
-//! waited for its answer (a clear, R-BWGME). Input changes that never
-//! made it into an accepted checkpoint can be lost, including a discard
-//! with no outbound message. Only a live replacement has the old core
-//! to warn from ([`Core::warn_about_lost_input`]).
+//! which lets a clear waiting on it go on where R-BWGME allows that), and
+//! one lost to a broken stdin is shown to the user as a notice, and handed
+//! to the driver to settle what waited for its answer (a clear, R-BWGME).
+//! Input changes that never made it into an accepted checkpoint can be
+//! lost, including a discard with no outbound message. Only a live
+//! replacement has the old core to warn from
+//! ([`Core::warn_about_lost_input`]).
 //!
 //! ## Adoption
 //!
@@ -317,7 +318,8 @@ enum Delivery {
         /// R-BEYC2). If `input_written <= start`, none of the bytes before
         /// `Info::end` can answer it. A gap ending by then ([`Core::on_gap`])
         /// or an overlong line begun by then ([`Core::dropped_line`]) leaves
-        /// a clear waiting for its answer.
+        /// a clear waiting for its answer, unless the clear is a Guarded one
+        /// already setting up its new conversation (R-BWGME).
         ///
         /// The line's start matters because the agent writes one message
         /// per line. It may cross the length limit much later. Interleaved
@@ -1212,9 +1214,10 @@ impl Core {
     /// position `through`, oldest first ([`Intent::unsent_through`]): this
     /// connection has not handed them over, or they are inherited ones an
     /// `Info` proved unwritten that far. No answer to them can be in output
-    /// lost before `through`, so a clear waiting on one keeps waiting
-    /// rather than giving up while the host is still committed to writing
-    /// it (R-650Q4, R-BWGME).
+    /// lost before `through`, so a clear waiting on one need not give up
+    /// while the host is still committed to writing it (R-650Q4). The driver
+    /// decides: a Guarded clear that has opened its new conversation fails
+    /// anyway, since the output may have held more than an answer (R-BWGME).
     fn unsent_through(&self, through: u64) -> Vec<OutboundKind> {
         self.intents
             .iter()

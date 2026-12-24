@@ -6080,22 +6080,39 @@ fn a_guarded_clear_refuses_an_asking_mode_id_named_as_a_bypass() {
 /// lost output may have held a refusal of Guarded's switch, or a change to
 /// a mode that does not ask, so a mode reported before the loss says
 /// nothing about the mode a held prompt would run in. The run used to go
-/// on by that report and send the prompt (R-3CZP5, R-BWGME).
+/// on by that report and send the prompt (R-3CZP5, R-BWGME). That holds as
+/// well while the step the clear waits for has not reached the agent: its
+/// answer cannot have been lost, but a mode change can. The run used to go
+/// on there too.
 ///
 /// Specified: a Guarded run whose `/clear` opened a new conversation fails
 /// when output is lost during its setup, with an asking mode as the last
 /// one reported, both while Guarded's switch is unanswered and while the
-/// carried model is. A journal gap and a reply dropped for its size do the
-/// same. The one error says output was lost and Guarded could not be
-/// confirmed. The held prompt is never sent: it is dropped with a warning
-/// that blames the new conversation, not a session that failed to start. A
-/// later prompt or `/clear` is refused, and the late answer to the lost
-/// request changes nothing. The saved model and effort stay what the user
-/// chose, and YOLO is not latched.
+/// carried model is, and whether or not that step had reached the agent. A
+/// journal gap and a reply dropped for its size do the same. The one error
+/// says output was lost and Guarded could not be confirmed. The held prompt
+/// is never sent: it is dropped with a warning that blames the new
+/// conversation, not a session that failed to start. A later prompt or
+/// `/clear` is refused, and a late answer to the step changes nothing. The
+/// saved model and effort stay what the user chose, and YOLO is not
+/// latched.
 #[test]
 fn a_guarded_clear_cut_short_by_lost_output_fails_whatever_mode_was_reported() {
-    for (switching, dropped) in [(true, false), (true, true), (false, false), (false, true)] {
-        let what = format!("switching {switching}, dropped {dropped}");
+    // `unsent` is what the runtime says of the step the clear waits for:
+    // that it had, or had not, been handed to the agent before the loss.
+    let handed_over: &[OutboundKind] = &[];
+    let still_queued: &[OutboundKind] = &[OutboundKind::ClearSetup];
+    for (switching, dropped, unsent) in [
+        (true, false, handed_over),
+        (true, false, still_queued),
+        (true, true, handed_over),
+        (true, true, still_queued),
+        (false, false, handed_over),
+        (false, false, still_queued),
+        (false, true, handed_over),
+        (false, true, still_queued),
+    ] {
+        let what = format!("switching {switching}, dropped {dropped}, unsent {unsent:?}");
         let mut agent = idle(LaunchPlan {
             guarded: true,
             ..plan()
@@ -6139,19 +6156,21 @@ fn a_guarded_clear_cut_short_by_lost_output_fails_whatever_mode_was_reported() {
         assert_eq!(agent.driver.queued_prompts().len(), 1, "{what}: premise");
 
         agent.events.clear();
+        let mut out = agent.live_step();
         if dropped {
-            let mut out = agent.live_step();
             agent.driver.on_dropped(
                 br#"{"jsonrpc":"2.0","id":7,"result":{"configOptions":["#,
-                &[],
+                unsent,
                 &agent.plan,
                 agent.now,
                 &mut out,
             );
-            agent.take(out);
         } else {
-            agent.gap();
+            agent
+                .driver
+                .on_gap(unsent, &agent.plan, agent.now, &mut out);
         }
+        agent.take(out);
         let DriverPhase::Failed(detail) = agent.driver.view().phase else {
             panic!("{what}: lost output fails a Guarded clear");
         };
@@ -6699,6 +6718,65 @@ fn output_lost_while_clearing_never_leaves_it_half_done() {
     setting
         .input(DirectAgentInput::NewConversation)
         .expect("nothing is left waiting");
+}
+
+/// Why: a Guarded clear fails on lost output only once its new conversation
+/// has opened (R-BWGME). Before that the session is still in the old
+/// conversation, and the request for a new one still goes out after the
+/// loss. Failing would end a session that is fine; giving the clear up would
+/// leave the agent in a conversation the session no longer expects.
+///
+/// Specified: with a clear's `session/new` not yet handed to the agent,
+/// Guarded or not, lost output says nothing about the clear, sends nothing
+/// and leaves the prompt held. The agent's answer then opens the new
+/// conversation, and only that one gets the prompt, once Guarded's switch,
+/// if any, is confirmed.
+#[test]
+fn output_lost_before_a_clear_is_sent_keeps_it_waiting_guarded_or_not() {
+    for guarded in [false, true] {
+        let what = format!("guarded {guarded}");
+        let mut agent = idle(LaunchPlan { guarded, ..plan() });
+        agent
+            .input(DirectAgentInput::NewConversation)
+            .expect("an idle session clears");
+        agent.expect_request("session/new");
+        agent.input(prompt("held")).expect("held");
+        agent.events.clear();
+
+        let mut out = agent.live_step();
+        agent.driver.on_gap(
+            &[OutboundKind::NewConversation],
+            &agent.plan,
+            agent.now,
+            &mut out,
+        );
+        agent.take(out);
+        assert_eq!(agent.driver.view().phase, DriverPhase::Ready, "{what}");
+        assert!(
+            warnings(&agent).is_empty(),
+            "{what}: {:?}",
+            warnings(&agent)
+        );
+        assert_eq!(agent.driver.queued_prompts().len(), 1, "{what}");
+
+        agent.answer(
+            "session/new",
+            json!({ "sessionId": "s2", "configOptions": with_mode(config(), mode_option("default")) }),
+        );
+        if guarded {
+            confirm_auto(&mut agent);
+        }
+        assert_eq!(
+            agent.driver.view().conversation.as_deref(),
+            Some("s2"),
+            "{what}"
+        );
+        assert_eq!(
+            conversation_prompts(&agent),
+            [("s2".to_string(), "held".to_string())],
+            "{what}"
+        );
+    }
 }
 
 /// Why: the agent can end while a clear is out; that run had opened its

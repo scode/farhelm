@@ -3129,12 +3129,7 @@ impl AcpDriver {
             // An earlier clear can still replace this notice until the
             // agent answers its session/new. During setup the new
             // transcript is already in place.
-            if self
-                .state
-                .requests
-                .iter()
-                .any(|request| request.call == Call::NewConversation)
-            {
+            if !self.clear_has_opened() {
                 self.opening_discards.prompts += discarded.prompts;
                 self.opening_discards.attachments += discarded.attachments;
             }
@@ -3271,9 +3266,23 @@ impl AcpDriver {
         self.next_startup_step(plan, now_ms, out);
     }
 
+    /// Whether a clear is past the agent naming its new conversation: no
+    /// `session/new` is waiting for an answer. It looks only at the pending
+    /// requests, so it is also true when no clear runs at all; a caller that
+    /// needs to know that checks the phase.
+    fn clear_has_opened(&self) -> bool {
+        !self
+            .state
+            .requests
+            .iter()
+            .any(|request| request.call == Call::NewConversation)
+    }
+
     /// Output was lost while a fresh conversation was being opened or set
-    /// up: the answers it waited for may have gone with it, so it stops
-    /// waiting.
+    /// up, and the clear stops waiting: the answer it waited for may have
+    /// gone with the output, or, in a Guarded launch, the news that the
+    /// agent left its asking mode ([`DirectAgentDriver::on_gap`] decides
+    /// when this applies).
     ///
     /// Before the agent named the new conversation, the current one goes
     /// on (the agent may have opened one this driver will never address).
@@ -3283,14 +3292,13 @@ impl AcpDriver {
     /// is no reason to go on: the lost output may have held a refused
     /// switch or a later change to a mode that does not ask. That is why
     /// this fails directly and not through [`Self::guard_not_applied`],
-    /// which trusts the last mode reported. Any other launch goes on in the
-    /// new conversation with whatever settings were confirmed.
+    /// which trusts the last mode reported. A setup step may still be on its
+    /// way to the agent then (R-BWGME). Nothing takes it back: the failed run
+    /// has forgotten the request, so its answer is ignored by its ID. Any
+    /// other launch goes on in the new conversation with whatever settings
+    /// were confirmed.
     fn clear_cut_short(&mut self, plan: &LaunchPlan, out: &mut Effects) {
-        let opened = !self
-            .state
-            .requests
-            .iter()
-            .any(|request| request.call == Call::NewConversation);
+        let opened = self.clear_has_opened();
         self.state.requests.retain(|request| {
             !matches!(
                 request.call,
@@ -3326,7 +3334,9 @@ impl AcpDriver {
 
     /// Whether the request a running clear waits for is among the `unsent`
     /// messages' kinds ([`DirectAgentDriver::on_gap`]): its `session/new`,
-    /// or the setup step in flight.
+    /// or the setup step in flight. If so, lost output cannot have held its
+    /// answer. That alone does not let the clear go on: a Guarded one whose
+    /// new conversation has opened ends on any lost output (R-BWGME).
     fn clear_request_unsent(&self, unsent: &[OutboundKind]) -> bool {
         self.state.requests.iter().any(|request| {
             let kind = match request.call {
@@ -3353,11 +3363,7 @@ impl AcpDriver {
     /// reach it unguarded. For the same reason, prompts held for the clear
     /// can never be sent and are dropped, each with a warning.
     fn clear_undelivered(&mut self, out: &mut Effects) {
-        let opened = !self
-            .state
-            .requests
-            .iter()
-            .any(|request| request.call == Call::NewConversation);
+        let opened = self.clear_has_opened();
         self.state.requests.retain(|request| {
             !matches!(
                 request.call,
@@ -5387,13 +5393,22 @@ impl DirectAgentDriver for AcpDriver {
             // (a Guarded run the loss failed has already dropped its own).
             //
             // Unless the request the clear waits for has not reached the
-            // agent yet: its answer cannot have been lost, and giving up
-            // on it would leave the agent to open, once it is sent, a
-            // conversation this driver no longer expects. A clear's
-            // requests go out under kinds of their own (`NewConversation`,
-            // `ClearSetup`), one at a time, so an unsent one of the waiting
-            // request's kind is that request; other protocol traffic (an
-            // answer to a request this client does not serve) never counts.
+            // agent yet: its answer cannot have been lost, and giving up on
+            // an unsent `session/new` would leave the agent to open, once it
+            // is sent, a conversation this driver no longer expects. A
+            // clear's requests go out under kinds of their own
+            // (`NewConversation`, `ClearSetup`), one at a time, so an unsent
+            // one of the waiting request's kind is that request; other
+            // protocol traffic (an answer to a request this client does not
+            // serve) never counts.
+            //
+            // A Guarded clear whose new conversation has opened gives up
+            // even then (R-BWGME). The lost output may have said that the
+            // agent left its asking mode, and the answer to a model or
+            // effort step need not name the mode, so the clear could go on
+            // by the old report and send the held prompts. The answer to
+            // Guarded's own switch would name it, but one rule for the whole
+            // setup is simpler.
             //
             // The conversation being cleared can have calls running (an
             // agent may start one between turns) and goes on when the clear
@@ -5405,7 +5420,8 @@ impl DirectAgentDriver for AcpDriver {
             Phase::Clearing => {
                 self.withdraw_permissions(true, out);
                 self.lose_tool_state(out);
-                if !self.clear_request_unsent(unsent) {
+                let guard_in_doubt = plan.guarded && self.clear_has_opened();
+                if guard_in_doubt || !self.clear_request_unsent(unsent) {
                     self.clear_cut_short(plan, out);
                     self.send_queued(now_ms, out);
                 }
