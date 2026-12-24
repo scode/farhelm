@@ -12,7 +12,8 @@ there, not reported. Then get onto a clean, freshly fetched `main` with the clea
 when the working copy already looks clean: an older `main` is not good enough. If that check finds a dirty working copy,
 abort the drain and tell the maintainer which paths are dirty. Then execute one plan after another, until a pick takes
 nothing. Each plan's close resets the working copy to a clean, fresh `main` (`plans/.agents/executing.md`, "Executing
-one plan", step 12), so the next pick always starts there. Every "drain again" under monitoring
+one plan", step 12), so the next pick always starts there. Each pick first reads the maintainer's settings, which can
+pause the drain (`plans/.agents/outside-files.md`, "The maintainer's settings"). Every "drain again" under monitoring
 (`plans/.agents/watching.md`, "Drain and keep monitoring") starts with the same starting check. Finish by reporting what
 was delivered and what blocked, with PR links, restating any open questions the way
 `plans/.agents/maintainer-writing.md`, "Writing for the maintainer", requires.

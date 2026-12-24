@@ -9,15 +9,18 @@ when the request says "and keep monitoring"; the landing monitor reads it before
 
 "Drain the plans and keep monitoring" adds a loop around the drain (`plans/.agents/draining.md`, "Draining: "drain the
 plans""): when a drain finishes, wait until there may be new work, drain again, and keep going until the maintainer says
-stop. The waiting is done by `scripts/plans-watch.sh`, not by the model. A model wake-up re-reads the agent's whole
-conversation, often uncached after a long wait, so waking hourly just to find nothing would cost a full model round each
-time. The watcher polls GitHub cheaply and exits only when `plans/` on main changes in a way that can give an idle
-executor work: with `--wake-check`, only a plan becoming pickable (new, answered, followed up, given back, revised,
-reordered, or freed by a dropped dependency), a plan leaving the queue, or an in-flight plan blocking (which can end a
-conflict a pick skipped for) counts, and claims, deliveries, landings in progress and report reviews do not. The watcher
-has no maximum wait unless one is passed, so an idle executor does not wake at all. It used to stop every 110 minutes,
-and each of those wake-ups only restarted the watcher while re-reading the session's whole context: 0.4 to 1.4 million
-tokens per wake-up for the Codex executors, mostly cached input, measured on 2026-10-15. Run it like this:
+stop. A drain that ended because the maintainer's settings pause this slot waits for the pause to end instead, on
+`cargo xtask records settings wait` and never on the watcher, which knows nothing of a pause and would sleep through its
+end (`plans/.agents/outside-files.md`, "The maintainer's settings"). Otherwise the waiting is done by
+`scripts/plans-watch.sh`, not by the model. A model wake-up re-reads the agent's whole conversation, often uncached
+after a long wait, so waking hourly just to find nothing would cost a full model round each time. The watcher polls
+GitHub cheaply and exits only when `plans/` on main changes in a way that can give an idle executor work: with
+`--wake-check`, only a plan becoming pickable (new, answered, followed up, given back, revised, reordered, or freed by a
+dropped dependency), a plan leaving the queue, or an in-flight plan blocking (which can end a conflict a pick skipped
+for) counts, and claims, deliveries, landings in progress and report reviews do not. The watcher has no maximum wait
+unless one is passed, so an idle executor does not wake at all. It used to stop every 110 minutes, and each of those
+wake-ups only restarted the watcher while re-reading the session's whole context: 0.4 to 1.4 million tokens per wake-up
+for the Codex executors, mostly cached input, measured on 2026-10-15. Run it like this:
 
 - Start
   `scripts/plans-watch.sh --repo <OWNER/NAME> --baseline-from <commit> --wake-check <checkout>/scripts/plans-queue.py`
@@ -43,7 +46,7 @@ tokens per wake-up for the Codex executors, mostly cached input, measured on 202
 - Act only on the exit of the watcher the executor log records (in Codex, a callback whose run id and directory match
   the recorded ones). Exits of a watcher the agent stopped itself, or of any other, are ignored.
 - Its exit decides what happens next:
-  - `changed` (status 0): drain again.
+  - `changed` (status 0): drain again, which starts by reading the maintainer's settings.
   - `idle` (status 10): nothing changed. Only a watcher restarted after an error (the `error:` exit in this list) has a
     `--max-wait`, so only that one exits this way. Start it again with the same commit and the plain command in the
     first item of this list, without fetching or draining.

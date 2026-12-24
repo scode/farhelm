@@ -21,6 +21,7 @@ Everything sits under a `farhelm/` root directory, so another project could shar
 ```
 README.md                         the layout, for anyone reading with plain git
 farhelm/
+  settings.toml                   the maintainer's settings for executors and the monitor ("Settings" below)
   plans/<slug>/log.md             a plan's working log, continued by each claim holder in turn
   plans/<slug>/notes/             what a later claimer needs that is not log text
   executors/<slot>/log.md         one executor slot's log (retired-<checkout>/ holds logs from before slots existed)
@@ -56,21 +57,24 @@ logged or committed.
 - `clones/<slot>/`: the records tool's clone for each slot. On the host running a slot, its files are the live copy of
   that slot's records, newer than anything pushed.
 - `clones/attended/<checkout>/`: a plain git clone for one checkout's attended flows ("Attended flows' logs" below).
-- `clones/status/`: the plan status tooling's own read-only clone. It only fetches; nothing pushes from it. The tool
-  refuses `attended` and `status` as slot names, so no slot's clone can land on either.
+- `clones/status/`: the plan status tooling's own read-only clone. It only fetches; nothing pushes from it.
+- `clones/settings/`: the clone the records tool's `settings` commands use on this host. Its working tree is never used.
+
+The tool refuses `attended`, `status` and `settings` as slot names, so no slot's clone can land on those.
 
 `~/.fh-records/` is a location a rule names, like goal files and working logs (`.agents/machine.md`, "Agent scratch
 space"); its clones are small.
 
 ## The records tool (unattended flows only)
 
-`cargo xtask records <command>` exists for executors and the landing monitor, and nothing else uses it: its purpose is
-to keep their instructions stable, naming records rather than a repository, a URL, a token or a git command, so the
-store and the push mechanics can change behind it without rewriting the flows. It is built from the checkout it runs in
-(the `xtask/` crate, its own cargo workspace, built into `target/xtask/`), so each checkout runs its own version. Run it
-from the checkout's root directory: cargo resolves the alias's paths from the working directory, so it fails from a
-subdirectory. One consequence: a plan stack that changes `xtask/` runs its own version of the tool, including in the
-landing monitor's checkout while that stack is being landed.
+`cargo xtask records <command>` exists for executors and the landing monitor, and nothing else uses it except to change
+their settings ("Settings" below) and to back up: its purpose is to keep their instructions stable, naming records
+rather than a repository, a URL, a token or a git command, so the store and the push mechanics can change behind it
+without rewriting the flows. It is built from the checkout it runs in (the `xtask/` crate, its own cargo workspace,
+built into `target/xtask/`), so each checkout runs its own version. Run it from the checkout's root directory: cargo
+resolves the alias's paths from the working directory, so it fails from a subdirectory. One consequence: a plan stack
+that changes `xtask/` runs its own version of the tool, including in the landing monitor's checkout while that stack is
+being landed.
 
 - Record names: `plan/<slug>`, `executor` (the slot's own log), `landing`, `round/<n>`. Executor slots may push `plan/*`
   and `executor`; the landing slot may push `landing` and `round/*`.
@@ -87,7 +91,7 @@ landing monitor's checkout while that stack is being landed.
   another slot pushed first or the repository is busy with another push. Artifacts takes one push to a repository at a
   time: six slots pushing at the same moment all got through in about twelve seconds when measured. Edits that arrive
   while it runs stay local for the next push.
-- `backup --dest <dir>` is described under "Backup".
+- `settings` and its subcommands are described under "Settings", and `backup --dest <dir>` under "Backup".
 
 A server error (HTTP 5xx or 429) or a broken connection is retried up to six times with growing waits, about a minute in
 all, so a short failure of the repository only makes a call slower. A push first checks whether the commit it sent
@@ -100,7 +104,7 @@ Records are plain files in plain directories. `path` and `push` refuse a record 
 in the clone, is a symbolic link or a file, and slot clones check symbolic links out as plain files, so a link someone
 commits to the repository is never followed out of the clone.
 
-Every commit the tool writes ends with a `Slot: <slot>` trailer, and with a `Host: <login>@<tailnet DNS name>` trailer
+Every commit a slot pushes ends with a `Slot: <slot>` trailer, and with a `Host: <login>@<tailnet DNS name>` trailer
 right after it (say, `Host: agent@host-a.example.ts.net`). `Host:` is how you find where a slot runs: the newest commit
 by a slot names the machine it runs on now, which is where status tooling goes over ssh to read that agent's session.
 The name is the machine's own from `tailscale status` rather than its OS hostname, since that is what ssh over the
@@ -110,6 +114,34 @@ commits from other slots' by the author alone, so slots on versions of the tool 
 
 The tool sends the repo token to git as an `Authorization: Bearer` header through the child process's environment, so it
 never appears on a command line or in a clone's config. Its module docs (`xtask/src/`) have the full contract.
+
+## Settings
+
+`farhelm/settings.toml` is how the maintainer pauses executors and the landing monitor, or gives them remote workers,
+without messaging each one. Agents read it between plans and between landing rounds, and
+`plans/.agents/outside-files.md`, "The maintainer's settings", says what they do with each value. Changing it is the
+maintainer's decision; an agent runs `set` when asked to. `all`, `set` and `--help` work in any checkout on a host with
+the config and a write token:
+
+- `cargo xtask records settings all` shows what applies to executors in general, to each executor with values of its
+  own, and to the monitor.
+- `cargo xtask records settings set all paused=true` winds everything down: each agent finishes the plan or round it has
+  and then waits. `paused=false` starts them again within about five minutes, those still running and monitoring.
+- `cargo xtask records settings set exec-3 boats=2 test_worker=true` sets one executor. The scopes are `executors` (the
+  value every executor has unless it has its own), `exec-<N>`, `landing`, and `all` (both, also clearing the executors'
+  own values for the keys given). `<key>=default` removes a key from a scope.
+- `cargo xtask records settings set executors boat_size=xlarge` makes the executors' boats bigger without touching how
+  many each may use (`boats`). The sizes are `large`, the default, and `xlarge`, which needs a bigger boat.dev plan: on
+  an account without it boat refuses the start, and the agents carry on without boats.
+
+A paused setting says what agents will do, not that they have done it: before turning a host off, check that its slots
+hold no claim (`queue status`) and no landing round is under way. There is nothing to set for the planner or the
+attended flows.
+
+The file is read from and written to the remote directly, so every host sees one state, and two changes made at once
+both survive. An older version of the tool ignores a setting it does not know but refuses to rewrite the file. A file
+broken by a hand edit stops every reader, and `set` refuses it too: correct it with plain git in a clone of your own
+(the error names the line).
 
 ## Reading records
 

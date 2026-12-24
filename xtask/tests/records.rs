@@ -192,6 +192,26 @@ impl World {
         self.tool(slot, args).output().unwrap()
     }
 
+    /// Like [`World::run`], for a command that a bug could make wait forever: panics after a minute instead of hanging
+    /// the suite. The stuck child is killed by its pid, which cannot have been reused since nobody has reaped it.
+    fn run_bounded(&self, mut command: Command) -> Output {
+        let child = command
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id().to_string();
+        let (done, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(child.wait_with_output()));
+        match result.recv_timeout(Duration::from_secs(60)) {
+            Ok(output) => output.unwrap(),
+            Err(_) => {
+                Command::new("kill").arg(&pid).status().unwrap();
+                panic!("still running after a minute");
+            }
+        }
+    }
+
     /// Runs `path <name>` from `slot` and returns the printed directory, asserting success.
     fn path(&self, slot: &str, name: &str) -> PathBuf {
         let output = self.run(slot, &["path", name]);
@@ -626,7 +646,7 @@ fn an_older_git_is_refused_before_the_token_or_the_clone() {
         assert_exit(
             &output,
             1,
-            "`records path` and `records push`: git 2.32 or newer is required, and this host's git is 2.31",
+            "`records path`, `records push` and `records settings`: git 2.32 or newer is required, and this host's git is 2.31",
         );
         assert!(
             !stderr(&output).contains("no-such-token"),
@@ -2464,6 +2484,358 @@ fn backup_without_a_topic_file_does_not_notify() {
     assert_exit(&bw.backup(), 1, "HTTP 403");
     assert!(bw.notifications().is_empty());
     bw.server.finish();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------------------------------------------------
+
+const SETTINGS_FILE: &str = "farhelm/settings.toml";
+
+/// The path that matters to the maintainer: a change made on one checkout (here one that is no slot at all) is what
+/// each agent reads next, and agents read their own resolved values. An empty repo reads as all defaults.
+#[test]
+fn settings_set_anywhere_are_read_by_each_slot() {
+    let world = World::new(&["exec-1", "exec-2", "landing"]);
+    let defaults = "paused = false\nboats = 0\nboat_size = large\ntest_worker = false\n";
+    let output = world.run("exec-1", &["settings"]);
+    assert_success(&output);
+    assert_eq!(stdout(&output), defaults);
+
+    let outsider = world.tmp.0.join("outsider");
+    fs::create_dir_all(outsider.join(".git")).unwrap();
+    for args in [
+        &["settings", "set", "executors", "paused=true"][..],
+        &[
+            "settings",
+            "set",
+            "exec-2",
+            "paused=false",
+            "boats=2",
+            "boat_size=xlarge",
+        ],
+        &["settings", "set", "landing", "test_worker=true"],
+    ] {
+        assert_success(&world.tool_in(&outsider, args).output().unwrap());
+    }
+    for (slot, expected) in [
+        (
+            "exec-1",
+            "paused = true\nboats = 0\nboat_size = large\ntest_worker = false\n",
+        ),
+        (
+            "exec-2",
+            "paused = false\nboats = 2\nboat_size = xlarge\ntest_worker = false\n",
+        ),
+        (
+            "landing",
+            "paused = false\nboats = 0\nboat_size = large\ntest_worker = true\n",
+        ),
+    ] {
+        let output = world.run(slot, &["settings"]);
+        assert_success(&output);
+        assert_eq!(stdout(&output), expected, "{slot}");
+    }
+    let overview = world
+        .tool_in(&outsider, &["settings", "all"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        stdout(&overview),
+        "executors  paused=true boats=0 boat_size=large test_worker=false\n\
+         exec-2     paused=false boats=2 boat_size=xlarge test_worker=false\n\
+         landing    paused=false boats=0 boat_size=large test_worker=true\n"
+    );
+    // Reading "my" settings needs to know who is asking.
+    let output = world.tool_in(&outsider, &["settings"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+}
+
+/// Two people changing different settings at the same moment must both get their change, though they edit one file. The
+/// hook lands the other change between this call's snapshot and its push. Other records on the remote are untouched.
+#[test]
+fn a_racing_settings_change_is_kept() {
+    let world = World::new(&["exec-1", "landing"]);
+    world.path("exec-1", "executor");
+    world.write("exec-1", "farhelm/executors/exec-1/log.md", "log\n");
+    world.push("exec-1", &["executor"], "log");
+    let other = world.tmp.0.join("other");
+    git(
+        &world.tmp.0,
+        &[
+            "clone",
+            "-q",
+            world.remote.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+    );
+    let hook = format!(
+        "printf '[landing]\\npaused = true\\n' > '{dir}/{SETTINGS_FILE}'\n\
+         '{git}' -C '{dir}' add -A\n\
+         '{git}' -C '{dir}' -c user.name=o -c user.email=o@o.invalid commit -q -m other\n\
+         '{git}' -C '{dir}' push -q origin HEAD:main",
+        dir = other.display(),
+        git = real_git().display(),
+    );
+    let path = world.git_wrapper(&hook);
+    let output = world
+        .tool("exec-1", &["settings", "set", "exec-1", "boats=3"])
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert_success(&output);
+    assert_eq!(
+        stdout(&output),
+        "executors  paused=false boats=0 boat_size=large test_worker=false\n\
+         exec-1     paused=false boats=3 boat_size=large test_worker=false\n\
+         landing    paused=true boats=0 boat_size=large test_worker=false\n"
+    );
+    assert_eq!(
+        world.remote_file("farhelm/executors/exec-1/log.md"),
+        Some("log\n".to_string())
+    );
+}
+
+/// Repeating a change makes no commit, so a switch flipped twice does not fill the history.
+#[test]
+fn an_unchanged_setting_pushes_nothing() {
+    let world = World::new(&["exec-1"]);
+    let set = ["settings", "set", "all", "paused=true"];
+    assert_success(&world.run("exec-1", &set));
+    let before = world.remote_main();
+    assert!(before.is_some(), "premise: the first change made a commit");
+    assert_success(&world.run("exec-1", &set));
+    assert_eq!(world.remote_main(), before);
+}
+
+/// `settings wait` is how a paused agent sleeps: it must still be waiting while the pause lasts, tell a bounded wait's
+/// end (10) from a failure (1), and return once the maintainer resumes. The pause is lifted only after the waiting
+/// child has said it saw it, so the child cannot pass by starting late.
+#[test]
+fn settings_wait_returns_when_unpaused() {
+    let world = World::new(&["exec-1", "landing"]);
+    assert_success(&world.run("exec-1", &["settings", "wait"]));
+    assert_success(&world.run("exec-1", &["settings", "set", "all", "paused=true"]));
+    let bounded = world.run(
+        "exec-1",
+        &["settings", "wait", "--interval", "1", "--max-wait", "1"],
+    );
+    assert_eq!(bounded.status.code(), Some(10));
+
+    // The time limit only keeps a broken wait from hanging the suite.
+    let mut waiting = world
+        .tool(
+            "landing",
+            &["settings", "wait", "--interval", "1", "--max-wait", "60"],
+        )
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut announced = String::new();
+    BufReader::new(waiting.stderr.take().unwrap())
+        .read_line(&mut announced)
+        .unwrap();
+    assert!(announced.contains("paused; waiting"), "{announced:?}");
+    assert_success(&world.run("exec-1", &["settings", "set", "landing", "paused=false"]));
+    let output = waiting.wait_with_output().unwrap();
+    assert_success(&output);
+    assert_eq!(stdout(&output), "unpaused\n");
+}
+
+/// A hand-broken file must stop the reader, not read as "not paused, no workers".
+#[test]
+fn a_broken_settings_file_is_an_error() {
+    let world = World::new(&["exec-1"]);
+    let other = world.tmp.0.join("other");
+    assert_success(&world.run("exec-1", &["settings", "set", "all", "paused=true"]));
+    git(
+        &world.tmp.0,
+        &[
+            "clone",
+            "-q",
+            world.remote.to_str().unwrap(),
+            other.to_str().unwrap(),
+        ],
+    );
+    fs::write(other.join(SETTINGS_FILE), "[executors]\npaused = \"yes\"\n").unwrap();
+    git(
+        &other,
+        &[
+            "-c",
+            "user.name=o",
+            "-c",
+            "user.email=o@o.invalid",
+            "commit",
+            "-qam",
+            "broken",
+        ],
+    );
+    git(&other, &["push", "-q", "origin", "HEAD:main"]);
+    let output = world.run("exec-1", &["settings"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(stdout(&output), "");
+    let message = stderr(&output);
+    assert!(message.contains("not valid, line 2"), "{message}");
+}
+
+/// An agent asleep on a pause must not take "cannot tell" for "resume", nor for "still paused": a wait that only ever
+/// failed to read ends as a failure (1) even when bounded, or an agent restarting bounded waits would sleep through a
+/// revoked token for good. No settings command names the remote in its errors, which end up in logs.
+#[test]
+fn an_unreadable_remote_is_neither_paused_nor_unpaused() {
+    let world = World::new(&["exec-1"]);
+    assert_success(&world.run("exec-1", &["settings", "set", "all", "paused=true"]));
+    fs::rename(&world.remote, world.tmp.0.join("moved.git")).unwrap();
+    for args in [
+        &["settings", "wait", "--interval", "1", "--max-wait", "1"][..],
+        &["settings", "wait", "--interval", "0"],
+        &["settings"],
+        &["settings", "all"],
+        &["settings", "set", "all", "paused=false"],
+    ] {
+        let output = world.run_bounded(world.tool("exec-1", args));
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert_eq!(stdout(&output), "", "{args:?}");
+        let message = stderr(&output);
+        assert!(message.contains("<records remote>"), "{args:?}: {message}");
+        assert!(
+            !message.contains(world.remote.to_str().unwrap()),
+            "{args:?}: {message}"
+        );
+    }
+}
+
+/// Only failures in a row end a wait: a pause can last for days, and unrelated blips over that time must not add up to a
+/// stopped agent. The remote answers the 12th look and no other, so the wait ends at the 24th.
+#[test]
+fn a_successful_look_forgets_earlier_failures() {
+    let world = World::new(&["exec-1"]);
+    assert_success(&world.run("exec-1", &["settings", "set", "all", "paused=true"]));
+    let bin = world.tmp.0.join("flaky-bin");
+    let looks = world.tmp.0.join("looks");
+    fs::create_dir_all(&bin).unwrap();
+    let script = format!(
+        "#!/bin/sh\n\
+         case \" $* \" in\n\
+         *\" fetch \"*)\n\
+         echo look >> '{looks}'\n\
+         if [ \"$(grep -c look '{looks}')\" -ne 12 ]; then echo 'fatal: blip' >&2; exit 128; fi\n\
+         ;;\n\
+         esac\n\
+         exec '{git}' \"$@\"\n",
+        looks = looks.display(),
+        git = real_git().display(),
+    );
+    let path = bin.join("git");
+    fs::write(&path, script).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut wait = world.tool("exec-1", &["settings", "wait", "--interval", "0"]);
+    wait.env("PATH", world.search_path(&[&bin]));
+    let output = world.run_bounded(wait);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("paused; waiting"),
+        "premise: one look worked"
+    );
+    assert_eq!(fs::read_to_string(&looks).unwrap().lines().count(), 24);
+}
+
+/// A change that landed must not be reported as a plain failure: someone pausing everything before turning a host off
+/// would think it had not worked. The remote vanishes right after it accepts the push.
+#[test]
+fn a_settings_change_that_cannot_be_read_back_says_it_was_made() {
+    let world = World::new(&["exec-1"]);
+    assert_success(&world.run("exec-1", &["settings", "set", "all", "boats=1"]));
+    let moved = world.tmp.0.join("moved.git");
+    let hook = format!(
+        "'{git}' \"$@\"; code=$?; mv '{remote}' '{moved}'; exit $code",
+        git = real_git().display(),
+        remote = world.remote.display(),
+        moved = moved.display(),
+    );
+    let output = world
+        .tool("exec-1", &["settings", "set", "all", "paused=true"])
+        .env("PATH", world.git_wrapper(&hook))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("the settings are as you asked"),
+        "{}",
+        stderr(&output)
+    );
+    let file = git(&moved, &["show", &format!("main:{SETTINGS_FILE}")]);
+    assert!(file.contains("paused = true"), "{file}");
+}
+
+/// A remote that lost its `main` after settings were read from it is refused. Read as an empty repo it would mean the
+/// defaults, and so unpause everyone.
+#[test]
+fn a_deleted_main_does_not_unpause() {
+    let world = World::new(&["exec-1"]);
+    assert_success(&world.run("exec-1", &["settings", "set", "all", "paused=true"]));
+    assert_success(&world.run("exec-1", &["settings"]));
+    git(&world.remote, &["update-ref", "-d", "refs/heads/main"]);
+    for args in [
+        &["settings"][..],
+        &["settings", "wait", "--max-wait", "1"],
+        &["settings", "set", "all", "paused=false"],
+    ] {
+        let output = world.run("exec-1", args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(stderr(&output).contains("no main branch"), "{args:?}");
+    }
+    assert_eq!(world.remote_main(), None);
+}
+
+/// A change whose answer was lost: when it did not land it is sent again; when it landed and someone changed the same
+/// setting right after, theirs is newer and stays. The commit carries no `Slot:` trailer, since status tooling would
+/// take it for word of where a slot runs.
+#[test]
+fn a_settings_change_with_a_lost_answer_is_not_repeated_over_a_newer_one() {
+    for landed in [false, true] {
+        let world = World::new(&["exec-1"]);
+        assert_success(&world.run("exec-1", &["settings", "set", "all", "boats=1"]));
+        let other = world.tmp.0.join("other");
+        let after = if landed {
+            format!(
+                "{{ '{git}' \"$@\" && '{git}' clone -q '{remote}' '{dir}' && \
+                 printf '[executors]\\npaused = false\\n' > '{dir}/{SETTINGS_FILE}' && \
+                 '{git}' -C '{dir}' -c user.name=o -c user.email=o@o.invalid commit -qam newer && \
+                 '{git}' -C '{dir}' push -q origin HEAD:main; }} > /dev/null 2>&1",
+                git = real_git().display(),
+                remote = world.remote.display(),
+                dir = other.display(),
+            )
+        } else {
+            ":".to_string()
+        };
+        let hook = format!(
+            "{after}\necho 'error: RPC failed; HTTP 500 curl 22 The requested URL returned error: 500' >&2\nexit 128"
+        );
+        let output = world
+            .tool("exec-1", &["settings", "set", "all", "paused=true"])
+            .env("PATH", world.git_wrapper(&hook))
+            .output()
+            .unwrap();
+        assert_success(&output);
+        assert!(
+            world.tmp.0.join("hook-ran").exists(),
+            "premise: one push failed"
+        );
+        let log = git(&world.remote, &["log", "--format=%s", "main"]);
+        let expected = if landed {
+            "newer\nchange settings\nchange settings"
+        } else {
+            "change settings\nchange settings"
+        };
+        assert_eq!(log.trim(), expected, "landed={landed}");
+        let paused = stdout(&output).contains("executors  paused=true");
+        assert_eq!(paused, !landed, "{}", stdout(&output));
+        let bodies = git(&world.remote, &["log", "--format=%B", "main"]);
+        assert!(!bodies.contains("Slot:"), "{bodies}");
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

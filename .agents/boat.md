@@ -1,7 +1,8 @@
 # Boat sandboxes
 
-NOTE: This is not the default way to work. Use boats only when the maintainer asks for them in the task at hand (the
-landing monitor has standing permission, recorded in its log). Without that, run checks locally as
+NOTE: This is not the default way to work. Use boats only when the maintainer asks for them in the task at hand. For
+executors and the landing monitor, the `boats` setting is that request, and `boat_size` the size
+(`plans/.agents/outside-files.md`, "The maintainer's settings"). Without that, run checks locally as
 `.agents/validation.md` describes. The SSH test worker (`.agents/test-worker.md`) is the other remote option.
 
 Boat sandboxes (https://docs.boat.dev) are full Ubuntu 24.04 VMs driven through the `boat` CLI, which must be installed

@@ -335,8 +335,8 @@ Before step 1 of `plans/.agents/executing.md`, "Executing one plan", read the ex
 Re-read this list at every plan boundary (after each close, before the next pick); every other instruction file read
 during the previous plan counts as unread from then on.
 
-Fence: the waiting is done by `scripts/plans-watch.sh`, never by polling; the executor's push fence holds for every
-plan.
+Fence: the waiting is done by `scripts/plans-watch.sh`, or by `cargo xtask records settings wait` while the maintainer's
+settings pause the slot, never by polling; the executor's push fence holds for every plan.
 
 ### Landing monitor ("monitor for complete plans", "land the complete plans")
 

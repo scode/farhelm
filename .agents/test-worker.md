@@ -1,9 +1,10 @@
 # Slow tests on an SSH test worker
 
-NOTE: This is not the default way to test. Use it only when the maintainer asks for the test worker in the task at hand
-(the landing monitor records a standing request in its log). Without that, run checks locally as `.agents/validation.md`
-describes. Boat sandboxes (`.agents/boat.md`) are the other remote option; which one a flow uses is the maintainer's
-choice, and both stay supported.
+NOTE: This is not the default way to test. Use it only when the maintainer asks for the test worker in the task at hand.
+For executors and the landing monitor, the `test_worker` setting is that request (`plans/.agents/outside-files.md`, "The
+maintainer's settings"). Without that, run checks locally as `.agents/validation.md` describes. Boat sandboxes
+(`.agents/boat.md`) are the other remote option; which one a flow uses is the maintainer's choice, and both stay
+supported.
 
 The test worker is a Linux machine the maintainer runs, reached over plain ssh or `tailscale ssh`, that builds and tests
 the working copy itself, so it takes the builds off the development machine, as a leased boat's `exec` does (boats' Rust
