@@ -18,8 +18,9 @@
 //!   keeps its pending saves, failure lines and unsaved text (Checkouts' fields); only the shown one is drawn, so Tab
 //!   never reaches a hidden control.
 //! - **Opening and closing.** [`open`] is the gear's entry point. It opens at Sessions with focus on its first switch
-//!   (R-7GS15: "The gear always opens the Sessions section and focuses its first switch"). [`open_at_agent_trust`] is
-//!   a trust hint's. It opens the agent's own page and puts focus on its trust switch once the switch can take it.
+//!   (R-7GS15: "The gear always opens the Sessions section and focuses its first switch"). Everything else that sends
+//!   the user to one control uses a [`Link`], which opens the control's page and focuses it once it can take focus: the
+//!   messages R-9BKQW lists, a trust hint ([`open_at_agent_trust`]) and a hook hint ([`open_at_hook_setup`]).
 //!   Escape, the header's close control and the footer's Close check the same drafts. The close question names changes
 //!   even on hidden pages. Saving from it waits for acknowledged writes before closing. Closing returns focus to where
 //!   it was before Settings opened (R-JAXZF: the gear only if it held focus then) and sets [`Closings`], so the trust
@@ -91,6 +92,8 @@ mod file_types;
 mod file_types_tests;
 pub(crate) mod frame;
 mod hook_settings;
+mod link;
+pub(crate) use link::Link;
 /// The credential catalog read, picker and endpoint draft shared by the recipe editor and Host settings' Credentials.
 pub(crate) mod named_credentials;
 mod ntfy;
@@ -245,8 +248,8 @@ pub fn open(
 }
 
 /// [`open`], at `section` with focus on its first control (on the dialog itself for pages whose first control needs
-/// its own focus handling, [`Section::first`]). The screenshot goldens call it for each section. [`open_at_agent_trust`]
-/// opens through [`open_dialog`], the form that also hands back the dialog.
+/// its own focus handling, [`Section::first`]). The screenshot goldens call it for each section. A [`Link`] opens
+/// through [`open_dialog`], the form that also hands back the dialog.
 pub(crate) fn open_at(
     section: Section,
     opener: &FocusHandle,
@@ -354,15 +357,7 @@ pub fn open_at_agent_trust(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<LayerId> {
-    let (layer, dialog) = open_dialog(Section::Agent(agent.harness()), opener, mark, window, cx)?;
-    // The switch becomes available in the first frame after the trust read answers.
-    let handover = Handover {
-        target: Target::Trust(agent),
-        mark: *mark,
-        window: window.window_handle(),
-    };
-    dialog.update(cx, |dialog, _| dialog.focus_on = Some(handover));
-    Some(layer)
+    Link::Trust(agent).open(opener, mark, window, cx)
 }
 
 /// Open the agent's settings and focus the setup switch once the helm confirms its current value.
@@ -373,14 +368,7 @@ pub(crate) fn open_at_hook_setup(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<LayerId> {
-    let (layer, dialog) = open_dialog(Section::Agent(agent.harness()), opener, mark, window, cx)?;
-    let handover = Handover {
-        target: Target::HookSetup(agent),
-        mark: *mark,
-        window: window.window_handle(),
-    };
-    dialog.update(cx, |dialog, _| dialog.focus_on = Some(handover));
-    Some(layer)
+    Link::HookSetup(agent).open(opener, mark, window, cx)
 }
 
 /// Read explicit consent from its configuration route. Failed reads never stand for an off switch.
@@ -940,7 +928,7 @@ pub(crate) struct SettingsDialog {
     recipes: Option<Entity<recipes::Recipes>>,
     /// Drafts belong to this opening, including those a user leaves on another custom-agent page.
     custom_agents: std::collections::BTreeMap<Option<String>, Entity<custom_agents::Editor>>,
-    /// The result or trust hint waiting for a control to become available.
+    /// The search result or [`Link`] waiting for its control to become available.
     focus_on: Option<Handover>,
     /// Set right after the layer opens; what the close controls dismiss.
     layer: Option<LayerId>,
@@ -1344,27 +1332,45 @@ impl SettingsDialog {
         self.search.clear(window, cx);
         let mark = Mark::take(cx);
         self.show(section, window, cx);
-        if let Some(handle) = self.search_target(target, cx) {
-            focus::focus_in_layer(&handle, &mark, window, cx);
-        } else {
+        if !self.focus_or_wait(target, &mark, window, cx) {
             self.page_scroll.set_offset(gpui::Point::default());
             self.search.focus(window, cx);
-            if matches!(
-                target,
-                Target::Trust(_)
-                    | Target::HookSetup(_)
-                    | Target::SpareCheckout
-                    | Target::NtfySwitch(_)
-                    | Target::NtfyQuietHour(_)
-                    | Target::TensorlakeAsk
-            ) {
-                self.focus_on = Some(Handover {
-                    target,
-                    mark,
-                    window: window.window_handle(),
-                });
-            }
         }
+    }
+
+    /// Move focus to `target` on the page just shown, for a search result or a [`Link`], and say whether it could take
+    /// focus now. One whose own read still has to answer gets focus from [`Self::finish_handover`] when it does; for
+    /// any other that is missing, focus stays where it is.
+    ///
+    /// NOTE: Call this, not [`Self::finish_handover`], while handling a click or key. That one updates the window
+    /// through its handle, which fails without a word while the window is already being updated, as it is in every
+    /// input handler, and the focus move is lost.
+    fn focus_or_wait(
+        &mut self,
+        target: Target,
+        mark: &Mark,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Some(handle) = self.search_target(target, cx) {
+            focus::focus_in_layer(&handle, mark, window, cx);
+            return true;
+        }
+        let waits = matches!(
+            target,
+            Target::Trust(_)
+                | Target::HookSetup(_)
+                | Target::SpareCheckout
+                | Target::NtfySwitch(_)
+                | Target::NtfyQuietHour(_)
+                | Target::TensorlakeAsk
+        );
+        self.focus_on = waits.then(|| Handover {
+            target,
+            mark: *mark,
+            window: window.window_handle(),
+        });
+        false
     }
 
     /// Save the value the switch offered through its own route, under the preference row's key like other Settings

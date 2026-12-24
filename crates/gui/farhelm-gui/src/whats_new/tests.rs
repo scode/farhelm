@@ -15,8 +15,10 @@ use crate::announcements::tests::{announcement, queue};
 use crate::desktop::updates::{self, notes::*};
 use crate::focus::Mark;
 use crate::notices::{self, Notice};
-use crate::session_list::tests::preferences_state;
-use crate::test_support::{any_open, click, focused_id, keys, label, one_command, settle};
+use crate::session_list::tests::{listing, preferences_state, session};
+use crate::test_support::{
+    any_open, click, focused_id, keys, label, one_command, open_main, settle, terminal_focused,
+};
 use crate::welcome::tests::{open_start, reset, seen, shows};
 
 const RUNNING: &str = "0.44.0";
@@ -385,6 +387,95 @@ fn a_failed_check_can_retry_and_all_dismissals_record_the_release(cx: &mut TestA
             cx.update(|_, cx| notices::posted(cx).contains(&Notice::UpgradeHighlightsOptOutFailed)),
             refused && way == "whats-new-opt-out",
             "notice after {way}, refused={refused}"
+        );
+    }
+}
+
+/// The notice about a refused Don't show again names a setting, so its button takes the user to it (R-9BKQW) and
+/// nothing else: a button that also wrote the setting would answer for the user, and one that left focus at the top of
+/// the page would leave them looking for the switch.
+/// Specified: in the real main window with a session open, the refused opt-out's banner offers "Open Settings → App"
+/// and Dismiss. Dismiss withdraws the notice and opens nothing. Pressing the other opens Settings with focus on "Show
+/// what's new after updates", writes no setting and withdraws the notice. Escape then closes Settings and focus is
+/// in the session's terminal, both when the click left focus there (macOS) and when it moved focus to the button that
+/// went away with the notice (Linux).
+#[gpui::test]
+fn a_refused_opt_out_offers_its_setting(cx: &mut TestAppContext) {
+    keep_host(
+        cx,
+        Box::new(|_, _| Box::pin(async { Ok(UpgradeNotes::Show(highlights())) })),
+    );
+    let mut main = open_main(
+        cx,
+        vec![
+            listing(&["a"], &[session("a")]),
+            preferences_state(Preferences {
+                welcome_seen: Some(true),
+                visit_history: vec!["a".to_owned()],
+                last_whats_new_release: Some("0.42.0".to_owned()),
+                ..Preferences::default()
+            }),
+            queue(vec![], vec![]),
+        ],
+    );
+    settle(main.cx);
+    assert!(
+        shows(main.cx, "whats-new"),
+        "premise: the highlights opened"
+    );
+    // The window's own startup reads come first in the helm's queue, which answers in order.
+    for command in main.helm.commands() {
+        main.helm.reply(command.id, 200, None);
+    }
+    settle(main.cx);
+    click(main.cx, "whats-new-opt-out");
+    let (id, _) = one_command(&mut main.helm, Method::Put, "/api/preferences");
+    main.helm
+        .reply(id, 500, Some(json!("Could not save preferences")));
+    settle(main.cx);
+    let failed = [Notice::UpgradeHighlightsOptOutFailed];
+    assert_eq!(
+        main.cx.update(|_, cx| notices::posted(cx)),
+        failed,
+        "premise: the refused opt-out posted its notice"
+    );
+    assert_eq!(
+        label(main.cx, "notice-open-settings").as_deref(),
+        Some("Open Settings → App")
+    );
+
+    click(main.cx, "notice-dismiss-UpgradeHighlightsOptOutFailed");
+    assert_eq!(main.cx.update(|_, cx| notices::posted(cx)), []);
+    assert!(!any_open(main.cx), "Dismiss only dismisses");
+
+    for click_focuses in [false, true] {
+        main.cx.update(|_, cx| {
+            crate::focus::set_click_focuses_controls(click_focuses, cx);
+            notices::post(Notice::UpgradeHighlightsOptOutFailed, cx);
+        });
+        settle(main.cx);
+        assert!(
+            terminal_focused(main.cx),
+            "premise: the session's terminal has focus before the press"
+        );
+        main.helm.commands();
+        click(main.cx, "notice-open-settings");
+        assert_eq!(
+            focused_id(main.cx).as_deref(),
+            Some("settings-show-whats-new"),
+            "click_focuses={click_focuses}"
+        );
+        assert_eq!(main.cx.update(|_, cx| notices::posted(cx)), []);
+        let sent = main.helm.commands();
+        assert!(
+            sent.iter().all(|command| command.method == Method::Get),
+            "opening the setting only reads: {sent:?}"
+        );
+        keys(main.cx, "escape");
+        assert!(!any_open(main.cx));
+        assert!(
+            terminal_focused(main.cx),
+            "focus is back in the terminal, click_focuses={click_focuses}"
         );
     }
 }

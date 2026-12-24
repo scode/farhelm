@@ -1,0 +1,65 @@
+//! Links into Settings: a message that names a setting opens the dialog at that control (R-9BKQW).
+//!
+//! A [`Link`] is data that travels with a message. The code that decides which message to show also decides its link,
+//! so nothing ever reads a destination out of the message's words, and rewording a message cannot break its button.
+//!
+//! This is also the one way in for the workspace-trust hint and the hook hint ([`super::open_at_agent_trust`],
+//! [`super::open_at_hook_setup`]). The gear is not a link: it opens Sessions at its first switch ([`super::open`]).
+
+use gpui::{App, FocusHandle, Window};
+
+use super::search::Target;
+use super::{Choice, Section, TrustAgent, open_dialog};
+use crate::focus::Mark;
+use crate::hook_setup::HookAgent;
+use crate::layers::LayerId;
+
+/// A control in Settings that something outside the dialog can send the user to.
+///
+/// It names the control in the app's own terms and keeps the dialog's page and focus target private to Settings.
+/// Opening one changes no setting. When the control is not there (R-9BKQW), the dialog opens on its page all the same.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Link {
+    /// The agent's workspace-trust switch, for the band over a folder-trust question.
+    Trust(TrustAgent),
+    /// The agent's hook setup switch, for the band about conversation tracking.
+    HookSetup(HookAgent),
+    /// App's "Show what's new after updates", for a Don't show again the helm refused.
+    WhatsNew,
+}
+
+impl Link {
+    /// The page to show and the control on it to focus.
+    fn destination(&self) -> (Section, Target) {
+        match self {
+            Link::Trust(agent) => (Section::Agent(agent.harness()), Target::Trust(*agent)),
+            Link::HookSetup(agent) => (Section::Agent(agent.harness()), Target::HookSetup(*agent)),
+            Link::WhatsNew => (Section::App, Target::Choice(Choice::ShowWhatsNew)),
+        }
+    }
+
+    /// The words on a button that opens this link: where it leads, by the page's name in the Settings sidebar.
+    pub(crate) fn label(&self) -> String {
+        format!("Open Settings → {}", self.destination().0.label())
+    }
+
+    /// Open Settings on this link's page and put focus on its control: at once when the control can take focus, or as
+    /// soon as the page's own read makes it available, unless the user presses something else first (R-8E0C9).
+    ///
+    /// `opener` and `mark` are as in [`super::open`], and so is the result: the dialog's layer, or `None` when nothing
+    /// opened. The caller must be handling the user's press, since a dialog never opens by itself (R-35JH4).
+    pub(crate) fn open(
+        &self,
+        opener: &FocusHandle,
+        mark: &Mark,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<LayerId> {
+        let (section, target) = self.destination();
+        let (layer, dialog) = open_dialog(section, opener, mark, window, cx)?;
+        dialog.update(cx, |dialog, cx| {
+            dialog.focus_or_wait(target, mark, window, cx);
+        });
+        Some(layer)
+    }
+}
