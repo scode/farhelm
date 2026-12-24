@@ -107,3 +107,6 @@ retired: R-BB46B
   where `session_launch_v1`, `named_session_launch_v1` and `github_checkout_v4` held a spawn's parent. A new tag would
   have refused every outstanding key, so only keys first used with `--parent` stop matching. Matching those too would
   have meant carrying the ignored value over the wire for good. Source: the `remove-session-parent-tracking` plan.
+- 2026-12-23 (R-BPV4V, R-W79B6): supervisor schema 45 dropped `sessions.parent`, and the recorded parents of existing
+  sessions with it. The planning page told the maintainer that they would be deleted. Source: the
+  `remove-session-parent-tracking` plan.

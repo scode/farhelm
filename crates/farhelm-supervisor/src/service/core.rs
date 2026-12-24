@@ -29822,13 +29822,15 @@ exit 1
                 .into_iter()
                 // Columns a later schema drops on purpose: the retired
                 // archive and scan bookkeeping, (schema 25) the profile
-                // snapshot that went with profiles, and (schema 34) the
-                // stored tmux name, which every row derives from its id.
+                // snapshot that went with profiles, (schema 34) the stored
+                // tmux name, which every row derives from its id, and
+                // (schema 45) the session that started this one.
                 .filter(|column| {
                     !matches!(
                         column.as_str(),
                         "archived"
                             | "tmux_name"
+                            | "parent"
                             | "captured_record"
                             | "capture_ambiguous"
                             | "first_input_at"

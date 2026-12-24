@@ -1806,6 +1806,10 @@ pub(crate) enum NotificationAdmission {
 ///   (R-ZRWZT). Older rows have no recorded choices.
 /// - 44: whether a failed launch provably left no host
 ///   (R-N0C8H). Older rows say no, since nothing recorded it.
+/// - 45: `sessions.parent`, the session a `farhelm spawn --parent` came
+///   from, is dropped with whatever it held. Nothing reads or records it any
+///   more. The steps below 45 still add and copy the column, because each
+///   one works on the table as it was then.
 ///
 /// `may_migrate` is the caller's assertion that it holds this state
 /// directory's exclusivity (see `service::StateDirOwnership`). Upgrading a
@@ -1849,7 +1853,6 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
                  captured_conversation TEXT,
                  generation            INTEGER NOT NULL DEFAULT 0,
                  launch_scoped         INTEGER NOT NULL DEFAULT 0,
-                 parent                TEXT,
                  session_token         TEXT,
                  creation_seq          INTEGER,
                  last_activity_at      INTEGER NOT NULL DEFAULT 0,
@@ -1942,7 +1945,7 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
                  generation INTEGER NOT NULL,
                  PRIMARY KEY (session_id, generation)
              ) STRICT;
-             PRAGMA user_version = 44;
+             PRAGMA user_version = 45;
              COMMIT;",
         )
         .context("creating schema")?;
@@ -2822,6 +2825,24 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
         tx.commit()
             .context("migrating schema from version 43 to 44")?;
         version = 44;
+    }
+    if version == 44 {
+        let tx = conn.unchecked_transaction()?;
+        // Same allowance as step 42's, for fixtures that rewind only the
+        // version stamp. A real schema 44 always has this column.
+        let present: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('sessions') WHERE name = 'parent')",
+            [],
+            |row| row.get(0),
+        )?;
+        if present {
+            tx.execute_batch("ALTER TABLE sessions DROP COLUMN parent;")
+                .context("dropping the record of which session started another")?;
+        }
+        tx.pragma_update(None, "user_version", 45)?;
+        tx.commit()
+            .context("migrating schema from version 44 to 45")?;
+        version = 45;
     }
     if version == SCHEMA_VERSION {
         return Ok(());
@@ -7849,6 +7870,71 @@ mod tests {
         }
     }
 
+    /// Why: every session lives in the table this step rewrites, and a
+    /// session whose stored credential changed could no longer ask Farhelm
+    /// for anything. Dropping the parent must cost only the parent.
+    ///
+    /// Specified: a schema 44 database with one session that has a parent
+    /// and one that has none opens at the current schema with the column
+    /// gone, and with both rows, credentials included, as they were.
+    #[farhelm_testtrace::test]
+    async fn schema_45_drops_the_parent_and_nothing_else() {
+        let (dir, store) = fresh_store().await;
+        let path = dir.path().join("supervisor.db");
+        for id in ["child", "root"] {
+            store
+                .insert_session(direct_launching_row(id), None)
+                .await
+                .unwrap();
+        }
+        let snapshot = async |store: &SessionStore| {
+            let mut rows = Vec::new();
+            for id in ["child", "root"] {
+                let row = store.session(id).await.unwrap().expect("row present");
+                let token = store.session_token(id).await.unwrap();
+                rows.push((row, token.expect("credential present")));
+            }
+            rows
+        };
+        let before = snapshot(&store).await;
+        drop(store);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE sessions ADD COLUMN parent TEXT;
+             UPDATE sessions SET parent = 'root' WHERE id = 'child';
+             PRAGMA user_version = 44;",
+        )
+        .unwrap();
+        assert_eq!(
+            conn.query_row(
+                "SELECT COUNT(*) FROM sessions WHERE parent = 'root'",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1,
+            "premise: one stored session has a parent"
+        );
+        drop(conn);
+
+        let store = SessionStore::open(&path, true).await.unwrap();
+        assert_eq!(
+            store
+                .conn
+                .lock()
+                .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            SCHEMA_VERSION
+        );
+        assert!(
+            !column_names(&path, "sessions")
+                .iter()
+                .any(|name| name == "parent"),
+            "the column is gone"
+        );
+        assert_eq!(snapshot(&store).await, before);
+    }
+
     /// Why: the mark is what lets a failed direct agent read as ended, so it
     /// must describe the row's current launch. Left on through a Restart, it
     /// would call the new agent ended while that agent may run; lost on an
@@ -9472,9 +9558,10 @@ mod tests {
                             // Dropped on purpose by later schemas: the
                             // scan bookkeeping (24), the profile
                             // snapshot (25), the launch columns 26
-                            // folds into one launch, checked below, and
-                            // the stored tmux name (34).
+                            // folds into one launch, checked below, the
+                            // stored tmux name (34) and the parent (45).
                             "tmux_name"
+                                | "parent"
                                 | "captured_record"
                                 | "capture_ambiguous"
                                 | "first_input_at"
@@ -10493,12 +10580,12 @@ mod tests {
 
     /// Rebuild a current database's `sessions` and `create_reservations` in
     /// the shape schema 33 gave them, verbatim as that build's fresh DDL
-    /// wrote them, with every row and the derived `fh-<id>` names. Frozen
-    /// here like `V1_SCHEMA`, so that it keeps testing the step after the
-    /// current DDL moves on. The pending index is recreated with the fresh
-    /// DDL's exact text, whitespace included, because schema 34 leaves the
-    /// index alone and the test compares its stored text with a fresh
-    /// database's.
+    /// wrote them, with every row and the derived `fh-<id>` names. `parent`,
+    /// which schema 45 dropped, comes back empty. Frozen here like
+    /// `V1_SCHEMA`, so that it keeps testing the step after the current DDL
+    /// moves on. The pending index is recreated with the fresh DDL's exact
+    /// text, whitespace included, because schema 34 leaves the index alone
+    /// and the test compares its stored text with a fresh database's.
     const V33_TERMINAL_TABLES: &str = "
         DROP TRIGGER session_notifications_follow_sessions;
         ALTER TABLE sessions RENAME TO sessions_at_34;
@@ -10544,7 +10631,7 @@ mod tests {
              terminal_kind)
         SELECT id, title, cwd, 'fh-' || id, terminal_address, created_at, outcome_state,
              exit_code, annotation, error_detail, canonical_cwd, captured_conversation,
-             generation, launch_scoped, parent, session_token, creation_seq,
+             generation, launch_scoped, NULL, session_token, creation_seq,
              last_activity_at, conversation_source, last_work_started_at,
              fresh_checkout_id, capture_ownership_version, omp_reporter_asset,
              omp_launch_program, session_launch, launch_hooked, launch_boot_ended,
@@ -16809,6 +16896,10 @@ mod tests {
     /// `create_reservations`, filled with `fh-<id>` as every build before 34
     /// wrote them.
     ///
+    /// `sessions.parent`, which schema 45 dropped, comes back too, empty.
+    /// Every schema from 10 to 44 had it, and the schema-34 rebuild copies it
+    /// by name.
+    ///
     /// A fixture built by downgrading a current database must hold them, or
     /// the schema-34 rung reads columns that are not there. `ALTER TABLE`
     /// cannot add the `UNIQUE` the real `sessions.tmux_name` had; nothing
@@ -16816,6 +16907,7 @@ mod tests {
     fn restore_pre_v34_terminal_columns(conn: &Connection) {
         conn.execute_batch(
             "ALTER TABLE sessions RENAME COLUMN terminal_address TO pane;
+             ALTER TABLE sessions ADD COLUMN parent TEXT;
              ALTER TABLE sessions ADD COLUMN tmux_name TEXT NOT NULL DEFAULT '';
              UPDATE sessions SET tmux_name = 'fh-' || id;
              ALTER TABLE create_reservations ADD COLUMN tmux_name TEXT NOT NULL DEFAULT '';
@@ -16852,7 +16944,7 @@ mod tests {
         // schemas. Remove later additive columns so notification resolution,
         // hook policy, boot finality, the Codex pin and the terminal kind all
         // exercise real upgrades, and put back the tmux-shaped columns that
-        // schema 34 replaced.
+        // schema 34 replaced and the parent that schema 45 dropped.
         restore_pre_v34_terminal_columns(conn);
         conn.execute_batch("ALTER TABLE sessions DROP COLUMN terminal_kind; ALTER TABLE sessions DROP COLUMN codex_report_pin; ALTER TABLE sessions DROP COLUMN launch_boot_ended; ALTER TABLE sessions DROP COLUMN launch_hooked; ALTER TABLE session_notifications DROP COLUMN resolved_at;")
             .expect("restore pre-resolution notifications");
