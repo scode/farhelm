@@ -586,6 +586,9 @@ impl DesktopBootstrap {
         session_start_path: &OsStr,
         announcements_path: Option<std::ffi::OsString>,
     ) -> anyhow::Result<Self> {
+        // Before the embedded helm, and before a supervisor this launch
+        // starts, which inherits the limit (R-5EKAR).
+        farhelm_supervisor::open_files::raise_soft_limit();
         let state_dir = desktop_state_dir()?;
         let devbuild = std::env::var_os(DEVBUILD_ENV).is_some_and(|value| value == "1");
         // The hosts a staged agent run registers before the helm serves (`agent::ENSURE_HOSTS_ENV`). Every other build

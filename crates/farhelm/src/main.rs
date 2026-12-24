@@ -2524,6 +2524,10 @@ fn run_supervisor(
 ) -> anyhow::Result<()> {
     use anyhow::Context as _;
 
+    // Before anything the supervisor starts, since sessions inherit it
+    // (R-HS9EM).
+    farhelm_supervisor::open_files::raise_soft_limit();
+
     if !exit_on_stdin_close {
         return farhelm_supervisor::service::run(state_dir, startup, std::future::pending());
     }

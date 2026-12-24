@@ -69,6 +69,7 @@ pub mod hook_report;
 pub mod hosts;
 pub mod launch;
 pub mod managed_supervisor;
+pub mod open_files;
 mod pi_extension;
 mod repo_cache;
 mod spare_build;

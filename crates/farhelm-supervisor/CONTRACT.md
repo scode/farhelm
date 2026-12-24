@@ -3,7 +3,7 @@ summary = "Per-host session authority: owns sessions' terminals (in terminal hos
 depends = ["crates/agent-host","crates/farhelm-common","crates/farhelm-proto","crates/farhelm-terminal-emulator","crates/terminal-host"]
 exports = ["crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/store"]
 implements = ["durability-and-upgrades","security"]
-implements_rules = ["R-T7RS3"]
+implements_rules = ["R-T7RS3","R-06JRG"]
 mixed = ["crates/farhelm-supervisor/asset-js-tests","crates/farhelm-supervisor/assets","crates/farhelm-supervisor/src","crates/farhelm-supervisor/src/grid_input","crates/farhelm-supervisor/src/grid_output","crates/farhelm-supervisor/tests/fixtures/host-tag/v1"]
 
 [[owns]]
@@ -13,6 +13,11 @@ reason = "stays in crates/farhelm-supervisor/src"
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/lib.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-supervisor/src"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/open_files.rs"
 tag = "permanent"
 reason = "stays in crates/farhelm-supervisor/src"
 +++
@@ -30,6 +35,8 @@ promises them; each child module's CONTRACT holds the rest.
   means running commands as the user.
 - R-XDD1K: Supervisor startup work after the socket is bound must survive being killed, since the desktop app may
   interrupt a starting supervisor that looks wedged after its serving wait.
+- R-HS9EM: On macOS a supervisor raises its own soft open-file limit at startup, best effort, and the sessions it starts
+  inherit it.
 
 ## Rules
 
@@ -51,3 +58,12 @@ repository-cache sweep renames before it removes. Post-bind startup work that co
 that, so it must not be added without revisiting that decision.
 
 enforced_by: review
+
+### R-HS9EM: Open files on macOS
+
+The new limit is 10240, or the hard limit when that is lower, and never less than the limit found. When it cannot be
+raised, the supervisor logs that and runs with what it has. Other systems' limits are left alone.
+
+Why: macOS starts launchd jobs and apps with a soft limit too low for the tunnel connection cap (R-8GDN4).
+
+enforced_by: test:src/open_files.rs::the_soft_limit_is_raised_but_never_lowered, review
