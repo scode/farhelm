@@ -375,6 +375,14 @@ cited rule; nothing here is a current rule.
   maintainer confirmed cancelling after these two kinds of message, and the wording, at planning (2026-12-22). Source:
   TODO entry "Refuse a direct agent's permission request when its details were lost"
   (`lore/2026-12-22-structural-improvement-assessment.md`, item 2), plan lost-tool-details.
+- 2026-12-23 (R-2G0T3): an ignored message and an evicted running call now start the lost-tool-state guard in every live
+  conversation: while one is opened, resumed or set up, and while a clear runs, not only in a ready session. The earlier
+  entries of this date limited them to a ready session with the maintainer's confirmation, so a request in the old
+  conversation after a failed clear, or in a new one after its setup, could still show an outdated action. The
+  maintainer has since agreed to the extension. A `session/load` replay stays exempt. The warning now names a message
+  that Farhelm had to ignore, which is true of every message this cause covers. The maintainer confirmed those words at
+  planning. Source: `product-council/decisions/2026-12-23-damaged-message-approval-leftovers.md`, plan
+  clear-start-lost-details.
 
 ## Direct-agent timing
 

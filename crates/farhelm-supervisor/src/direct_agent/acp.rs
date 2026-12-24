@@ -113,13 +113,13 @@
 //! [`AcpState::tool_state_lost`] records that, and until the agent answers a
 //! turn or `/clear` opens a fresh conversation, only a call the agent
 //! starts after the loss can be asked about. A message Farhelm has to
-//! ignore in a ready session is such a loss too when it may have been a tool
-//! call message: a notification dropped for its length, a JSON object cut
-//! short or otherwise broken, a tool call message that does not say which
-//! call it is about. That is a milder loss
-//! ([`AcpDriver::lose_kept_actions`]): the calls running then go on, and
-//! can be asked about again once the agent has given their whole action
-//! again. Forgetting a running call to make room for another
+//! ignore in a live conversation ([`AcpDriver::conversation_live`]) is such
+//! a loss too when it may have been a tool call message: a notification
+//! dropped for its length, a JSON object cut short or otherwise broken, a
+//! tool call message that does not say which call it is about. That is a
+//! milder loss ([`AcpDriver::lose_kept_actions`]): the calls running then go
+//! on, and can be asked about again once the agent has given their whole
+//! action again. Forgetting a running call there to make room for another
 //! ([`AcpDriver::remember_call`]) is the mildest: what is known of the calls
 //! still remembered holds, so they can be asked about as before.
 //!
@@ -588,8 +588,8 @@ impl ToolStateLoss {
             // was is not saved, and a notice usually said so when the
             // message was ignored.
             Self::DroppedNotification => {
-                "about a tool call whose details may have been in a message that was too large or \
-                 damaged"
+                "about a tool call whose details may have been in a message that Farhelm had to \
+                 ignore"
             }
             Self::EvictedRunning => {
                 "after running more tools at once than Farhelm keeps track of, and Farhelm cannot \
@@ -1863,6 +1863,28 @@ impl AcpDriver {
             .requests
             .iter()
             .any(|request| matches!(request.call, Call::LoadSession { .. }))
+    }
+
+    /// Whether what the agent says of its tool calls now is about a
+    /// conversation this run has or is opening, so that missing some of it
+    /// can leave a later permission request showing the wrong action
+    /// (R-2G0T3).
+    ///
+    /// The wait for `session/new` counts, though the agent has not named the
+    /// conversation yet, and so do the setup after it and a running clear. A
+    /// clear can still fail, and the old conversation then goes on with the
+    /// calls it had. A `session/load`'s replay doesn't count: it reports
+    /// the earlier run's calls, which are forgotten once it finishes
+    /// ([`AcpDriver::forget_replayed_calls`]), so counting it would have a
+    /// Restart refuse its first turn's requests over old history (R-A6JEC).
+    /// Before anything is being opened, a stray line is the shell's or a
+    /// wrapper's, and a failed run cancels every request anyway.
+    fn conversation_live(&self) -> bool {
+        match self.state.phase {
+            Phase::Opening => !self.loading(),
+            Phase::Configuring | Phase::Ready | Phase::Clearing => true,
+            Phase::NotStarted | Phase::Initializing | Phase::Failed { .. } => false,
+        }
     }
 
     /// The host is live while session/load sends historical output.
@@ -4601,11 +4623,11 @@ impl AcpDriver {
     /// did before format 3. A call forgotten that way is not reported
     /// cancelled when its turn ends, and its later messages show nowhere.
     ///
-    /// In a ready session it is also recorded as lost
-    /// ([`AcpState::tool_state_lost`], R-2G0T3). A request about it would
-    /// otherwise pass for one about a new call, and show only what the
-    /// request itself says. The calls still remembered keep their actions,
-    /// since nothing about them was lost.
+    /// In a live conversation ([`AcpDriver::conversation_live`]) it is also
+    /// recorded as lost ([`AcpState::tool_state_lost`], R-2G0T3), silently.
+    /// A request about it would otherwise pass for one about a new call, and
+    /// show only what the request itself says. The calls still remembered
+    /// keep their actions, since nothing about them was lost.
     fn remember_call(&mut self, key: String, running: bool) -> usize {
         let id = mint_call_id(self.state.run_tag, self.state.next_call);
         // Never wraps, which would mint an ID viewers saw: restore bounds
@@ -4619,14 +4641,7 @@ impl AcpDriver {
                 .position(|call| !call.running)
                 .unwrap_or(0);
             let evicted = self.state.calls.remove(evict);
-            // The phase leaves out a `session/load`'s replay, which runs in
-            // `Phase::Opening`: the calls it reports are the earlier run's
-            // and are forgotten once it finishes
-            // ([`AcpDriver::forget_replayed_calls`]), so a long conversation
-            // would otherwise have every Restart refuse its first requests
-            // (R-A6JEC). It leaves out a running clear as well, as for a
-            // message Farhelm ignores ([`AcpDriver::lose_kept_actions`]).
-            if self.state.phase == Phase::Ready && evicted.is_some_and(|call| call.running) {
+            if evicted.is_some_and(|call| call.running) && self.conversation_live() {
                 self.state.tool_state_lost = Some(ToolStateLoss::EvictedRunning);
             }
         }
@@ -4838,27 +4853,21 @@ impl AcpDriver {
 
     /// Farhelm had to ignore a message that may have been about a tool call,
     /// and cannot say which ([`ToolStateLoss::DroppedNotification`] lists
-    /// them). In a ready session, it may have started a call or changed what
-    /// a running one does, so no running call's kept action can be trusted,
-    /// and requests about calls the agent does not start from here on are
-    /// refused ([`AcpState::tool_state_lost`], R-2G0T3).
+    /// them). In a live conversation ([`AcpDriver::conversation_live`]), it
+    /// may have started a call or changed what a running one does, so no
+    /// running call's kept action can be trusted, and requests about calls
+    /// the agent does not start from here on are refused
+    /// ([`AcpState::tool_state_lost`], R-2G0T3). Outside one this does
+    /// nothing.
     ///
     /// Unlike after lost output ([`AcpDriver::lose_tool_state`]) the running
     /// calls stay running: only one message is missing, so what the agent
     /// says of them next still reaches their drawers, and an update giving a
     /// call's whole action makes it one that can be asked about again. For
-    /// the same reason nothing else the driver waits on is settled here.
-    ///
-    /// In any other phase this does nothing. That leaves out a
-    /// `session/load`'s replay, which runs in [`Phase::Opening`]: the calls
-    /// it reports are the earlier run's, and are forgotten once it finishes
-    /// ([`AcpDriver::forget_replayed_calls`]).
-    ///
-    /// NOTE: Unlike for lost output, that leaves out a running clear as well
-    /// (R-2G0T3). If the clear then fails, the old conversation goes on
-    /// unguarded, perhaps with a call the ignored message was about.
+    /// the same reason nothing else the driver waits on is settled here: a
+    /// start or a clear goes on.
     fn lose_kept_actions(&mut self) {
-        if self.state.phase != Phase::Ready {
+        if !self.conversation_live() {
             return;
         }
         for call in self.state.calls.iter_mut().filter(|call| call.running) {
