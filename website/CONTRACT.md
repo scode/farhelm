@@ -82,7 +82,7 @@ parts = ["harness-shells"]
 
 [[docs]]
 page = "website/src/content/docs/docs/get-started/add-a-remote-host.mdx"
-parts = ["hosts-connection","hosts-provisioning","hosts-supported-setup"]
+parts = ["global","hosts-connection","hosts-provisioning","hosts-supported-setup"]
 
 [[docs]]
 page = "website/src/content/docs/docs/get-started/first-session.mdx"
@@ -90,7 +90,7 @@ parts = ["durability-and-upgrades","session-view","launcher-composer","sessions-
 
 [[docs]]
 page = "website/src/content/docs/docs/get-started/install.md"
-parts = ["install-local"]
+parts = ["global","install-local"]
 
 [[docs]]
 page = "website/src/content/docs/docs/get-started/uninstall.md"

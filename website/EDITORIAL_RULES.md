@@ -93,6 +93,8 @@ on while reviewing a draft are recorded the same way, per [Learning from feedbac
 - **a terminal**, **shell command**: say "run this shell command" or "in a terminal", never "in Terminal": readers use
   whatever terminal app they like, and the macOS app called Terminal is only one of them. (Stated by the maintainer,
   2026-10-04, on Add a remote host's "has to work in Terminal".)
+- **login shell**: the shell your account starts with on a machine. Use it as is where a page needs it. (Approved by the
+  maintainer, 2026-12-23.)
 - **reboot**: a machine (your Mac, a host) shutting down and starting again. Say reboot, never "restart", which is kept
   for software: a session, Farhelm, an agent. (Stated by the maintainer, 2026-10-04, on Your first session, where "your
   Mac restarts" could be read as restarting a program.)

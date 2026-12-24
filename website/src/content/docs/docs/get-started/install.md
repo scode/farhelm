@@ -13,6 +13,9 @@ supported (Linux machines are supported as [remote hosts](/docs/get-started/add-
 To run sessions, you also need at least one supported coding agent installed on the machine where you plan to run them.
 See [Agents](/docs/agents/) for what Farhelm works with.
 
+Your login shell needs to be bash or zsh, on your Mac and on every remote host. Other shells aren't supported: agents
+and terminal tabs may not start, and on your Mac, Farhelm may not open.
+
 ## Run the installer
 
 Run the installer in a terminal as your normal user (it does not need root permissions):

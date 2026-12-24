@@ -523,8 +523,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   survives: non-dumpable and setuid programs, and daemons that rewrite their process title, such as nginx with default
   settings or Postgres started through `pg_ctl`. Servers kept in the foreground under the agent are still stopped. Point
   Mac users at running such servers in the foreground, or stopping them themselves. R-EWWP0 states the rule.
-- Tell users that bash and zsh are the supported login shells on every host: agents and terminal tabs start through the
-  login shell, and other shells, csh and tcsh included, may fail to launch them. R-3EAYV states the rule.
 
 ## Tricky bugs
 
