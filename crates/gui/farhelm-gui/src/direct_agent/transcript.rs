@@ -973,6 +973,7 @@ impl Transcript {
             DirectAgentOutput::PhaseChanged { .. }
             | DirectAgentOutput::QueueUpdated { .. }
             | DirectAgentOutput::PromptRefused { .. }
+            | DirectAgentOutput::QuestionResponseRefused { .. }
             | DirectAgentOutput::SessionMetaUpdated(_)
             | DirectAgentOutput::PlanUpdated { .. } => self.thinking,
             DirectAgentOutput::Notice { .. } => self.thinking && !separator && !lost,
@@ -985,6 +986,8 @@ impl Transcript {
             | DirectAgentOutput::ToolCallFinished { .. }
             | DirectAgentOutput::PermissionRequested(_)
             | DirectAgentOutput::PermissionResolved { .. }
+            | DirectAgentOutput::QuestionRequested(_)
+            | DirectAgentOutput::QuestionResolved { .. }
             | DirectAgentOutput::TurnStarted { .. }
             | DirectAgentOutput::TurnFinished { .. }
             | DirectAgentOutput::OutputGap { .. }
@@ -1282,6 +1285,10 @@ impl Transcript {
             // waiting prompts below the conversation, from `held`. `retracted` names a prompt a viewer took back,
             // which only the view that asked would act on.
             DirectAgentOutput::QueueUpdated { prompts, .. } => self.held = prompts,
+            // The supervisor offers no agent forms, so no question can arrive yet.
+            DirectAgentOutput::QuestionRequested(_)
+            | DirectAgentOutput::QuestionResolved { .. }
+            | DirectAgentOutput::QuestionResponseRefused { .. } => {}
         }
     }
 
@@ -3470,6 +3477,7 @@ mod tests {
             plan: Vec::new(),
             turn: None,
             pending_permissions: Vec::new(),
+            pending_questions: Vec::new(),
             queued_prompts: Vec::new(),
             transcript,
             earlier_omitted: false,

@@ -564,6 +564,11 @@ path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v7/afte
 tag = "permanent"
 reason = "checkpoint format 7 golden's expected view (never regenerated)"
 
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v8/"
+tag = "permanent"
+reason = "checkpoint format 8 goldens and their expected views (permanent surface, never regenerated)"
+
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
@@ -789,7 +794,21 @@ renamed, retyped or removed, and a change that cannot keep that is a new format 
 golden blobs are adopted by a real runtime against a real host, not only decoded, and are never regenerated: a new
 format adds its own beside them.
 
-Format 7 is what this build writes. It adds two optional things to format 6's frozen state: `tool_state_lost` on
+Format 8 is what this build writes. It adds what the driver keeps about the questions an agent asks the user
+(`crates/farhelm-proto/src/direct_agent/CONTRACT.md`, R-MG4R6): in `AcpState`, whether this connection offered the agent
+forms (`forms_offered`), the count its question IDs are minted from (`next_question`, never restarted within a run) and
+the questions still waiting (`questions`), each with the agent's own request ID, property names and option values beside
+what viewers see; and in the record of unwritten messages, the user's response to one
+(`OutboundKind::QuestionResponse`). The waiting questions are a frozen type of the driver's own (R-FTVTY). A resolved
+question in the transcript or `set_aside` is an ordinary event. Check the three fields' presence in raw JSON and refuse
+each under formats 1–7, even when null, false, zero or empty, and refuse that message kind there too (R-HADPJ). Adopting
+formats 1–7 starts with no forms offered and no question waiting: such a connection was never told that it may ask, and
+an adoption never tells it. Under format 8 the waiting questions are held to the stream's bounds and to the rest of the
+state. A question on a connection never offered forms, outside the ready session's open turn or after that turn's
+cancel, with an ID this run did not mint for it, or sharing the agent's request ID with another question or a permission
+request makes the checkpoint unreadable (R-HADPJ).
+
+Format 7 is still read and adopted. It adds two optional things to format 6's frozen state: `tool_state_lost` on
 `AcpState` (R-2G0T3), and the waiting prompt's ID below. Check field presence in raw JSON and refuse `tool_state_lost`
 under formats 1–6 even when null (R-HADPJ). Adopting formats 1–6 starts with `tool_state_lost` absent, unless the open
 turn is marked uncertain, which counts as an output gap and withholds approval of the requests waiting there (R-2G0T3).
@@ -797,7 +816,7 @@ Accepted gap: they record no other loss.
 
 Format 7 also keeps the ID the app gave a waiting prompt (`crates/farhelm-proto/src/direct_agent/CONTRACT.md`, R-QEZRK),
 optional, as a frozen field of `AcpState.queued`'s entries. Under formats before 7 refuse even a null one on a waiting
-prompt (R-HADPJ), and restore waiting prompts without an ID. On a waiting prompt under format 7, an ID that isn't a
+prompt (R-HADPJ), and restore waiting prompts without an ID. On a waiting prompt under formats 7–8, an ID that isn't a
 valid stream ID makes the checkpoint unreadable (R-HADPJ). In the transcript and `set_aside` it is an ordinary part of
 the event, so an event with such an ID counts as one that can't be read (R-HADPJ).
 
@@ -806,13 +825,13 @@ Format 6 is still read and adopted. Its only addition to format 5's frozen state
 refuse even an empty or null list on a waiting prompt (R-HADPJ), and restore waiting prompts without recordings. The
 transcript's `UserPrompt` events and those in `set_aside` carry the list as a tolerant part. Drop it there when reading
 formats 1–5, and in any format when it can't be read or doesn't fit its prompt, and keep the prompt. On a waiting prompt
-under formats 6–7, such a list makes the checkpoint unreadable (R-HADPJ).
+under formats 6–8, such a list makes the checkpoint unreadable (R-HADPJ).
 
 Format 5 is still read and adopted. Its only addition to format 4's frozen state is optional `requested_at_ms` on each
 `PermissionWait` in `AcpState.permissions`. Under formats 1–4 refuse even a null field of that name in a wait (R-HADPJ)
 and restore waits with unknown start times. In both the transcript and the copy set aside during a load (`set_aside`),
 clear `TurnFinished.finished_at_ms` to `None` when reading formats 1–4. Earlier writers could date old output at
-reconnect. Formats 5–7 keep the observations in the embedded events (R-FTVTY). Tool starts live only there. Even an
+reconnect. Formats 5–8 keep the observations in the embedded events (R-FTVTY). Tool starts live only there. Even an
 orderly stop takes no final checkpoint (R-4TAK1), so observations since the last checkpoint can disappear on adoption.
 Never date them again from the replay.
 
@@ -822,7 +841,7 @@ IDs from launch selectors, `AcpState`'s saved pair and pending fallback, and the
 in such a run is indistinguishable from the opening defaults, so only a new switch can save a pair for Restart.
 
 Check field presence in the raw JSON. Refuse format 4's fields in either `plan` or `driver` under a format 1–3 header,
-even when false or null. Refuse `open_tools` from formats 1 and 2 under formats 3–7. Override IDs in either object must
+even when false or null. Refuse `open_tools` from formats 1 and 2 under formats 3–8. Override IDs in either object must
 fit the stream's ID bound. Format 4's optional `accepted_at` on the driver requires a saved pair and cannot exceed the
 checkpoint's output offset. Its absence means zero. Violations make the checkpoint unreadable (R-HADPJ).
 
@@ -870,6 +889,11 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_six_gol
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_six_blobs_match_the_golden_fixtures,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_seven_blobs_match_the_golden_fixtures,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_seven_golden_checkpoints_are_adopted,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_eight_blobs_match_the_golden_fixtures,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_eight_golden_checkpoints_are_adopted,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::questions_require_format_eight,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_hostile_waiting_question_is_refused,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::waiting_questions_survive_a_checkpoint,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_lost_tool_state_record_requires_format_seven,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_waiting_prompts_id_requires_format_seven,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_queued_prompts_id_survives_adoption,
@@ -922,27 +946,31 @@ budget (12 MiB) stays well below that. While the run is starting or failed, trim
 events instead, marking the drop. A checkpoint that would exceed its budget is a bug, never a reason to stop
 checkpointing: the oldest transcript, which is only display history, is still shed first until it fits, ahead of the
 state the agent's protocol needs. A single event is cut to fit its own bound, with one exception: a permission request
-is shown and held whole (R-2G0T3), and only the transcript's record of it is cut. The session's meta and plan are kept
-whole by the driver, which resolves a launch's or a clear's settings against the whole lists (R-A6JEC), but an update
-viewers are sent live gives way in the order a snapshot's state does (R-ZE9PQ), since one past the stream's bound would
-end every viewer's attachment. Neither is kept in the transcript: every snapshot carries the current meta and plan
-beside it, so a kept update would only take room, and a run of large ones could push a conversation clear's discard
-counts and warnings (R-BWGME, R-650Q4) out of every snapshot. A restore drops one an earlier build kept there. A tool
-call event is measured as the whole encoded event: its paths, labels and escaped text count, and one that its paths
-still keep past the bound keeps the paths that fit and at most 64 of the parts that fit, and says how many it left out.
-An update that carries no body says nothing: its paths are cut without a count, since a body added to hold one would
-replace what the call's drawer shows. That cut is made before the event is kept or shown, so a checkpoint holds tool
-events as viewers saw them, and a restore fits each again and keeps it, whichever build wrote it.
+is shown and held whole (R-2G0T3), and only the transcript's record of it is cut. A waiting question is held whole too,
+beside the permission requests, and its bounds (R-7KWMV) keep all of them together small. Its resolved event, the whole
+form with the answers, fits one event's bound by those bounds and is never cut. The saved questions, the agent's own
+property names and option values included, take at most 128 KiB together. The session's meta and plan are kept whole by
+the driver, which resolves a launch's or a clear's settings against the whole lists (R-A6JEC), but an update viewers are
+sent live gives way in the order a snapshot's state does (R-ZE9PQ), since one past the stream's bound would end every
+viewer's attachment. Neither is kept in the transcript: every snapshot carries the current meta and plan beside it, so a
+kept update would only take room, and a run of large ones could push a conversation clear's discard counts and warnings
+(R-BWGME, R-650Q4) out of every snapshot. A restore drops one an earlier build kept there. A tool call event is measured
+as the whole encoded event: its paths, labels and escaped text count, and one that its paths still keep past the bound
+keeps the paths that fit and at most 64 of the parts that fit, and says how many it left out. An update that carries no
+body says nothing: its paths are cut without a count, since a body added to hold one would replace what the call's
+drawer shows. That cut is made before the event is kept or shown, so a checkpoint holds tool events as viewers saw them,
+and a restore fits each again and keeps it, whichever build wrote it.
 
 Messages not yet written to the agent are bounded too (2 MiB and 4096 messages), whoever makes them: a viewer or another
 agent, and the driver's own replies to the agent's requests. Every step that can make messages (a line of the agent's
 output, an output gap, the last line when its output closes, the protocol's start, a viewer's input) is taken only while
 room for the driver's worst case for one step remains under both bounds. For ACP that worst case is a message of the
-step's own, a cancel, an answer to each of the 8 permission requests it may hold, and the 16 held prompts one step can
-let go (a permission answer, a cancel, a turn's end, an output gap, the session opening or a finished conversation clear
-releases them), whose size the queue's 128 KiB bounds; the conversation ID they carry is held to 128 bytes (R-A6JEC). So
-no checkpoint records more than a later runtime can read (R-HADPJ). An agent that takes a prompt mid-turn gets each
-prompt at once, outside R-D4659's queue, so this bound is what limits a flood of them.
+step's own, a cancel, an answer to each of the 8 permission requests and a cancellation of each of the 8 questions it
+may hold, and the 16 held prompts one step can let go (a permission answer, a cancel, a turn's end, an output gap, the
+session opening or a finished conversation clear releases them), whose size the queue's 128 KiB bounds; the conversation
+ID they carry is held to 128 bytes (R-A6JEC). So no checkpoint records more than a later runtime can read (R-HADPJ). An
+agent that takes a prompt mid-turn gets each prompt at once, outside R-D4659's queue, so this bound is what limits a
+flood of them.
 
 Without that room, a viewer's or another agent's input is refused, saying the agent is not reading its input; a viewer's
 retraction, which sends the agent nothing, is still taken (R-HCKBW). The agent's output instead waits: the runtime stops
@@ -978,6 +1006,7 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::no_step_sends_more
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_oversized_body_sheds_its_oldest_transcript,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_transcript_drops_its_oldest_events_past_its_budget,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::oversized_events_are_split_or_cut_to_fit,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_largest_answered_question_is_kept_whole,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_tool_event_fits_the_bound_whole_paths_and_escaping_included,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::large_tool_events_and_their_request_survive_a_checkpoint_as_shown,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_full_tool_body_is_fitted_valid,
@@ -1592,6 +1621,9 @@ queue update is live only: it never enters the transcript, so no checkpoint, Res
 A `/clear`'s discard and a retraction reach viewers as queue updates on the same attachment; only a replaced transcript
 detaches them.
 
+The questions waiting for the user are snapshot state in the same way. `QuestionRequested` and `QuestionResponseRefused`
+are live only and never enter the transcript. `QuestionResolved` does, and is what later snapshots show of a question.
+
 The snapshot carries where the agent's protocol session stands (R-MG4R6's phase): starting until the session opens and
 its startup configuration steps finish (a model or effort the agent refuses or does not offer is a warning, not a
 failure, so it does not hold the phase back), ready from then on, failed when the run fails, and lost when a session
@@ -1622,9 +1654,9 @@ The snapshot (R-6A50T) must fit the stream's bound (R-7KWMV) with room for recen
 starting or failed, the snapshot reserves a bounded prefix within that bound for the current run's checkout-preparation
 notices ahead of the newest-suffix transcript. When the state would take more than half the output bound, the commands,
 configuration choices other than the current ones, the plan's tail, modes other than the current one and the
-configuration options' tail give way, in that order; pending requests and held prompts never do. A mode the agent lists
-more than once is kept once at opening, in configuration updates and replies, and when restoring a run saved by an
-earlier build, so the current mode is a single entry.
+configuration options' tail give way, in that order; pending requests, waiting questions and held prompts never do. A
+mode the agent lists more than once is kept once at opening, in configuration updates and replies, and when restoring a
+run saved by an earlier build, so the current mode is a single entry.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_viewer_attaches_a_direct_agent_and_drives_it,

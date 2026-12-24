@@ -11,8 +11,8 @@
 //! what lets the driver tests run scripted transcripts deterministically.
 
 use farhelm_proto::direct_agent::{
-    ActiveTurn, DirectAgentInput, DirectAgentOutput, PermissionRequest, PlanEntry, QueuedPrompt,
-    SessionMeta,
+    ActiveTurn, DirectAgentInput, DirectAgentOutput, PermissionRequest, PlanEntry, QuestionRequest,
+    QueuedPrompt, SessionMeta,
 };
 use serde::{Deserialize, Serialize};
 
@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// Stored in every checkpoint, the host's initial one included, so a
 /// supervisor that adopts the host learns what it runs from the host alone.
-/// Part of checkpoint formats 1 to 7, so frozen like them: a field is
+/// Part of checkpoint formats 1 to 8, so frozen like them: a field is
 /// never changed or removed (`CONTRACT.md`, R-AE47K).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -111,7 +111,8 @@ pub(crate) fn held_prompt_label(text: &str, attachments: usize) -> String {
 /// checkpoint formats: a variant is never renamed or removed, and a new one
 /// is a new format, since an older supervisor refuses a kind it does not
 /// know ([`OutboundKind::NewConversation`] and
-/// [`OutboundKind::ClearSetup`] are format 2's).
+/// [`OutboundKind::ClearSetup`] are format 2's,
+/// [`OutboundKind::QuestionResponse`] format 8's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum OutboundKind {
@@ -136,6 +137,12 @@ pub(crate) enum OutboundKind {
     /// the clear waits on exactly this one. Written from checkpoint format
     /// 2 on.
     ClearSetup,
+    /// What the user did with a form the agent asked them to fill in: its
+    /// answers, or that they declined or cancelled it. A form the driver
+    /// refuses or withdraws by itself is answered with
+    /// [`OutboundKind::Protocol`], since nothing of the user's is lost with
+    /// that. Written from checkpoint format 8 on.
+    QuestionResponse,
 }
 
 impl OutboundKind {
@@ -148,6 +155,7 @@ impl OutboundKind {
             OutboundKind::Cancel => "a cancel",
             OutboundKind::NewConversation => "a request to clear the conversation",
             OutboundKind::ClearSetup => "a setting for the new conversation",
+            OutboundKind::QuestionResponse => "an answer to a question",
         }
     }
 
@@ -161,7 +169,8 @@ impl OutboundKind {
             OutboundKind::Prompt
             | OutboundKind::PermissionAnswer
             | OutboundKind::Cancel
-            | OutboundKind::NewConversation => true,
+            | OutboundKind::NewConversation
+            | OutboundKind::QuestionResponse => true,
             OutboundKind::Protocol | OutboundKind::ClearSetup => false,
         }
     }
@@ -314,6 +323,8 @@ pub(crate) struct DriverView {
     pub(crate) phase: DriverPhase,
     pub(crate) turn: Option<ActiveTurn>,
     pub(crate) pending_permissions: Vec<PermissionRequest>,
+    /// Every form waiting for an answer, whole, oldest first.
+    pub(crate) pending_questions: Vec<QuestionRequest>,
     pub(crate) meta: SessionMeta,
     pub(crate) plan: Vec<PlanEntry>,
     /// The agent was switched to a mode that runs without asking

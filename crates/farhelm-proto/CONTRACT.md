@@ -497,7 +497,8 @@ machinery, so it pauses and resumes the same way and never drops the agent's eve
 that cannot keep up is detached instead, as one paused past the stall timeout is (R-HXE7S), and a new attach starts from
 a fresh snapshot. The supervisor's refusals of a viewer's own input are not the agent's events: an attachment holds a
 few of them, and while its viewer sends faster than they go out, refusals past that are dropped, whatever their reason;
-the viewer already has refusals waiting. A dropped refusal of a prompt is settled later (R-A70GF).
+the viewer already has refusals waiting. A dropped refusal of a prompt is settled later (R-A70GF). A dropped
+question-response refusal settles when the question resolves or the viewer reconnects.
 
 enforced_by: test:crates/farhelm-helm/src/client.rs::a_grid_stream_is_paused_and_bounded_by_its_reply, review
 

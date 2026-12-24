@@ -65,6 +65,14 @@
 //! still recognizes it after a supervisor restart. In either transcript an
 //! ID is an ordinary part of its event.
 //!
+//! Format 8 keeps the forms the agent asked the user to fill in: those still
+//! waiting, whether this connection was offered them at all, and the user's
+//! answer until the agent's host has taken it
+//! ([`OutboundKind::QuestionResponse`]). An older checkpoint holds none of
+//! it and is of a connection that was never offered forms, so it is read as
+//! exactly that. A resolved question in either transcript is an ordinary
+//! event.
+//!
 //! All formats decode through the same reader. The
 //! parts that hold the stream's own types (transcript events, the driver's
 //! session meta and plan) are kept as JSON values and decoded tolerantly:
@@ -121,9 +129,11 @@ pub(crate) const FORMAT_V5: u16 = 5;
 /// Format 6 introduced a waiting prompt's recordings.
 pub(crate) const FORMAT_V6: u16 = 6;
 
-/// This build writes format 7 even when no tool state was lost and no
-/// waiting prompt has an ID.
+/// Format 7 introduced the lost-tool-state guard and waiting prompts' IDs.
 pub(crate) const FORMAT_V7: u16 = 7;
+
+/// This build writes format 8 even when the agent never asked a question.
+pub(crate) const FORMAT_V8: u16 = 8;
 
 /// The most a checkpoint this build writes may hold. Well under the agent
 /// host's `MAX_CHECKPOINT` (16 MiB): the budgets below keep a checkpoint
@@ -157,12 +167,12 @@ pub(crate) const MAX_INTENT_BYTES: usize = 2 * 1024 * 1024;
 /// The most stderr lines kept for an error excerpt.
 pub(crate) const MAX_STDERR_TAIL: usize = 5;
 
-// ---- Formats 1 to 7 ---------------------------------------------------------------
+// ---- Formats 1 to 8 ---------------------------------------------------------------
 //
 // Frozen: R-AE47K. Fields are never renamed, retyped or removed, and none
 // is added without a new format. The outer body keeps format 1's shape.
 
-/// The common body, as this build writes it (in format 7).
+/// The common body, as this build writes it (in format 8).
 #[derive(Debug, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CheckpointV1Out {
@@ -316,12 +326,12 @@ impl Unreadable {
     /// newer build that writes a format this one knows keeps its frozen
     /// fields as they were (R-AE47K), so this build still reads it.
     pub(crate) fn is_newer_format(&self) -> bool {
-        matches!(self, Self::Format(format) if *format > FORMAT_V7)
+        matches!(self, Self::Format(format) if *format > FORMAT_V8)
     }
 }
 
 /// Encode a body as a checkpoint of the format this build writes,
-/// [`FORMAT_V7`]. A body over [`CHECKPOINT_BUDGET`] is shed from the oldest
+/// [`FORMAT_V8`]. A body over [`CHECKPOINT_BUDGET`] is shed from the oldest
 /// transcript until it fits, with the drop marked; the set-aside transcript
 /// of an interrupted history load goes first.
 ///
@@ -330,7 +340,7 @@ pub(crate) fn encode(mut body: CheckpointV1Out) -> Vec<u8> {
     loop {
         let mut blob = Vec::with_capacity(64 * 1024);
         blob.extend_from_slice(&MAGIC);
-        blob.extend_from_slice(&FORMAT_V7.to_be_bytes());
+        blob.extend_from_slice(&FORMAT_V8.to_be_bytes());
         serde_json::to_writer(&mut blob, &body).expect("a checkpoint body always encodes");
         if blob.len() <= CHECKPOINT_BUDGET {
             return blob;
@@ -376,10 +386,11 @@ pub(crate) fn decode(blob: &[u8]) -> Result<Restored, Unreadable> {
     match version {
         FORMAT_V1 => decode_body(version, &blob[6..])
             .and_then(only_format_one)
+            .and_then(|restored| intents_fit(FORMAT_V1, restored))
             .and_then(|restored| driver_fits(FORMAT_V1, restored)),
-        FORMAT_V2..=FORMAT_V7 => {
-            decode_body(version, &blob[6..]).and_then(|restored| driver_fits(version, restored))
-        }
+        FORMAT_V2..=FORMAT_V8 => decode_body(version, &blob[6..])
+            .and_then(|restored| intents_fit(version, restored))
+            .and_then(|restored| driver_fits(version, restored)),
         other => Err(Unreadable::Format(other)),
     }
 }
@@ -413,6 +424,23 @@ fn only_format_one(restored: Restored) -> Result<Restored, Unreadable> {
         return Err(Unreadable::Body(
             "a format 1 checkpoint holds a clear's message, which only format 2 can".into(),
         ));
+    }
+    Ok(restored)
+}
+
+/// Refuse a write-ahead message of a kind the header's format cannot hold
+/// (R-AE47K). Only the answer to a form is later than format 2; format 1's
+/// own limits are [`only_format_one`]'s.
+fn intents_fit(format: u16, restored: Restored) -> Result<Restored, Unreadable> {
+    if format < FORMAT_V8
+        && restored
+            .intents
+            .iter()
+            .any(|intent| intent.kind == OutboundKind::QuestionResponse)
+    {
+        return Err(Unreadable::Body(format!(
+            "a format {format} checkpoint holds an answer to a question, which requires format 8"
+        )));
     }
     Ok(restored)
 }

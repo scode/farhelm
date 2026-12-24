@@ -240,5 +240,15 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   so a field that merely decoded without one would not have been enough: a supervisor that ignored it would leave every
   prompt unanswered. It also counts toward the queue's measure. The maintainer decided on the ID, with the supervisor
   naming it in its answers and history; source: plan direct-agent-prompt-ids.
+- 2026-12-23 (R-MG4R6, R-6A50T, R-77XBE, R-7KWMV, R-5B6V2, R-BHMV9, R-1RGP7): Protocol 115 adds the questions an agent
+  asks the user through a form: three output messages, one input message and the snapshot's `pending_questions`. An
+  older viewer cannot read the new tags, and one that ignored the field would show an agent waiting for an answer as if
+  it were working. Answers travel as a list of field and value, not as a map keyed by field, because decoding a map
+  keeps only the last of two answers to one field. Numbers stay JSON numbers instead of becoming floats, which would
+  lose the difference between 5 and 5.0 and the last digits of a large integer. The agent's own property names and
+  option values identify nothing on the stream, so a viewer cannot send the agent anything its form did not offer. They
+  are shown only where the agent gave no title of its own. A refused response shares the refusals' bounded backlog, so
+  one can be dropped; unlike a prompt it leaves something to settle it, since the question resolves or the viewer
+  reconnects; source: plan direct-agent-antigravity-questions.
 
 retired: R-DPFP7

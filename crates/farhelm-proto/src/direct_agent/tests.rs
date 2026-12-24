@@ -45,6 +45,162 @@ fn request() -> PermissionRequest {
     }
 }
 
+/// A form with one field of every kind, each with a default and every constraint its kind has, and one field with
+/// none of them, so a round trip meets every optional part of a form both present and absent.
+pub(super) fn question() -> QuestionRequest {
+    let option = |id: &str, label: &str, description: Option<&str>| QuestionOption {
+        id: id.into(),
+        label: label.into(),
+        description: description.map(Into::into),
+    };
+    let field = |id: &str, title: &str, required, kind| QuestionField {
+        id: id.into(),
+        title: title.into(),
+        description: Some(format!("About {title}")),
+        required,
+        kind,
+    };
+    QuestionRequest {
+        request_id: "q1".into(),
+        message: "How should the export work?".into(),
+        title: Some("Export".into()),
+        description: Some("Used for the reports page.".into()),
+        fields: vec![
+            field(
+                "f1",
+                "Format",
+                true,
+                QuestionFieldKind::Choice {
+                    options: vec![
+                        option("o1", "CSV", Some("Opens in spreadsheets.")),
+                        option("o2", "JSON", None),
+                    ],
+                    default: Some("o1".into()),
+                },
+            ),
+            field(
+                "f2",
+                "Columns",
+                false,
+                QuestionFieldKind::MultiChoice {
+                    options: vec![option("o1", "Date", None), option("o2", "Total", None)],
+                    min_items: Some(1),
+                    max_items: Some(2),
+                    default: Some(vec!["o2".into()]),
+                },
+            ),
+            field(
+                "f3",
+                "File name",
+                false,
+                QuestionFieldKind::Text {
+                    min_length: Some(1),
+                    max_length: Some(40),
+                    format: Some(QuestionTextFormat::Uri),
+                    default: Some("file:report".into()),
+                },
+            ),
+            field(
+                "f4",
+                "Compress",
+                false,
+                QuestionFieldKind::Boolean {
+                    default: Some(false),
+                },
+            ),
+            field(
+                "f5",
+                "Rows",
+                false,
+                QuestionFieldKind::Integer {
+                    minimum: Some(0),
+                    maximum: Some(1_000),
+                    default: Some(0),
+                },
+            ),
+            field(
+                "f6",
+                "Scale",
+                false,
+                QuestionFieldKind::Number {
+                    minimum: serde_json::Number::from_f64(0.5),
+                    maximum: Some(10.into()),
+                    default: serde_json::Number::from_f64(1.5),
+                },
+            ),
+            QuestionField {
+                id: "f7".into(),
+                title: "Anything else".into(),
+                description: None,
+                required: false,
+                kind: QuestionFieldKind::Text {
+                    min_length: None,
+                    max_length: None,
+                    format: None,
+                    default: None,
+                },
+            },
+        ],
+        tool_call: Some("tool-1".into()),
+        requested_at_ms: Some(1_700),
+    }
+}
+
+/// An answer to every field of [`question`] but the last, which stays skipped.
+pub(super) fn answers() -> Vec<QuestionAnswer> {
+    let answer = |field: &str, value| QuestionAnswer {
+        field: field.into(),
+        value,
+    };
+    vec![
+        answer(
+            "f1",
+            QuestionValue::Choice {
+                option: "o2".into(),
+            },
+        ),
+        answer(
+            "f2",
+            QuestionValue::MultiChoice {
+                options: vec!["o1".into(), "o2".into()],
+            },
+        ),
+        answer(
+            "f3",
+            QuestionValue::Text {
+                text: "file:orders".into(),
+            },
+        ),
+        answer("f4", QuestionValue::Boolean { value: false }),
+        answer("f5", QuestionValue::Integer { value: 0 }),
+        answer(
+            "f6",
+            QuestionValue::Number {
+                value: serde_json::Number::from_f64(2.25).unwrap(),
+            },
+        ),
+    ]
+}
+
+/// The answered outcome the supervisor would record for `content` submitted to `request`.
+pub(super) fn answered(request: &QuestionRequest, content: &[QuestionAnswer]) -> QuestionOutcome {
+    QuestionOutcome::Answered {
+        title: request.title.clone(),
+        description: request.description.clone(),
+        fields: request
+            .fields
+            .iter()
+            .map(|field| AnsweredField {
+                field: field.clone(),
+                value: content
+                    .iter()
+                    .find(|answer| answer.field == field.id)
+                    .map(|answer| answer.value.clone()),
+            })
+            .collect(),
+    }
+}
+
 /// Session metadata advertising a mode, a model and an effort choice, and a command.
 fn meta() -> SessionMeta {
     SessionMeta {
@@ -143,6 +299,13 @@ fn every_event() -> Vec<DirectAgentOutput> {
                 option_id: "allow".into(),
             },
         },
+        DirectAgentOutput::QuestionResolved {
+            request_id: "q1".into(),
+            message: question().message,
+            outcome: answered(&question(), &answers()),
+            tool_call: Some("tool-1".into()),
+            resolved_at_ms: Some(1_800),
+        },
         DirectAgentOutput::TurnStarted {
             turn: 1,
             started_at_ms: 1_000,
@@ -191,11 +354,17 @@ fn live_only_events() -> Vec<DirectAgentOutput> {
             prompt_id: "prompt-3".into(),
             text: "too many prompts are waiting for the agent".into(),
         },
+        DirectAgentOutput::QuestionRequested(question()),
+        DirectAgentOutput::QuestionResponseRefused {
+            request_id: "q1".into(),
+            submission_id: "submission-1".into(),
+            text: "this question was already answered".into(),
+        },
     ]
 }
 
-/// A snapshot holding every transcript event in its transcript and a pending permission.
-fn snapshot() -> DirectAgentOutput {
+/// A snapshot holding every transcript event in its transcript, a pending permission and a pending question.
+pub(super) fn snapshot() -> DirectAgentOutput {
     DirectAgentOutput::Snapshot(DirectAgentSnapshot {
         phase: DirectAgentPhase::Ready,
         run: FailedRun::Id([0x5a; 16]),
@@ -210,6 +379,7 @@ fn snapshot() -> DirectAgentOutput {
             uncertain: true,
         }),
         pending_permissions: vec![request()],
+        pending_questions: vec![question()],
         queued_prompts: vec![QueuedPrompt {
             id: 7,
             text: "and then the tests".into(),
@@ -275,6 +445,12 @@ fn every_input() -> Vec<DirectAgentInput> {
         },
         DirectAgentInput::NewConversation,
         DirectAgentInput::RetractQueued { id: 3 },
+        DirectAgentInput::RespondQuestion {
+            request_id: "q1".into(),
+            submission_id: "submission-1".into(),
+            action: QuestionAction::Submit,
+            content: answers(),
+        },
     ];
     for input in &all {
         match input {
@@ -284,7 +460,8 @@ fn every_input() -> Vec<DirectAgentInput> {
             | DirectAgentInput::SetConfigOption { .. }
             | DirectAgentInput::SetMode { .. }
             | DirectAgentInput::NewConversation
-            | DirectAgentInput::RetractQueued { .. } => {}
+            | DirectAgentInput::RetractQueued { .. }
+            | DirectAgentInput::RespondQuestion { .. } => {}
         }
     }
     all
@@ -293,7 +470,7 @@ fn every_input() -> Vec<DirectAgentInput> {
 /// Every output variant's wire tag, one per variant. The exhaustive match in [`every_output_variant_is_covered`] maps
 /// each variant to its tag, so a new variant fails to compile there until it has one, and its tag must then be listed
 /// here for the fixture check to pass.
-const OUTPUT_TAGS: [&str; 20] = [
+const OUTPUT_TAGS: [&str; 23] = [
     "snapshot",
     "user_prompt",
     "assistant_text_delta",
@@ -304,6 +481,9 @@ const OUTPUT_TAGS: [&str; 20] = [
     "plan_updated",
     "permission_requested",
     "permission_resolved",
+    "question_requested",
+    "question_resolved",
+    "question_response_refused",
     "turn_started",
     "turn_uncertain",
     "turn_finished",
@@ -340,6 +520,9 @@ fn every_output_variant_is_covered() {
             DirectAgentOutput::PlanUpdated { .. } => "plan_updated",
             DirectAgentOutput::PermissionRequested(_) => "permission_requested",
             DirectAgentOutput::PermissionResolved { .. } => "permission_resolved",
+            DirectAgentOutput::QuestionRequested(_) => "question_requested",
+            DirectAgentOutput::QuestionResolved { .. } => "question_resolved",
+            DirectAgentOutput::QuestionResponseRefused { .. } => "question_response_refused",
             DirectAgentOutput::TurnStarted { .. } => "turn_started",
             DirectAgentOutput::TurnUncertain { .. } => "turn_uncertain",
             DirectAgentOutput::TurnFinished { .. } => "turn_finished",
@@ -623,6 +806,7 @@ fn the_phase_is_pinned_and_required() {
         plan: vec![],
         turn: None,
         pending_permissions: vec![],
+        pending_questions: Vec::new(),
         queued_prompts: vec![],
         transcript: vec![],
         earlier_omitted: false,
@@ -654,6 +838,7 @@ fn the_snapshot_run_is_pinned_and_required() {
         plan: vec![],
         turn: None,
         pending_permissions: vec![],
+        pending_questions: Vec::new(),
         queued_prompts: vec![],
         transcript: vec![],
         earlier_omitted: false,
@@ -932,6 +1117,31 @@ fn snapshot_transcript_refuses_a_prompt_refusal() {
     assert!(nested.encode().is_err());
     let bytes = serde_json::to_vec(&nested).unwrap();
     assert!(DirectAgentOutput::decode(&bytes).is_err());
+}
+
+/// A snapshot whose transcript holds a question request or a response refusal is refused, encoding and decoding, though
+/// each is a valid message on its own.
+///
+/// Why: a viewer takes the snapshot's `pending_questions` as the only forms it may answer. A request replayed from
+/// history would put live controls on a form that is over (R-6A50T).
+#[test]
+fn snapshot_transcript_refuses_live_question_events() {
+    let refusal = DirectAgentOutput::QuestionResponseRefused {
+        request_id: "q1".into(),
+        submission_id: "submission-1".into(),
+        text: "no".into(),
+    };
+    for event in [DirectAgentOutput::QuestionRequested(question()), refusal] {
+        let DirectAgentOutput::Snapshot(mut inner) = snapshot() else {
+            unreachable!()
+        };
+        assert!(event.validate().is_ok());
+        inner.transcript.push(event);
+        let nested = DirectAgentOutput::Snapshot(inner);
+        assert!(nested.encode().is_err());
+        let bytes = serde_json::to_vec(&nested).unwrap();
+        assert!(DirectAgentOutput::decode(&bytes).is_err());
+    }
 }
 
 /// Why: a viewer retracts a waiting prompt by quoting its id back (R-6A50T, R-HCKBW). A peer that left the id out

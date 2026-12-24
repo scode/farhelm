@@ -13,8 +13,8 @@
 //! vendor: an ACP `session/update`, a Codex `app-server` notification or a Claude `stream-json` line would all map onto
 //! the same events, and that mapping is the supervisor's (its protocol driver and harness adapter). The vocabulary
 //! is deliberately the intersection those protocols share: text and thought deltas, tool calls with a coarse
-//! [`ToolKind`] and a diff or text body, a plan, permission requests with option IDs, turns with a stop reason, and
-//! the session's advertised modes, configuration choices and commands.
+//! [`ToolKind`] and a diff or text body, a plan, permission requests with option IDs, structured questions as forms
+//! ([`QuestionRequest`]), turns with a stop reason, and the session's advertised modes, configuration choices and commands.
 //!
 //! ## Framing and bounds
 //!
@@ -28,7 +28,9 @@
 //! used. An output message is at most [`DIRECT_AGENT_MAX_OUTPUT_MESSAGE`] (the helm's outbound frame bound) and an
 //! input message at most [`DIRECT_AGENT_MAX_INPUT_MESSAGE`] (the 64 KiB client frame ceiling, R-4DZA6). A
 //! [`DirectAgentInput::SendPrompt`] is held to [`DIRECT_AGENT_MAX_PROMPT_MESSAGE`], strictly below that ceiling, so
-//! the composer can refuse an over-long prompt itself rather than have the helm end the attachment for it.
+//! the composer can refuse an over-long prompt itself rather than have the helm end the attachment for it. A
+//! [`DirectAgentInput::RespondQuestion`] has a bound of its own below the ceiling, for the same reason and because its
+//! answers have to fit one transcript event ([`DIRECT_AGENT_MAX_QUESTION_RESPONSE`]).
 //!
 //! The helm relays both directions whole and unread, except that it reads an input message's `"t"` alone, to tell
 //! whether the user's hand produced it (R-QFDQ8).
@@ -37,12 +39,22 @@
 //!
 //! Every string an output message carries came from the agent or the host. Nothing here escapes it: the desktop app
 //! renders all of it, structured controls and transcript prose alike, through its host-text escaping (R-07RYQ).
-//! Identifiers (prompt, tool call, request, option, mode, configuration and command IDs) are opaque, refused when they
-//! hold control characters, and only ever echoed back.
+//! Identifiers (prompt, tool call, request, field, option, submission, mode, configuration and command IDs) are opaque,
+//! refused when they hold control characters, and only ever echoed back.
 
 use serde::{Deserialize, Serialize};
 
 use crate::FailedRun;
+
+mod question;
+
+pub use question::{
+    AnsweredField, DIRECT_AGENT_MAX_PENDING_QUESTION_BYTES, DIRECT_AGENT_MAX_PENDING_QUESTIONS,
+    DIRECT_AGENT_MAX_QUESTION_CHOICES, DIRECT_AGENT_MAX_QUESTION_FIELDS,
+    DIRECT_AGENT_MAX_QUESTION_RESPONSE, QuestionAction, QuestionAnswer, QuestionContentProblem,
+    QuestionField, QuestionFieldKind, QuestionOption, QuestionOutcome, QuestionProblem,
+    QuestionRequest, QuestionTextFormat, QuestionValue, question_bytes, question_response_fits,
+};
 
 /// The largest output message: the helm's outbound frame bound (R-4DZA6), shared with the grid.
 pub const DIRECT_AGENT_MAX_OUTPUT_MESSAGE: usize = crate::grid::GRID_MAX_MESSAGE;
@@ -66,7 +78,8 @@ pub const DIRECT_AGENT_MAX_RECORDING_MS: u64 = 600_000;
 /// The longest attachment path: the common `PATH_MAX`.
 pub const DIRECT_AGENT_MAX_PATH_BYTES: usize = 4096;
 
-/// The longest opaque identifier (prompt, tool call, permission request, option, mode, configuration and command IDs).
+/// The longest opaque identifier (prompt, tool call, permission and question request, field, option, submission, mode,
+/// configuration and command IDs).
 pub const DIRECT_AGENT_MAX_ID_BYTES: usize = 256;
 
 /// The longest short label: a tool call's title, an option's or mode's name, a command's description.
@@ -163,9 +176,10 @@ macro_rules! bound {
 ///
 /// An attach's catch-up is one [`DirectAgentOutput::Snapshot`], then the ordinary `ReplayComplete` marker, then live
 /// events. The snapshot carries the current phase, queue and turn, so its transcript excludes snapshots and the
-/// live-only [`DirectAgentOutput::PhaseChanged`], [`DirectAgentOutput::QueueUpdated`] and
-/// [`DirectAgentOutput::TurnUncertain`]. It excludes [`DirectAgentOutput::PromptRefused`] too, which answers one
-/// viewer and is no part of the conversation.
+/// live-only [`DirectAgentOutput::PhaseChanged`], [`DirectAgentOutput::QueueUpdated`],
+/// [`DirectAgentOutput::TurnUncertain`] and [`DirectAgentOutput::QuestionRequested`]. It excludes
+/// [`DirectAgentOutput::PromptRefused`] and [`DirectAgentOutput::QuestionResponseRefused`] too, which answer one viewer
+/// and are no part of the conversation.
 ///
 /// Every answer to a [`DirectAgentInput::SendPrompt`] names the prompt by the `prompt_id` it was sent with: the
 /// queue's [`QueuedPrompt`], the [`DirectAgentOutput::UserPrompt`] and the refusal. That ID is how a viewer tells its
@@ -255,6 +269,41 @@ pub enum DirectAgentOutput {
         outcome: PermissionOutcome,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resolved_at_ms: Option<u64>,
+    },
+    /// The agent asks the user to fill in a form before it goes on. The viewer answers with
+    /// [`DirectAgentInput::RespondQuestion`] naming the form and its fields by the IDs given here.
+    ///
+    /// Live only: [`DirectAgentOutput::validate`] refuses it inside a snapshot's transcript, and a viewer that attaches
+    /// later reads the waiting forms from the snapshot's `pending_questions`. A form in history could otherwise come
+    /// back to life, or be trimmed while it still waits. What stays in the transcript is its
+    /// [`DirectAgentOutput::QuestionResolved`].
+    QuestionRequested(QuestionRequest),
+    /// A form stopped waiting: this viewer or another answered it, or it was withdrawn. It takes the form out of the
+    /// list the snapshot or a [`DirectAgentOutput::QuestionRequested`] put it in, and is the one lasting record of it,
+    /// so an answered form carries everything it asked and everything submitted.
+    QuestionResolved {
+        request_id: String,
+        /// What the agent asked. The supervisor may cut it, visibly, for an outcome without answers.
+        message: String,
+        outcome: QuestionOutcome,
+        /// The tool call that asked ([`QuestionRequest::tool_call`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_call: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resolved_at_ms: Option<u64>,
+    },
+    /// The supervisor did not take the response this viewer sent as `submission_id`, and the form still stands as the
+    /// viewer last saw it unless a [`DirectAgentOutput::QuestionResolved`] says otherwise. `text` is the reason, for
+    /// the user.
+    ///
+    /// It names both the form and the attempt so a viewer unlocks exactly the submission it was waiting on, whatever
+    /// order warnings and other answers arrive in. Live only and sent only to the viewer that responded, with the
+    /// limits [`DirectAgentOutput::PromptRefused`] describes; one that goes missing settles when the question resolves
+    /// or the viewer reconnects (R-1RGP7).
+    QuestionResponseRefused {
+        request_id: String,
+        submission_id: String,
+        text: String,
     },
     /// The agent began working on a prompt.
     TurnStarted {
@@ -360,6 +409,10 @@ pub struct DirectAgentSnapshot {
     /// Every permission request still waiting for an answer, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_permissions: Vec<PermissionRequest>,
+    /// Every form still waiting for an answer, whole, oldest first. This list alone says what can be answered: a form
+    /// that is not here is over, whatever the transcript shows (R-6A50T).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_questions: Vec<QuestionRequest>,
     /// Prompts the supervisor still holds, oldest first, each with the id it has for as long as it waits. Every later
     /// change to this list reaches a live viewer as a [`DirectAgentOutput::QueueUpdated`] (R-6A50T). See R-A70GF for
     /// how the editor handles a send missing from both this list and the transcript.
@@ -705,6 +758,7 @@ impl DirectAgentOutput {
                 for request in &snapshot.pending_permissions {
                     request.validate()?;
                 }
+                question::validate_pending(&snapshot.pending_questions)?;
                 check_list("queued prompts", snapshot.queued_prompts.len())?;
                 for prompt in &snapshot.queued_prompts {
                     prompt.validate()?;
@@ -740,6 +794,15 @@ impl DirectAgentOutput {
                         // A refusal answers one viewer about a prompt that never entered the conversation.
                         DirectAgentOutput::PromptRefused { .. } => {
                             return Err(bound!("a snapshot's transcript holds a prompt refusal"));
+                        }
+                        // `pending_questions` is the only list of forms that can be answered. One replayed from
+                        // history would put controls back on a form that is over.
+                        DirectAgentOutput::QuestionRequested(_) => {
+                            return Err(bound!("a snapshot's transcript holds a question request"));
+                        }
+                        // Like a prompt refusal, an answer to one viewer.
+                        DirectAgentOutput::QuestionResponseRefused { .. } => {
+                            return Err(bound!("a snapshot's transcript holds a question refusal"));
                         }
                         _ => event.validate()?,
                     }
@@ -816,6 +879,24 @@ impl DirectAgentOutput {
                     PermissionOutcome::Cancelled => {}
                 }
             }
+            DirectAgentOutput::QuestionRequested(request) => request.validate()?,
+            DirectAgentOutput::QuestionResolved {
+                request_id,
+                outcome,
+                tool_call,
+                ..
+            } => {
+                check_id("question request id", request_id)?;
+                if let Some(tool_call) = tool_call {
+                    check_id("tool call id", tool_call)?;
+                }
+                outcome.validate()?;
+            }
+            DirectAgentOutput::QuestionResponseRefused {
+                request_id,
+                submission_id,
+                text,
+            } => question::validate_refusal(request_id, submission_id, text)?,
             DirectAgentOutput::SessionMetaUpdated(meta) => meta.validate()?,
             DirectAgentOutput::QueueUpdated { prompts, .. } => {
                 check_list("queued prompts", prompts.len())?;
@@ -987,6 +1068,21 @@ pub enum DirectAgentInput {
     /// answers with a [`DirectAgentOutput::QueueUpdated`] naming it in `retracted`. A prompt that already left the
     /// queue (sent, discarded or dropped) makes this a silent no-op: it never cancels a turn (R-HCKBW).
     RetractQueued { id: u64 },
+    /// Submit, decline or cancel a waiting form, by the IDs it was given ([`QuestionRequest`]).
+    ///
+    /// The supervisor takes at most one response per form. It answers this one with a
+    /// [`DirectAgentOutput::QuestionResolved`] or, to this viewer alone, a
+    /// [`DirectAgentOutput::QuestionResponseRefused`].
+    RespondQuestion {
+        request_id: String,
+        /// The sender's name for this attempt, unique across apps and sends, so a refusal can say which attempt it is
+        /// about. The agent never sees it.
+        submission_id: String,
+        action: QuestionAction,
+        /// The answers, for a submission only; a field left out was skipped. The order carries no meaning.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        content: Vec<QuestionAnswer>,
+    },
 }
 
 impl DirectAgentInput {
@@ -996,9 +1092,7 @@ impl DirectAgentInput {
         check_object(bytes)?;
         let message: DirectAgentInput = serde_json::from_slice(bytes)?;
         message.validate()?;
-        if matches!(message, DirectAgentInput::SendPrompt { .. }) {
-            check_len(bytes.len(), DIRECT_AGENT_MAX_PROMPT_MESSAGE)?;
-        }
+        check_len(bytes.len(), message.max_encoded())?;
         Ok(message)
     }
 
@@ -1007,17 +1101,23 @@ impl DirectAgentInput {
     pub fn encode(&self) -> Result<Vec<u8>, DirectAgentError> {
         self.validate()?;
         let bytes = serde_json::to_vec(self)?;
-        let max = match self {
+        check_len(bytes.len(), self.max_encoded())?;
+        Ok(bytes)
+    }
+
+    /// The most bytes this kind of message may take encoded. The two that carry the user's text stop short of the
+    /// frame ceiling, so the app can refuse one itself instead of losing its attachment over it.
+    fn max_encoded(&self) -> usize {
+        match self {
             DirectAgentInput::SendPrompt { .. } => DIRECT_AGENT_MAX_PROMPT_MESSAGE,
+            DirectAgentInput::RespondQuestion { .. } => DIRECT_AGENT_MAX_QUESTION_RESPONSE,
             DirectAgentInput::CancelTurn
             | DirectAgentInput::RespondPermission { .. }
             | DirectAgentInput::SetConfigOption { .. }
             | DirectAgentInput::SetMode { .. }
             | DirectAgentInput::NewConversation
             | DirectAgentInput::RetractQueued { .. } => DIRECT_AGENT_MAX_INPUT_MESSAGE,
-        };
-        check_len(bytes.len(), max)?;
-        Ok(bytes)
+        }
     }
 
     /// Check every bound of this message other than its encoded size.
@@ -1047,6 +1147,12 @@ impl DirectAgentInput {
                 check_id("configuration value id", value)
             }
             DirectAgentInput::SetMode { mode_id } => check_id("mode id", mode_id),
+            DirectAgentInput::RespondQuestion {
+                request_id,
+                submission_id,
+                action,
+                content,
+            } => question::validate_response(request_id, submission_id, *action, content),
         }
     }
 }

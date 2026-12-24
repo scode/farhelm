@@ -122,10 +122,10 @@
 //! still remembered holds, so they can be asked about as before.
 //!
 //! A checkpoint carries [`AcpState`] whole. That includes pending
-//! request IDs in both directions, the permission requests waiting
-//! for an answer (with the agent's own JSON-RPC IDs, so an
-//! answer given after a supervisor restart still reaches the request it
-//! answers), the turn in progress, the queued prompts and the YOLO latch.
+//! request IDs in both directions, the permission requests and forms
+//! ([`elicitation`]) waiting for an answer (with the agent's own JSON-RPC
+//! IDs, so an answer given after a supervisor restart still reaches the
+//! request it answers), the turn in progress, the queued prompts and the YOLO latch.
 //! The latch is kept as saved through every restore. A switch during
 //! initial setup becomes visible only if the run starts. From then on
 //! only a supervisor restart may clear it, never set it
@@ -149,7 +149,9 @@ use serde_json::{Value, json};
 
 use super::QueuedPromptIds;
 use super::antigravity::AcpAdapter;
-use super::checkpoint::{FORMAT_V1, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7};
+use super::checkpoint::{
+    FORMAT_V1, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7, FORMAT_V8,
+};
 use super::driver::{
     DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OutboundKind, Rehydrate,
     StepBound, held_prompt_label, is_false,
@@ -159,6 +161,11 @@ use super::transcript::{
     wire_id, wire_path,
 };
 use crate::store::DirectConfigOverrides;
+
+mod elicitation;
+
+pub(crate) use elicitation::MAX_PENDING_QUESTIONS;
+use elicitation::{QuestionWait, questions_fit, questions_inconsistent};
 
 /// The ACP protocol version this driver speaks.
 pub(crate) const ACP_PROTOCOL_VERSION: u64 = 1;
@@ -254,10 +261,12 @@ const GAP_CALL_STRIDE: u64 = 1 << 32;
 /// give every later call the same ID.
 pub(crate) const MAX_NEXT_CALL: u64 = u64::MAX / 2;
 
-/// The highest request, turn or permission count a checkpoint may hold
-/// ([`AcpState::next_id`], `next_turn`, `next_permission`). Each grows by
-/// one per message, so no writer comes near it, and a higher one is corrupt
-/// or forged (R-HADPJ); below it, the increments can never overflow.
+/// The highest request, turn, permission or form count a checkpoint may hold
+/// ([`AcpState::next_id`], `next_turn`, `next_permission`,
+/// `next_question`). Each grows by one per message, and the form count also
+/// by [`GAP_CALL_STRIDE`] per gap in the output, so no writer comes near it.
+/// A higher one is corrupt or forged (R-HADPJ); below it, the increments can
+/// never overflow.
 const MAX_NEXT_COUNT: u64 = u64::MAX / 2;
 
 /// The most bytes of a launch's initial prompt a restored startup step may
@@ -333,10 +342,10 @@ pub(crate) const MAX_SENT_CONVERSATION_ID: usize =
 /// [`PROMPT_OVERHEAD`]. Every other message is far smaller.
 const STEP_OWN_MESSAGE_BYTES: usize = 512 * 1024;
 
-/// The most bytes a short message takes: a cancel, or an answer to a
+/// The most bytes a short message takes: a cancel, an answer to a
 /// permission request (an `id` and an `optionId` of at most
 /// `DIRECT_AGENT_MAX_ID_BYTES` each, which escaping can double, and the
-/// envelope).
+/// envelope), or a form's refusal, which has no `optionId`.
 const SHORT_MESSAGE_BYTES: usize = 2 * 1024;
 
 /// How much larger a prompt's `session/prompt` can be than the prompt as a
@@ -357,20 +366,25 @@ const PROMPT_OVERHEAD: usize = 4 * 1024;
 /// ([`DirectAgentDriver::step_bound`]), summed over everything any step can
 /// send, though no single step sends all of it: one message of its own
 /// ([`STEP_OWN_MESSAGE_BYTES`]), a cancel, an answer to every pending
-/// permission request (a cancel, an output gap or a failed start withdraws
-/// them all), and every held prompt let go at once (a permission answer, a
-/// cancel, a turn's end, a gap, a finished clear or the session opening
-/// releases the queue to an agent that takes prompts mid-turn). The held
-/// prompts are bounded by the queue's own byte budget
+/// permission request and every waiting form (a cancel, an output gap or a
+/// failed start withdraws them all), and every held prompt let go at once
+/// (a permission answer, a cancel, a turn's end, a gap, a finished clear or
+/// the session opening releases the queue to an agent that takes prompts
+/// mid-turn). The held prompts are bounded by the queue's own byte budget
 /// ([`MAX_QUEUED_PROMPT_BYTES`]).
 ///
+/// The answer to a form is a message of the step's own: its values are held
+/// to `DIRECT_AGENT_MAX_QUESTION_RESPONSE` as JSON, and the property names
+/// and option values it repeats to the waiting forms' budget
+/// (`elicitation::questions_fit`).
+///
 /// About 1.1 MiB, so the runtime admits a step only while the unwritten
-/// messages stay under about 0.9 MiB and 4070 messages: far more than an
+/// messages stay under about 0.9 MiB and 4060 messages: far more than an
 /// agent that reads its input ever leaves unwritten.
 const STEP_BOUND: StepBound = StepBound {
-    messages: 1 + 1 + MAX_PENDING_PERMISSIONS + MAX_QUEUED_PROMPTS,
+    messages: 1 + 1 + MAX_PENDING_PERMISSIONS + MAX_PENDING_QUESTIONS + MAX_QUEUED_PROMPTS,
     bytes: STEP_OWN_MESSAGE_BYTES
-        + SHORT_MESSAGE_BYTES * (1 + MAX_PENDING_PERMISSIONS)
+        + SHORT_MESSAGE_BYTES * (1 + MAX_PENDING_PERMISSIONS + MAX_PENDING_QUESTIONS)
         + HELD_PROMPT_EXPANSION * MAX_QUEUED_PROMPT_BYTES
         + PROMPT_OVERHEAD * MAX_QUEUED_PROMPTS,
 };
@@ -378,7 +392,7 @@ const STEP_BOUND: StepBound = StepBound {
 // ---- State --------------------------------------------------------------------
 
 /// The ACP driver's checkpointed state. Part of checkpoint formats 1 to
-/// 7: frozen within a format, so a field is never changed or removed,
+/// 8: frozen within a format, so a field is never changed or removed,
 /// and a new variant of one of its enums, or a new field, is a new format
 /// (`super::checkpoint`; format 2 added [`Phase::Clearing`] and
 /// [`Call::NewConversation`]; format 3 replaced `open_tools` with
@@ -386,7 +400,8 @@ const STEP_BOUND: StepBound = StepBound {
 /// the pending choice and fallback flags. Format 5 added a pending
 /// request's observation time. Format 6 added a waiting prompt's
 /// recordings. Format 7 added `tool_state_lost` and a waiting prompt's
-/// ID, see [`state_fits_format`]). Fields of
+/// ID. Format 8 added `forms_offered`, `next_question` and `questions`, see
+/// [`state_fits_format`]). Fields of
 /// the stream's own types (`meta`, `plan`) are read tolerantly: a later
 /// stream format that cannot read an older one costs the advertised choices
 /// until the agent advertises them again, never the session.
@@ -506,6 +521,21 @@ pub(crate) struct AcpState {
     /// with the turn, and a loss outside any turn never sets it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tool_state_lost: Option<ToolStateLoss>,
+    /// Format 8, like the two below. This connection's `initialize` offered
+    /// the agent form elicitation. It is settled once per connection and
+    /// adopted with it: a supervisor that learned to answer forms must not
+    /// take one from an agent it never told so, and one that adopts such a
+    /// connection must go on answering.
+    #[serde(default, skip_serializing_if = "is_false")]
+    forms_offered: bool,
+    /// The number of the next form this run mints a stream ID for
+    /// ([`elicitation::mint_question_id`]). Never reset within a run, a
+    /// `/clear` included.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    next_question: u64,
+    /// The forms waiting for the user, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    questions: Vec<QuestionWait>,
 }
 
 /// How Farhelm lost track of the agent's tool calls
@@ -1127,6 +1157,9 @@ impl AcpState {
             next_call: 0,
             calls: VecDeque::new(),
             tool_state_lost: None,
+            forms_offered: false,
+            next_question: 0,
+            questions: Vec::new(),
         }
     }
 }
@@ -1477,6 +1510,13 @@ impl AcpDriver {
                 state.unhandled.len(),
                 MAX_UNHANDLED_KINDS,
             ),
+            // Counted here although `questions_fit` counts them again below:
+            // the consistency check compares every form with every other.
+            (
+                "pending questions",
+                state.questions.len(),
+                MAX_PENDING_QUESTIONS,
+            ),
         ];
         for (what, len, max) in bounds {
             if len > max {
@@ -1496,6 +1536,7 @@ impl AcpDriver {
             ("request", state.next_id),
             ("turn", state.next_turn),
             ("permission request", state.next_permission),
+            ("question", state.next_question),
         ] {
             if count > MAX_NEXT_COUNT {
                 return Err(format!("a {what} count of {count}, over {MAX_NEXT_COUNT}"));
@@ -1719,6 +1760,7 @@ impl AcpDriver {
                 return Err("a pending permission request with an unbounded id".to_string());
             }
         }
+        questions_fit(&state.questions)?;
         let queued_ids = state.queued.iter().map(|_| ids.next()).collect();
         Ok(AcpDriver {
             state,
@@ -4994,6 +5036,10 @@ impl DirectAgentDriver for AcpDriver {
                 }
                 Ok(())
             }
+            // No connection is offered forms, so none can be waiting.
+            DirectAgentInput::RespondQuestion { .. } => {
+                Err("this question is no longer waiting for an answer".to_string())
+            }
         }
     }
 
@@ -5022,7 +5068,10 @@ impl DirectAgentDriver for AcpDriver {
         }
         // Before the phase match: a gap during a clear returns early
         // below, but the run goes on minting after it ([`GAP_CALL_STRIDE`]).
+        // A form shown in the lost output took a number no saved state knows
+        // of either, and an answer or a draft may still name it.
         self.state.next_call = self.state.next_call.saturating_add(GAP_CALL_STRIDE);
+        self.state.next_question = self.state.next_question.saturating_add(GAP_CALL_STRIDE);
         match self.state.phase {
             Phase::Ready => {}
             Phase::Failed { .. } => return,
@@ -5268,6 +5317,12 @@ impl DirectAgentDriver for AcpDriver {
                 .iter()
                 .map(permission_request)
                 .collect(),
+            pending_questions: self
+                .state
+                .questions
+                .iter()
+                .map(QuestionWait::request)
+                .collect(),
             meta: self.state.meta.clone(),
             plan: self.state.plan.clone(),
             yolo_latched: self.state.yolo && self.state.phase != Phase::Configuring,
@@ -5360,7 +5415,10 @@ fn fits_rpc_id(id: &Value) -> bool {
 /// Driver fields required from checkpoint format 3 on.
 const FORMAT_THREE_FIELDS: [&str; 3] = ["run_tag", "next_call", "calls"];
 
-/// Omit the fresh host's baseline from the frozen driver encoding.
+/// Driver fields checkpoint format 8 added.
+const FORMAT_EIGHT_FIELDS: [&str; 3] = ["forms_offered", "next_question", "questions"];
+
+/// Omit a counter or position still at its start from the frozen encoding.
 fn is_zero(position: &u64) -> bool {
     *position == 0
 }
@@ -5373,7 +5431,8 @@ fn is_zero(position: &u64) -> bool {
 /// missing format 3 field, under format 3 or later; saved choices or their
 /// position before format 4, or a position without choices in any format;
 /// a permission request time before format 5, recordings before format 6,
-/// a lost-tool-state guard or a waiting prompt's ID before format 7, and
+/// a lost-tool-state guard or a waiting prompt's ID before format 7,
+/// anything about form questions before format 8, and
 /// under format 1 what only format 2 can hold ([`state_in_format_one`]).
 /// State that does not read at all is [`AcpDriver::restore`]'s to refuse.
 pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String> {
@@ -5384,6 +5443,11 @@ pub(crate) fn state_fits_format(format: u16, saved: &Value) -> Result<(), String
     // the fourth, and the timestamp is the seventh field of PermissionWait.
     // AcpState itself needs no positional check: an array has none of the
     // named fields every format is required to hold below.
+    if format < FORMAT_V8
+        && let Some(field) = FORMAT_EIGHT_FIELDS.into_iter().find(|field| has(field))
+    {
+        return Err(format!("`{field}`, which requires format 8"));
+    }
     if format < FORMAT_V7 && has("tool_state_lost") {
         return Err("a record of lost tool calls requires format 7".to_string());
     }
@@ -6147,7 +6211,7 @@ enum CarriedChoice {
 /// conversation under a turn.
 ///
 /// Each check is a property every build that writes checkpoints keeps
-/// (formats 1 to 7, R-AE47K), so no session a running host holds is
+/// (formats 1 to 8, R-AE47K), so no session a running host holds is
 /// refused by it:
 ///
 /// - A turn opens only in a ready session: the launch prompt moves the
@@ -6170,8 +6234,24 @@ enum CarriedChoice {
 ///   them, and a failed run takes no input that sends one.
 /// - Only a refused saved choice can leave a fallback pending. Every
 ///   transition to Ready consumes or discards it. Failure can retain it.
+/// - A form waits only in a ready session's open turn, asked for by a
+///   connection that was offered forms ([`questions_inconsistent`]).
 fn consistency_refusal(state: &AcpState) -> Option<String> {
     let failed = matches!(state.phase, Phase::Failed { .. });
+    let answerable = state
+        .turn
+        .as_ref()
+        .filter(|turn| state.phase == Phase::Ready && !turn.cancel_sent);
+    if let Some(why) = questions_inconsistent(
+        &state.questions,
+        state.forms_offered,
+        answerable.map(|turn| turn.turn),
+        state.run_tag,
+        state.next_question,
+        state.permissions.iter().map(|wait| wait.rpc_id.clone()),
+    ) {
+        return Some(why);
+    }
     // Only setup can owe a fallback update. A failed setup can still
     // hold the flag but never applies it. In Ready it would leak into
     // the next clear, possibly turning defaults into saved choices.

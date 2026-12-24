@@ -7,8 +7,9 @@ use std::path::PathBuf;
 use agent_host::protocol::{Info, InputOutcome, StdinState, Stream};
 use farhelm_proto::AgentKind;
 use farhelm_proto::direct_agent::{
-    DIRECT_AGENT_MAX_LIST, DirectAgentInput, DirectAgentOutput, NoticeKind, PromptRecording,
-    ToolBody,
+    AnsweredField, DIRECT_AGENT_MAX_LIST, DirectAgentInput, DirectAgentOutput, NoticeKind,
+    PromptRecording, QuestionField, QuestionFieldKind, QuestionOption, QuestionOutcome,
+    QuestionValue, ToolBody,
 };
 use serde_json::json;
 
@@ -550,24 +551,184 @@ fn after_gap_fixture() -> Vec<u8> {
     encode(body)
 }
 
-/// The fixture that pins a waiting prompt's ID in the frozen driver
+/// The stream ID of the `number`th form a fixture's run showed.
+fn question_id(number: u64) -> String {
+    format!("q{:016x}-{number}", crate::direct_agent::TEST_RUN_TAG)
+}
+
+/// [`turn_core`]'s turn as a checkpoint body, on a connection that was
+/// offered forms and has shown `asked` of them, with every message written.
+fn asking_body(asked: u64) -> serde_json::Value {
+    let mut core = turn_core();
+    // As in `clearing_core`, the version-dependent initialize message must
+    // stay out of the golden.
+    core.assign(0);
+    while let Some((start, bytes)) = core.next_unsent() {
+        core.acknowledged(start + bytes.len() as u64, InputOutcome::Written);
+    }
+    let mut body = body_of(&encode(core.checkpoint_body()));
+    body["driver"]["forms_offered"] = json!(true);
+    body["driver"]["next_question"] = json!(asked);
+    body
+}
+
+/// The state format 8 added: two forms waiting beside a permission request,
+/// all in one turn, after an earlier form was declined. The first asks for
+/// every kind of field with every constraint and default, belongs to call
+/// `t1` and has a string ID; the second is the least a form can be and has a
+/// number for an ID.
+///
+/// The forms are put into the state by hand, since this build's driver
+/// offers no connection forms and so no scripted agent can make it hold one.
+/// The driver adopts that state and writes the fixture from it, so the
+/// encoding is still its own.
+fn questions_fixture() -> Vec<u8> {
+    let mut core = adopted(&blob_of(&asking_body(3)));
+    stdout(
+        &mut core,
+        &line(json!({ "jsonrpc": "2.0", "method": "session/update",
+            "params": { "sessionId": "s1", "update": {
+                "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Ask the user",
+                "kind": "other", "status": "in_progress" } } })),
+        5,
+    );
+    let mut body = body_of(&encode(core.checkpoint_body()));
+    let call = body["driver"]["calls"][0]["id"].clone();
+    let choices = json!([
+        { "id": "o1", "value": "csv-v2", "label": "CSV", "description": "Opens in spreadsheets." },
+        { "id": "o2", "value": "", "label": "None" }
+    ]);
+    let field = |id: &str, key: &str, title: &str, required: bool, kind: serde_json::Value| {
+        json!({ "id": id, "key": key, "title": title, "description": format!("About {title}"),
+                "required": required, "kind": kind })
+    };
+    body["driver"]["questions"] = json!([
+        {
+            "rpc_id": "ask-1", "request_id": question_id(1), "turn": body["driver"]["turn"]["turn"],
+            "tool_call": call, "message": "How should the export work?", "title": "Export",
+            "description": "Used for the reports page.",
+            "fields": [
+                field("f1", "file_format", "Format", true,
+                      json!({ "t": "choice", "options": choices, "default": "o1" })),
+                field("f2", "extra", "Extras", false,
+                      json!({ "t": "multi_choice", "options": choices, "min_items": 1,
+                              "max_items": 2, "default": ["o2"] })),
+                field("f3", "contact", "Contact", false,
+                      json!({ "t": "text", "min_length": 3, "max_length": 40, "format": "email",
+                              "default": "a@b.example" })),
+                field("f4", "compress", "Compress", false, json!({ "t": "boolean", "default": false })),
+                field("f5", "limit", "Row limit", false,
+                      json!({ "t": "integer", "minimum": -1, "maximum": 9_007_199_254_740_993_i64,
+                              "default": 0 })),
+                field("f6", "scale", "Scale", false,
+                      json!({ "t": "number", "minimum": 0.5, "maximum": 5.0, "default": 1.25 })),
+            ],
+            "requested_at_ms": 7
+        },
+        {
+            "rpc_id": 42, "request_id": question_id(2), "turn": body["driver"]["turn"]["turn"],
+            "message": "Anything else?",
+            "fields": [{ "id": "f1", "key": "more", "title": "more", "required": false,
+                         "kind": { "t": "text" } }]
+        }
+    ]);
+    body["runtime"]["transcript"]
+        .as_array_mut()
+        .expect("a transcript")
+        .push(json!(DirectAgentOutput::QuestionResolved {
+            request_id: question_id(0),
+            message: "Start with the tests?".to_string(),
+            outcome: QuestionOutcome::Declined,
+            tool_call: None,
+            resolved_at_ms: Some(6),
+        }));
+    let mut core = adopted(&blob_of(&body));
+    stdout(
+        &mut core,
+        &line(
+            json!({ "jsonrpc": "2.0", "id": "perm-1", "method": "session/request_permission",
+            "params": { "sessionId": "s1", "toolCall": { "toolCallId": "t2", "title": "cargo test" },
+                "options": [ { "optionId": "allow-once", "name": "Allow", "kind": "allow_once" },
+                             { "optionId": "reject-once", "name": "Reject", "kind": "reject_once" } ] } }),
+        ),
+        8,
+    );
+    let body = core.checkpoint_body();
+    assert_eq!(body.driver["questions"].as_array().map(Vec::len), Some(2));
+    assert_eq!(body.driver["permissions"].as_array().map(Vec::len), Some(1));
+    encode(body)
+}
+
+/// The other state only format 8 holds: the user answered a form and the
+/// supervisor went away before the agent's host took the answer.
+fn question_answer_fixture() -> Vec<u8> {
+    let mut body = asking_body(1);
+    let field = QuestionField {
+        id: "f1".to_string(),
+        title: "Format".to_string(),
+        description: None,
+        required: true,
+        kind: QuestionFieldKind::Choice {
+            options: vec![QuestionOption {
+                id: "o1".to_string(),
+                label: "CSV".to_string(),
+                description: None,
+            }],
+            default: None,
+        },
+    };
+    body["runtime"]["transcript"]
+        .as_array_mut()
+        .expect("a transcript")
+        .push(json!(DirectAgentOutput::QuestionResolved {
+            request_id: question_id(0),
+            message: "Which format?".to_string(),
+            outcome: QuestionOutcome::Answered {
+                title: None,
+                description: None,
+                fields: vec![AnsweredField {
+                    field,
+                    value: Some(QuestionValue::Choice {
+                        option: "o1".to_string(),
+                    }),
+                }],
+            },
+            tool_call: None,
+            resolved_at_ms: Some(6),
+        }));
+    let answer = line(json!({ "jsonrpc": "2.0", "id": "ask-1",
+        "result": { "action": "accept", "content": { "file_format": "csv-v2" } } }));
+    body["runtime"]["intents"] = json!([
+        { "start": null, "bytes": BASE64.encode(answer), "kind": "question_response" }
+    ]);
+    let body = adopted(&blob_of(&body)).checkpoint_body();
+    assert_eq!(
+        body.runtime.intents[0].kind,
+        OutboundKind::QuestionResponse,
+        "premise: still unsent"
+    );
+    encode(body)
+}
+
+/// Format 7's fixture that pins a waiting prompt's ID in the frozen driver
 /// encoding: the `mid-turn` state again, whose sent prompt has an ID too,
 /// in the stream's own encoding. Format 7 gained the ID after its other
-/// goldens were written and before any release wrote it, so this is a
-/// fixture beside them.
+/// goldens were written and before any release wrote it, so it is a fixture
+/// beside them. From format 8 on `mid-turn` itself has the IDs.
 const PROMPT_IDS: &str = "prompt-ids";
 
 /// Every state this build writes a golden for. `mid-turn` keeps an
 /// instruction range on both recordings: only the waiting one pins the
 /// frozen driver encoding, the sent one uses the stream reader.
-fn v7_fixtures() -> Vec<(&'static str, Vec<u8>)> {
+fn v8_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     let mut fixtures = base_fixtures();
     fixtures.extend(clear_fixtures());
     fixtures.push(("switched", switched_fixture()));
     fixtures.push(("pending", choice_fixture(ChoicePoint::Pending)));
     fixtures.push(("fallback", choice_fixture(ChoicePoint::Fallback)));
     fixtures.push(("after-gap", after_gap_fixture()));
-    fixtures.push((PROMPT_IDS, encode(mid_turn_core().checkpoint_body())));
+    fixtures.push(("questions", questions_fixture()));
+    fixtures.push(("question-answer", question_answer_fixture()));
     fixtures
 }
 
@@ -740,7 +901,7 @@ fn check_adopted(format: u16, names: &[&'static str]) -> Vec<(&'static str, Vec<
 /// never written again.
 ///
 /// Despite its name, which R-AE47K cites, this test no longer compares
-/// what this build writes with the goldens (only format 7's test does):
+/// what this build writes with the goldens (only format 8's test does):
 /// it checks adoption alone.
 ///
 /// Specified: [`check_adopted`] for format 1's fixtures in `v1/`.
@@ -858,7 +1019,7 @@ fn format_five_blobs_match_the_golden_fixtures() {
 }
 
 /// A format 6 host still returns the recordings of its waiting and sent
-/// prompts after an upgrade (R-AE47K), though this build writes format 7.
+/// prompts after an upgrade (R-AE47K), though this build writes format 8.
 #[test]
 fn format_six_blobs_match_the_golden_fixtures() {
     let mut names = V2_NAMES.to_vec();
@@ -866,32 +1027,32 @@ fn format_six_blobs_match_the_golden_fixtures() {
     check_adopted(FORMAT_V6, &names);
 }
 
+/// A format 7 host still knows after an upgrade that its agent's output was
+/// lost, and which prompts are waiting (R-AE47K), though this build writes
+/// format 8. [`PROMPT_IDS`] was written after the other goldens, once
+/// waiting prompts kept the ID they were sent with.
+#[test]
+fn format_seven_blobs_match_the_golden_fixtures() {
+    let mut names = V2_NAMES.to_vec();
+    names.extend(["switched", "pending", "fallback", "after-gap", PROMPT_IDS]);
+    check_adopted(FORMAT_V7, &names);
+}
+
 /// A running host can return these bytes after any upgrade. Pin the
 /// format's own fields as written and check what each blob shows on
 /// adoption. Stream fields may change encoding independently (R-FTVTY).
-///
-/// Every golden but [`PROMPT_IDS`] was written before a waiting prompt kept
-/// the ID it was sent with, and a golden is never written again. This build
-/// writes that ID in each of those states, so it is taken out of the
-/// written side before the comparison: the rest of the format must still
-/// match. [`PROMPT_IDS`] is compared with its IDs in place.
 #[test]
-fn format_seven_blobs_match_the_golden_fixtures() {
-    let written = v7_fixtures();
+fn format_eight_blobs_match_the_golden_fixtures() {
+    let written = v8_fixtures();
     let names = written.iter().map(|(name, _)| *name).collect::<Vec<_>>();
-    let goldens = check_adopted(FORMAT_V7, &names);
+    let goldens = check_adopted(FORMAT_V8, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
-        let (written_header, mut written_body) = frozen_part(&blob);
+        let (written_header, written_body) = frozen_part(&blob);
         let (_, golden_body) = frozen_part(&golden);
-        if name == PROMPT_IDS {
-            assert_eq!(golden_body["driver"]["queued"][0]["prompt_id"], "prompt-2");
-        } else {
-            remove_waiting_ids(&mut written_body["driver"]);
-        }
         assert_eq!(
             written_header,
-            header(FORMAT_V7),
-            "this build writes format 7"
+            header(FORMAT_V8),
+            "this build writes format 8"
         );
         assert_eq!(
             written_body, golden_body,
@@ -900,7 +1061,7 @@ fn format_seven_blobs_match_the_golden_fixtures() {
     }
 }
 
-/// Writes format 7's golden fixtures that do not exist yet. Run by hand
+/// Writes format 8's golden fixtures that do not exist yet. Run by hand
 /// when adding a fixture or a format; never to make a failing comparison
 /// pass. It only creates files: an existing fixture is the record of bytes
 /// that running hosts hold. It never writes an older format's directory:
@@ -910,9 +1071,9 @@ fn format_seven_blobs_match_the_golden_fixtures() {
 #[ignore = "writes tests/fixtures/direct-agent-checkpoint; run by hand only when adding fixtures"]
 fn write_golden_fixtures() {
     use std::io::Write as _;
-    let dir = golden_dir(FORMAT_V7);
+    let dir = golden_dir(FORMAT_V8);
     std::fs::create_dir_all(&dir).expect("fixture directory");
-    for (name, blob) in v7_fixtures() {
+    for (name, blob) in v8_fixtures() {
         let mut view = serde_json::to_vec_pretty(&restored_view(&blob)).expect("encodes");
         // dprint checks the views as JSON files, and it wants a final newline; the comparison parses them, so the
         // newline changes nothing there.
@@ -1071,7 +1232,7 @@ fn an_oversized_body_sheds_its_oldest_transcript() {
 fn a_clear_in_flight_restores_to_the_same_checkpoint() {
     let mut core = clearing_core(true);
     let blob = encode(core.checkpoint_body());
-    assert_eq!(blob[..6], header(FORMAT_V7)[..], "written in format 7");
+    assert_eq!(blob[..6], header(FORMAT_V8)[..], "written in format 8");
     let restored = decode(&blob).expect("decodes");
     let (driver, protocol) = restore_driver(
         AgentKind::AntigravityAcp,
@@ -1231,7 +1392,7 @@ fn body_of(blob: &[u8]) -> serde_json::Value {
 
 /// `body` under the header of the format this build writes.
 fn blob_of(body: &serde_json::Value) -> Vec<u8> {
-    blob_in(FORMAT_V7, body)
+    blob_in(FORMAT_V8, body)
 }
 
 /// `body` under format `format`'s header, whatever the body holds.
@@ -1306,7 +1467,7 @@ type Break = Box<dyn Fn(&mut serde_json::Value)>;
 ///
 /// Specified: short, foreign, newer-format, non-object, unknown-field,
 /// over-bound, overlapping and non-base64 blobs are each `Unreadable`; only
-/// a format past 7 counts as a newer Farhelm's (format 0 is corruption).
+/// a format past 8 counts as a newer Farhelm's (format 0 is corruption).
 #[test]
 fn malformed_blobs_are_unreadable() {
     let good = encode(mid_turn_core().checkpoint_body());
@@ -1314,12 +1475,12 @@ fn malformed_blobs_are_unreadable() {
     assert!(matches!(decode(b"FHD"), Err(Unreadable::Short(3))));
     assert!(matches!(decode(b"FHTS\x00\x01{}"), Err(Unreadable::Magic)));
     let mut newer = good.clone();
-    newer[5] = 8;
+    newer[5] = 9;
     let Err(refusal) = decode(&newer) else {
-        panic!("format 8 is unknown");
+        panic!("format 9 is unknown");
     };
-    assert_eq!(refusal, Unreadable::Format(8));
-    assert!(refusal.is_newer_format(), "format 8 is a newer writer's");
+    assert_eq!(refusal, Unreadable::Format(9));
+    assert!(refusal.is_newer_format(), "format 9 is a newer writer's");
     let mut ancient = good.clone();
     ancient[5] = 0;
     let Err(refusal) = decode(&ancient) else {
@@ -1716,8 +1877,272 @@ fn a_waiting_prompts_id_requires_format_seven() {
     assert_eq!(
         snapshot_of(&adopted(&blob_of(&body))).queued_prompts[0].prompt_id,
         None,
-        "premise: format 7 reads a positional entry"
+        "premise: this format reads a positional entry"
     );
+}
+
+/// Why: only a format 8 writer ever offered an agent forms, so an older
+/// checkpoint is of a connection that must not be sent an answer, and one
+/// that says otherwise is corrupt or forged (R-AE47K). Serde alone would
+/// read a null or default field as absent.
+///
+/// Specified: each older format's golden mid-turn checkpoint restores with
+/// no form waiting and is written again without a word about forms. It is
+/// refused as an unreadable body once its driver state holds any of the
+/// three fields, null and each field's default included, or its record of
+/// unwritten messages an answer to a form; the same message recorded as a
+/// permission answer still reads.
+#[test]
+fn questions_require_format_eight() {
+    for format in FORMAT_V1..FORMAT_V8 {
+        let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).expect("golden");
+        let mut core = adopted(&golden);
+        assert_eq!(snapshot_of(&core).pending_questions, []);
+        let written = core.checkpoint_body().driver;
+        let good = body_of(&golden);
+        let refused = |body: &Value, what: &str| {
+            assert!(
+                matches!(decode(&blob_in(format, body)), Err(Unreadable::Body(_))),
+                "format {format}: {what}"
+            );
+        };
+        for (field, values) in [
+            ("forms_offered", [Value::Null, json!(false), json!(true)]),
+            ("next_question", [Value::Null, json!(0), json!(1)]),
+            ("questions", [Value::Null, json!([]), json!([{}])]),
+        ] {
+            assert!(written.get(field).is_none(), "format {format}: {field}");
+            for value in values {
+                let mut body = good.clone();
+                body["driver"][field] = value.clone();
+                refused(&body, &format!("{field}: {value}"));
+            }
+        }
+        let recorded = |kind: &str| {
+            let mut body = good.clone();
+            body["runtime"]["intents"] = json!([{ "start": null, "bytes": "e30K", "kind": kind }]);
+            body
+        };
+        assert!(
+            decode(&blob_in(format, &recorded("permission_answer"))).is_ok(),
+            "premise"
+        );
+        refused(&recorded("question_response"), "an answer to a form");
+    }
+}
+
+/// Why: a waiting form is shown to every viewer whole and answered to the
+/// agent by the IDs saved with it, and a checkpoint is untrusted input
+/// (R-HADPJ). A form that breaks the stream's bounds would make every
+/// snapshot unencodable (R-ZE9PQ), and one that contradicts the rest of the
+/// state could send the user's answer to a request it was not written for.
+///
+/// Specified: the driver state of the `questions` golden restores as it is
+/// and is refused with any one of these: a form too many; forms together
+/// over the stream's budget, or over the saved state's with property names
+/// alone; an unknown field; a field handle, a property name or an option
+/// value given twice; a JSON-RPC ID that is null, a boolean or oversized,
+/// or shared with the other form or the permission request; a stream ID that
+/// is another run's, not yet given out, written differently or used twice; a
+/// connection never offered forms; no open turn, another turn, one already
+/// cancelled, or a session that is not ready; and a form count no driver
+/// reaches. Each refusal gives the reason expected of it, so a case that
+/// some other check happens to catch does not pass for its own.
+#[test]
+fn a_hostile_waiting_question_is_refused() {
+    let good = body_of(&questions_fixture())["driver"].clone();
+    let refusal = |driver: Value| {
+        restore_driver(
+            AgentKind::AntigravityAcp,
+            "acp",
+            driver,
+            QueuedPromptIds::starting_at_one(),
+        )
+        .err()
+        .map(|error| error.to_string())
+    };
+    assert_eq!(refusal(good.clone()), None, "premise");
+    let first = |path: &'static str, value: Value| -> Break {
+        Box::new(move |driver: &mut Value| {
+            *driver["questions"][0]
+                .pointer_mut(path)
+                .unwrap_or_else(|| panic!("premise: {path} is there")) = value.clone();
+        })
+    };
+    const TWICE: &str = "names one answer twice";
+    const UNBOUNDED: &str = "a pending question with an unbounded id";
+    const SHARED: &str = "two pending requests of the agent share an id";
+    const FOREIGN: &str = "whose id this run did not give it";
+    const OUTSIDE: &str = "a pending question outside its turn";
+    let broken: Vec<(&str, &str, Break)> = vec![
+        (
+            "a form too many",
+            "9 pending questions, over 8",
+            Box::new(|d| {
+                let form = d["questions"][1].clone();
+                let forms = d["questions"].as_array_mut().expect("forms");
+                for number in 3..10 {
+                    let mut form = form.clone();
+                    form["rpc_id"] = json!(100 + number);
+                    form["request_id"] = json!(question_id(number));
+                    forms.push(form);
+                }
+                assert_eq!(forms.len(), 9);
+                d["next_question"] = json!(10);
+            }),
+        ),
+        (
+            "forms over the stream's budget",
+            "a pending question: ",
+            first("/message", json!("x".repeat(64 * 1024))),
+        ),
+        (
+            "property names over the state's budget",
+            "bytes of saved questions, over",
+            first("/fields/0/key", json!("x".repeat(128 * 1024))),
+        ),
+        (
+            "an unknown field",
+            "unknown field `pattern`",
+            Box::new(|d| d["questions"][0]["pattern"] = json!(".*")),
+        ),
+        (
+            "a repeated handle",
+            "a pending question: ",
+            first("/fields/1/id", json!("f1")),
+        ),
+        (
+            "a repeated property name",
+            TWICE,
+            first("/fields/1/key", json!("file_format")),
+        ),
+        (
+            "a repeated option value",
+            TWICE,
+            first("/fields/0/kind/options/1/value", json!("csv-v2")),
+        ),
+        ("a null rpc id", UNBOUNDED, first("/rpc_id", Value::Null)),
+        ("a boolean rpc id", UNBOUNDED, first("/rpc_id", json!(true))),
+        (
+            "an oversized rpc id",
+            UNBOUNDED,
+            first("/rpc_id", json!("x".repeat(1024))),
+        ),
+        (
+            "the other form's rpc id",
+            SHARED,
+            first("/rpc_id", json!(42)),
+        ),
+        (
+            "the permission's rpc id",
+            SHARED,
+            first("/rpc_id", json!("perm-1")),
+        ),
+        (
+            "another run's id",
+            FOREIGN,
+            first("/request_id", json!("q0000000000000000-1")),
+        ),
+        (
+            "an id not yet given out",
+            FOREIGN,
+            first("/request_id", json!(question_id(3))),
+        ),
+        (
+            "an id written differently",
+            FOREIGN,
+            first("/request_id", json!(question_id(1).replace("-1", "-01"))),
+        ),
+        (
+            "an id used twice",
+            FOREIGN,
+            first("/request_id", json!(question_id(2))),
+        ),
+        (
+            "a connection never offered forms",
+            "a connection that was not offered forms",
+            Box::new(|d| {
+                d.as_object_mut().expect("object").remove("forms_offered");
+            }),
+        ),
+        (
+            "no open turn",
+            OUTSIDE,
+            Box::new(|d| {
+                d.as_object_mut().expect("object").remove("turn");
+                d["permissions"] = json!([]);
+            }),
+        ),
+        ("another turn", OUTSIDE, first("/turn", json!(99))),
+        (
+            "a cancelled turn",
+            OUTSIDE,
+            Box::new(|d| {
+                d["turn"]["cancel_sent"] = json!(true);
+                d["permissions"] = json!([]);
+            }),
+        ),
+        (
+            "a session that is not ready",
+            OUTSIDE,
+            Box::new(|d| {
+                d["phase"] = json!({ "t": "failed", "detail": "gone" });
+                d["permissions"] = json!([]);
+                d["requests"] = json!([]);
+            }),
+        ),
+        (
+            "an impossible count",
+            "a question count of",
+            Box::new(|d| d["next_question"] = json!(u64::MAX)),
+        ),
+    ];
+    for (what, reason, edit) in broken {
+        let mut driver = good.clone();
+        edit(&mut driver);
+        let refused = refusal(driver).unwrap_or_else(|| panic!("{what} was restored"));
+        assert!(refused.contains(reason), "{what}: {refused}");
+    }
+}
+
+/// Why: the user answers after a supervisor restart exactly what they were
+/// asked before it (R-AE47K), so nothing about a waiting form may change on
+/// the way through a checkpoint, and no viewer is sent a name or value that
+/// only the agent needs (R-5B6V2).
+///
+/// Specified: a checkpoint with two waiting forms restores to a core whose
+/// own checkpoint is the same blob. Its snapshot encodes, lists both forms in
+/// the order they were asked, the first with its call, time, constraints and
+/// defaults, and holds no JSON-RPC ID and no property name or option value
+/// of a field or option that has a title of its own.
+#[test]
+fn waiting_questions_survive_a_checkpoint() {
+    let blob = questions_fixture();
+    let mut core = adopted(&blob);
+    assert_eq!(encode(core.checkpoint_body()), blob);
+    let snapshot = snapshot_of(&core);
+    let [first, second] = &snapshot.pending_questions[..] else {
+        panic!("two forms: {:?}", snapshot.pending_questions)
+    };
+    assert_eq!(first.request_id, question_id(1));
+    assert_eq!(first.tool_call.as_deref(), Some("c0123456789abcdef-0"));
+    assert_eq!(first.requested_at_ms, Some(7));
+    assert_eq!(first.fields.len(), 6);
+    assert_eq!(
+        first.fields[4].kind,
+        QuestionFieldKind::Integer {
+            minimum: Some(-1),
+            maximum: Some(9_007_199_254_740_993),
+            default: Some(0),
+        }
+    );
+    assert_eq!(second.request_id, question_id(2));
+    assert_eq!(second.message, "Anything else?");
+    let shown = core.snapshot().encode().expect("the snapshot encodes");
+    let shown = String::from_utf8(shown).expect("JSON");
+    for secret in ["file_format", "csv-v2", "ask-1"] {
+        assert!(!shown.contains(secret), "a viewer was sent {secret}");
+    }
 }
 
 /// Why: the app that sent a waiting prompt recognizes it after a supervisor
@@ -1834,7 +2259,7 @@ fn transcript_recordings_require_format_six_and_valid_metadata() {
         recordings,
         prompt_id: None,
     };
-    for format in FORMAT_V1..=FORMAT_V7 {
+    for format in FORMAT_V1..=FORMAT_V8 {
         let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).expect("golden");
         let mut body = body_of(&golden);
         let mut check = |list: Value, expected| {
@@ -1906,7 +2331,7 @@ fn a_failed_load_restores_only_known_finish_times() {
     // Give the two histories different turn IDs so the replacement
     // stays observable even when both timestamps disappear.
     body["runtime"]["transcript"] = json!([finish(2, Some(61))]);
-    for format in FORMAT_V1..=FORMAT_V7 {
+    for format in FORMAT_V1..=FORMAT_V8 {
         let blob = if format < FORMAT_V3 {
             blob_in(format, &with_older_driver(body.clone()))
         } else {
@@ -1976,7 +2401,7 @@ fn an_exact_fit_pair_survives_format_four_adoption() {
     let mut core = adopted(&blob_in(FORMAT_V4, &body));
     assert_eq!(snapshot_of(&core).pending_permissions, expected);
     let next = encode(core.checkpoint_body());
-    assert_eq!(next[..6], header(FORMAT_V7)[..]);
+    assert_eq!(next[..6], header(FORMAT_V8)[..]);
     assert_eq!(snapshot_of(&adopted(&next)).pending_permissions, expected);
 }
 
@@ -2228,7 +2653,7 @@ fn a_driver_state_must_fit_its_headers_format() {
 /// running and a permission request pending about it, restores with the
 /// request still naming `call-1`; the agent's update completing `call-1`
 /// then finishes it under `call-1`; and the checkpoint this build writes
-/// next is in format 7 and remembers `call-1` under its own ID, ended.
+/// next is in format 8 and remembers `call-1` under its own ID, ended.
 #[test]
 fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
     let golden = std::fs::read(golden_dir(FORMAT_V2).join("mid-turn.blob")).expect("golden");
@@ -2273,7 +2698,7 @@ fn a_running_call_in_an_older_checkpoint_keeps_its_stream_id() {
         )]
     );
     let written = encode(core.checkpoint_body());
-    assert_eq!(written[..6], header(FORMAT_V7)[..]);
+    assert_eq!(written[..6], header(FORMAT_V8)[..]);
     assert_eq!(
         body_of(&written)["driver"]["calls"],
         json!([{ "key": "call-1", "id": "call-1", "running": false }])
