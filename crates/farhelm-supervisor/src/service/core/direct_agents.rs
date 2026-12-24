@@ -3418,6 +3418,7 @@ impl Supervisor {
         {
             return Err(clear_holds_refusal().into());
         }
+        self.check_restart_scope(&id, entry.generation).await?;
         super::ensure_cwd_usable(&entry.info.cwd).await?;
         let launch_cwd =
             super::ensure_cwd_identity(&entry.info.cwd, snapshot.canonical_cwd.as_deref())

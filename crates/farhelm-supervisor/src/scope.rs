@@ -104,13 +104,14 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long after a probe that ran out of time the next caller may probe
 /// again. A timeout is not an answer: a busy manager is not an absent one,
 /// so it is not cached as "no manager" for the supervisor's lifetime the way
-/// a definite negative is. The launch that met it runs unscoped, and a later
-/// launch tries again once this has passed. One fixed interval, not a
+/// a definite negative is. The create or tab that met it runs unscoped, and
+/// a later one tries again once this has passed. One fixed interval, not a
 /// backoff: the cost it bounds is one probe round trip per interval on the
 /// create path of a host whose manager keeps timing out. Teardown
 /// deliberately waits it out as well (and so refuses inside it, for a
 /// recorded scope and for every Delete) rather than probing again per
-/// teardown; R-EJ80N records that decision and why.
+/// teardown; R-EJ80N records that decision and why. Restart does not wait
+/// ([`ScopeManager::require`]).
 const TIMED_OUT_REPROBE_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Poll interval while waiting for a unit to appear or disappear.
@@ -338,9 +339,10 @@ enum Mode {
         /// When set, each probe waits for a permit before answering, so a
         /// test can hold a probe in flight and cancel its caller there.
         probe_gate: Option<Arc<tokio::sync::Semaphore>>,
-        /// Every question after the probe fails: a manager found usable that
-        /// has died since, which the cached verdict cannot show.
-        questions_fail: bool,
+        /// How every question after the probe fails, if it does: a manager
+        /// found usable that has died since, which the cached verdict cannot
+        /// show.
+        questions_fail: std::sync::Mutex<Option<NoManager>>,
     },
 }
 
@@ -378,15 +380,17 @@ struct Tools {
 /// cache"), and because probing means creating and tearing down a real
 /// transient unit — cheap, but not free, and not something to repeat on
 /// every launch. Each LAUNCH still makes and records its own selection from
-/// that verdict, which is what lets one session run under a scope and a
-/// later one (after a restart on a host that lost its manager) honestly
-/// record the fallback. A probe that runs out of time is not a verdict at
-/// all: the launch that met it runs unscoped and a later launch, once
-/// [`TIMED_OUT_REPROBE_INTERVAL`] has passed, probes again, because a busy
-/// manager is not an absent one. A definite negative binds launches, but not
-/// Delete or a teardown that knows of a scope, which probe again each time
-/// ([`Self::reprobe`]): an old transient failure must not hide a scope that
-/// can hold a daemon the process sweep cannot see.
+/// that verdict, which is what lets a session created on a host with no
+/// usable manager honestly record the fallback. A probe that runs out of
+/// time is not a verdict at all: the create or tab that met it runs unscoped
+/// and a later one, once [`TIMED_OUT_REPROBE_INTERVAL`] has passed, probes
+/// again, because a busy manager is not an absent one.
+///
+/// A definite negative binds creates and tabs, but not Delete or a teardown
+/// that knows of a scope, which probe again each time ([`Self::reprobe`]): an
+/// old transient failure must not hide a scope that can hold a daemon the
+/// process sweep cannot see. No negative binds Restart, which asks again at
+/// once and is refused if the answer is still no ([`Self::require`]).
 ///
 /// Residual, accepted and documented rather than engineered around: a user
 /// manager that dies DURING a supervisor's lifetime leaves the cached
@@ -396,8 +400,9 @@ struct Tools {
 /// shape it leaves and reports the session as `error` — but it is still a
 /// failed launch. The next supervisor start re-probes. The alternative
 /// (probing before every launch) buys a narrow window at the cost of a
-/// D-Bus round trip on the create path, and a manager disappearing under a
-/// live user session is not a failure mode this tool needs to be robust to.
+/// D-Bus round trip on the create path, where a failed launch loses nothing.
+/// Restart, which would lose the running agent, does pay for one question
+/// ([`Self::confirm_answering`]).
 pub struct ScopeManager {
     mode: Mode,
     #[cfg(all(target_os = "linux", any(test, feature = "test-seams")))]
@@ -471,9 +476,9 @@ enum Verdict {
     /// manager that answered no). See [`ScopeManager::reprobe`] for who asks
     /// again.
     Unusable,
-    /// The last probe ran out of time: no answer yet. Nobody probes before
-    /// [`TIMED_OUT_REPROBE_INTERVAL`] has passed since `at`; the first
-    /// caller after it does.
+    /// The last probe ran out of time: no answer yet. Only
+    /// [`ScopeManager::require`] probes before [`TIMED_OUT_REPROBE_INTERVAL`]
+    /// has passed since `at`; after it, the first caller does.
     TimedOut {
         at: tokio::time::Instant,
     },
@@ -487,6 +492,9 @@ enum Recheck {
     OldTimeout,
     /// Teardown: a definite negative is asked about again as well.
     Unusable,
+    /// None at all: whoever cannot go on without a manager asks again, even
+    /// right after a time-out.
+    Any,
 }
 
 /// What one probe found: a usable manager, a definite absence, or no answer
@@ -790,11 +798,30 @@ impl ScopeManager {
     /// fails, while the cached verdict goes on saying "usable".
     #[cfg(test)]
     pub(crate) fn fake_dead_after_probe(sink: ScopeOpSink) -> ScopeManager {
-        let mut manager = ScopeManager::fake(true, sink);
-        if let Mode::Fake { questions_fail, .. } = &mut manager.mode {
-            *questions_fail = true;
-        }
+        let manager = ScopeManager::fake(true, sink);
+        manager.fail_questions(Some(NoManager::Unusable));
         manager
+    }
+
+    /// Make this fake fail every question from now on the way `why` says, or
+    /// answer them again.
+    #[cfg(test)]
+    pub(crate) fn fail_questions(&self, why: Option<NoManager>) {
+        let Mode::Fake { questions_fail, .. } = &self.mode else {
+            panic!("only a fake manager fails on demand");
+        };
+        *questions_fail.lock().unwrap() = why;
+    }
+
+    /// Put this fake in the state a supervisor that has just started finds:
+    /// nothing asked yet, and its probes about to answer `answers` in order.
+    #[cfg(test)]
+    pub(crate) fn start_over(&self, answers: Vec<FakeProbe>) {
+        let Mode::Fake { probe_answers, .. } = &self.mode else {
+            panic!("only a fake manager starts over");
+        };
+        *probe_answers.lock().unwrap() = answers.into();
+        self.cache.lock().unwrap().verdict = Verdict::Unprobed;
     }
 
     #[cfg(test)]
@@ -828,7 +855,7 @@ impl ScopeManager {
                 matching_units,
                 sink,
                 probe_gate: None,
-                questions_fail: false,
+                questions_fail: std::sync::Mutex::new(None),
             },
             #[cfg(target_os = "linux")]
             podman: None,
@@ -873,6 +900,45 @@ impl ScopeManager {
         self.tools(Recheck::Unusable).await.map(drop)
     }
 
+    /// Whether something about to be started runs in a scope: `true` with a
+    /// usable manager, `false` on a platform without scopes, and an error
+    /// that must refuse the start otherwise.
+    ///
+    /// Probes again after any negative answer, however recent, so a host
+    /// that recovers works again on the user's next try. That costs a user
+    /// at most one probe (15 seconds) per action on a host that is broken
+    /// anyway. A manager that was usable once is not asked again here; see
+    /// [`Self::confirm_answering`].
+    pub async fn require(&self) -> Result<bool, NoManager> {
+        match self.tools(Recheck::Any).await {
+            Ok(_) => Ok(true),
+            Err(NoManager::NoScopes) => Ok(false),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// Ask a manager believed usable one question about `unit`, to learn
+    /// whether it still answers (5 seconds at most).
+    ///
+    /// The cached verdict outlives the manager. Restart uses this before it
+    /// stops the running agent, since a manager found dead only afterwards
+    /// would leave the user with neither the old agent nor a new one. Whether
+    /// the unit exists does not matter.
+    pub(crate) async fn confirm_answering(&self, unit: &str) -> Result<(), NoManager> {
+        let Err(error) = self.exists(unit).await else {
+            return Ok(());
+        };
+        let why = match classify_probe_failure(&error) {
+            ProbeFailureShape::Timeout => NoManager::TimedOut,
+            ProbeFailureShape::Error => NoManager::Unusable,
+        };
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "the systemd user manager was usable earlier and does not answer now"
+        );
+        Err(why)
+    }
+
     /// The usable manager's tools, from the cache or from a new probe.
     ///
     /// Callers that arrive while a probe runs wait for it and take its
@@ -902,7 +968,9 @@ impl ScopeManager {
                         return Err(NoManager::Unusable);
                     }
                     Verdict::TimedOut { at }
-                        if answered_since || at.elapsed() < TIMED_OUT_REPROBE_INTERVAL =>
+                        if answered_since
+                            || (recheck != Recheck::Any
+                                && at.elapsed() < TIMED_OUT_REPROBE_INTERVAL) =>
                     {
                         return Err(NoManager::TimedOut);
                     }
@@ -990,13 +1058,14 @@ impl ScopeManager {
                          transient scope, with the process-tree sweep where containment is uncertain"
                     ),
                     ProbeOutcome::Absent => tracing::info!(
-                        "no usable systemd user manager; new launches will run without \
-                         their own scope"
+                        "no usable systemd user manager; new sessions and terminal tabs will \
+                         run without their own scope"
                     ),
                     ProbeOutcome::TimedOut => tracing::info!(
-                        "the systemd user manager did not answer in time; it is asked again \
-                         after {TIMED_OUT_REPROBE_INTERVAL:?}, and a launch before that runs \
-                         without its own scope"
+                        "the systemd user manager did not answer in time; new sessions and \
+                         terminal tabs run without their own scope until it is asked again, \
+                         {TIMED_OUT_REPROBE_INTERVAL:?} from now at the earliest unless a Restart \
+                         asks sooner"
                     ),
                 }
                 outcome
@@ -1082,7 +1151,7 @@ impl ScopeManager {
                 ..
             } => {
                 sink(&ScopeOp::Exists(unit.to_string()));
-                anyhow::ensure!(!questions_fail, "the fake user manager has died");
+                fake_answer(questions_fail)?;
                 let mut calls = exists_calls
                     .lock()
                     .expect("fake scope existence log poisoned");
@@ -1157,7 +1226,7 @@ impl ScopeManager {
                 ..
             } => {
                 sink(&ScopeOp::List(pattern.to_string()));
-                anyhow::ensure!(!questions_fail, "the fake user manager has died");
+                fake_answer(questions_fail)?;
                 Ok(matching_units
                     .iter()
                     .filter(|unit| unit_matches_pattern(pattern, unit))
@@ -1748,6 +1817,19 @@ async fn wait_for_unit(systemctl: &Path, unit: &str, want: bool) -> anyhow::Resu
     }
 }
 
+/// The error a [`Mode::Fake`] that has died gives in place of an answer,
+/// with a real time-out's cause when it stands for one.
+#[cfg(test)]
+fn fake_answer(questions_fail: &std::sync::Mutex<Option<NoManager>>) -> anyhow::Result<()> {
+    match *questions_fail.lock().unwrap() {
+        None => Ok(()),
+        Some(NoManager::TimedOut) => {
+            Err(anyhow::Error::new(QueryTimedOut)).context("asking the fake user manager")
+        }
+        Some(_) => anyhow::bail!("the fake user manager has died"),
+    }
+}
+
 /// Run `cmd` to completion under [`SYSTEMCTL_TIMEOUT`] and
 /// [`SYSTEMCTL_OUTPUT_CAP`], killing it and erroring out past either bound.
 ///
@@ -1952,6 +2034,7 @@ mod tests {
         assert!(scopes.launch_prefix("farhelm-x-0.scope").await.is_none());
         assert!(scopes.kill("farhelm-x-0.scope", "SIGTERM").await.is_err());
         assert_eq!(scopes.reprobe().await, Err(NoManager::NoScopes));
+        assert_eq!(scopes.require().await, Ok(false));
     }
 
     /// The production manager asks systemd on Linux, whatever this machine's
@@ -2322,9 +2405,69 @@ mod tests {
         assert_eq!(ops.lock().unwrap().len(), 4);
     }
 
-    /// A usable manager never gets a speculative health check. The residual
-    /// where it dies later is intentional: only a negative answer is ever
-    /// asked about again.
+    /// What is about to be started asks again after any "no", even within the
+    /// minute after a time-out. A new time-out starts teardown's minute
+    /// again, and a usable manager ends it.
+    ///
+    /// Why: a user who has just fixed the manager tries again at once, and a
+    /// cached answer would tell them it still isn't working (R-YR8KD). The
+    /// teardown side shows that the two share one verdict (R-EJ80N).
+    #[farhelm_testtrace::test]
+    async fn a_start_reprobes_any_negative_at_once_and_teardown_shares_the_answer() {
+        tokio::time::pause();
+        let (ops, sink) = recorded_ops();
+        let scopes = ScopeManager::fake_probing(
+            vec![
+                FakeProbe::Absent,
+                FakeProbe::TimedOut,
+                FakeProbe::TimedOut,
+                FakeProbe::Usable,
+            ],
+            sink,
+        );
+        let probes = || ops.lock().unwrap().len();
+        let most = TIMED_OUT_REPROBE_INTERVAL * 3 / 4;
+
+        assert_eq!(scopes.require().await, Err(NoManager::Unusable));
+        assert_eq!(scopes.require().await, Err(NoManager::TimedOut));
+        tokio::time::advance(most).await;
+        assert_eq!(scopes.require().await, Err(NoManager::TimedOut));
+        assert_eq!(probes(), 3, "each start probed for itself");
+
+        tokio::time::advance(most).await;
+        assert_eq!(scopes.reprobe().await, Err(NoManager::TimedOut));
+        assert_eq!(probes(), 3, "teardown waits out the latest time-out");
+        assert_eq!(scopes.require().await, Ok(true));
+        assert_eq!(scopes.reprobe().await, Ok(()), "and its wait is over");
+        assert_eq!(scopes.require().await, Ok(true));
+        assert_eq!(probes(), 4, "a usable manager is not probed again");
+    }
+
+    /// A manager that died after its probe is noticed by the one question,
+    /// which says how it failed, and believed again as soon as it answers.
+    ///
+    /// Why: the cached verdict goes on saying "usable", so nothing else would
+    /// tell a Restart that it is about to stop an agent it cannot replace.
+    #[farhelm_testtrace::test]
+    async fn one_question_finds_a_manager_that_died_after_its_probe() {
+        let scopes = ScopeManager::fake(true, Arc::new(|_| {}));
+        assert_eq!(scopes.require().await, Ok(true));
+        for gone in [NoManager::Unusable, NoManager::TimedOut] {
+            scopes.fail_questions(Some(gone));
+            assert_eq!(scopes.require().await, Ok(true), "the verdict is cached");
+            assert_eq!(
+                scopes.confirm_answering("farhelm-x-0.scope").await,
+                Err(gone)
+            );
+            scopes.fail_questions(None);
+            assert_eq!(scopes.confirm_answering("farhelm-x-0.scope").await, Ok(()));
+        }
+    }
+
+    /// Neither a create nor a teardown health-checks a manager that was
+    /// usable. The residual where it dies later is intentional: only a
+    /// negative answer is ever probed again. (Restart checks for itself, with
+    /// `confirm_answering`.)
     #[farhelm_testtrace::test]
     async fn a_positive_verdict_is_never_reprobed() {
         let ops = Arc::new(std::sync::Mutex::new(Vec::new()));

@@ -552,6 +552,10 @@ retired: R-CVE73
   lists it. Refusing there would have kept a session an earlier release started without a scope undeletable for as long
   as its host's manager is broken; source: the maintainer's decision of 2026-10-02 in the `TODO.md` entry "Require a
   systemd user manager on Linux, with no fallback" and planning answers of 2026-12-23, plan `require-systemd-linux`.
+- 2026-12-23 (R-CEY1Z): decided that Restart on Linux is refused before it stops anything when the host has no usable
+  systemd user manager. Restart had stopped the agent and then started the new one without a scope. The maintainer
+  counts such a host as broken, not as a mode to adapt to, so there is no standing warning about it either: the refusal
+  is where the user meets it. Same source.
 
 ## Security
 

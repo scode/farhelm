@@ -576,6 +576,9 @@ pub enum ErrorKind {
     /// with this kind, and [`HOST_BUSY_REFUSAL`], when every one of its
     /// management slots is taken. That is the same promise: nothing
     /// happened, and the same request works once the host is less busy.
+    /// So does a Restart on a Linux host whose systemd user manager is not
+    /// usable: it is refused before anything is stopped, and works once the
+    /// manager does.
     Unavailable,
     /// The request was forwarded and the answer did not arrive inside the
     /// relay's budget. Added with `PROTOCOL_VERSION` 13.
@@ -5260,7 +5263,8 @@ pub enum ControlMsg {
     /// exchange, and they are split by whether a retry is free:
     /// [`ErrorKind::Unavailable`] means nothing is holding the request (no
     /// helm connected, its connection died, the request was never delivered,
-    /// or the helm is starting up or shutting down), while
+    /// the helm is starting up or shutting down, or a supervisor refused it
+    /// before doing anything), while
     /// [`ErrorKind::Timeout`] means the opposite and only that — a helm took
     /// the request and did not answer inside the relay's budget, so it may
     /// still be working.

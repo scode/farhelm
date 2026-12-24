@@ -1495,10 +1495,9 @@ pub struct StoredSession {
     /// another session; see the version-6 migration for the full argument.
     ///
     /// Per-launch, like the generation it is derived alongside: re-decided
-    /// and re-recorded by every create and every relaunch, because a host
-    /// can gain or lose its user manager between two launches of the same
-    /// session and a stale claim would send stop hunting for a unit nothing
-    /// ever created.
+    /// and re-recorded by every create and every relaunch, because a session
+    /// started without a scope, when its host had no usable user manager,
+    /// gets one at its Restart, and stop has to know to look for it.
     ///
     /// Durable so that stop still knows what a launch this supervisor never
     /// performed chose — a restarted supervisor has no memory of the probe
@@ -5116,8 +5115,9 @@ impl SessionStore {
     ///   instead of reading stale authority.
     /// - `launch_scoped` is re-decided from `scope_available`, because the
     ///   selection belongs to a launch and not to a session (PLAN_M3.md item
-    ///   10): a host that lost its user manager between two launches must
-    ///   not leave the new run claiming a scope nothing created.
+    ///   10): a session started without a scope, when its host had no usable
+    ///   user manager, gets one at its Restart, and Stop has to know to look
+    ///   for it.
     ///
     /// The stored launch is untouched here. Restart with replaces it through
     /// [`Self::begin_relaunch_named`], in this same transaction; the kind
@@ -17970,22 +17970,18 @@ mod tests {
     /// The re-decide half of PLAN_M3.md item 10, in both directions: a
     /// relaunch's `scope_available` argument is the CURRENT probe result,
     /// not a carry-over of the previous launch's own selection, because a
-    /// host can gain or lose its user manager between two launches of the
-    /// same session (see `begin_relaunch`'s docs).
+    /// session started without a scope gets one at its Restart (see
+    /// `begin_relaunch`'s docs).
     ///
-    /// The scoped-to-unscoped direction is the one that matters most and
-    /// was, before this test, exercised by nothing host-independent: every
-    /// other relaunch test in this module passes `scope_available: false`
-    /// throughout, so a relaunch dropping a TRUE prior claim had only ever
-    /// been reachable through the systemd-gated e2e suite, which skips
-    /// wherever no user manager exists (including CI).
+    /// The scoped-to-unscoped case pins only that the store records the
+    /// answer it is given. On Linux a Restart without a usable user manager
+    /// is refused before it gets here.
     #[farhelm_testtrace::test]
     async fn a_relaunch_re_decides_launch_scoped_from_the_current_probe() {
         let (_dir, store) = fresh_store().await;
 
-        // One case per direction the host can drift between two launches:
-        // it lost its user manager (scoped -> unscoped), or gained one
-        // (unscoped -> scoped).
+        // One case per direction the caller's answer can differ from the
+        // prior launch's.
         for (id, prior_scoped, probe_scoped) in
             [("was-scoped", true, false), ("was-unscoped", false, true)]
         {
