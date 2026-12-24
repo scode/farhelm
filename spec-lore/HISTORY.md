@@ -2330,6 +2330,17 @@ retired: R-0TFT7
   turned-off agent prompt under session creation, and its acceptance scenario 7 (an agent creates a `jj workspace` and
   spawns a child, which appears after its card is approved) were folded into the rules they restate; their pre-minted
   IDs were never used; source: P0636.1, P0636.3, P0636.5, P0671.1, P0136.5, P0580.1
+- 2026-12-23 (R-WFSX2, R-FYR46, R-FP4NW, R-TD0NZ): the maintainer chose to remove session parent tracking rather than
+  make it useful, and to keep `farhelm spawn --parent` accepted as a flag that does nothing, so an agent that learned it
+  does not break. This replaces the decisions under "Optional parent metadata" confirmed on 2026-09-07. Only
+  `farhelm spawn --parent` ever recorded a parent, and only a list filter that no control offered read it; source:
+  maintainer decision 2026-12-23, planning of the `remove-session-parent-tracking` plan
+
+retired: R-FYR46
+
+retired: R-FP4NW
+
+retired: R-TD0NZ
 
 retired: R-JA388
 

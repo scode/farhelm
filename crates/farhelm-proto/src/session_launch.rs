@@ -764,7 +764,7 @@ impl SessionLaunch {
 // ---------------------------------------------------------------------------
 
 /// The 64 KiB that every caller-supplied field of one create shares
-/// (R-34SJ0): parent, directory, launch, named start, initial prompt,
+/// (R-34SJ0): directory, launch, named start, initial prompt,
 /// checkout fields and title together.
 ///
 /// The supervisor enforces it at create admission, where it exists so that
@@ -809,8 +809,6 @@ pub fn create_launch_field_bytes(launch: &SessionLaunch) -> usize {
 /// way round (R-D11RG).
 #[derive(Debug, Clone, Copy)]
 pub struct CreateFields<'a> {
-    /// The organizational parent's id, when the create names one.
-    pub parent: Option<&'a str>,
     /// The working directory as sent (empty for a fresh managed checkout,
     /// whose directory travels in the checkout fields).
     pub cwd: &'a str,
@@ -835,8 +833,7 @@ impl CreateFields<'_> {
     /// The combined size R-34SJ0 bounds. A named start counts at its JSON
     /// size, the form it travels and is stored in.
     pub fn bytes(&self) -> usize {
-        self.parent.map_or(0, str::len)
-            + self.cwd.len()
+        self.cwd.len()
             + create_launch_field_bytes(self.launch)
             + self.named_start.map_or(0, |named| {
                 serde_json::to_vec(named)
@@ -859,8 +856,8 @@ impl CreateFields<'_> {
         let bytes = self.bytes();
         if bytes > CREATE_FIELD_CAP {
             return Err(format!(
-                "parent, cwd, launch, title, initial prompt, and checkout fields together are {bytes} bytes, \
-                 exceeding the {CREATE_FIELD_CAP}-byte limit"
+                "The folder, launch settings, title, initial prompt, and managed checkout fields \
+                 together are {bytes} bytes, exceeding the {CREATE_FIELD_CAP}-byte limit"
             ));
         }
         let elements = self

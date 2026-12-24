@@ -4121,8 +4121,8 @@ consequences.
   only through a test-only legacy function, so new launches naming a removable version folder would pass (`R-ND8DR`).
 
 - [`create-fingerprint-test-pins-one-form.md`](create-fingerprint-test-pins-one-form.md) — Test gap:
-  `the_persisted_fingerprint_encoding_is_pinned` (`service/core.rs:29605`) checks a literal only for the plain form, so
-  changing the named-start or prompt encoding `R-W1XCE` freezes would pass.
+  `the_persisted_fingerprint_encoding_is_pinned` (`service/core.rs`) checks literals for the plain and named-start forms
+  but not for the prompt form, so changing that encoding, which `R-W1XCE` freezes, could pass.
 
 - [`checkout-plan-read-failure-hides-session.md`](checkout-plan-read-failure-hides-session.md) — If reading the checkout
   plan fails right after a managed-checkout create is saved, `launch_reserved` returns without publishing the session

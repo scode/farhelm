@@ -37,7 +37,6 @@ async fn prepare_grok(
         .insert_session(
             StoredSession {
                 id: "grok".into(),
-                parent: None,
                 title: "grok".into(),
                 created_at: now_unix(),
                 last_activity_at: now_unix(),

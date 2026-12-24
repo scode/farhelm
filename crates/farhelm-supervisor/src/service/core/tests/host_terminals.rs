@@ -124,7 +124,6 @@ pub(crate) fn host_row(id: &str, socket: &Path) -> StoredSession {
         launch_boot_ended: false,
         failed_before_host: false,
         id: id.to_string(),
-        parent: None,
         title: id.to_string(),
         created_at: now,
         last_activity_at: now,

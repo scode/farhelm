@@ -254,5 +254,11 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   message changed, but each side counts on its own, and a helm at 64 would refuse most of a burst that a supervisor at
   256 accepts. It got its own number because v0.48.0-rc.12 was already tagged with 115 and the old cap; source: plan
   localhost-tunnel-cap.
+- 2026-12-23 (R-8R7K7, R-CHFBM, R-D11RG, R-BHMV9): Protocol 117 removes the session parent: a create, a listed session
+  and a spawn's placement each lose the field. The list filter that read it is gone, and so is the rule about it. No
+  control ever offered the filter, so the maintainer chose to remove the tracking rather than make it useful; source:
+  maintainer decision 2026-12-23, planning of the `remove-session-parent-tracking` plan.
+
+retired: R-8R7K7
 
 retired: R-DPFP7

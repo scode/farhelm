@@ -61,6 +61,11 @@ together with the dormant helm path (R-H5FSH, R-JPYRV, R-4WWN3, R-04TZ5, R-VH0PT
 - 2026-12-12 (R-Y95TV): the `grok-build` plan added a second launch type with the same Grok integration kind. The kind
   alone could no longer tell an agent which launch the session used. Keeping `grok` for rows with only a kind avoids
   presenting an earlier session as a unified one.
+- 2026-12-23 (R-YMBBX): removed with session parent tracking. A spawn named its parent, and the helm refused any but the
+  asking session. The delete fence the rule also described is R-MZC01's and stays; source: maintainer decision
+  2026-12-23, planning of the `remove-session-parent-tracking` plan
+
+retired: R-YMBBX
 
 ## New-environment approval cards
 

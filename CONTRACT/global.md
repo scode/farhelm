@@ -194,8 +194,8 @@ enforced_by: review
 The session is the unit of supervision; its main surface runs its agent, shell or command. That surface is a main PTY
 terminal, or for an experimental directly integrated agent a direct-agent surface backed by an agent host (part
 `direct-agents`); either way the supervisor owns it and the session may have ordinary PTY shell tabs. Its metadata
-(title, parent reference, stop annotations, captured conversation identity) survives helm loss and the host's
-re-registration. Stored output example: a bounded excerpt in a startup error.
+(title, stop annotations, captured conversation identity) survives helm loss and the host's re-registration. Stored
+output example: a bounded excerpt in a startup error.
 
 enforced_by: review
 

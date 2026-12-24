@@ -81,10 +81,10 @@ rule here names the shared type or function every side uses, so no side keeps it
   KiB total UTF-8 bytes and 256 words on newly composed launches, templates, remembered prefixes, and configuration
   bundles; supervisor launch preparation checks shape only); it is omitted when absent, and the protocol bump refuses
   older peers rather than translating.
-- R-D11RG: The 64 KiB combined create-field byte budget (parent, directory, stored-JSON launch bytes with R-DC0AK's
-  legacy-YOLO allowance, named start, initial prompt, checkout fields and title) is computed by one shared helper in
-  farhelm-proto used by both helm pre-launch environment validation and supervisor create admission; the helm counts
-  what the new environment will decide at its smallest, so it never refuses a create the supervisor would accept.
+- R-D11RG: The 64 KiB combined create-field byte budget (directory, stored-JSON launch bytes with R-DC0AK's legacy-YOLO
+  allowance, named start, initial prompt, checkout fields and title) is computed by one shared helper in farhelm-proto
+  used by both helm pre-launch environment validation and supervisor create admission; the helm counts what the new
+  environment will decide at its smallest, so it never refuses a create the supervisor would accept.
 
 **Permissions**
 

@@ -60,12 +60,12 @@ reason = "stays in crates/farhelm-proto/src"
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "about 60 atomic wire rules (hello and skew, framing and flow control, session identity, environment heartbeat, browser forwarding, recipe shapes); splitting needs new submodules"
+reason = "about 70 atomic wire rules (hello and skew, framing and flow control, session identity, environment heartbeat, browser forwarding, recipe shapes); splitting needs new submodules"
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "63 rule summaries come to 9.8 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "69 rule summaries come to 12.3 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # The helm-supervisor protocol
@@ -189,7 +189,6 @@ supervisor use the protocol; they live here because both ends must agree on them
 - R-TM18F: Supervisor wire IDs and credentials stay bare, under the existing larger relay limit.
 - R-E8PAW: Snapshots and mutation claims carry the entry UUID; projection always qualifies a peer suffix with that
   captured prefix, even if removal wins after the reply.
-- R-8R7K7: Parent filters compare the host/session pair, alongside any independently supplied host filter.
 
 **Supervisor connection heartbeat**
 
@@ -647,8 +646,8 @@ test:crates/farhelm-proto/src/session_ref.rs::malformed_and_noncanonical_prefixe
 
 ### R-CHFBM: The session ID admission bound
 
-The limits are UTF-8 bytes. The shared admission predicate also validates parent and checkout-origin IDs, and the bound
-holds at every peer ingress independently of the supervisor relay allowance (R-TM18F).
+The limits are UTF-8 bytes. The shared admission predicate also validates checkout-origin IDs, and the bound holds at
+every peer ingress independently of the supervisor relay allowance (R-TM18F).
 
 enforced_by: test:crates/farhelm-proto/src/session_ref.rs::the_small_bare_and_full_limits_are_inclusive,
 test:crates/farhelm-proto/src/session_ref.rs::empty_control_and_dot_suffixes_are_refused, review
@@ -674,12 +673,6 @@ parses a peer's suffix as a full reference.
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::session_views_qualify_prefix_looking_suffixes_and_related_references,
 test:crates/farhelm-helm/src/sessions_tests.rs::mutation_replies_qualify_all_session_reference_fields, review
-
-### R-8R7K7: Parent filters
-
-A parent filter never matches on the bare ID alone.
-
-enforced_by: review
 
 ### R-GFD8X: The supervisor connection heartbeat
 

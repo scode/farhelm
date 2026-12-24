@@ -171,7 +171,6 @@ async fn claude_session(
                 named_start: None,
                 github_checkout: None,
                 cwd: work.to_str().expect("UTF-8 fixture path"),
-                parent: None,
                 launch: claude_launch(launch),
                 title: None,
                 cols: 80,

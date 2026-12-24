@@ -80,7 +80,6 @@ fn child_session(cwd: String) -> SessionInfo {
         workspace_trust_prompt: false,
         agent_kind: farhelm_proto::AgentKind::Generic,
         id: "child-123".to_string(),
-        parent: Some("parent-123".to_string()),
         title: "child".to_string(),
         created_at: 1_700_000_000,
         last_activity_at: 1_700_000_000,
@@ -126,18 +125,10 @@ fn created_reply(req_id: u64, cwd: String, status: &str) -> ControlMsg {
     }
 }
 
-/// An inheriting spawn's relayed request: its `req_id`, folder, title, key,
-/// and parent. Panics on anything else, so a test double cannot answer a
+/// An inheriting spawn's relayed request: its `req_id`, folder, title and
+/// key. Panics on anything else, so a test double cannot answer a
 /// request shape the CLI no longer sends.
-fn inheriting_spawn(
-    request: ControlMsg,
-) -> (
-    u64,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-) {
+fn inheriting_spawn(request: ControlMsg) -> (u64, Option<String>, Option<String>, Option<String>) {
     use farhelm_proto::AgentVerb;
     use farhelm_proto::launcher::TemplateDestination;
     let ControlMsg::AgentRequest {
@@ -170,7 +161,7 @@ fn inheriting_spawn(
         Some(TemplateDestination::Folder(cwd)) => Some(cwd),
         _ => None,
     };
-    (req_id, cwd, edits.name, intent_key, spawn.parent)
+    (req_id, cwd, edits.name, intent_key)
 }
 
 /// Runtime preconditions use one ordinary failure status, write no stdout,
@@ -352,8 +343,10 @@ fn inheritance_with_a_launch_flag_is_refused() {
 /// Spec: a spawn with launch flags goes to the helm as an agent `create`
 /// placed on this session's own host: the flags as launcher edits, the
 /// templates in order, the folder (resolved against this process's cwd),
-/// title, parent and key carried over; the created id is the one stdout
-/// line.
+/// title and key carried over; the created id is the one stdout
+/// line, and stderr stays empty. `--parent` is passed on purpose, with an id
+/// that names no session: the flag does nothing any more, and must neither
+/// change the request nor print anything (R-WFSX2).
 ///
 /// Why: R-115XT has the helm resolve a spawn's launch flags, since
 /// it owns the templates and composes agent launches; the spawn contract
@@ -401,10 +394,7 @@ fn a_spawn_with_launch_flags_is_relayed_to_the_helm() {
         );
         assert_eq!(intent_key.as_deref(), Some("retry-7"));
         assert!(!confirm_yolo, "the CLI never sends the YOLO override");
-        assert_eq!(
-            spawn.and_then(|spawn| spawn.parent).as_deref(),
-            Some("parent-123")
-        );
+        assert_eq!(spawn, Some(farhelm_proto::SpawnPlacement::default()));
         ControlMsg::AgentResponse {
             req_id,
             outcome: AgentOutcome::Ok {
@@ -440,7 +430,7 @@ fn a_spawn_with_launch_flags_is_relayed_to_the_helm() {
             "--prompt",
             "--literal\n\t{farhelm_args}",
             "--parent",
-            "parent-123",
+            "no-such-session",
             "--title",
             "scripted child",
             "--idempotency-key",
@@ -457,6 +447,11 @@ fn a_spawn_with_launch_flags_is_relayed_to_the_helm() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(output.stdout, b"child-123\n");
+    assert!(
+        output.stderr.is_empty(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 /// Spec: while a relayed spawn waits more than a couple of seconds for its
@@ -500,6 +495,10 @@ fn a_slow_answer_prints_one_waiting_line_on_stderr() {
 /// A successful inheriting spawn emits exactly one id line and maps every
 /// scripting flag onto the relayed agent create, which carries no launch of
 /// its own (its supervisor fills the session's in).
+///
+/// `--parent` is passed on purpose, with an id that names no session. It does
+/// nothing any more, but agents that learned it still pass it, so it must be
+/// accepted without a word on stderr (R-WFSX2).
 #[farhelm_testtrace::test]
 fn success_is_one_stdout_line_and_the_wire_request_preserves_every_flag() {
     let temp = farhelm_teststate::tempdir().expect("tempdir");
@@ -513,8 +512,7 @@ fn success_is_one_stdout_line_and_the_wire_request_preserves_every_flag() {
         .to_string_lossy()
         .into_owned();
     let (done, server) = mock_supervisor(&socket, move |request| {
-        let (req_id, cwd, title, intent_key, parent) = inheriting_spawn(request);
-        assert_eq!(parent.as_deref(), Some("parent-123"));
+        let (req_id, cwd, title, intent_key) = inheriting_spawn(request);
         assert_eq!(cwd.as_deref(), Some(expected_cwd.as_str()));
         assert_eq!(title.as_deref(), Some("scripted child"));
         assert_eq!(intent_key.as_deref(), Some("retry-7"));
@@ -532,7 +530,7 @@ fn success_is_one_stdout_line_and_the_wire_request_preserves_every_flag() {
             "alias/missing-child",
             "--inherit-agent",
             "--parent",
-            "parent-123",
+            "no-such-session",
             "--title",
             "scripted child",
             "--idempotency-key",

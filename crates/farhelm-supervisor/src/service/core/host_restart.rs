@@ -2937,7 +2937,6 @@ mod tests {
             .insert_session(
                 crate::store::StoredSession {
                     id: id.to_string(),
-                    parent: None,
                     title: id.to_string(),
                     created_at: 1,
                     last_activity_at: 1,

@@ -15,8 +15,8 @@ agents discover and target sessions in general is in the agent CLI parts.
 
 - R-VQKYV: Session references given to clients and agents are full IDs: the host entry's UUID in canonical 36-character
   lowercase form, a colon, then the supervisor's opaque session ID.
-- R-MBYYR: Create, clone and spawn print full IDs, and list, detail and mutation replies use them for the session, its
-  parent and its checkout's origin session.
+- R-MBYYR: Create, clone and spawn print full IDs, and list, detail and mutation replies use them for the session and
+  its checkout's origin session.
 - R-K8HYX: Agent discovery uses the host entry's UUID as its host ID; its JSON envelope is schema version 8 with a full
   `caller.session_id`.
 - R-BTSG5: In discovery listings, the own-session `*` marker compares entry and session together; the own-host marker
@@ -37,8 +37,8 @@ agents discover and target sessions in general is in the agent CLI parts.
 - R-DSG87: Full-ID self-Delete and self-Prompt are refused by comparing both entry and session, like their bare self
   spellings.
 - R-2ZTGW: The helm accepts bare session IDs of at most 40 UTF-8 bytes; a full ID is at most 77 bytes.
-- R-H2AN6: Empty, control-containing and dot-segment bare IDs are refused, also for parent and checkout-origin IDs and
-  for cached rows before display.
+- R-H2AN6: Empty, control-containing and dot-segment bare IDs are refused, also for checkout-origin IDs and for cached
+  rows before display.
 
 **Isolation between host entries**
 

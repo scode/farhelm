@@ -507,9 +507,9 @@ pub enum SupervisorTransportError {
 /// answer. The rule's own doc says which clause protects which of those.
 ///
 /// Refused rather than sanitized. A truncated or scrubbed id is not the
-/// session's id, and every later use of it — stopping it, naming it as a
-/// parent — would address something that does not exist. Parent and checkout-origin
-/// references have the same admission rule, since they become full client references too.
+/// session's id, and every later use of it — stopping it, renaming it —
+/// would address something that does not exist. A checkout-origin
+/// reference has the same admission rule, since it becomes a full client reference too.
 /// A create whose
 /// reply cannot be trusted is a create that failed, and the session it
 /// nonetheless started shows up in the next listing, where the same rules
@@ -1111,7 +1111,7 @@ struct UploadProgress {
 /// Grouped rather than added as separate parameters because they share a
 /// property that is easy to lose sight of: the create's request fields bear on
 /// its idempotency fingerprint (PLAN_M3.md item 6). The key and the
-/// parent and checkout join the resolved fields that a retry must repeat,
+/// checkout join the resolved fields that a retry must repeat,
 /// so changing any of them is a different request, refused as a key reuse
 /// rather than merged. `request_fingerprint`, when present, replaces those
 /// resolved fields as what a retry is compared by. `Default` is the pre-M3
@@ -1137,9 +1137,6 @@ pub struct CreateExtras {
     /// supervisor's allocation path. The binding's config revision must
     /// match what the helm resolved at preview time.
     pub github_checkout: Option<farhelm_proto::ResolvedGithubCheckout>,
-    /// The organizational parent a `farhelm spawn` records; see
-    /// `sessions::CreateSpec::parent`.
-    pub parent: Option<String>,
     /// The create is a `farhelm spawn` on the asking session's own host,
     /// whose key lives only as long as the child; see
     /// `ControlMsg::CreateSession::key_lives_with_session`.
@@ -3327,7 +3324,6 @@ impl SupervisorClient {
                     extra_instructions: extras.extra_instructions,
                     named_start: extras.named_start,
                     req_id,
-                    parent: extras.parent,
                     inherit_agent: false,
                     cwd: cwd.to_string(),
                     prompt: extras.prompt,
@@ -5075,7 +5071,6 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
-            parent: None,
             id: id.into(),
             title: id.into(),
             created_at: 1_700_000_000,

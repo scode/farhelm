@@ -78,7 +78,7 @@ use tracing::{debug, warn};
 /// `Error` by `reply_frame`. That leaves the session alive while the
 /// caller is told the request failed, with no way to learn the id needed
 /// to attach to (or tear down) the very session it just created. 64 KiB
-/// is orders of magnitude beyond any real parent, cwd, launch selector,
+/// is orders of magnitude beyond any real cwd, launch selector,
 /// title, or resume template. Capping the inputs this far below the frame
 /// limit makes an oversized `SessionCreated` reply structurally
 /// impossible and bounds the stored fingerprint copy, before
@@ -232,7 +232,6 @@ struct CreateRequest {
     /// This start's extra instructions from the helm; see `ControlMsg::CreateSession::extra_instructions`.
     extra_instructions: Option<String>,
     named_start: Option<farhelm_proto::NamedConversationStart>,
-    parent: Option<String>,
     cwd: String,
     /// What the new session runs. `None`, or `inherit_agent`, is refused
     /// (see [`create_launch`]).
@@ -283,7 +282,6 @@ async fn handle_create_session(
         prompt,
         extra_instructions,
         named_start,
-        parent,
         cwd,
         launch,
         inherit_agent,
@@ -381,7 +379,7 @@ async fn handle_create_session(
         // every other create.
         // One accounting for every caller-supplied field the supervisor can
         // copy into a durable fingerprint. Retention bounds a row's lifetime,
-        // not its size: omitting parent or any part of the launch would leave
+        // not its size: omitting any part of the launch would leave
         // an unbounded write path through a cap the other fields cannot dodge.
         // R-34SJ0's 64 KiB create bound counts the whole launch (command,
         // resume command, and the rest), using its stored shape and the
@@ -392,7 +390,6 @@ async fn handle_create_session(
         // through the same helper before it starts a billed host for one
         // (R-D11RG).
         let refusal = farhelm_proto::CreateFields {
-            parent: parent.as_deref(),
             cwd: &cwd,
             launch: &mode,
             named_start: named_start.as_ref(),
@@ -419,7 +416,6 @@ async fn handle_create_session(
             fingerprint: match request_fingerprint.as_deref() {
                 Some(digest) => super::core::agent_create_fingerprint(digest, prompt.as_deref()),
                 None if named_start.is_some() => super::core::named_create_fingerprint(
-                    parent.as_deref(),
                     &cwd,
                     &mode,
                     title.as_deref(),
@@ -428,7 +424,6 @@ async fn handle_create_session(
                 ),
                 None => create_fingerprint(
                     github_checkout.as_ref(),
-                    parent.as_deref(),
                     &cwd,
                     &mode,
                     title.as_deref(),
@@ -446,7 +441,6 @@ async fn handle_create_session(
                     extra_instructions,
                     named_start,
                     cwd: &cwd,
-                    parent,
                     github_checkout,
                     launch: mode,
                     title,
@@ -2959,7 +2953,6 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
             extra_instructions,
             named_start,
             req_id,
-            parent,
             cwd,
             launch,
             inherit_agent,
@@ -2992,7 +2985,6 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
                 prompt,
                 extra_instructions,
                 named_start,
-                parent,
                 cwd,
                 launch,
                 inherit_agent,
@@ -4014,11 +4006,7 @@ fn validate_agent_verb(verb: &AgentVerb) -> Result<(), String> {
             // The flags carry the folder, title, command and resume command:
             // the create payload `validate_create_fields` bounds, counted as
             // the JSON they travel as.
-            let edits_bytes = serde_json::to_string(edits).map_or(usize::MAX, |json| json.len())
-                + spawn
-                    .as_ref()
-                    .and_then(|spawn| spawn.parent.as_deref())
-                    .map_or(0, str::len);
+            let edits_bytes = serde_json::to_string(edits).map_or(usize::MAX, |json| json.len());
             validate_create_fields(
                 host.as_deref(),
                 "",
@@ -4630,7 +4618,6 @@ mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: id.to_string(),
-                    parent: None,
                     title: id.to_string(),
                     created_at: crate::store::now_unix(),
                     last_activity_at: crate::store::now_unix(),
@@ -4750,7 +4737,6 @@ mod tests {
             intent_key: None,
             confirm_yolo: false,
             spawn: Some(farhelm_proto::SpawnPlacement {
-                parent: None,
                 inherit_agent: true,
                 inherited_launch: forged.map(Box::new),
             }),
@@ -4905,7 +4891,6 @@ mod tests {
                     prompt: None,
                     named_start: None,
                     req_id,
-                    parent: None,
                     inherit_agent,
                     // A real, usable directory, so nothing about the
                     // refusal can be attributed to the cwd check further
@@ -5008,7 +4993,6 @@ mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: session_id.to_string(),
-                    parent: None,
                     title: "t".to_string(),
                     created_at: 1_700_000_000,
                     last_activity_at: 1_700_000_000,
@@ -5108,7 +5092,6 @@ mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: session_id.to_string(),
-                    parent: None,
                     title: "t".to_string(),
                     created_at: 1_700_000_000,
                     last_activity_at: 1_700_000_000,
@@ -5259,7 +5242,6 @@ mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: session_id.to_string(),
-                    parent: None,
                     title: "t".to_string(),
                     created_at: 1_700_000_000,
                     last_activity_at: 1_700_000_000,
@@ -5527,7 +5509,6 @@ mod tests {
             prompt: None,
             named_start: None,
             req_id: 41,
-            parent: None,
             cwd: cwd.to_str().expect("fixture cwd is UTF-8").into(),
             launch: Some(SessionLaunch::plain_command("agent")),
             inherit_agent: false,
@@ -8088,7 +8069,6 @@ mod tests {
                 prompt: None,
                 named_start: None,
                 req_id: 42,
-                parent: Some("forged-parent".to_string()),
                 cwd: state.path().to_string_lossy().into_owned(),
                 launch: None,
                 inherit_agent: true,
@@ -8223,7 +8203,6 @@ mod tests {
                 prompt: None,
                 named_start: None,
                 req_id: 63,
-                parent: Some("checkout-parent".to_string()),
                 cwd: state.path().to_string_lossy().into_owned(),
                 launch: None,
                 inherit_agent: true,
@@ -8316,7 +8295,6 @@ mod tests {
                 prompt: None,
                 named_start: None,
                 req_id: 66,
-                parent: None,
                 // Fresh creates must NOT choose a cwd: the supervisor
                 // allocates the directory under the configured root.
                 cwd: String::new(),
@@ -8457,7 +8435,6 @@ mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: id.to_string(),
-                    parent: None,
                     title: id.to_string(),
                     created_at: crate::store::now_unix(),
                     last_activity_at: crate::store::now_unix(),
@@ -9588,7 +9565,6 @@ mod tests {
                     prompt: None,
                     named_start: None,
                     req_id,
-                    parent: None,
                     cwd: state.path().to_string_lossy().into_owned(),
                     launch: Some(SessionLaunch::plain_command("agent")),
                     inherit_agent: false,
@@ -9795,7 +9771,6 @@ mod tests {
                 prompt: None,
                 named_start: None,
                 req_id: 98,
-                parent: None,
                 inherit_agent: false,
                 cwd: String::new(),
                 launch: Some(farhelm_proto::SessionLaunch::plain_command("agent")),
@@ -9866,7 +9841,6 @@ mod tests {
                 prompt: None,
                 named_start: None,
                 req_id: 97,
-                parent: None,
                 inherit_agent: false,
                 cwd: String::new(),
                 launch: Some(farhelm_proto::SessionLaunch::plain_command(invocation)),
@@ -9933,7 +9907,6 @@ mod tests {
                 prompt: None,
                 named_start: None,
                 req_id,
-                parent: None,
                 inherit_agent: false,
                 cwd: "x".repeat(CREATE_FIELD_CAP),
                 launch: Some(farhelm_proto::SessionLaunch::plain_command(
@@ -10029,7 +10002,6 @@ mod tests {
                     prompt: None,
                     named_start: None,
                     req_id,
-                    parent: None,
                     inherit_agent: false,
                     cwd: "/".to_string(),
                     launch: Some(farhelm_proto::SessionLaunch::plain_command(
@@ -10097,7 +10069,6 @@ mod tests {
                 prompt: None,
                 named_start: None,
                 req_id: 4,
-                parent: None,
                 inherit_agent: false,
                 cwd: "/nonexistent/definitely/not/here".to_string(),
                 launch: Some(farhelm_proto::SessionLaunch::plain_command(
@@ -10173,7 +10144,6 @@ mod tests {
                     prompt: None,
                     named_start: None,
                     req_id,
-                    parent: None,
                     inherit_agent: false,
                     cwd: "/".to_string(),
                     launch: Some(SessionLaunch::Command(farhelm_proto::CommandLaunch {
@@ -10268,7 +10238,6 @@ mod tests {
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
                     agent_kind: farhelm_proto::AgentKind::Generic,
-                    parent: None,
                     id: "s1".to_string(),
                     title: "x".repeat(farhelm_proto::MAX_FRAME_LEN as usize),
                     created_at: 1_700_000_000,
@@ -10465,7 +10434,6 @@ mod tests {
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
                 agent_kind: farhelm_proto::AgentKind::Generic,
-                parent: None,
                 id: id.to_string(),
                 title: "t".to_string(),
                 created_at,
@@ -11878,7 +11846,6 @@ mod tests {
             let ControlMsg::CreateSession {
                 prompt,
                 named_start,
-                parent,
                 cwd,
                 launch,
                 inherit_agent,
@@ -11901,7 +11868,6 @@ mod tests {
                 req_id: 42,
                 prompt,
                 named_start,
-                parent,
                 cwd,
                 launch,
                 inherit_agent,
@@ -12409,7 +12375,6 @@ mod tests {
             let key = "accepted-checkout";
             let fingerprint = create_fingerprint(
                 Some(&checkout),
-                None,
                 "",
                 &SessionLaunch::plain_command("agent"),
                 None,

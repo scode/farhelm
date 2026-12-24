@@ -80,7 +80,7 @@ durability-and-upgrades and session-creation parts; the rules for changing the s
 
 **Create fingerprints and what a reservation keeps**
 
-- R-MD34X: An ordinary create fingerprints as `("session_launch_v1", parent, cwd, title, launch)`, with the resolved
+- R-MD34X: An ordinary create fingerprints as `("session_launch_v1", null, cwd, title, launch)`, with the resolved
   launch whole; named starts, prompts and fresh checkouts have encodings of their own (detail).
 - R-W1XCE: Every existing request fingerprint encoding stays frozen, including the legacy tombstone digest decoders and
   matchers.
@@ -170,7 +170,7 @@ durability-and-upgrades and session-creation parts; the rules for changing the s
 ### R-PWQWX: Where supervisor state lives
 
 The state is kept with rusqlite. The path is the default state directory's; the session metadata is what the supervisor
-is the authority for (title, parent reference, stop annotations, captured conversation identity and the rest).
+is the authority for (title, stop annotations, captured conversation identity and the rest).
 
 enforced_by: review
 
@@ -312,7 +312,9 @@ test:crates/farhelm-supervisor/src/store.rs::a_retained_refusals_no_host_mark_fo
 ### R-MD34X: The ordinary create fingerprint
 
 Named starts add their own `named_session_launch_v1` form, and a create without a selector keeps these bytes. Prompts
-bind as R-NCDCD and R-KF45V say, and fresh checkouts use the encoding of R-3DX2F.
+bind as R-NCDCD and R-KF45V say, and fresh checkouts use the encoding of R-3DX2F. The null is the position of a spawn's
+parent, which creates no longer carry; `named_session_launch_v1` has the same null. It stays because the encodings are
+frozen (R-W1XCE), so a reservation made without a parent still matches. One made with a parent does not (R-J3J0B).
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::the_persisted_fingerprint_encoding_is_pinned
 
@@ -327,6 +329,10 @@ test:crates/farhelm-supervisor/src/service/core.rs::legacy_deleted_key_reconcili
 ### R-J3J0B: Plain equality, and key reuse across an upgrade
 
 A retry that crosses an upgrade with an old key whose shape changed is refused as key reuse (`Conflict`).
+
+Accepted gap: this includes a keyed `farhelm spawn --parent` first run before Farhelm stopped recording parents, even
+when the retry repeats the same command. The stored fingerprint, or the request digest in it, was made with the parent,
+and the retry's is made with null.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_pre_launch_kinds_reservation_refuses_its_retry,
 test:crates/farhelm/tests/e2e/create_idempotency.rs::a_key_reused_for_a_different_request_is_refused

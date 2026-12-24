@@ -3136,7 +3136,6 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
-            parent: None,
             id: id.to_string(),
             title: title.to_string(),
             created_at: 1_700_000_000,

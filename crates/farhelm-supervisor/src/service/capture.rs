@@ -644,7 +644,6 @@ mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: id.to_string(),
-                    parent: None,
                     title: id.to_string(),
                     created_at: 1_700_000_000,
                     last_activity_at: 1_700_000_000,

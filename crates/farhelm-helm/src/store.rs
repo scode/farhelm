@@ -1864,8 +1864,7 @@ pub struct CachedSlice {
 }
 
 /// The predicates a merged-view read is narrowed by — the session list's
-/// filter dimensions (`CONTRACT/session-list.md`), including spawned-session
-/// parentage, as one value.
+/// filter dimensions (`CONTRACT/session-list.md`) as one value.
 ///
 /// ## Why it lives in the STORE
 ///
@@ -1887,7 +1886,7 @@ pub struct CachedSlice {
 /// - **session — EXACT.** One session by its key, which the UI channel uses
 ///   to carry the GUI's open session past the rest of its query. Not one of
 ///   the session list's dimensions, and no control offers it.
-/// - **host, parent, status — EXACT.** Each is an identifier or a value
+/// - **host, status — EXACT.** Each is an identifier or a value
 ///   chosen from a finite set the client already has in hand (the hosts
 ///   list, the status vocabulary), so a substring match would only ever
 ///   create surprises: `error` matching nothing else today but matching a
@@ -1902,7 +1901,6 @@ pub struct CachedSlice {
 pub struct SessionFilter {
     session: Option<SessionKey>,
     host: Option<HostId>,
-    parent: Option<SessionKey>,
     directory: Option<Folded>,
     title: Option<Folded>,
     /// The `state` tag of [`SessionStatus`], as [`status_key`] spells it.
@@ -2418,13 +2416,6 @@ impl SessionFilter {
         self
     }
 
-    /// Narrow to direct children on the parent's own host entry. Equal bare
-    /// parent IDs from another entry cannot satisfy this filter.
-    pub fn parent(mut self, parent: &SessionKey) -> SessionFilter {
-        self.parent = Some(parent.clone());
-        self
-    }
-
     /// Narrow to sessions whose working directory contains `needle`.
     pub fn directory(mut self, needle: &str) -> SessionFilter {
         self.directory = Some(Folded::new(needle));
@@ -2505,11 +2496,6 @@ impl SessionFilter {
             if status != effective {
                 return false;
             }
-        }
-        if let Some(parent) = &self.parent
-            && (parent.host != host || info.parent.as_deref() != Some(parent.session_id.as_str()))
-        {
-            return false;
         }
         if let Some(directory) = &self.directory
             && !directory.contained_in(&info.cwd)
@@ -10587,7 +10573,7 @@ impl HelmStore {
     /// Idempotent within this entry: a later reply replaces its own row. The
     /// same bare ID on another entry is independent and never consulted here.
     ///
-    /// The admitted payload has representable own, parent, and working-copy
+    /// The admitted payload has representable own and working-copy
     /// origin references. A mutation reply and a listing use the same admission
     /// constructor before reaching this writer; the host/identity transaction
     /// still establishes where the payload may be recorded.
@@ -11933,7 +11919,6 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
-            parent: None,
             id: id.to_string(),
             title: id.to_string(),
             created_at,
@@ -18108,8 +18093,6 @@ mod tests {
             store.cached_sessions(host).await.unwrap(),
             vec![good.clone()]
         );
-        let mut parent = session("bad-parent", 2);
-        parent.parent = Some("x".repeat(farhelm_proto::MAX_BARE_SESSION_ID_BYTES + 1));
         let mut origin = session("bad-origin", 3);
         origin.working_copy = Some(farhelm_proto::WorkingCopyInfo {
             id: "copy".into(),
@@ -18118,7 +18101,7 @@ mod tests {
             origin_session_id: "x".repeat(farhelm_proto::MAX_BARE_SESSION_ID_BYTES + 1),
         });
         let bad_id = session(&"x".repeat(farhelm_proto::MAX_BARE_SESSION_ID_BYTES + 1), 4);
-        for entry in [&parent, &origin, &bad_id] {
+        for entry in [&origin, &bad_id] {
             assert!(
                 CachedRow::new(host, entry.clone()).is_err(),
                 "unrepresentable references must be refused before any write API can receive the row"
@@ -18129,7 +18112,7 @@ mod tests {
                 "refused admission must leave the previous cache intact"
             );
         }
-        let raw = [parent, origin, bad_id];
+        let raw = [origin, bad_id];
         let planted = raw.clone();
         store.conn.call("plant legacy oversized references", move |conn: &mut Connection| -> anyhow::Result<()> {
             for entry in planted {
@@ -27350,7 +27333,6 @@ mod tests {
         use farhelm_proto::SessionStatus;
 
         let info = SessionInfo {
-            parent: Some("parent-7".to_string()),
             cwd: "/home/Me/src/Farhelm".to_string(),
             canonical_cwd: None,
             title: "Refactor the Drain".to_string(),
@@ -27388,27 +27370,6 @@ mod tests {
         );
         assert!(SessionFilter::default().host(1).matches(1, &info, false));
         assert!(!SessionFilter::default().host(2).matches(1, &info, false));
-        assert!(
-            SessionFilter::default()
-                .parent(&SessionKey::new(1, "parent-7"))
-                .matches(1, &info, false)
-        );
-        assert!(
-            !SessionFilter::default()
-                .parent(&SessionKey::new(1, "parent"))
-                .matches(1, &info, false)
-        );
-        assert!(
-            !SessionFilter::default()
-                .parent(&SessionKey::new(2, "parent-7"))
-                .matches(1, &info, false)
-        );
-        assert!(
-            !SessionFilter::default()
-                .host(2)
-                .parent(&SessionKey::new(1, "parent-7"))
-                .matches(2, &info, false)
-        );
         // One session, on its own entry only: an equal bare ID on another
         // host entry is a different session.
         assert!(
@@ -27436,11 +27397,6 @@ mod tests {
         );
         assert!(SessionFilter::default().is_empty());
         assert!(!SessionFilter::default().title("x").is_empty());
-        assert!(
-            !SessionFilter::default()
-                .parent(&SessionKey::new(1, "parent-7"))
-                .is_empty()
-        );
     }
 
     /// A session whose agent said it is blocked reads as waiting, so the Waiting filter must find it and the Running

@@ -1230,7 +1230,6 @@ async fn await_server_session(stack: &CheckoutStack, title: &str) -> SessionInfo
             };
             let mut session = session.clone();
             session.id = qualify(&session.id);
-            session.parent = session.parent.map(|id| qualify(&id));
             if let Some(checkout) = &mut session.working_copy {
                 checkout.origin_session_id = qualify(&checkout.origin_session_id);
             }

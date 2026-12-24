@@ -520,7 +520,7 @@ async fn session_list_staged(
     // unrelated capped host must not mark it incomplete. Only the host
     // dimension gets this, a one-session read included, since its key names
     // its host (`SessionFilter::host_scope`) — for every other filter
-    // (title, status, parent, directory) an omitted row COULD have matched,
+    // (title, status, directory) an omitted row COULD have matched,
     // so any capped host keeps the conservative any-host rule.
     let counts_toward_notice =
         |host: HostId| filter.host_scope().is_none_or(|scoped| scoped == host);
@@ -565,7 +565,6 @@ mod tests {
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
                 agent_kind: farhelm_proto::AgentKind::Generic,
-                parent: None,
                 id: id.to_string(),
                 title: id.to_string(),
                 created_at,

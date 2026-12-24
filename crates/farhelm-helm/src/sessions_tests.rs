@@ -1089,7 +1089,6 @@ async fn create_session_request_with_omitted_dimensions_uses_80x24_defaults() {
             prompt: None,
             named_start: None,
             req_id,
-            parent: None,
             cwd,
             launch,
             title,
@@ -1128,7 +1127,6 @@ async fn create_session_request_with_omitted_dimensions_uses_80x24_defaults() {
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
                     agent_kind: farhelm_proto::AgentKind::Generic,
-                    parent: None,
                     id: "sess-1".into(),
                     title: "some-agent".into(),
                     created_at: 1_700_000_000,
@@ -1246,7 +1244,6 @@ async fn a_yolo_create_on_a_host_that_asks_is_refused_until_confirmed() {
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
                         agent_kind: farhelm_proto::AgentKind::Codex,
-                        parent: None,
                         id: id.into(),
                         title: "codex".into(),
                         created_at: 1_700_000_000,
@@ -1465,7 +1462,6 @@ async fn structured_tilde_create_replay_keeps_all_three_path_facts_distinct() {
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
                         agent_kind: farhelm_proto::AgentKind::Generic,
-                        parent: None,
                         id: "structured-tilde".into(),
                         title: "structured tilde".into(),
                         created_at: 1_700_000_001,
@@ -1605,7 +1601,6 @@ async fn a_custom_agent_create_remembers_its_wrapper_for_that_registration() {
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
                         agent_kind: farhelm_proto::AgentKind::Generic,
-                        parent: None,
                         id: id.into(),
                         title: id.into(),
                         created_at: 1_700_000_000,
@@ -1786,7 +1781,6 @@ async fn a_successful_structured_launch_remembers_its_permissions_choice() {
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
                         agent_kind: farhelm_proto::AgentKind::Generic,
-                        parent: None,
                         id: id.into(),
                         title: id.into(),
                         created_at: 1_700_000_000,
@@ -2018,7 +2012,6 @@ async fn create_session_forwards_the_bodys_extras_to_the_supervisor() {
             prompt: None,
             named_start: None,
             req_id,
-            parent: None,
             intent_key,
             launch,
             ..
@@ -2055,7 +2048,6 @@ async fn create_session_forwards_the_bodys_extras_to_the_supervisor() {
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
                     agent_kind: farhelm_proto::AgentKind::Generic,
-                    parent: None,
                     id: "sess-1".into(),
                     title: "t".into(),
                     created_at: 1_700_000_000,
@@ -5200,7 +5192,6 @@ async fn replace_of_a_live_raw_session_creates_a_new_id_and_removes_the_old() {
             prompt: None,
             named_start: None,
             req_id,
-            parent: None,
             cwd,
             launch,
             title,
@@ -5225,7 +5216,6 @@ async fn replace_of_a_live_raw_session_creates_a_new_id_and_removes_the_old() {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
-            parent: None,
             id: "sess-2".into(),
             title: "sess-1".into(),
             created_at: 1_700_000_500,
@@ -5475,7 +5465,7 @@ async fn replace_of_a_live_raw_session_creates_a_new_id_and_removes_the_old() {
 /// The collision is real, not merely hostile-peer input: a same-host
 /// replace with no field overrides reconstructs the EXACT fingerprint the
 /// source's own creation used (same cwd, title, raw invocation,
-/// default dimensions, no parent), so a caller that reuses the source's own
+/// default dimensions), so a caller that reuses the source's own
 /// creation key hits a legitimate reservation REPLAY at the target, which
 /// answers with the source row rather than a new one. Accepting that reply
 /// would send `DeleteSession` for the id just "created", forget it, and
@@ -5513,7 +5503,6 @@ async fn a_create_reply_that_replays_the_source_id_is_refused_before_any_delete(
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
                     agent_kind: farhelm_proto::AgentKind::Generic,
-                    parent: None,
                     id: "sess-1".into(),
                     title: "sess-1".into(),
                     created_at: 1_700_000_000,
@@ -6187,7 +6176,6 @@ async fn a_delete_failure_after_a_successful_create_reports_both_ids_and_leaves_
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
-            parent: None,
             id: "sess-2".into(),
             title: "sess-1".into(),
             created_at: 1_700_000_500,
@@ -6332,7 +6320,6 @@ async fn a_delete_lost_after_the_supervisor_applied_it_reports_an_unknown_outcom
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
-            parent: None,
             id: "sess-2".into(),
             title: "sess-1".into(),
             created_at: 1_700_000_500,
@@ -6488,7 +6475,6 @@ async fn a_replace_retried_with_the_same_intent_key_after_a_delete_failure_creat
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
-            parent: None,
             id: "sess-2".into(),
             title: "sess-1".into(),
             created_at: 1_700_000_500,
@@ -6693,7 +6679,6 @@ async fn a_replace_with_override_keeps_the_source_folder_and_removes_the_source(
             prompt: None,
             named_start: None,
             req_id,
-            parent: None,
             cwd,
             launch,
             title,
@@ -6720,7 +6705,6 @@ async fn a_replace_with_override_keeps_the_source_folder_and_removes_the_source(
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
-            parent: None,
             id: "sess-2".into(),
             title: "replaced-with-title".into(),
             created_at: 1_700_000_500,
@@ -6853,7 +6837,6 @@ async fn a_replace_with_body_forwards_its_initial_prompt_to_the_create() {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
-            parent: None,
             id: "sess-2".into(),
             title: "replaced-with-title".into(),
             created_at: 1_700_000_500,
@@ -7215,7 +7198,6 @@ async fn a_replace_with_override_whose_delete_fails_after_a_successful_create_re
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
-            parent: None,
             id: "sess-2".into(),
             title: "sess-1".into(),
             created_at: 1_700_000_500,
@@ -7455,7 +7437,6 @@ async fn a_replace_with_create_reply_that_replays_the_source_id_is_refused_befor
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
                     agent_kind: farhelm_proto::AgentKind::Generic,
-                    parent: None,
                     id: "sess-1".into(),
                     title: "sess-1".into(),
                     created_at: 1_700_000_000,
@@ -7994,7 +7975,6 @@ async fn restart_session_passes_consent_through_and_returns_the_session() {
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
                     agent_kind: farhelm_proto::AgentKind::Generic,
-                    parent: None,
                     id: "sess-1".into(),
                     title: "t".into(),
                     created_at: 1_700_000_000,
@@ -8802,7 +8782,6 @@ async fn rename_session_forwards_the_title_verbatim() {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
-            parent: None,
             id: "sess-1".into(),
             title: expected_title.clone(),
             created_at: 1_700_000_000,
@@ -8986,7 +8965,6 @@ async fn rename_session_missing_title_is_422_but_an_explicit_empty_title_is_acce
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
                         agent_kind: farhelm_proto::AgentKind::Generic,
-                        parent: None,
                         id: "sess-1".into(),
                         title: String::new(),
                         created_at: 1_700_000_000,
@@ -9420,7 +9398,6 @@ async fn a_create_prepared_against_a_replaced_connection_reaches_no_supervisor()
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
                     agent_kind: farhelm_proto::AgentKind::Generic,
-                    parent: None,
                     id: "sess-new".into(),
                     title: "sess-new".into(),
                     created_at: 1_700_000_500,
@@ -12101,7 +12078,6 @@ async fn filterable_fleet() -> (rest_harness::Harness, store::HostId, store::Hos
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
-                    parent: Some("root-session".to_string()),
                     ..filterable(
                         "local-running",
                         400,
@@ -12139,7 +12115,6 @@ async fn filterable_fleet() -> (rest_harness::Harness, store::HostId, store::Hos
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
-                        parent: Some("root-session".to_string()),
                         ..filterable(
                             "alpha-exited",
                             100,
@@ -12161,14 +12136,16 @@ async fn filterable_fleet() -> (rest_harness::Harness, store::HostId, store::Hos
     (harness, local, alpha)
 }
 
-/// Every dimension the list filters by (R-DS2K6) — host, parent, directory, status,
+/// Every dimension the list filters by (R-DS2K6) — host, directory, status,
 /// title — narrows the list by itself, with the semantics
-/// `store::SessionFilter` documents.
+/// `store::SessionFilter` documents. A bare session id where a full
+/// reference belongs is a 400, never an empty list, since several hosts can
+/// have a session with the same bare id.
 ///
-/// One test rather than five because the fixture is the expensive part
+/// One test rather than four because the fixture is the expensive part
 /// and the assertions are one line each; what matters is that each
 /// parameter selects a DIFFERENT subset, which is only visible with all
-/// five side by side.
+/// four side by side.
 #[farhelm_testtrace::test]
 async fn every_filter_dimension_narrows_the_list_on_its_own() {
     let (harness, local, alpha) = filterable_fleet().await;
@@ -12216,33 +12193,7 @@ async fn every_filter_dimension_narrows_the_list_on_its_own() {
         ]
     );
 
-    // Each host reports the same bare parent, but these are different public references.
-    let local_parent = harness.local_session_ref("root-session");
-    let remote_parent = harness.session_ref(alpha, "root-session");
-    let (status, value) = get_json(&harness, &format!("/api/sessions?parent={local_parent}")).await;
-    assert_eq!(status, axum::http::StatusCode::OK);
-    assert_eq!(
-        row_ids(&value),
-        vec![harness.local_session_ref("local-running")]
-    );
-    let (status, value) =
-        get_json(&harness, &format!("/api/sessions?parent={remote_parent}")).await;
-    assert_eq!(status, axum::http::StatusCode::OK);
-    assert_eq!(
-        row_ids(&value),
-        vec![harness.session_ref(alpha, "alpha-exited")]
-    );
-    let (status, value) = get_json(
-        &harness,
-        &format!("/api/sessions?parent={local_parent}&host={alpha}"),
-    )
-    .await;
-    assert_eq!(status, axum::http::StatusCode::OK);
-    assert!(
-        row_ids(&value).is_empty(),
-        "a host filter cannot move a parent's entry"
-    );
-    let (status, refusal) = get_json(&harness, "/api/sessions?parent=root-session").await;
+    let (status, refusal) = get_json(&harness, "/api/sessions?id=root-session").await;
     assert_eq!(status, axum::http::StatusCode::BAD_REQUEST);
     assert!(
         refusal.as_str().unwrap().contains("full session"),
@@ -14432,14 +14383,14 @@ async fn full_references_route_same_suffix_only_on_the_selected_entry() {
 }
 
 /// Qualification treats every supervisor suffix as opaque, even when it
-/// resembles a full reference itself. List and detail must qualify all three
-/// session-reference fields with the reporting entry, without altering the
+/// resembles a full reference itself. List and detail must qualify both
+/// session-reference fields, the session's own and its checkout's origin
+/// (R-E8PAW, R-MBYYR), with the reporting entry, without altering the
 /// supervisor's own rows or the URI's encoded segment and query.
 #[farhelm_testtrace::test]
 async fn session_views_qualify_prefix_looking_suffixes_and_related_references() {
     const BARE: &str = "22222222-2222-4222-8222-222222222222:x";
     let mut info = rest_harness::session(BARE, 100);
-    info.parent = Some("parent:tail".to_string());
     info.working_copy = Some(farhelm_proto::WorkingCopyInfo {
         id: "working-copy".to_string(),
         repo: farhelm_proto::GithubRepo {
@@ -14460,7 +14411,6 @@ async fn session_views_qualify_prefix_looking_suffixes_and_related_references() 
     assert_eq!(status, axum::http::StatusCode::OK);
     for row in [&detail, &listing["sessions"][0]] {
         assert_eq!(row["id"], harness.session_ref(local, BARE));
-        assert_eq!(row["parent"], harness.session_ref(local, "parent:tail"));
         assert_eq!(
             row["working_copy"]["origin_session_id"],
             harness.session_ref(local, BARE)
@@ -14558,8 +14508,10 @@ async fn removed_entry_reference_never_dispatches_to_its_replacement() {
     peer.await.unwrap();
 }
 
-/// Every mutation returns the same public reference shape as list and detail.
-/// A response may carry parent and working-copy provenance even when the
+/// Every mutation returns the same public reference shape as list and detail:
+/// two fields are qualified, the session's own ID and its checkout's origin
+/// (R-E8PAW, R-MBYYR).
+/// A response may carry working-copy provenance even when the
 /// request does not, so qualifying only the addressed ID would leave stale
 /// bare references in otherwise successful create, rename, restart or replace
 /// replies. The scripted wire remains bare throughout all four operations.
@@ -14569,7 +14521,6 @@ async fn mutation_replies_qualify_all_session_reference_fields() {
     use farhelm_proto::ControlMsg;
 
     let mut source = rest_harness::session("reply-source", 100);
-    source.parent = Some("reply-parent".to_string());
     source.working_copy = Some(farhelm_proto::WorkingCopyInfo {
         id: "working-copy".to_string(),
         repo: farhelm_proto::GithubRepo {
@@ -14587,8 +14538,7 @@ async fn mutation_replies_qualify_all_session_reference_fields() {
             let request = peer.recv().await;
             let mut session = reply_source.clone();
             let reply = match (operation, request) {
-                ("create", ControlMsg::CreateSession { req_id, parent, .. }) => {
-                    assert!(parent.is_none());
+                ("create", ControlMsg::CreateSession { req_id, .. }) => {
                     session.id = "reply-created".to_string();
                     ControlMsg::SessionCreated { req_id, session }
                 }
@@ -14659,7 +14609,6 @@ async fn mutation_replies_qualify_all_session_reference_fields() {
         assert_eq!(status, axum::http::StatusCode::OK, "{uri}: {body}");
         let body: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(body["id"], harness.local_session_ref(expected_id));
-        assert_eq!(body["parent"], harness.local_session_ref("reply-parent"));
         assert_eq!(
             body["working_copy"]["origin_session_id"],
             harness.local_session_ref("reply-origin")

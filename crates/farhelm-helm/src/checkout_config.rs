@@ -3000,7 +3000,6 @@ mod tests {
             workspace_trust_prompt: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
             id: id.into(),
-            parent: None,
             title: id.into(),
             created_at,
             last_activity_at: created_at + 1,

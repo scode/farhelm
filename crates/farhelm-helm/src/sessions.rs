@@ -87,7 +87,7 @@ pub(crate) use sandbox::{create_environment_session, host_stop_and_suspend, stop
 /// the reply is the whole list.
 ///
 /// The filter parameters are the dimensions of `CONTRACT/session-list.md`: host,
-/// parent, directory, status, and title, plus `id`, which no control offers:
+/// directory, status, and title, plus `id`, which no control offers:
 /// it is the UI channel's read of the open session. Their match semantics live on
 /// [`store::SessionFilter`], which is also where both the persisted and the
 /// in-memory sources read them from, so there is one definition rather than
@@ -106,15 +106,13 @@ pub(crate) struct ListQuery {
     /// the channel's query leaves it out (`crate::ui_channel`), so the read is
     /// free of every other filter and never cut by the listing cap; its
     /// host's own cap can still leave it out, which `truncated` then says
-    /// (scoped to that host, `store::SessionFilter::host_scope`). Resolved
-    /// like `parent`: a reference that does not parse is a 400, one whose
+    /// (scoped to that host, `store::SessionFilter::host_scope`). A
+    /// reference that does not parse is a 400, one whose
     /// host entry is gone a 404, and one whose entry exists but holds no such
     /// session an empty list.
     id: Option<String>,
     /// Only sessions on this registered host (a `HostView::id`).
     host: Option<store::HostId>,
-    /// Only direct children of this session id.
-    parent: Option<String>,
     /// Only sessions whose working directory CONTAINS this text, ignoring
     /// case.
     directory: Option<String>,
@@ -637,12 +635,6 @@ async fn list_filter(state: &AppState, q: &ListQuery) -> anyhow::Result<store::S
     if let Some(host) = q.host {
         filter = filter.host(host);
     }
-    if let Some(parent) = present(&q.parent) {
-        // Parent identity includes its entry even when the suffix occurs on
-        // several hosts. An explicit host filter remains an independent AND.
-        let parent = resolve_session_ref(state, &parent).await?;
-        filter = filter.parent(&parent);
-    }
     if let Some(directory) = present(&q.directory) {
         filter = filter.directory(&directory);
     }
@@ -791,8 +783,8 @@ fn no_such_session() -> anyhow::Error {
 /// Qualify only at the client boundary, with the entry that supplied the reply.
 ///
 /// Even a suffix resembling another full reference stays an opaque bare ID.
-/// Parent and checkout-origin references are entry-local supervisor metadata;
-/// they receive that same prefix. Internal records and supervisor requests remain bare.
+/// A checkout's origin session is entry-local supervisor metadata and receives
+/// that same prefix. Internal records and supervisor requests remain bare.
 pub(crate) fn qualify_session_info(
     entry_uuid: &str,
     mut info: farhelm_proto::SessionInfo,
@@ -801,7 +793,6 @@ pub(crate) fn qualify_session_info(
         Ok(farhelm_proto::SessionRef::new(entry_uuid, id)?.to_string())
     };
     info.id = qualify(&info.id)?;
-    info.parent = info.parent.as_deref().map(qualify).transpose()?;
     if let Some(copy) = &mut info.working_copy {
         copy.origin_session_id = qualify(&copy.origin_session_id)?;
     }
@@ -1332,7 +1323,6 @@ impl CreateReq {
             .as_ref()
             .and_then(|checkout| checkout.title.as_deref()));
         farhelm_proto::CreateFields {
-            parent: None,
             cwd,
             launch,
             named_start,
@@ -1993,7 +1983,6 @@ async fn create_session_request(
             confirm_yolo: req.confirm_yolo,
             settings_from_source: false,
             custom_registration,
-            parent: None,
             spawned: false,
             request_fingerprint: None,
         },
@@ -2081,7 +2070,6 @@ async fn do_create_session_with_environment(
         mut github_checkout,
         settings_from_source,
         custom_registration,
-        parent,
         spawned,
         request_fingerprint,
     } = spec;
@@ -2171,7 +2159,6 @@ async fn do_create_session_with_environment(
                 named_start,
                 intent_key,
                 github_checkout: github_checkout.clone(),
-                parent,
                 key_lives_with_session: spawned,
                 request_fingerprint,
             },
@@ -2434,10 +2421,6 @@ pub(crate) struct CreateSpec {
     /// again under the same ID. `None` for every other create, agent-originated
     /// ones included.
     pub(crate) custom_registration: Option<crate::custom_agents::Registration>,
-    /// The organizational parent a `farhelm spawn` records, forwarded to the
-    /// supervisor as given. `None` for every other create: the GUI and
-    /// `farhelm agent create` record none (R-FP4NW).
-    pub(crate) parent: Option<String>,
     /// The create is a `farhelm spawn` on the asking session's own host: its
     /// key is spent only while the child exists, as a spawn's key is when the
     /// session's own supervisor answers it (R-76B1T).
@@ -2705,7 +2688,6 @@ async fn create_fresh_session_resolved(
             confirm_yolo: req.confirm_yolo,
             settings_from_source: false,
             custom_registration,
-            parent: None,
             spawned: false,
             request_fingerprint: None,
         },
@@ -5244,7 +5226,7 @@ async fn replace_session_inner(
             // same-host replace with no field overrides reconstructs the
             // exact fingerprint that created the source in the first place
             // (same cwd, title, launch, default
-            // dimensions, no parent), so a caller that reuses the source's
+            // dimensions), so a caller that reuses the source's
             // own creation key hits a legitimate reservation REPLAY at the
             // target, which answers with the SOURCE row rather than a new
             // one. Accepting that reply would go on to send `DeleteSession`
@@ -5258,7 +5240,6 @@ async fn replace_session_inner(
             confirm_yolo,
             settings_from_source,
             custom_registration,
-            parent: None,
             spawned: false,
             request_fingerprint: None,
         },

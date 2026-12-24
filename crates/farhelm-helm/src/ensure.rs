@@ -526,7 +526,6 @@ mod tests {
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
                     agent_kind: farhelm_proto::AgentKind::Generic,
-                    parent: None,
                     id: "remembered".to_string(),
                     title: "remembered".to_string(),
                     created_at: 100,
