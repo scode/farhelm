@@ -1,5 +1,6 @@
 +++
 summary = "Developer and test tooling: test-run recording, workers, GUI and docs-media tooling, plans tooling, devbuild."
+wire_depends = ["crates/farhelm"]
 
 [[owns]]
 path = "docs/test-run-evidence.md"

@@ -351,13 +351,15 @@ On Linux a run normally gives the app a private `XDG_RUNTIME_DIR` (the run's `ru
 session bus. That keeps the app off your desktop, but it also means the embedded helm's local Podman check fails:
 `systemd-run --user` and `systemctl --user` cannot reach your user manager, and `podman info` looks for its run root in
 the wrong place. So New container never shows in an ordinary run, and the `app-launcher-new-container` scene could not
-work. `start --user-session` is for runs that need containers: it keeps your own `XDG_RUNTIME_DIR` and
-`DBUS_SESSION_BUS_ADDRESS` for the app, and through it for its helm and local supervisor. Everything else stays as in an
-ordinary run: the run's state directory and `farhelm`, your `FARHELM_*` variables kept out, lavapipe, and Mutter on its
-own runtime directory and bus (it registers its service names on the bus it runs on, where they would compete with your
-desktop's compositor). The app reaches Mutter by the absolute path of its Wayland socket. `start` refuses the option on
-a Mac (a Mac run already uses the GUI session's environment) and when your shell has no absolute `XDG_RUNTIME_DIR` or no
-bus address, and records both values, so a relaunch and `stop` use what `start` saw.
+work. The supervisor could not reach it either, so `start` tells it to run its sessions without systemd scopes
+(`FARHELM_TEST_NO_SCOPES=1`, which only a debug build reads). `start --user-session` is for runs that need containers:
+its supervisor behaves as a shipped one, and it keeps your own `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS` for the
+app, and through it for its helm and local supervisor. Everything else stays as in an ordinary run: the run's state
+directory and `farhelm`, your `FARHELM_*` variables kept out, lavapipe, and Mutter on its own runtime directory and bus
+(it registers its service names on the bus it runs on, where they would compete with your desktop's compositor). The app
+reaches Mutter by the absolute path of its Wayland socket. `start` refuses the option on a Mac (a Mac run already uses
+the GUI session's environment) and when your shell has no absolute `XDG_RUNTIME_DIR` or no bus address, and records both
+values, so a relaunch and `stop` use what `start` saw.
 
 It does not combine with a staged run (`--remote-host`). A staged run's HOME is private, so Podman would set up a
 storage of its own under it while its run root, under your runtime directory, stays the account's; two storages sharing
@@ -367,8 +369,8 @@ yet.
 
 What such a run creates on your account: the supervisor wraps each launch in a transient scope named from the session's
 id, which the run's own supervisor minted (`farhelm-<session>-<generation>.scope`, and
-`farhelm-<session>-tab-<tab>.scope` for a terminal tab); an ordinary run has none, because its supervisor cannot reach
-the user manager. The helm names an environment session's container `farhelm-sess-<helm tag>-...` (labelled
+`farhelm-<session>-tab-<tab>.scope` for a terminal tab); an ordinary run has none, because its supervisor runs without
+scopes. The helm names an environment session's container `farhelm-sess-<helm tag>-...` (labelled
 `farhelm.helm=<helm tag>`), recipe images `localhost/farhelm-<helm tag>-...`, and short-lived build helpers
 `farhelm-build-<helm tag>-...` and `farhelm-prepare-<helm tag>-...`. The tag derives from the helm database, fresh for
 every run, so it is almost certainly the run's own (it is four characters). Podman's own scopes for a container, the
@@ -401,14 +403,15 @@ and its GSettings keyfile, which sets the output scale without touching desktop 
 
 The app is `farhelm-desktop` built with the `agent` cargo feature, which compiles the bridge in. It starts its helm and
 supervisor exactly as an installed app does, except that its state directory and its `farhelm` program are the run's
-(`FARHELM_DESKTOP_STATE_DIR`, `FARHELM_DESKTOP_FARHELM`). In an agent build it also writes its helm's address and a
+(`FARHELM_DESKTOP_STATE_DIR`, `FARHELM_DESKTOP_FARHELM`), and that on Linux the supervisor runs its sessions without
+systemd scopes unless the run is a user-session one (above). In an agent build it also writes its helm's address and a
 credential for its own process to the run's `helm.json`, which is how `start` seeds sessions through the real helm API.
 
 On Linux, rendering is Mesa's software Vulkan driver (lavapipe), as for the screenshot goldens, so you need
 `mesa-vulkan-drivers` and `libegl-mesa0`, plus `mutter` and `dbus-run-session`. The compositor runs on its own session
-bus, which the app shares, where the supervisor cannot reach your systemd user manager, so sessions start without a
-transient scope (the supervisor's ordinary fallback), and the helm's Podman check fails. A user-session run gives the
-app your own bus instead (see "User-session runs").
+bus, which the app shares, where nothing can reach your systemd user manager. So `start` turns the supervisor's systemd
+scopes off (`FARHELM_TEST_NO_SCOPES=1`, a switch only debug builds have, R-S4XJZ), and the helm's Podman check fails. A
+user-session run gives the app your own bus instead (see "User-session runs").
 
 ## Why the bridge never ships
 

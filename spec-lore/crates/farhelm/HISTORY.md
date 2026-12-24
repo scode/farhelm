@@ -9,6 +9,15 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   (`--release-base-url`, `FARHELM_RELEASE_BASE_URL`) went with them; the dated product decision is P0015; source:
   I0704.2.
 
+## The scope opt-out
+
+- 2026-12-23 (R-S4XJZ): the headless GUI harness on Linux runs the app on a private session bus, where the supervisor
+  reaches no user manager. The maintainer's decision of 2026-10-02 (the TODO entry "Require a systemd user manager on
+  Linux, with no fallback") makes such a supervisor refuse to start sessions, so the harness got a switch. It exists
+  only in builds with debug assertions, so that no shipped build has a way around that decision. Giving the harness the
+  real user manager was rejected: ordinary runs keep it private on purpose, and the machines are shared. Source: the
+  `require-systemd-linux` plan.
+
 ## The internal namespace
 
 - undated (R-HC5E9): an underscore prefix for internal commands (`_stdio`) was considered and rejected: it is not a

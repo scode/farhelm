@@ -848,6 +848,29 @@ class UserSessionTest(unittest.TestCase):
             ("/tmp/run/runtime", "unix:path=/tmp/run/bus", "wayland-fh-x"),
         )
 
+    def test_only_a_run_without_the_users_manager_turns_scopes_off(self):
+        """A supervisor on a run's private bus reaches no systemd user manager, so it must be told to run sessions
+        without scopes (R-S4XJZ); one in a user-session run reaches the caller's and must behave as shipped.
+        Specified: the variable is `1` in an ordinary Linux run and in a staged one, which also covers the staged
+        run's remote supervisors, since they get the same environment. It is absent in a user-session run and on a
+        Mac, whatever the caller's environment says: a caller's own setting must neither turn scopes off in a run that
+        has a manager nor turn them on in one that has none."""
+        name = "FARHELM_TEST_NO_SCOPES"
+        user = gui_agent.check_user_session(self.caller, "linux", staged=False)
+        staging = {"home": "/tmp/run/staging/home", "path": "/tmp/run/staging/bin", "shell": gui_agent.STAGED_SHELL}
+        cases = [
+            ("an ordinary run", self.record, "linux", "1"),
+            ("a staged run", dict(self.record, staging=staging), "linux", "1"),
+            ("a user-session run", dict(self.record, user_session=user), "linux", None),
+            ("a Mac run", {}, "darwin", None),
+        ]
+        for what, record, platform, expected in cases:
+            for inherited in (None, "0", "1"):
+                base = self.caller if inherited is None else {**self.caller, name: inherited}
+                with self.subTest(what, inherited=inherited):
+                    env = gui_agent.run_env(self.dir, record, base=base, platform=platform)
+                    self.assertEqual(env.get(name), expected)
+
     def test_the_option_is_refused_where_it_cannot_work(self):
         """Specified: refused on a Mac (whose runs already use the GUI session's environment), for a caller without an
         absolute runtime directory or without a bus, and for a staged run, whose private HOME would give Podman a

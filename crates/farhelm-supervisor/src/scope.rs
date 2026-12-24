@@ -530,6 +530,13 @@ impl ScopeManager {
         }
     }
 
+    /// Whether this is the manager [`Self::disabled`] builds, for a test that
+    /// has to tell it from a real manager that is merely unusable here.
+    #[cfg(test)]
+    pub(crate) fn is_disabled(&self) -> bool {
+        matches!(self.mode, Mode::Disabled)
+    }
+
     /// Supply an executable to this test's scoped reaper without changing
     /// the PATH shared by all supervisors in the test process.
     #[cfg(all(target_os = "linux", any(test, feature = "test-seams")))]

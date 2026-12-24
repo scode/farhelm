@@ -2176,6 +2176,7 @@ fn main() -> anyhow::Result<()> {
                     farhelm_supervisor::service::SESSION_START_PATH_ENV,
                 ),
                 boot_id_file,
+                without_scopes: scopes_turned_off_for_tests(),
             };
             run_supervisor(&dir, startup, exit_on_stdin_close)
         }
@@ -2499,6 +2500,25 @@ fn hook_budget_from(value: Option<&str>) -> std::time::Duration {
         .filter(|budget| *budget > std::time::Duration::ZERO)
         .map(|budget| budget.min(hook::HOOK_BUDGET))
         .unwrap_or(hook::HOOK_BUDGET)
+}
+
+/// Whether a test harness asked this supervisor to run sessions without
+/// systemd scopes, with `FARHELM_TEST_NO_SCOPES=1`.
+///
+/// The variable is read only in a build with debug assertions, so no release,
+/// `dist` or devbuild binary can be told to (R-S4XJZ). Any value but `1`
+/// counts as unset: turning scopes off weakens what Stop and Delete can
+/// clean up, so it takes the exact spelling. This is the only read of it, once
+/// at startup, like the operator switches read beside its call.
+fn scopes_turned_off_for_tests() -> bool {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var_os("FARHELM_TEST_NO_SCOPES").is_some_and(|value| value == "1")
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        false
+    }
 }
 
 /// Run a supervisor with the optional desktop-app lifetime tether.
