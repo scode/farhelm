@@ -32,14 +32,22 @@ use std::rc::Rc;
 use farhelm_grid_model::{LinkDisclosure, WarningReason};
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, FontWeight, HighlightStyle,
-    HitboxBehavior, HitboxId, InteractiveElement, IntoElement, ParentElement, Pixels, Render,
-    Stateful, StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder as _,
-    px,
+    HitboxBehavior, HitboxId, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
+    Render, Stateful, StatefulInteractiveElement, Styled, Window, canvas, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::files::ClickAction;
 use crate::host_text::{self, HostSentence, HostText};
 use crate::theme::{self, Palette, metrics};
+
+/// Where a link panel's anchor sits against the pointer, in terminals and transcripts: its left edge 12 pixels right of
+/// it, spanning from 4 pixels above to 12 below. The layer manager puts a popover 4 pixels past its anchor, so the
+/// panel's top lands 16 pixels below the pointer, or its bottom 8 pixels above it when there is no room below: the old
+/// `showLinkTarget`'s offsets.
+pub(crate) const OFFSET_X: f32 = 12.;
+pub(crate) const ABOVE: f32 = 4.;
+pub(crate) const BELOW: f32 = 12.;
 
 /// The line a warning shows for one reason. The wording is fixed by R-GVP2M; each says what
 /// is wrong with the text in terms a user can check against it, not how the check works.
@@ -92,25 +100,35 @@ pub(crate) struct DrawnPanel {
     awaiting_presentation: bool,
 }
 
-/// What blocked the click. An absent or clipped panel has the old "not visible" explanation, even when a cover
-/// also overlaps it or it has yet to reach the screen.
+/// What blocked the click, which decides what the refusal advises (R-7RPY1): only `NotVisible` is about the window's
+/// size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Hidden {
+    /// The panel doesn't fit the window: it runs past the content area, even when a cover also overlaps it or it has yet
+    /// to reach the screen, or its link is held back because the panel was too large to show.
     NotVisible,
     Covered,
     /// The panel fits and nothing covers it, but the user hasn't seen it like that yet: it is new, or it was clipped or
-    /// covered until a frame that has yet to be shown. Kept apart from `NotVisible` for file links: such a click on one
-    /// does nothing at all (R-M5XPE), since telling the user to enlarge the window would be wrong. A web link still
-    /// explains its refusal (R-7RPY1).
+    /// covered until a frame that has yet to be shown. Kept apart from `Absent` for file links: such a click on one
+    /// does nothing at all (R-M5XPE). A web link still explains its refusal (R-7RPY1).
     Unpresented,
+    /// No current panel was open for the link: none has been drawn yet, it was put away (by Escape or an earlier press),
+    /// it lacks the tunnel hint it needs now, or its link is held back for a reason other than the panel's size. A web
+    /// link's refusal can't blame the window's size for that. A file link's says the same as for `NotVisible`.
+    Absent,
 }
 
 impl Hidden {
-    /// The old app's `admitDisclosure` wording for a web or tunnel open.
+    /// Why a web or tunnel open was refused, and what to do about it: enlarge the window only when its size is what hid
+    /// the panel, and otherwise hover again (R-7RPY1). "Move the pointer away" is needed because the refused link stays
+    /// held back while the pointer rests on it.
     pub(crate) const fn link_words(self) -> &'static str {
         match self {
-            Self::NotVisible | Self::Unpresented => {
+            Self::NotVisible => {
                 "Can't open link: the full link preview isn't visible. Enlarge the window and hover again."
+            }
+            Self::Unpresented | Self::Absent => {
+                "Can't open link: the link preview wasn't fully shown when you clicked. Move the pointer away and hover again."
             }
             Self::Covered => {
                 "Can't open link: the link preview is covered by another panel. Move the pointer and hover again."
@@ -124,13 +142,13 @@ impl Hidden {
     pub(crate) const fn file_words(self, action: ClickAction) -> Option<&'static str> {
         Some(match (self, action) {
             (Self::Unpresented, _) => return None,
-            (Self::NotVisible, ClickAction::Download | ClickAction::Open) => {
+            (Self::NotVisible | Self::Absent, ClickAction::Download | ClickAction::Open) => {
                 "Can't download file: the full file preview isn't visible. Enlarge the window and hover again."
             }
             (Self::Covered, ClickAction::Download | ClickAction::Open) => {
                 "Can't download file: the file preview is covered by another panel. Move the pointer and hover again."
             }
-            (Self::NotVisible, ClickAction::Copy) => {
+            (Self::NotVisible | Self::Absent, ClickAction::Copy) => {
                 "Can't copy file: the full file preview isn't visible. Enlarge the window and hover again."
             }
             (Self::Covered, ClickAction::Copy) => {
@@ -150,14 +168,14 @@ impl Hidden {
 /// The owner saves this result at mouse down, before the press can close the panel or end an armed sequence, so a
 /// presentation before mouse up cannot admit an early click.
 pub(crate) fn visibility(drawn: &Drawn, window: &Window, cx: &App) -> Result<(), Hidden> {
-    let panel = drawn.get().ok_or(Hidden::NotVisible)?;
+    let panel = drawn.get().ok_or(Hidden::Absent)?;
     if !fits(panel.bounds, panel.area) {
         return Err(Hidden::NotVisible);
     }
     match crate::layers::pointer_covers(panel.hitbox, panel.bounds, window, cx) {
         Some(true) => Err(Hidden::Covered),
         _ if panel.awaiting_presentation => Err(Hidden::Unpresented),
-        None => Err(Hidden::NotVisible),
+        None => Err(Hidden::Absent),
         Some(false) => Ok(()),
     }
 }
@@ -166,11 +184,21 @@ pub(crate) fn visibility(drawn: &Drawn, window: &Window, cx: &App) -> Result<(),
 /// covered and the click explains why (R-FAJVX). Before the panel has painted, or while it waits to reach the screen,
 /// the press is only a press on text, and its release does nothing (R-M5XPE).
 ///
-/// This asks about the panel itself rather than taking the press's saved visibility, which says `NotVisible` once an
+/// This asks about the panel itself rather than taking the press's saved visibility, which says `Absent` once an
 /// earlier press has closed the panel's layer. A mouse press draws no frame, so a quick second click can find such a
 /// panel still waiting for the screen, and must stay as silent as the first.
 pub(crate) fn file_press_counts(drawn: &Drawn, window: &Window, cx: &App) -> bool {
     drawn.get().is_some() && visibility(drawn, window, cx) != Err(Hidden::Unpresented)
+}
+
+/// Whether the panel opened by a pointer at `at` was too tall for the window to show beside it: it fitted neither below
+/// nor above, so the layer manager's clamp pushed it back over its own anchor. A larger window helps only then (R-7RPY1).
+/// Merely covering the resting pointer doesn't show that, because the pointer may have moved since it was at `at`. Reads
+/// where the panel was last drawn, so the answer outlasts the panel; `false` for one never drawn.
+pub(crate) fn too_tall_beside(drawn: &Drawn, at: Point<Pixels>) -> bool {
+    drawn.get().is_some_and(|panel| {
+        panel.bounds.top() < at.y + px(BELOW) && panel.bounds.bottom() > at.y - px(ABOVE)
+    })
 }
 
 /// The content area omits Linux's client-side frame and title bar. Touching its edges is fine.

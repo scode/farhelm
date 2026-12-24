@@ -37,8 +37,10 @@
 //!   is judged against no display and refused again rather than borrowing one that reopened under it. A display the
 //!   window could only draw over its own pointer (a long destination in a short window, pushed back over the pointer
 //!   by the layer manager's clamp) is held back the same way, so a click on the link explains how to make it readable
-//!   instead of landing on the display. The explanation is raised above the approval cards while that hold lasts
-//!   ([`RefusalLine`], R-FV5SS), since a card covering the display can cover the ordinary line too.
+//!   instead of landing on the display. The hold remembers whether the display was too large, so a repeat click on a
+//!   web address advises a larger window only when that would help (R-7RPY1). The explanation is raised above the
+//!   approval cards while that hold lasts ([`RefusalLine`], R-FV5SS), since a card covering the display can cover the
+//!   ordinary line too.
 //! - **The hover follows the rows under a resting pointer.** Scrolling and following new output move rows without
 //!   moving the pointer, so after every paint the link under the pointer is looked up again
 //!   ([`TranscriptLinks::repainted`]); a display never stays over rows that scrolled past.
@@ -87,12 +89,6 @@ const TRANSCRIPT_REFUSAL: RefusalOwner<DirectAgentView> = RefusalOwner {
         links.raises() && links.refusal.as_ref() == Some(expected)
     },
 };
-
-/// Where a file disclosure's anchor sits against the pointer, as a terminal's does (`attached`'s
-/// `DISCLOSURE_OFFSET_X` and its neighbours): 12 pixels right of it, from 4 above to 12 below.
-const DISCLOSURE_OFFSET_X: f32 = 12.;
-const DISCLOSURE_ABOVE: f32 = 4.;
-const DISCLOSURE_BELOW: f32 = 12.;
 
 /// What a click on one transcript link does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -378,8 +374,8 @@ type Held = (usize, usize, LinkTarget);
 /// its target alone. A web target is only the printed address, so two copies of one address in a reply are the same
 /// target, and a display keyed by target would carry over from one copy to the other when the pointer moves straight
 /// between them: anchored by the first copy, or, if the first copy's display was put away with Escape, not shown at
-/// all, so a click on the second copy would be refused as not visible. A terminal avoids this by keying its display
-/// by cells.
+/// all, so a click on the second copy would be refused for want of a display. A terminal avoids this by keying its
+/// display by cells.
 struct Disclosure {
     /// The link's row and its number within the row, in [`linked`] order: which copy of the target this display is for.
     occurrence: (usize, usize),
@@ -434,6 +430,11 @@ pub(super) struct TranscriptLinks {
     /// its place ([`TranscriptLinks::drawn`]). The target is part of it so a different link drawn at the same place
     /// is never mistaken for the held one.
     refused: Option<Held>,
+    /// The display of the link in `refused` was too large for the window when the hold began: a click found it past the
+    /// window's edge, or it had no room beside the pointer ([`disclosure::too_tall_beside`]). No display is open during
+    /// a hold, so this is what lets a click on that link still advise a larger window
+    /// ([`TranscriptLinks::click_visibility`]). Set whenever `refused` is and read only with it, so nothing clears it.
+    refused_too_large: bool,
     /// The held-back link was a path whose check had found a downloadable file when its display was held back over the
     /// pointer, so a click on it is refused as "not visible". A file over the download limit is held back the same way,
     /// but its click stays silent, as nothing could act on it (R-8CCXS). Ends with the hold.
@@ -493,6 +494,7 @@ impl TranscriptLinks {
             disclosures: 0,
             refusal: None,
             refused: None,
+            refused_too_large: false,
             held_back_file: false,
             raise_refusal: false,
             refusal_line: RefusalLine::default(),
@@ -728,10 +730,10 @@ impl TranscriptLinks {
         Some(
             div()
                 .absolute()
-                .left(shown.at.x - origin.x + px(DISCLOSURE_OFFSET_X))
-                .top(shown.at.y - origin.y - px(DISCLOSURE_ABOVE))
+                .left(shown.at.x - origin.x + px(disclosure::OFFSET_X))
+                .top(shown.at.y - origin.y - px(disclosure::ABOVE))
                 .w(px(0.))
-                .h(px(DISCLOSURE_ABOVE + DISCLOSURE_BELOW))
+                .h(px(disclosure::ABOVE + disclosure::BELOW))
                 .child(anchor.track())
                 .into_any_element(),
         )
@@ -1019,8 +1021,15 @@ impl TranscriptLinks {
     /// again, every frame; keeping the display would leave a click on the link landing on the display with no word of
     /// why. So, as a terminal does (R-8CCXS, `AttachedTerminal::display_covers_pointer`), the link is held back with
     /// the hover kept ([`TranscriptLinks::refused`]) until the pointer reaches another link or leaves, and a click on it
-    /// then finds no display and gets the "not visible" refusal, whose advice (enlarge the window) is what helps. A
-    /// downloadable file's readiness is read before the hold withdraws it ([`TranscriptLinks::held_back_file`]).
+    /// then finds no display and gets the "not visible" refusal, whose advice (enlarge the window) is what helps
+    /// ([`TranscriptLinks::refused_too_large`]). A downloadable file's readiness is read before the hold withdraws it
+    /// ([`TranscriptLinks::held_back_file`]).
+    ///
+    /// NOTE: The hold also begins with a display that fits, in two cases. One put away with Escape leaves its last
+    /// bounds behind, so something else drawn over the pointer there (an approval card, say) is taken for it. And a
+    /// display opens by the point where the pointer reached the link, so one that opens late, once the tunnels are read,
+    /// can land on a pointer that has moved down a wrapped address since. Neither display was too large, so a click on
+    /// a web address doesn't advise a larger window.
     pub(super) fn left(&mut self, window: &Window, cx: &mut Context<DirectAgentView>) {
         self.over = false;
         let pointer = window.mouse_position();
@@ -1036,6 +1045,10 @@ impl TranscriptLinks {
                 LinkTarget::Web(_) | LinkTarget::Label => false,
             };
             self.refused = Some((hover.row, hover.link, hover.target.clone()));
+            self.refused_too_large = self
+                .disclosure
+                .as_ref()
+                .is_some_and(|shown| disclosure::too_tall_beside(&shown.drawn, shown.at));
             cx.notify();
             return;
         }
@@ -1164,6 +1177,8 @@ impl TranscriptLinks {
     /// A panel for the right address can still name the wrong host if the tunnel read beat the next paint.
     /// Only a matching, open, uncovered panel can vouch for a file or remote loopback click, and only for the
     /// occurrence `hover` is on: another copy's panel, open or dismissed, says nothing about this one ([`Disclosure`]).
+    /// A link held back because its panel was too large has no panel open either, but still counts as not visible
+    /// (R-7RPY1).
     fn click_visibility(&self, hover: &Hover, window: &Window, cx: &App) -> Result<(), Hidden> {
         let target = &hover.target;
         let hint = self.destination(target, cx).hint();
@@ -1181,7 +1196,16 @@ impl TranscriptLinks {
                         .layer
                         .is_some_and(|layer| layers::is_open(layer, window, cx))
             })
-            .ok_or(Hidden::NotVisible)?;
+            .ok_or_else(|| {
+                let held_back = self.refused.as_ref().is_some_and(|(row, link, held)| {
+                    (*row, *link, held) == (hover.row, hover.link, target)
+                });
+                if held_back && self.refused_too_large {
+                    Hidden::NotVisible
+                } else {
+                    Hidden::Absent
+                }
+            })?;
         disclosure::visibility(&shown.drawn, window, cx)
     }
 
@@ -1212,7 +1236,7 @@ impl TranscriptLinks {
         // passed the capture-phase check before this press closed it.
         let visibility = visibility.unwrap_or(match &target {
             LinkTarget::Web(_) if destination == tunnels::Destination::Direct => Ok(()),
-            _ => Err(Hidden::NotVisible),
+            _ => Err(Hidden::Absent),
         });
         self.press = Some(Press {
             destination,
@@ -1349,7 +1373,7 @@ impl TranscriptLinks {
                         }
                     }
                     Err(reason) => {
-                        self.refuse(reason, held, cx);
+                        self.refuse(reason, held, press.visibility, cx);
                         // The refusal takes the file status line's place, as in a terminal: the newer of the two shows.
                         self.files.update(cx, |files, cx| files.clear_status(cx));
                     }
@@ -1376,22 +1400,25 @@ impl TranscriptLinks {
                     })
                 };
                 if let Some(refusal) = refusal {
-                    self.refuse(refusal, held, cx);
+                    self.refuse(refusal, held, press.visibility, cx);
                 }
             }
         }
     }
 
     /// Refuse the click on link `held` with `words`: show them, raised above the approval cards while the link stays
-    /// held back, and hold the link back until the pointer reaches another one.
+    /// held back, and hold the link back until the pointer reaches another one. `visibility` is what the press saw.
     fn refuse(
         &mut self,
         words: impl Into<SharedString>,
         held: Held,
+        visibility: Result<(), Hidden>,
         cx: &mut Context<DirectAgentView>,
     ) {
         self.refusal = Some(words.into());
         self.refused = Some(held);
+        // A repeat click on a link already held back for its size sees `NotVisible` too, so the reason carries over.
+        self.refused_too_large = visibility == Err(Hidden::NotVisible);
         self.raise_refusal = true;
         cx.notify();
     }

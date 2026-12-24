@@ -39,14 +39,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Adjust the refusal message when a link click arrives before its preview was shown whole.** Clicking a link whose
-  destination preview was covered by an approval card or clicked a frame too early currently shows
-  `"Can't open link: the full link preview isn't visible. Enlarge the window and hover again."` Enlarging the window
-  does not help when an overlay covered the preview or the click was simply too early; hovering again is enough. Give
-  the covered or too-early case wording that does not tell the user to enlarge the window, while keeping the
-  enlarge-window advice when the window really is too small to fit the preview. From plan
-  `tunnel-hint-covered-presentation-wait`. Plan: `plans/queue/link-preview-refusal-advice.md`.
-
 - **Put the additional-prompt count before the quoted prompt in two-line returned-prompt notes.** In the direct-agent
   Restart note and the notes for prompts that could not return to the editor because the user was already typing, the
   quoted first line currently precedes the count of additional prompts saved to prompt history, and two-line truncation

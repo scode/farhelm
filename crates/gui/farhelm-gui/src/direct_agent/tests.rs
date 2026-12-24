@@ -13617,7 +13617,7 @@ impl Harness<'_> {
         test_support::show_next_frame(self.cx);
         self.cx.simulate_mouse_up(on, MouseButton::Left, modifiers);
         settle(self.cx);
-        assert_eq!(self.refusal().as_deref(), Some(NOT_VISIBLE));
+        assert_eq!(self.refusal().as_deref(), Some(NOT_SHOWN));
         assert!(self.cx.debug_bounds("prompt").is_none());
         assert_eq!(self.helm.commands(), []);
         assert_eq!(self.cx.opened_url(), None);
@@ -13851,7 +13851,8 @@ fn a_remote_loopback_address_offers_a_tunnel_and_a_plain_click_opens_it_here(
 /// **Spec** A 4096-byte printed address still gets the offer when its serialization is longer. A roomy
 /// window shows the whole target and Cmd-click sends the printed address to the helm. In a window too
 /// short for the display, the display can only be drawn over the pointer, so it is held back (R-8CCXS), and
-/// either click opens nothing and is refused as not visible.
+/// either click opens nothing and is refused as not visible, with the advice to enlarge the window. So is a second one
+/// without moving the pointer, since the display is still too large (R-7RPY1).
 #[test]
 fn a_tunnel_at_the_printed_byte_limit_needs_the_whole_encoded_display() {
     // Use a link that would fit the terminal's 2048-unit search too, so the same text qualifies in both.
@@ -13894,6 +13895,7 @@ fn a_tunnel_at_the_printed_byte_limit_needs_the_whole_encoded_display() {
                 assert_eq!(h.cx.opened_url(), None);
                 assert!(h.helm.commands().is_empty());
                 assert_eq!(h.refusal().as_deref(), Some(NOT_VISIBLE));
+                h.assert_repeat_click_refused(on, modifiers, NOT_VISIBLE);
                 return;
             }
             let panel = test_support::bounds(h.cx, "terminal-link-disclosure");
@@ -14631,6 +14633,37 @@ impl Harness<'_> {
         on
     }
 
+    /// Click at `on` with `modifiers`, where a click was just refused, without moving the pointer: the press puts the
+    /// earlier explanation away, and the click opens nothing, asks the helm nothing and is refused with `words`.
+    fn assert_repeat_click_refused(
+        &mut self,
+        on: gpui::Point<gpui::Pixels>,
+        modifiers: Modifiers,
+        words: &str,
+    ) {
+        assert!(
+            self.refusal().is_some(),
+            "the premise: a click was refused ({modifiers:?})"
+        );
+        self.cx
+            .simulate_mouse_down(on, MouseButton::Left, modifiers);
+        settle(self.cx);
+        assert_eq!(
+            self.refusal(),
+            None,
+            "the press clears the explanation ({modifiers:?})"
+        );
+        self.cx.simulate_mouse_up(on, MouseButton::Left, modifiers);
+        settle(self.cx);
+        assert_eq!(self.refusal().as_deref(), Some(words), "{modifiers:?}");
+        assert_eq!(self.cx.opened_url(), None, "nothing opens ({modifiers:?})");
+        assert_eq!(self.helm.commands(), [], "nothing is asked ({modifiers:?})");
+        assert!(
+            self.cx.debug_bounds("prompt").is_none(),
+            "no warning opens ({modifiers:?})"
+        );
+    }
+
     /// The words of the refused click's explanation drawn over the transcript, when one is.
     fn refusal(&mut self) -> Option<String> {
         test_support::frame(self.cx)
@@ -14640,8 +14673,13 @@ impl Harness<'_> {
     }
 }
 
-/// The explanation a click on a link whose display ran past the window's edge gets, the terminal's own words.
+/// The explanation a click on a link whose display is too large for the window gets, the terminal's own words.
 const NOT_VISIBLE: &str = crate::terminal::disclosure::Hidden::NotVisible.link_words();
+
+/// The explanation a click gets when the link's display fits the window but had not been on screen in full, or was not
+/// open. Written out rather than taken from the code, so a change to what the user is told to do has to be made on
+/// purpose (R-7RPY1).
+const NOT_SHOWN: &str = "Can't open link: the link preview wasn't fully shown when you clicked. Move the pointer away and hover again.";
 
 /// Why: R-7RPY1: the hover is what tells the user that a remote session's `localhost` is someone else's port, so, as
 /// in a terminal, a click on such an address counts only once that display could be read; a click while it was cut
@@ -15226,7 +15264,9 @@ const WEB_DISCLOSURE: &str = "terminal-link-disclosure";
 /// Spec: on a Mac, with tunnel consent given and a sequence armed, its pill overlapping the display of a remote
 /// loopback address above it, a plain click and then, with the sequence armed again, a Cmd-click each end the sequence,
 /// open nothing, ask the helm nothing and open no warning, and are refused with the terminal's "covered" explanation.
-/// Hovered again with no pill, the same address opens on a plain click and asks the helm for a tunnel on a Cmd-click.
+/// The address is then held back with no display and no pill, so the same click again without moving the pointer opens
+/// and asks nothing either, and says to hover again, not to enlarge a window the display fits. Hovered again with no
+/// pill, the same address opens on a plain click and asks the helm for a tunnel on a Cmd-click.
 #[gpui::test]
 fn a_sequence_pill_over_a_remote_loopback_display_refuses_the_click(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -15272,6 +15312,8 @@ fn a_sequence_pill_over_a_remote_loopback_display_refuses_the_click(cx: &mut Tes
             "and opens no warning"
         );
         assert_eq!(h.refusal().as_deref(), Some(COVERED), "and says why");
+
+        h.assert_repeat_click_refused(at, modifiers, NOT_SHOWN);
     }
 
     // The control: the same address, its display with no pill over it, lets both clicks through, so the refusals came
@@ -15600,6 +15642,182 @@ fn moving_straight_to_another_copy_of_an_address_shows_its_own_display_after_the
         Some(LOOPBACK_HINT),
         "back on the first copy, its display shows again"
     );
+}
+
+/// Why: R-7RPY1 and R-99F5K: with the display put away, a click on a remote loopback address must still open nothing. The
+/// display fitted the window, so the advice has to be to hover again; Farhelm once said to enlarge the window.
+///
+/// Spec: on a Mac, with tunnel consent given, a remote loopback address's display is shown in full and put away with
+/// Escape. A plain click and a Cmd-click there, each with a harness of its own, open nothing, ask the helm nothing and
+/// open no warning, and say to hover again; so does the same click again without moving the pointer.
+#[gpui::test]
+fn a_click_after_escape_put_the_display_away_says_to_hover_again(cx: &mut TestAppContext) {
+    for modifiers in [Modifiers::none(), cmd()] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.tunnel_consent(true);
+        let on = h.tunnel_offered();
+        h.cx.update(|window, cx| {
+            assert!(
+                crate::layers::dismiss_top(window, cx),
+                "the premise: Escape put a layer away"
+            );
+        });
+        settle(h.cx);
+        test_support::redraw(h.cx);
+        assert_eq!(h.hint(), None, "the premise: the display is put away");
+        h.click_with(on, modifiers);
+        assert_eq!(h.refusal().as_deref(), Some(NOT_SHOWN), "{modifiers:?}");
+        assert_eq!(h.cx.opened_url(), None, "{modifiers:?}");
+        assert_eq!(h.helm.commands(), [], "{modifiers:?}");
+        assert!(h.cx.debug_bounds("prompt").is_none(), "{modifiers:?}");
+        h.assert_repeat_click_refused(on, modifiers, NOT_SHOWN);
+        app.quit();
+    }
+}
+
+impl Harness<'_> {
+    /// A reply printing a remote loopback address long enough to wrap over several lines, though its display still fits
+    /// the test window; a point on its first line.
+    fn wrapped_loopback_reply(&mut self) -> gpui::Point<gpui::Pixels> {
+        let address = format!("{LOOPBACK_URL}{}", "/wrapped".repeat(110));
+        self.reply_printing(&[&address]).remove(0)
+    }
+}
+
+/// Points spread over `area`, close enough together that every line of text in it holds one.
+fn points_across(area: gpui::Bounds<gpui::Pixels>) -> Vec<gpui::Point<gpui::Pixels>> {
+    let steps = |length: gpui::Pixels, step: f32| {
+        std::iter::successors(Some(1.), move |at| Some(at + step))
+            .take_while(move |at| px(*at) < length)
+    };
+    steps(area.size.height, 4.)
+        .flat_map(|y| {
+            steps(area.size.width, 16.).map(move |x| area.origin + gpui::point(px(x), px(y)))
+        })
+        .collect()
+}
+
+/// Why: a display put away with Escape leaves its last bounds behind, and the transcript takes a card drawn over a
+/// pointer there for the display itself, so it holds the link back as if the display had been too large
+/// (`review_feedback_queue/trailing-transcript-links-left-stale-dismissed-bounds.md`). Until that is fixed, the hold must
+/// at least not advise a larger window: the display fitted (R-7RPY1).
+///
+/// Spec: on a Mac, with tunnel consent given, a remote loopback address that wraps over several lines shows its display
+/// in full, over some of those lines, and Escape puts it away. The pointer moves along the address to a point where the
+/// display was, an approval card covers that point and goes again. A click there opens nothing, asks the helm nothing
+/// and says to hover again.
+#[gpui::test]
+fn a_hold_begun_by_a_card_over_a_dismissed_display_does_not_blame_the_window(
+    cx: &mut TestAppContext,
+) {
+    use crate::approvals::region_tests::{push, stop, waiting};
+    let mut h = harness_with(cx, vec![waiting(&[])]);
+    h.tunnel_consent(true);
+    h.on_a_mac();
+    h.cx.update(crate::approvals::region::install);
+    let on = h.wrapped_loopback_reply();
+    h.rest_on(on);
+    h.answer_tunnel_read(true);
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.hover_visibility(),
+        Ok(()),
+        "the premise: the display fits and was shown"
+    );
+    let display = test_support::bounds(h.cx, WEB_DISCLOSURE);
+    h.cx.update(|window, cx| {
+        assert!(
+            crate::layers::dismiss_top(window, cx),
+            "the premise: Escape put a layer away"
+        );
+    });
+    settle(h.cx);
+    test_support::redraw(h.cx);
+
+    // A later line of the address, where the display was, right of the middle so that the centered card reaches it.
+    let middle = test_support::bounds(h.cx, super::view::TRANSCRIPT_ID)
+        .center()
+        .x;
+    let there = points_across(display)
+        .into_iter()
+        .find(|at| at.x > middle && h.read(|view, _| view.links.on_link(0, *at)))
+        .expect("the premise: the display was over a later line of the address");
+    h.rest_on(there);
+    assert!(h.points_at(0), "the premise: still on the address");
+    assert_eq!(h.hint(), None, "the premise: the display stays put away");
+
+    push(&mut h.helm, &[stop("cover-fixture", "build-box")], &[]);
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    let card = test_support::bounds(h.cx, "approval-region");
+    assert!(
+        card.contains(&there),
+        "the premise: the card {card:?} covers the pointer {there:?}"
+    );
+    test_support::show_next_frame(h.cx);
+    push(&mut h.helm, &[], &["cover-fixture"]);
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert!(
+        !test_support::drawn(h.cx, "approval-region"),
+        "the premise: the card is gone"
+    );
+    assert!(
+        h.read(|view, _| view.links.held_back()),
+        "the premise: the card was taken for the display"
+    );
+
+    h.click_with(there, Modifiers::none());
+    assert_eq!(h.refusal().as_deref(), Some(NOT_SHOWN));
+    assert_eq!(h.cx.opened_url(), None);
+    assert_eq!(h.helm.commands(), []);
+}
+
+/// Why: a transcript's display opens by the point where the pointer reached the link. One that opens late, once the
+/// session's tunnels are read, can land on a pointer that has moved down a wrapped address meanwhile, and is then held
+/// back like one too large for the window. It fits, so a larger window wouldn't help; hovering again does (R-7RPY1).
+///
+/// Spec: on a Mac, with tunnel consent given, the pointer reaches the first line of a wrapped remote loopback address and
+/// rests on a later line before the tunnel read is answered. The answer opens the display over the pointer, which holds
+/// the link back. A click opens nothing, asks the helm nothing and says to hover again, twice in a row. The control:
+/// leaving the address and hovering its first line again shows the whole display.
+#[gpui::test]
+fn a_display_that_opened_late_over_the_pointer_does_not_blame_the_window(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.tunnel_consent(true);
+    h.on_a_mac();
+    let on = h.wrapped_loopback_reply();
+    let transcript = test_support::bounds(h.cx, super::view::TRANSCRIPT_ID);
+    let below = on.y + px(24.);
+    let there = points_across(transcript)
+        .into_iter()
+        .find(|at| at.y > below && at.x > on.x && h.read(|view, _| view.links.on_link(0, *at)))
+        .expect("the premise: the address wraps");
+    h.rest_on(on);
+    h.rest_on(there);
+    assert!(h.points_at(0), "the premise: still on the address");
+    h.answer_tunnel_read(true);
+    test_support::show_next_frame(h.cx);
+    assert!(
+        h.read(|view, _| view.links.held_back()),
+        "the premise: the display opened over the pointer and is held back"
+    );
+    assert_eq!(h.hint(), None, "the premise: no display is open");
+
+    h.click_with(there, Modifiers::none());
+    assert_eq!(h.refusal().as_deref(), Some(NOT_SHOWN));
+    assert_eq!(h.cx.opened_url(), None);
+    assert_eq!(h.helm.commands(), []);
+    h.assert_repeat_click_refused(there, cmd(), NOT_SHOWN);
+
+    h.rest_on(gpui::point(
+        transcript.center().x,
+        transcript.bottom() - px(4.),
+    ));
+    h.rest_on(on);
+    test_support::show_next_frame(h.cx);
+    assert_eq!(h.hover_visibility(), Ok(()), "the control: it fits");
 }
 
 /// The pinned host list as the helm pushes it, with host 2, session `s1`'s host, named `host` (its alias, so the
