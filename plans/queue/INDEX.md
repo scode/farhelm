@@ -5,7 +5,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `direct-agent-antigravity-questions.md` — Answer Antigravity structured ACP form questions in the Farhelm interface. (after `direct-agent-compact-work-groups.md`, `approval-cards-cover-ask-bar.md`, `direct-agent-pinned-turn-time.md`)
 - [in-flight 1723e9] `clear-start-lost-details.md` — Cancel permission requests with possibly outdated details during `/clear`, start and resume too, not only in a ready session.
 - [pending] `permission-request-blocked-reason.md` — Say why a permission request can't be answered yet, and dim its answers until they work. (after `direct-agent-antigravity-questions.md`)
-- [pending] `agent-name-parentheses.md` — Reword the six launcher and template-editor messages that wrap an agent's name in parentheses or add `'s` to it.
+- [in-flight f8aec5] `agent-name-parentheses.md` — Reword the six launcher and template-editor messages that wrap an agent's name in parentheses or add `'s` to it.
 - [pending] `config-import-remaining-guards.md` — Refuse an Add sandbox answer, recipe Delete or custom-agent environment launch that began before a configuration import committed.
 - [pending] `link-preview-refusal-advice.md` — Tell the user to enlarge the window after a refused link click only when the link's preview doesn't fit.
 - [pending] `returned-prompt-count-first.md` — Put the count of other returned prompts before the quoted one, and count the prompts lost when the agent ends.
