@@ -560,82 +560,111 @@ Path-independent concerns (`.agents/spec-compliance-review.md`):
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-24 (claim 972f4a).
+### 2026-12-24: answer to a blocked question
 
-### The question
+The question, as the executor put it:
 
-In a session that uses the Farhelm interface, the insertion point (the caret) in the prompt is meant to always be a
-steady green block, in the shape of the one in Farhelm's wordmark. In the draft pull requests that holds with one
-exception: when the insertion point stands exactly where a long line wraps onto the next row, the user sees the text
-editor's own thin, blinking green stroke instead.
+> Blocked on 2026-12-24 (claim 972f4a).
+>
+> ### The question
+>
+> In a session that uses the Farhelm interface, the insertion point (the caret) in the prompt is meant to always be a
+> steady green block, in the shape of the one in Farhelm's wordmark. In the draft pull requests that holds with one
+> exception: when the insertion point stands exactly where a long line wraps onto the next row, the user sees the text
+> editor's own thin, blinking green stroke instead.
+>
+> Should Farhelm draw the block there too, by calling a function that the editor component hides from its documentation?
+> Should it keep the thin stroke at that position? Or should it wait until the component supports this properly, or
+> carry our own modified copy of the component? The design brief for this work says not to accept a thin caret as
+> complete and to come back to you when the block cannot be placed reliably.
+>
+> ### Why it happens
+>
+> The point where a long line wraps is two places on screen: the end of the upper row and the start of the lower one.
+> The editor component we build on (GPUI Component 1.1.0) draws its stroke at the right one, but has no documented way
+> to ask which one that is. A block at the wrong place would look like a second cursor on another row, so Farhelm draws
+> none there.
+>
+> ### What a user sees
+>
+> - Moving through a long prompt with the left and right arrow keys, the block turns into a thin blinking stroke for one
+>   key press at each wrap, then comes back.
+> - The same happens when Up or Down lands at the start of a row that the line wrapped onto, and after a click past the
+>   end of a row that wraps.
+> - Typing at the end of a prompt is not affected, because the text there does not go on to another row.
+>
+> Nothing is lost or misplaced: typing goes in where the stroke is.
+>
+> ### The options
+>
+> 1. **Draw the block there with the hidden function.** I tried this in a throwaway change that is not in the pull
+>    requests. The block stood exactly on the editor's stroke at every step of moving through a long wrapped prompt with
+>    the arrow keys, and after clicks past the end of each row, also with the editor scrolled. The risk is that the
+>    component's authors can change or remove a hidden function without notice. Farhelm is fixed to exactly version
+>    1.1.0, so that can only happen when someone updates it. If the function is gone, Farhelm does not build until we
+>    adapt it, for example by going back to the thin stroke. If it behaves differently, a test that comes with this
+>    option catches it, but only when the desktop app's tests are run for that update. The design brief says not to use
+>    the component's "hidden popup hooks", functions meant for placing its popup menus. This function is not one of
+>    those, but it is hidden in the same way, so I left it out of the pull requests.
+> 2. **Keep the thin stroke at that position.** There is no reliance on hidden functions, but the steady block visibly
+>    gives way to a blinking stroke whenever the caret crosses a wrap. It also means accepting, at this one position,
+>    the thin caret that the brief says not to accept as complete.
+> 3. **Wait for the component to support this.** The block would then be complete without a hidden function, but the
+>    second pull request (#6107, described below) is held back for an unknown time.
+> 4. **Carry our own modified copy of the component.** The block would be complete without waiting for its authors, but
+>    we would have to maintain the copy and redo our change at every update. We carry no copy today, and the brief rules
+>    out making one unless you say so.
+>
+> I recommend option 1. The block is then the same everywhere, the change is a few lines, and it can only break when
+> someone updates the component. A removed function stops the build. A function that behaves differently could go
+> unnoticed if the desktop app's tests are not run for that update, and the block could then appear on the wrong row at
+> a wrap. I think that risk is small enough to accept.
+>
+> ### What it changes in the product rules
+>
+> The rule for how this interface looks (R-P2FZ3) has new text in the draft pull request, not on main yet. It says "The
+> caret is a steady green block" and names this exception: "where a long line wraps exactly at the caret only a thin
+> stroke shows". An open question beside it says that you have not decided it.
+>
+> - Option 1 removes the exception and the open question.
+> - Option 2 keeps the exception and removes the open question.
+> - Option 3 changes nothing on main for now. The new text waits in the draft with the caret, and the exception and the
+>   open question go once the component supports this.
+> - Option 4 removes both, like option 1.
+>
+> ### Where the work stands
+>
+> Both pull requests are up as drafts. In the first (#6106), a short conversation stands right above the prompt instead
+> of at the top of the pane. In the second (#6107), the agent's settings sit in one line on top of the prompt, joined to
+> it by a green line, and the prompt has the block caret. Everything else the plan asks for is built and tested.
+>
+> After your answer, option 1 needs that small change with its test and the rule text, and option 2 only the rule text.
+> Then come the final review of both pull requests together, the check of the on-screen wording, and the report. With
+> option 3, #6106 could land on its own while #6107 waits. Option 4 first needs the copy set up and the change made in
+> it.
 
-Should Farhelm draw the block there too, by calling a function that the editor component hides from its documentation?
-Should it keep the thin stroke at that position? Or should it wait until the component supports this properly, or carry
-our own modified copy of the component? The design brief for this work says not to accept a thin caret as complete and
-to come back to you when the block cannot be placed reliably.
+The maintainer's answer:
 
-### Why it happens
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-The point where a long line wraps is two places on screen: the end of the upper row and the start of the lower one. The
-editor component we build on (GPUI Component 1.1.0) draws its stroke at the right one, but has no documented way to ask
-which one that is. A block at the wrong place would look like a second cursor on another row, so Farhelm draws none
-there.
+**Draw the green block where a long line wraps too, using the component's undocumented function (option 1).** The
+insertion point is then the same steady green block everywhere in the prompt, as the design brief asks.
 
-### What a user sees
+- The brief rules out the hooks meant for placing popup menus. This function isn't one of them. Using this one function,
+  for this one purpose, is allowed. It is not permission to use other undocumented parts of the component.
+- Keep the editor's own green stroke under the block. If the function gives no position, the user must still see an
+  insertion point. Never draw the block at a guessed position, and never show two insertion points.
+- Add the test the question describes: the block stands on the editor's own stroke at each wrap, when moving with the
+  arrow keys and after clicks past the end of a row, also with the editor scrolled. It must fail if an update of the
+  component makes the function answer differently.
+- Next to the call, say in a comment that the function is undocumented, that the component is fixed to one exact
+  version, and that whoever updates it must run this test.
+- In the rule for how this interface looks (R-P2FZ3), remove the exception for wrapped lines and the open question.
+- Name the use of the undocumented function in the report, under things the maintainer should know.
 
-- Moving through a long prompt with the left and right arrow keys, the block turns into a thin blinking stroke for one
-  key press at each wrap, then comes back.
-- The same happens when Up or Down lands at the start of a row that the line wrapped onto, and after a click past the
-  end of a row that wraps.
-- Typing at the end of a prompt is not affected, because the text there does not go on to another row.
-
-Nothing is lost or misplaced: typing goes in where the stroke is.
-
-### The options
-
-1. **Draw the block there with the hidden function.** I tried this in a throwaway change that is not in the pull
-   requests. The block stood exactly on the editor's stroke at every step of moving through a long wrapped prompt with
-   the arrow keys, and after clicks past the end of each row, also with the editor scrolled. The risk is that the
-   component's authors can change or remove a hidden function without notice. Farhelm is fixed to exactly version 1.1.0,
-   so that can only happen when someone updates it. If the function is gone, Farhelm does not build until we adapt it,
-   for example by going back to the thin stroke. If it behaves differently, a test that comes with this option catches
-   it, but only when the desktop app's tests are run for that update. The design brief says not to use the component's
-   "hidden popup hooks", functions meant for placing its popup menus. This function is not one of those, but it is
-   hidden in the same way, so I left it out of the pull requests.
-2. **Keep the thin stroke at that position.** There is no reliance on hidden functions, but the steady block visibly
-   gives way to a blinking stroke whenever the caret crosses a wrap. It also means accepting, at this one position, the
-   thin caret that the brief says not to accept as complete.
-3. **Wait for the component to support this.** The block would then be complete without a hidden function, but the
-   second pull request (#6107, described below) is held back for an unknown time.
-4. **Carry our own modified copy of the component.** The block would be complete without waiting for its authors, but we
-   would have to maintain the copy and redo our change at every update. We carry no copy today, and the brief rules out
-   making one unless you say so.
-
-I recommend option 1. The block is then the same everywhere, the change is a few lines, and it can only break when
-someone updates the component. A removed function stops the build. A function that behaves differently could go
-unnoticed if the desktop app's tests are not run for that update, and the block could then appear on the wrong row at a
-wrap. I think that risk is small enough to accept.
-
-### What it changes in the product rules
-
-The rule for how this interface looks (R-P2FZ3) has new text in the draft pull request, not on main yet. It says "The
-caret is a steady green block" and names this exception: "where a long line wraps exactly at the caret only a thin
-stroke shows". An open question beside it says that you have not decided it.
-
-- Option 1 removes the exception and the open question.
-- Option 2 keeps the exception and removes the open question.
-- Option 3 changes nothing on main for now. The new text waits in the draft with the caret, and the exception and the
-  open question go once the component supports this.
-- Option 4 removes both, like option 1.
-
-### Where the work stands
-
-Both pull requests are up as drafts. In the first (#6106), a short conversation stands right above the prompt instead of
-at the top of the pane. In the second (#6107), the agent's settings sit in one line on top of the prompt, joined to it
-by a green line, and the prompt has the block caret. Everything else the plan asks for is built and tested.
-
-After your answer, option 1 needs that small change with its test and the rule text, and option 2 only the rule text.
-Then come the final review of both pull requests together, the check of the on-screen wording, and the report. With
-option 3, #6106 could land on its own while #6107 waits. Option 4 first needs the copy set up and the change made in it.
+Don't change or copy the component, and don't hold back the second pull request. If the finished change turns out not to
+work reliably on the exact version in use, keep the thin stroke at that one position instead (option 2), keep the
+exception in the rule without the open question, and say so in the report. That needs no new block.
