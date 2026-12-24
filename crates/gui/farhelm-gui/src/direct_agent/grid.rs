@@ -19,6 +19,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, ContentMask, Element, ElementId, FocusHandle, GlobalElementId, Hitbox,
@@ -26,15 +27,24 @@ use gpui::{
     px, relative, size,
 };
 
-use super::columns::{Column, Measured, PADDING, SAMPLED, Value, fit};
+use super::columns::{Measured, PADDING, Sizing, Value};
 use super::pan::{Pans, TableId};
 use super::table::Align;
 use super::transcript::{Row, RowText, TableRows};
-use super::view::row_sentence;
+use super::view::{RowSentence, row_sentence};
+use crate::render_count;
 use crate::terminal::CellMetrics;
 
 /// At most this many bytes of a cell are shaped to size its column. A column is never made as wide as that.
 const MEASURED: usize = 4096;
+
+/// How long a pane that is being resized has to keep its width before its tables get the best columns for it.
+const REST: Duration = Duration::from_millis(200);
+
+/// What the tests' counter ([`render_count`]) calls the two costly steps here. Neither may happen in a frame that has
+/// nothing new for a table: the spinner alone draws the transcript several times a second.
+pub(super) const MEASURED_ROWS: &str = "direct-agent-table-measured";
+pub(super) const WEIGHED_TABLES: &str = "direct-agent-table-weighed";
 
 /// The largest share of the view a pinned heading may take. A taller one scrolls away with its table, since what is
 /// left for the rows matters more than their titles.
@@ -98,6 +108,10 @@ pub(super) struct Tables {
     pub(super) dragged: Option<TableId>,
     /// What the last frame drew, to tell when a table's text has moved sideways.
     drawn: HashMap<TableId, Rc<[Pixels]>>,
+    /// Whether a table in the last layout has columns that only wait for the user to let go.
+    waits_for_hand: bool,
+    /// How long until the first of the other tables that wait may move its columns, by the last layout.
+    wake: Option<Duration>,
 }
 
 /// What the frame on screen says about its wide tables. Each frame starts it afresh.
@@ -165,18 +179,43 @@ struct Held {
     most: Pixels,
 }
 
-/// What a table's rows say about its columns, as far as they have been read.
+/// What a table's rows say about its columns ([`Sizing`]), and what that was last looked at for.
 #[derive(Default)]
 struct Sizes {
     /// The text size it was measured at.
     size: Pixels,
-    columns: Vec<Column>,
-    /// How many body rows `columns` comes from.
-    sampled: usize,
-    /// The widest character in each column, of the ones that can be wider than a cell or two.
-    widest: Vec<f32>,
-    /// How many of the table's rows `widest` covers.
-    scanned: usize,
+    /// `None` until the heading has been read.
+    sizing: Option<Sizing>,
+    /// How many of the table's rows have been read, the heading included. They need no second look: a reply only ever
+    /// grows at its end, and one that replaces it is another occurrence with tables of its own.
+    read: usize,
+    /// What the columns on screen were chosen for. `None` until a frame has shown any.
+    weighed: Option<Weighed>,
+    /// The room for the table in the last frame, in whole cells.
+    room: Option<f32>,
+    /// When that last changed.
+    resized: Option<Instant>,
+    /// Whether it had also changed shortly before that.
+    resizing: bool,
+}
+
+/// All that can give a reason to choose a table's columns again. As long as it stays the same there is nothing to do,
+/// however often the view is drawn.
+#[derive(Clone, Copy, PartialEq)]
+struct Weighed {
+    read: usize,
+    growing: bool,
+    room: f32,
+}
+
+/// What must end before a table's columns may move.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Hold {
+    /// The user is holding on to something in the transcript.
+    Hand,
+    /// The table was panned or the pane resized a moment ago, and it takes this long without another such event to say
+    /// that it's over.
+    For(Duration),
 }
 
 /// The face and size a table is drawn in.
@@ -186,92 +225,125 @@ pub(super) struct Face<'a> {
 }
 
 impl Sizes {
-    /// Read whatever rows of `table` have been completed since the last time. The heading and the first [`SAMPLED`]
-    /// body rows that fit its columns settle the widths. `frozen` puts that off.
+    /// Read the rows of `table` that have been completed since the last time. This moves nothing yet.
     ///
     /// Every row is read as it is when closed, so opening a long link destination doesn't resize the table around it.
-    /// The last row is left alone while it is arriving, since a long word looks like a short one until then.
+    /// The last row is left alone while it is arriving, since a long word looks like a short one until then. So is a
+    /// line with more cells than there are columns, which is drawn across all of them.
     fn read(
         &mut self,
         table: &TableRows,
         rows: &[Row],
+        sentences: &[RowSentence],
         face: &Face<'_>,
-        frozen: bool,
         window: &Window,
+        cx: &mut App,
     ) {
         let size = face.metrics.font_size();
         if self.size != size {
             *self = Sizes {
                 size,
-                widest: vec![0.; table.columns.len()],
                 ..Sizes::default()
             };
         }
-        let rows = &rows[table.rows.clone()];
-        let rows = &rows[..rows.len() - usize::from(table.arriving)];
-        let measure = |row: &Row| -> Vec<Value> {
-            let mut row = row.clone();
-            if let Some((_, open)) = &mut row.line {
-                *open = false;
-            }
-            row_sentence(0, &row)
-                .texts
-                .iter()
-                .map(|(cell, _)| {
-                    let line = cell.shaped(face.style, size, MEASURED, window);
-                    Value::new(&Measured::new(&line, face.metrics.char_width()))
-                })
-                .collect()
-        };
-        let sample: Vec<&Row> = rows
-            .iter()
-            .skip(1)
-            .filter(|row| matches!(row.text, RowText::Cells { .. }))
-            .take(SAMPLED)
-            .collect();
-        if self.columns.is_empty() || (sample.len() != self.sampled && !frozen) {
-            let titles = rows.first().map(measure).unwrap_or_default();
-            let mut values: Vec<Vec<Value>> = titles.iter().map(|_| Vec::new()).collect();
-            for row in &sample {
-                for (column, value) in values.iter_mut().zip(measure(row)) {
-                    if !value.is_empty() {
-                        column.push(value);
-                    }
-                }
-            }
-            self.columns = titles
-                .iter()
-                .zip(&values)
-                .map(|(title, values)| Column::new(title, &values.iter().collect::<Vec<_>>()))
-                .collect();
-            self.sampled = sample.len();
-        }
-        for row in &rows[self.scanned.min(rows.len())..] {
-            let RowText::Cells { cells, .. } = &row.text else {
+        let end = table.rows.end - usize::from(table.arriving);
+        for index in table.rows.start + self.read..end {
+            let row = &rows[index];
+            if !matches!(row.text, RowText::Cells { .. }) {
                 continue;
+            }
+            render_count::record(MEASURED_ROWS, cx);
+            let measure = |sentence: &RowSentence| -> Vec<Value> {
+                let cells = sentence.texts.iter();
+                cells
+                    .map(|(cell, _)| {
+                        let line = cell.shaped(face.style, size, MEASURED, window);
+                        Value::new(&Measured::new(&line, face.metrics.char_width()))
+                    })
+                    .collect()
             };
-            // Only these can hold a character that is wider than any column gets to be narrow.
-            let wide =
-                |cell: &Vec<super::transcript::Span>| cell.iter().any(|span| !span.text.is_ascii());
-            if !cells.iter().any(wide) {
-                continue;
-            }
-            for (widest, value) in self.widest.iter_mut().zip(measure(row)) {
-                *widest = widest.max(value.widest());
+            let values = if row.line.as_ref().is_some_and(|(_, open)| *open) {
+                let mut closed = row.clone();
+                if let Some((_, open)) = &mut closed.line {
+                    *open = false;
+                }
+                measure(&row_sentence(index, &closed))
+            } else {
+                measure(&sentences[index])
+            };
+            match &mut self.sizing {
+                Some(sizing) => sizing.push(values),
+                None => self.sizing = Some(Sizing::new(values)),
             }
         }
-        self.scanned = rows.len();
+        self.read = end - table.rows.start;
+    }
+
+    /// Choose the columns for what has been read, in a pane with `room` cells for them, if there is anything new to
+    /// choose them for. If they may not move now, say until when, and leave them as they are. A table that isn't
+    /// `growing` any more gets the ones it keeps, also when lost output cut it off, so that a reattach finds the same.
+    ///
+    /// `hand` says that the user is holding on to something, and `pan` for how much longer the table counts as being
+    /// panned. Neither keeps a table from getting its first columns, since then there are none to hold still.
+    ///
+    /// Where the pane's edge is dragged, the best way to share the pane can change back and forth. So the first of
+    /// several changes in a row gets the best columns at once, which is all there is to a sidebar that opens or a
+    /// window that is maximized. The others only adapt what is there, until the pane has kept its width for a moment.
+    fn weigh(
+        &mut self,
+        growing: bool,
+        room: f32,
+        hand: bool,
+        pan: Option<Duration>,
+        now: Instant,
+        cx: &mut App,
+    ) -> Option<Hold> {
+        let room = room.floor();
+        let since = |at: Instant| now.saturating_duration_since(at);
+        if self.room != Some(room) {
+            self.resizing = self.resized.is_some_and(|at| since(at) < REST);
+            self.resized = self.room.replace(room).map(|_| now);
+        }
+        let next = Weighed {
+            read: self.read,
+            growing,
+            room,
+        };
+        let sizing = self.sizing.as_mut()?;
+        if self.weighed == Some(next) {
+            return None;
+        }
+        if self.weighed.is_some() {
+            if hand {
+                return Some(Hold::Hand);
+            }
+            let rest = self
+                .resized
+                .filter(|_| self.resizing)
+                .and_then(|at| REST.checked_sub(since(at)))
+                .filter(|left| !left.is_zero());
+            if let Some(left) = pan.max(rest) {
+                return Some(Hold::For(left));
+            }
+        }
+        render_count::record(WEIGHED_TABLES, cx);
+        if growing {
+            sizing.refine(room);
+        } else {
+            sizing.settle(room);
+        }
+        self.weighed = Some(next);
+        None
     }
 
     /// The columns' widths in a pane with `room` for them.
     fn widths(&self, room: Pixels, cell: Pixels) -> Rc<[Pixels]> {
-        let columns: Vec<Column> = self
-            .columns
-            .iter()
-            .zip(&self.widest)
-            .map(|(column, widest)| column.holding(*widest))
-            .collect();
-        fit(&columns, room / cell)
+        let widths = self
+            .sizing
+            .as_ref()
+            .map(|sizing| sizing.widths(room / cell));
+        widths
+            .unwrap_or_default()
             .into_iter()
             .map(|width| cell * width)
             .collect()
@@ -279,21 +351,33 @@ impl Sizes {
 }
 
 impl Tables {
-    /// Every table's grid for this frame, in transcript order, given the pane's width for transcript text. Forgets the
-    /// tables that are gone.
+    /// Every table's grid for this frame, in transcript order, given the pane's `width` for transcript text.
+    /// `sentences` are those of `rows`. Forgets the tables that are gone.
+    ///
+    /// Rows that come in can move a table's columns ([`Sizing`]). `hand` says that the user has pressed something in
+    /// the transcript and not let go yet. Then every table's columns stay, since one that gets shorter also moves
+    /// whatever is below it. Dragging one table's scrollbar or panning it only keeps its own. What was held back is
+    /// made up for in the first layout after that. The caller sees to it that there is one ([`Self::waits_for_hand`],
+    /// [`Self::wake`]).
+    #[allow(clippy::too_many_arguments, reason = "all of them describe one frame")]
     pub(super) fn lay_out(
         &mut self,
         tables: &[TableRows],
         rows: &[Row],
+        sentences: &[RowSentence],
         width: Pixels,
         face: &Face<'_>,
+        hand: bool,
         window: &Window,
         cx: &mut App,
     ) -> Vec<Grid> {
+        let now = cx.background_executor().now();
         let ids: std::collections::HashSet<TableId> = tables.iter().map(|table| table.id).collect();
         self.held.retain(|id, _| ids.contains(id));
         self.pans.retain(|id| ids.contains(id));
         self.dragged = self.dragged.filter(|id| ids.contains(id));
+        self.waits_for_hand = false;
+        self.wake = None;
         let cell = face.metrics.char_width();
         let grids: Vec<Grid> = tables
             .iter()
@@ -307,8 +391,7 @@ impl Tables {
                         most: px(0.),
                     }
                 });
-                let frozen = self.dragged == Some(table.id);
-                held.sizes.read(table, rows, face, frozen, window);
+                held.sizes.read(table, rows, sentences, face, window, cx);
                 // The first column's padding hangs into the gutter, so its text lines up with the prose around it.
                 let quote = if rows[table.rows.start].indented {
                     cell * 2.
@@ -316,6 +399,18 @@ impl Tables {
                     px(0.)
                 };
                 let room = (width - quote + cell * PADDING).max(cell);
+                let hand = hand || self.dragged == Some(table.id);
+                let pan = self.pans.panning(table.id, now);
+                match held
+                    .sizes
+                    .weigh(table.growing, room / cell, hand, pan, now, cx)
+                {
+                    Some(Hold::Hand) => self.waits_for_hand = true,
+                    Some(Hold::For(left)) => {
+                        self.wake = Some(self.wake.map_or(left, |wake| wake.min(left)));
+                    }
+                    None => {}
+                }
                 let widths = held.sizes.widths(room, cell);
                 let total = widths.iter().fold(px(0.), |sum, width| sum + *width);
                 let view = total.min(room);
@@ -339,6 +434,24 @@ impl Tables {
             self.dragged = None;
         }
         grids
+    }
+
+    /// Whether a table's columns may move as soon as the user lets go. It then takes another layout.
+    pub(super) fn waits_for_hand(&self) -> bool {
+        self.waits_for_hand
+    }
+
+    /// How long after the last layout to make another one, for a table whose columns were held back because it had just
+    /// been panned or the pane resized.
+    pub(super) fn wake(&self) -> Option<Duration> {
+        self.wake
+    }
+
+    /// End whatever the user is doing to a table: dragging its scrollbar or panning it. For when the rest of it may
+    /// never be heard of, as when the window loses focus.
+    pub(super) fn let_go(&mut self) {
+        self.dragged = None;
+        self.pans.let_go();
     }
 
     /// The table control that has keyboard focus, if one does.

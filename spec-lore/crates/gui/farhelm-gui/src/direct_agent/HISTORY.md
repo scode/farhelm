@@ -616,5 +616,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   `/model` was. Two ways to keep the menu still were rejected: holding the line's room while the menu is open leaves the
   empty slot that the design rules out, and hanging the menu from the strip covers the line while the agent works.
   Source: the same plan.
+- 2026-12-24 (R-9AFFA): a table's columns are compared by counting lines over cached widths. The maintainer's brief
+  rules out laying the table out once per candidate. The limits of 128 rows and 64 KiB for going through a table again
+  while it arrives are the brief's starting values, not measured ones. Source: `efforts/direct-agent-experience.md`
+  ("Adaptive table widths"), plan `direct-agent-adaptive-table-widths`.
 
 retired: R-89Q4W

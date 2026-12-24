@@ -19,7 +19,8 @@ pub fn install(cx: &mut App) {
     let _ = cx;
 }
 
-/// Count one render of the view named `view`. Views call this first thing in `render`.
+/// Count one render of the view named `view`. Views call this first thing in `render`. A costly step that most renders
+/// must do without can count itself too, under a name of its own.
 #[inline]
 pub fn record(view: &'static str, cx: &mut App) {
     #[cfg(test)]

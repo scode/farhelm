@@ -53,6 +53,9 @@ pub(super) enum Wheel {
 pub(super) struct Pans {
     offsets: HashMap<TableId, Pixels>,
     burst: Option<Burst>,
+    /// The table a key last panned, and when. It is not a burst, which would take a wheel event right after it for more
+    /// of the same.
+    stepped: Option<(TableId, Instant)>,
 }
 
 struct Burst {
@@ -89,6 +92,31 @@ impl Pans {
     /// The pointer moved, so whatever it is over now is what the user means.
     pub(super) fn pointer_moved(&mut self) {
         self.burst = None;
+    }
+
+    /// A key panned `table`.
+    pub(super) fn stepped(&mut self, table: TableId, now: Instant) {
+        self.stepped = Some((table, now));
+    }
+
+    /// Whatever pan is under way is over.
+    pub(super) fn let_go(&mut self) {
+        self.burst = None;
+        self.stepped = None;
+    }
+
+    /// For how much longer `table` counts as being panned, if nothing more comes. The end of a pan isn't reported, so
+    /// a pause has to stand for it, as it does for a burst. A key that is held down repeats well within one.
+    pub(super) fn panning(&self, table: TableId, now: Instant) -> Option<Duration> {
+        let burst = self.burst.as_ref();
+        let wheel = burst.and_then(|burst| Some((burst.table?, burst.last)));
+        [wheel, self.stepped]
+            .into_iter()
+            .flatten()
+            .filter(|(panned, _)| *panned == table)
+            .filter_map(|(_, last)| PAUSE.checked_sub(now.saturating_duration_since(last)))
+            .filter(|left| !left.is_zero())
+            .max()
     }
 
     /// Decide about a wheel event that moves the content by `delta`, with `over` the table under the pointer if it can
@@ -207,6 +235,31 @@ mod tests {
         fn pause(&mut self) {
             self.now += PAUSE;
         }
+    }
+
+    /// A table's columns stay where they are while it is being panned, so a pan that never counted as over would keep
+    /// them for good. Specified: after a sideways event only its table is being panned, for as long as an event would
+    /// still belong to the same gesture, and as long after a key. Neither a vertical event, nor what is over, nor what
+    /// was let go of counts.
+    #[gpui::test]
+    fn a_pan_lasts_until_a_pause(cx: &mut TestAppContext) {
+        let mut hand = Hand::new(cx);
+        hand.turn(Some(A), 0., -40.);
+        assert_eq!(hand.pans.panning(A, hand.now), None);
+        hand.pause();
+        hand.pause();
+        hand.turn(Some(A), -40., 0.);
+        assert_eq!(hand.pans.panning(A, hand.now), Some(PAUSE));
+        assert_eq!(hand.pans.panning(B, hand.now), None);
+        let later = hand.now + PAUSE / 4;
+        assert_eq!(hand.pans.panning(A, later), Some(PAUSE * 3 / 4));
+        assert_eq!(hand.pans.panning(A, hand.now + PAUSE), None);
+        hand.pans.stepped(B, later);
+        assert_eq!(hand.pans.panning(B, later), Some(PAUSE));
+        assert_eq!(hand.pans.panning(A, later), Some(PAUSE * 3 / 4));
+        hand.pans.let_go();
+        assert_eq!(hand.pans.panning(A, later), None);
+        assert_eq!(hand.pans.panning(B, later), None);
     }
 
     /// Reading on must feel the same over a table as over prose, so nothing a finger does by accident on the way down

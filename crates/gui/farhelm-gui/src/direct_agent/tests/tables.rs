@@ -3,6 +3,9 @@
 //! How a table is recognized, how wide its columns are and which wheel events pan it are tested where they are decided
 //! ([`crate::direct_agent::table`], [`crate::direct_agent::columns`], [`crate::direct_agent::pan`]).
 
+use super::super::columns::tests::{WORKERS, settled_workers};
+use super::super::grid::{MEASURED_ROWS, WEIGHED_TABLES};
+use super::super::transcript::RowText;
 use super::*;
 
 /// The lines of a table too wide for [`PANE`], with `rows` rows below its heading.
@@ -75,6 +78,48 @@ impl Harness<'_> {
             });
         });
         settle(self.cx);
+    }
+
+    /// [`Self::place`] in the last frame instead of a fresh one, for a test of whether that frame came by itself.
+    fn drawn(&mut self, name: &str) -> gpui::Bounds<gpui::Pixels> {
+        let nodes = self.cx.update(|window, _| window.driver_nodes().to_vec());
+        let node = nodes
+            .iter()
+            .find(|node| node.label.as_deref() == Some(name));
+        node.unwrap_or_else(|| panic!("nothing is named {name:?}"))
+            .bounds
+    }
+
+    /// Draw the pane just wide enough for a table's columns, padding included, to share `cells` cells.
+    fn table_cells(&mut self, cells: u16) {
+        let cell = self.cell();
+        // The gutter takes two. The first column's padding hangs into it. The half keeps rounding out of it.
+        self.pane_width(16. + cell * (f32::from(cells) + 1.5));
+    }
+
+    /// How wide a character is.
+    fn cell(&mut self) -> f32 {
+        let metrics = self
+            .cx
+            .update(|_, cx| CellMetrics::measure(text_size::current(cx), cx));
+        metrics.unwrap().char_width().into()
+    }
+
+    /// The widths in cells of the columns under `titles`, padding included.
+    fn columns(&mut self, titles: &[&str]) -> Vec<f32> {
+        let cell = self.cell();
+        let nodes = test_support::frame(self.cx);
+        titles
+            .iter()
+            .map(|title| {
+                let node = nodes
+                    .iter()
+                    .find(|node| node.label.as_deref() == Some(title));
+                let width = f32::from(node.expect("a column").bounds.size.width) / cell;
+                assert!((width - width.round()).abs() < 0.2, "{title}: {width}");
+                width.round()
+            })
+            .collect()
     }
 
     fn clipboard(&mut self) -> Option<String> {
@@ -650,87 +695,693 @@ fn a_reattach_counts_no_delimiter(cx: &mut TestAppContext) {
 /// ones that came out different after a reattach would look like a different table.
 ///
 /// Specified: a row that is still arriving doesn't move the second column. Each of the first three complete rows may. A
-/// much longer value in the fourth wraps instead. A snapshot of the same text has the same columns.
+/// much longer value in the fourth does so once it is complete, because it would take three lines otherwise. An even
+/// longer one right after it wraps instead, until no more of the reply can come: another item follows, or output was
+/// lost, also in the middle of that row. Then it gets its room as well, and a snapshot that ends the same way has the
+/// same columns.
 #[test]
 fn the_first_rows_settle_the_columns() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
-        let mut h = harness(cx);
-        let head = "| A | B |\n|---|---|\n";
-        h.attach(snapshot(vec![reply(head)], turn_one(), Vec::new()));
-        let mut text = head.to_owned();
-        let mut last = h.place("B").left();
-        for value in [
-            "abcdefghijklmn",
-            "abcdefghijklmnopqr",
-            "abcdefghijklmnopqrstuv",
-        ] {
-            let half = format!("| {value} | b");
-            h.send(reply(&half));
-            assert_eq!(h.place("B").left(), last, "{value} is still arriving");
+        let gap = DirectAgentOutput::OutputGap { omitted: None };
+        let lost = DirectAgentOutput::Notice {
+            kind: NoticeKind::OutputLost,
+            text: "Some output is missing.".into(),
+        };
+        for (line_end, end) in [(" |\n", notice("after")), (" |\n", gap), ("", lost)] {
+            let mut h = harness(cx);
+            let head = "| A | B |\n|---|---|\n";
+            h.attach(snapshot(vec![reply(head)], turn_one(), Vec::new()));
+            let mut text = head.to_owned();
+            let mut last = h.place("B").left();
+            for value in [
+                "abcdefghijklmn",
+                "abcdefghijklmnopqr",
+                "abcdefghijklmnopqrstuv",
+            ] {
+                let half = format!("| {value} | b");
+                h.send(reply(&half));
+                assert_eq!(h.place("B").left(), last, "{value} is still arriving");
+                h.send(reply(" |\n"));
+                let now = h.place("B").left();
+                assert!(now > last, "{value}");
+                last = now;
+                text += &format!("{half} |\n");
+            }
+            let short = h.place("A: abcdefghijklmn").size.height;
+            let long = "several words that need a lot more room than those did";
+            h.send(reply(&format!("| {long} | b")));
+            assert_eq!(h.place("B").left(), last, "the fourth is still arriving");
+            assert!(h.place(&format!("A: {long}")).size.height > short);
             h.send(reply(" |\n"));
             let now = h.place("B").left();
-            assert!(now > last, "{value}");
-            last = now;
-            text += &format!("{half} |\n");
+            assert!(now > last);
+            assert_eq!(h.place(&format!("A: {long}")).size.height, short);
+            let longer = format!("{long} and then some that follow right away");
+            h.send(reply(&format!("| {longer} | b{line_end}")));
+            assert_eq!(h.place("B").left(), now, "it only just moved");
+            assert!(h.place(&format!("A: {longer}")).size.height > short);
+            h.send(end.clone());
+            let last = h.place("B").left();
+            assert!(last > now, "after {end:?}");
+            assert_eq!(h.place(&format!("A: {longer}")).size.height, short);
+            h.fake().drop_proven_link();
+            settle(h.cx);
+            text += &format!("| {long} | b |\n| {longer} | b{line_end}");
+            h.attach(snapshot(vec![reply(&text), end], None, Vec::new()));
+            assert_eq!(h.place("B").left(), last, "after a reattach");
         }
-        let short = h.place("A: abcdefghijklmn").size.height;
-        let long = "several words that need a lot more room than those did";
-        let line = format!("| {long} | b |\n");
-        h.send(reply(&line));
-        assert_eq!(h.place("B").left(), last);
-        assert!(h.place(&format!("A: {long}")).size.height > short);
-        h.fake().drop_proven_link();
-        settle(h.cx);
-        h.attach(snapshot(
-            vec![reply(&(text + &line)), notice("after")],
-            None,
-            Vec::new(),
-        ));
-        assert_eq!(h.place("B").left(), last, "after a reattach");
     });
 }
 
-/// Why this matters: columns that change their widths under a hand dragging the scrollbar make the table jump. But a drag
-/// can end without a release, when the surface goes inert, and a table that still believed in it would keep widths that
-/// were only meant for its first row.
+/// The lines of [`WORKERS`] as an agent writes them, the heading's with the delimiter under it.
+fn workers() -> Vec<String> {
+    let mut lines: Vec<String> = WORKERS
+        .iter()
+        .map(|row| format!("| {} |\n", row.join(" | ")))
+        .collect();
+    lines[0] += "|---|---|---|---|\n";
+    lines
+}
+
+/// Why this matters: this is the table that made later rows count. Three short names came first, and four long ones
+/// then wrapped into five lines each beside a column with room to spare.
 ///
-/// Specified: while the scrollbar is dragged, a new row doesn't move the columns. Once the drag ended with the surface
-/// going inert and coming back, the row counts, also if the pointer moved once more over the frame drawn before that.
+/// Specified, in a pane with 168 cells for the columns: the name column keeps the first rows' width through the fifth.
+/// It takes the unused room for the first long name and the last cells it needs once there are four of them. It then
+/// has the width the complete table has. Every value keeps its name for assistive technology.
+#[test]
+fn a_column_of_later_long_names_gets_its_room() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.table_cells(168);
+        let lines = workers();
+        h.attach(snapshot(vec![reply(&lines[0])], turn_one(), Vec::new()));
+        for (row, name) in lines[1..]
+            .iter()
+            .zip([7., 7., 7., 7., 7., 25., 25., 25., 29.])
+        {
+            h.send(reply(row));
+            assert_eq!(h.columns(&["Worker"]), [name + 2.], "{row}");
+        }
+        assert_eq!(h.columns(&WORKERS[0]), [31., 23., 34., 80.]);
+        h.send(notice("after"));
+        assert_eq!(h.columns(&WORKERS[0]), [31., 23., 34., 80.], "complete");
+        for (title, values) in WORKERS[0]
+            .iter()
+            .zip([WORKERS[1], WORKERS[9]].iter().flatten())
+        {
+            assert!(h.named(&format!("{title}: {values}")).is_some());
+        }
+    });
+}
+
+/// Why this matters: the columns are chosen by lines that are counted, not drawn. If the count went wrong by a cell
+/// somewhere between the measuring and the drawing, tables would get columns that make them taller, and nothing would
+/// say so.
+///
+/// Specified: with the terminal's real font, a complete table has the columns the sizing gives it in every pane from 24
+/// cells below to 4 above the one that fits it, every row is as many lines tall as the sizing counts, and the prose
+/// below starts right after them. One cell more or less makes a row wrap differently somewhere in between.
+#[test]
+fn rows_are_as_tall_as_they_were_counted() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.table_cells(148);
+        let text = format!("{}\nbelow", workers().concat());
+        h.attach(snapshot(
+            vec![reply(&text), notice("after")],
+            None,
+            Vec::new(),
+        ));
+        let gap = {
+            let last = h.place("Worker: kilo (sunny-canyon-maple-owl)");
+            h.place("below").top() - last.bottom()
+        };
+        let mut wraps = std::collections::HashSet::new();
+        for cells in 148..=176 {
+            h.table_cells(cells);
+            advance(h.cx, Duration::from_millis(200));
+            let (widths, lines) = settled_workers(f32::from(cells));
+            assert_eq!(h.columns(&WORKERS[0]), widths, "in {cells}");
+            // Two values on one line and one that wraps give the padding and a line's height.
+            let first = h.place("Worker: w-south");
+            let line = h.place("Worker: w-east").top() - first.top() - px(6.);
+            assert_eq!(lines[2], 1, "the premise: a row of one line");
+            for (row, lines) in WORKERS.iter().zip(&lines).skip(1) {
+                let tallest = row
+                    .iter()
+                    .zip(&WORKERS[0])
+                    .map(|(value, title)| h.place(&format!("{title}: {value}")).size.height)
+                    .fold(px(0.), gpui::Pixels::max);
+                let expected = line * *lines as f32 + px(6.);
+                assert!(
+                    (tallest - expected).abs() < px(1.),
+                    "{row:?} in {cells}: {tallest:?}, not {lines} lines"
+                );
+            }
+            let end = h.place("Worker: kilo (sunny-canyon-maple-owl)").top()
+                + line * lines[9] as f32
+                + px(6.);
+            assert!(
+                (h.place("below").top() - end - gap).abs() < px(1.),
+                "in {cells}"
+            );
+            wraps.insert(lines);
+        }
+        assert!(wraps.len() > 1, "the premise: the width matters");
+    });
+}
+
+/// Why this matters: how a reply was cut up on its way, and how it ended, is nothing the reader knows about. A table
+/// that came out different for it would look like a mistake, and so would one that changed on a reconnect.
+///
+/// Specified: the table has the columns of the complete one whether its last rows came byte by byte, row by row, in
+/// bursts or in one piece with the rest, whether its last line ended or not, and whether another item, the end of the
+/// turn, a cancellation or lost output came after it. Two equal tables in one reply have equal columns. After each, so
+/// does a snapshot, also one whose reply begins in the middle of something else.
+#[test]
+fn a_complete_table_looks_the_same_however_it_came() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        const ROOM: u16 = 168;
+        let (expected, _) = settled_workers(f32::from(ROOM));
+        let lines = workers();
+        let whole = lines.concat();
+        let whole = whole.trim_end();
+        let split = lines[..6].concat().len();
+        let bytes: Vec<String> = whole[split..].chars().map(String::from).collect();
+        let rows: Vec<String> = whole[split..]
+            .split_inclusive('\n')
+            .map(String::from)
+            .collect();
+        let bursts = vec![rows[..3].concat(), rows[3..].concat()];
+        let over = |stop_reason| DirectAgentOutput::TurnFinished {
+            turn: 1,
+            stop_reason,
+            finished_at_ms: None,
+        };
+        let lost = DirectAgentOutput::Notice {
+            kind: NoticeKind::OutputLost,
+            text: "Some output is missing.".into(),
+        };
+        for (pieces, end) in [
+            (bytes, notice("after")),
+            (rows.clone(), over(StopReason::EndTurn)),
+            (rows, over(StopReason::Cancelled)),
+            (bursts, lost),
+            (vec![whole[split..].to_owned()], reply("\n\nprose after it")),
+        ] {
+            let mut h = harness(cx);
+            h.table_cells(ROOM);
+            h.attach(snapshot(
+                vec![reply(&whole[..split])],
+                turn_one(),
+                Vec::new(),
+            ));
+            for piece in &pieces {
+                h.send(reply(piece));
+            }
+            h.send(end.clone());
+            let came = format!("in {} pieces, then {end:?}", pieces.len());
+            assert_eq!(h.columns(&WORKERS[0]), expected, "{came}");
+            h.fake().drop_proven_link();
+            settle(h.cx);
+            let twice = format!("d of a row |\n\n{whole}\n\nbetween\n\n{whole}");
+            h.attach(snapshot(
+                vec![reply(&twice), notice("after")],
+                None,
+                Vec::new(),
+            ));
+            let cell = h.cell();
+            let names: Vec<f32> = test_support::frame(h.cx)
+                .iter()
+                .filter(|node| node.label.as_deref() == Some("Worker"))
+                .map(|node| (f32::from(node.bounds.size.width) / cell).round())
+                .collect();
+            assert_eq!(names, [expected[0]; 2], "after a reattach");
+        }
+    });
+}
+
+/// How a gesture in the transcript can end.
+#[derive(Clone, Copy, Debug)]
+enum LetGo {
+    Released,
+    OtherButton,
+    WindowInactive,
+    Inert,
+    Hidden,
+}
+
+/// A line of prose with a link, and a table whose fourth row will want more room than the first three.
+const GROWING: &str =
+    "see https://example.com/up here\n\n| A | B |\n|---|---|\n| a1 | b |\n| a2 | b |\n| a3 | b |\n";
+const LONG_ROW: &str = "| several words that need a lot more room than those did | b |\n";
+
+/// Why this matters: a table that gets shorter also moves everything below it. If that happened between a press and its
+/// release, the user would select or open something they never pointed at. But a table that waited for a release that
+/// never comes would keep columns made for its first rows for good.
+///
+/// Specified, in a full pane: from a press on a line of prose or on a link until it is over, a long new row doesn't move
+/// the columns of a table elsewhere in the transcript, whether or not the table is complete by then. A press on a line begins a
+/// selection and one on a link does both, so there a call listed above changes its title first, which ends the
+/// selection alone. They move with nothing else happening when the button is released, when another button takes over,
+/// and when the window loses focus. They have also moved when the surface comes back from being inert or hidden.
+#[test]
+fn columns_hold_still_under_a_press() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let ends = [
+            LetGo::Released,
+            LetGo::OtherButton,
+            LetGo::WindowInactive,
+            LetGo::Inert,
+            LetGo::Hidden,
+        ];
+        for end in ends {
+            for (on_link, complete) in [(false, false), (true, false), (false, true), (true, true)]
+            {
+                let case = format!("{end:?}, link {on_link}, complete {complete}");
+                let mut h = harness(cx);
+                // In a full pane a new row scrolls the others. In a short one it lifts them, which ends a link's press
+                // (R-NFHM0).
+                h.attach(snapshot(
+                    vec![long_reply(60), running_read("c1"), reply(GROWING)],
+                    turn_one(),
+                    Vec::new(),
+                ));
+                // A selection outlasts a heading that is only reworded, so the call has to have a row of its own.
+                h.open_work();
+                assert!(h.scroll().1 > px(0.), "{case}, the premise: a full pane");
+                let prose = h.rows().iter().position(
+                    |row| matches!(&row.text, RowText::Host(text) if text.starts_with("see ")),
+                );
+                let link = h.link_point(prose.unwrap(), 0);
+                let on = if on_link {
+                    link
+                } else {
+                    gpui::point(
+                        h.place("see https://example.com/up here").left() + px(2.),
+                        link.y,
+                    )
+                };
+                h.rest_on(on);
+                h.cx.simulate_mouse_down(on, MouseButton::Left, Modifiers::none());
+                settle(h.cx);
+                if on_link {
+                    h.send(DirectAgentOutput::ToolCallUpdated {
+                        id: "c1".into(),
+                        title: Some("another plan".into()),
+                        locations: None,
+                        body: None,
+                    });
+                }
+                assert_eq!(
+                    h.read(|view, _| view.pending_gestures()),
+                    (on_link, !on_link),
+                    "{case}, the premise"
+                );
+                let before = h.place("B").left();
+                h.send(reply(LONG_ROW));
+                if complete {
+                    h.send(notice("after"));
+                }
+                assert_eq!(h.place("B").left(), before, "{case}");
+                let view = h.view.clone();
+                match end {
+                    LetGo::Released => {
+                        h.cx.simulate_mouse_up(on, MouseButton::Left, Modifiers::none());
+                    }
+                    LetGo::OtherButton => {
+                        h.cx.simulate_mouse_down(on, MouseButton::Right, Modifiers::none());
+                    }
+                    LetGo::WindowInactive => h.cx.deactivate_window(),
+                    LetGo::Inert => {
+                        h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(true, cx)));
+                        settle(h.cx);
+                        h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+                    }
+                    LetGo::Hidden => {
+                        h.show(false);
+                        h.cx.update(|_, cx| view.update(cx, |view, cx| view.tab_hidden(cx)));
+                        h.show(true);
+                    }
+                }
+                settle(h.cx);
+                assert!(h.drawn("B").left() > before, "{case}");
+            }
+        }
+    });
+}
+
+/// Why this matters: a new row lifts everything in a short conversation, so a link that is being pressed is no longer
+/// under the pointer and its press is over (R-NFHM0). Nothing reports that to a table that waited for the release. It
+/// has to notice by itself, or it would keep columns made for its first rows.
+///
+/// Specified: in a conversation shorter than the pane, a long new row ends the press on a link above the table. The
+/// columns move with nothing else happening, and the release opens nothing. The press's selection is ended first, as in
+/// `columns_hold_still_under_a_press`, since it would hold the columns too.
+#[test]
+fn a_row_that_lifts_a_pressed_link_frees_the_columns() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(
+            vec![running_read("c1"), reply(GROWING)],
+            turn_one(),
+            Vec::new(),
+        ));
+        h.open_work();
+        assert_eq!(h.scroll().1, px(0.), "the premise: a short conversation");
+        let prose = h
+            .rows()
+            .iter()
+            .position(|row| matches!(&row.text, RowText::Host(text) if text.starts_with("see ")));
+        let on = h.link_point(prose.unwrap(), 0);
+        h.rest_on(on);
+        h.cx.simulate_mouse_down(on, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        h.send(DirectAgentOutput::ToolCallUpdated {
+            id: "c1".into(),
+            title: Some("another plan".into()),
+            locations: None,
+            body: None,
+        });
+        assert_eq!(
+            h.read(|view, _| view.pending_gestures()),
+            (true, false),
+            "the premise: only the link's press is left"
+        );
+        let before = h.place("B").left();
+        h.send(reply(LONG_ROW));
+        settle(h.cx);
+        assert_eq!(h.read(|view, _| view.pending_gestures()), (false, false));
+        assert!(h.drawn("B").left() > before);
+        h.cx.simulate_mouse_up(on, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert_eq!(h.cx.opened_url(), None);
+    });
+}
+
+/// Why this matters: a pan has no end that anyone reports, only a pause. Columns that moved during its momentum would
+/// jump under the hand, and ones that waited for an event after it might wait until the user happens to do something.
+///
+/// Specified: a longer row arriving right after a swipe over its table doesn't move the columns, nor while more of the
+/// swipe keeps coming. A fifth of a second after the last of it they move with nothing else happening. The same goes
+/// for a key that pans the table. A swipe over another table doesn't hold them.
+#[test]
+fn columns_hold_still_while_their_table_pans() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let long = format!("| {} |\n", ["a_longer_value"; 14].join(" | "));
+        let step = |h: &mut Harness<'_>| h.place("Title 1").left() - h.place("Title 0").left();
+        let mut h = harness(cx);
+        h.attach(snapshot(
+            vec![reply(&format!("{}\n", wide(1)))],
+            turn_one(),
+            Vec::new(),
+        ));
+        let at = h.place("Title 1: cell0x1").center();
+        let before = step(&mut h);
+        h.swipe(at, -40., 0.);
+        h.send(reply(&long));
+        assert_eq!(step(&mut h), before);
+        advance(h.cx, Duration::from_millis(150));
+        h.swipe(at, -10., 0.);
+        advance(h.cx, Duration::from_millis(150));
+        assert_eq!(step(&mut h), before, "it is still being panned");
+        advance(h.cx, Duration::from_millis(50));
+        let after = h.drawn("Title 1").left() - h.drawn("Title 0").left();
+        assert!(after > before);
+
+        let mut h = harness(cx);
+        h.attach(snapshot(
+            vec![reply(&format!("{}\n", wide(1)))],
+            turn_one(),
+            Vec::new(),
+        ));
+        h.choose();
+        keys(h.cx, "shift-tab shift-tab");
+        let (before, left) = (step(&mut h), h.place("Title 0").left());
+        keys(h.cx, "right");
+        assert!(h.place("Title 0").left() < left, "the premise: it panned");
+        h.send(reply(&long));
+        assert_eq!(step(&mut h), before);
+        advance(h.cx, Duration::from_millis(200));
+        let after = h.drawn("Title 1").left() - h.drawn("Title 0").left();
+        assert!(after > before);
+
+        let mut h = harness(cx);
+        let text = format!("{}\n\nbetween\n\n{GROWING}", wide(1));
+        h.attach(snapshot(vec![reply(&text)], turn_one(), Vec::new()));
+        let at = h.place("Title 1: cell0x1").center();
+        h.swipe(at, -40., 0.);
+        let before = h.place("B").left();
+        h.send(reply(LONG_ROW));
+        assert!(h.place("B").left() > before, "another table's pan");
+    });
+}
+
+/// Why this matters: which way to share a pane is best can change from one width to the next and back, so columns that
+/// followed that would jump back and forth under a dragged edge. Yet where the edge comes to rest, the table must look
+/// as if it had always been that wide.
+///
+/// Specified, for a complete table: one change of the width gives it the best columns at once. More changes right after
+/// it only adapt the ones it has to the room, for some widths to others than the best. A fifth of a second after the
+/// last, with nothing else happening, it has the best ones for every width it ends up at.
+#[test]
+fn a_dragged_pane_edge_settles_at_rest() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        const REST: Duration = Duration::from_millis(200);
+        let best = |cells: u16| settled_workers(f32::from(cells)).0;
+        let mut h = harness(cx);
+        h.table_cells(168);
+        h.attach(snapshot(
+            vec![reply(&workers().concat()), notice("after")],
+            None,
+            Vec::new(),
+        ));
+        advance(h.cx, REST);
+        let mut kept = 0;
+        for cells in (60..=164).step_by(8) {
+            h.table_cells(168);
+            assert_eq!(h.columns(&WORKERS[0]), best(168), "back from a rest");
+            h.table_cells(cells + 1);
+            h.table_cells(cells);
+            kept += usize::from(h.columns(&WORKERS[0]) != best(cells));
+            advance(h.cx, REST);
+            let settled = h.drawn("Worker").size.width / px(h.cell());
+            assert_eq!(settled.round(), best(cells)[0], "at rest in {cells}");
+            assert_eq!(h.columns(&WORKERS[0]), best(cells), "at rest in {cells}");
+        }
+        assert!(kept > 0, "the premise: the best way changes");
+    });
+}
+
+/// Why this matters: the spinner and the clock redraw the transcript for as long as the agent works. Measuring its
+/// tables again each time would keep a CPU busy for nothing.
+///
+/// Specified: redraws without news measure no row and choose no columns. A new row is measured once, and the table it
+/// belongs to is the only one whose columns are chosen again. Output below the tables costs them nothing.
+#[gpui::test]
+fn a_redraw_leaves_the_columns_alone(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let text = format!("{}\n\nbetween\n\n{GROWING}", sized(30, 3));
+    h.attach(snapshot(vec![reply(&text)], turn_one(), Vec::new()));
+    let counts = |h: &mut Harness<'_>, step: &dyn Fn(&mut Harness<'_>)| {
+        h.cx.update(|_, cx| crate::render_count::reset(cx));
+        step(h);
+        h.cx.update(|_, cx| {
+            let count = |name| crate::render_count::count(name, cx);
+            assert!(count("direct-agent") > 0, "the premise: it was drawn");
+            (count(MEASURED_ROWS), count(WEIGHED_TABLES))
+        })
+    };
+    let idle = counts(&mut h, &|h| {
+        for _ in 0..20 {
+            advance(h.cx, Duration::from_millis(100));
+            test_support::redraw(h.cx);
+        }
+    });
+    assert_eq!(idle, (0, 0));
+    assert_eq!(counts(&mut h, &|h| h.send(reply(LONG_ROW))), (1, 1));
+    // The first line of prose completes the table.
+    assert_eq!(counts(&mut h, &|h| h.send(reply("\nprose"))), (0, 1));
+    assert_eq!(counts(&mut h, &|h| h.send(reply(" goes on\n"))), (0, 0));
+}
+
+/// Why this matters: a table's own columns can shorten it well after the prose below it arrived. The links there then
+/// slide under a pointer that never moved, and the reader's line slides away.
+///
+/// Specified, for a table that completes while a line is pressed and gets shorter on the release: a link in the prose
+/// below that comes to lie under the pointer does nothing until the pointer moves. A reader further down keeps their
+/// line in place and gains no new lines to catch up on. One who follows the output stays at its end.
+#[test]
+fn a_shrinking_table_disturbs_nothing_below() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let links: String = (0..80)
+            .map(|n| format!("https://example.com/{n:02}\n"))
+            .collect();
+        let after = format!("{LONG_ROW}\n{links}");
+        let pressed = |cx: &mut TestAppContext, step: &mut dyn FnMut(&mut Harness<'_>)| {
+            let mut h = harness(cx);
+            h.attach(snapshot(vec![reply(GROWING)], turn_one(), Vec::new()));
+            let on = h.link_point(0, 0);
+            h.cx.simulate_mouse_down(on, MouseButton::Left, Modifiers::none());
+            settle(h.cx);
+            h.send(reply(&after));
+            step(&mut h);
+        };
+        // The links start two rows after the table's last, which is row 6.
+        const FIRST: usize = 8;
+        pressed(cx, &mut |h| {
+            keys(h.cx, "shift-tab home");
+            let on = h.link_point(FIRST, 0);
+            h.cx.simulate_mouse_move(on, Some(MouseButton::Left), Modifiers::none());
+            h.cx.simulate_mouse_up(on, MouseButton::Left, Modifiers::none());
+            settle(h.cx);
+            assert!(
+                h.link_point(FIRST, 0).y < on.y,
+                "the premise: the table got shorter"
+            );
+            let other = (FIRST..FIRST + 80)
+                .find(|row| h.read(|view, _| view.link_point(*row, 0)) == Some(on))
+                .expect("the premise: another link is there now");
+            h.click_at(on);
+            assert_eq!(h.cx.opened_url(), None, "held back");
+            let on = on + gpui::point(px(2.), px(0.));
+            h.rest_on(on);
+            h.click_at(on);
+            let expected = format!("https://example.com/{:02}", other - FIRST);
+            assert_eq!(h.cx.opened_url(), Some(expected));
+        });
+        pressed(cx, &mut |h| {
+            let end = h.scroll();
+            assert_eq!(-end.0, end.1, "the premise: at the end");
+            let on = h.link_point(FIRST + 79, 0);
+            h.cx.simulate_mouse_up(on, MouseButton::Left, Modifiers::none());
+            settle(h.cx);
+            let now = h.scroll();
+            assert!(now.1 < end.1, "the premise: the table got shorter");
+            assert_eq!(-now.0, now.1, "still at the end");
+        });
+        pressed(cx, &mut |h| {
+            h.wheel(200.);
+            settle(h.cx);
+            let reading = "https://example.com/60";
+            let (_, end) = h.scroll();
+            let (before, pill) = (h.place(reading), h.pill());
+            h.cx.simulate_mouse_up(before.center(), MouseButton::Left, Modifiers::none());
+            settle(h.cx);
+            assert!(h.scroll().1 < end, "the premise: the table got shorter");
+            assert_eq!(h.place(reading), before);
+            assert_eq!(h.pill(), pill);
+        });
+    });
+}
+
+/// Why this matters: rows that say nothing about a column must not size it, and what the user does with the rows must
+/// not either, or the columns would move for no reason they can see.
+///
+/// Specified: a line with too many cells, which is drawn across the pane, moves nothing however long it is, nor does a
+/// row without the cell in question. Rows selected before the columns move stay selected and copy the same text. A link
+/// opened to its full destination makes no column wider, also when the text size changes and all is measured again.
+#[test]
+fn only_what_a_row_says_sizes_its_columns() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let text = GROWING.replace("a2", "[label](https://example.com/a/long/destination)");
+        h.attach(snapshot(vec![reply(&text)], turn_one(), Vec::new()));
+        let before = h.place("B").left();
+        let long = "words ".repeat(12);
+        h.send(reply(&format!("| {long} | {long} | {long} |\n|\n| |\n")));
+        assert_eq!(h.place("B").left(), before, "a surplus and two sparse rows");
+
+        let (from, to) = (h.place("A: a1").center(), h.place("A: a3").center());
+        h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        let selected = h.read(|view, _| view.selected_rows());
+        assert_eq!(selected, Some(3..=5), "the premise");
+        let copied = h.clipboard();
+        h.send(reply(LONG_ROW));
+        let moved = h.place("B").left();
+        assert!(moved > before);
+        assert_eq!(h.read(|view, _| view.selected_rows()), selected);
+        h.choose();
+        keys(h.cx, "ctrl-c");
+        assert_eq!(h.clipboard(), copied);
+
+        h.send(notice("after"));
+        let columns = h.columns(&["A", "B"]);
+        let on = h.link_point(4, 0);
+        h.click_at(on);
+        assert!(
+            h.rows()[4].line.as_ref().is_some_and(|(_, open)| *open),
+            "the premise: open"
+        );
+        h.cx.update(|_, cx| text_size::step(1, cx));
+        settle(h.cx);
+        assert_eq!(h.columns(&["A", "B"]), columns);
+    });
+}
+
+/// Why this matters: columns that change their widths under a hand dragging the scrollbar make the table jump. But a
+/// drag can end without a release, when the surface goes inert or another window gets the focus, and a table that still
+/// believed in it would keep widths that were only meant for its first row.
+///
+/// Specified: while the scrollbar is dragged, a new row doesn't move the columns, and neither does the end of the
+/// table. Both count as soon as the button is released or the window loses focus. After the surface went inert they
+/// count once it is back, also if the pointer moved once more over the frame drawn before that.
 #[gpui::test]
 fn a_drag_holds_the_columns_until_it_ends(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    h.attach(snapshot(
-        vec![reply(&format!("{}\n", wide(1)))],
-        turn_one(),
-        Vec::new(),
-    ));
-    let bar = h.place("Table columns");
-    let from = gpui::point(bar.left() + px(20.), bar.center().y);
-    let to = from + gpui::point(px(5.), px(0.));
-    h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
-    h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
-    settle(h.cx);
-    let step = |h: &mut Harness<'_>| h.place("Title 1").left() - h.place("Title 0").left();
-    let before = step(&mut h);
-    let cells = ["a_longer_value"; 14].join(" | ");
-    h.send(reply(&format!("| {cells} |\n")));
-    assert_eq!(step(&mut h), before);
-    let view = h.view.clone();
-    h.cx.update(|window, cx| {
-        view.update(cx, |view, cx| view.set_inert(true, cx));
-        window.dispatch_event(
-            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
-                position: to + gpui::point(px(5.), px(0.)),
-                pressed_button: Some(MouseButton::Left),
-                modifiers: Modifiers::none(),
-            }),
-            cx,
-        );
-    });
-    settle(h.cx);
-    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
-    settle(h.cx);
-    assert!(step(&mut h) > before);
+    let step = |h: &mut Harness<'_>| h.drawn("Title 1").left() - h.drawn("Title 0").left();
+    for end in [LetGo::Released, LetGo::WindowInactive, LetGo::Inert] {
+        for complete in [false, true] {
+            let case = format!("{end:?}, complete {complete}");
+            let mut h = harness(cx);
+            h.attach(snapshot(
+                vec![reply(&format!("{}\n", wide(1)))],
+                turn_one(),
+                Vec::new(),
+            ));
+            let bar = h.place("Table columns");
+            let from = gpui::point(bar.left() + px(20.), bar.center().y);
+            let to = from + gpui::point(px(5.), px(0.));
+            h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+            h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+            settle(h.cx);
+            let before = step(&mut h);
+            let cells = ["a_longer_value"; 14].join(" | ");
+            h.send(reply(&format!("| {cells} |\n")));
+            if complete {
+                h.send(notice("after"));
+            }
+            assert_eq!(step(&mut h), before, "{case}");
+            match end {
+                LetGo::Released => {
+                    h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+                }
+                LetGo::WindowInactive => h.cx.deactivate_window(),
+                LetGo::Inert => {
+                    let view = h.view.clone();
+                    h.cx.update(|window, cx| {
+                        view.update(cx, |view, cx| view.set_inert(true, cx));
+                        window.dispatch_event(
+                            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                                position: to + gpui::point(px(5.), px(0.)),
+                                pressed_button: Some(MouseButton::Left),
+                                modifiers: Modifiers::none(),
+                            }),
+                            cx,
+                        );
+                    });
+                    settle(h.cx);
+                    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+                }
+                LetGo::OtherButton | LetGo::Hidden => unreachable!("not among the cases"),
+            }
+            settle(h.cx);
+            assert!(step(&mut h) > before, "{case}");
+        }
+    }
 }
 
 /// Why this matters: replies stream in while the user reads further up. If any table forming somewhere below took the

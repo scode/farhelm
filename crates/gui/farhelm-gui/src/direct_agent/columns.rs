@@ -1,7 +1,7 @@
 //! How wide the columns of a reply's table are ([`super::table`]). Lengths here are in cells of the terminal font.
 //!
 //! The heading and the first few rows say what kind of column each one is: how narrow it can get before its values stop
-//! being readable, and how wide it is worth making ([`Column`]). [`fit`] divides a pane's width between the columns.
+//! being readable, and how wide it is worth making ([`Column`]). [`Growth`] divides a pane's width between the columns.
 //! Widths under the narrowest are never given out: a pane too small for them pans over the table instead. The kinds and
 //! their numbers come from comparing tables of dates, counts, PR lists, paths and prose at different pane widths. They
 //! are taste, not measurements of anything.
@@ -38,7 +38,7 @@ pub(super) const PADDING: f32 = 1.;
 pub(super) const SLACK: f32 = 0.1;
 
 /// How many body rows decide what kinds of columns a table has.
-pub(super) const SAMPLED: usize = 3;
+const SAMPLED: usize = 3;
 
 /// At most this much of a value counts toward its column's width. A wider column wouldn't be read as a column.
 const WIDEST: f32 = 256.;
@@ -232,7 +232,7 @@ impl Value {
 
 /// What a column asks for.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Column {
+struct Column {
     narrowest: f32,
     /// Its widest sampled value on one line. A list has [`BETWEEN_ITEMS`] on top, so that a longer one further down
     /// gets as many items on a line.
@@ -245,7 +245,7 @@ pub(super) struct Column {
 
 impl Column {
     /// The column under `title` whose first rows hold `values`, the empty ones left out.
-    pub(super) fn new(title: &Value, values: &[&Value]) -> Self {
+    fn new(title: &Value, values: &[&Value]) -> Self {
         let least = if values.is_empty() { TOKEN } else { NARROWEST };
         let longest = values.iter().map(|value| value.whole).fold(0., f32::max);
         // Several short items, as in `#421, #422`. They read best with each item whole.
@@ -280,8 +280,8 @@ impl Column {
     }
 
     /// Make room for `widest`, a character that can't be broken. This is the one thing in a later row that can still
-    /// widen a column, since the alternative is to cut it off.
-    pub(super) fn holding(self, widest: f32) -> Self {
+    /// raise a column's least width, since the alternative is to cut it off.
+    fn holding(self, widest: f32) -> Self {
         let widest = whole_cells(widest);
         Self {
             narrowest: self.narrowest.max(widest),
@@ -291,15 +291,8 @@ impl Column {
     }
 }
 
-/// The columns' widths, padding included, in a pane with `room` for them. They add up to more than `room` when it is
-/// smaller than their least, and to less when every value already fits on one line.
-pub(super) fn fit(columns: &[Column], room: f32) -> Vec<f32> {
-    let mut grown = Growth::new(columns, room);
-    grown.towards(|column| columns[column].natural);
-    grown.widths()
-}
-
-/// Columns on their way from their least widths to what they are given.
+/// Columns on their way from their least widths to what they are given. The widths add up to more than there is room
+/// for when that is less than their least, and to less when every value already fits on one line.
 ///
 /// Spare room goes out in rounds, a cell or two per column in a fixed order. A wider pane therefore only continues what
 /// a narrower one began and never takes room from a column, so nothing jumps back and forth as the pane is resized.
@@ -361,7 +354,7 @@ const RESCORED_BYTES: usize = 64 * 1024;
 /// order too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Choice {
-    /// The first rows' values alone count ([`fit`]).
+    /// The first rows' values alone count.
     FirstRows,
     /// Those come first. What room they leave goes to the longer values.
     Leftovers,
@@ -423,13 +416,6 @@ fn lines(row: &[Value], widths: &[f32]) -> usize {
 ///
 /// Rows here are the body rows that are complete and fit the columns. A line with too many cells is drawn across the
 /// pane, whatever the columns do, and a row that is still arriving says something else a moment later.
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "the transcript starts using it with the next change"
-    )
-)]
 pub(super) struct Sizing {
     heading: Vec<Value>,
     rows: Vec<Vec<Value>>,
@@ -451,13 +437,6 @@ pub(super) struct Sizing {
     scores: Vec<Score>,
 }
 
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "the transcript starts using it with the next change"
-    )
-)]
 impl Sizing {
     /// A table of which only the heading has arrived.
     pub(super) fn new(heading: Vec<Value>) -> Self {
@@ -671,7 +650,7 @@ fn lowest(heights: [usize; 3]) -> (usize, usize) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// A cell in which every character is one cell wide.
@@ -803,6 +782,16 @@ mod tests {
         );
     }
 
+    /// The widths by the first rows alone, padding included, in a pane with `room` for them.
+    fn fit(columns: &[Column], room: f32) -> Vec<f32> {
+        let allocation = Allocation {
+            choice: Choice::FirstRows,
+            columns: columns.to_vec(),
+            longest: Vec::new(),
+        };
+        allocation.widths(room)
+    }
+
     fn columns(rows: &[&[&str]]) -> Vec<Column> {
         (0..rows[0].len())
             .map(|index| {
@@ -930,7 +919,7 @@ mod tests {
     /// The table that later rows made hard to read: three short names, then four long ones. The other columns say in
     /// their first rows what they need. Its values are 7, 21, 32 and 82 wide in those, and the names 29 from the sixth
     /// row on.
-    const WORKERS: [[&str; 4]; 10] = [
+    pub(in crate::direct_agent) const WORKERS: [[&str; 4]; 10] = [
         ["Worker", "Plan", "On plan for", "State"],
         [
             "w-north",
@@ -1143,6 +1132,17 @@ mod tests {
             sizing.push(values(row.as_ref()));
         }
         sizing
+    }
+
+    /// The columns [`WORKERS`] has once it is complete, padding included, in a pane with `room` for them, and how many
+    /// lines each of its rows takes then. For comparing with what the app draws.
+    pub(in crate::direct_agent) fn settled_workers(room: f32) -> (Vec<f32>, Vec<usize>) {
+        let mut table = sizing(&WORKERS);
+        table.settle(room);
+        let widths = table.widths(room);
+        let rows = WORKERS.iter().map(|row| lines(&values(row), &widths));
+        let rows = rows.collect();
+        (widths, rows)
     }
 
     /// The columns' widths without their padding.

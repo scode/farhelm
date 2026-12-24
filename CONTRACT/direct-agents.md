@@ -106,14 +106,21 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 - R-PW8TS: Only assistant replies render pipe tables. Require a complete matching header and delimiter in one quote
   context outside code, never joining across blocks or gaps. Keep streaming tails visible, absent trailing values empty
   and surplus rows literal. A completed pipe-free line ends the table. Keep aligned columns at every width, wrapping
-  within cells first. Pan all columns together per table by deliberate horizontal gesture, Shift+wheel, draggable
-  scrollbar or keyboard. Show where more remains. Vertical input always scrolls the transcript as over prose, even over
-  the rail. What is left of a table's pan never moves another table or the transcript (when a pan ends is in detail).
-  Keep one accessible and selectable header, with values in reading order and column context. Pin it to the top of the
-  view while the table's rows scroll by, unless it is taller than a quarter of the view. It yields to the table end
-  without taking space, hiding actions or changing how far the wheel moves the transcript. The page keys go less far
-  where they have to, so that no row passes behind it or the scrollbar unseen, and a drag onto it from elsewhere selects
-  only to the first row below it.
+  within cells first. Start column widths from the header and first complete rows and refine them as later complete
+  valid rows arrive, using spare space first, moving live only for a material height improvement without introducing
+  horizontal pan from a late long value alone (a genuinely wider unbroken glyph still bypasses the live-move gate and
+  cooldown), pausing automatic moves across all tables in the transcript during a selection drag or link press and on
+  that table during a scrollbar drag or table pan (including momentum) until end, cancellation or focus loss (explicit
+  pane resize or text-size changes refit immediately, holding the active allocation strategy across an oscillating
+  resize drag until rest), and solving once when the table closes (never on silence or across a gap) so live streaming
+  and replay match at the same settled width. Pan all columns together per table by deliberate horizontal gesture,
+  Shift+wheel, draggable scrollbar or keyboard. Show where more remains. Vertical input always scrolls the transcript as
+  over prose, even over the rail. What is left of a table's pan never moves another table or the transcript (when a pan
+  ends is in detail). Keep one accessible and selectable header, with values in reading order and column context. Pin it
+  to the top of the view while the table's rows scroll by, unless it is taller than a quarter of the view. It yields to
+  the table end without taking space, hiding actions or changing how far the wheel moves the transcript. The page keys
+  go less far where they have to, so that no row passes behind it or the scrollbar unseen, and a drag onto it from
+  elsewhere selects only to the first row below it.
 - R-TVR0D: Every piece of host or agent text in the surface, controls and transcript alike, is escaped (R-07RYQ).
 - R-Q52B9: A directly integrated agent's transcript and prompt editor draw at the terminal text size and step with it.
   Transcript times, stats, quiet notices and the values on the prompt strip are one point smaller, down to the smallest
@@ -744,12 +751,33 @@ and turn them into a table once the delimiter is complete. A blank line, the sta
 without a pipe ends the table. A row's missing trailing values are empty. A row with more cells than the header stays as
 the agent wrote it, over the whole width of the pane, and the table goes on after it.
 
-Keep the columns aligned at every pane width. Values wrap within their cells first. Once the columns can't get any
-narrower, pan all of them together, each table on its own. A deliberate horizontal gesture, Shift+wheel, a draggable
-scrollbar and the keyboard (R-W4PPP) all pan it, and marks show on which side more remains. Vertical input always
-scrolls the transcript as it does over prose, even over the scrollbar. What is left of a table's pan never pans another
-table and never scrolls the transcript. A pause, a moved pointer or a turn up or down ends the pan, and what comes after
-counts as a new gesture. A sideways gesture that began outside a wide table isn't told apart from a new one either.
+Keep the columns aligned at every pane width. Values wrap within their cells first.
+
+The header and the first three complete body rows decide what kind of column each one is: how narrow it can get and how
+much of the spare room it takes. Later complete rows refine the widths. A last line that is still arriving, a cell the
+row leaves out and a surplus row say nothing about them. Use room that no column needs first. While rows can still come,
+move the columns only for a clearly shorter table or new row, ever more rarely as the table grows, and once for rows
+that arrive together. A late long value alone never makes a table wider than the pane. A wider character that can't be
+broken still widens its column at once, however recently the columns moved.
+
+Hold these moves back while the user holds on to something: in every table while rows are being selected or a link is
+pressed, and in a table while its scrollbar is dragged or it is being panned, momentum included. Make up for them when
+that ends, is cancelled or the window loses focus, if the table is still there, at the width it has by then. A resized
+pane or another text size refits the columns at once and keeps the pan within the table. While an edge is dragged back
+and forth, share the room the same way throughout and settle once it rests. A complete table has the same columns each
+time the pane settles at the same width.
+
+Once a table can't grow any more, choose its columns once more from all its rows, whatever they were before, so that a
+reply that streamed in and the same reply replayed look the same. That includes a last row without a line break at the
+end of the reply, on cancellation or before an output gap, also when the turn goes on. A pause in the output completes
+nothing.
+
+Once the columns can't get any narrower, pan all of them together, each table on its own. A deliberate horizontal
+gesture, Shift+wheel, a draggable scrollbar and the keyboard (R-W4PPP) all pan it, and marks show on which side more
+remains. Vertical input always scrolls the transcript as it does over prose, even over the scrollbar. What is left of a
+table's pan never pans another table and never scrolls the transcript. A pause, a moved pointer or a turn up or down
+ends the pan, and what comes after counts as a new gesture. A sideways gesture that began outside a wide table isn't
+told apart from a new one either.
 
 A table has one header, which assistive technology and the selection both see once. Each value is read in reading order
 with its column's title, also while it is outside the view. While rows of the table are in view, its header is pinned to
@@ -771,6 +799,16 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_link_behind_the_
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::paging_skips_no_row_behind_a_heading_or_scrollbar,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_drag_onto_a_pinned_heading_ends_below_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::the_first_rows_settle_the_columns,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_column_of_later_long_names_gets_its_room,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::rows_are_as_tall_as_they_were_counted,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_complete_table_looks_the_same_however_it_came,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::columns_hold_still_under_a_press,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::columns_hold_still_while_their_table_pans,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_drag_holds_the_columns_until_it_ends,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_dragged_pane_edge_settles_at_rest,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_changed_text_size_or_width_leaves_no_old_layout_behind,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_shrinking_table_disturbs_nothing_below,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::only_what_a_row_says_sizes_its_columns,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_table_is_open_until_its_reply_is_over,
 test:crates/gui/farhelm-gui/src/direct_agent/table.rs::a_header_and_its_delimiter_start_a_table,
 test:crates/gui/farhelm-gui/src/direct_agent/table.rs::a_near_miss_stays_prose,
@@ -779,6 +817,11 @@ test:crates/gui/farhelm-gui/src/direct_agent/table.rs::a_row_reports_the_cells_i
 test:crates/gui/farhelm-gui/src/direct_agent/table.rs::every_prefix_of_a_reply_reads_like_its_start,
 test:crates/gui/farhelm-gui/src/direct_agent/table.rs::the_last_line_counts_once_the_reply_has_ended,
 test:crates/gui/farhelm-gui/src/direct_agent/columns.rs::the_columns_share_a_pane_as_in_the_approved_study,
+test:crates/gui/farhelm-gui/src/direct_agent/columns.rs::repeated_long_names_get_their_room,
+test:crates/gui/farhelm-gui/src/direct_agent/columns.rs::a_complete_table_is_never_taller_than_its_first_fit,
+test:crates/gui/farhelm-gui/src/direct_agent/columns.rs::a_few_long_values_leave_the_others_readable,
+test:crates/gui/farhelm-gui/src/direct_agent/columns.rs::a_growing_table_moves_ever_more_rarely,
+test:crates/gui/farhelm-gui/src/direct_agent/columns.rs::a_wide_character_never_waits,
 test:crates/gui/farhelm-gui/src/direct_agent/pan.rs::scrolling_past_a_table_never_pans_it,
 test:crates/gui/farhelm-gui/src/direct_agent/pan.rs::momentum_stays_with_its_table, review
 

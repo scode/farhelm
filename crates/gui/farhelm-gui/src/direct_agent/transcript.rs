@@ -662,10 +662,25 @@ pub(super) struct TableRows {
     /// Its rows in [`Layout::rows`]: the heading, then the body.
     pub(super) rows: Range<usize>,
     pub(super) columns: Vec<Align>,
-    /// Nothing can be added to it any more.
+    /// It is all here.
     pub(super) complete: bool,
+    /// More of it can still come. A table that lost output cut off does not grow any more, but nobody knows whether it
+    /// is complete.
+    pub(super) growing: bool,
     /// Its last row can still change.
     pub(super) arriving: bool,
+}
+
+/// What is known about the end of a reply ([`Transcript::reply_end`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReplyEnd {
+    /// It can still grow.
+    Open,
+    /// Output was lost right after it. Whatever comes next is another reply, so it doesn't grow any more, but its last
+    /// line may be only the start of what the agent wrote.
+    Cut,
+    /// It is all there, so a last line without a line break is a whole line.
+    Over,
 }
 
 /// A layout as it is being built.
@@ -2160,11 +2175,10 @@ impl Transcript {
         count
     }
 
-    /// Whether the reply at `index` is known to be all there, so that a last line without a line break is a whole line.
-    /// Any later item says so, an interrupted turn's end included. Lost output doesn't, whether it left a gap or only
-    /// the notice about it, since the rest of the reply may have been in it. Nor does a snapshot's end, which is just
-    /// where the stream was when it was taken.
-    fn reply_ended(&self, index: usize) -> bool {
+    /// How the reply at `index` ends, as far as is known. Any later item says that it is over, an interrupted turn's
+    /// end included. Lost output doesn't, whether it left a gap or only the notice about it, since the rest of the
+    /// reply may have been in it. Nor does a snapshot's end, which is just where the stream was when it was taken.
+    fn reply_end(&self, index: usize) -> ReplyEnd {
         match self.items.get(index + 1) {
             Some(
                 Item::Gap { .. }
@@ -2172,9 +2186,10 @@ impl Transcript {
                     kind: NoticeKind::OutputLost,
                     ..
                 },
-            ) => false,
-            Some(_) => true,
-            None => self.closed(),
+            ) => ReplyEnd::Cut,
+            Some(_) => ReplyEnd::Over,
+            None if self.closed() => ReplyEnd::Over,
+            None => ReplyEnd::Open,
         }
     }
 
@@ -2266,8 +2281,8 @@ impl Transcript {
                 observed_at_ms,
             } => {
                 let first = rows.len();
-                let ended = self.reply_ended(index);
-                let pending = reply_into(rows, text, &self.folds, ended, occurrence, tables);
+                let end = self.reply_end(index);
+                let pending = reply_into(rows, text, &self.folds, end, occurrence, tables);
                 tables.pending = pending && index + 1 == self.items.len();
                 // The trailing reply can still grow while the turn is open. A subsequent item seals
                 // that block even if a background command keeps the turn alive. A fence alone draws
@@ -2989,17 +3004,17 @@ struct Tables {
 /// (three backticks, after any indent) opens or closes a code block and is not drawn. An unclosed block
 /// runs to the end of its enclosing quote or, outside a quote, the end of the reply.
 ///
-/// Its tables go into `tables`. `ended` is [`Transcript::reply_ended`]'s answer. Returns whether the last row may still
+/// Its tables go into `tables`. `end` is [`Transcript::reply_end`]'s answer. Returns whether the last row may still
 /// become a table's delimiter.
 fn reply_into(
     rows: &mut Vec<Row>,
     text: &str,
     folds: &HashMap<FoldKey, bool>,
-    ended: bool,
+    end: ReplyEnd,
     occurrence: u64,
     tables: &mut Tables,
 ) -> bool {
-    let found = table::find(text, ended);
+    let found = table::find(text, end == ReplyEnd::Over);
     let mut coming = found.tables.iter().peekable();
     let mut blocks = ReplyBlocks::default();
     let mut first = true;
@@ -3023,6 +3038,7 @@ fn reply_into(
         };
         let mut row = if let Some(table) = table {
             if within == Some(0) {
+                let growing = !table.complete && end == ReplyEnd::Open;
                 tables.found.push(TableRows {
                     id: TableId {
                         occurrence,
@@ -3032,7 +3048,8 @@ fn reply_into(
                     rows: rows.len()..rows.len() + table.lines.len() - 1,
                     columns: table.columns.clone(),
                     complete: table.complete,
-                    arriving: !table.complete && table.lines.end == text.split('\n').count(),
+                    growing,
+                    arriving: growing && table.lines.end == text.split('\n').count(),
                 });
             }
             // As in `layout_lines`, a `\r` goes only with the `\n` right after it. One that ends the text is shown.
@@ -6255,7 +6272,7 @@ mod tests {
             &mut rows,
             "> > *one* and _two_ **[link](notes/a.md)**\nsnake_case and 2 * 3 * 4\n[title](a \"b\") ![image](a) [a [b](c)](d)\n[open](https://one.example/*x*\n```\n> *quoted* [label](dest)\n```",
             &HashMap::new(),
-            true,
+            ReplyEnd::Over,
             0,
             &mut Tables::default(),
         );
@@ -6393,7 +6410,7 @@ mod tests {
             &mut rows,
             "> ```\n> **code**\nThe range [0, 10) is **half-open**, see `len`",
             &HashMap::new(),
-            true,
+            ReplyEnd::Over,
             0,
             &mut Tables::default(),
         );
@@ -6943,7 +6960,7 @@ mod tests {
         assert_ne!(first.id, second.id);
         for table in [first, second] {
             assert_eq!(table.columns, [Align::Left, Align::Center]);
-            assert!(table.complete && !table.arriving);
+            assert!(table.complete && !table.growing && !table.arriving);
             let rows = &layout.rows[table.rows.clone()];
             assert_eq!(
                 rows.iter().map(cells).collect::<Vec<_>>(),
@@ -6994,19 +7011,20 @@ mod tests {
         }
     }
 
-    /// The columns' widths are settled by the first rows that are all there, and Copy table waits for the last one, so
-    /// both depend on knowing what can still change.
+    /// Every row counts toward the columns' widths once it can't change any more, their final choice waits until the
+    /// table can't, and Copy table until it is all there. So all three depend on knowing what can still come.
     ///
-    /// Specified: a table at the end of a reply is open, and its last line arriving, until a later item or the agent's
-    /// end shows that the reply is over. A gap in the output doesn't, nor a notice that output was lost, because the rest
-    /// of the line can have been in it. An unfinished delimiter is pending only as the transcript's last row.
+    /// Specified: a table at the end of a reply is growing, and its last line arriving, until something comes after the
+    /// reply. A later item shows that the table is complete too. A gap in the output doesn't, nor a notice that output
+    /// was lost, because the rest of the table can have been in it. An unfinished delimiter is pending only as the
+    /// transcript's last row.
     #[test]
     fn a_table_is_open_until_its_reply_is_over() {
         let state = |transcript: &Transcript| {
             let layout = transcript.layout();
             let table = layout.tables.first();
             (
-                table.map(|table| (table.complete, table.arriving)),
+                table.map(|table| (table.complete, table.growing, table.arriving)),
                 layout.pending,
             )
         };
@@ -7019,14 +7037,14 @@ mod tests {
             kind: NoticeKind::OutputLost,
             text: "lost".into(),
         };
-        let open = (false, true);
-        for (next, after) in [(later, (true, false)), (gap, open), (lost, open)] {
+        let cut = (false, false, false);
+        for (next, after) in [(later, (true, false, false)), (gap, cut), (lost, cut)] {
             let mut transcript = Transcript::default();
             transcript.apply(snapshot(vec![said("| A |\n|--")]));
             assert_eq!(state(&transcript), (None, true));
             for more in ["-|\n| 1", " |"] {
                 transcript.apply(said(more));
-                assert_eq!(state(&transcript), (Some((false, true)), false));
+                assert_eq!(state(&transcript), (Some((false, true, true)), false));
             }
             transcript.apply(next);
             assert_eq!(state(&transcript), (Some(after), false));
