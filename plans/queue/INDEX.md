@@ -4,4 +4,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [complete] `sandbox-template-places.md` — Treat the Tensorlake account and container hosts alike as places in templates, remembered defaults and launch checks, and tell agents which flag a container-only recipe needs. (after `sandbox-launcher-polish.md`)
 - [in-flight 654af4] `require-systemd-linux.md` — Refuse to start or restart a session or open a terminal tab on Linux without a working systemd user manager. (after `failed-create-keeps-session.md`)
-- [complete] `settings-links-at-control.md` — Put a button beside messages that name a setting, which opens Settings at that control. (after `sandbox-launcher-polish.md`)
+- [landing 84166e] `settings-links-at-control.md` — Put a button beside messages that name a setting, which opens Settings at that control. (after `sandbox-launcher-polish.md`)
