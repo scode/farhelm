@@ -2,7 +2,7 @@
 kind: fixed
 ---
 
-If a Guarded Antigravity (ACP) session loses some of the agent's output while `/clear` is setting up the new
+If a Guarded Antigravity (ACP) session loses some of the agent's output at any point while `/clear` is setting up the new
 conversation, the session now shows an error, takes no more prompts and drops the ones waiting for that conversation.
 Before, it could send them after the agent had left Guarded, if the lost output was what said so.
 

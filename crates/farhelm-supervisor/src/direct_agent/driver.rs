@@ -426,7 +426,8 @@ pub(crate) trait DirectAgentDriver: Send {
     ) -> Result<(), String>;
     /// Output was lost (an `OutputGap`): whatever the driver was waiting
     /// for may have gone with it, unless the request it waits for has not
-    /// reached the agent yet. A driver may also run this for a dropped
+    /// reached the agent yet. Anything the agent said unasked may have gone
+    /// too, whatever was still unsent. A driver may also run this for a dropped
     /// stdout line it cannot rule out ([`Self::on_dropped`]). `unsent`
     /// lists the kinds of the messages that wait to be handed to this
     /// connection, oldest first, together with any an earlier connection
@@ -434,9 +435,10 @@ pub(crate) trait DirectAgentDriver: Send {
     /// unwritten through all of the lost output: the agent never saw those
     /// before the lost output was produced, so no answer to them can have
     /// been in it.
-    /// `plan` is the run's launch plan, as for [`Self::on_input`]: a gap
-    /// that cuts a Guarded clear's setup short, once the new conversation
-    /// has opened, fails the run (R-3CZP5).
+    /// `plan` is the run's launch plan, as for [`Self::on_input`]: any gap
+    /// between a Guarded clear's new conversation opening and its setup
+    /// finishing fails the run, even if `unsent` holds the setup step it
+    /// waits for (R-3CZP5, R-BWGME).
     fn on_gap(
         &mut self,
         unsent: &[OutboundKind],

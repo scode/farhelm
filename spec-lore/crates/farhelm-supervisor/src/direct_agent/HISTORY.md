@@ -409,6 +409,12 @@ cited rule; nothing here is a current rule.
   for it, if the agent had reported an asking mode before the loss. The lost output could have held a refused switch or
   a change to a mode that does not ask, so that report proved nothing about the mode the prompts would run in. The
   maintainer confirmed failing the run during triage of `trailing-guarded-clear-gap-releases-prompts`.
+- 2026-12-24 (R-BWGME, R-3CZP5): A Guarded clear now also fails when output is lost before its next setup step reached
+  the agent. The 2026-12-22 change left such a clear waiting, on the reasoning that the lost output could not hold the
+  answer to a step the agent had not seen. It could hold a report that the agent left its asking mode, and the answer to
+  a model or effort step need not name the mode, so the held prompts could still go out on the old report. The rule
+  covers Guarded's own switch too, whose answer would name the mode, because one rule for the whole setup is simpler.
+  The maintainer confirmed the new text of both rules word for word at planning; source: plan guarded-clear-any-loss.
 
 ## Sent recordings
 

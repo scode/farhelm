@@ -1802,10 +1802,6 @@ consequences.
   fresh Enter on a refused answer retries at once, without the wait for the refusal to be shown that #5941 added
   (`R-VMEW7`).
 
-- [`trailing-guarded-clear-trusts-mode-before-gap.md`](trailing-guarded-clear-trusts-mode-before-gap.md) —
-  `clear_cut_short` (`direct_agent/acp.rs:4800`) lets a Guarded `/clear` go on when output is lost before its model or
-  effort step is sent, so a held prompt can go out on a permission mode reported before the loss.
-
 - [`trailing-upgraded-checkpoint-keeps-misread-approval-details.md`](trailing-upgraded-checkpoint-keeps-misread-approval-details.md)
   — `restore` (`direct_agent/acp.rs:1514`) trusts tool details saved before #5959 and #5963 fixed how they are read, so
   a question carried across the update can still show a wrong edit or an older command.

@@ -248,7 +248,18 @@ pub(crate) fn mid_turn_core() -> Core {
 /// switch to Guarded's `auto` is out and unwritten, the step carrying the
 /// model `pro` waits behind it (resolved only when due), and a prompt sent
 /// meanwhile is held.
+///
+/// The golden checkpoints are encoded from this core, so its messages, IDs
+/// and positions must not change.
 pub(crate) fn clearing_core(configuring: bool) -> Core {
+    clearing_core_of(true, configuring)
+}
+
+/// [`clearing_core`] for a launch that is Guarded only if `guarded`. A
+/// launch that is not has no mode switch, at the start or in the clear: with
+/// `configuring` true, the step that is out and unwritten is the one
+/// carrying the model `pro`, with nothing behind it.
+pub(crate) fn clearing_core_of(guarded: bool, configuring: bool) -> Core {
     let (driver, protocol) = new_driver(
         AgentKind::AntigravityAcp,
         crate::direct_agent::TEST_RUN_TAG,
@@ -259,6 +270,7 @@ pub(crate) fn clearing_core(configuring: bool) -> Core {
         LaunchPlan {
             conversation: None,
             effort: None,
+            guarded,
             ..fixture_plan()
         },
         protocol,
@@ -267,21 +279,27 @@ pub(crate) fn clearing_core(configuring: bool) -> Core {
     );
     core.begin(1_000);
     // initialize (0), session/new (1), Guarded (2), the model (3), the
-    // initial prompt (4).
+    // initial prompt (4). Without Guarded, each later ID is one lower.
+    let model_id = if guarded { 3 } else { 2 };
+    let guarded_reply = guarded.then(|| {
+        json!({ "jsonrpc": "2.0", "id": 2, "result": { "configOptions": fixture_options("auto") } })
+    });
     for (message, at) in [
         json!({ "jsonrpc": "2.0", "id": 0, "result": { "protocolVersion": 1,
             "agentCapabilities": { "loadSession": true,
                                    "sessionCapabilities": { "resume": {} } } } }),
         json!({ "jsonrpc": "2.0", "id": 1, "result": { "sessionId": "conv-1",
             "configOptions": fixture_options("default") } }),
-        json!({ "jsonrpc": "2.0", "id": 2, "result": { "configOptions": fixture_options("auto") } }),
-        json!({ "jsonrpc": "2.0", "id": 3, "result": {} }),
+    ]
+    .into_iter()
+    .chain(guarded_reply)
+    .chain([
+        json!({ "jsonrpc": "2.0", "id": model_id, "result": {} }),
         json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "sessionId": "conv-1",
             "update": { "sessionUpdate": "agent_message_chunk",
                         "content": { "type": "text", "text": "I fixed the build." } } } }),
-        json!({ "jsonrpc": "2.0", "id": 4, "result": { "stopReason": "end_turn" } }),
-    ]
-    .into_iter()
+        json!({ "jsonrpc": "2.0", "id": model_id + 1, "result": { "stopReason": "end_turn" } }),
+    ])
     .zip(1_001..)
     {
         stdout(&mut core, &line(message), at);
@@ -304,7 +322,7 @@ pub(crate) fn clearing_core(configuring: bool) -> Core {
         stdout(
             &mut core,
             &line(
-                json!({ "jsonrpc": "2.0", "id": 5, "result": { "sessionId": "conv-2",
+                json!({ "jsonrpc": "2.0", "id": model_id + 2, "result": { "sessionId": "conv-2",
                 "configOptions": fixture_options("default") } }),
             ),
             1_011,
