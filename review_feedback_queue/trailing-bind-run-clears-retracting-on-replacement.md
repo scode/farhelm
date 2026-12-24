@@ -77,3 +77,28 @@ note. Naming a prompt the supervisor also names is harmless.
 Moved from `other` to `highest`. The bucket rests on a submitted prompt's text being lost with no copy. If the exemption
 for something the user can recreate in a moment covers prompts, it is `high`. One reviewer suggested each of those, and
 an independent check found it ambiguous, so the higher bucket is recorded.
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer records `gui-direct-view-1/f2`, `gui-direct-tests-1/f2`.
+
+From the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631`. Source and contract analysis only; line
+numbers are at that commit.
+
+Still present, now at `direct_agent/view.rs:3345`. New points:
+
+- This window's own Restart is enough. `restart::begin` (`crates/gui/farhelm-gui/src/session_list/restart.rs:439-453`)
+  looks at the row's offer and status and at Skip session confirmations, never at the pane's unsettled work, and the
+  header calls it directly (`session_pane/header.rs:763`). Its question for a working agent (`restart.rs:399-400`) does
+  not mention a prompt being taken back.
+- A snapshot whose run is `Unknown` also counts as a replacement (`view.rs:3338-3344`), so the prompt is lost there too
+  if the host had taken it back.
+- `R-DBDAA` says that a cut-off take-back found neither held nor in the transcript comes back or "is named", with no
+  exception for a replacement run. `settle_stale` does that for the same run and for a closed one.
+- The recovery warning about unsaved take-backs (`runtime.rs:1611-1621`) is for a rebuild of the same run and names no
+  prompt.
+
+Tests: `a_replacement_run_accounts_for_each_cut_off_prompt_by_id` (`tests.rs:2608-2838`) presses Escape only after the
+replacement. `a_restart_names_each_prompt_its_run_still_held`
+(`crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs:2026`) builds its `CarriedRun` by hand and has no
+take-back.

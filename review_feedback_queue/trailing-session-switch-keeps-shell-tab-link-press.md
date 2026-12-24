@@ -57,3 +57,38 @@ holding submitted work, a shell tab chosen, and the selection moved to another s
 
 Fix: in `park`, also call `tab_hidden` on `set.read(cx).shown()` when there is one. Drawing the terminal again clears
 its hidden flag.
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer records `gui-session-pane-3/f8`, `gui-session-pane-4/f6`.
+
+### The unfinished drag overwrites the clipboard, and key presses do arrive while the button is held
+
+Reviewed commit: 4e37eb7dfda23b360aa77897bab84c00336c7631. Confidence: confirmed by source; not executed.
+
+The selection drag that survives parking has its own consequence. The parked terminal is not painted, so it never sees
+the release. On return, the first mouse move with no button held reaches `AttachedTerminal::drag_moved`
+(`crates/gui/farhelm-gui/src/terminal/attached.rs:4332`), which calls `end_selection(None)` (`:4413`), and that writes
+the abandoned selection to the clipboard over whatever the user copied since. If the pointer was past the grid's edge,
+`schedule_drag_scroll` (`:4377`) also re-arms itself every 50 ms and keeps scrolling the hidden tab for as long as it is
+parked. R-DVRZ1 (`crates/gui/farhelm-gui/src/terminal/INTERNALS.md`) says hiding a tab cancels pending link presses and
+drags in progress, and that a canceled drag "ends uncopied and its highlight goes". R-CZFGC
+(`crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md`) says that what the user started in a parked set carries on out
+of view, but its examples finish on their own, which a drag cannot.
+
+Route: hold a drag in the shell tab, open the quick switcher by its shortcut, choose another session with Enter,
+release, copy something, return, move the mouse. `quick_switcher::open`
+(`crates/gui/farhelm-gui/src/session_list/quick_switcher.rs:384`) refuses for an open dialog or menu, not for a held
+mouse button. A quick launch whose shortcut was pressed during the drag could also switch sessions when it succeeds.
+
+This bears on what would lower the bucket: key presses do reach the app while a mouse button is down. GPUI's
+`Window::dispatch_key_event` (`vendor/gpui/src/window.rs:7249`), Farhelm's interceptor
+(`crates/gui/farhelm-gui/src/actions.rs`), the X11 KeyPress arm
+(`vendor/gpui_platform_linux/src/linux/x11/client.rs:1156`) and the part of macOS's `handle_key_event` that was read
+(`vendor/gpui_platform_macos/src/window.rs:2997`) check no mouse state. The link press still needs the button to be held
+until the user returns: a move beyond the click jitter or any new press drops it.
+
+The tab-switch tests `a_tab_switch_cancels_a_terminal_link_press` and
+`a_tab_switch_copies_a_word_double_clicked_and_still_held` (`crates/gui/farhelm-gui/src/terminal/set/tests.rs:6975`,
+`:7026`) do not cover parking. The fix is the one above, preferably as one `TerminalSet` method that hides whatever the
+set shows, so that a double-clicked word is still copied as on a tab switch.

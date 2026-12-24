@@ -79,3 +79,15 @@ through `status()` or `reading()` until adoption.
 
 The reviewer suggested `other`, because the user had just asked to delete this session and the agent's own files are not
 shown to be lost. The item keeps `highest` for the reasons above.
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer record `sup-core-direct-3/l3`.
+
+The trigger through a failed Delete does not need a store that rejects writes. At
+`4e37eb7dfda23b360aa77897bab84c00336c7631` (from reading the source), `commit_direct_conversation` is called from the
+ticker (`service/ticker.rs:1243`), Restart (`core.rs:13333`) and `check_bulk_replace` (`core.rs:14615`), but not from an
+ordinary Delete. So a conversation the agent named since the last ticker pass is also unsaved when Delete closes the
+runtime. If Delete then fails at a later step (removing launch files, quarantining uploads, removing the row), that
+conversation is forgotten in the same way. A second possible fix is to save the conversation before Delete closes the
+runtime.

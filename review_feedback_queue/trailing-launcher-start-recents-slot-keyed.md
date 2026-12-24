@@ -60,3 +60,28 @@ Trailing code review of `ed4d8a9e425a8ac22f1a643d9286606d8dddab8b..eb65f30ac97ac
 
 - `retired-cursor-and-experimental-labels/l2` (finding), group `retired-cursor-and-experimental-labels`, findings log
   line 9
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer records `gui-launcher-search-1/f4`, `gui-launcher-search-2/f1`.
+
+Found again in a whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631`, from source only. Two reviewers
+suggested `other`, because a click only fills the form and Enter is not affected (the highlight follows `SetupSource`).
+
+Another route: open New while the chosen host's history has answered but the separately read new-environment history has
+not. That answer is merged into the same list (`view/recents.rs:222-253`, `view/history.rs:308-322`) and can insert or
+reorder rows. A draft edit that re-filters the rows changes them too.
+
+The stale-choice check cannot catch this. The handler captures the key of the row drawn last, so `take_start_choice`
+(`start.rs:113-135`) compares a live key with the live rows and finds it.
+
+The GPUI premise was checked in the vendored source: the pending press is kept in element state looked up by the global
+element id (`vendor/gpui/src/window.rs:5476-5493`, `vendor/gpui/src/elements/div.rs:3110-3134`), and the release takes
+it from there (`div.rs:3260-3262`), so a row drawn under the old id inherits the press.
+
+Possible cover that does not fit: R-NX2GG accepts using a control the screen still shows after its target changed, but
+here the click acts on a different setup from the one pressed. R-2J825 is about moves by two input means between
+controls.
+
+Test gap: `clicking_a_withdrawn_empty_pane_recent_warns` (`recents_view_tests.rs:710-725`) clicks before any redraw. Add
+a press, reorder, release test for a recent row.

@@ -76,3 +76,50 @@ Fix: push every `before_clear` prompt's text to `cleared`, and count the others 
 Moved from `other` to `highest`. The bucket rests on a submitted prompt's text being lost with no copy. If the exemption
 for something the user can recreate in a moment covers prompts, it is `high`. It loses several prompts silently, like
 `trailing-closed-run-discards-later-in-flight-prompts.md`, and the two should share a bucket.
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer record `gui-direct-tests-1/f6`.
+
+From the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631`. Source and contract analysis only; line
+numbers are at that commit.
+
+The next send removes even the named prompt's last trace: `send_prompt` sets `uncertain_before_clear` to `None`
+(`direct_agent/view.rs:3969`), and `settle_cut_off` (`view.rs:3300-3326`) never pushed that prompt to `cleared`. Until
+then the note is one line cut at the pane's edge (`clear_notes`, `view.rs:8606-8628`), so the text of a long prompt is
+never shown whole. `clear_leaves_a_missing_send_out_of_an_empty_editor` (`tests.rs:16738-16773`) asserts that the note
+is gone after the next send and a reconnect.
+
+Possible cover for the note's removal only: `R-CZFGC` says that a note on a run that can take prompts "stays until the
+user's next send". It gives no reason, and it does not say that the text goes with the note.
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer records `gui-direct-view-1/f1`, `gui-direct-view-3/l3`, `gui-direct-tests-1/f4`,
+`gui-direct-tests-4/f1`, `gui-direct-tests-6/f1`.
+
+From the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631`. Source and contract analysis only; line
+numbers are at that commit.
+
+Still present in `settle_cut_off` (`direct_agent/view.rs:3300-3326`). Five reviewers recorded it independently. New
+points:
+
+- A single prompt is lost too. The first prompt is not pushed to `cleared` either. The note holds only its first
+  non-blank line (`with_prompt`), drawn cut to one row (`clear_notes`, `view.rs:8604-8628`). `drafts::note_sent` keeps
+  the text, but only the command-name lookup reads it; no control offers it.
+- `uncertain_before_clear` is one `Option`, so a later reattach that finds another such prompt overwrites a note still
+  up.
+- A closed run loses them the same way, since `settle_stale` calls `settle_cut_off` before its closed-run branch.
+- The doc of `names_unsent_work` (`view.rs:2517-2530`) says that the surface stays parked so that such a prompt is
+  "still named, and still in the prompt history". For these prompts the second half is untrue, so `R-CZFGC` parks the
+  surface for a copy it does not hold.
+- The host does not name them. `DiscardCounts::notice` (`crates/farhelm-supervisor/src/direct_agent/acp.rs:1386-1398`)
+  gives only a count, and only for prompts it had queued. If the inputs never reached the host, `/clear` did not run
+  either, so the user's command did not discard them.
+- `R-QHC43` also speaks of each such prompt: "if a reconnect leaves it unaccounted for, the app names it as uncertain
+  and leaves it out of the editor".
+
+Tests that send only one prompt before `/clear`: `tests.rs:16712`, `:16740`, `:16784`, `:16812`, `:16838`, and
+`an_uncertain_send_before_clear_keeps_the_parked_surface` (`crates/gui/farhelm-gui/src/terminal/set/tests.rs:6661`).
+
+Fix, beyond the above: join a note already up, and state in `R-A70GF` what happens to several sends and to their text.

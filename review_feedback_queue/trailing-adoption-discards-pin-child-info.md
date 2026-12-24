@@ -106,3 +106,22 @@ Trailing code review of `9236782a9d43bff28bef935e336314d2cd6887aa..0acd7fe23bd78
 
 - `supervisor-direct-agent-delivery/f1` (finding), group `supervisor-direct-agent-delivery`, findings log line 6
   (initial record at line 1)
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer records `sup-direct-runtime-3/f4`, `sup-direct-runtime-2/f1`.
+
+Two reviewers of `4e37eb7dfda23b360aa77897bab84c00336c7631` reported this again (from reading the source; serve()'s
+polling gate is at `direct_agent/runtime.rs:4212`). They add:
+
+- A more common consequence: when the pending input finished writing during the pin, the message stays in the record
+  until a later input is acknowledged. If the agent exits first, `end_driver` (`runtime.rs:1417-1432`) warns that the
+  prompt "was not delivered: the agent ended", although the agent received it. The user may send the same work again.
+- What a stuck /clear does: new prompts queue behind it and send nothing, another /clear discards them but asks the
+  agent for nothing (R-BWGME), and Restart refuses while the clear holds a prompt and the agent runs (R-BQ832). The way
+  out is Stop, or a /clear and then Restart.
+- The window is normally a few milliseconds. A child that cannot be read stretches it by up to 10 tries of 20 ms.
+- `resume_deferred_output` does not pin the child, so it is not affected. R-KMFRF says the runtime does not rely on two
+  Infos around a Read, which does not accept this.
+- A runtime test needs a scripted host that answers the first Info with written below accepted and the later ones with
+  them equal.

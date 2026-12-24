@@ -43,3 +43,25 @@ Trailing code review of `ed4d8a9e425a8ac22f1a643d9286606d8dddab8b..eb65f30ac97ac
 `persistent-review`.
 
 - `config-bundle-http/f1` (finding), group `config-bundle-http`, findings log line 1
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer record `helm-client-crate-2/f6`.
+
+### Tests, and a limit on the fix (at `4e37eb7dfda23b360aa77897bab84c00336c7631`)
+
+The defect is still present: `export_config` maps every failure of `write_private_atomically` to `TransferError::File`
+(`crates/farhelm-helm-client/src/transfers.rs:784-787`), whose Display is fixed at `:128`, and Settings puts "Not
+exported: " before it (`crates/gui/farhelm-gui/src/settings/transfer.rs:357`, `reason()` at `:718-728`). A full disk
+therefore reads "Not exported: the file could not be read: No space left on device (os error 28)". `R-0GZCQ`
+(`CONTRACT/global.md`) asks for "a concrete, actionable error".
+
+No test pins the wording. The one Settings test that fails an export,
+`a_failed_export_that_stops_a_close_is_scrolled_into_view`
+(`crates/gui/farhelm-gui/src/settings/transfer_tests.rs:520`), answers `TransferError::Lost` and never checks the line's
+text. In the client, `a_failed_export_leaves_the_destination_alone`
+(`crates/farhelm-helm-client/src/transfers/tests.rs:905`) never reaches the writer.
+
+Do not simply reword the shared variant. The attachment tests pin "the file could not be read: Permission denied"
+(`crates/gui/farhelm-gui/src/terminal/attachments/tests.rs:1130`), which is right for an upload. Use a separate variant
+or wording for a destination that could not be written, with a Settings test on the line's text.

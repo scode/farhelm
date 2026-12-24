@@ -106,3 +106,30 @@ Trailing code review of `f677bd92fbe8e8a2e05117c293808c31e9ce5f61..fca597bcf592c
 `persistent-review`.
 
 - `grok-sup/f1` (finding), group `grok-sup`, findings log line 7
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer record `sup-core-9/f3`.
+
+### Later review: the loss is final after the last turn
+
+A whole-codebase review of `4e37eb7dfda23b360aa77897bab84c00336c7631` reached the same defect independently (source
+only, nothing executed) and adds the following.
+
+Nothing repairs the loss when it follows the last turn. `report_grok_conversation` (`service/core/vendor/grok.rs:228`)
+and Restart's own check (`vendor/grok.rs:38`) are the only places that verify, and Restart is not offered for a binding
+that is not ready. So if Grok's Stop hook is processed while Grok is still saving, or a read fails then, and the user
+exits Grok, Restart stays unavailable although the conversation is saved and intact.
+
+The same errors at Restart keep the offer and ask the user to retry (`vendor/grok.rs:41-47`). Codex has no such loss: a
+Stop on a ready binding returns before any file is read (`vendor/codex.rs:180-186`).
+
+A narrower fix: when the previous binding is ready for the same UUID and path and the new check fails only with a
+retryable error, keep it ready. Restart checks again anyway. No test covers a retryable failure on enrichment of a ready
+selection.
+
+Possible cover to weigh in triage: R-RW2D3 (`CONTRACT/agent-integration.md`) says session tracking for Grok is
+"intentionally partial; gaps there are expected and are not worth raising in code review", and its lost-work exception
+may not apply because the conversation survives and no wrong one is resumed. For read errors and a full disk, R-DCCV6
+(`CONTRACT/global.md`) accepts "losing durable state, such as a Resume offer". Whether Grok writes across both snapshots
+in practice is not established.

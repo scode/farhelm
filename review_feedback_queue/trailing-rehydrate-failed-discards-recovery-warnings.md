@@ -56,3 +56,24 @@ Trailing code review of `eb65f30ac97ace103892d916d4adaabb1ef9858b..fd420b4433d26
 `persistent-review`.
 
 - `supervisor-queue-proto-core/f2` (finding), group `supervisor-queue-proto-core`, findings log line 3
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer records `sup-direct-runtime-3/f2`, `sup-direct-runtime-1/l6`. Bucket raised from `other`
+to `high`: The lost warning is the only sign that a typed prompt is gone, as in
+trailing-reopened-runtime-lost-prompt-unwarned.md (`high`). The existing file is in `other`, and the sequence is narrow
+(a lost connection, then a failed load), so triage may keep `other`.
+
+Still present at `4e37eb7dfda23b360aa77897bab84c00336c7631` (from reading the source; the Failed arm is at
+`direct_agent/runtime.rs:1849-1853`). Two reviewers reported it again and add:
+
+- `Core::notice` copies only checkout notices into `set_aside` (`runtime.rs:1989-2008`), so any other warning given
+  during the replay is discarded as well, not only the ones in `repeat_recovery_warnings`. The fix should re-issue those
+  too, or copy warnings into `set_aside` as checkout notices are.
+- The failed load also resets the viewers, so a viewer that had seen the warning attaches again to a transcript without
+  it.
+- R-650Q4 lists when these warnings are lost: the connection lost again, or a supervisor restart, before a checkpoint
+  holds them. A failed load is not on that list, and the rule should say what happens then.
+- The nearest test, `a_checkout_notice_during_a_load_survives_the_load_failing` (`runtime/tests.rs:1938`), covers only
+  checkout notices.
+- One reviewer suggested high, because the warning is the only sign that a typed prompt is gone.

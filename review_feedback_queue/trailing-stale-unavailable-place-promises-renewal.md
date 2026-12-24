@@ -61,3 +61,33 @@ Trailing code review of `877308969e816e5997d2d477b59a18ad4520edbd..2698b7e7f6220
 `persistent-review`.
 
 - `recipe-place-readiness/f1` (finding), group `recipe-place-readiness`, findings log line 1
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer record `gui-settings-env-3/f4`.
+
+### The row also hides why the host is unavailable
+
+Reviewed commit: 4e37eb7dfda23b360aa77897bab84c00336c7631. Confidence: confirmed from source; not executed.
+
+Fixing the helm's wording leaves a second half in the app. `image_line`
+(`crates/gui/farhelm-gui/src/settings/recipes/places.rs:331`) uses
+`place.reason.as_ref().or(place.unavailable_reason.as_ref())`, so a stale message or a stored failure hides the
+unavailable reason, which then shows only as hover help on the disabled Rebuild button. R-7Y32C
+(`CONTRACT/environments-recipes.md`) lists "any reason it is unavailable" among what each row shows. R-Y8CT1
+(`crates/farhelm-helm/src/environment/CONTRACT.md`) keeps the two apart so that an unavailable row can "still explain
+both its build failure and its artifact freshness", so the row is meant to show the refusal and the other fact. The
+Tensorlake account's row shows both (`crates/gui/farhelm-gui/src/settings/recipes/build.rs`, `SnapshotBuild::new`).
+
+The combination is ordinary: a host with artifacts keeps its line while unavailable (R-JGP9G), and one left unavailable
+for a day reaches the 24-hour limit by itself.
+
+Tests: `an_unavailable_place_explains_its_disabled_rebuild`
+(`crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs`) pins the failure-hides-unavailable half, with the hover
+help carrying the reason (R-S3PE0). `crates/farhelm-helm/src/environment/podman/failure_tests.rs` (around 1088-1103)
+checks that an unavailable place does not promise the previous image. No helm test that was read pairs a stale image
+with an unavailable place.
+
+Fix: show the unavailable reason in the line beside the failure or stale message, as well as dropping the "next launch"
+half in the helm. The same line also puts the stale message before a running preparation, so one change could settle the
+whole order.

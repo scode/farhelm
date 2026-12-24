@@ -60,3 +60,37 @@ Trailing code review of `fca597bcf592c2bdb32b49cc7ac4c7c090312381..ed4d8a9e425a8
 `persistent-review`.
 
 - `acp-failed-and-flags/f1` (finding), group `acp-failed-and-flags`, findings log line 1
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer record `gui-templates-4/f8`.
+
+### What Save stores while the box still shows the raw text
+
+Read at commit `4e37eb7dfda23b360aa77897bab84c00336c7631`, where `Editor::typed` is at
+`crates/gui/farhelm-gui/src/templates/editor.rs:488-502`; source inspection only, not executed. If the user pastes text
+with a hidden character and presses Save without another edit, the character is stored and the box never spelled it out:
+`save()` escapes the boxes through `sync_inputs` only after the write was sent (`editor.rs:823-827`).
+
+What a save accepts:
+
+- A folder, a repository, a model for a built-in agent, custom permission flags and a wrapper prefix have no
+  hidden-character rule in the shared save check.
+- An initial prompt is refused only for control characters (`crates/farhelm-proto/src/launcher.rs`,
+  `check_initial_prompt`), and a template name only for control characters and whitespace.
+- Commands, resume commands and session names are refused at save (`launcher.rs:733-748`).
+
+A saved folder with a hidden character names a different folder. The hint is still on screen at that moment, so this is
+not silent; whether a wrong flag or wrapper value saved this way is a security matter is for triage. The stored text is
+escaped when the template is next opened.
+
+The launcher handles the same event: its `sync_fields` doc says edits resync fields "when a paste introduces an
+invisible character" (`crates/gui/farhelm-gui/src/launcher/view.rs:1283-1285`).
+
+The existing escaping tests (`an_escaped_name_saves_raw_until_replaced`,
+`an_escaped_field_keeps_its_raw_value_until_replaced`, `escaped_custom_words_keep_their_raw_value_until_replaced`,
+`escaped_folder_and_prompt_save_raw_and_a_hidden_suggestion_is_escaped`,
+`read_only_resume_and_session_name_still_refuse_an_unrelated_save`) all start from a stored value; none brings the
+character in by editing. Characters inside ordinary emoji, such as the joiner, trigger the same path, so a long prompt
+can be locked by one. Whether text the user just typed should be locked at all is a wording question for `R-FFS9P`. If
+the lock is ever limited to loaded values, text typed here would never be escaped, so the display needs its own fix.
