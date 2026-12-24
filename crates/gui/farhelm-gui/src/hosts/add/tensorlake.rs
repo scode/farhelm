@@ -12,8 +12,8 @@
 //!   Tensorlake reads it once per opening. Until it answers the body says "Loading Tensorlake settings…"; a failed
 //!   read, or one that could not be sent, shows why with Retry, which reads again.
 //! - **No key, no form.** Without a saved key the body says so and offers "Open Settings → Tensorlake", which opens
-//!   Settings at Tensorlake over Add host. Closing Settings returns focus to that button, and that return reads the
-//!   account again, so a key saved meanwhile brings up the form; the old dialog read its account again when Settings
+//!   Settings at the API key field over Add host. Closing Settings returns focus to that button, and that return reads
+//!   the account again, so a key saved meanwhile brings up the form; the old dialog read its account again when Settings
 //!   closed too. The no-key line stays up while that read is out, so focus stays on the button until the answer; an
 //!   answer with a key moves focus to Name, as the old dialog's remount did, unless the user moved on since Settings
 //!   closed. Focus reaching the button any other way reads nothing.
@@ -75,7 +75,7 @@ use crate::host_text::{self, HostSentence, HostText};
 use crate::hosts::{self, setup};
 use crate::operations::{Command, OpKey, Outcome, Settled, Work};
 use crate::session::{self, ObservingCurrent};
-use crate::settings::{self, RecipeDeparted, RecipeDeparture, RecipeEditor, Section};
+use crate::settings::{self, Link, RecipeDeparted, RecipeDeparture, RecipeEditor};
 use crate::theme;
 
 /// Keep the account route, decoder and diagnostic together. The form and
@@ -665,7 +665,7 @@ impl TensorlakeForm {
         fields
     }
 
-    /// The body without a key saved: why, and the way to Settings → Tensorlake.
+    /// The body without a key saved: why, and the way to the key field in Settings → Tensorlake.
     fn no_key(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let palette = theme::palette(cx);
         let form = cx.weak_entity();
@@ -685,7 +685,8 @@ impl TensorlakeForm {
                     .focus(&self.open_settings)
                     .on_click(move |_, window, cx| {
                         let mark = Mark::take(cx);
-                        if settings::open_at(Section::Tensorlake, &opener, &mark, window, cx)
+                        if Link::TensorlakeKey
+                            .open(&opener, &mark, window, cx)
                             .is_some()
                         {
                             let _ = form.update(cx, |form, _| form.settings_open = true);

@@ -6,10 +6,12 @@
 //! This is also the one way in for the workspace-trust hint and the hook hint ([`super::open_at_agent_trust`],
 //! [`super::open_at_hook_setup`]). The gear is not a link: it opens Sessions at its first switch ([`super::open`]).
 
-use gpui::{App, FocusHandle, Window};
+use gpui::{App, FocusHandle, Role, SharedString, Window};
 
 use super::search::Target;
+use super::tensorlake_key::Place;
 use super::{Choice, Section, TrustAgent, open_dialog};
+use crate::components::{Button, HoverHelp, Tier};
 use crate::focus::Mark;
 use crate::hook_setup::HookAgent;
 use crate::layers::LayerId;
@@ -26,6 +28,13 @@ pub(crate) enum Link {
     HookSetup(HookAgent),
     /// App's "Show what's new after updates", for a Don't show again the helm refused.
     WhatsNew,
+    /// The API key field on the Tensorlake page.
+    TensorlakeKey,
+    /// Create SSH key on the Tensorlake page. It is there only while Farhelm has no such key.
+    TensorlakeSshKey,
+    /// The Edit button of the recipe with this name (its name, never its label: R-MGEX3). Edit is where both a sandbox
+    /// size and a disk are changed, and a stray press of it bills nothing, unlike Rebuild snapshot beside it.
+    Recipe(String),
 }
 
 impl Link {
@@ -35,6 +44,13 @@ impl Link {
             Link::Trust(agent) => (Section::Agent(agent.harness()), Target::Trust(*agent)),
             Link::HookSetup(agent) => (Section::Agent(agent.harness()), Target::HookSetup(*agent)),
             Link::WhatsNew => (Section::App, Target::Choice(Choice::ShowWhatsNew)),
+            Link::TensorlakeKey => (
+                Section::Tensorlake,
+                Target::TensorlakeKey(Place::Tensorlake),
+            ),
+            Link::TensorlakeSshKey => (Section::Tensorlake, Target::TensorlakeSshKey),
+            // The page itself is told which recipe ([`Self::open`]), since a target is `Copy`.
+            Link::Recipe(_) => (Section::Recipes, Target::LinkedRecipe),
         }
     }
 
@@ -58,8 +74,30 @@ impl Link {
         let (section, target) = self.destination();
         let (layer, dialog) = open_dialog(section, opener, mark, window, cx)?;
         dialog.update(cx, |dialog, cx| {
+            if let Link::Recipe(name) = self {
+                dialog.link_recipe(name, cx);
+            }
             dialog.focus_or_wait(target, mark, window, cx);
         });
         Some(layer)
+    }
+
+    /// A button that opens this link, to put beside the message. `opener` is the focus handle its owner keeps for it:
+    /// the button draws with it, and closing Settings returns focus there if the button held it (R-DK175). `help` says
+    /// what pressing does. A caller that has more to do once Settings opened makes its own button over [`Self::open`].
+    pub(crate) fn button(
+        self,
+        id: impl Into<SharedString>,
+        opener: &FocusHandle,
+        help: &'static str,
+    ) -> Button {
+        let returns_to = opener.clone();
+        Button::new(id, self.label(), HoverHelp::tooltip(help), Role::Button)
+            .tier(Tier::Neutral)
+            .focus(opener)
+            .on_click(move |_, window, cx| {
+                let mark = Mark::take(cx);
+                let _ = self.open(&returns_to, &mark, window, cx);
+            })
     }
 }

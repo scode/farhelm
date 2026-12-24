@@ -412,6 +412,8 @@ linux/launcher-recent-custom-flags--dark.png b1b5a25c26c3238d505c942e971382618a3
 linux/launcher-recent-custom-flags--light.png 0a977b8e72984e2ee951facc4e20767939395bc0
 linux/launcher-recent-custom-flags-narrow--dark.png eb789d5fcfd0cc20654286d6ceb8c41d123edf8b
 linux/launcher-recent-custom-flags-narrow--light.png 6b14174620bad8a50286ab187cbf3689adb3dd22
+linux/launcher-refusal-opens-settings--dark.png 950b3885247448a2a7f0d27d4bc59ada3826946f
+linux/launcher-refusal-opens-settings--light.png 78f4b412d23dfe6865ab1867d5f945d7fdeefb75
 linux/launcher-renamed-custom-search--dark.png 51fa5e5a85bc374b793216152702016b2b593438
 linux/launcher-renamed-custom-search--light.png fa69db774601d1e6534feb1221d1fa140f48c3d0
 linux/launcher-replace-with--dark.png fe40db4ebd35d79cd502291736d04a81e407bfbc

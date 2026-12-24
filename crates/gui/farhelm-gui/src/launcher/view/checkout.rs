@@ -299,10 +299,25 @@ impl Launcher {
     }
 
     /// Only the current existing destination can ask for setup. Keep its last answer while a save is rechecked.
-    fn needs_root(&self, cx: &App) -> Option<bool> {
+    pub(super) fn needs_root(&self, cx: &App) -> Option<bool> {
         self.checkout_host(cx)?;
         self.launch_history(cx)
             .map(|reply| reply.needs_checkout_root)
+    }
+
+    /// Ask again whether the host has a checkout folder, and for the preview of the checkout in it: the folder may just
+    /// have been set, in the inline field or in Settings. Until the answers come, Launch waits (R-ZN25R).
+    ///
+    /// Does nothing and says `false` while an accepted wake holds this launcher out of sight. Its fresh connected
+    /// preview reads the effective folder itself, while this history refresh needs a visible launcher.
+    pub(super) fn recheck_checkout_root(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.layer.is_none() && super::super::launch::wake_holds_launcher(&cx.entity(), cx) {
+            return false;
+        }
+        self.checkout.retry += 1;
+        self.refresh_checkout_root();
+        cx.notify();
+        true
     }
 
     /// Release a pending focus handoff if the finished read still needs setup.
@@ -417,7 +432,9 @@ impl Launcher {
         // A quick launch's launcher is never drawn, so its preview is asked for here rather than while drawing.
         self.follow_preview(cx);
         // Compared with the launcher's own constant, never with helm words: a reworded reason must reword the constant.
-        if matches!(self.refusal(cx), Some(super::Refusal(words)) if words == Line::from(WAIT_FOR_PREVIEW))
+        if self
+            .refusal(cx)
+            .is_some_and(|reason| *reason.words() == Line::from(WAIT_FOR_PREVIEW))
             && self.checkout_preview(cx) == Preview::Waiting
             && let Some(key) = self.preview_key(cx)
         {
@@ -947,7 +964,7 @@ impl Launcher {
         {
             let id = "launcher-checkout-setup-refused";
             let message = HostSentence::new(id).host(reason);
-            return Some(super::refusal_alert(id, message, palette));
+            return Some(super::refusal_alert(id, message, None, palette));
         }
         setup
     }
@@ -978,20 +995,13 @@ impl Launcher {
             let updated = cx.subscribe(
                 &field,
                 |launcher: &mut Launcher, _, updated: &CheckoutUpdated, cx| {
-                    // A save can settle after an accepted wake hid the launcher. Its fresh connected preview
-                    // reads the effective folder itself, while this history refresh needs a visible launcher.
-                    if launcher.layer.is_none()
-                        && super::super::launch::wake_holds_launcher(&cx.entity(), cx)
-                    {
-                        return;
-                    }
-                    launcher.checkout.retry += 1;
-                    launcher.checkout.focus_after_setup = updated
+                    let handoff = updated
                         .saved_at
                         .filter(|_| launcher.needs_root(cx) == Some(true))
                         .and_then(|mark| launcher.checkout_host_key(cx).map(|host| (host, mark)));
-                    launcher.refresh_checkout_root();
-                    cx.notify();
+                    if launcher.recheck_checkout_root(cx) {
+                        launcher.checkout.focus_after_setup = handoff;
+                    }
                 },
             );
             self.checkout.setup = Some((field, updated));

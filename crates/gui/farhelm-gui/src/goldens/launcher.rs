@@ -513,6 +513,8 @@ enum LauncherScene {
     SandboxBuilds,
     /// New sandbox before any Tensorlake setup: no API key, no SSH key, and a recipe with no snapshot.
     SandboxSetup,
+    /// New sandbox refused after a press of Launch, over the one thing still missing: Farhelm's SSH key.
+    SandboxRefusal,
     RememberedWrapper,
     CustomAgent,
     CustomEscalation,
@@ -580,11 +582,11 @@ impl LauncherScene {
     }
 
     /// Whether the draft launches in a new sandbox. The recipe is built and the account ready to use it, except in
-    /// [`Self::SandboxSetup`].
+    /// [`Self::SandboxSetup`], and in [`Self::SandboxRefusal`], whose account has no SSH key.
     fn new_sandbox(self) -> bool {
         matches!(
             self,
-            Self::SandboxCheckout | Self::SandboxBuilds | Self::SandboxSetup
+            Self::SandboxCheckout | Self::SandboxBuilds | Self::SandboxSetup | Self::SandboxRefusal
         )
     }
 }
@@ -698,6 +700,16 @@ pub(super) fn launcher_sandbox_builds_setup(state: &SceneState, window: &mut Win
 /// above the recipe's own build.
 pub(super) fn launcher_sandbox_setup_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
     setup(state, LauncherScene::SandboxSetup, window, cx);
+}
+
+/// Show the refusal below the footer after a press of Launch, with the button to the setting it names (R-9BKQW). The
+/// setup line above the recipes gives the same reason, so the picture also shows the two together.
+pub(super) fn launcher_sandbox_refusal_setup(
+    state: &SceneState,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    setup(state, LauncherScene::SandboxRefusal, window, cx);
 }
 
 /// Show a wrapper brought in by the actual harness choice, without opening More options to see it.
@@ -1042,6 +1054,7 @@ fn setup(state: &SceneState, scene: LauncherScene, window: &mut Window, cx: &mut
             | LauncherScene::SandboxCheckout
             | LauncherScene::SandboxBuilds
             | LauncherScene::SandboxSetup
+            | LauncherScene::SandboxRefusal
     ) {
         // A sandbox needs a built snapshot for its recipe to be available. The host-menu fixtures also
         // use the catalog when picking New container.
@@ -1558,6 +1571,8 @@ fn answer_new_reads(
             )
         } else if command.path == "/api/tensorlake" && scene == LauncherScene::SandboxSetup {
             Some(json!(account(false, SshKeyStatus::NotCreated)))
+        } else if command.path == "/api/tensorlake" && scene == LauncherScene::SandboxRefusal {
+            Some(json!(account(true, SshKeyStatus::NotCreated)))
         } else if command.path == "/api/tensorlake" && scene.new_sandbox() {
             Some(json!(account(
                 true,
@@ -1797,7 +1812,10 @@ fn answer_new_reads(
         // Wait for the account, which moves the layout below it: a ready one takes the loading reason off the Recipe
         // field's value, and one still to set up brings the setup line.
         let account_drawn = nodes.iter().any(|node| {
-            if scene == LauncherScene::SandboxSetup {
+            if matches!(
+                scene,
+                LauncherScene::SandboxSetup | LauncherScene::SandboxRefusal
+            ) {
                 node.element_id.as_deref() == Some("launcher-setup-words")
             } else {
                 node.element_id.as_deref() == Some("launcher-recipe")
@@ -1813,6 +1831,9 @@ fn answer_new_reads(
                     }),
                     "the way to Settings is in view"
                 );
+            } else if scene == LauncherScene::SandboxRefusal {
+                assert!(click_control(window, cx, "launcher-launch"));
+                state.after.set(Some(wait_for_sandbox_refusal));
             } else if scene == LauncherScene::SandboxCheckout {
                 assert_unselected_sandbox_checkout(window);
             } else {
@@ -1947,6 +1968,33 @@ fn expect_custom_registration_deleted(
         refusal.and_then(|node| node.label.as_deref()),
         Some(expected),
         "the first press on the drawn button should show the deletion refusal"
+    );
+}
+
+/// Capture only once the pressed Launch has drawn its refusal, and only with that refusal's button in view.
+fn wait_for_sandbox_refusal(
+    _: &Entity<SessionList>,
+    state: &SceneState,
+    window: &mut Window,
+    _: &mut App,
+) {
+    let nodes = window.driver_nodes();
+    let visible = |id| {
+        nodes
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(id) && !node.visible_bounds.is_empty())
+    };
+    let Some(alert) = visible("launcher-refusal") else {
+        state.after.set(Some(wait_for_sandbox_refusal));
+        return;
+    };
+    assert_eq!(
+        alert.label.as_deref(),
+        Some("Not launched. Create Farhelm's SSH key in Settings → Tensorlake")
+    );
+    assert!(
+        visible("launcher-refusal-fix").is_some(),
+        "the refusal's button is in view"
     );
 }
 

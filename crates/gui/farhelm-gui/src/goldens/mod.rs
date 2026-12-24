@@ -1974,6 +1974,12 @@ static SCENES: &[Scene] = &[
         setup: launcher_sandbox_setup_setup,
     },
     Scene {
+        name: "launcher-refusal-opens-settings",
+        size: (1080., 1160.),
+        draw: session_lists_then,
+        setup: launcher_sandbox_refusal_setup,
+    },
+    Scene {
         name: "launch-progress",
         size: (640., 420.),
         draw: launch_progress,

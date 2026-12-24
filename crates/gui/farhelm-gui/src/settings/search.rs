@@ -53,6 +53,11 @@ pub(super) enum Target {
     NtfyQuietHour(ntfy::QuietHour),
     TensorlakeKey(tensorlake_key::Place),
     TensorlakeAsk,
+    /// Create SSH key. Only a [`super::Link`] goes there; searching does not list it.
+    TensorlakeSshKey,
+    /// Edit of the recipe the Recipes page was last told about ([`super::recipes::Recipes::link_to`]). Only a
+    /// [`super::Link`] goes there, and it names the recipe, which does not fit in a `Copy` target.
+    LinkedRecipe,
     /// A control on the Export & import page, which exists as soon as the section shows.
     Transfer(transfer::Control),
 }

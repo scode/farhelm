@@ -1294,6 +1294,11 @@ impl SettingsDialog {
                 section.key_focus(cx)
             }
             Target::TensorlakeAsk => self.tensorlake_section.as_ref()?.read(cx).search_focus(cx),
+            Target::TensorlakeSshKey => {
+                let section = self.tensorlake_section.as_ref()?.read(cx);
+                section.create_ssh_key_focus(cx)
+            }
+            Target::LinkedRecipe => self.recipes.as_ref()?.read(cx).linked_focus(cx),
             Target::Transfer(control) => self.transfer.as_ref()?.read(cx).search_focus(control),
         }
     }
@@ -1338,6 +1343,13 @@ impl SettingsDialog {
         }
     }
 
+    /// Tell the Recipes page, just shown, which recipe a [`Link`] is for, so that recipe's Edit can take focus.
+    fn link_recipe(&mut self, name: &str, cx: &mut Context<Self>) {
+        if let Some(recipes) = &self.recipes {
+            recipes.update(cx, |recipes, cx| recipes.link_to(name, cx));
+        }
+    }
+
     /// Move focus to `target` on the page just shown, for a search result or a [`Link`], and say whether it could take
     /// focus now. One whose own read still has to answer gets focus from [`Self::finish_handover`] when it does; for
     /// any other that is missing, focus stays where it is.
@@ -1364,6 +1376,7 @@ impl SettingsDialog {
                 | Target::NtfySwitch(_)
                 | Target::NtfyQuietHour(_)
                 | Target::TensorlakeAsk
+                | Target::TensorlakeSshKey
         );
         self.focus_on = waits.then(|| Handover {
             target,

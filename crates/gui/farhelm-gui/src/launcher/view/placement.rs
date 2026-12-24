@@ -377,10 +377,14 @@ impl Launcher {
     ///
     /// The button opens Settings over the launcher, as the snapshot builds' does (`super::recipe_build`): closing it
     /// returns focus to where it was and reads the account again ([`reread_account`]), so the line follows what the
-    /// user did there.
+    /// user did there. While a key is missing it opens at that key (R-9BKQW), and otherwise at the top of the page.
     pub(super) fn setup_line(&self, palette: &theme::Palette, cx: &App) -> Option<AnyElement> {
         let (setup, words, ink) = self.setup_needed(palette, cx)?;
         let opener = self.open_setup.clone();
+        let fix = match self.build_account() {
+            AccountCheck::Refused(remedy) => remedy.fix().cloned(),
+            AccountCheck::Unread | AccountCheck::Ready => None,
+        };
         Some(
             div()
                 .debug_selector(|| "launcher-setup-line".into())
@@ -410,13 +414,11 @@ impl Launcher {
                         .focus(&opener)
                         .on_click(move |_, window, cx| {
                             let mark = Mark::take(cx);
-                            let _ = settings::open_at(
-                                setup.section.clone(),
-                                &opener,
-                                &mark,
-                                window,
-                                cx,
-                            );
+                            let section = setup.section.clone();
+                            let _ = match &fix {
+                                Some(link) => link.open(&opener, &mark, window, cx),
+                                None => settings::open_at(section, &opener, &mark, window, cx),
+                            };
                         }),
                     ),
                 )

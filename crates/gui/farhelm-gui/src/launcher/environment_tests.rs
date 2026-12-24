@@ -916,7 +916,7 @@ fn a_container_base_never_lists_sandbox_resources() {
         assert_eq!(
             sandbox
                 .recipe_refusal(&boxed, Account::Reading.settings())
-                .map(|reason| reason.accessible_text().to_string())
+                .map(|remedy| remedy.line().accessible_text().to_string())
                 .as_deref(),
             Some("This recipe's base cannot run as a sandbox")
         );
@@ -945,7 +945,8 @@ fn an_account_refusal_keeps_the_helms_words_as_host_text() {
     for account in [unread, unusable] {
         let refusal = ProviderUi(ProviderKind::Tensorlake)
             .recipe_refusal(&built("ready"), account.settings())
-            .expect("the account cannot launch");
+            .expect("the account cannot launch")
+            .line();
         assert!(matches!(refusal, Line::Sentence(_)), "{refusal:?}");
         let shown = refusal.accessible_text();
         assert!(shown.contains("disk <U+202E>full"), "{shown}");
@@ -975,7 +976,8 @@ fn a_launch_refusal_keeps_the_helms_words_as_host_text() {
         let refusal = draft
             .launch_refusal(target(&hosts, recipes), None)
             .expect("the draft cannot launch")
-            .0;
+            .words()
+            .clone();
         assert!(matches!(refusal, Line::Sentence(_)), "{refusal:?}");
         let shown = refusal.accessible_text();
         assert_eq!(shown.matches("disk <U+202E>full").count(), 1, "{shown}");
@@ -995,7 +997,8 @@ fn a_built_sandbox_recipe_needs_a_valid_size_before_consent() {
         ready.size = size;
         assert!(sandbox.base_refusal(&ready).is_none());
         assert!(!sandbox.recipe_pickable(&ready));
-        assert!(sandbox.creation_refusal(&ready).unwrap().contains("size"));
+        let refusal = sandbox.creation_refusal(&ready).unwrap();
+        assert!(refusal.line().accessible_text().contains("size"));
     }
 }
 

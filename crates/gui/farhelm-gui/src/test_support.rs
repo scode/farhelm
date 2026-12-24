@@ -709,6 +709,23 @@ pub(crate) fn focused_id(cx: &mut VisualTestContext) -> Option<String> {
         .and_then(|node| node.element_id.map(|id| id.to_string()))
 }
 
+/// Whether focus is inside the control `id`, from a fresh [`frame`]: the focused element or one around it has that id.
+/// GPUI Kit's text inputs share one inner focus id (`input-state`), so [`focused_id`] cannot tell one field from
+/// another; the field's own id is on an element around that one.
+pub(crate) fn focus_in(cx: &mut VisualTestContext, id: &str) -> bool {
+    let nodes = frame(cx);
+    nodes.iter().filter(|node| node.flags.focused).any(|node| {
+        let mut at = Some(node);
+        while let Some(node) = at {
+            if node.element_id.as_deref() == Some(id) {
+                return true;
+            }
+            at = node.parent.map(|parent| &nodes[parent]);
+        }
+        false
+    })
+}
+
 /// Whether any dialog or popover is open in the window, as the app's shortcuts that refuse while one is open ask it
 /// ([`layers::any_open`]): a popover that never takes focus counts, and the pill does not.
 pub(crate) fn any_open(cx: &mut VisualTestContext) -> bool {
