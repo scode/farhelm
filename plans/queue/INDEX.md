@@ -10,4 +10,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 86c435] `failed-create-keeps-session.md` — Keep the session when starting it fails and its cleanup can't be confirmed, so that Delete can retry.
 - [pending] `require-systemd-linux.md` — Refuse to start or restart a session or open a terminal tab on Linux without a working systemd user manager. (after `failed-create-keeps-session.md`)
 - [pending] `settings-links-at-control.md` — Put a button beside messages that name a setting, which opens Settings at that control. (after `sandbox-launcher-polish.md`)
-- [pending] `remove-session-parent-tracking.md` — Stop recording which session started another, and accept `spawn --parent` without using it.
+- [in-flight 67a3eb] `remove-session-parent-tracking.md` — Stop recording which session started another, and accept `spawn --parent` without using it.
