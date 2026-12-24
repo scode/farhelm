@@ -106,7 +106,7 @@ impl Drop for RelayGuard {
         let accepted = self.accepted;
         let permit = self._permit.take();
         tokio::spawn(async move {
-            // Recipe cleanup still counts against admission while waiting for
+            // Cleanup still counts against its budget while waiting for
             // writer capacity. Cancelling many relays cannot create an
             // unbounded population of tasks waiting to send cleanup.
             let _permit = permit;
@@ -353,6 +353,8 @@ impl SupervisorClient {
     /// literals must be loopback.
     /// The caller owns desktop consent and the listener's lifetime. Dropping
     /// this future closes the socket and cancels even unanswered admission.
+    /// Past the host's cap on these connections it fails at once, without
+    /// asking the host, which closes the socket (R-ES0QW).
     /// EOF closes only that sending direction; the opposite side can finish
     /// its response. Idle streams have no timeout and are never replayed.
     pub async fn relay_tcp(
@@ -363,6 +365,31 @@ impl SupervisorClient {
         socket: TcpStream,
     ) -> anyhow::Result<()> {
         self.relay_stream(session_id, address, port, socket).await
+    }
+
+    /// Take one of this host's localhost tunnel slots, or fail at once when all
+    /// are in use (R-ES0QW). The caller drops its socket on failure, which is
+    /// all the user's browser sees, so the first refusal on a connection is
+    /// logged. A closed pool means the host is gone rather than full, and is
+    /// reported like any other request on a dead connection.
+    fn admit_localhost_relay(&self) -> anyhow::Result<OwnedSemaphorePermit> {
+        match Arc::clone(&self.localhost_relays).try_acquire_owned() {
+            Ok(permit) => Ok(permit),
+            Err(TryAcquireError::NoPermits) => {
+                if !self.localhost_cap_logged.swap(true, Ordering::Relaxed) {
+                    warn!(
+                        host = self.agent.as_ref().map(|agent| agent.origin.host),
+                        cap = farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS,
+                        "the host's localhost tunnels are carrying as many connections as \
+                         they may; closing new ones (logged once per connection to the host)"
+                    );
+                }
+                anyhow::bail!("the host's localhost tunnels are at their connection limit")
+            }
+            Err(TryAcquireError::Closed) => {
+                Err(anyhow::Error::new(SupervisorTransportError::NotSent))
+            }
+        }
     }
 
     /// Keep socket ownership and cancellation identical for production TCP and
@@ -379,7 +406,9 @@ impl SupervisorClient {
             port != 0 && address.is_none_or(|ip| ip.is_loopback() || ip.is_unspecified()),
             "TCP relay target must be loopback with a nonzero port"
         );
-        let (channel, state, guard) = self.prepare_tcp_relay().await?;
+        let permit = self.admit_localhost_relay()?;
+        let (channel, state, mut guard) = self.prepare_tcp_relay().await?;
+        guard._permit = Some(permit);
         let req_id = guard.admission_req_id;
         match self
             .request(
@@ -889,9 +918,9 @@ mod tests {
     }
 
     /// Cancelling a started desktop or recipe relay must preserve the host
-    /// connection when its writer is temporarily full. A recipe retains its
-    /// admission until close is enqueued, and Started removes the need for a
-    /// second accepted-id refusal after that close.
+    /// connection when its writer is temporarily full. Either kind retains its
+    /// permit until close is enqueued, and Started removes the need for a
+    /// second accepted-id refusal after a recipe's close.
     #[farhelm_testtrace::test]
     async fn admitted_relay_cancellation_waits_for_writer_capacity() {
         for recipe in [false, true] {
@@ -947,18 +976,25 @@ mod tests {
             assert!(relay.await.unwrap_err().is_cancelled());
             wait_for_retired_route(&client, channel, req_id).await;
             assert!(!*client.closed.borrow());
-            if recipe {
-                assert_eq!(
-                    client.tcp_tunnel_admission.available_permits(),
-                    farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS - 1
-                );
-            }
+            let (used, unused) = if recipe {
+                (&client.tcp_tunnel_admission, &client.localhost_relays)
+            } else {
+                (&client.localhost_relays, &client.tcp_tunnel_admission)
+            };
+            assert_eq!(
+                used.available_permits(),
+                farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS - 1
+            );
+            assert_eq!(
+                unused.available_permits(),
+                farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS
+            );
             drop(slots);
             assert_eq!(
                 control(&mut reader).await,
                 ControlMsg::CloseTcpRelay { channel }
             );
-            wait_for_tunnel_permits(&client, farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS).await;
+            wait_for_permits(used, farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS).await;
             let listed = tokio::spawn({
                 let client = Arc::clone(&client);
                 async move { client.list_sessions().await }
@@ -982,6 +1018,171 @@ mod tests {
                 .unwrap();
             assert!(!*client.closed.borrow());
         }
+    }
+
+    /// Start one localhost tunnel connection, as the desktop listener does, and
+    /// return the browser's end of its socket with the relay's task.
+    async fn localhost_relay(
+        client: &Arc<SupervisorClient>,
+    ) -> (TcpStream, tokio::task::JoinHandle<anyhow::Result<()>>) {
+        let (local, socket) = socket_pair().await;
+        let client = Arc::clone(client);
+        let relay =
+            tokio::spawn(async move { client.relay_tcp("session", None, 3000, socket).await });
+        (local, relay)
+    }
+
+    /// The next frame must be a localhost relay asking the host to start.
+    async fn begun(reader: &mut FrameReader<ReadHalf<DuplexStream>>) -> (u64, u32) {
+        match control(reader).await {
+            ControlMsg::BeginTcpRelay {
+                req_id, channel, ..
+            } => (req_id, channel),
+            other => panic!("expected a localhost relay to begin, got {other:?}"),
+        }
+    }
+
+    /// Take all but `left` of a budget directly. Filling it with real sockets
+    /// would need more descriptors than a common open-file limit allows.
+    fn occupy(pool: &Arc<Semaphore>, left: usize) -> OwnedSemaphorePermit {
+        Arc::clone(pool)
+            .try_acquire_many_owned((farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS - left) as u32)
+            .unwrap()
+    }
+
+    /// Why: localhost tunnel connections had no limit, and each costs a
+    /// descriptor and a channel. A connection past the cap must cost the host
+    /// nothing and must not disturb the page already open.
+    ///
+    /// Spec: with the budget full, a new relay fails, its socket closes and the
+    /// host is asked nothing, and the refusal is marked as logged. The open
+    /// relay still carries bytes, the host connection stays up, and ending the
+    /// open relay lets the next one start.
+    #[farhelm_testtrace::test]
+    async fn localhost_relays_past_the_cap_close_without_asking_the_host() {
+        let (client, mut reader, mut writer) = peer().await;
+        let _others = occupy(&client.localhost_relays, 1);
+        let (mut open, relay) = localhost_relay(&client).await;
+        let (req_id, channel) = begun(&mut reader).await;
+        writer
+            .write_control(&ControlMsg::TcpRelayStarted { req_id, channel })
+            .await
+            .unwrap();
+        assert_eq!(client.localhost_relays.available_permits(), 0);
+        assert!(!client.localhost_cap_logged.load(Ordering::Relaxed));
+
+        for _ in 0..2 {
+            let (mut refused, refusal) = localhost_relay(&client).await;
+            assert!(
+                timeout(Duration::from_secs(5), refusal)
+                    .await
+                    .expect("a relay past the cap must fail at once")
+                    .unwrap()
+                    .is_err()
+            );
+            assert_eq!(
+                timeout(Duration::from_secs(5), refused.read(&mut [0]))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                0
+            );
+            assert!(client.localhost_cap_logged.load(Ordering::Relaxed));
+        }
+
+        // The open relay's bytes are the very next frame, so the refused ones
+        // sent nothing before it.
+        open.write_all(b"x").await.unwrap();
+        let frame = timeout(Duration::from_secs(5), reader.read_frame())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (frame.kind, frame.channel, &frame.body[..]),
+            (FrameKind::Data, channel, &b"x"[..])
+        );
+        writer
+            .write_frame(&Frame::data(channel, b"y".to_vec()))
+            .await
+            .unwrap();
+        let mut answer = [0];
+        timeout(Duration::from_secs(5), open.read_exact(&mut answer))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&answer, b"y");
+        assert_eq!(
+            control(&mut reader).await,
+            ControlMsg::TcpRelayAck {
+                channel,
+                received: 1
+            }
+        );
+        assert!(!*client.closed.borrow());
+
+        relay.abort();
+        assert!(relay.await.unwrap_err().is_cancelled());
+        assert_eq!(
+            control(&mut reader).await,
+            ControlMsg::CloseTcpRelay { channel }
+        );
+        wait_for_permits(&client.localhost_relays, 1).await;
+        let (_next, relay) = localhost_relay(&client).await;
+        begun(&mut reader).await;
+        relay.abort();
+    }
+
+    /// Why: closing a tunnel, revoking consent or deleting its session cancels
+    /// a relay whose host has not answered yet. Leaking its slot would fill the
+    /// budget with connections nobody has.
+    ///
+    /// Spec: a relay cancelled before the host answers returns its permit once
+    /// its close is sent, and the slot is usable again.
+    #[farhelm_testtrace::test]
+    async fn a_localhost_relay_cancelled_before_the_answer_returns_its_slot() {
+        let (client, mut reader, _writer) = peer().await;
+        let _others = occupy(&client.localhost_relays, 1);
+        // Twice, so that the second needs the slot the first gave back.
+        for _ in 0..2 {
+            let (_local, relay) = localhost_relay(&client).await;
+            let (_, channel) = begun(&mut reader).await;
+            assert_eq!(client.localhost_relays.available_permits(), 0);
+            relay.abort();
+            assert!(relay.await.unwrap_err().is_cancelled());
+            assert_eq!(
+                control(&mut reader).await,
+                ControlMsg::CloseTcpRelay { channel }
+            );
+            wait_for_permits(&client.localhost_relays, 1).await;
+        }
+    }
+
+    /// Why: the two kinds of tunnel are counted apart so that a busy program on
+    /// the host cannot lock the user out of the page they opened, or the
+    /// reverse.
+    ///
+    /// Spec: with every localhost slot taken, an outbound connection is still
+    /// admitted. With every outbound slot taken, a localhost relay still
+    /// reaches the host.
+    #[farhelm_testtrace::test]
+    async fn a_full_tunnel_budget_leaves_the_other_kind_working() {
+        let (client, mut reader, mut writer) = peer().await;
+        let mut events = claim(&client, &mut reader, &mut writer).await;
+        let localhost_full = occupy(&client.localhost_relays, 0);
+        client.deliver_tcp_tunnel(7, 3000);
+        let event = timeout(Duration::from_secs(5), events.recv())
+            .await
+            .expect("full localhost tunnels must not refuse an outbound connection")
+            .unwrap();
+        assert_eq!(event.accepted_id(), 7);
+        drop(localhost_full);
+
+        let _outbound_full = occupy(&client.tcp_tunnel_admission, 1);
+        assert_eq!(client.tcp_tunnel_admission.available_permits(), 0);
+        let (_local, relay) = localhost_relay(&client).await;
+        begun(&mut reader).await;
+        relay.abort();
     }
 
     /// Without a receiver, demux refuses an event itself, from a cleanup task

@@ -52,7 +52,7 @@ reason = "about 51 consumer rules across host-access routes, ssh, sign-in, Tails
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "51 rule summaries come to 8.6 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "53 rule summaries come to 9.9 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -188,6 +188,9 @@ starts "Beyond R-..." adds only what the client does past that product rule.
 - R-8GDN4: Accepted outbound-tunnel connections are capped at 256 on each side: a supervisor-wide budget whose excess
   sockets close at once, and an independent helm permit pool held from event ingress; a helm refusal waits for the send
   queue rather than ending the host connection (bound in detail).
+- R-ES0QW: The Mac app's localhost tunnels carry at most 256 connections at once per host, counted by the helm across
+  its sessions and apart from outbound tunnels (R-8GDN4); one past the cap is closed at once, the app shows nothing, and
+  only the first on a host connection is logged.
 - R-FFT4P: Session-authenticated peers cannot claim tunnel ports or manage either kind of relay.
 - R-NY8B8: The tunnel claim and accept messages and directional EOF require a protocol bump.
 
@@ -645,6 +648,21 @@ test:/crates/farhelm-helm/src/client/tcp_relays.rs::unadmitted_refusal_waits_for
 test:/crates/farhelm-helm/src/client/tcp_relays.rs::exhausted_refusals_retire_the_connection,
 test:/crates/farhelm-supervisor/src/service/tcp_relays.rs::host_cap_counts_pending_and_admitted_sockets_across_connections,
 test:/crates/farhelm-proto/src/lib.rs::accepted_tcp_tunnel_messages_have_pinned_tags_and_classification
+
+### R-ES0QW: Localhost tunnel connections are bounded
+
+A connection counts from the moment the helm asks the host for it until its close is queued. The helm alone counts,
+since a supervisor has one owning helm (R-PKF9T) and trusts it (R-BN9KY). The warning for the first refusal names the
+host and the cap. The app shows nothing (a best-effort exception to R-0GZCQ): the browser shows the failed connection,
+as it does while a host is disconnected (R-PSNSB). The listener and its other connections are not affected.
+
+Why: separate caps keep a busy program on the host from locking the user out of their own tunnels, and the reverse.
+
+enforced_by:
+test:/crates/farhelm-helm/src/client/tcp_relays.rs::localhost_relays_past_the_cap_close_without_asking_the_host,
+test:/crates/farhelm-helm/src/client/tcp_relays.rs::a_localhost_relay_cancelled_before_the_answer_returns_its_slot,
+test:/crates/farhelm-helm/src/client/tcp_relays.rs::admitted_relay_cancellation_waits_for_writer_capacity,
+test:/crates/farhelm-helm/src/client/tcp_relays.rs::a_full_tunnel_budget_leaves_the_other_kind_working, review
 
 ### R-FFT4P: Sessions cannot tunnel
 

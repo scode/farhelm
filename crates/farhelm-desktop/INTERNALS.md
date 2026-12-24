@@ -199,7 +199,7 @@ enforced_by: test:src/bundle.rs::a_missing_own_version_reopens_only_into_the_sam
 The new limit, and what happens when it cannot be raised, are those of R-HS9EM. A supervisor the app starts inherits the
 raised limit, and one it reuses keeps the limit it has.
 
-Why: macOS starts apps with a soft limit too low for the tunnel connection caps (R-8GDN4).
+Why: macOS starts apps with a soft limit too low for the tunnel connection caps (R-8GDN4, R-ES0QW).
 
 enforced_by: test:/crates/farhelm-supervisor/src/open_files.rs::the_soft_limit_is_raised_but_never_lowered, review
 
