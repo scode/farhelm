@@ -105,3 +105,64 @@ Antigravity turn costs vendor usage and can't be made to lose a message on deman
   request because the tool call's details may have been in a message it had to ignore". I kept your confirmed words, as
   the plan says. All warnings about a cancelled request share the sentence around that phrase, so taking the suggestion
   would mean rewording all of them. I recommend leaving it.
+
+### Landing
+
+#### What else landed
+
+This plan landed alone. The Antigravity question forms (#6059, #6060, #6061, #6065) reached main after the version it
+was built on, and they changed the same part of Farhelm. The two don't affect each other: a lost message leads to
+cancelled permission requests, as this plan says, and a waiting question form follows rules of its own. The landing's
+reviewer checked this for a form that is waiting, taken back or refused, and for a stop or a `/clear` while one is open,
+and found no problem.
+
+The only conflict was in `TODO.md`, where each plan had removed its own finished entry. Both are gone now. The other
+changes that reached main since then are six new plans (#6066) and a cleanup of `TODO.md` (#6062).
+
+#### The landing's review
+
+One reviewer checked the rebased plan against the specs, read its code and tests for bugs, and looked for clashes with
+what had reached main. It found nothing to fix. It worked by reading and ran no tests. The landing changed no code and
+no wording in the app.
+
+#### Leftovers
+
+Neither of these needs a decision before you approve.
+
+- **One narrow case can still show too little.** While `/clear` waits for the agent to open the new conversation, the
+  agent could already report a tool that belongs to it, in a message that Farhelm has to ignore. Farhelm then forgets
+  that loss when the new conversation opens. If a later request about that tool gives only a title, you see just the
+  title and are offered Allow. It was like this before the plan too. I left it because the rule you approved says that a
+  loss from before the new conversation opens is forgotten, and because the reviewer knows of no agent that reports a
+  tool that early.
+
+The executor's open point still stands: the effort brief on slash commands and `/clear` still calls this problem open. I
+left it for the executor's reason, that briefs only change when you review a plan.
+
+#### Checks
+
+Checks run now, on Linux, on commit 8f37da38, which is the rebased plan. This is what landed.
+
+- The supervisor's whole library suite, `cargo nextest run -p farhelm-supervisor --lib`; 2267 passed, and the 12 others
+  are ignored by design (run a032a3aa-39e5-4a2e-a6d4-00dcd292d1d6). It includes the plan's new tests, the tests for
+  question forms, and the test with 6000 requests that failed once for the executor.
+- The end-to-end tests of Farhelm's own sessions,
+  `cargo nextest run -p farhelm --test e2e -E 'test(/^(direct_agents|direct_viewer)::/)'`; 34 reported as passed (run
+  6f8b0b83-d34a-4673-adc6-5effa4bee50c). One of them, about zsh as the login shell, did nothing, because this machine
+  has no zsh.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python3 -B scripts/spec-for check`, `python -B scripts/check-test-sleeps.py` with the
+  isolated interpreter, `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py`
+  and `dprint check` (Markdown formatting) on the documents this plan changes passed.
+
+Reused: the executor's three runs with a mistake put in on purpose, and its review of the wording. The rebase left the
+plan's code and the warning's words unchanged. The question forms changed other parts of the same code since, but not
+this protection.
+
+Skipped:
+
+- The tests of the desktop app and the helm. The plan changes neither, nor the messages between them.
+- The real Antigravity. It can't be made to lose a message on demand, and a real turn costs vendor usage.
+- On-demand CI. Landing does not require it.
