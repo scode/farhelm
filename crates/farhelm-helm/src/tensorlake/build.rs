@@ -86,7 +86,7 @@ use super::ssh::TensorlakeSshAccess;
 use super::ssh_key::SshKeyStore;
 use crate::AppState;
 use crate::environment::{
-    build::{CONFIG_IMPORT_IN_PROGRESS, CREATE_SETTLE_SECS, DeleteGuard, RecipeBuilds},
+    build::{CONFIG_IMPORT_OVERLAP, CREATE_SETTLE_SECS, DeleteGuard, RecipeBuilds},
     recipes::{
         Recipe as StoredRecipe, Refusal, now_secs, refusal_response, storage_failure, view_response,
     },
@@ -590,7 +590,7 @@ impl RecipeBuilds {
                         "save a Tensorlake API key in Settings → Tensorlake first".into(),
                     StartRefusal::NoSshKey(message) => message,
                     StartRefusal::Deleting => "the recipe is being deleted".into(),
-                    StartRefusal::ConfigImport => CONFIG_IMPORT_IN_PROGRESS.into(),
+                    StartRefusal::ConfigImport => CONFIG_IMPORT_OVERLAP.into(),
                     StartRefusal::Storage(_) => "Farhelm could not read the recipe".into(),
                 })
             })?;
@@ -1341,7 +1341,7 @@ impl RecipeBuilds {
     #[cfg(test)]
     async fn clean_for_delete(self: &Arc<Self>, name: &str) -> Result<DeleteGuard, CleanupRefusal> {
         let guard = self
-            .begin_delete(name, &FleetEvents::new())
+            .begin_delete(name, self.import_generation(), &FleetEvents::new())
             .expect("test deletion admitted");
         self.clean_tensorlake(name, &guard).await?;
         Ok(guard)
@@ -2155,7 +2155,7 @@ pub(crate) async fn build_recipe(
         )
             .into_response(),
         Err(StartRefusal::ConfigImport) => {
-            (StatusCode::CONFLICT, CONFIG_IMPORT_IN_PROGRESS).into_response()
+            (StatusCode::CONFLICT, CONFIG_IMPORT_OVERLAP).into_response()
         }
         Err(StartRefusal::Storage(error)) => storage_failure("start the snapshot build", error),
     }

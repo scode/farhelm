@@ -1046,7 +1046,11 @@ async fn recipe_session_refuses_registration_during_recipe_deletion() {
     f.bind_session_launch().await;
     let builds = f.harness.state.recipe_builds();
     let _deletion = builds
-        .begin_delete("test-recipe", f.harness.manager.events())
+        .begin_delete(
+            "test-recipe",
+            builds.import_generation(),
+            f.harness.manager.events(),
+        )
         .unwrap();
     assert!(builds.is_deleting("test-recipe"));
     let before = f.harness.store.list_hosts().await.unwrap().len();
@@ -1940,10 +1944,13 @@ async fn recipe_cleanup_excludes_add_registration() {
     else {
         panic!("expected setup offer")
     };
-    let _deleting = f
-        .tensorlake
-        .builds()
-        .begin_delete("test-recipe", f.harness.manager.events())
+    let builds = f.tensorlake.builds();
+    let _deleting = builds
+        .begin_delete(
+            "test-recipe",
+            builds.import_generation(),
+            f.harness.manager.events(),
+        )
         .unwrap();
     assert!(
         f.harness
@@ -4406,4 +4413,137 @@ async fn a_recipe_deleted_while_its_creation_plan_is_offered_refuses_and_registe
         "no setup ran: {:?}",
         f.backend_events()
     );
+}
+
+/// Run a configuration import on the registry the Add's account uses. The
+/// harness state has a registry of its own unless `bind_session_launch` ran.
+/// `committed` false is an import that was refused after it had closed recipe
+/// admission, which replaced nothing.
+fn import_configuration(f: &Fixture, committed: bool) {
+    let import = f
+        .tensorlake
+        .builds()
+        .admit_config_import()
+        .expect("premise: no recipe work is in flight");
+    if committed {
+        import.clear_unrecorded_failures();
+    }
+}
+
+/// Answer or skip an Add offer that a configuration import overtook, and check
+/// that it is refused as a conflict in the import's words with the registry as
+/// it was and Tensorlake never called.
+async fn assert_import_refuses_offer(f: &Fixture, probe_id: String, consent: SetupConsent) {
+    let hosts_before = f.harness.store.list_hosts().await.unwrap();
+    let refused = f
+        .service
+        .start_add(AddRequest {
+            probe_id,
+            consent: Some(consent),
+        })
+        .await
+        .expect_err("the offer is from before the import");
+    assert_eq!(
+        crate::error_kind(&refused),
+        farhelm_proto::ErrorKind::Conflict,
+        "{refused:#}"
+    );
+    assert_eq!(
+        refused.to_string(),
+        crate::environment::build::CONFIG_IMPORT_OVERLAP
+    );
+    assert_eq!(f.harness.store.list_hosts().await.unwrap(), hosts_before);
+    assert!(f.service.runs().await.runs.is_empty());
+    assert!(!f.root.path().join("api/events.jsonl").exists());
+}
+
+/// Spec: an Add sandbox offer answered while a configuration import holds
+/// recipe admission closed, or after one committed, is refused as a conflict,
+/// registers no host and calls Tensorlake for nothing. Pressing Continue again
+/// gives an offer that works, and an import that was refused while that offer
+/// was open does not spoil it.
+///
+/// Why: the offer keeps the recipe it showed (R-E9DEE), and the import may
+/// have put another installation's recipe under that name. The answer would
+/// bill a sandbox built from the replaced recipe and record its snapshot on
+/// the imported one. The question can stay open for minutes, so this needs no
+/// close race.
+#[farhelm_testtrace::test]
+async fn an_import_committed_while_an_add_is_offered_refuses_the_answer() {
+    let f = fixture(false).await;
+    let target = ProbeDestination::Tensorlake {
+        name: "Workspace".into(),
+        recipe: "test-recipe".into(),
+    };
+    let offer = || async {
+        match f.probe(target.clone()).await {
+            ProbeResponse::TensorlakeProvisionable { probe_id, .. } => probe_id,
+            _ => panic!("expected setup offer"),
+        }
+    };
+
+    let probe_id = offer().await;
+    let running = f
+        .tensorlake
+        .builds()
+        .admit_config_import()
+        .expect("premise: no recipe work is in flight");
+    assert_import_refuses_offer(&f, probe_id, SetupConsent::Answered).await;
+    drop(running);
+
+    let probe_id = offer().await;
+    import_configuration(&f, true);
+    assert_import_refuses_offer(&f, probe_id, SetupConsent::Answered).await;
+
+    let probe_id = offer().await;
+    import_configuration(&f, false);
+    let accepted = f.service.start_add(answered(probe_id)).await.unwrap();
+    assert!(
+        f.harness
+            .store
+            .list_hosts()
+            .await
+            .unwrap()
+            .iter()
+            .any(|row| row.id == accepted.host_id && row.tensorlake.is_some())
+    );
+    f.finish(accepted.host_id).await;
+}
+
+/// Spec: an offer is refused too when the import committed while its Continue
+/// was still reading the API key and recipe, and a skipped question is refused
+/// like an answered one.
+///
+/// Why: such an offer is stored after the import has ended, so discarding the
+/// offers open at the commit would miss it. It is caught only because Continue
+/// notes the import count before its first read.
+#[farhelm_testtrace::test]
+async fn an_import_committed_while_an_add_is_probed_refuses_the_skipped_answer() {
+    let f = fixture(false).await;
+    f.set_session_skip(true).await;
+    let probe = f.service.probe_tensorlake_owned(
+        ProbeRequest {
+            target: ProbeDestination::Tensorlake {
+                name: "Workspace".into(),
+                recipe: "test-recipe".into(),
+            },
+            remote_farhelm: None,
+            remote_state_dir: None,
+            new_entry: None,
+        },
+        f.tensorlake.clone(),
+    );
+    let offer = crate::environment::build::with_import_during(f.tensorlake.builds(), true, probe)
+        .await
+        .unwrap();
+    let ProbeResponse::TensorlakeProvisionable {
+        probe_id,
+        skip_authorized,
+        ..
+    } = offer
+    else {
+        panic!("expected setup offer")
+    };
+    assert!(skip_authorized, "premise: this offer may be skipped");
+    assert_import_refuses_offer(&f, probe_id, SetupConsent::Skipped).await;
 }

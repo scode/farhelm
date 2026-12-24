@@ -3044,10 +3044,9 @@ impl ProvisioningService {
     /// (an environment session launch's fresh host, say), a run still
     /// publishing, and an Add confirmation between its lookup and its claim.
     /// It is a point-in-time check. Work admitted after it can add a row the
-    /// import's own transaction then refuses (an Add, a new environment). A
-    /// launch that read its recipe before the commit and registers after it
-    /// is refused when it registers (R-DRTZS). An Add keeps the definition
-    /// its offer froze (R-E9DEE).
+    /// import's own transaction then refuses (an Add, a new environment). If
+    /// the row comes only after the commit, R-DRTZS says which work is refused
+    /// at that point for having begun before it (an ordinary SSH Add is not).
     pub(crate) async fn config_import_activity(&self) -> Vec<String> {
         let mut activity = Vec::new();
         if self.add_confirmations.try_lock().is_err() {

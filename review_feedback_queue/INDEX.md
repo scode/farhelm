@@ -1839,10 +1839,6 @@ consequences.
   the records retries (`xtask/src/records/backup.rs:216`, `retry.rs`) bound only the waits, so a server that hangs keeps
   a command, and its slot's lock, busy for 8 minutes or more instead of about one.
 
-- [`trailing-add-sandbox-answer-survives-import.md`](trailing-add-sandbox-answer-survives-import.md) —
-  `start_tensorlake_add` (`tensorlake_add.rs:1057`) does not check for an import, so if the app loses its connection
-  during one, an Add sandbox answer can record the old recipe's snapshot on the imported recipe of the same name.
-
 - [`trailing-raw-input-approval-spec-conflict.md`](trailing-raw-input-approval-spec-conflict.md) — `R-2G0T3` accepts
   approvals that don't show parameters found only in `rawInput` or `_meta`, but the governing product rule `R-N40W8`
   still promises the exact action, and the ask bar doesn't say anything was left out.

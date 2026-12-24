@@ -1318,22 +1318,26 @@ async fn delete_recipe_owned(
 ) -> Response {
     // Admission: refuse what local state already refuses, then take the
     // shared deletion admission. An unknown recipe (404), one a host uses
-    // (409) and one already being deleted (409) are refused here, before
-    // anything is cancelled. Nothing in this part waits on Tensorlake or a
-    // host, which is what lets these refusals reach the user before the reply
-    // bound rather than as its 504.
+    // (409), one already being deleted (409) and a Delete that overlapped a
+    // configuration import (409, R-DRTZS) are refused here, before anything is
+    // cancelled. Nothing in this part waits on Tensorlake or a host, which is
+    // what lets these refusals reach the user before the reply bound rather
+    // than as its 504.
     //
     // A recipe in use is refused before deleting anything at any place: hosts
     // started from its snapshot keep working without it, but the user asked
     // for nothing to change while the refusal stands.
+    let builds = Arc::clone(state.recipe_builds());
+    // Noted before the first wait: the user asked to delete the recipe that
+    // has this name now, not one an import puts there in the meantime.
+    let imports_seen = builds.import_generation();
     let registration = state.provisioning.exclude_registration().await;
     match state.store.recipe_delete_refusal(name.clone()).await {
         Ok(None) => {}
         Ok(Some(refusal)) => return refusal_response(&name, refusal),
         Err(error) => return storage_failure("delete the recipe", error),
     }
-    let builds = Arc::clone(state.recipe_builds());
-    let guard = match builds.begin_delete(&name, state.manager.events()) {
+    let guard = match builds.begin_delete(&name, imports_seen, state.manager.events()) {
         Ok(guard) => guard.with_missing_capture_consent(query.forget_missing_captures),
         Err(refusal) => {
             state.manager.events().bump();
@@ -1410,7 +1414,7 @@ fn cleanup_refusal_response(name: &str, refusal: DeleteAdmissionRefusal) -> Resp
             .into_response(),
         DeleteAdmissionRefusal::ConfigImport => (
             StatusCode::CONFLICT,
-            crate::environment::build::CONFIG_IMPORT_IN_PROGRESS,
+            crate::environment::build::CONFIG_IMPORT_OVERLAP,
         )
             .into_response(),
     }

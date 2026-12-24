@@ -162,7 +162,7 @@ impl EnvironmentProvider for Tensorlake {
                     }
                     StartRefusal::ConfigImport => (
                         ErrorKind::Conflict,
-                        crate::environment::build::CONFIG_IMPORT_IN_PROGRESS.into(),
+                        crate::environment::build::CONFIG_IMPORT_OVERLAP.into(),
                     ),
                     StartRefusal::Storage(_) => (
                         ErrorKind::Internal,

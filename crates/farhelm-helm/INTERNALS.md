@@ -53,9 +53,10 @@ path.
 - R-89PE4: End-to-end tests run the helm in their own process through `run_embedded` and use the credential it returns.
 - R-DRTZS: A configuration import takes host removal's locks for every host plus the tunnel gate, automatic-update
   admission, place-claim publication and recipe admission, in the detail's one fixed order; refuses busy work instead of
-  waiting, and reconciles the running helm (teardown, tunnels, registry sync) after its commit. A recipe build, Rebuild
-  or preparation that read its recipe, API key or SSH access before that commit, or an environment launch that read its
-  recipe before it, is refused if it registers after it; an Add host offer keeps its frozen definition (R-E9DEE).
+  waiting, and reconciles the running helm (teardown, tunnels, registry sync) after its commit. Work that began before
+  that commit and registers after it is refused: a recipe build, Rebuild or preparation, a recipe Delete, an environment
+  launch (an agent's counts only once it starts, after its Allow), and a new host's Add sandbox offer whose Continue
+  began before it, whether answered or skipped (R-E9DEE).
 
 ## Rules
 
@@ -166,10 +167,15 @@ cache-write locks because a session Delete forgets its cache rows under the gate
 provisioning runs found in flight under those locks become blockers. A recipe build, Rebuild or preparation that is
 still reading its recipe, API key or SSH access is not registered yet, so it is no blocker: if the import commits before
 it registers, it is refused as if the import were still running, since what it read may have been replaced or revoked.
-The same goes for an environment launch that read its recipe before the commit and registers its environment after it.
-An import that ends refused refuses only work that asked to start or register while it held recipe admission. The check
-for an import that has already committed does not cover a recipe Delete, or an Add host offer, which keeps the
-definition it froze (R-E9DEE).
+The same goes for an environment launch that began before the commit and registers its environment after it, since it
+reads its custom agent and recipe in between; for a recipe Delete that was requested before the commit and had not yet
+closed the recipe's admission, which would otherwise delete an imported recipe of the same name; and for a new host's
+Add sandbox offer whose probe began before the commit, however much later it is answered or skipped. An agent's
+environment launch is checked only once it starts, after its Allow and the checks that follow it. It keeps the command
+its approval card showed (R-6CE4M) and reads the recipe again, held to the scope on the card (R-XRQAT), so an import
+that commits while the card is open does not by itself refuse it. A setup rerun needs no check, since its environment
+host blocks every import (R-CC2S1). An import that ends refused refuses only work that asked to start or register while
+it held recipe admission.
 
 After the store commits, under those locks: each removed SSH host is torn down with host removal's teardown (actor
 stopped by ID, delivery and wake state forgotten; R-74XK6, R-GNCXH), and automatic sign-ins are cancelled when automatic
@@ -191,4 +197,8 @@ test:crates/farhelm-helm/src/tensorlake/build_tests.rs::an_import_committed_whil
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::an_import_committed_while_a_preparation_reads_its_inputs_refuses_it,
 test:crates/farhelm-helm/src/environment/podman/tests.rs::an_import_committed_before_place_work_is_admitted_refuses_it,
 test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::an_import_committed_while_a_launch_reads_its_recipe_refuses_the_launch,
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::an_import_committed_while_a_launch_reads_its_custom_agent_refuses_the_launch,
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::an_import_committed_while_a_delete_is_checked_refuses_the_delete,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::an_import_committed_while_an_add_is_offered_refuses_the_answer,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::an_import_committed_while_an_add_is_probed_refuses_the_skipped_answer,
 review
