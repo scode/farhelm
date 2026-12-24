@@ -121,3 +121,125 @@ Skipped:
   and all eight were reworded.
 - **Noticed and left alone**: two pages of the user documentation describe the Error status too narrowly. They wait for
   the next docs refresh, because code changes don't edit those pages.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. While it was being built and waiting to land, main gained fifteen other changes.
+One of them clashed with this plan: main stopped recording which session started another (#6086), and the plan's new
+tests still filled in that field. Version control saw no conflict, but the supervisor's tests no longer compiled. See
+the landing fixes.
+
+The others don't affect this plan. Two of them also work on how sessions start or on Antigravity (Farhelm) sessions: the
+GitHub token for Git (#6080) and the Guarded `/clear` (#6072). Neither touches what happens after a start fails.
+
+#### What the landing fixed
+
+None of these fixes changes Farhelm itself.
+
+- I removed the field that no longer exists from the new tests. All of them compile and pass on the code that landed.
+  The test results in the report are from before main's changes came in; the ones under Checks below are from after.
+- Two comments in the new tests promised more than the tests do. They now say what is true.
+- An entry in the review feedback queue described a bug using an internal name from the code that this plan removes. The
+  bug is still there, and the entry now describes it without that name. It is about sessions from before a reboot on a
+  machine whose systemd user manager no longer works.
+
+#### The landing's review
+
+Four reviewers shared the written rules between them, checked the rebased plan and read its code and tests for bugs.
+Three of them found the tests that didn't compile. They found no other bug that has to be fixed, and nothing in the
+rules that needs you. They worked by reading and ran no tests. I made the fixes above after their review, and they
+needed no second one because they change only tests, comments and that entry.
+
+One reviewer checked specifically whether the process that a kept session remembers could lead Farhelm to end the wrong
+process later. Farhelm checks that it is still the same process each time, and again right before each signal.
+
+#### Leftovers
+
+- **Deleting a kept session can fail for the same reason.** While a machine's systemd user manager still doesn't answer,
+  Delete can't confirm the cleanup of a session with a systemd scope either. The session then stays, and you can delete
+  it once the manager answers. I left it because Delete already treats every such session this way, and the plan asks
+  for it.
+- **Other starts on the same host can wait up to five seconds longer.** The report says that an Antigravity (Farhelm)
+  session whose start fails very early now waits up to five seconds for its agent to be identified. Other new sessions
+  on that host, and some Deletes and Restarts, can have to wait for that too. Cleaning up after such a failed start
+  already made them wait before this plan, for up to 15 seconds or more. I left it because it is rare and has a limit.
+- **A very small gap is left in that wait.** On a launch without a systemd scope, the agent could be identified in the
+  instant after the five seconds run out. Farhelm could then take the cleanup as confirmed and drop the session,
+  although an agent that hides its marker still runs. Before this plan, Farhelm didn't wait at all. I left it because it
+  needs several unlikely things at once.
+- **One new test depends on timing.** It holds the agent's identification back by half a second. If the start itself
+  takes longer than that, the test passes without having checked the wait. On an extremely slow machine it could also
+  fail although Farhelm is right. I left it because its comment now says both, and it passed here.
+- **An older test failed once and then passed.** A test of Delete got no answer within its ten seconds. It asks the
+  machine's real systemd user manager, for which Farhelm itself waits up to 15 seconds, so a slow answer there would
+  explain it. I haven't proven that. The plan did change Delete, but only by a check for the process that a kept session
+  remembers, and this test's session has none. The test then passed 13 times out of 13. I left the test alone because
+  one failure is too little to go on.
+- The executor's leftovers still stand:
+  - On a launch without a systemd scope, when the process that runs the agent doesn't start properly or Farhelm can't
+    connect to it, an agent that hides its marker and ignores the signal sent when that process ends could still survive
+    without a session. The executor left it because it is older than this plan and outside it. It is in the review
+    queue.
+  - If the disk also refuses the write that records the failed start, sending the request again may start a second
+    agent. The plan accepted this.
+  - When a start fails because you deleted the session meanwhile, and Farhelm can't confirm the cleanup, the agent's
+    private Codex profile file can stay behind for good. The plan accepted this, because an agent that still runs could
+    be using the file. The review queue has the wider problem of such files.
+  - For a kept Antigravity (Farhelm) session, Delete and Replace say that the agent "failed and has ended", although it
+    may still run. The plan accepted this, and Delete looks for the agent anyway.
+  - Two docs pages describe the Error status too narrowly. Code plans don't edit them, so they wait for the next docs
+    refresh.
+
+#### Checks
+
+Checks run now, on Linux, on the rebased plan. The tests and `cargo clippy` ran on the test worker (Linux on arm64),
+everything else on the development machine. Unless noted, they ran on commit 1ebe81d3, which has the compile fix. Only
+the two comments and the review queue entry changed after that. The code that landed is the same, though its commit on
+main has another id.
+
+- All unit tests of the messages between the helm and a host, the helm, the supervisor, the `farhelm` command and the
+  test stand-ins,
+  `cargo nextest run --locked -p farhelm-proto -p farhelm-helm -p farhelm-helm-client -p farhelm-supervisor -p farhelm-fixtures -p farhelm --lib --bins`;
+  5340 of 5341 passed, and the 15 others are ignored by design (run 42de7563-5377-405d-b749-06f307c5debd). The plan's 12
+  new tests are among those that passed, and the one with a real systemd scope did run. The failure is
+  `delete_leaves_the_record_of_the_runtimes_host_to_the_runtime`, described under Leftovers.
+- That test again, eight times alone and four times together with the other tests of Delete; it passed every time (the
+  first of these runs is 438abd0e-2b4b-4771-b605-4973cca7149b, the last 7335b50f-5b0b-4005-81b2-92e4898bc981). Then all
+  unit tests of the supervisor again, `cargo nextest run --locked -p farhelm-supervisor --lib`, on the final commit
+  4f0f7c30; all 2283 passed, that one included (run b7a5b6db-5749-48a9-9271-77f083c31320).
+- Three of the 5341 count as passed but checked nothing, because they didn't find a built `farhelm` program where they
+  look for it: installing Farhelm on a host over SSH, installing it on the same machine, and uninstalling while a
+  terminal is running. They did that before this plan too, and it changes neither installing nor uninstalling.
+- The tests of the `farhelm spawn` and `farhelm agent` commands,
+  `cargo nextest run --locked -p farhelm --test spawn_cli --test agent_cli`; 70 passed (run
+  28112066-55be-400d-9951-4e506c48d652).
+- The end-to-end tests of session listings, requests from agents, new sessions, retries, stopping and restarting,
+  terminals, checkouts, launch settings and Podman cleanup, `cargo nextest run --locked -p farhelm --test e2e` limited
+  to those; 196 passed (run 7ab78441-b8ea-452d-a149-d813082f99ce).
+- All unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`; 5182 passed, and the 4 others
+  are ignored by design (run 4dd2e780-d58f-49c4-9fd8-7855c4f31e35).
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`; all matched (run
+  7a6c447d-5c36-482f-971a-6567fb1a35de). None of them shows the three reworded questions. The unit tests check those.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- These passed on the final commit: `cargo fmt --all --check`, `python3 -B scripts/spec-for check`,
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check`, `python3 -B scripts/check-gui-lints.py`,
+  `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py` and `dprint check` (Markdown formatting)
+  on the documents that the plan changes.
+
+Reused: the executor's deliberately broken versions of the code, which made the new tests fail, and its review of the
+on-screen wording. The rebase left the plan's code and words unchanged.
+
+Skipped:
+
+- A Mac, where every launch is without a systemd scope. None was available. Tests on Linux cover that case, as the
+  report says.
+- A systemd user manager that really hangs, as in the report. A stand-in is used, because other agents share the
+  machines.
+- The end-to-end tests of areas that the plan doesn't change, such as tunnels and file transfers, and the desktop app's
+  end-to-end smoke test.
+- The installer's tests. Nothing in it changed.
+- On-demand CI. Landing does not require it.
