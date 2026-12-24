@@ -145,3 +145,112 @@ change is one sentence, which the pictures show, and installing Farhelm on a hos
   through both PRs together, on the final version: clean, and nothing needs your decision. They confirmed that the rule
   texts match the ones you approved word for word.
 - User-facing text review: clean. It checked the new help text and the removed warning.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. While it was being built and waiting to land, main gained ten other changes. Three
+of them matter here:
+
+- **Hosts must be updated before they connect.** The new tunnel limits (#6078) raised the version that the helm and
+  hosts must share to 116. A host with any released Farhelm so far says 115 or less, so it shows **Needs update** and
+  doesn't connect until you update it. The report says that until its update an SSH host "behaves as before", and that a
+  sandbox or container without `gh` fails private clones without a warning in the meantime. In practice you will hardly
+  see either, because such a host isn't connected. Only an unreleased build that already says 116 can still behave that
+  way.
+- **The higher open-file limit on Macs (#6077) added a list to a rule this plan also affects**, the one that a session
+  behaves as if you had logged in over SSH. See the landing fixes.
+- **The configuration import fixes (#6070)** changed one of the test files this plan changes. Neither affects the other.
+
+The other seven are the wording of agent names (#6069), the advice after a refused link click (#6071), the Guarded
+`/clear` (#6072), the reason why a permission request can't be answered yet (#6073), the note about returned prompts
+(#6074) and the two other tunnel changes (#6076, #6079). None of them touches credentials or checkouts.
+
+The only conflict was in the history of the written rules, where two plans had each added an entry. Both are kept.
+
+#### What the landing fixed
+
+These fixes change text only, not code.
+
+- One written rule says that a session behaves as if you had logged in over SSH. While this plan was being built, the
+  change to the open-file limit gave that rule a list of its deliberate exceptions. The list left out the credentials
+  you choose for a host, and with them the Git settings that this plan adds. I added both (R-06JRG). This records what
+  you approved and changes no behavior.
+- An entry in the review feedback queue still listed a bug that this plan fixes: a token you had withdrawn stayed on a
+  sandbox or container without `gh`. The entry now points to the case that is left, where the `gh` setup fails.
+- The note for the next docs refresh said that a host you haven't updated keeps the old behavior. It now says that such
+  a host shows **Needs update** and doesn't connect.
+
+#### The landing's review
+
+Three reviewers shared the written rules between them, checked the rebased plan and read its code and tests for bugs.
+They found no bug, only the first two outdated texts above. Two more reviews then checked the corrections. The first
+asked for a reference from the token code's written rules to the corrected list, so that whoever changes that code later
+is shown the list. I added it. The second found nothing left to fix. I corrected the note for the docs refresh after
+that. They worked by reading and ran no tests.
+
+One of them looked specifically at who can get the token. Nothing goes beyond what you approved: the processes that get
+the new Git settings are the ones that already got the token, the settings never contain it, and the accepted gaps are
+written as you approved them.
+
+#### Leftovers
+
+- **One end-to-end test can pass for the wrong reason.** If a developer runs the test of checkouts from inside a Farhelm
+  session on a host with a chosen token, the outer session's Git settings are already there. The test would then pass
+  even if Farhelm stopped adding them. The unit tests and the test for sessions and tabs would still catch a break in
+  the code that all of them share, but not one that affects only clones prepared in the background. I left it because it
+  needs that unusual setup, and the run for this landing was outside any Farhelm session.
+- **A Farhelm supervisor that a developer starts from inside such a session**, with no GitHub token of its own, now
+  passes on the outer session's Git settings along with its token. Git there then uses the outer token for github.com. I
+  left it because the token itself was already passed on before, and it only happens in a development setup.
+- The executor's three follow-ups still stand:
+  - A withdrawn token can stay on a sandbox or container after a failed `gh` setup. The executor left it because it
+    needs its own fix, outside this plan. I agree with fixing it soon. It is older than this plan, but Git now uses such
+    a leftover token too.
+  - Three docs pages are out of date. Code plans don't edit them, so they wait for the next docs refresh.
+  - Nobody has tried this on a Mac host with the real keychain, because no Mac was available. The executor recommends
+    trying one private clone there before the release.
+
+#### Checks
+
+Checks run now, on the rebased plan, commit ec75625e. The landing's text fixes came after it and touch no code. The code
+that landed is the same, though its commits on main have other ids. The tests and `cargo clippy` ran on the test worker
+(Linux on arm64), everything else on the development machine.
+
+- All unit tests of the token code, the helm and the supervisor,
+  `cargo nextest run --locked -p farhelm-common -p farhelm-helm -p farhelm-helm-client -p farhelm-supervisor --lib`;
+  4789 passed, and the 14 others are ignored by design (run e4fc17a2-c9e0-42f4-9f6f-93b9e5bc6d81). They include the
+  plan's new tests, which run the real Git. Three of the 4789 skip themselves and check nothing: installing Farhelm on a
+  host over SSH, installing it on the same machine, and uninstalling while a terminal is running. They did that before
+  this plan too, and it changes neither installing nor uninstalling.
+- The tests of clones prepared in the background, and the end-to-end tests of checkouts, new sessions, terminal tabs,
+  restarts and Antigravity (Farhelm) chat sessions,
+  `cargo nextest run --locked -p farhelm --test spare_builder --test e2e` limited to those; 141 passed (run
+  ab38edf0-4d64-4e34-868e-760a8072f03e). They include the plan's two end-to-end tests. One of the 141 does nothing
+  without zsh, which the test worker lacks. It has nothing to do with Git.
+- The desktop app's tests of hosts and credentials, `cargo nextest run --locked -p farhelm-gui --lib` limited to those;
+  817 passed (run 208a6a26-80d4-4237-85c2-4c8ef8295d0c).
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`; all matched, the four that this plan changed
+  included (run a857f700-3dfb-469d-9b73-0b8a3511b719).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- These passed too, again after the text fixes: `cargo fmt --all --check`, `python3 -B scripts/spec-for check`,
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check`, `python3 -B scripts/check-gui-lints.py`,
+  `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py` and `dprint check` (Markdown formatting)
+  on the documents that the plan changes.
+
+Reused: the executor's check of the settings with the old Git 2.17.1, its deliberately broken versions of the code, and
+its review of the on-screen wording. The rebase left the plan's code and words unchanged.
+
+Skipped:
+
+- A real private repository or token, a Mac with its keychain, and a host over SSH, as in the report. The tests show
+  which login Git would send, not that GitHub accepts it.
+- Git inside an Antigravity (Farhelm) chat session, and a sandbox without `gh`. No test covers either, as the report
+  says.
+- The desktop app's other tests and its end-to-end smoke test. The plan changes one sentence in the app, which the
+  pictures show.
+- The installer's tests. Nothing in it changed.
+- On-demand CI. Landing does not require it.
