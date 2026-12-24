@@ -11101,8 +11101,8 @@ fn the_lost_output_guard_survives_a_restore() {
 
 /// Why: a cancelled request's warning is all the user learns of why Farhelm
 /// would not ask them, and the cause has to survive a supervisor restart for
-/// that. They must not be told of lost output when a message was too large or
-/// damaged, or when too many tools ran at once (R-2G0T3).
+/// that. They must not be told of lost output when Farhelm had to ignore a
+/// message, or when too many tools ran at once (R-2G0T3).
 ///
 /// Specified: a state saved with each cause restores, and a request about
 /// an unseen call is cancelled with a warning naming that cause and no
@@ -11119,8 +11119,8 @@ fn each_kind_of_loss_is_named_in_the_warning() {
         ),
         (
             "dropped_notification",
-            "about a tool call whose details may have been in a message that was too large or \
-             damaged",
+            "about a tool call whose details may have been in a message that Farhelm had to \
+             ignore",
         ),
         (
             "evicted_running",
@@ -11146,8 +11146,8 @@ fn each_kind_of_loss_is_named_in_the_warning() {
 /// What the warning says of a request cancelled because Farhelm had to ignore
 /// a message that may have been about its call: one dropped for its length, or
 /// one it could not read.
-const IGNORED_MESSAGE: &str = "about a tool call whose details may have been in a message that was \
-                               too large or damaged";
+const IGNORED_MESSAGE: &str = "about a tool call whose details may have been in a message that \
+                               Farhelm had to ignore";
 
 /// What the warning says of a request about a running call whose action the
 /// driver did not keep.
@@ -11179,10 +11179,10 @@ fn assert_refused(agent: &mut Agent, id: &str, call: Value, cause: &str) {
 /// stays, the turn is not uncertain, and the three calls stay running with
 /// no kept action and no mark. Afterwards a request naming `t1` or `t2` is
 /// cancelled for details not kept, and one about an unseen call, whatever it
-/// gives, or about no call is cancelled naming the message that was too
-/// large. An update giving part of `t1`'s action changes neither; one giving
-/// all of it lets `t1` be asked about under its old stream ID, showing the
-/// new command. So does a new call the agent starts. The request that waited
+/// gives, or about no call is cancelled naming the message that Farhelm had
+/// to ignore. An update giving part of `t1`'s action changes neither; one
+/// giving all of it lets `t1` be asked about under its old stream ID, showing
+/// the new command. So does a new call the agent starts. The request that waited
 /// all along can still be allowed.
 #[test]
 fn after_a_dropped_notification_a_call_needs_its_whole_action_again() {
@@ -11435,7 +11435,7 @@ fn unreadable_messages(session: &str) -> Vec<(String, Vec<u8>)> {
 /// that read it and in one restored from its checkpoint: `t1` was running
 /// with a known action. A request about it is cancelled for details not kept.
 /// One about a call never seen, and one that names no call, are cancelled
-/// naming the message that was too large or damaged. A call the agent starts
+/// naming the message that Farhelm had to ignore. A call the agent starts
 /// afterwards can be asked about, and so can `t1` once an update gives its
 /// whole action, showing the new command. The agent's answer to the turn ends
 /// all of it.
@@ -11507,9 +11507,9 @@ fn an_unreadable_message_engages_the_lost_tool_guard() {
 /// output, so nothing but the kept actions may be given up for it. A user
 /// must not lose a question already on screen, or be told the turn may be
 /// over (R-ZE9PQ). A setting change must not count as made or refused, since
-/// its answer can still come (R-GB1W8). A clear must finish (R-BWGME), and a
-/// `session/load`, which replays old messages on every Restart, must not
-/// leave the new run guarded (R-A6JEC).
+/// its answer can still come (R-GB1W8). A start and a clear must finish
+/// (R-BWGME), and a `session/load`, which replays old messages on every
+/// Restart, must not leave the new run guarded (R-A6JEC).
 ///
 /// Specified, for each line of [`unreadable_messages`], which adds one notice
 /// and no other event and sends nothing, whenever it comes:
@@ -11518,10 +11518,13 @@ fn an_unreadable_message_engages_the_lost_tool_guard() {
 ///   turn certain. The question can still be allowed.
 /// - With a setting change unanswered in an idle session, a `/clear` is
 ///   still refused for the change. Its answer then settles it.
-/// - While a clear runs, no loss is recorded, and the clear opens its new
-///   conversation.
-/// - While the session starts, and while a load runs, no loss is recorded, and
-///   the session opens. A request about an unseen call is then held.
+/// - While a clear runs, the loss is recorded. The clear still opens its new
+///   conversation, which forgets the loss.
+/// - While the session starts, the loss is recorded and the session opens. A
+///   request about an unseen call is cancelled until the agent answers the
+///   first turn.
+/// - While a load runs, no loss is recorded, and the session opens. A request
+///   about an unseen call is then held.
 #[test]
 fn an_unreadable_message_leaves_everything_else_alone() {
     let read = |agent: &mut Agent, name: &str, line: &[u8]| {
@@ -11589,18 +11592,28 @@ fn an_unreadable_message_leaves_everything_else_alone() {
         assert_eq!(agent.driver.state.phase, Phase::Clearing, "premise");
         read(&mut agent, &name, &line);
         assert_eq!(agent.driver.state.phase, Phase::Clearing, "{name}");
-        assert_eq!(agent.driver.state.tool_state_lost, None, "{name}");
+        assert_eq!(
+            agent.driver.state.tool_state_lost,
+            Some(ToolStateLoss::DroppedNotification),
+            "{name}"
+        );
         agent.answer("session/new", json!({ "sessionId": "s2" }));
         assert_eq!(
             agent.driver.view().conversation.as_deref(),
             Some("s2"),
             "{name}: the clear finishes"
         );
+        assert_eq!(agent.driver.state.tool_state_lost, None, "{name}");
     }
 
-    for (opening, session, plan) in [
-        ("session/new", "s1", plan()),
-        ("session/load", "c-42", continuing(false)),
+    for (opening, session, plan, loss) in [
+        (
+            "session/new",
+            "s1",
+            plan(),
+            Some(ToolStateLoss::DroppedNotification),
+        ),
+        ("session/load", "c-42", continuing(false), None),
     ] {
         for (name, line) in unreadable_messages(session) {
             let mut agent = Agent::new(plan.clone());
@@ -11612,11 +11625,18 @@ fn an_unreadable_message_leaves_everything_else_alone() {
             agent.expect_request(opening);
             read(&mut agent, &name, &line);
             assert_eq!(agent.driver.state.phase, Phase::Opening, "{name}");
-            assert_eq!(agent.driver.state.tool_state_lost, None, "{name}");
+            assert_eq!(agent.driver.state.tool_state_lost, loss, "{name}");
             agent.answer(opening, json!({ "sessionId": session }));
             assert_eq!(agent.driver.state.phase, Phase::Ready, "{name}");
-            assert!(
+            assert_eq!(
                 unseen_call_held_or_refused(&mut agent, "opened", IGNORED_MESSAGE),
+                loss.is_none(),
+                "{name}, {opening}"
+            );
+            agent.input(prompt("go")).expect("prompt");
+            agent.answer("session/prompt", json!({ "stopReason": "end_turn" }));
+            assert!(
+                unseen_call_held_or_refused(&mut agent, "answered", IGNORED_MESSAGE),
                 "{name}, {opening}"
             );
         }
@@ -12052,4 +12072,242 @@ fn a_replay_with_more_running_calls_than_are_kept_guards_nothing() {
     assert_eq!(agent.driver.state.phase, Phase::Ready, "premise: loaded");
     assert_eq!(agent.driver.state.tool_state_lost, None);
     assert!(unseen_call_held_or_refused(&mut agent, "unseen", TOO_MANY));
+}
+
+/// A loss that costs Farhelm what it knows of some tool call though the
+/// agent's output goes on (R-2G0T3): a name for a failure, what brings it
+/// about in conversation `session`, and what the warning of a request
+/// cancelled for it names.
+type LesserLoss = (&'static str, fn(&mut Agent, session: &str), &'static str);
+
+/// Every [`LesserLoss`]: a message Farhelm cannot read, a notification
+/// dropped for its length, and so many running calls that the oldest are
+/// forgotten.
+const LESSER_LOSSES: [LesserLoss; 3] = [
+    (
+        "unreadable",
+        |agent, _| agent.raw(BROKEN_UPDATE),
+        IGNORED_MESSAGE,
+    ),
+    (
+        "dropped",
+        |agent, _| agent.dropped(DROPPED_UPDATE),
+        IGNORED_MESSAGE,
+    ),
+    (
+        "evicted",
+        |agent, session| {
+            for n in 0..=MAX_OPEN_TOOLS {
+                agent.line(update_in(
+                    session,
+                    started(&format!("more{n}"), "in_progress"),
+                ));
+            }
+        },
+        TOO_MANY,
+    ),
+];
+
+/// Why: a `/clear` usually takes a moment, and the old conversation goes on
+/// if it fails, with whatever calls its agent has running. A loss in that
+/// moment used to be ignored, so a later request could show an outdated
+/// command and offer Allow. If the clear succeeds, the old conversation's
+/// losses say nothing about the new one, whose requests must not be cancelled
+/// for them (R-2G0T3, R-BWGME).
+///
+/// Specified, for each of [`LESSER_LOSSES`] while a clear waits for its
+/// `session/new`, with `t0` running since before: the clear goes on. When the
+/// agent refuses it, a request naming `t0` is cancelled in the old
+/// conversation, and so is one about an unseen call. When the agent opens
+/// `s2` instead, a request about an unseen call of `s2` is held.
+#[test]
+fn a_loss_while_a_clear_runs_guards_only_the_old_conversation() {
+    for (name, lose, cause) in LESSER_LOSSES {
+        for refused in [true, false] {
+            let case = format!("{name}, refused: {refused}");
+            let mut agent = resumable();
+            agent.update(started("t0", "in_progress"));
+            agent
+                .input(DirectAgentInput::NewConversation)
+                .expect("a call between turns refuses no clear");
+            lose(&mut agent, "s1");
+            assert_eq!(agent.driver.state.phase, Phase::Clearing, "{case}");
+            if refused {
+                agent.fail("session/new", "not now");
+                assert_eq!(agent.driver.view().conversation.as_deref(), Some("s1"));
+                // A forgotten call is one the driver never saw, as far as it
+                // can tell. The other two losses leave `t0` running without
+                // its details.
+                let cause = if cause == TOO_MANY {
+                    TOO_MANY
+                } else {
+                    NOT_KEPT
+                };
+                assert_refused(
+                    &mut agent,
+                    "from before",
+                    json!({ "toolCallId": "t0" }),
+                    cause,
+                );
+            } else {
+                agent.answer(
+                    "session/new",
+                    json!({ "sessionId": "s2",
+                            "configOptions": with_mode(config(), mode_option("default")) }),
+                );
+                assert_eq!(agent.driver.view().conversation.as_deref(), Some("s2"));
+            }
+            assert_eq!(agent.driver.state.phase, Phase::Ready, "premise: {case}");
+            assert_eq!(
+                unseen_call_held_or_refused(&mut agent, "unseen", cause),
+                !refused,
+                "{case}"
+            );
+        }
+    }
+}
+
+/// Why: one rule for every live conversation is easier to keep right than a
+/// list of moments, and the setup after a start is the same as the one after
+/// a `/clear`. Something the agent said of a tool call there can be missing
+/// from a request in the first turn as well (R-2G0T3).
+///
+/// Specified, for each of [`LESSER_LOSSES`]: while `session/new` is out,
+/// while `session/resume` is out, while a resume is out that then fails and
+/// falls back to `session/load`, while the launch's model is being set, and
+/// while the model is being set again in a conversation that a `/clear`
+/// opened. Each time the conversation still gets ready. A request about an
+/// unseen call is then cancelled, before the first turn and during it, and
+/// held once the agent has answered that turn.
+#[test]
+fn a_loss_while_a_conversation_opens_or_is_set_up_guards_its_first_turn() {
+    let opened = |session: &str, model: &str| {
+        let mut options = config();
+        options[0]["currentValue"] = json!(model);
+        json!({ "sessionId": session,
+                "configOptions": with_mode(options, mode_option("default")) })
+    };
+    let with_model = LaunchPlan {
+        model: Some("pro".to_string()),
+        ..plan()
+    };
+    // What is out when the loss comes, the plan, the conversation, and the
+    // phase that shows the moment is the one meant.
+    let moments = [
+        ("new", plan(), "s1", Phase::Opening),
+        ("resume", continuing(false), "c-42", Phase::Opening),
+        (
+            "resume, then load",
+            continuing(false),
+            "c-42",
+            Phase::Opening,
+        ),
+        ("setup", with_model.clone(), "s1", Phase::Configuring),
+        ("setup after a clear", with_model, "s2", Phase::Clearing),
+    ];
+    for (moment, plan, session, phase) in moments {
+        for (name, lose, cause) in LESSER_LOSSES {
+            let case = format!("{moment}, {name}");
+            let mut agent = Agent::new(plan.clone());
+            agent.begin();
+            agent.answer(
+                "initialize",
+                json!({ "agentCapabilities": { "loadSession": true,
+                                               "sessionCapabilities": { "resume": {} } } }),
+            );
+            if phase != Phase::Opening {
+                agent.answer("session/new", opened("s1", "flash"));
+            }
+            if phase == Phase::Clearing {
+                agent.answer("session/set_config_option", opened("s1", "pro"));
+                agent
+                    .input(DirectAgentInput::NewConversation)
+                    .expect("an idle session clears");
+                agent.answer("session/new", opened("s2", "flash"));
+                assert_eq!(agent.driver.view().conversation.as_deref(), Some("s2"));
+            }
+            assert_eq!(agent.driver.state.phase, phase, "premise: {case}");
+
+            lose(&mut agent, session);
+            assert_eq!(agent.driver.state.phase, phase, "{case}: it goes on");
+            match moment {
+                "new" => agent.answer("session/new", opened("s1", "flash")),
+                "resume" => agent.answer("session/resume", json!({})),
+                "resume, then load" => {
+                    agent.fail("session/resume", "gone");
+                    agent.answer("session/load", json!({}));
+                }
+                _ => agent.answer("session/set_config_option", opened(session, "pro")),
+            }
+            assert_eq!(agent.driver.state.phase, Phase::Ready, "{case}");
+            assert_eq!(agent.driver.view().conversation.as_deref(), Some(session));
+
+            assert!(
+                !unseen_call_held_or_refused(&mut agent, "idle", cause),
+                "{case}"
+            );
+            agent.input(prompt("go")).expect("prompt");
+            let turn = agent.expect_request("session/prompt");
+            assert!(
+                !unseen_call_held_or_refused(&mut agent, "in the turn", cause),
+                "{case}"
+            );
+            agent.line(
+                json!({ "jsonrpc": "2.0", "id": turn, "result": { "stopReason": "end_turn" } }),
+            );
+            assert!(
+                unseen_call_held_or_refused(&mut agent, "answered", cause),
+                "{case}"
+            );
+        }
+    }
+}
+
+/// Why: a login shell or a wrapper around the agent can print a line that
+/// starts with a brace before the agent says anything. It can't have been
+/// about a tool call, and counting it would cancel requests in the first turn
+/// of every session on that host (R-2G0T3).
+///
+/// Specified: while `initialize` is out, neither a stray line that starts
+/// with a brace nor any of [`LESSER_LOSSES`] records a loss, and once the
+/// session is open a request about an unseen call is held. In a run that
+/// failed to start, none of them records anything either.
+#[test]
+fn a_loss_outside_any_conversation_guards_nothing() {
+    let banner: LesserLoss = (
+        "banner",
+        |agent, _| agent.raw(b"{ welcome to the build host"),
+        IGNORED_MESSAGE,
+    );
+    for (name, lose, cause) in [banner].into_iter().chain(LESSER_LOSSES) {
+        let mut agent = Agent::new(plan());
+        agent.begin();
+        lose(&mut agent, "s1");
+        assert_eq!(
+            agent.driver.state.phase,
+            Phase::Initializing,
+            "premise: {name}"
+        );
+        assert_eq!(agent.driver.state.tool_state_lost, None, "{name}");
+        agent.answer("initialize", json!({ "agentCapabilities": {} }));
+        agent.answer("session/new", json!({ "sessionId": "s1" }));
+        assert_eq!(agent.driver.state.phase, Phase::Ready, "premise: {name}");
+        assert!(
+            unseen_call_held_or_refused(&mut agent, "unseen", cause),
+            "{name}"
+        );
+    }
+
+    for (name, lose, _) in LESSER_LOSSES {
+        let mut agent = Agent::new(plan());
+        agent.begin();
+        agent.answer("initialize", json!({ "agentCapabilities": {} }));
+        agent.fail("session/new", "no");
+        assert!(
+            matches!(agent.driver.state.phase, Phase::Failed { .. }),
+            "premise: {name}"
+        );
+        lose(&mut agent, "s1");
+        assert_eq!(agent.driver.state.tool_state_lost, None, "{name}");
+    }
 }

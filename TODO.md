@@ -37,17 +37,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
-- **Cancel permission requests with possibly outdated details during `/clear`, start and resume too.** In an Antigravity
-  (Farhelm) session, Farhelm cancels a permission request when an earlier message that may have described the command or
-  edit was damaged, over 4 MiB, or forgotten because more than 256 tools were running. None of the three starts that
-  protection while `/clear` is running, or while a session is starting or being resumed, so a later request can still
-  show an outdated command and offer Allow. Cover both in one small change, with one rule for every live conversation.
-  Keep an old conversation that is replayed on resume exempt. Leave updates about tools Farhelm never saw start, and
-  updates sent in the form of a request, as they are. The go-ahead assumes that the fix is as small as the product
-  council judged it to be, so come back if it isn't. It doesn't wait for the redesign in
-  `efforts/direct-agent-slash-and-clear.md`. From plan `lost-tool-details`. Plan:
-  `plans/queue/clear-start-lost-details.md`.
-
 - **Explain why a permission request can't be answered yet.** While a Farhelm approval dialog is open, an Antigravity
   (Farhelm) permission request takes no answer, but nothing says why, and `y` types into the prompt. Where the line of
   answer keys was, show a short text such as "Answer the approval above first", and let keys keep typing. Make the
