@@ -141,3 +141,110 @@ Skipped:
 - The user-facing text review asked for three wording fixes, all applied. The reminder now says Farhelm can't check
   whether the key is registered, not whether the command was run. The save checklist says "new sandbox" or "new
   container" where it said "environment".
+
+### Landing
+
+#### What else landed
+
+This plan landed together with `remove-session-parent-tracking` (#6086, #6087), which removes the record of which
+session started another. The two don't affect each other.
+
+While this plan was being built and waiting to land, main gained thirteen other changes. Two of them come close to it:
+
+- **Agent names (#6069)** reworded messages in the launcher. That and this plan each changed how the launcher looks with
+  New container chosen, so neither side's reference picture of it was right any more.
+- **The configuration import fixes (#6070)** refuse a launch or snapshot build that an import has overtaken. They work
+  in the helm, and the launcher shows the helm's reason as before. A template saved from a new sandbox names its recipe,
+  so if an import removes that recipe, the template can't be used, as with templates made by hand.
+
+The other eleven are the advice after a refused link click (#6071), the Guarded `/clear` (#6072), the reason why a
+permission request can't be answered yet (#6073), the note about returned prompts (#6074), the tunnel changes (#6076 to
+#6079), Git using a host's GitHub token (#6080, #6082) and a change to the release tests on Macs (#6088). None of them
+touches the launcher or templates.
+
+The other conflicts were bookkeeping: finished entries in `TODO.md`, and the history of the written rules, where every
+entry is kept.
+
+#### What the landing fixed
+
+I rendered the reference pictures of the launcher with New container chosen again, looked at them and published them.
+They show both changes: the new wording and the Save as template button. The landing changed nothing in the plan's code,
+rules or on-screen wording.
+
+#### The landing's review
+
+Two reviewers shared the written rules between them, checked the rebased plan and read its code and tests for bugs.
+Neither found a broken rule. One noticed the outdated pictures, which I was already replacing. The other independently
+found the focus problem that the executor describes under "After setup, focus can move to a control where Enter costs
+money", and no other bug. They worked by reading and ran no tests.
+
+They also looked at the change to the keyboard focus rule that you had confirmed, which the plan did not list. Both
+accepted it, because focus still never leaves the dialog. As the executor says, you can ask for the old rule back.
+
+#### Leftovers
+
+- **When you come back from Settings and the setup line goes away, focus still moves to the closest control, where Enter
+  can cost money.** It can start a billed snapshot build without asking. Or, if every recipe has a snapshot and you
+  turned off the question before creating a sandbox, it can create a billed sandbox. The executor left it because the
+  plan you approved asks for the closest control, and I left it for the same reason. I agree with the executor's
+  recommendation to send focus to **Open Settings → Recipes** instead. The reviewer who found it again sketched the fix,
+  and it is small, because the same handling already exists for a finished build. It needs your word because it changes
+  what you approved.
+- The outdated sentence on the start-a-session docs page waits for the next docs refresh. The executor left it because
+  code plans don't edit those pages.
+- The executor's suggestions for the next step of the sandbox work are yours to decide. The plan
+  `sandbox-template-places`, which the executor recommends doing first, was waiting for this one and can now start.
+- With both keys ready but no recipe yet, New sandbox shows an empty Recipe menu, and nothing there leads to Settings →
+  Recipes. A reviewer found this by reading the code. I left it because it was already so before this plan, and the plan
+  didn't ask for it. It would fit the setup wizard that the executor's next step describes.
+
+I left nothing else over.
+
+#### Checks
+
+Checks run now, on Linux, on both of this round's plans together, rebased. The tests and `cargo clippy` ran on the test
+worker (Linux on arm64), on commit 240dedff, everything else on the development machine. After the worker's run started,
+the two new reference pictures of the launcher and the entry in the review queue changed, and main gained #6088, which
+only changes the release tests on Macs and their instructions. Farhelm's own code is the same as what the worker tested,
+though its commits on main have other ids.
+
+- All unit tests of the messages between the helm and a host, the helm, the supervisor, the `farhelm` command and the
+  test stand-ins,
+  `cargo nextest run --locked -p farhelm-proto -p farhelm-helm -p farhelm-helm-client -p farhelm-supervisor -p farhelm-fixtures -p farhelm --lib --bins`;
+  5329 passed, and the 15 others are ignored by design (run 833414e7-10aa-4428-9b4c-33a470bace39). They include the
+  upgrade that deletes the stored parents and the checks of the stored retry forms. Three of the 5329 count as passed
+  but checked nothing, because they didn't find a built `farhelm` program where they look for it: installing Farhelm on
+  a host over SSH, installing it on the same machine, and uninstalling while a terminal is running. They did that before
+  these plans too, and neither plan changes installing or uninstalling.
+- The tests of the `farhelm spawn` and `farhelm agent` commands,
+  `cargo nextest run --locked -p farhelm --test spawn_cli --test agent_cli`; 70 passed (run
+  b83721b6-e1c4-48d9-82a9-14580bce3a8a).
+- The end-to-end tests of session listings, requests from agents, new sessions, retries, stopping and restarting,
+  checkouts and launch settings, `cargo nextest run --locked -p farhelm --test e2e` limited to those; 179 passed (run
+  4d3a4862-1051-46a6-a7bc-4f44f66c0fd3).
+- All unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`; 5182 passed, and the 4 others
+  are ignored by design (run aa694fad-2087-48ad-a1cc-809fb49e2a0a).
+- The tests of the desktop package, `cargo nextest run --locked -p farhelm-desktop`; 189 passed (run
+  f89b8a52-93f0-4557-acd0-d99eaeb381a6).
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`. A first run that renders every picture again
+  (run 34bb74db-7f44-4deb-8278-2fef07592765) showed differences only in the launcher with New container chosen. After
+  those two pictures were published, all matched (run 1c76c5b2-c802-49a9-a426-63c3fc97dd99).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- These passed too, those that main's last change could affect again after it: `cargo fmt --all --check`,
+  `python3 -B scripts/spec-for check`, `python -B scripts/check-test-sleeps.py` with the isolated interpreter,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py`
+  and `dprint check` (Markdown formatting) on the documents that the plans change.
+
+Reused: the executors' reviews of the on-screen and command-line wording. The rebase left the words of both plans
+unchanged.
+
+Skipped:
+
+- A real Tensorlake account, as in the launcher plan's report. The tests use stand-in answers.
+- The end-to-end tests of areas that neither plan changes, such as terminal tabs, tunnels and file transfers, and the
+  desktop app's end-to-end smoke test. The app's unit tests and pictures cover what the launcher plan changes there.
+- The installer's tests. Neither plan changes the installer.
+- A Mac. Nothing in either plan depends on the operating system.
+- On-demand CI. Landing does not require it.
