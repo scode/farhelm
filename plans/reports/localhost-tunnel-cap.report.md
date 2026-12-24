@@ -135,3 +135,94 @@ Skipped:
   instead of cutting rules this plan has nothing to do with. Splitting the file would be a separate piece of work, and I
   don't recommend it for this alone.
 - **Review of the on-screen wording**: skipped, because no text in the app changed.
+
+### Landing
+
+#### The shared version went up to 116
+
+The report says that the version the helm and hosts must share "stays at 115", because no release contained 115. That is
+no longer true. `v0.48.0-rc.12` was tagged on the morning this landed, with 115 and the old limit of 64. The report
+asked the landing to check for exactly this and to raise the version, so #6078 now raises it to 116.
+
+For you this means:
+
+- A helm with this change doesn't connect to a host that is still on 115 or older, `v0.48.0-rc.12` included, until
+  Farhelm on that host is updated. That is the usual behavior after such a change.
+- A helm or host with this change only connects to one that has the same limit. So the report's warning about builds
+  that both say 115 matters only if you still run a build made from this plan's PRs before they landed.
+
+The landing changed nothing else in the plan's code.
+
+#### What else landed
+
+This was the only plan in its round. While it was being built and waiting to land, main gained six other changes: the
+wording of agent names (#6069), refusals of work overtaken by a configuration import (#6070), the advice after a refused
+link click (#6071), the Guarded `/clear` when output is lost (#6072), the reason why a permission request can't be
+answered yet (#6073) and the note about returned prompts (#6074). None of them touches how tunnels or connections to
+hosts work. The nearest is the one about link clicks: it only words the refusal of a click, before any tunnel is opened.
+The rebase had no conflicts.
+
+#### The landing's review
+
+Three reviewers shared the written rules between them and checked the rebased plan, version 116 included. They also read
+its code and tests for bugs, and one of them looked for clashes with what else had landed. They found nothing to fix.
+They worked by reading and ran no tests. Afterwards I only corrected how the history note and the description of #6078
+refer to the release candidate: tagged, not shipped.
+
+They looked hardest at two things. The first was whether one of the 256 connection places can stay taken after its
+connection has ended. They found no way for that to happen. The second was the report's statement that refusals can't
+disconnect a host that works correctly. That is almost, but not strictly, true. It could still happen if 256 refusals
+were waiting at once, and the host received one and opened another connection before the helm had counted that refusal
+as sent. The helm would then drop its connection to the host and reconnect, as it did before this plan at the first
+refusal that didn't fit. The reviewer who found this judged it negligible, and I agree, so I left it.
+
+#### Leftovers
+
+- The executor's first follow-up still stands: the higher open-file limit has not been seen working on a Mac. The
+  executor left it because it needs a Mac, and the landing had none either. The reviewers read that code and found no
+  fault in it.
+- The executor's second follow-up, an idle timeout that would free the places of connections that hang, also stands. The
+  executor left it because it is outside this plan and would also cut long, quiet connections that are fine. It
+  recommends doing nothing unless you reach the limit without a visible reason, and I agree.
+- On Linux, about four hosts with full outbound tunnels at once could use up the app's open-file limit. The plan
+  accepted that, and the executor left it for that reason. One correction to the report: it says "a helm run on its own
+  on Linux" is in the same position, but the helm only runs inside the desktop app. So this affects only the Linux
+  desktop app.
+
+I left nothing else over.
+
+#### Checks
+
+Checks run now, on the rebased plan with version 116. The tests and `cargo clippy` ran on the test worker (Linux on
+arm64), on commit c5dcbcbc, and those of the desktop app on f04a8df4. The two differ only in the wording of the note
+about 116 in the spec history. The code that landed is the same, though its commits on main have other ids.
+
+- All unit tests of the helm, the supervisor, the messages between them and the command line,
+  `cargo nextest run --locked -p farhelm-helm -p farhelm-helm-client -p farhelm-supervisor -p farhelm-proto -p farhelm --lib --bins`;
+  5307 passed, and the 15 others are ignored by design (run b9f4ca4e-9511-4d30-9c15-aa0c83f5c9d6). They include the
+  plan's new tests and the one that pins the version at 116. Three of the 5307 skip themselves and check nothing:
+  installing Farhelm on a host over SSH, installing it on the same machine, and uninstalling while a terminal is
+  running. They did that before this plan too, and it changes neither installing nor uninstalling.
+- The end-to-end tests with a real helm and supervisor that cover tunnels, connecting to hosts, the refusal of an older
+  version, the life of sessions, direct agents and file transfers, `cargo nextest run --locked -p farhelm --test e2e`
+  limited to those; 168 passed (run 86f7184e-e125-4044-b1ba-5182978ff179). One of them does nothing without zsh, which
+  the test worker lacks. It has nothing to do with tunnels.
+- The desktop app's own package, which now raises the limit at startup,
+  `cargo nextest run --locked -p farhelm-desktop --lib --bins`; 188 passed (run bf621c53-58a8-464b-b575-3bfbcf5a3f5b).
+  On Linux that step does nothing.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- These passed too, on the development machine: `cargo fmt --all --check`, `python3 -B scripts/spec-for check`,
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check`, `python3 -B scripts/check-gui-lints.py`,
+  `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py` and `dprint check` (Markdown formatting)
+  on the documents that the plan changes.
+
+Reused: the executor's check that the open-file code for Macs compiles. The rebase left that code unchanged.
+
+Skipped:
+
+- Everything on a Mac, because neither machine is one.
+- A test with 256 real connections at once. As the report says, the number only sets the size of the counters.
+- The app's screen tests and reference pictures, and the installer's tests. The plan changes nothing in them.
+- On-demand CI. Landing does not require it.
