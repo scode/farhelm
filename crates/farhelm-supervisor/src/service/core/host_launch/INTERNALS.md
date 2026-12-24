@@ -17,7 +17,8 @@ CONTRACT.
   `Shutdown` within 15 s, else by its socket within `stop-terminal-hosts`'s limits. A failed confirmation drops its
   session only when both are confirmed.
 - R-FHJE0: A retried create whose row shows no launch checks, in order, the published entry, the launch record, the
-  recorded first stage, then the recorded socket (steps in detail).
+  recorded first stage, then the recorded socket; on Linux it asks about the launch's scope first, and while the user
+  manager cannot be asked, finding nothing leaves the retry unresolved (steps in detail).
 - R-02JKD: An empty recorded socket counts as absence only once no live process names it; while one does, the socket is
   re-checked for up to 5 s, and the retry stays unresolved if such a process remains.
 
@@ -148,7 +149,11 @@ test:crates/farhelm-supervisor/src/service/core.rs::a_delete_that_lands_mid_laun
 4. What is at the recorded socket: a host whose tag names the session's first launch is the launch, and anything else
    that answers leaves the retry unresolved.
 
+On Linux the launch's scope is asked about before these steps: one that exists is the launch. While the user manager
+cannot be asked, these steps can still find the launch, but finding nothing leaves the retry unresolved.
+
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::a_retried_create_stays_open_while_its_scope_cannot_be_asked_about,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_retry_finds_the_sessions_own_published_host,
 test:crates/farhelm/tests/e2e/host_creates.rs::a_retry_waits_for_an_interrupted_first_stage_and_finds_its_host,
 test:crates/farhelm/tests/e2e/host_creates.rs::a_retry_ends_an_interrupted_first_stage_that_does_not_finish

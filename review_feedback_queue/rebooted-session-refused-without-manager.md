@@ -1,19 +1,20 @@
-# After a reboot, a session can't be restarted or deleted while the systemd user manager is unusable
+# After a reboot, a session can't be deleted while the systemd user manager is unusable
 
 Reviewed commit: 4e37eb7dfda23b360aa77897bab84c00336c7631
 
 ## TLDR
 
 If a Linux host reboots and Farhelm there can no longer reach the user's systemd manager, sessions from before the
-reboot show as Interrupted but can be neither resumed nor deleted. Farhelm says that it cannot check the session's
-scope, although it has already recorded that the reboot ended that run. Retrying does not help until the manager works
-again.
+reboot show as Interrupted but cannot be deleted. Farhelm says that it cannot check the session's scope, although it has
+already recorded that the reboot ended that run. Retrying does not help until the manager works again.
 
 ## Details
 
-Bucket: `other`. The session can be neither resumed nor removed while the manager is unusable, but nobody has shown a
-supported setup where the manager works before a reboot and not after. It would be high once that is shown. No work is
-lost.
+Bucket: `other`. The session cannot be removed while the manager is unusable, but nobody has shown a supported setup
+where the manager works before a reboot and not after. It would be high once that is shown. No work is lost.
+
+Plan `require-systemd-linux` has since made Restart refuse on such a host by design (R-CEY1Z), so only Delete and Stop
+are left here. The Restart paths named below are kept as found.
 
 From the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
 `f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
@@ -46,8 +47,8 @@ keep the sweep.
 Confidence: likely. Source confirms the refusals; the unverified premise is a supported setup where the manager worked
 before a reboot and not after.
 
-What would move it to `high`: a supported install that reaches this state, because the session can then be neither
-resumed nor removed. A supervisor that itself runs as a user unit implies a working manager.
+What would move it to `high`: a supported install that reaches this state, because the session can then not be removed.
+A supervisor that itself runs as a user unit implies a working manager.
 
 Possible cover: R-TMNM3 (CONTRACT/process-cleanup.md): "A current belief that the host has no usable systemd user
 manager does not excuse skipping a scope that such a launch or tab may have". It covers a scope the launch may still

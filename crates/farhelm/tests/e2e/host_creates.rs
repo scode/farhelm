@@ -38,7 +38,7 @@ pub(crate) fn host_seams() -> SupervisorSeams {
     SupervisorSeams {
         host_program: Some(farhelm_bin().into()),
         scopes: Arc::new(farhelm_supervisor::scope::ScopeManager::disabled()),
-        ..SupervisorSeams::default()
+        ..scopeless_seams()
     }
 }
 
@@ -125,6 +125,11 @@ fn cmdline(pid: u32) -> Vec<String> {
 }
 
 /// A process's initial environment, as the kernel reports it.
+///
+/// Linux reports it empty for a moment while the process is in an `exec`. An
+/// agent whose environment a test reads as soon as its ready line shows must
+/// therefore not `exec` anything after printing that line: end its script by
+/// waiting in the shell's own `read`.
 fn environ(pid: u32) -> BTreeMap<String, String> {
     let raw = std::fs::read(format!("/proc/{pid}/environ")).expect("read the environment");
     parse_env(&raw)
@@ -416,7 +421,7 @@ async fn codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_
              fi\n\
              printf '%s\\0' \"$@\" > {}\n\
              if [ \"$1\" = resume ]; then printf '%s\\n' '{RESUMED}'; else printf '%s\\n' '{STARTED}'; fi\n\
-             exec /bin/sleep 600",
+             IFS= read -r _",
             shell_words::quote(&argv_witness.to_string_lossy()),
         ),
     );
@@ -645,7 +650,7 @@ async fn managed_github_token_is_fresh_for_agents_tabs_and_restart() {
     let agent = script(
         &owned.path().join("agent"),
         &format!(
-            "printf '%s\\n' \"$GH_TOKEN\" >> {}\n{login} {}\nprintf 'GITHUB-AGENT-READY\\n'\nexec /bin/sleep 600",
+            "printf '%s\\n' \"$GH_TOKEN\" >> {}\n{login} {}\nprintf 'GITHUB-AGENT-READY\\n'\nIFS= read -r _",
             shell_words::quote(&agent_witness.to_string_lossy()),
             shell_words::quote(&agent_login.to_string_lossy()),
         ),

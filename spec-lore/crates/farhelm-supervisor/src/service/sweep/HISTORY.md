@@ -19,6 +19,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-23 (R-EJ80N, R-YR8KD): decided that Restart checks again at once, even within that minute, which replaces the
   2026-09-30 decision for Restart. Waiting made a user who had just fixed the host wait for nothing, and one Restart
   costs at most one check of 15 seconds; same source.
+- 2026-12-23 (R-YR8KD, R-8QR2Y): decided that creates and tab opens follow Restart and check again after any failed
+  check. Until then a time-out let that launch run without a scope, and a definite "no" did the same for every launch
+  until the supervisor restarted. No launch runs without one now, so a cached "no" would only keep a repaired host
+  broken; same source.
 
 ## The macOS marker residual
 

@@ -54,11 +54,11 @@ mod spare_take;
 /// ever spawns, transitively, with no further plumbing — UNLESS a
 /// descendant deliberately scrubs or replaces its own environment before
 /// spawning further children, which escapes the marker scan. That
-/// residual is what the per-launch cgroup scope closes where a systemd
-/// user manager exists (`crate::scope`, `service.rs`'s
-/// `reap_process_tree`), and remains open where none does — the marker is
-/// still the only mechanism there, which is why it is set here rather
-/// than left to the cgroup.
+/// residual is what the per-launch cgroup scope closes on Linux
+/// (`crate::scope`, `service.rs`'s `reap_process_tree`). It remains open on
+/// macOS, and on Linux for a session an earlier release started without a
+/// scope: the marker is still the only mechanism there, which is why it is
+/// set here rather than left to the cgroup.
 pub const SESSION_ID_ENV_VAR: &str = "FARHELM_SESSION_ID";
 
 /// The bearer value proving which session requested a restricted spawn.
@@ -953,8 +953,8 @@ fn lookup_with_growing_buffer(
 /// the launch shim. `farhelm_exe` is this supervisor's own binary — the
 /// shim ships inside it, which is why one artifact per host suffices.
 ///
-/// `scope_prefix` is the cgroup hardening (`crate::scope`), empty on every
-/// host without a systemd user manager. A scoped command first execs
+/// `scope_prefix` is the cgroup hardening (`crate::scope`), empty on a
+/// platform without systemd scopes. A scoped command first execs
 /// [`exec_wrapped_launch`], which writes its waypoint then execs the wrapper
 /// around the ordinary shim invocation. The wrapper stays after shell startup for two
 /// reasons that pull in the same direction: the login shell must still be

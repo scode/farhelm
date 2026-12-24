@@ -105,7 +105,8 @@ async fn stop_attached_supervisor(stop: Stop) {
     let mut command = tokio::process::Command::new(farhelm_bin());
     command
         .args(["supervisor", "run", "--state-dir"])
-        .arg(state.path());
+        .arg(state.path())
+        .env(crate::harness::NO_SCOPES, "1");
     crate::harness::isolate_codex_home(&mut command, state.path());
     if matches!(stop, Stop::TetherClosed) {
         command

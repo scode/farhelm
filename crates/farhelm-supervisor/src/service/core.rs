@@ -1117,17 +1117,17 @@ pub struct SupervisorSeams {
     /// contract forbids.
     pub launch_env: Vec<(String, String)>,
     /// This supervisor's access to a systemd user manager (PLAN_M3.md item
-    /// 10). Defaults to the real one, which reports itself unavailable on
-    /// every host that has none. Do not assume CI is such a host: the
-    /// GitHub-hosted Linux runner that runs the release gate has a systemd
-    /// user manager, so a test on the default seam probes it for real, under
-    /// a budget of up to 15 seconds (`scope::PROBE_TIMEOUT`).
+    /// 10). Defaults to the platform's: on Linux the real one, and a launch
+    /// is refused when that is unusable (R-CEY1Z). A test on the default seam
+    /// therefore depends on the machine's user manager, which is shared and
+    /// can stay silent past the probe's 15 seconds (`scope::PROBE_TIMEOUT`).
+    /// A test that says nothing about scopes uses `ScopeManager::disabled()`.
     ///
-    /// A seam because the two paths must BOTH be provable on one host:
-    /// `ScopeManager::disabled()` pins the fallback (the M2 behavior) on any
-    /// machine that has a manager, and `ScopeManager::fake` makes the
-    /// scope confirmation and conditional portable fallback observable,
-    /// which an end state cannot show when both mechanisms reach a process.
+    /// A seam because every case must be provable on one host:
+    /// `ScopeManager::disabled()` is a platform without scopes (macOS), and
+    /// `ScopeManager::fake` makes an unusable manager, the scope
+    /// confirmation and the conditional portable fallback observable, which
+    /// an end state cannot show when both mechanisms reach a process.
     pub scopes: Arc<crate::scope::ScopeManager>,
     /// The shell every launch of this supervisor runs through, overriding
     /// [`crate::launch::resolve_shell`]'s `$SHELL`/passwd chain.
@@ -1275,7 +1275,14 @@ impl Default for SupervisorSeams {
             activity_quantum: ACTIVITY_STAMP_QUANTUM,
             work_start_clock: Arc::new(work_start_now),
             launch_env: Vec::new(),
+            // This crate's own tests get no scopes unless they install a
+            // manager: on the platform's, every unit-test create would hang
+            // on how fast the machine's one user manager answers just then
+            // (R-CEY1Z). `new_for_startup_claiming` does not rely on this.
+            #[cfg(not(test))]
             scopes: Arc::new(crate::scope::ScopeManager::for_platform()),
+            #[cfg(test)]
+            scopes: Arc::new(crate::scope::ScopeManager::disabled()),
             launch_shell: None,
             upload_fs: Arc::new(crate::files::RealFs),
             state_dir_claim_wait: Duration::ZERO,
@@ -1756,6 +1763,10 @@ fn no_manager_refusal(why: crate::scope::NoManager, consequence: &str) -> Reques
         ),
     )
 }
+
+/// What did not happen when a create or a tab open is refused for want of a
+/// scope; see [`no_manager_refusal`].
+const NOTHING_STARTED: &str = "nothing was started";
 
 /// Refuse something that has to run in a systemd scope for a session whose
 /// ID cannot name one.
@@ -2579,6 +2590,25 @@ enum LaunchEvidence {
     /// usually clear (an unresponsive host, an unreadable state directory), and
     /// the retry that follows is expected to resolve properly.
     Unresolved(anyhow::Error),
+}
+
+/// The answer to a retried create whose first attempt is
+/// [`LaunchEvidence::Unresolved`] for `why`.
+///
+/// Never says that nothing was started, which is exactly what is not known,
+/// and so is not an `Unavailable` either. A user manager that could not be
+/// asked gets words of its own, because the user can fix that.
+fn unresolved_retry(why: anyhow::Error) -> anyhow::Error {
+    match why.downcast_ref::<crate::scope::NoManager>() {
+        Some(manager) => anyhow::anyhow!(
+            "{manager}, so Farhelm can't tell whether the earlier attempt started. Once \
+             `systemctl --user status` works on the host, send the same request again."
+        ),
+        None => why.context(
+            "cannot tell whether this intent key's create ever launched, so it is neither \
+             replayed nor retried; try again once the cause is cleared",
+        ),
+    }
 }
 
 /// Wrap a create failure whose OUTCOME could not be recorded against its
@@ -6649,7 +6679,10 @@ impl Supervisor {
             );
             Arc::new(crate::scope::ScopeManager::disabled())
         } else {
-            defaults.scopes.clone()
+            // Named rather than taken from the defaults, which have no
+            // scopes in this crate's own tests: this is how a shipped
+            // supervisor starts, and it must not depend on that.
+            Arc::new(crate::scope::ScopeManager::for_platform())
         };
         Self::new_claiming(
             state_dir,
@@ -9550,7 +9583,7 @@ impl Supervisor {
                         .map(|session| (Some(session), None));
                 }
                 LaunchEvidence::Absent => {}
-                LaunchEvidence::Unresolved(error) => return Err(error),
+                LaunchEvidence::Unresolved(error) => return Err(unresolved_retry(error)),
             }
             // A recovery card would ask the user to approve a launch the
             // create door then refuses; say why up front instead.
@@ -9677,11 +9710,22 @@ impl Supervisor {
     /// For a launch, the seal must win over a missing source. A concurrent
     /// last-session Delete can have both sealed and removed it, and only
     /// Sealed tells the helm the environment is being destroyed.
+    ///
+    /// The user manager comes right after the seal and before the source: on
+    /// a host without a usable one nothing can start, whatever the request
+    /// says (R-CEY1Z). Asking here, before a checkout, a row or a
+    /// reservation exists, is what lets the refusal leave nothing behind and
+    /// the same request work once the manager does.
     async fn check_create_launch(
         &self,
         bulk_replace: Option<farhelm_proto::BulkReplace>,
     ) -> anyhow::Result<()> {
         self.refuse_when_sealed()?;
+        self.seams
+            .scopes
+            .require()
+            .await
+            .map_err(|why| no_manager_refusal(why, NOTHING_STARTED))?;
         if let Some(source) = bulk_replace {
             // Release this claim before the new session's launch. Delete
             // takes it again to check the source just before teardown.
@@ -9764,9 +9808,10 @@ impl Supervisor {
         // create, even though its earlier attempt passed them.
         if let Err(refusal) = self.check_create_launch(bulk_replace).await {
             // A bulk source conflict spends a new key just like any other
-            // validation refusal. Sealed records nothing. Leave a pending
-            // retry alone too. Rolling it back here could erase a checkout
-            // before validate_retry has established what must be retained.
+            // validation refusal. Sealed records nothing, and neither does a
+            // host without a user manager. Leave a pending retry alone too.
+            // Rolling it back here could erase a checkout before
+            // validate_retry has established what must be retained.
             if matches!(&reserved, Reserved::New { .. })
                 && error_kind(&refusal) == ErrorKind::Conflict
             {
@@ -11065,12 +11110,9 @@ impl Supervisor {
                     // reservation stays pending, so a later retry — or the next
                     // reload, once whatever failed is readable again — resolves
                     // it against evidence instead of a guess.
-                    LaunchEvidence::Unresolved(why) => Resolution::Answer(Box::new(Err(why
-                        .context(
-                            "cannot tell whether this intent key's create ever launched, so it \
-                             is neither replayed nor retried; try again once the cause is \
-                             cleared",
-                        )))),
+                    LaunchEvidence::Unresolved(why) => {
+                        Resolution::Answer(Box::new(Err(unresolved_retry(why))))
+                    }
                 }
             }
         }
@@ -11140,7 +11182,7 @@ impl Supervisor {
     ///   assumed to imply one.
     /// - **The launch sentinel.** The shim wrote it, so the shim ran, so
     ///   a terminal started something — even when no address was ever recorded.
-    /// - **The launch's cgroup scope**, where this host has a user manager.
+    /// - **The launch's cgroup scope**, on a platform that has scopes.
     ///   A unit with the reserved generation-0 name can only have been
     ///   created inside the reserved session's own terminal, and — unlike
     ///   every other source here — it survives the agent, the terminal, and
@@ -11159,7 +11201,10 @@ impl Supervisor {
     ///
     /// A source that ERRORS is never read as absence: an unreadable
     /// sentinel or an unreachable host is exactly the situation in which a
-    /// wrong relaunch is most likely, so it yields `Unresolved`.
+    /// wrong relaunch is most likely, so it yields `Unresolved`. A user
+    /// manager that cannot be asked is different only in that the other
+    /// sources are still read first: one of them may show the launch, which
+    /// settles the retry on a host whose manager stays broken.
     async fn reserved_launch_evidence(&self, reservation: &Reservation) -> LaunchEvidence {
         let kind = match self.store.session(&reservation.session_id).await {
             Ok(Some(row)) => {
@@ -11197,22 +11242,23 @@ impl Supervisor {
         // cgroup. Relaunching over that would be the duplicate this
         // whole mechanism exists to exclude.
         //
-        // Only asked when a manager is actually available, because `exists`
-        // on a manager-less host is an ERROR, and reading that as
-        // `Unresolved` would wedge every reconciliation in CI.
-        if self.seams.scopes.available().await
-            && let Some(unit) = crate::scope::unit_name(&reservation.session_id, 0)
-        {
-            match self.seams.scopes.exists(&unit).await {
-                Ok(true) => return LaunchEvidence::Present,
-                Ok(false) => {}
-                Err(e) => {
-                    return LaunchEvidence::Unresolved(
-                        e.context("asking the user manager about the reserved launch's scope"),
-                    );
-                }
-            }
-        }
+        // A manager that cannot be asked is kept for the end: absence below
+        // then proves nothing, because of that same case. A retry is a
+        // launch, so it asks again at once rather than waiting out a recent
+        // time-out. An ID that cannot name a unit never had one.
+        let scopes = &self.seams.scopes;
+        let unasked = match crate::scope::unit_name(&reservation.session_id, 0) {
+            Some(unit) => match scopes.require().await {
+                Ok(true) => match scopes.confirm_answering(&unit).await {
+                    Ok(true) => return LaunchEvidence::Present,
+                    Ok(false) => None,
+                    Err(why) => Some(why),
+                },
+                Ok(false) => None,
+                Err(why) => Some(why),
+            },
+            None => None,
+        };
         // Generation 0: a reservation's session is one this create is
         // still trying to launch for the FIRST time, so its evidence can
         // only ever be its original launch's (`spec_path_for_launch`).
@@ -11229,13 +11275,17 @@ impl Supervisor {
         // started it: the hosts' tags for a host row (the launching row
         // records its kind before anything starts), and for a row that is
         // gone (which a pending reservation's row never is).
-        match kind {
+        let evidence = match kind {
             Some(TerminalKind::AgentHost) => {
                 self.direct_launch_evidence(&reservation.session_id).await
             }
             Some(TerminalKind::Host) | None => {
                 self.host_launch_evidence(&reservation.session_id).await
             }
+        };
+        match (evidence, unasked) {
+            (LaunchEvidence::Absent, Some(why)) => LaunchEvidence::Unresolved(why.into()),
+            (evidence, _) => evidence,
         }
     }
 
@@ -11784,7 +11834,7 @@ impl Supervisor {
         // applies. Committing this selection with the launching row is what
         // makes it survive a crash straddling the launch (PLAN_M3.md items 2
         // and 10).
-        let scoped = self.scope_selected(&id).await;
+        let scoped = self.scope_selected(&id).await?;
         // The kind of terminal this launch starts in, decided once here and
         // committed with the launching row, before anything is started: a
         // crash between the start and its confirmation then leaves a row
@@ -11810,17 +11860,9 @@ impl Supervisor {
             }
             Reserved::New { .. } | Reserved::Unkeyed(_) => TerminalKind::Host,
         };
-        // Sampled HERE, after `scope_selected`'s await — not before it —
-        // because that call's FIRST invocation anywhere in the process can
-        // run the full systemd-availability probe (`scope::ScopeManager::
-        // available`'s own docs), which is not instantaneous. A `created_at`
-        // read before that probe could predate the row it is about to be
-        // written into by however long the probe took, disagreeing with
-        // insert order under concurrency (a session that started launching
-        // SECOND could still record an EARLIER `created_at` than one that
-        // started first but hit a warm cache). Reading it here instead, as
-        // close to the durable insert as the shared control flow below
-        // allows, keeps the stored value honest.
+        // Read as close to the durable insert as the shared control flow
+        // below allows, so that the stored value agrees with insert order
+        // when several sessions are created at once.
         //
         // Read ONCE and threaded into both the durable row (whichever of
         // the retry-takeover or fresh-insert branches below runs) and the
@@ -14053,9 +14095,9 @@ impl Supervisor {
                 // Re-evaluated here rather than inherited from the run
                 // being replaced (PLAN_M3.md item 10): the selection is a
                 // fact about a LAUNCH, and a restart is a new launch — for a
-                // session started when the host had no usable user manager,
-                // the previous run's answer is simply the wrong one.
-                self.scope_selected(&id).await,
+                // session an earlier release started without a scope, the
+                // previous run's answer is simply the wrong one.
+                self.scope_selected(&id).await?,
                 clear_capture,
                 // The new launch's kind goes into the row with its
                 // generation, as a create's goes in with its launching row:
@@ -15620,39 +15662,34 @@ impl Supervisor {
     }
 
     /// The `systemd-run --user --scope` prefix a new tab's command runs
-    /// under, empty when it opens without a scope of its own, and the unit's
-    /// name when one could be named. The scope is decided per OPEN the way
-    /// an agent's is decided per launch, and since a tab has no durable row,
-    /// the unit NAME is re-derived at close from the same two ids, while
-    /// whether this open selected a scope at all is recorded with the tab, in
+    /// under, empty on a platform without scopes. An error means that the
+    /// tab cannot have the scope it needs and must not start.
+    ///
+    /// Asks a manager found usable earlier whether it still answers, as
+    /// Restart does: a tab whose scope cannot be made dies too late to be
+    /// reported and closes without a message (R-KX4TH, R-X6VMT).
+    ///
+    /// A tab has no durable row. Its unit NAME is re-derived at close from
+    /// the same two ids, while whether it opened in a scope is recorded in
     /// its host's client tag.
     async fn tab_scope_prefix(
         &self,
         session_id: &str,
         tab_id: &str,
-    ) -> (Vec<String>, Option<String>) {
+    ) -> Result<Vec<String>, RequestError> {
         let unit = crate::scope::tab_unit_name(session_id, tab_id);
-        let prefix = match unit.as_deref() {
-            Some(unit) => match self.seams.scopes.launch_prefix(unit).await {
-                Some(prefix) => prefix,
-                // Loud for the agent path's reason: the tab still opens
-                // (never worse than a host with no manager at all), but
-                // close falls back to the marker sweep, and a silent
-                // downgrade of a containment guarantee is exactly what
-                // this project does not do.
-                None => {
-                    warn!(
-                        session = %session_id, tab = %tab_id, unit,
-                        "this host's systemd user manager is not usable, so this tab opens \
-                         without a cgroup scope and its close falls back to the process-tree \
-                         sweep"
-                    );
-                    Vec::new()
-                }
-            },
-            None => Vec::new(),
+        self.check_scope_now(unit.as_deref(), NOTHING_STARTED)
+            .await?;
+        let Some(unit) = unit else {
+            return Ok(Vec::new());
         };
-        (prefix, unit)
+        let prefix = self
+            .seams
+            .scopes
+            .launch_prefix(&unit)
+            .await
+            .map_err(|why| no_manager_refusal(why, NOTHING_STARTED))?;
+        Ok(prefix.unwrap_or_default())
     }
 
     /// The command a new tab runs, inside `scope_prefix`, and a name for
@@ -15993,40 +16030,36 @@ impl Supervisor {
         .await
     }
 
-    /// Whether a launch of `id` may run in its own cgroup scope
-    /// (PLAN_M3.md item 10) — the SELECTION, recorded durably per launch.
+    /// Whether a launch of `id` runs in its own cgroup scope: always on
+    /// Linux, never on a platform without scopes. This is the SELECTION,
+    /// recorded durably per launch. An error means that the launch cannot
+    /// have the scope it needs and must not start.
     ///
-    /// Two independent conditions, both of which must hold: this host has a
-    /// usable systemd user manager, and this session's id can safely name a
-    /// unit at all (`scope::unit_name` — a non-UUID id, which only a
-    /// hand-edited or foreign database can produce, is refused rather than
-    /// sanitized into a name that might collide with another session's).
-    /// Nameability does not depend on the generation, so this answers for
-    /// every launch of the session.
+    /// The session's ID has to name a unit (`scope::unit_name`): a non-UUID
+    /// ID, which only a hand-edited or foreign database can produce, is
+    /// refused rather than sanitized into a name that might collide with
+    /// another session's. That does not depend on the generation, so this
+    /// answers for every launch of the session.
     ///
-    /// Per LAUNCH, never per session and never per supervisor: the answer is
-    /// recorded with the row it describes, so two launches of the same
-    /// session on either side of a supervisor restart can honestly differ.
-    /// The underlying availability probe is what is cached
-    /// (`scope::ScopeManager::available`); this call is the cheap read of
-    /// that verdict.
-    async fn scope_selected(&self, id: &str) -> bool {
-        if !self.seams.scopes.available().await {
-            debug!(
-                session = %id,
-                "no systemd user manager; this launch relies on the process-tree sweep alone"
-            );
-            return false;
+    /// Per LAUNCH, never per session: the answer is recorded with the row it
+    /// describes, and a session an earlier release started without a scope
+    /// gets one at its next Restart.
+    ///
+    /// Every caller has checked for a usable manager earlier, where a
+    /// refusal still costs nothing (`Self::check_create_launch`,
+    /// `Self::check_restart_scope`). A usable verdict is never taken back,
+    /// so the manager cannot be what fails here.
+    async fn scope_selected(&self, id: &str) -> Result<bool, RequestError> {
+        let scoped = self
+            .seams
+            .scopes
+            .require()
+            .await
+            .map_err(|why| no_manager_refusal(why, NOTHING_STARTED))?;
+        if scoped && crate::scope::unit_name(id, 0).is_none() {
+            return Err(unnameable_scope_refusal(NOTHING_STARTED));
         }
-        if crate::scope::unit_name(id, 0).is_none() {
-            warn!(
-                session = %id,
-                "this session's id cannot safely name a systemd unit, so its launches rely on \
-                 the process-tree sweep alone"
-            );
-            return false;
-        }
-        true
+        Ok(scoped)
     }
 
     /// Refuse a Restart whose new agent could not run in a systemd scope.
@@ -16043,15 +16076,31 @@ impl Supervisor {
         id: &str,
         generation: i64,
     ) -> Result<(), RequestError> {
-        const REFUSED: &str = "the session was not restarted, and nothing was stopped";
+        self.check_scope_now(
+            crate::scope::unit_name(id, generation).as_deref(),
+            "the session was not restarted, and nothing was stopped",
+        )
+        .await
+    }
+
+    /// Refuse, saying `consequence`, unless something could run in a scope
+    /// right now. `unit` is the name to ask the manager about, or `None` when
+    /// the session's ID cannot make one. A platform without scopes has nothing
+    /// to refuse for.
+    async fn check_scope_now(
+        &self,
+        unit: Option<&str>,
+        consequence: &str,
+    ) -> Result<(), RequestError> {
         let scopes = &self.seams.scopes;
-        let unusable = |why| no_manager_refusal(why, REFUSED);
+        let unusable = |why| no_manager_refusal(why, consequence);
         if !scopes.require().await.map_err(unusable)? {
             return Ok(());
         }
-        let unit = crate::scope::unit_name(id, generation)
-            .ok_or_else(|| unnameable_scope_refusal(REFUSED))?;
-        scopes.confirm_answering(&unit).await.map_err(unusable)
+        let unit = unit.ok_or_else(|| unnameable_scope_refusal(consequence))?;
+        // Whether the unit exists is no matter here, only that an answer came.
+        scopes.confirm_answering(unit).await.map_err(unusable)?;
+        Ok(())
     }
 
     /// Add this launch's conversation reporter to `argv`, or explain in the
@@ -16361,22 +16410,17 @@ impl Supervisor {
                 (argv, None)
             };
         // Resolve the actual wrapper before publishing the spec: its compatibility
-        // bit must describe this command, including a selected scope whose manager
-        // became unavailable before launch. The durable scope selection still owns
+        // bit must describe this command. The durable scope selection still owns
         // teardown; this bit only tells the classifier to expect a waypoint.
+        // A launch that selected a scope never starts without one.
         let scope_prefix = match scope {
-            Some(unit) => match self.seams.scopes.launch_prefix(unit).await {
-                Some(prefix) => prefix,
-                None => {
-                    warn!(
-                        session = %id, unit,
-                        "this launch selected a cgroup scope but the user manager is no longer \
-                         usable; launching without one, so stop falls back to the \
-                         process-tree sweep"
-                    );
-                    Vec::new()
-                }
-            },
+            Some(unit) => self
+                .seams
+                .scopes
+                .launch_prefix(unit)
+                .await
+                .map_err(|why| no_manager_refusal(why, NOTHING_STARTED))?
+                .unwrap_or_default(),
             None => Vec::new(),
         };
         let artifacts = LaunchArtifacts::for_launch(&self.state_dir, id, generation);
@@ -20911,9 +20955,9 @@ pub(crate) mod tests {
     /// descendants, so a manager that no longer answers is no proof it is
     /// empty (R-TMNM3), while a tab opened without a
     /// scope has nothing to find and must still close on a manager-less host.
-    /// The agent's and the tab's launches can see different manager verdicts,
-    /// so the session's scope record is not a stand-in for the tab's in
-    /// either direction. Specified, for every combination of tab selection
+    /// A session an earlier release started without a scope can have a tab
+    /// with one, and the reverse, so the session's scope record is not a
+    /// stand-in for the tab's in either direction. Specified, for every combination of tab selection
     /// and session scope: a `Scoped` tab fails the reap, an `Unscoped` one
     /// succeeds.
     #[farhelm_testtrace::test]
@@ -36334,16 +36378,18 @@ exit 1
     /// choosing its durable scope policy. A test's reply deadline must not
     /// be consumed by that unrelated host probe.
     ///
-    /// On the default real manager, two paths ask the host's systemd user
+    /// On the platform's manager, these paths ask the host's systemd user
     /// manager a question whose missing answer is a refusal by design. A
-    /// teardown of a session whose launch was recorded as scoped must check
-    /// that scope, and refuses when it cannot (R-A2RY0, R-TMNM3). A create retry asks whether the reserved launch's
+    /// create, a Restart and a tab open refuse when the manager cannot give
+    /// them a scope. A teardown of a session whose launch was recorded as
+    /// scoped must check that scope, and refuses when it cannot (R-A2RY0,
+    /// R-TMNM3). A create retry asks whether the reserved launch's
     /// scope exists, whatever the row recorded, and refuses when the answer
     /// does not come, because it cannot tell whether the first attempt
-    /// launched. Either way such a test passes or fails on the host's
+    /// launched. Each way such a test passes or fails on the host's
     /// systemd: the hosted release runner has a user manager that can
     /// stall, and `an_ambiguous_planned_checkout_never_adopts_a_foreign_directory`
-    /// failed the v0.20.0 release gate on the first path (FLAKES_ARCHIVE.md,
+    /// failed the v0.20.0 release gate on the teardown path (FLAKES_ARCHIVE.md,
     /// 2026-09-30). A disabled manager never asks the host's systemd
     /// anything and never records a scoped launch, so teardown takes the
     /// plain process-tree sweep and a retry relies on the sentinel and
@@ -41520,7 +41566,7 @@ exit 1
     /// consume).
     ///
     /// Both supervisors run with a disabled scope manager
-    /// ([`scopeless_seams`]), not the default real one. With the real one, the
+    /// ([`scopeless_seams`]), not the platform's. With the platform's, the
     /// first supervisor's create probes the host's systemd user manager and,
     /// when it answers, records on the row that the launch is scoped before the
     /// simulated crash. The reopened supervisor gets a fresh manager that
@@ -41755,12 +41801,11 @@ exit 1
     /// post-allocation failure class this test exists for.
     ///
     /// The first supervisor runs with a disabled scope manager
-    /// ([`scopeless_seams`]): on the real one the launch is set up to run
+    /// ([`scopeless_seams`]): on the platform's the launch is set up to run
     /// in a systemd scope, and the failure path then waits on the host's
     /// user manager. That leaves the result alone but stretches the test
     /// from under a second to about 25 seconds when the manager stops
-    /// answering. The reopened
-    /// supervisor only replays the settled refusal and keeps the defaults.
+    /// answering. The reopened supervisor only replays the settled refusal.
     #[farhelm_testtrace::test(flavor = "multi_thread")]
     async fn a_host_start_failure_after_allocation_retains_the_error_session_and_ownership() {
         let state = StateDir::new();

@@ -3,8 +3,9 @@
 //!
 //! Every other test of host terminals runs an in-process supervisor
 //! (`host_creates`, `host_restarts`, `host_terminals`). What those cannot
-//! show is the shipped binary itself: that the bare command creates its
-//! agents and tabs in hosts, that the process's own SIGTERM handling leaves
+//! show is the shipped binary itself (run here without systemd scopes, see
+//! `harness::NO_SCOPES`): that the bare command creates its agents and tabs in
+//! hosts, that the process's own SIGTERM handling leaves
 //! its hosts running and recoverable, that a process killed outright leaves
 //! them recoverable too, that a new process's startup finds them, that the
 //! socket paths it binds stay within the bound every state directory
@@ -43,8 +44,9 @@ const MACOS_SOCKET_PATH_MAX: usize = 103;
 
 // ---- A supervisor process with terminal hosts on ------------------------------
 
-/// One test's real supervisor process, a bare `farhelm supervisor run` as
-/// every shipped launch starts it, and what it needs around it.
+/// One test's real supervisor process: `farhelm supervisor run` as every
+/// shipped launch starts it, except that its launches get no systemd scopes
+/// (`harness::NO_SCOPES`), and what it needs around it.
 ///
 /// Field order is drop order: the supervisor process first (its `Child` is
 /// killed on drop), then the directory holding its socket and every host's,
@@ -107,7 +109,8 @@ impl HostStack {
         command
             .args(["supervisor", "run"])
             .arg("--state-dir")
-            .arg(&self.state);
+            .arg(&self.state)
+            .env(crate::harness::NO_SCOPES, "1");
         crate::harness::isolate_codex_home(&mut command, &self.state);
         if let Some(tmux) = &self.tmux_env {
             command.env("FARHELM_TMUX", tmux);
@@ -388,7 +391,8 @@ impl GridViewer {
 ///
 /// Why: remote provisioning's unit, the desktop app and a hand-started
 /// supervisor all run the bare command, so this is what every user's
-/// terminals run in. Spec: a created session is a confirmed host row whose
+/// terminals run in (without systemd scopes here, see
+/// `harness::NO_SCOPES`). Spec: a created session is a confirmed host row whose
 /// socket a host process serves; its agent terminal attaches as a grid
 /// stream that shows the agent's ready line; and a tab opened in it
 /// attaches too.

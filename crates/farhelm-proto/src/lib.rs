@@ -576,9 +576,9 @@ pub enum ErrorKind {
     /// with this kind, and [`HOST_BUSY_REFUSAL`], when every one of its
     /// management slots is taken. That is the same promise: nothing
     /// happened, and the same request works once the host is less busy.
-    /// So does a Restart on a Linux host whose systemd user manager is not
-    /// usable: it is refused before anything is stopped, and works once the
-    /// manager does.
+    /// So does a create, a Restart or a tab open on a Linux host whose
+    /// systemd user manager is not usable: it is refused before anything is
+    /// started or stopped, and works once the manager does.
     Unavailable,
     /// The request was forwarded and the answer did not arrive inside the
     /// relay's budget. Added with `PROTOCOL_VERSION` 13.

@@ -1465,22 +1465,34 @@ async fn a_terminal_less_host_row_restarts_in_a_new_host() {
 /// Why: both reviews' finding. A create whose confirmation failed and
 /// whose host could not be confirmed ended keeps its launching row (with no
 /// `terminal_address`) and publishes that host; nothing else may show the launch (no
-/// scope on a machine without a user manager, no sentinel, no report). A
+/// scope on a platform without them, no sentinel, no report). A
 /// retry that looked only at hosts it does not drive would find nothing
-/// and relaunch beside the running agent. Spec: with a pending reservation
+/// and relaunch beside the running agent. The published host settles the
+/// retry too where the user manager does not work and the launch's scope
+/// cannot be asked about. Spec, in both cases: with a pending reservation
 /// for `s1`, its launching host row with an empty `terminal_address`, a published entry
-/// holding a stand-in host, no user manager and no sentinel, a create with
+/// holding a stand-in host, and no sentinel, a create with
 /// the same key answers with `s1`; the reservation is settled as created;
 /// the entry still holds the same host, and the host was sent nothing.
 #[farhelm_testtrace::test]
 async fn a_retry_finds_the_sessions_own_published_host() {
+    for scopes in [
+        crate::scope::ScopeManager::disabled(),
+        crate::scope::ScopeManager::fake(false, Arc::new(|_| {})),
+    ] {
+        retry_finds_its_published_host(scopes).await;
+    }
+}
+
+/// One pass of the test above, on a supervisor with `scopes`.
+async fn retry_finds_its_published_host(scopes: crate::scope::ScopeManager) {
     let state = StateDir::new();
     let sup = Supervisor::new_with_seams(
         state.path(),
         dummy_exe(),
         SupervisorTimeouts::default(),
         SupervisorSeams {
-            scopes: Arc::new(crate::scope::ScopeManager::disabled()),
+            scopes: Arc::new(scopes),
             ..SupervisorSeams::default()
         },
     )

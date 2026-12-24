@@ -4257,15 +4257,23 @@ pub(super) fn parse_reach_output(output: &[u8]) -> Result<ReachOutcome, BackendF
             )));
         }
     };
-    if fields[4] != b"usable" {
-        let reason = if fields[4] == b"unsupported-xdg" {
-            "the systemd user manager reports a relative XDG_CONFIG_HOME, so Farhelm cannot determine its unit directory"
-        } else {
-            "automatic provisioning requires a usable systemd user manager"
-        };
-        return Ok(ReachOutcome::Manual(format!(
-            "{reason}; run the supervisor manually on this host."
-        )));
+    // A host without a working manager is no use to a supervisor started by
+    // hand either, since that one refuses every session (R-5TGQN), so only the
+    // other obstacle points there.
+    match fields[4] {
+        b"usable" => {}
+        b"unsupported-xdg" => {
+            return Ok(ReachOutcome::Manual(
+                "the systemd user manager reports a relative XDG_CONFIG_HOME, so Farhelm cannot determine its unit directory; run the supervisor manually on this host."
+                    .to_string(),
+            ));
+        }
+        _ => {
+            return Ok(ReachOutcome::Manual(
+                "Farhelm needs a working systemd user manager on a Linux host, but this account's manager didn't answer. Once `systemctl --user status` works on the host, try again."
+                    .to_string(),
+            ));
+        }
     }
     let home = bytes_path(fields[2]).map_err(|error| {
         BackendFailure::new("the host reported an unusable HOME", error.to_string())

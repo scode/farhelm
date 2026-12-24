@@ -144,8 +144,8 @@ pub(crate) fn snapshot() -> Result<(ProcessTable, Vec<String>), String> {
 /// On Linux the walk keeps only `/proc` entries owned by this euid, and the
 /// kernel shows a non-dumpable process's entry as root's. A supervisor made
 /// non-dumpable (`PR_SET_DUMPABLE` 0, as some hardening does) would
-/// therefore fail every walk here, and Stop and Delete would be unconfirmed
-/// on every host without a systemd user manager.
+/// therefore fail every walk here, and Stop and Delete of a session without
+/// a systemd scope would be unconfirmed.
 ///
 /// The first few of the walk's per-process errors, and how many there were,
 /// are carried into the refusal, since one of them is usually why this

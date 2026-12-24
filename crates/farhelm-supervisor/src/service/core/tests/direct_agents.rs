@@ -6369,7 +6369,7 @@ async fn assert_confirmed_at(sup: &Supervisor, id: &str, socket: &Path) {
 /// must be an answer (a launch that happened, or could not be told, is
 /// never relaunched here).
 #[cfg(target_os = "linux")]
-async fn retry_create(
+pub(super) async fn retry_create(
     sup: &Supervisor,
     claim: &crate::store::IntentClaim,
 ) -> anyhow::Result<farhelm_proto::SessionInfo> {
@@ -6387,7 +6387,7 @@ async fn retry_create(
 
 /// The outcome of the reservation `claim` keys on `sup`.
 #[cfg(target_os = "linux")]
-async fn reservation_outcome(
+pub(super) async fn reservation_outcome(
     sup: &Supervisor,
     claim: &crate::store::IntentClaim,
 ) -> crate::store::ReservationOutcome {
@@ -6402,7 +6402,7 @@ async fn reservation_outcome(
 /// A keyed create's reservation claim with intent key `key`, scoped to the
 /// session's lifetime as the helm's creates are.
 #[cfg(target_os = "linux")]
-fn create_claim(key: &str) -> crate::store::IntentClaim {
+pub(super) fn create_claim(key: &str) -> crate::store::IntentClaim {
     crate::store::IntentClaim {
         intent_key: key.to_string(),
         fingerprint: "the create as sent".to_string(),
@@ -6605,7 +6605,12 @@ async fn a_reload_never_takes_another_launchs_host_for_an_unconfirmed_launch() {
 /// success or starting a second agent (R-VQ08N); once it passes, the same
 /// retry adopts the host.
 ///
-/// Specified: with no scope manager, a create's launch (launch 0, first
+/// The same holds where there should be scopes but the user manager does not
+/// work: the retry reads the launch record all the same, so a host that
+/// still runs settles it without the manager.
+///
+/// Specified, once on a platform without scopes and once with a user manager
+/// that never works: a create's launch (launch 0, first
 /// prompt `hello`) whose host runs but whose row stayed launching with no
 /// address, under a pending reservation, with `<state>/agents` at mode 0755
 /// when the next supervisor starts. That start adopts nothing and leaves
@@ -6619,6 +6624,17 @@ async fn a_reload_never_takes_another_launchs_host_for_an_unconfirmed_launch() {
 #[cfg(target_os = "linux")]
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_retried_create_adopts_an_unconfirmed_launch_once_its_socket_folder_passes() {
+    for scopes in [
+        crate::scope::ScopeManager::disabled(),
+        crate::scope::ScopeManager::fake(false, Arc::new(|_| {})),
+    ] {
+        retried_create_waits_for_its_socket_folder(scopes).await;
+    }
+}
+
+/// One pass of the test above, on a supervisor with `scopes`.
+#[cfg(target_os = "linux")]
+async fn retried_create_waits_for_its_socket_folder(scopes: crate::scope::ScopeManager) {
     use crate::direct_agent::runtime::tests::agent_host_in;
     use crate::store::ReservationOutcome;
 
@@ -6630,7 +6646,7 @@ async fn a_retried_create_adopts_an_unconfirmed_launch_once_its_socket_folder_pa
     plant_row(&state, direct_row(&id, 0), Some(claim.clone())).await;
     set_agents_mode(&state, 0o755);
 
-    let sup = restarted_supervisor(&state).await;
+    let sup = restarted_supervisor_with(&state, scopes).await;
     assert_unadopted(&sup, &id).await;
     assert_eq!(
         reservation_outcome(&sup, &claim).await,

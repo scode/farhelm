@@ -22,10 +22,10 @@
 //! conversation-identity capture live behind the `AgentKind` seam
 //! (`agent_kind` module, PLAN_M3.md items 7 and 8): which agent a session
 //! runs, how a resume would be invoked, and — read purely by observing the
-//! agents' own on-disk records — which conversation it belongs to. Where
-//! a systemd user manager exists (`scope` module), each launch also gets
-//! its own cgroup, which stop kills BEFORE (never instead of) the
-//! portable sweep.
+//! agents' own on-disk records — which conversation it belongs to. On
+//! Linux each launch runs in a cgroup of its own, and does not start without
+//! one (`scope` module); a confirmed one can stand in for the portable sweep
+//! when the session ends (`service::sweep`).
 //!
 //! Attachment uploads (PLAN_M4.md item 4): bytes streamed in over the
 //! protocol land in a per-session directory whose layout, naming rules,

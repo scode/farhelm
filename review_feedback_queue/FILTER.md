@@ -51,8 +51,9 @@ findings out of triage.
 A finding matches when both of these hold:
 
 - The trigger is that the user manager stops answering while still running.
-- The whole consequence stays on the affected host: its supervisor, or some of its requests, stall or wait forever; work
-  there queues behind the stuck operation; or resources leak until that supervisor restarts.
+- The whole consequence stays on the affected host: its supervisor, or some of its requests, stall or wait forever; new
+  sessions, Restarts and terminal tabs there are refused (as R-CEY1Z intends); work there queues behind the stuck
+  operation; or resources leak until that supervisor restarts.
 
 It does not match when the consequence includes any of the following:
 

@@ -62,7 +62,7 @@ pub(crate) async fn supervisor_reading_boot(
                 Ok(id) => Ok(id.clone()),
                 Err(e) => Err(anyhow::anyhow!("{e}")),
             }),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await
@@ -91,7 +91,7 @@ pub(crate) async fn harness_believing_boot(boot: &str) -> Harness {
         SupervisorTimeouts::default(),
         SupervisorSeams {
             boot_id: Arc::new(move || Ok(Some(boot.clone()))),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await
@@ -459,7 +459,7 @@ async fn a_crash_after_the_launching_record_leaves_evidence_and_stays_pending() 
                 create_crash: Some(crash_at(CreateStage::AfterRecord)),
                 ..FaultHooks::default()
             },
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await

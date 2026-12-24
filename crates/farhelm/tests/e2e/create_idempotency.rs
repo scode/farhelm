@@ -189,7 +189,7 @@ pub(crate) async fn handoff_to_new_supervisor(
     sup: Arc<Supervisor>,
     client: Arc<SupervisorClient>,
 ) -> Arc<Supervisor> {
-    handoff_to_new_supervisor_with_seams(state, sup, client, SupervisorSeams::default()).await
+    handoff_to_new_supervisor_with_seams(state, sup, client, scopeless_seams()).await
 }
 
 /// [`handoff_to_new_supervisor`] with the replacement's seams chosen by
@@ -437,7 +437,7 @@ async fn concurrent_creates_under_one_intent_key_yield_one_session() {
                 })),
                 ..FaultHooks::default()
             },
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await
@@ -568,7 +568,7 @@ async fn deleting_a_pending_create_frees_its_key_without_relaunching_its_identit
                 create_crash: Some(crash_at(CreateStage::AfterRecord)),
                 ..FaultHooks::default()
             },
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await
@@ -879,7 +879,7 @@ async fn a_reboot_does_not_turn_a_never_launched_intent_into_a_created_one() {
                 create_crash: Some(crash_at(CreateStage::AfterRecord)),
                 ..FaultHooks::default()
             },
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await
@@ -971,7 +971,7 @@ async fn a_settled_tilde_create_replays_after_home_becomes_unusable() {
         SupervisorTimeouts::default(),
         SupervisorSeams {
             user_home: Some(home.path().to_path_buf()),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await
@@ -1001,7 +1001,7 @@ async fn a_settled_tilde_create_replays_after_home_becomes_unusable() {
         client1,
         SupervisorSeams {
             user_home: Some(std::path::PathBuf::from("relative-home")),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;
@@ -1061,7 +1061,7 @@ async fn a_keyed_tilde_refusal_replays_after_the_home_appears() {
         SupervisorTimeouts::default(),
         SupervisorSeams {
             user_home: Some(std::path::PathBuf::from("relative-home")),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await
@@ -1096,7 +1096,7 @@ async fn a_keyed_tilde_refusal_replays_after_the_home_appears() {
         client1,
         SupervisorSeams {
             user_home: Some(home.path().to_path_buf()),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;
@@ -1179,7 +1179,7 @@ async fn a_pending_tilde_create_retries_from_the_stored_expansion() {
                 create_crash: Some(crash_at(CreateStage::AfterRecord)),
                 ..FaultHooks::default()
             },
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await
@@ -1213,7 +1213,7 @@ async fn a_pending_tilde_create_retries_from_the_stored_expansion() {
         client1,
         SupervisorSeams {
             user_home: Some(std::path::PathBuf::from("relative-home")),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;

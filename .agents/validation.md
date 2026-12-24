@@ -509,7 +509,7 @@ systemd or SSH substrate ran.
   reservation is not `fh-` and its session id (a settled reservation's does not stop it). The e2e tests
   (`crates/farhelm/tests/e2e/host_processes.rs`) start the built `farhelm` as processes and look only through what a
   viewer sees (a grid attachment's screen and the input it sends), the host's process by its command line, and the
-  session's row: a bare `farhelm supervisor run` creates a session as a host row whose agent and a newly opened tab both
+  session's row: a supervisor run without scopes creates a session as a host row whose agent and a newly opened tab both
   attach as grid streams; its host agent comes through an orderly restart (SIGTERM, a clean exit) and a SIGKILL of the
   supervisor process with the same host process, its screen (the ready line and a line echoed before) and its input; a
   state directory whose `supervisor.sock` path is 103 bytes, macOS's longest, holds its host sockets (each path shorter

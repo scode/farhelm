@@ -14,7 +14,8 @@ meets. How setup, Update and uninstall behave is in part `hosts-provisioning`.
 **The supervisor and its integration**
 
 - R-FNKWQ: The supervisor is a plain command-line process on every platform: `farhelm supervisor run` in a terminal
-  always gives a working host, and system integration is layered on top.
+  gives a working host, on Linux as long as the account's systemd user manager works, and system integration is layered
+  on top.
 - R-CK9VV: On a remote Linux host, v1's system integration is user-level systemd units that start at boot (or at login
   when lingering is refused, R-QS055); never system units, never root.
 - R-XYJNF: A remote Apple-silicon Mac set up over SSH gets a per-user launchd job that runs the supervisor right away
@@ -33,8 +34,8 @@ meets. How setup, Update and uninstall behave is in part `hosts-provisioning`.
   plan names the distribution it found rather than refusing.
 - R-ET42T: Hosts whose basic tools come from BusyBox are not a supported target; Farhelm accommodates them only where
   that takes a trivial change.
-- R-5TGQN: A Linux host without a usable systemd user manager, or on an architecture with no payload, falls back to the
-  best-effort manual path of running the binary yourself.
+- R-5TGQN: A Linux host on an architecture with no payload falls back to the best-effort manual path of running the
+  binary yourself. Setup and Update refuse a Linux host without a usable systemd user manager and say what it needs.
 
 **Remote Macs**
 
@@ -92,7 +93,8 @@ meets. How setup, Update and uninstall behave is in part `hosts-provisioning`.
 ### R-FNKWQ: The supervisor is a plain process
 
 That path always exists, on any platform. System integration (systemd units, launchd jobs, the desktop app's detached
-start) is layered on top of it, not baked in.
+start) is layered on top of it, not baked in. On Linux, starting sessions also needs a usable systemd user manager for
+the account, however the supervisor itself was started.
 
 Why: it is how you try Farhelm without a bunch of fuss.
 
@@ -155,9 +157,11 @@ enforced_by: review
 
 ### R-5TGQN: The manual fallback
 
-The manual path is best effort under R-HNJRC.
+The manual path is best effort under R-HNJRC. Discovery still adds a supervisor that already answers on a host without a
+usable user manager; it starts sessions once that manager works (R-FNKWQ).
 
-enforced_by: test:crates/farhelm-helm/src/provisioning.rs::manual_fallback_retains_nothing_and_mutates_nothing
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::manual_fallback_retains_nothing_and_mutates_nothing,
+test:crates/farhelm-helm/src/provisioning.rs::reach_output_parser_covers_platform_and_tool_boundaries
 
 ### R-24ZQJ: Remote Mac paths
 

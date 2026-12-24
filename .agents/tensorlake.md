@@ -84,9 +84,9 @@ Observed on fresh sandboxes in October 2026; verify rather than assume, since Te
 - On a sandbox created from the stock image, PID 1 is Tensorlake's own init, not systemd, and nothing boots a systemd
   user manager. The template's packages pull in `systemd-sysv`, which installs `/sbin/init`, and clones of the template
   boot it (observed November 2026), so on a clone PID 1 is a real systemd with logind. The supervisor puts sessions in
-  transient systemd user scopes; without a user manager it runs them unscoped and scope-dependent tests return early,
-  which the evidence rules do not accept as a pass (`.agents/validation.md`), so the shard runner runs only on clones
-  and makes sure a user manager runs (below).
+  transient systemd user scopes; without a user manager it refuses to start them, and scope-dependent tests return
+  early, which the evidence rules do not accept as a pass (`.agents/validation.md`), so the shard runner runs only on
+  clones and makes sure a user manager runs (below).
 - The glibc matches Ubuntu 24.04 development machines (2.39), so the locally built debug `farhelm` and
   `farhelm-fixtures` run there unchanged. Pushing them saves a Rust toolchain and a half-hour build on every sandbox. If
   the development machine moves to a newer Ubuntu, this stops being true: build on the sandbox instead, or pick a
@@ -147,8 +147,8 @@ along.
 
 The shard fails before running any test, with `setup failed:` in `summary.txt`, when PID 1 is not systemd, lingering
 cannot be enabled, the user manager is not `running` or `degraded`, `/dev/net/tun` cannot be opened up, or the cached
-Podman base is missing without the explicit opt-out: the supervisor would otherwise run sessions without scopes and the
-tests could still pass. `summary.txt` records PID 1, the lingering result, the manager's state and Podman's.
+Podman base is missing without the explicit opt-out: the tests about scopes and Podman would otherwise skip themselves
+and the shard could still pass. `summary.txt` records PID 1, the lingering result, the manager's state and Podman's.
 
 Self-ssh then uses an `sshd` of the shard's own on port 2222, never port 22. On clones that boot systemd (observed
 November 2026), something other than the image's `sshd` already listens on port 22: `ssh.socket` fails to start, and

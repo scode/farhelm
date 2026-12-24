@@ -2190,9 +2190,9 @@ consequences.
   checks only that one live session exists, so a retry that replaced the listed session, and lost a name the user gave
   it, would pass.
 
-- [`scoped-tests-skip-process-sweep.md`](scoped-tests-skip-process-sweep.md) — Test gap: Stop, Delete, Restart and
-  tab-close tests (`wrapper_launch.rs:831`, `terminal_tabs.rs:618`, `marker_model.rs:33`, `restart_with_resume.rs:1023`)
-  leave scopes on, so the marker sweep they name goes untested.
+- [`ambient-tab-marker-test-inert.md`](ambient-tab-marker-test-inert.md) — Test gap: `marker_model.rs`'s agent never
+  carries the outer tab's marker its test is about, because the launch removes it; the wrapper Stop test in
+  `wrapper_launch.rs` cannot tell the process walk from the marker scan.
 
 - [`exit-code-classification-untested.md`](exit-code-classification-untested.md) — Test gap:
   `launch_sentinel_error_status.rs:226` lists sessions without reconciling, so nothing checks that a program exiting
@@ -4154,8 +4154,8 @@ consequences.
   without systemd containment an unmarked agent that ignores hangup survives; no shipped agent was shown to do both.
 
 - [`delete-misses-job-of-dropped-unscoped-tab.md`](delete-misses-job-of-dropped-unscoped-tab.md) — On Linux, a
-  background job from an unscoped shell tab that ended while the supervisor was down can survive Delete, which reports
-  success (`adopt_tab_hosts`, `service/core/host_tabs.rs:1604`; `R-GVF5A`).
+  background job from a shell tab an earlier release opened without a scope can survive Delete, which reports success,
+  when that tab ended while the supervisor was down (`adopt_tab_hosts`, `service/core/host_tabs.rs:1604`; `R-GVF5A`).
 
 - [`missing-socket-file-judged-gone.md`](missing-socket-file-judged-gone.md) — Tab re-adoption, reload and the
   spare-claim check judge a terminal gone on a missing socket file alone (`service/core/host_tabs.rs:1292`), against
@@ -4325,9 +4325,9 @@ consequences.
   `session_notifications_cap_once_per_launch_and_follow_the_session` (`supervisor/src/store.rs:13716`) refuses only
   `generation + 1`, never an older launch, though its doc promises the latter.
 
-- [`rebooted-session-refused-without-manager.md`](rebooted-session-refused-without-manager.md) — Delete, Restart and
-  Stop still demand proof that a pre-reboot launch's systemd scope is gone (`service/teardown.rs:505`), so they refuse
-  while the user manager is unusable, although the reboot ended the scope.
+- [`rebooted-session-refused-without-manager.md`](rebooted-session-refused-without-manager.md) — Delete and Stop still
+  demand proof that a pre-reboot launch's systemd scope is gone (`service/teardown.rs:505`), so they refuse while the
+  user manager is unusable, although the reboot ended the scope.
 
 - [`refused-archive-trust-test-reads-early.md`](refused-archive-trust-test-reads-early.md) — Test gap:
   `claude_trust_survives_a_refused_archive` (`service/teardown.rs:2444`) reads `.claude.json` without waiting for the

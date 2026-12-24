@@ -10610,6 +10610,10 @@ if gate.exists():
     /// to be sent to the manual path outright; this test used to assert
     /// that for `debian` and now asserts the opposite, which is the point
     /// of this change (see the workspace's centos-gate task).
+    ///
+    /// Every refusal except the one for a missing user manager still says to
+    /// run the supervisor by hand. There that advice would lead to a host
+    /// that refuses every session (R-5TGQN), so it says what to fix instead.
     #[farhelm_testtrace::test]
     fn reach_output_parser_covers_platform_and_tool_boundaries() {
         let supported = |os: &str, arch: &str, manager: &str| {
@@ -10642,18 +10646,24 @@ if gate.exists():
             panic!("an empty distro ID is not a reason to refuse an otherwise usable host")
         };
         assert_eq!(unknown.distro_id, "");
-        assert!(matches!(
-            parse_reach_output(supported("ubuntu", "riscv64", "usable").as_bytes()).unwrap(),
-            ReachOutcome::Manual(_)
-        ));
+        let refusal = |record: String| match parse_reach_output(record.as_bytes()).unwrap() {
+            ReachOutcome::Manual(reason) => reason,
+            ReachOutcome::Supported(_) => panic!("a host this setup cannot serve was accepted"),
+        };
+        let no_payload = refusal(supported("ubuntu", "riscv64", "usable"));
+        assert!(
+            no_payload.contains("riscv64") && no_payload.contains("Run the supervisor manually"),
+            "{no_payload}"
+        );
         assert!(parse_reach_output(b"too\0short\0").is_err());
         let clean = supported("ubuntu", "x86_64", "usable");
         assert!(parse_reach_output(format!("shell banner{clean}").as_bytes()).is_err());
         assert!(parse_reach_output(format!("{clean}trailing output").as_bytes()).is_err());
-        assert!(matches!(
-            parse_reach_output(supported("ubuntu", "x86_64", "unavailable").as_bytes()).unwrap(),
-            ReachOutcome::Manual(_)
-        ));
+        assert_eq!(
+            refusal(supported("ubuntu", "x86_64", "unavailable")),
+            "Farhelm needs a working systemd user manager on a Linux host, but this account's \
+             manager didn't answer. Once `systemctl --user status` works on the host, try again."
+        );
         let ReachOutcome::Supported(ubuntu) =
             parse_reach_output(supported("ubuntu", "x86_64", "usable").as_bytes()).unwrap()
         else {
@@ -10680,14 +10690,12 @@ if gate.exists():
             aarch64.user_unit_dir,
             PathBuf::from("/home/test/.config/systemd/user")
         );
-        assert!(matches!(
-            parse_reach_output(
-                supported("ubuntu", "x86_64", "unsupported-xdg")
-                    .as_bytes()
-            )
-            .unwrap(),
-            ReachOutcome::Manual(reason) if reason.contains("XDG_CONFIG_HOME")
-        ));
+        let relative_config = refusal(supported("ubuntu", "x86_64", "unsupported-xdg"));
+        assert!(
+            relative_config.contains("XDG_CONFIG_HOME")
+                && relative_config.contains("run the supervisor manually"),
+            "{relative_config}"
+        );
         #[cfg(unix)]
         {
             let mut non_utf8_home = format!("{REACH_RECORD_MARKER}\0ubuntu\0/home/").into_bytes();

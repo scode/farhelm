@@ -35,7 +35,7 @@ async fn an_agent_wearing_an_ambient_tab_marker_and_its_own_tab_are_stopped() {
         SupervisorTimeouts::default(),
         SupervisorSeams {
             launch_env: vec![("FARHELM_TAB_ID".to_string(), ambient_tab.clone())],
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;
@@ -106,7 +106,7 @@ async fn a_session_marked_process_with_no_kind_marker_is_still_reaped_by_stop() 
         SupervisorTimeouts::default(),
         SupervisorSeams {
             scopes: Arc::new(farhelm_supervisor::scope::ScopeManager::disabled()),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;

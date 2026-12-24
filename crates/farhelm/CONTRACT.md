@@ -98,7 +98,8 @@ test:crates/farhelm/tests/build_info_cli.rs::build_info_reports_an_unmarked_test
 ### R-S4XJZ: The scope opt-out never ships
 
 It exists for test harnesses whose supervisor cannot reach a user manager, such as the headless GUI runs on a private
-session bus. A supervisor using it behaves as on a platform without scopes and says so in its log.
+session bus, and for tests that are not about scopes. A supervisor using it behaves as on a platform without scopes and
+says so in its log.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_startup_scope_opt_out_turns_scopes_off,
 test:crates/farhelm/tests/e2e/session_lifecycle.rs::the_scope_opt_out_reaches_a_real_supervisor_process, review

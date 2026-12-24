@@ -194,7 +194,7 @@ async fn upload_harness(
         timeouts,
         SupervisorSeams {
             upload_fs: seam,
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await
@@ -791,7 +791,7 @@ async fn a_storage_failure_mid_stream_aborts_the_transfer_and_publishes_nothing(
             upload_fs: Arc::new(FailSecondWrite {
                 writes: std::sync::atomic::AtomicUsize::new(0),
             }),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;

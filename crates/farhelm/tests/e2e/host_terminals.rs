@@ -388,7 +388,7 @@ async fn restart_of_a_host_agent_stops_its_tree_before_a_new_host_starts() {
         SupervisorTimeouts::default(),
         SupervisorSeams {
             host_program: Some(program),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;

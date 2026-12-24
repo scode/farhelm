@@ -183,7 +183,7 @@ async fn remote_supervisor() -> RemoteSupervisor {
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
-        SupervisorSeams::default(),
+        scopeless_seams(),
     )
     .await
     .expect("supervisor");

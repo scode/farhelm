@@ -306,8 +306,7 @@ impl SweepTarget {
 /// (`env -i`, an `exec` with an explicit empty/rebuilt envp, and the like)
 /// — that residual is the one [`reap_process_tree`]'s cgroup kill closes,
 /// alongside the reparented-daemon case documented on
-/// [`kill_process_tree`], and remains open wherever no systemd user
-/// manager exists.
+/// [`kill_process_tree`], and remains open for a launch without a scope.
 ///
 /// A process belonging to a different user makes its environment
 /// unreadable on both platforms — that failure is silently treated as "no
@@ -1127,13 +1126,12 @@ async fn poll_until_gone(
 /// Residual, and the reason [`reap_process_tree`] exists on top of this:
 /// a descendant that `exec`'d with a scrubbed environment after
 /// reparenting to init is invisible to both the PPID closure (wrong
-/// parent) and the marker scan (marker gone), and survives this sweep. On
-/// a host with a systemd user manager the launch's cgroup catches it
-/// before this ever runs; on a host without one, that gap is still open
-/// and is exactly what M2 shipped with. Nothing in this function changed
-/// with the cgroup work — it remains the whole mechanism for unscoped
-/// launches, and the fallback when a scope or an explicit root cannot be
-/// confirmed gone. Confirmed scopes otherwise replace this machine-wide walk.
+/// parent) and the marker scan (marker gone), and survives this sweep. For
+/// a launch in a scope the cgroup catches it before this ever runs; for one
+/// without, that gap is open. This sweep is the whole mechanism for unscoped
+/// launches (macOS, and Linux sessions and tabs from earlier releases), and
+/// the fallback when a scope or an explicit root cannot be confirmed gone.
+/// Confirmed scopes otherwise replace this machine-wide walk.
 async fn kill_process_tree(
     roots: impl IntoIterator<Item = (u32, u64)>,
     session_id: &str,
@@ -1522,9 +1520,9 @@ where
              whole mechanism"
         );
     }
-    // A derived name on a manager-less host is ordinary: delete names tabs
-    // without knowing whether that launch used a scope, and manager globs
-    // are only a best-effort source. A unit recorded by the launch or tab
+    // A derived name proves nothing by itself: delete names tabs without
+    // knowing whether that launch used a scope.
+    // A unit recorded by the launch or tab
     // proves a manager existed when it started, so the manager is asked
     // again when the cached answer is negative.
     // If it still says no, the sweep below remains the whole

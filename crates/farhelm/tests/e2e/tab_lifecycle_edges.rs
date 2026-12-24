@@ -65,7 +65,7 @@ async fn opening_a_tab_on_a_restart_gap_session_is_a_restart_first_conflict() {
     end_all_terminals(state.path()).await;
     let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let observed = Arc::clone(&starts);
-    let mut seams = SupervisorSeams::default();
+    let mut seams = scopeless_seams();
     // Settlement could erase every trace of an attempted start by the reply.
     seams.faults.host_start_interrupt = Some(Arc::new(move || {
         observed.fetch_add(1, Ordering::Relaxed);

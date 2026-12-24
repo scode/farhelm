@@ -4,10 +4,10 @@ Reviewed commit: 4e37eb7dfda23b360aa77897bab84c00336c7631
 
 ## TLDR
 
-On a Mac, or on Linux without a usable user manager, Farhelm's process cleanup can't see anything running under sudo. If
-a wrapper prefix starts the agent through sudo, Stop answers that the session stopped although the agent was never
-signaled and keeps working, and Restart can then start a second one. Programs that the agent or a tab started through
-sudo can also be left running without any warning.
+On a Mac, or for a Linux session that an earlier release started without a systemd scope, Farhelm's process cleanup
+can't see anything running under sudo. If a wrapper prefix starts the agent through sudo, Stop answers that the session
+stopped although the agent was never signaled and keeps working, and Restart can then start a second one. Programs that
+the agent or a tab started through sudo can also be left running without any warning.
 
 ## Details
 
