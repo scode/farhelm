@@ -74,3 +74,44 @@ Trailing code review of `274581c8466adfc168f352c382fb289a0ff925d4..2f628b9662b79
 `persistent-review`.
 
 - `billing-stop-gui-and-bulk/f3` (finding), group `billing-stop-gui-and-bulk`, findings log line 6
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer records `gui-list-actions-2/f2`, `gui-list-actions-3/f1`, `gui-list-core-1/l4`,
+`gui-list-nav-1/f3`, `gui-session-pane-1/l3`, `gui-prompt-operations-2/f1`.
+
+Found again by the whole-codebase review at 4e37eb7dfda23b360aa77897bab84c00336c7631, by several reviewers
+independently. The defect is unchanged. This adds:
+
+- Current lines: `begin_shown` is `crates/gui/farhelm-gui/src/session_list/environment.rs:468-528`. The callers that
+  discard the result are `session_list/menu.rs:1429-1449`, `session_pane/header.rs:816-838` and
+  `session_list/outcome.rs:201-217`. Hosts explains the case at `hosts/lifecycle.rs:69-72` and 239-252, the marked
+  action at `session_list/bulk_environment.rs:566`.
+- The window: GET /api/sessions is served from the helm's cache without waiting on a host (`list_sessions` in
+  `crates/farhelm-helm/src/sessions.rs`) and is read out of order with commands, so the window is normally very short.
+  No source limit makes it so when the helm is busy, and nobody measured it. The reviewers suggested other for this
+  reason.
+- Any key press or click inside Farhelm counts as moving on (R-8E0C9; `layers.rs:1378-1380`). Stop and suspend with tabs
+  open always needs the question (`stop_asks`, `environment.rs:502`), so there every press inside the window is dropped.
+  The header also opens nothing once another session is open (`header.rs:903-905`).
+- The second silent exit, `environment.rs:515`: when `lifecycle_refusal`(asked.host) is set, for example because a
+  launch on that host started during the read, the callback returns and discards the words it was just given ('A session
+  is still starting on this host. Try again once it finishes.', `launcher/launch.rs:236-255`). A launch still being
+  prepared does not hold the host yet, so it can reach that state while the read is out without any new input. The
+  marked bar returns the same words as a reason (`bulk_environment.rs:98-99`). The send in `hosts/lifecycle.rs` is
+  itself silent on a launch.
+- The similar silent return in send (`environment.rs:792`) is a backstop. No shipped route was found that reaches it
+  with a refusal, because the questions carry `disabled_while`(`lifecycle_refusal`) and `Prompt::answer`
+  (`prompt.rs:835-866`) re-evaluates that at the press.
+- Rules: besides R-V4P1S, R-97RYH says an action the user started is never lost silently. R-ETMN8 asks for the recheck,
+  not for silence.
+- Tests: `hosts/environment_tests.rs` `a_suspend_read_after_the_user_moved_on_says_so` covers the Hosts panel, and its
+  doc says a silent drop 'would leave the user wondering what their press did'. Neither
+  `session_list/environment_tests.rs` nor `session_pane/environment_tests.rs` covers a moved-on press or a launch
+  starting during the read. `session_pane/environment_tests.rs:176`
+  (`a_suspend_question_waiting_on_activity_does_not_follow_the_selection`) asserts that no layer opens and no Suspend is
+  sent, and does not check that the user is told.
+- Fix: a fix in the shared `begin_shown` covers all three callers: note the Hosts wording, or the refusal's words, on
+  the session's key as `Work::Suspend` or `Work::StopAndSuspend`, unless other work holds the key.
+
+Confidence: confirmed from source; not executed.

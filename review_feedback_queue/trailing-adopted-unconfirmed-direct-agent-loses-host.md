@@ -110,3 +110,81 @@ Trailing code review of `fca597bcf592c2bdb32b49cc7ac4c7c090312381..ed4d8a9e425a8
 `persistent-review`.
 
 - `agent-run-adopt/f1` (finding), group `agent-run-adopt`, findings log line 9
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer record `sup-core-direct-2/f1`.
+
+### More routes into the same state
+
+At `4e37eb7dfda23b360aa77897bab84c00336c7631` (from reading the source), an entry can be Launching with a live runtime
+and a row without an address in three more ways: after a Restart whose confirmation write failed
+(`service/core/direct_agents.rs:3773` onwards), after a keyed create retry whose confirmation write failed (2036
+onwards), and after `publish_ambiguous_direct_restart` (4051). Stop accepts each of them (`core.rs:5862`) and drops the
+address (`sweep.rs:2141`, 2180), as described above.
+
+What happens next: the startup reclaim leaves the host alone because its session is stored, a later Restart carries no
+transcript (R-KTME5), and that Restart ends the host.
+
+Whether an ordinary failure leads here was checked. A failed confirmation write is a database write failure, which
+R-DCCV6 (`CONTRACT/global.md`) may accept: "the outcomes are accepted, not defects. A full disk is included, and
+accepted outcomes include losing durable state". A stalled host that recovers after a failed Restart does not lead here:
+`end_unreported_host` sends Hello and Shutdown (`hosts/spawn.rs:731`), and the agent host acts on a Shutdown sent before
+a close (`crates/agent-host/src/host.rs:38`). A host found late by `fence_failed_direct_start` needs a first stage that
+a SIGKILL did not end within the cleanup bound (R-NKQG2 and R-XJFA6 may accept that).
+
+A test: fail the confirmation write once, stop the session, reload, and assert a runtime on that socket.
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer record `sup-core-direct-3/l5`.
+
+Nothing repairs the row while the run is published. ConfirmRunning is sent only by the reload (`core.rs:7437`, 7693), a
+create (`core.rs:12633`), Restart itself (`direct_agents.rs:3781`) and the create retry, which skips an entry that has a
+runtime (`direct_agents.rs:2048-2069`). A supervisor restart while the row is still Launching does recover it.
+
+The other reload checks do not catch the stopped row: `reloaded_error_has_no_host` (`core.rs:7387`) is asked only for an
+Error row. The startup reclaim leaves the host alone because the store knows the session, as R-45HRB asks. Restart and
+Delete both settle that host through its launch record, and a guarded Delete is not blocked, since its launch check is
+only for Launching rows.
+
+Another possible fix is to let the reload look up the launch record of an Exited direct row with an empty address. The
+accepted gap in R-1PMHJ covers only launches still awaiting confirmation.
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer records `sup-status-1/l5`, `sup-core-9/l9`.
+
+A later review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (source reading only) found that an ordinary Restart
+reaches the same state, for terminal agents as well as direct ones.
+
+Route: Restart on any session, with the single `ConfirmRunning` write failing after the generation write succeeded.
+`relaunch_into_host` publishes the new entry, holding the new terminal, with outcome Launching
+(`crates/farhelm-supervisor/src/service/core/host_restart.rs:349-392`). The direct agent Restart does the same
+(`core/direct_agents.rs:3813-3819`, error text at 3882-3886), as does a keyed create retry whose recovery write fails
+(`core/direct_agents.rs:2130-2142`).
+
+Nothing in the running supervisor then moves the row off Launching. `observation()` offers nothing
+(`service/status.rs:755`), `reap_pass` skips Launching entries (`service/ticker.rs`, about 1048), and no ticker path
+sends `ConfirmRunning`. While the agent lives, its live status shows. Once it exits, `session_status` gives Unknown
+(status.rs:358), and the helm keeps the previous cached status for a provisional unknown (`session_cache.rs`,
+`merged_status`, R-PR742), so the row keeps the last live status and shows no exit code. Auto-suspend counts Unknown as
+active (`crates/farhelm-helm/src/environment/auto_suspend.rs:28`), so a sandbox host stays awake. Another agent's prompt
+is refused as 'still starting' even while the agent runs (`prompt_session`, core.rs:12984).
+
+Stop, Restart, Delete and the next supervisor start correct it. Both error texts promise that the next observation
+settles it, and none does.
+
+The guard's reason, that a dead terminal under Launching may belong to the previous generation, holds for a failed
+Restart whose restore write also failed (core.rs:14100-14119), but not here, where the published host was started for
+this generation. So fix (a) above, limited to `entry.direct`, leaves terminal agents broken. Retry the confirmation from
+the observer when a Launching entry holds a live terminal started for its own generation, or record a `RediscoveredExit`
+when such a terminal is dead; reload already does the latter (core.rs, around 7640-7668). Keep the refusal for a
+republished older terminal; the host's tag generation, or whether the row has an address, tells the two apart.
+
+Verify: `a_failed_confirmation_write_still_ends_the_old_host` (`crates/farhelm/tests/e2e/host_relaunches.rs:1564`)
+reaches exactly this state but never lets the new agent exit. Extend it to do so and read the listed status.
+
+Suggested bucket for this route: `other`. Possible cover: R-DCCV6 when the write fails because of the filesystem; it
+does not cover the untrue error texts. R-HQJ57 and R-5S878 name the launching state without accepting the unrecorded
+exit.

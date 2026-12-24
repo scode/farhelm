@@ -76,3 +76,28 @@ Trailing code review of `ed4d8a9e425a8ac22f1a643d9286606d8dddab8b..eb65f30ac97ac
 `persistent-review`.
 
 - `config-bundle-gui/l3` (finding), group `config-bundle-gui`, findings log line 7
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer records `gui-settings-core-1/l9`, `gui-settings-core-4/l4`.
+
+### More affected pages, a second route and Linux
+
+Reviewed commit: 4e37eb7dfda23b360aa77897bab84c00336c7631. Confidence: confirmed from source; not executed. The defect
+is still there: `SettingsDialog::configuration_replaced` is at `crates/gui/farhelm-gui/src/settings.rs:2024-2055` and
+`Transfer::imported` at `crates/gui/farhelm-gui/src/settings/transfer.rs:615-656`.
+
+- More pages than listed above are affected. An agent page's trust and hook switches are reset with `read_started` false
+  and stay unavailable with no reason until the page is shown again, and the Voice page loses its preamble. A registered
+  custom agent's page recovers by itself (`sync_custom_agents` shows Add custom agent), but Add custom agent does not.
+- The page can also change without a click in the sidebar: asking to close while one other page has an unsaved draft
+  shows that page, through `ask_to_close`'s reveal.
+- On Linux the portal is asked for a modal dialog (`vendor/gpui_platform_linux/src/linux/platform.rs:842`), so whether
+  Settings stays usable depends on the desktop.
+- R-5YFKT says that after such an import "other pages read it again", and that "the page says the configuration may have
+  been replaced". Here the visible page does not read again and the message is out of sight. R-V4P1S
+  (`CONTRACT/keyboard-focus.md`) may cover leaving the result line on Export & import once the user has moved on,
+  although their last action was confirming the import. It does not cover the blank page.
+- `moving_on_while_the_file_is_checked_opens_no_question` covers a move during the inspection, and
+  `a_successful_import_makes_other_sections_read_again` covers pages shown after the import. No test moves while the
+  panel is open.

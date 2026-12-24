@@ -59,3 +59,23 @@ ambiguous.
 possible_cover: R-5NHH8 (sub-second early input accepted) and the R-51AQN sentences quoted above.
 
 proposed_drop: none
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer records `gui-direct-view-1/f6`, `gui-direct-tests-5/f1`.
+
+From the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631`. Source and contract analysis only; line
+numbers are at that commit.
+
+Still present, now at `direct_agent/view.rs:5253-5259`. Two reviewers recorded it independently. New points for triage:
+
+- The guard's comment (`view.rs:5242-5245`) describes the case: "With no row left to highlight there is no default to
+  act on, and Enter reads the draft as typed. After such a refusal that too waits for a frame drawn since and shown". So
+  the author seems to have known it, but the comment gives no reason why the unseen withdrawal is acceptable.
+- `R-XRNS6` (`CONTRACT/helm-connection.md`) is stronger possible cover than `R-5NHH8`: "A key or click may act before a
+  frame shows an arriving background update", and a prompt is none of its exceptions. It gives no reason. Against it,
+  `R-YT23K` says that guards the spec names explicitly still hold against early input, and `R-51AQN` names a guard for a
+  default that moved since the shown frame.
+- Tab does not share the gap. `complete_slash` returns before this guard when no live row is highlighted, and sends
+  nothing.
+- No built-in runs by mistake this way, because Farhelm's own rows never leave the list.

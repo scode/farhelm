@@ -67,3 +67,41 @@ Trailing code review of `fca597bcf592c2bdb32b49cc7ac4c7c090312381..ed4d8a9e425a8
 `persistent-review`.
 
 - `notify-activity/f1` (finding), group `notify-activity`, findings log line 5
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer record `proto-direct-grid-3/l10`.
+
+### The same state lets Suspend skip its question (at `4e37eb7dfda23b360aa77897bab84c00336c7631`)
+
+A second consumer trusts the published health. The app suspends without asking for an untruncated listing, a host that
+is Connected with refresh Ok, and no status needing confirmation
+(`crates/gui/farhelm-gui/src/session_list/environment.rs:551-635`). After a discarded refresh the kept rows are those
+from before the disconnect plus the one written row, so a session that was idle then and is working now can be frozen
+without the question. That contradicts `R-0QQ0X` (`CONTRACT/tensorlake-hosts.md`): "A connected host with a pending or
+failed session refresh still asks." The frozen processes continue on Resume. `R-0AT2H` accepts that a mistaken status
+reading can skip the question, but it describes misclassification in "even a fresh live listing", not an unread listing
+treated as fresh.
+
+The lost unread mark is permanent. A row is unread only when its activity is newer than both the seen stamp and the mark
+time (`crates/gui/farhelm-gui/src/session_list/status.rs:340-345`), and the mark time only moves forward
+(`write_seen_stamp` in `crates/farhelm-helm/src/store.rs`), so no later refresh corrects it. The session shows unread
+again only when it produces newer output or the user chooses Mark unread. The routes are Mark read from the list,
+unmuting, and the automatic mark on leaving an open session whose remembered status is Running. A timed mute uses its
+deadline as the mark time, so it covers only output from before the deadline. The output itself is not touched, and a
+session that waits for the user still shows as waiting. `R-ZYMSN`'s accepted gaps are clock skew and the opposite error,
+so they do not cover this.
+
+Why the refresh reports Ok: the comment at the discard (`crates/farhelm-helm/src/manager.rs:7151-7172`; `:7111-7125` for
+a host without an identity) says "the walk itself succeeded (so the connection is healthy and the count is real)", and
+`RefreshHealth::Ok` is documented as "Drained, not cached" (`:381-392`). Both concern connection health and the count,
+and the branch (`fb0821ad1`, 2026-08-05) predates both consumers: the Suspend check (`23ba5ede5`, 2026-11-21) and the
+mark time (`577c97b25`, 2026-12-13). No rule in the manager's contracts states what health a discarded refresh has;
+`R-7TRZ7` covers only its retry.
+
+Fix, for both consumers: when a refresh is discarded, keep the previously published health, so Pending stays Pending and
+Failed stays Failed. Extend `mark_read_on_an_unreachable_host_records_no_mark_time`
+(`crates/farhelm-helm/src/sessions_tests.rs:3722`), which covers only the pending state, and the discarded-refresh tests
+(`crates/farhelm-helm/src/manager.rs:13032-13183`), which check only the retry.
+
+Confirmed from source and history, not executed. How long the window lasts in practice was not measured.

@@ -50,3 +50,21 @@ remedy.
 
 Fix: for a registered host, name its fixed disk size and the remedies that work: rebuild the snapshot at that size or
 smaller, or remove the host and add it again.
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer record `helm-tensorlake-5/f8`.
+
+### More on the rerun route, from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631`
+
+At that commit the messages are at `crates/farhelm-helm/src/tensorlake/build.rs:576-579` and `:622-625`. The second
+route above is confirmed there from source, for example after Tensorlake definitely refuses the create (a quota, say),
+so that the row has no sandbox ID and no outstanding create.
+
+- The setup probe still makes an offer. It skips the disk fit check for a host that already exists, and its comment says
+  that "enlarging the recipe would not help it" (`crates/farhelm-helm/src/provisioning/tensorlake_add.rs:922-927`), so
+  the user confirms a setup that is bound to fail.
+- A later check has another remedy that cannot be followed: "the prepared snapshot needs at least {} GB disk; choose a
+  larger host" (`tensorlake_add.rs:1637-1641`). No control changes an existing host's size.
+- Fix: for a rerun, refuse at the probe already, with the remedies named above, and correct the prepared snapshot's
+  message too. To verify, rerun setup for an unrecorded row whose resources are below the stored snapshot's `disk_gb`.

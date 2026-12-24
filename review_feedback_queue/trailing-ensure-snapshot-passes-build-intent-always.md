@@ -80,3 +80,26 @@ Extended by trailing code review of `47a0a6f85288a3a81cad91b8d58f3862e950823b..e
 `persistent-review`.
 
 - `launcher-recipe-build/l2` (finding, closed from lead), group `launcher-recipe-build`, findings log line 4
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer record `helm-tensorlake-4/f1`.
+
+### Additional route and evidence from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631`
+
+Still present at that commit: `ensure_snapshot` reads the row just before
+`crates/farhelm-helm/src/tensorlake/build.rs:573`, tests `is_building` and the snapshot at `:573-574`, and calls
+`start_definition(..., Some(frozen), BuildIntent::Always)` at `:582`. The already-built exits (`:474`, `:661`) apply
+only to `BuildIntent::OnlyMissing`. Callers are `crates/farhelm-helm/src/provisioning/tensorlake_add.rs:1432` and
+`:1561`.
+
+- `ensure_prepared_snapshot_inner` calls `ensure_snapshot` again on every pass of its loop, which gives one Add host
+  more chances to hit the window.
+- The setup confirmation offers only to "build a missing snapshot" (`setup_disclosure` in
+  `crates/farhelm-helm/src/environment/mod.rs`), so a second build that replaces a finished one goes beyond what the
+  user confirmed.
+- The comments on `build_missing` (`build.rs:416-422`) and `run` (`:653-657`) describe this same race for the Build
+  button, where a request for a missing snapshot "must not buy a rebuild (R-327ED)". The Add path was not given that
+  intent. R-327ED's known gap covers only a missing-only request, which stops at its first state write.
+- To verify, hold `ensure_snapshot` between its row read and the `is_building` check while a build completes, and count
+  builder creates. This was read from source, not run.

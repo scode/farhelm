@@ -74,3 +74,26 @@ whole and lacks the ID.
 Moved from `other` to `high`. The app says that a prompt the agent already ran was not received, and Enter runs it a
 second time, the same consequence as `trailing-cutoff-prompt-note-claims-not-received.md`. The narrow timing is not a
 reason for a lower bucket. It takes the user's own Enter, so it is not `highest`.
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer records `gui-direct-view-1/f8`, `gui-direct-view-2/f2`, `gui-direct-tests-1/f7`.
+
+From the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631`. Source and contract analysis only; line
+numbers are at that commit.
+
+Still present: `run_slash` (`direct_agent/view.rs:5120-5127`) and `settle_stale` (`view.rs:3239-3280`). Three reviewers
+recorded it. New points:
+
+- The fix above is too blunt. The same sequence usually has a good outcome: the supervisor did take the prompt back, and
+  its confirmation was still withheld when the new conversation was published. `sync_viewers`
+  (`crates/farhelm-supervisor/src/direct_agent/runtime.rs:3524-3539`) then discards the waiting events and makes the
+  viewer attach again, so putting the prompt back is right. Treating every such take-back as possibly sent would keep
+  those prompts out of the editor too.
+- The app can't tell the two cases apart, since the confirmation went with the discarded events and the new transcript
+  shows neither. An alternative is to keep the put-back but use the uncertain wording when a `/clear` followed the
+  Escape, so that the user knows the prompt may have run. Another is to extend the accepted gap to the user's own
+  `/clear`, with this reason. Test both outcomes.
+- The bad case needs the output delayed for the prompt's whole turn while input still arrives, because the host opens a
+  new conversation only with no turn, permission request or unanswered request outstanding (`acp.rs:2882-2901`). That
+  premise is likely, not shown.

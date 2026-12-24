@@ -58,3 +58,35 @@ Confidence: likely; the placement is confirmed from source, agy's handling is no
 possible_cover: none known.
 
 proposed_drop: none.
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer record `proto-launch-1/l6`.
+
+### The other agents are affected too (at `4e37eb7dfda23b360aa77897bab84c00336c7631`)
+
+The same append (`crates/farhelm-supervisor/src/service/core.rs:16114-16119`) also misplaces the prompt for Claude,
+Codex, Muse, OMP and Grok Build. For them `initial_prompt_arguments` is `--` plus the prompt
+(`crates/farhelm-proto/src/launch.rs:380-402`), so with a Custom tail the command ends in `... -- operand -- <prompt>`.
+The repository's own comment says each type that offers Custom "ends its options at `--`"
+(`crates/farhelm-helm/src/launches.rs:1070-1072`), so the agent gets the user's word, then a literal `--`, then the
+prompt. The first message is then wrong, or the agent refuses to start. What each vendor's CLI does with a second `--`
+and an extra operand is not established by any test.
+
+Nothing refuses or warns about the combination. The launcher's `active_prompt`
+(`crates/gui/farhelm-gui/src/launcher/request.rs:557-565`) and `validate_initial_prompt`
+(`crates/farhelm-proto/src/session_launch.rs:290-310`) look only at the agent type, and `validate_custom_options`
+(`crates/farhelm-helm/src/launches.rs:782-838`) refuses only reserved words before a `--`. `R-EC7RJ` allows the tail
+explicitly. The result contradicts `R-Y27QW`'s promise that the agent receives the initial prompt. `R-RRFDG` says "the
+user keeps the flags limited to permissions", which makes an operand there the user's responsibility, but it says
+nothing about the prompt.
+
+No test read combines a prompt with a Custom `--` tail. The supervisor's appending tests
+(`initial_prompt_is_appended_after_expansion_only_for_its_create` and the wrapped OpenCode case, both in `core.rs`) have
+no tail, and the end-to-end prompt tests pass no Custom words with one.
+`with_hook_argv_refuses_an_invocation_containing_a_bare_double_dash` (`core.rs`) says that flags appended past a `--`
+"are prompt TEXT typed at the agent" for Claude and Codex.
+
+A fix should therefore cover every agent that offers Custom: refuse a prompt together with a Custom `--` tail with a
+clear message, or insert the prompt so that it is the first operand (for Antigravity, before the `--`). To verify,
+compile Claude with Custom `['--x', '--', 'word']`, run `prepare_launch` with a prompt, and read the published argv.

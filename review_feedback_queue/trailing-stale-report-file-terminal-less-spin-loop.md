@@ -91,3 +91,59 @@ Trailing code review of `ff174b181d8687e1419254ed7cbb20aa3cbde200..9236782a9d43b
 `persistent-review`.
 
 - `tmux-startup-and-process-cleanup/l3` (finding), group `tmux-startup-and-process-cleanup`, findings log line 9
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer records `sup-status-2/f1`, `sup-status-3/f1`, `sup-core-6/f3`, `sup-core-3/l7`,
+`sup-core-hosts-3/l2`.
+
+A later review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (five reviewers, source reading only) found a further
+consequence: the report can name a newer conversation, and Restart silently ignores it.
+
+Restart drains the reports first because 'a report waiting on disk may name the conversation this restart must resume'
+(`crates/farhelm-supervisor/src/service/core.rs:13298-13302`). But `capture_pass` (`service/capture.rs:112`) returns
+nothing about a report that was put back, and nothing later in `restart_session_named` (core.rs:13183-13578) looks at
+the report directory. Restart therefore resumes the previously stored conversation, or stays unavailable when none was
+stored. After the relaunch the report is judged against the new launch and deleted
+(`a_report_from_an_earlier_launch_is_discarded`). The only trace is a log line. R-BDF3S (`service/capture/INTERNALS.md`)
+names this danger, and bulk Replace refuses in the same state, so the two paths disagree.
+
+This breaks R-6HGQG (`CONTRACT/sessions-restart.md`): 'Conversation reports made while a host's supervisor is down wait
+on the host and are applied when it returns, so a later Restart uses the recorded conversation.' R-WVNE3 says the same
+for Codex, R-QFMDE says custom-agent reports can be recorded while the supervisor is down, and R-Q6EV7 calls a
+conversation Farhelm never learns of a defect unless an accepted gap names it.
+
+NOTE: the fix proposed above, returning `ErrorKind::Conflict` so that the report is deleted, stops the loop but also
+discards the newer conversation. Settle the report another way:
+
+- keep the launch's child pid and start identity durably (with the launch record or the row) and admit the report
+  against that when the host is gone; or
+- have Restart refuse or say so when a report for the current launch is left waiting, as bulk Replace does, and tell the
+  user before the report is given up.
+
+Separately, back off wakes caused by the drain's own put-back.
+
+Routes, by source:
+
+- Quit the Mac app while an agent works, let its Stop hook write a report, reboot, open the app. Nothing restarts a
+  crashed local supervisor there until the app opens either (R-QG9WJ).
+- On Linux, a hook writes after the supervisor has stopped during shutdown, or a report was written but not yet drained
+  when it stopped.
+- A terminal host dies while no supervisor runs. If the session still has a live terminal tab, Grok or Antigravity run
+  by hand there writes further reports, since the tab carries the session's id, token and socket (`tab_environment`,
+  core.rs:15521-15560).
+
+Checked and ruled out: an agent that merely exited while the supervisor was down (its host is adopted as Exited and
+still anchors by pid, `hosts/terminal.rs:891-901`), a directly integrated agent (refused as Conflict,
+core.rs:17533-17537), and a new tab on an interrupted session (refused, core.rs:15414). Nothing but a relaunch gives
+such an entry a terminal again; re-adoption (`core/host_handover.rs`) needs the entry to hold the old handle already.
+
+Tests: `a_report_made_while_no_supervisor_runs_is_applied_when_one_starts`
+(`crates/farhelm/tests/e2e/hook_identity.rs:3323`) keeps the terminal host alive, and `report_files.rs` has no test for
+an entry without a terminal. To verify, reload a row as Interrupted with a valid waiting report, then follow Restart.
+
+Possible cover: R-XJFA6 accepts a wrong recorded conversation when 'two independent rare faults' coincide, which may fit
+a supervisor crash followed by a reboot but not quitting the app and rebooting later. R-GC9N8 covers only a conversation
+learned just before an OS crash or power loss. R-ARERC states the retryable result without saying it can be permanent.
+Confidence: confirmed from source; how often it happens is not established. The conversations themselves remain in the
+agent's own files.

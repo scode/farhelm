@@ -92,3 +92,29 @@ Trailing code review of `a0bcc9b133dc13ff8e60a9386ebcb52a58cd3f00..2fd8c363a6bd5
 `persistent-review`.
 
 - `voice-prefs-and-capture/f1` (finding), group `voice-prefs-and-capture`, findings log line 1
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer record `gpui-patches/f2`.
+
+### Second review: where the stale state lives, and what is unverified
+
+A whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` found the same defect independently, by reading.
+It adds the following, with line numbers at that commit.
+
+- The check is in `vendor/gpui_platform_macos/src/window.rs:3304-3317` (patch lines 125-135). It compares the logical
+  modifiers, caps lock and the full AppKit flags. The saved logical value is also written in
+  `window/native_views.rs:1215` and 1437. The resync in `become_first_responder` in that file returns early when the
+  window has no native views, so it does not repair the state.
+- After the swallowed press, the release differs and is delivered, but `ModifierTracker::changed`
+  (`crates/gui/farhelm-gui/src/voice/mod.rs:248-285`) has no candidate by then and returns None, so nothing starts.
+- Farhelm expects a fresh press here. When the window stops being active, `crates/gui/farhelm-gui/src/focus.rs:607-612`
+  calls `voice_blur` with the comment 'A release can go to another application. Never carry a held dictation key across
+  that gap.'
+- Unverified premise: that AppKit sends the window no modifier event of its own on activation. This lowers the
+  confidence from confirmed to likely until someone tries it on a Mac.
+- Any other modifier event in Farhelm between the two presses clears the stale state. Two presses of different Option
+  keys are also told apart by the flags.
+- Test gap: `a_modifier_event_repeats_only_when_modifiers_and_appkit_flags_both_match` checks only the comparison, and
+  Farhelm's voice tests inject events above this check, so neither can see the defect.
+- Another possible fix is to resync both saved values from the current modifiers when the window becomes key.

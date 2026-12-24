@@ -54,3 +54,20 @@ possible_cover: R-650Q4 speaks of a replacement after a lost connection and says
 checkpoint remains; it names no runtime reopened within one supervisor.
 
 proposed_drop: none
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer records `sup-direct-runtime-2/l6`, `sup-core-direct-2/f4`.
+
+Two reviewers of `4e37eb7dfda23b360aa77897bab84c00336c7631` reported this again (from reading the source;
+`direct_agent/runtime.rs:4073-4082` and `service/core/direct_agents.rs:3972-4003`). They add:
+
+- A /clear's discard and a retraction that no checkpoint holds yet are lost in the same way, so removed prompts can come
+  back into the queue and be sent, also without a warning.
+- The Restart refusals after the close that reopen the run are an unreadable child root (the process table cannot be
+  read), an unconfirmed sweep, an earlier host not ended, a changed offer and a failed claim.
+- Possible cover for the Delete half: R-1N89H (`CONTRACT/sessions-delete.md`) says a failed Delete may leave partial
+  progress with no rollback, and R-QV14R that "reviewers must not flag partial deletion alone as a defect". R-QV14R
+  limits the allowance to Delete, so the Restart half stands either way. R-4TAK1 accepts lost input changes only for an
+  orderly supervisor stop.
+- The fix should also hand on unsaved removals in KnownRun, not only queued prompts and unrecorded messages.

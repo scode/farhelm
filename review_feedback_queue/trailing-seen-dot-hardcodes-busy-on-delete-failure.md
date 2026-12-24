@@ -62,3 +62,21 @@ Trailing code review of `274581c8466adfc168f352c382fb289a0ff925d4..2f628b9662b79
 `persistent-review`.
 
 - `session-availability-and-misc/f1` (finding), group `session-availability-and-misc`, findings log line 1
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer record `gui-list-core-3/f5`.
+
+Found again by the whole-codebase review at 4e37eb7dfda23b360aa77897bab84c00336c7631. The code is now at
+`crates/gui/farhelm-gui/src/session_list/seen.rs:165-180`. The defect and fix are unchanged. This adds:
+
+- A correction to the caveats: the row's own 'Delete failed' mark is drawn on noncompact rows only. A compact row draws
+  just the generic 'Host being deleted' clock (`session_list/row.rs:488-512`), so there the wrong text on the dot is the
+  only advice the row offers.
+- The surfaces that get it right check deletion first: `SessionAvailability::blocker` returns `Blocker::Deleting` before
+  Busy (`availability.rs:277-280`, 318-320), which gives "Deleting this session's sandbox failed, so its actions are
+  unavailable. Open Hosts to retry deleting it." (`environment_ui.rs:1286-1293`).
+- Test situation: `environment_tests.rs` has a failed-deletion test (from line 1771) that checks the mark. The wording
+  'Wait for the current action' appears in no session-list test.
+
+Confidence: confirmed from source; not observed running.

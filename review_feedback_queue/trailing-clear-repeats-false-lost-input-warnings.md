@@ -89,3 +89,28 @@ Trailing code review of `fca597bcf592c2bdb32b49cc7ac4c7c090312381..ed4d8a9e425a8
 `persistent-review`.
 
 - `acp-clear-restart/f1` (finding), group `acp-clear-restart`, findings log line 10
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer records `sup-direct-runtime-2/l4`, `sup-direct-runtime-3/f3`.
+
+### The ordinary reconnect, without a /clear
+
+Two reviewers of `4e37eb7dfda23b360aa77897bab84c00336c7631` reported this route on its own (from reading the source;
+`direct_agent/runtime.rs:1527-1591`). A prompt waits behind a turn or a permission request, or while the agent starts,
+and a checkpoint with it in the queue is accepted. The agent's output or the user's answer releases it, and the
+connection ends before the checkpoint holding the new message is accepted. The rebuilt run restores the prompt in its
+queue and sends it itself, but the user has already been told that it may not have been delivered and to send it again.
+Someone who does that at once gives the agent the same instruction twice. If several prompts were held while the agent
+started, each gets a false warning.
+
+When the release came from the user's own unrecorded permission answer, the prompt stays queued behind the question
+again instead of being sent at once. It is still not lost.
+
+`queued_prompts_missing_from` does not catch this, because it compares only the two queues and the prompt has left the
+old one. A fix is to match the old run's unrecorded prompt messages against the restored queue, by content as the queue
+comparison does, before warning.
+
+A core test: queue a prompt behind a question, take the checkpoint body, mark it recorded, feed the turn's end, rebuild
+from the body, call `warn_about_lost_input(old)`, and feed the same line. Expect no prompt warning while
+`prompts_in_record` holds the prompt.

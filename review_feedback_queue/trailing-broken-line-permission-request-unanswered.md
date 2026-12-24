@@ -51,3 +51,28 @@ possible_cover: R-2G0T3 says a broken line has 'the effect of a notification dro
 tie them to a call', and R-GB1W8 says non-protocol output is skipped. Neither mentions a lost request or answer.
 
 proposed_drop: none
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer record `sup-direct-acp-2/f8`.
+
+A later review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (source reading only) found the same defect at
+`crates/farhelm-supervisor/src/direct_agent/acp.rs:4715-4726` and corrects one point: cancelling does not always end the
+hang.
+
+- Damaged `session/prompt` answer: the turn stays open with `uncertain` false, so `CancelTurn` (acp.rs:4843-4866) sends
+  `session/cancel` once, sets `cancel_sent` and does not call `end_turn`. The agent has already finished, a second press
+  sends nothing, and after that prompts are held (`mid_turn_open`, `takes_prompt_now`) and `/clear` is refused
+  (acp.rs:2893). Before a cancel, a new prompt still supersedes the turn for an agent that takes one mid-turn. Restart
+  gets out of it.
+- Damaged `session/new` or `session/load` answer during a start: the run stays starting.
+- Damaged setting answer: the request stays pending and `/clear` is refused (acp.rs:2895), the case R-2G0T3 calls out
+  for an output gap. Restart gets out of it, as it does for a damaged permission request.
+
+`on_dropped` (acp.rs:5090-5111) shows the intended treatment: an over-long line that is not a notification marks the
+turn uncertain, so Interrupt then ends it, retires unanswered setting changes, and fails a start or ends a clear that
+waits. Only the first three skipped lines of a run give a warning, so the hang can be silent.
+
+The test `output_that_is_not_json_keeps_requests_working` (`acp/tests.rs:11664`) damages an update; the reviewer read no
+test that damages an answer or a request. No protocol log shows a shipped agent writing such a line as an answer or a
+request.

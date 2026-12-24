@@ -59,3 +59,26 @@ Trailing code review of `ff174b181d8687e1419254ed7cbb20aa3cbde200..9236782a9d43b
 `persistent-review`.
 
 - `copy-hosts-approvals-and-goldens/f4` (finding), group `copy-hosts-approvals-and-goldens`, findings log line 12
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer records `gui-hosts-manage-3/f1`, `gui-hosts-manage-4/f2`.
+
+The Tunnels page has the same cause in milder words. `new()` (the store observer) and `settled()` in
+`crates/gui/farhelm-gui/src/hosts/settings/tunnels.rs` set `identity_changed` whenever `view.identity` differs from the
+identity at opening, so null to a first value counts the same as one value to another, and `outcome_lines` (about
+line 384) draws a red 'Reopen Host settings to configure tunnels for the new host identity.' A fix should reword both
+pages. Freezing the form is right on both (`R-VJ0D4`, `R-KRECB`, `R-1Z8ZE`: null matches only a still unknown identity).
+
+The route is wider than a newly added host whose first connection has not finished. `EnsureHosts` entries and
+`POST /api/hosts` insert the row without an identity (`crates/farhelm-helm/src/store.rs:8338`, `:9007`), and settings is
+offered on every host in any phase (`crates/gui/farhelm-gui/src/hosts/offers.rs:311`, `:550`), so an offline host listed
+this way can come online at any time while its settings are open. The helm's own errors were worded for this case: 'The
+host identity changed.', with the doc 'including when first contact filled in a previously unknown identity'
+(`store.rs:2582-2593`).
+
+Tests: the credentials tests of first contact check only 'Reopen Host settings' in the alert and pin 'Saved and
+delivered before the host changed.', so they do not catch the wrong words.
+`tunnels_follow_pushes_until_edited_and_freeze_on_identity_change` says it covers adoption, but `reference_hosts` leaves
+the entry's identity unset, so it moves from unknown to known and back; no Tunnels test replaces one known identity with
+another. Add that case with the fix. Confirmed from source, not executed.

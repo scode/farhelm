@@ -66,3 +66,18 @@ Trailing code review of `ff174b181d8687e1419254ed7cbb20aa3cbde200..9236782a9d43b
 `persistent-review`.
 
 - `host-settings-sidebar/f1` (finding), group `host-settings-sidebar`, findings log line 13
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer record `gui-hosts-manage-3/f4`.
+
+Possible cover: `R-5NHH8` (`CONTRACT/helm-connection.md`) accepts 'An action taken in the sub-second window before the
+screen updates', and `R-G9KB0` lists it as an exception. Its detail says only 'Accepted: confirmed by the maintainer on
+2026-10-10.' Against it: `R-VJ0D4` says each footer button 'acts only on what the presented frame showed'.
+
+The Tunnels section is the closest model for the fix. `footer_answers` in
+`crates/gui/farhelm-gui/src/hosts/settings/tunnels.rs` includes whether Discard is drawn in the offer and says why
+('Wait for the user to see that new button too'), and `tunnel_discard_waits_for_presentation_after_an_identity_refusal`
+(`hosts/settings/tests.rs:3906`) tests it. No credentials test does. Adoption cannot cross the save, because it runs
+under the same per-host key in the one window that holds the helm (`R-JF0J0`); first contact during the save is the
+route. Confirmed from source, not observed running.

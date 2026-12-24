@@ -61,3 +61,42 @@ Trailing code review of `eb65f30ac97ace103892d916d4adaabb1ef9858b..fd420b4433d26
 
 - `supervisor-queue-proto-core/f3` (finding), group `supervisor-queue-proto-core`, findings log line 6
 - `supervisor-queue-unit-tests/f1` (finding, duplicate), group `supervisor-queue-unit-tests`, findings log line 1
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer record `sup-core-direct-1/f1`. Bucket raised from `other` to `high`: A submitted prompt
+disappears and nothing says so, which the queue put in `high` for trailing-reopened-runtime-lost-prompt-unwarned.md. The
+existing file is in `other`, and the window is narrow, so triage may keep `other`.
+
+Still present at `4e37eb7dfda23b360aa77897bab84c00336c7631` (from reading the source): the decision is at
+`service/core/direct_agents.rs:3373-3378`, the fallback at 3490-3501, and `restart_carry` returns Err (869-900) before
+it reaches the queue (908-914).
+
+The window is narrower than "before the capture ticker commits" suggests. The ticker records a direct agent's reported
+conversation every 2 s (`service/ticker.rs:200`) and takes no lifecycle claim (`direct_agents.rs:3049-3085`), so it also
+runs during a Restart. Once it has recorded the new conversation, `begin_relaunch_named` answers OfferChanged and
+nothing is relaunched (3578-3586), as R-BPTZ2 describes. So the clear must finish, and the prompts be queued, after the
+last tick before the generation is claimed, or the commit must fail or be refused.
+
+R-BQ832 lets the transcript come "from the decision if not from the close" and says nothing of the queue. For its one
+exception it still requires "a warning for each prompt it still held".
+
+Extended from the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
+`f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under
+`persistent-review`). Reviewer record `sup-core-direct-3/l4`.
+
+A sequence that reaches it: a /clear is in flight and holds no prompt, so the decision passes in conversation s1 with an
+empty queue. While `settle_earlier_agent_hosts` runs, the user sends two prompts. The clear finishes in s2, the first
+prompt goes to the agent, and the second waits behind it. The close is allowed because no clear holds prompts any more,
+and either the first prompt made the agent Waiting on a permission request, which Restart stops unasked (R-ZHVGQ), or
+consent to stop was sent. The fallback then takes the empty decision-time queue, and the second prompt goes unnamed.
+
+Limits: the settle takes noticeable time only when an earlier launch record is still to be settled, for example after a
+failed Restart. The consent route exists for a caller that sends the flag up front, such as the CLI
+(`crates/farhelm/src/main.rs:770-781`). It was not established through the app's own dialog, which asks only for a
+session shown as working.
+
+Nearest tests: `a_restart_refuses_when_a_clear_finishing_while_it_settles_sets_the_agent_working` uses one prompt, no
+consent and an agent that answers the clear with the same conversation.
+`a_restarts_carried_transcript_matches_what_it_resumes` checks the refusal with an empty queue only. A test would use
+the settle seam with an agent that opens s2, a first prompt that asks permission and a second one queued.
