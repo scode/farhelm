@@ -35,6 +35,14 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan decisions to revisit
 
+- **Revisit drawing the Farhelm prompt's green block with an undocumented function.** Where a long line wraps exactly at
+  the insertion point, the editor component (GPUI Component 1.1.0) has no documented way to say which of the two rows it
+  is on. The landing monitor decided on your behalf (2026-12-24) that Farhelm calls a function the component hides from
+  its documentation, so the steady green block shows there too. An update of the component could change or remove it. A
+  removed function stops the build, and a test catches a changed one when the desktop app's tests run. The alternatives
+  were to keep the editor's thin blinking stroke at that position, to wait for the component to support this, or to
+  carry our own copy of it. From plan `direct-agent-compact-prompt`.
+
 ## Immediate
 
 - **Add experimental Codex (Farhelm) with the host's existing sign-in.** Follow the
