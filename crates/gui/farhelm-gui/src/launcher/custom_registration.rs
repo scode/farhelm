@@ -5,6 +5,7 @@ use farhelm_proto::custom_agents::CustomAgent;
 use farhelm_proto::ui_channel::{Availability, Collection};
 
 use crate::host_text::HostText;
+use crate::settings::Link;
 
 /// An absent registration cannot supply a launch yet. A retained entry still supplies its real capabilities while
 /// a refresh fails. Reporting and resumption are independent capabilities of an entry that can be used.
@@ -68,11 +69,24 @@ impl CustomRegistration {
                 supports_resumption: false,
                 ..
             } => Some(
-                "This custom agent no longer supports resuming conversations. Turn on \"Supports resumption\" in Settings to restart it.",
+                "This custom agent no longer supports resuming conversations. Turn on \"Supports session resumption\" in Settings to restart it.",
             ),
             _ => self.refusal(
                 "This custom agent is no longer registered. Register it again to restart it.",
             ),
+        }
+    }
+
+    /// The setting that fixes a restart this registration refuses, for agent `id` (R-9BKQW). An unread list fixes
+    /// itself once it is read, and until then nothing may claim that the agent was deleted.
+    pub(super) fn restart_fix(&self, id: &str) -> Option<Link> {
+        match self {
+            Self::Present {
+                supports_resumption: false,
+                ..
+            } => Some(Link::CustomAgentResumption(id.to_owned())),
+            Self::Deleted => Some(Link::AddCustomAgent),
+            Self::Present { .. } | Self::Loading | Self::Unavailable(_) => None,
         }
     }
 }

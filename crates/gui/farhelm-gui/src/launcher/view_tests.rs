@@ -1558,6 +1558,10 @@ fn assert_missing_custom_on_both_tabs(cx: &mut TestAppContext, availability: Opt
         test_support::click(cx, "launcher-launch");
         if availability == Some(Availability::Available) {
             assert_eq!(shown_refusal(cx), Some(format!("Not launched. {reason}")));
+            assert!(
+                !test_support::drawn(cx, "launcher-refusal-fix"),
+                "a new session is not stuck with the deleted agent, so nothing leads to Settings"
+            );
         } else {
             assert!(
                 name_of(cx, "launcher-custom-registration-status")

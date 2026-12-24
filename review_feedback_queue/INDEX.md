@@ -1087,8 +1087,8 @@ consequences.
   detail.
 
 - [`trailing-gui-split-children-omit-store-depends.md`](trailing-gui-split-children-omit-store-depends.md) — Spec
-  manifests: all eight split `launcher/*` and `settings/*` child modules that use `operations`, `session`, `drafts`, or
-  `HelmStore` omit `crates/gui/farhelm-gui/src/store` from `depends` (and `launcher/search` omits `launcher/launch`).
+  manifest: `settings/containers` uses the store's operations and session but omits `crates/gui/farhelm-gui/src/store`
+  from `depends`.
 
 - [`trailing-hosts-terminal-split-omits-depends-and-implements.md`](trailing-hosts-terminal-split-omits-depends-and-implements.md)
   — Spec manifests: the `hosts` -> `hosts/terminal` split (`#5461`) omits the `hosts` -> `hosts/terminal` `depends`
@@ -1358,10 +1358,6 @@ consequences.
 - [`trailing-r-ejqpf-pick-vs-choose.md`](trailing-r-ejqpf-pick-vs-choose.md) — Spec text:
   `CONTRACT/launcher-flow.md:243` (`R-EJQPF`) quotes "Pick the host or folder again" while `launcher/draft.rs:467`
   (`FOLDER_INSTALLATION_MOVED`) renders "Choose the host or folder again".
-
-- [`trailing-custom-agent-supports-resumption-label.md`](trailing-custom-agent-supports-resumption-label.md) —
-  `launcher/custom_registration.rs:71` tells users to turn on "Supports resumption" in Settings, whereas the checkbox in
-  `settings/custom_agents.rs:712` is labeled "Supports session resumption".
 
 - [`trailing-permission-help-omits-always-allow-and-yolo-claim.md`](trailing-permission-help-omits-always-allow-and-yolo-claim.md)
   — `permission/words.rs:103,116-119` dropped "always-allow answers" from the Guarded caveat (`R-X68AF`) and states YOLO

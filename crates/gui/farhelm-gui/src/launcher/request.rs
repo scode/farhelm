@@ -251,10 +251,10 @@ pub struct Refusal {
 }
 
 impl Refusal {
-    /// The same reason, fixed at `link`.
-    pub(super) fn fixed_at(self, link: Link) -> Self {
+    /// The same reason, fixed at `link` when there is one.
+    pub(super) fn fixed_at(self, link: impl Into<Option<Link>>) -> Self {
         Self {
-            fix: Some(link),
+            fix: link.into(),
             ..self
         }
     }
@@ -321,18 +321,18 @@ impl LaunchDraft {
         live: Option<&SessionLaunch>,
     ) -> Option<Refusal> {
         self.place_refusal(target)
-            .or_else(|| self.draft_refusal(target, live).map(Refusal::from))
+            .or_else(|| self.draft_refusal(target, live))
     }
 
     /// The draft's own reasons, after the place has been found usable. None of these name host values.
-    fn draft_refusal(&self, target: Target<'_>, live: Option<&SessionLaunch>) -> Option<String> {
+    fn draft_refusal(&self, target: Target<'_>, live: Option<&SessionLaunch>) -> Option<Refusal> {
         // The old order: the destination's reasons come right after the host's, before the launch kind's.
         if let Some(reason) = self.checkout_refusal(target) {
-            return Some(reason.to_owned());
+            return Some(reason.into());
         }
         // The old order: the remembered folder's installation, then the folder default's wait.
         if self.folder_installation_moved(target.hosts) {
-            return Some(FOLDER_INSTALLATION_MOVED.to_owned());
+            return Some(FOLDER_INSTALLATION_MOVED.into());
         }
         // A default for an installation the host row no longer names is about to be decided again (while drawing), so
         // it waits as a pending one does, even in the frame before that.
@@ -340,7 +340,7 @@ impl LaunchDraft {
             || (self.folder_default_waiting()
                 && !target.hosts.iter().any(|host| self.can_wake(host)))
         {
-            return Some(FOLDER_DEFAULT_WAITING.to_owned());
+            return Some(FOLDER_DEFAULT_WAITING.into());
         }
         // Clone and Replace with seed both kinds of saved launch. Switching tabs leaves the other draft intact,
         // so only the choice that would actually be sent can prevent this launch.
@@ -351,41 +351,46 @@ impl LaunchDraft {
         if let Some(agent) = agent
             && let Err(reason) = agent.require_offered()
         {
-            return Some(reason);
+            return Some(reason.into());
         }
         match self.tab {
             Tab::Agent => {
                 if let Some(reason) = self.agent_refusal(target.catalog) {
-                    return Some(reason);
+                    return Some(reason.into());
                 }
             }
             Tab::Command => {
-                if self.command.custom_agent.is_some()
-                    && let Some(reason) = self.command.custom_registration.refusal(if self.holds(Field::AgentType) {
+                if let Some(id) = &self.command.custom_agent {
+                    let registration = &self.command.custom_registration;
+                    // A restart holds the agent type, so only registering the agent again helps. Elsewhere the form
+                    // itself has a way on, and nothing in Settings is needed.
+                    let restarting = self.holds(Field::AgentType);
+                    if let Some(reason) = registration.refusal(if restarting {
                         "This custom agent was deleted. Register it again in Settings before restarting."
                     } else {
                         "This custom agent was deleted. Choose Custom to keep running this command."
-                    })
-                {
-                    return Some(reason.to_owned());
+                    }) {
+                        let fix = restarting.then(|| registration.restart_fix(id)).flatten();
+                        return Some(Refusal::from(reason).fixed_at(fix));
+                    }
                 }
                 if self.command.command.trim().is_empty() {
-                    return Some("Enter an agent command before launching".to_owned());
+                    return Some("Enter an agent command before launching".into());
                 }
                 if self.command.effective_yolo().is_none() {
                     return Some(
-                        "Choose whether this command runs in YOLO mode before launching".to_owned(),
+                        "Choose whether this command runs in YOLO mode before launching".into(),
                     );
                 }
             }
         }
         if let Mode::RestartWith(restart) = &self.mode {
-            return self.restart_refusal(restart, live);
+            return self.restart_refusal(restart, live).map(Refusal::from);
         }
         if self.tab == Tab::Command
             && let Some(Err(error)) = self.command_launch().map(|command| command.validate())
         {
-            return Some(capitalized(&error));
+            return Some(capitalized(&error).into());
         }
         None
     }

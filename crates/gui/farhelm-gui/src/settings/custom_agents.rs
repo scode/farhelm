@@ -292,6 +292,8 @@ pub(super) struct Editor {
     id: TextInputState,
     command: TextInputState,
     resumption: bool,
+    /// Where a link about lost resumption lands ([`Self::resumption_focus`]).
+    resumption_focus: FocusHandle,
     reporting: bool,
     /// Set until the user changes Add's generated ID. Edits to the display name preserve a deliberately chosen ID.
     generated_id: Option<String>,
@@ -328,6 +330,7 @@ impl Editor {
             stored,
             removed: false,
             resumption: false,
+            resumption_focus: cx.focus_handle().tab_stop(true),
             reporting: false,
             saving: false,
             deleting: false,
@@ -661,6 +664,16 @@ impl Editor {
         }
     }
 
+    /// "Supports session resumption", where a [`super::Link`] about an agent that lost it lands.
+    pub(super) fn resumption_focus(&self) -> FocusHandle {
+        self.resumption_focus.clone()
+    }
+
+    /// The Display name field, the first thing to fill in when registering an agent.
+    pub(super) fn name_focus(&self, cx: &App) -> FocusHandle {
+        self.name.focus_handle(cx)
+    }
+
     fn set_read_only(&self, cx: &mut App) {
         self.name.set_read_only(self.busy(), cx);
         self.command.set_read_only(self.busy(), cx);
@@ -725,7 +738,13 @@ impl Editor {
         };
         let weak = cx.weak_entity();
         let caption = editing::caption(label, (checked != before).then_some(theme::palette(cx)));
-        Checkbox::new(id, label, HoverHelp::tooltip(hint), Role::CheckBox)
+        let checkbox = Checkbox::new(id, label, HoverHelp::tooltip(hint), Role::CheckBox);
+        let checkbox = if resume {
+            checkbox.focus(&self.resumption_focus)
+        } else {
+            checkbox
+        };
+        checkbox
             .content(card::switch_copy(caption, hint, cx))
             .checked(checked)
             .disabled(self.busy())

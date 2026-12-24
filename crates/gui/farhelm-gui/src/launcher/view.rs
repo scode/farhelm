@@ -1392,11 +1392,13 @@ impl Launcher {
             return Some(TEMPLATE_PANEL_OPEN.into());
         }
         let hosts = self.hosts(cx);
-        if let Some(reason) = self.custom_restart_refusal(cx) {
+        if let Some((id, registration)) = self.restart_registration(cx)
+            && let Some(reason) = registration.restart_refusal()
+        {
             return self
                 .draft
                 .host_refusal(&hosts)
-                .or_else(|| Some(reason.into()));
+                .or_else(|| Some(Refusal::from(reason).fixed_at(registration.restart_fix(id))));
         }
         if matches!(self.draft.mode, Mode::RestartWith(_)) && self.model_pending(cx) {
             return self
@@ -1423,13 +1425,20 @@ impl Launcher {
             .launch_refusal(target, self.live_launch(cx).as_ref())
     }
 
-    /// A registration push can change whether this saved agent can restart while the dialog is already open.
-    fn custom_restart_refusal(&self, cx: &App) -> Option<&'static str> {
+    /// The custom agent this Restart with would start again, and what the pushed list says of it now. A push can change
+    /// whether the saved agent can restart while the dialog is already open.
+    fn restart_registration(&self, cx: &App) -> Option<(&str, CustomRegistration)> {
         if !matches!(self.draft.mode, Mode::RestartWith(_)) || self.draft.tab != Tab::Agent {
             return None;
         }
         let id = self.draft.agent.custom_agent.as_deref()?;
-        CustomRegistration::read(self.store.read(cx).collections(), id).restart_refusal()
+        let registration = CustomRegistration::read(self.store.read(cx).collections(), id);
+        Some((id, registration))
+    }
+
+    /// Why [`Self::restart_registration`] cannot restart, for More options to say above its fields.
+    fn custom_restart_refusal(&self, cx: &App) -> Option<&'static str> {
+        self.restart_registration(cx)?.1.restart_refusal()
     }
 
     /// Whether the source of a Replace with or Restart with has a request in flight under its own key (a Stop, a

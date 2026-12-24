@@ -97,7 +97,7 @@ filters in the session-list part, and the terminal's own behavior in the termina
 - R-81NFE: The top row has terminal tabs and the tunnel pill on the left and text size, Stop, Restart ▾, Replace ▾,
   Clone and Delete on the right, followed by the terminal and the details bar.
 - R-3TSBX: Restart and Replace are split buttons: the main part does the ordinary action with its confirmation; the
-  caret menu offers it and Restart with… or Replace with….
+  caret menu offers it and Restart with… or Replace with… (one more Restart entry in detail).
 - R-57121: Top-row buttons are 26 pixels high; from a 650px pane every control and the tunnel pill stay fully visible
   and keyboard reachable, and only the tab strip shrinks and scrolls.
 - R-C4V0D: Panes narrower than 650px may clip the top row, which never wraps.
@@ -409,11 +409,14 @@ test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::clone_and_the_spli
 ### R-3TSBX: Split buttons
 
 The main part performs the ordinary action, including its existing confirmation; the caret opens a menu offering that
-action and Restart with… or Replace with….
+action and Restart with… or Replace with…. When Restart with… is greyed because a custom agent no longer supports
+resumption, the Restart menu has an entry under it that opens that agent's page in Settings.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_menus_plain_choice_asks_the_main_parts_question,
-test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_with_choices_and_clone_open_the_launcher_and_return_focus_on_cancel
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_with_choices_and_clone_open_the_launcher_and_return_focus_on_cancel,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::only_lost_resumption_adds_a_setting_to_restarts_menu,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_setting_in_restarts_menu_is_its_last_entry_and_opens_the_checkbox
 
 ### R-57121: The top row at 650 pixels
 
