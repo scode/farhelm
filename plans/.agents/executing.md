@@ -88,8 +88,10 @@ a usage error (exit 2) is a bad command line to fix and rerun, as that file says
    A released claim means: drop it from the executor log, push nothing more for that plan and write nothing more to its
    working log, run the reset for a released claim (`plans/.agents/close-reset.md`, "Clean-main boundary"), and continue
    with a fresh pick. A release is the maintainer's own doing, so it is not worth a notification.
-2. Apply the clean-main boundary, then run `queue status` and pick (`plans/.agents/executing.md`, "Picking: "pick a plan
-   to execute", "execute the next plan""). Nothing picked: the round is over.
+2. Apply the clean-main boundary, then run `cargo xtask records settings` and follow `plans/.agents/outside-files.md`,
+   "The maintainer's settings". If the slot is paused, stop here and do what that section says instead of the rest of
+   this step. Otherwise run `queue status` and pick (`plans/.agents/executing.md`, "Picking: "pick a plan to execute",
+   "execute the next plan""). Nothing picked: the round is over.
 3. Claim. Generate a claim id (`python3 -c 'import secrets; print(secrets.token_hex(3))'`), write slug, id and
    `claiming` to the executor log, push it (`cargo xtask records push executor -m 'claim <slug>'`), then
    `queue claim <slug> --claim <id>`. Exit 10 means someone else got there first: pick again, reusing the analysis you
@@ -112,7 +114,9 @@ a usage error (exit 2) is a bad command line to fix and rerun, as that file says
    this plan that landed in between; the claim itself goes through GitHub and does not update it. Then run
    `cargo xtask records path plan/<slug>`: its `log.md` is the plan's working log, wherever the goal file says the log
    lives (`plans/.agents/outside-files.md`, "Files outside the repository"), and its `notes/` holds what earlier holders
-   left for you. Open your claim in the log with an entry naming your slot and claim id.
+   left for you. Open your claim in the log with an entry naming your slot and claim id. On a resume, read the
+   maintainer's settings again (`plans/.agents/outside-files.md`, "The maintainer's settings"): they say where this
+   plan's slow builds and suites run.
 6. Set up the base from the clean `main@origin` working copy. If the plan has open `plan/<slug>/*` PRs (a resume), track
    those bookmarks, rebase that stack onto `main@origin` as a careful rebase (`.agents/careful-rebase.md`), and build on
    its tip; otherwise start a new change on `main@origin`. Either way, mark the start of the plan's builds for the prune

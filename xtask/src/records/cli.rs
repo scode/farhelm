@@ -1,12 +1,14 @@
 //! Command-line parsing for `records`, hand-rolled to keep the tool's build small.
 //!
-//! The grammar is `[--config <path>] <command> ...` with three commands. Everything wrong with the command line,
+//! The grammar is `[--config <path>] <command> ...` with four commands. Everything wrong with the command line,
 //! including a malformed record name, is a usage error (exit 2) found here, before the config is read.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use super::Failure;
 use super::names::RecordName;
+use super::settings::{Assignment, Scope};
 
 /// `records --help` output.
 pub const USAGE: &str = "\
@@ -16,10 +18,22 @@ commands:
   path <name>                  sync this slot's clone, print the record's directory (creating it)
   push <name>... -m <message>  commit exactly the named records' directories and push them, without force
   backup --dest <dir>          fetch every branch of the records repo into the bare repo <dir>
+  settings                     print the settings that apply to this checkout's slot
+  settings all                 print everyone's settings (works in any checkout)
+  settings set <scope> <key>=<value>...
+                               change settings (works in any checkout) and print everyone's
+  settings wait [--max-wait <seconds>]
+                               return once this slot is not paused; exit 10 when --max-wait ran out first
 
 record names: plan/<slug>, executor, landing, round/<n>
+settings scopes: all, executors, exec-<N>, landing
+settings: paused=true|false, boats=<count>, boat_size=large|xlarge, test_worker=true|false; `default` as a value
+  removes the key
 The default config is ~/.fh-records/config. Exit status: 0 success, 1 failed or refused, 2 usage error.
 ";
+
+/// How often `settings wait` looks, unless `--interval` says otherwise: the plans watcher's own pace.
+const WAIT_INTERVAL: Duration = Duration::from_secs(300);
 
 /// A parsed command line.
 #[derive(Debug, PartialEq, Eq)]
@@ -46,6 +60,19 @@ pub enum Command {
     },
     Backup {
         dest: PathBuf,
+    },
+    /// `settings`: what applies to the calling slot.
+    SettingsShow,
+    /// `settings all`: what applies to everyone.
+    SettingsOverview,
+    SettingsSet {
+        scope: Scope,
+        assignments: Vec<Assignment>,
+    },
+    /// `settings wait`: block while the calling slot is paused. No `max_wait` means wait as long as it takes.
+    SettingsWait {
+        interval: Duration,
+        max_wait: Option<Duration>,
     },
 }
 
@@ -87,6 +114,7 @@ pub fn parse(args: &[String]) -> Result<Parsed, Failure> {
             None => return Ok(Parsed::Help),
         },
         "backup" => parse_backup(rest)?,
+        "settings" => parse_settings(rest)?,
         other => return Err(usage(&format!("unknown command `{other}`"))),
     };
     Ok(Parsed::Run(Invocation { config, command }))
@@ -138,6 +166,56 @@ fn parse_backup(args: &[String]) -> Result<Command, Failure> {
         )));
     }
     Ok(Command::Backup { dest })
+}
+
+/// `settings`, `settings all`, `settings set <scope> <key>=<value>...` and `settings wait`.
+fn parse_settings(args: &[String]) -> Result<Command, Failure> {
+    let Some((word, rest)) = args.split_first() else {
+        return Ok(Command::SettingsShow);
+    };
+    match (word.as_str(), rest) {
+        ("all", []) => Ok(Command::SettingsOverview),
+        ("set", [scope, given @ ..]) if !given.is_empty() => {
+            let scope = Scope::parse(scope)?;
+            let mut assignments: Vec<Assignment> = Vec::new();
+            for text in given {
+                let assignment = Assignment::parse(text)?;
+                if assignments.iter().any(|a| a.key() == assignment.key()) {
+                    return Err(usage(&format!("`{}` is given twice", assignment.key())));
+                }
+                assignments.push(assignment);
+            }
+            Ok(Command::SettingsSet { scope, assignments })
+        }
+        ("set", _) => Err(usage(
+            "settings set takes a scope and at least one <key>=<value>",
+        )),
+        ("wait", options) => parse_settings_wait(options),
+        _ => Err(usage(
+            "settings takes nothing, `all`, `set <scope> <key>=<value>...` or `wait`",
+        )),
+    }
+}
+
+/// `settings wait [--max-wait <seconds>] [--interval <seconds>]`. `--interval` is left out of the usage text: it
+/// exists for tests, which also use 0, and a short one would only load the records repo.
+fn parse_settings_wait(args: &[String]) -> Result<Command, Failure> {
+    let mut interval = WAIT_INTERVAL;
+    let mut max_wait = None;
+    for option in args.chunks(2) {
+        let seconds = option
+            .get(1)
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|s| *s > 0 || option[0] == "--interval")
+            .map(|s| Duration::from_secs(s.into()))
+            .ok_or_else(|| usage(&format!("{} needs a number of seconds", option[0])))?;
+        match option[0].as_str() {
+            "--max-wait" => max_wait = Some(seconds),
+            "--interval" => interval = seconds,
+            other => return Err(usage(&format!("unknown settings wait option `{other}`"))),
+        }
+    }
+    Ok(Command::SettingsWait { interval, max_wait })
 }
 
 /// A usage failure whose message ends with a pointer to `--help`.
@@ -220,6 +298,41 @@ mod tests {
             &["path", "--config", "/c", "plan/x"],
         ] {
             assert_eq!(parse(&args(list)).unwrap_err().code, 2, "{list:?}");
+        }
+    }
+
+    /// Every `settings` form parses, and a half-typed one is refused as a usage error: `settings set all` with nothing
+    /// to set must not pass for a request to show something.
+    #[test]
+    fn settings_forms() {
+        assert_eq!(run(&["settings"]).command, Command::SettingsShow);
+        assert_eq!(run(&["settings", "all"]).command, Command::SettingsOverview);
+        assert_eq!(
+            run(&["settings", "set", "all", "paused=true", "boats=2"]).command,
+            Command::SettingsSet {
+                scope: Scope::All,
+                assignments: vec![Assignment::Paused(Some(true)), Assignment::Boats(Some(2))],
+            }
+        );
+        assert_eq!(
+            run(&["settings", "wait", "--max-wait", "60"]).command,
+            Command::SettingsWait {
+                interval: WAIT_INTERVAL,
+                max_wait: Some(Duration::from_secs(60)),
+            }
+        );
+        for bad in [
+            &["settings", "show"][..],
+            &["settings", "all", "x"],
+            &["settings", "set"],
+            &["settings", "set", "all"],
+            &["settings", "set", "paused=true"],
+            &["settings", "set", "all", "paused=true", "paused=false"],
+            &["settings", "wait", "60"],
+            &["settings", "wait", "--max-wait"],
+            &["settings", "wait", "--max-wait", "0"],
+        ] {
+            assert_eq!(parse(&args(bad)).unwrap_err().code, 2, "{bad:?}");
         }
     }
 

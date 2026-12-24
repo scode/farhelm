@@ -65,6 +65,57 @@ stays beside the checkout as `farhelm-plan-<slug>-watchdog.json` (the parent dir
 `scode-build-goal`'s "Placing the files" section derives it), never inside a record's directory: it carries a pid and is
 rewritten every minute, and its fixed place lets a resumed session find an earlier session's sampler.
 
+## The maintainer's settings
+
+The maintainer steers the executors and the landing monitor through settings kept beside the records, so that nobody has
+to message each agent. `cargo xtask records settings` prints what applies to this slot: `paused`, `boats`, `boat_size`
+and `test_worker`. An executor reads them before every pick (`plans/.agents/executing.md`, "Executing one plan", step 2)
+and the monitor before every round (`plans/.agents/landing.md`, "A landing round"); write what they said in the log.
+They hold for that whole plan or round: a change made meanwhile waits for the next reading. A resumed plan or round
+reads them again, since the earlier reading may be gone. A failure is an operational failure like one of `path`: do not
+pick or start the round.
+
+- `paused = true`: claim no new plan and start no new round. Work already claimed or under way, including what a resume
+  finds in the log, is finished first, pushes and landing included. Then:
+  - When monitoring ("and keep monitoring", "monitor for complete plans"), wait on `cargo xtask records settings wait`
+    instead of the plans watcher, run in the background the same way (`plans/.agents/watching.md`, "Drain and keep
+    monitoring"). Write to the log that the slot is paused (the monitor in its Status line, as
+    `running, last checked <UTC time> (paused by the settings)`) and push that record, then start the wait and record
+    its task handle in the log in place of the watcher's. It is now the watcher whose exit you act on, and the one to
+    start again after a compaction or resume that finds it gone. Its exits:
+    - 0, printing `unpaused`: run the next drain or round from its first step.
+    - 1: the settings could not be read for about an hour, or something needs fixing. Notify and stop monitoring.
+    - 128 or more, without `unpaused`: something else killed it. Start it again once; if that one is killed too, notify
+      and stop monitoring.
+
+    A harness that has to wait in the foreground passes `--max-wait <seconds>`, shorter than its own command timeout.
+    Exit 10 then means still paused: run it again. A single failed look can end such a wait with exit 1, and a stalled
+    repository can hold a look until the timeout kills it, so run it again after either of those too, but notify and
+    stop monitoring at the sixth in a row.
+
+    An agent already asleep on the plans watcher when the pause is set stays there. It has nothing in hand, and it reads
+    the settings when it next wakes.
+  - Otherwise (a drain without monitoring, or one round), stop and report that the settings pause this slot.
+  - A request from the maintainer in this session for one named plan ("execute plan X") runs despite the pause.
+- `test_worker = true`: run the slow builds and test suites of the plan or round on the SSH test worker, per
+  `.agents/test-worker.md`, rather than locally. On a host with no `~/.farhelm-test-worker`, note that in the log and
+  carry on without it, with no notification.
+- `boats = <n>`, above 0: up to `<n>` boats of the size `boat_size` names (`--budget <n> --type <size>`) may be used for
+  builds and tests, per `.agents/boat.md`, with this slot's own `--scratch`. If the `boat` CLI is missing or signed out,
+  or boat refuses the size, note it in the log and carry on without boats. Delete them (`down`) before waiting for new
+  work or a pause to end, when the flow stops, and when a new reading names another size or fewer boats, 0 included: a
+  run uses the boats the pool already has whatever the budget says, and old ones of another size count against it.
+
+With both the test worker and boats, use the worker first, since it costs nothing, and boats for what it cannot do: when
+it is unavailable, for x86_64-only behavior, or to spread one large test run. With neither, everything runs locally.
+Whatever those two files say stays local does so regardless.
+
+The worker and boat settings are the maintainer's request for remote workers that those files require, and their whole
+standing answer: they replace any older standing request, for or against, in a log or earlier in the conversation. A
+message the maintainer sends about the plan or round in hand wins for that plan or round. Tell sub-agents that build or
+test what applies. Only the maintainer changes settings; an agent does so only when asked in its session
+(`.agents/agent-records.md`, "Settings").
+
 ## When records are pushed
 
 Push the records right before anything that changes GitHub, so the pushed copy never lags behind what GitHub shows. If

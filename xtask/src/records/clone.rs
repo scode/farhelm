@@ -107,6 +107,9 @@ const PUSH_INDEX: &str = "records-push.index";
 const SET_ASIDE_DIR: &str = "records-set-aside";
 /// Prefix of the directory under `.git` that holds this slot's own re-created files while a sync's merge runs.
 const HOLD_DIR: &str = "records-hold";
+/// The directory name under `clones_dir`, and the author name, of the clone behind the `settings` command. One per
+/// host, shared by every caller on it, since changing settings is not tied to a slot.
+pub const SETTINGS_CLONE: &str = "settings";
 
 /// What `push` did.
 #[derive(Debug, PartialEq, Eq)]
@@ -245,38 +248,181 @@ impl<'g> SlotClone<'g> {
         Ok(())
     }
 
-    /// Fetches the remote and brings the working tree up to date with its `main` (rules 1 and 2 in the module docs).
+    /// Fetches the remote's branches without touching the working tree, and returns its `main`, or `None` for a remote
+    /// that has none yet.
     ///
-    /// `pushing` names the record directories a push is about to carry (empty for `path`): an overlap inside them
-    /// refuses instead of being set aside.
-    pub fn sync(&self, pushing: &[String]) -> Result<(), Failure> {
+    /// `old` is the clone's own `main`. A remote that lost its `main`, or whose `main` no longer contains `old`, is
+    /// refused: `main` only ever moves forward, so either means that someone deleted or rewrote it.
+    fn fetch(&self, old: Option<&str>) -> Result<Option<String>, Failure> {
         self.git
             .at(&self.root)
             .args(["fetch", "--quiet", "--prune", "--no-tags", "origin"])
             .run_with_retries(Retries::new())
             .map_err(|f| f.context("fetching the records remote"))?;
-        let old = self.resolve(MAIN)?;
         let new = self.resolve(REMOTE_MAIN)?;
-        let new = match (&old, new) {
-            (None, None) => return Ok(()),
-            (Some(_), None) => {
-                return Err(Failure::failed(format!(
-                    "the remote has no main branch but the clone {} has commits; refusing to continue",
-                    self.root.display()
-                )));
-            }
-            (_, Some(new)) if old.as_deref() == Some(new.as_str()) => return Ok(()),
-            (_, Some(new)) => new,
-        };
-        if let Some(old) = &old
-            && !self.git.is_ancestor(&self.root, old, &new)?
-        {
-            return Err(Failure::failed(format!(
-                "the remote's main ({new}) does not contain the clone's HEAD ({old}): its history was rewritten; \
-                 refusing to update {}",
+        match (old, &new) {
+            (Some(_), None) => Err(Failure::failed(format!(
+                "the remote has no main branch but the clone {} has commits; refusing to continue",
                 self.root.display()
-            )));
+            ))),
+            (Some(old), Some(head)) if !self.git.is_ancestor(&self.root, old, head)? => {
+                Err(Failure::failed(format!(
+                    "the remote's main ({head}) does not contain the clone's HEAD ({old}): its history was rewritten; \
+                     refusing to update {}",
+                    self.root.display()
+                )))
+            }
+            _ => Ok(new),
         }
+    }
+
+    /// Fetches and returns the remote's `main`, remembering it as the clone's own. Only for the settings clone, whose
+    /// working tree nobody uses: moving `main` without updating the tree would make a slot's files look edited.
+    ///
+    /// Remembering it is what tells "no settings yet" from "the settings are gone". Without that, deleting the
+    /// remote's `main` would read as all defaults and unpause every agent.
+    fn fetch_forward(&self) -> Result<Option<String>, Failure> {
+        let old = self.resolve(MAIN)?;
+        let new = self.fetch(old.as_deref())?;
+        if let Some(new) = &new
+            && old.as_ref() != Some(new)
+        {
+            self.git
+                .at(&self.root)
+                .args(["update-ref", "-m", "records: settings", MAIN, new])
+                .run()?;
+        }
+        Ok(new)
+    }
+
+    /// The content of the file at `path` on the remote's `main` right now, or `None` when there is no such file. For
+    /// the settings clone only (`fetch_forward`).
+    pub fn remote_file(&self, path: &str) -> Result<Option<String>, Failure> {
+        match self.fetch_forward()? {
+            Some(head) => self.file_at(&head, path),
+            None => Ok(None),
+        }
+    }
+
+    fn file_at(&self, head: &str, path: &str) -> Result<Option<String>, Failure> {
+        let listed = self
+            .git
+            .at(&self.root)
+            .args(["ls-tree", "--name-only", head, "--", path])
+            .run()?;
+        if listed.text().is_empty() {
+            return Ok(None);
+        }
+        let blob = self
+            .git
+            .at(&self.root)
+            .args(["cat-file", "blob", &format!("{head}:{path}")])
+            .run()?;
+        String::from_utf8(blob.stdout)
+            .map(Some)
+            .map_err(|_| Failure::failed(format!("{path} in the records repo is not UTF-8")))
+    }
+
+    /// Changes one file on the remote by `edit`, which gets the current content and returns the new one. Returns
+    /// whether anything had to be pushed.
+    ///
+    /// Unlike `push`, this never goes through the working tree: the settings file has many writers, so there is no
+    /// owner whose local copy could win. Every attempt fetches and runs `edit` on what the remote holds at that moment,
+    /// so two people changing different settings at once both get their change. An attempt whose answer was lost is
+    /// looked for on the remote first, and is not repeated when it landed: someone may have changed the same setting
+    /// again since. For the settings clone only (`fetch_forward`).
+    pub fn edit_remote_file(
+        &self,
+        path: &str,
+        message: &str,
+        host: Option<&HostIdentity>,
+        edit: impl Fn(Option<&str>) -> Result<String, Failure>,
+    ) -> Result<bool, Failure> {
+        let index = self.root.join(".git").join(PUSH_INDEX);
+        let mut unconfirmed: Vec<String> = Vec::new();
+        let mut retries = Retries::new();
+        let mut last_rejection = String::new();
+        for attempt in 0..MAX_PUSH_ATTEMPTS {
+            if attempt > 0 {
+                std::thread::sleep(backoff(attempt));
+            }
+            let base = self.fetch_forward()?;
+            let current = match &base {
+                Some(base) => {
+                    for sent in &unconfirmed {
+                        if self.git.is_ancestor(&self.root, sent, base)? {
+                            return Ok(true);
+                        }
+                    }
+                    self.file_at(base, path)?
+                }
+                None => None,
+            };
+            let new = edit(current.as_deref())?;
+            if current.as_deref() == Some(new.as_str()) {
+                return Ok(false);
+            }
+            let commit = self.commit_with_file(base.as_deref(), path, new, message, host, &index);
+            remove_if_present(&index)?;
+            let commit = commit?;
+            match self.send(&commit)? {
+                Sent::Accepted => return Ok(true),
+                Sent::Raced(reason) => last_rejection = reason,
+                Sent::Unclear(failure) => {
+                    if !retries.wait() {
+                        return Err(failure.context(&format!("changing {path}{}", retries.note())));
+                    }
+                    unconfirmed.push(commit);
+                    last_rejection = "the connection to the remote failed".to_string();
+                }
+            }
+        }
+        Err(Failure::failed(format!(
+            "changing {path} was rejected {MAX_PUSH_ATTEMPTS} times because the remote kept moving or was busy \
+             ({last_rejection}); nothing was forced"
+        )))
+    }
+
+    /// A commit on `base` whose tree is `base`'s with the file at `path` holding `content`, built in the scratch index.
+    fn commit_with_file(
+        &self,
+        base: Option<&str>,
+        path: &str,
+        content: String,
+        message: &str,
+        host: Option<&HostIdentity>,
+        index: &Path,
+    ) -> Result<String, Failure> {
+        remove_if_present(index)?;
+        let at = || self.git.at(&self.root).env("GIT_INDEX_FILE", index);
+        at().args(["read-tree", base.unwrap_or("--empty")]).run()?;
+        let blob = at()
+            .args(["hash-object", "-w", "--stdin"])
+            .stdin(content.into_bytes())
+            .run()?
+            .text();
+        at().args(["update-index", "--add", "--cacheinfo"])
+            .args([format!("100644,{blob},{path}")])
+            .run()?;
+        let tree = at().args(["write-tree"]).run()?.text();
+        self.commit(
+            &tree,
+            base,
+            commit_message(message, None, host),
+            SETTINGS_CLONE,
+        )
+    }
+
+    /// Fetches the remote and brings the working tree up to date with its `main` (rules 1 and 2 in the module docs).
+    ///
+    /// `pushing` names the record directories a push is about to carry (empty for `path`): an overlap inside them
+    /// refuses instead of being set aside.
+    pub fn sync(&self, pushing: &[String]) -> Result<(), Failure> {
+        let old = self.resolve(MAIN)?;
+        let new = match self.fetch(old.as_deref())? {
+            Some(new) if old.as_ref() != Some(&new) => new,
+            _ => return Ok(()),
+        };
         let changed = self.changed_paths(old.as_deref(), &new)?;
         let local = self.local_edits()?;
         // Rule 2, first two cases: a path whose working tree already equals the remote's version, or whose remote
@@ -493,7 +639,8 @@ impl<'g> SlotClone<'g> {
                 remove_if_present(&index)?;
                 return Ok(PushOutcome::NothingToPush);
             }
-            let commit = self.commit(&tree, base.as_deref(), message, slot, host)?;
+            let body = commit_message(message, Some(slot), host);
+            let commit = self.commit(&tree, base.as_deref(), body, slot)?;
             match self.send(&commit)? {
                 Sent::Accepted => {
                     let expected_old = base.unwrap_or_default();
@@ -573,17 +720,16 @@ impl<'g> SlotClone<'g> {
         Ok(at().args(["write-tree"]).run()?.text())
     }
 
-    /// Writes the commit object: author and committer `records <slot>`, and the message `commit_message` builds.
+    /// Writes the commit object with `body` as its message; author and committer are `records <writer>`, a slot's name
+    /// or the settings clone's.
     fn commit(
         &self,
         tree: &str,
         parent: Option<&str>,
-        message: &str,
-        slot: &str,
-        host: Option<&HostIdentity>,
+        body: String,
+        writer: &str,
     ) -> Result<String, Failure> {
-        let name = format!("records {slot}");
-        let body = commit_message(message, slot, host);
+        let name = format!("records {writer}");
         let mut call = self
             .git
             .at(&self.root)
@@ -912,8 +1058,14 @@ impl<'g> SlotClone<'g> {
 ///
 /// Both lines sit in one final paragraph, so git's own trailer parsing (`git interpret-trailers`, `%(trailers)` in
 /// `git log --format`) reads them; status tooling relies on that to find where a slot runs.
-fn commit_message(message: &str, slot: &str, host: Option<&HostIdentity>) -> String {
-    let mut body = format!("{}\n\nSlot: {slot}\n", message.trim_end());
+///
+/// A settings change passes no slot: status tooling takes the newest commit with a `Slot:` trailer as word of where
+/// that slot runs, and whoever changes settings is no slot.
+fn commit_message(message: &str, slot: Option<&str>, host: Option<&HostIdentity>) -> String {
+    let mut body = format!("{}\n\n", message.trim_end());
+    if let Some(slot) = slot {
+        body.push_str(&format!("Slot: {slot}\n"));
+    }
     if let Some(host) = host {
         body.push_str(&host.trailer());
         body.push('\n');
@@ -1191,11 +1343,11 @@ mod tests {
     fn commit_messages_end_with_the_slot_and_host_trailers() {
         let host = HostIdentity::new("agent", "host-a.example.ts.net").unwrap();
         assert_eq!(
-            commit_message("claim x\n\n", "exec-1", Some(&host)),
+            commit_message("claim x\n\n", Some("exec-1"), Some(&host)),
             "claim x\n\nSlot: exec-1\nHost: agent@host-a.example.ts.net\n"
         );
         assert_eq!(
-            commit_message("claim x", "exec-1", None),
+            commit_message("claim x", Some("exec-1"), None),
             "claim x\n\nSlot: exec-1\n"
         );
     }

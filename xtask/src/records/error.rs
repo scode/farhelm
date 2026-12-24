@@ -3,8 +3,9 @@
 /// A failed or refused operation, or a usage error.
 ///
 /// The code is the process exit status: 1 for "the operation failed or was refused" and 2 for "the arguments were
-/// wrong". Callers (the landing monitor, the executors' instructions) branch on the status, never on the message, so
-/// the message is free to name paths and git's own words.
+/// wrong". The one other status is 10, `settings wait` running out of time while still paused. Callers (the landing
+/// monitor, the executors' instructions) branch on the status, never on the message, so the message is free to name
+/// paths and git's own words.
 #[derive(Debug)]
 pub struct Failure {
     pub code: u8,

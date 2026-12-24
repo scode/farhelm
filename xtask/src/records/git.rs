@@ -33,7 +33,7 @@
 //! The isolation above depends on git features that an older git ignores rather than rejects: the
 //! `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_<i>` pairs arrived in git 2.31 and `GIT_CONFIG_GLOBAL` in 2.32. Below 2.31 the
 //! token header and the hooks, signing and credential overrides silently stop applying, and at 2.31 the user's global
-//! config still does, so `path` and `push` refuse git older than 2.32 ([`SLOT_COMMANDS_MIN_GIT`]). `backup`
+//! config still does, so `path`, `push` and `settings` refuse git older than 2.32 ([`SLOT_COMMANDS_MIN_GIT`]). `backup`
 //! additionally reads `git fetch --porcelain` (git 2.41), which an older git rejects as a usage error that would
 //! otherwise be reported as a failed fetch, so it refuses git older than 2.41 ([`BACKUP_MIN_GIT`]). Each command checks
 //! once, before it reads a token or touches a clone ([`Git::require_version`]). The floors are split so that a host
@@ -61,7 +61,8 @@ impl fmt::Display for GitVersion {
     }
 }
 
-/// The oldest git `path` and `push` work with: 2.32, for `GIT_CONFIG_GLOBAL` (module docs, "Minimum git version").
+/// The oldest git `path`, `push` and `settings` work with: 2.32, for `GIT_CONFIG_GLOBAL` (module docs, "Minimum git
+/// version").
 pub const SLOT_COMMANDS_MIN_GIT: GitVersion = GitVersion {
     major: 2,
     minor: 32,

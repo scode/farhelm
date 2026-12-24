@@ -74,7 +74,11 @@ the directory `path landing` printed earlier (the landing slot's clone: `log.md`
 
 ### A landing round
 
-Apply the clean-main boundary, then run `queue status` and record the main commit id it prints
+Apply the clean-main boundary, then run `cargo xtask records settings` and follow `plans/.agents/outside-files.md`, "The
+maintainer's settings": a paused monitor starts no round and answers no block, and the other settings say where this
+round's slow builds and suites run. A round resumed from its record reads them too, and is finished even when paused.
+
+Then run `queue status` and record the main commit id it prints
 (`scripts/plans-landing/landing.py round-start --round <n>` runs it and records that commit and the round's `[complete]`
 plans in the round's record, `round/<n>`). `<n>` is one more than the newest round number in the monitor log's
 `r<n> started` entries, which `round-start` writes itself (and `round-end` writes `r<n> ended`); `round-start` refuses a
@@ -198,9 +202,10 @@ Then, for each `[complete]` plan in queue order:
    `.agents/spec-compliance-review.md`, "Repeating a review" (using Tier 0 local close, Tier 1b `--since <prev-tip>`
    delta review against the last reviewed head — or the clean rebased tip step 2 verified against step 11 if step 2
    skipped — or Tier 2 when required); one that needs a design decision blocks the plan like a failing check without an
-   obvious fix. When the maintainer has asked for boats, the SSH test worker or Tensorlake in this flow, run the slow
-   suites there per `.agents/boat.md`, `.agents/test-worker.md` or `.agents/tensorlake.md`, within the budget the
-   maintainer gave.
+   obvious fix. When the settings read at the round's start allow boats or the SSH test worker
+   (`plans/.agents/outside-files.md`, "The maintainer's settings"), or the maintainer has asked for Tensorlake in this
+   flow, run the slow suites there per `.agents/boat.md`, `.agents/test-worker.md` or `.agents/tensorlake.md`, within
+   the budget the maintainer gave.
 5. Land the stack bottom-up per `jjstack`, marking each PR ready as it lands, and record each merged PR in the monitor
    log. Before each merge, run `queue status` and confirm the line still carries your claim id; if it does not, the
    maintainer released it, so stop landing that plan and treat it as released (`plans/.agents/landing.md`, "Starting and
@@ -296,6 +301,9 @@ Answer every other block:
 5. Do not notify: nothing waits on the maintainer. Record the answer and the TODO PR in the monitor log.
 
 ### Waiting between rounds
+
+A monitor the maintainer's settings pause waits as `plans/.agents/outside-files.md`, "The maintainer's settings", says,
+not as this section does.
 
 "Monitor for complete plans" waits the way a monitoring executor does (`plans/.agents/watching.md`, "Drain and keep
 monitoring"), with the same watcher run the same way, except for its role, what its exits mean, and a `--max-wait 6600`
