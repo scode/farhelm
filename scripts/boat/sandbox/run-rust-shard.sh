@@ -1,21 +1,15 @@
 #!/bin/bash
-# Run one hash partition of a locally built Rust nextest archive on a bootstrapped boat sandbox. `boat-tests.ts rust`
-# has already unpacked the checkout at the development machine's own absolute path (test binaries have it compiled in),
-# so the archive is extracted over that tree and nothing is remapped. Nextest runs with a copy of the repo's config
-# without the Cargo fixture-build setup (the binaries arrive prebuilt and boat workers build nothing); the Podman setup
-# stays and consumes the staged static payloads.
+# Run one hash partition of a locally built Rust nextest archive on a boat. `boat-tests.ts rust` has already synced the
+# checkout to the development machine's own absolute path (test binaries have it compiled in), so the archive is
+# extracted over that tree and nothing is remapped. Nextest runs with a copy of the repo's config without the Cargo
+# fixture-build setup (the binaries arrive prebuilt and boat workers build nothing); the Podman setup stays and consumes
+# the staged static payloads.
 #
 # Usage: run-rust-shard.sh <checkout> <archive> <nextest binary, relative to the checkout> <k> <n> [nextest filter...]
 # Writes /home/user/out/shard<k>/summary.txt and console.log.
 set -u
-# Boat's exec hands every command the ambient capability CAP_DAC_READ_SEARCH (CapAmb 0x4, observed 2026-11-13 and
-# 2026-11-17), so even the unprivileged `user` reads files whose mode forbids it, and tests that expect a permission
-# refusal fail (the old browser suite's unreadable-file test did). Re-exec once without inheritable or ambient
-# capabilities, as an ordinary login would run.
-if [ -z "${BOAT_CAPS_DROPPED:-}" ] && ! grep -qE '^CapAmb:[[:space:]]*0+$' /proc/self/status; then
-  export BOAT_CAPS_DROPPED=1
-  exec setpriv --inh-caps=-all --ambient-caps=-all bash "$0" "$@"
-fi
+# Also refuses to go on when this is not a boat.
+bash "$(dirname "$0")/clean.sh" || exit 1
 M=$1 ARCHIVE=$2 NEXTEST=$3 K=$4 N=$5; shift 5
 OUT=/home/user/out/shard$K
 mkdir -p "$OUT"
@@ -39,7 +33,7 @@ fi
   echo "caps: $(grep -E '^Cap(Eff|Amb)' /proc/self/status | tr -s '[:space:]' ' ')"
   echo "systemd --user: $state"
   echo "podman: $(podman --version 2>&1); image $base $podman_image"
-  # The distribution's tmux (bootstrap.sh), which the user-tmux test uses; missing means it would only print SKIPPED.
+  # The distribution's tmux (.kd/boatpool.toml), which the user-tmux test uses; missing means it would only print SKIPPED.
   echo "tmux: $(command -v tmux 2>&1) $(tmux -V 2>&1)"
 } >"$OUT/summary.txt"
 command -v tmux >/dev/null || setup_error=${setup_error:-"tmux is missing"}
@@ -51,7 +45,7 @@ fi
 ssh -o BatchMode=yes localhost true && echo "self-ssh: ok" >>"$OUT/summary.txt" || echo "self-ssh: FAILED" >>"$OUT/summary.txt"
 cd "$M" || exit 1
 nextest="$M/$NEXTEST"
-config=/home/user/stage/nextest-no-setup.toml
+config=$M/target/farhelm-stage/nextest-no-setup.toml
 python3 - "$M/.config/nextest.toml" "$config" <<'PY' || exit 1
 import re, sys
 text = open(sys.argv[1]).read()
@@ -74,9 +68,9 @@ export FARHELM_TEST_PODMAN_PAYLOAD_DIR="$M/target/podman-test-payloads"
 # ended with "58/1910 tests were not run" and no failure (round 240, run ec108b53).
 threads=4
 # An explicit evidence root rather than the recorder's default, /tmp/farhelm-tmp/test-runs: when the checkout itself
-# lives under /tmp/farhelm-tmp, as every agent workspace does, `unpack` creates that directory owned by root, and the
-# recorder could not make its root there (every shard exited 125). reset.sh removes it, and boat-tests.ts brings it
-# back as runs.tar.gz from a failed run.
+# lives under /tmp/farhelm-tmp, as every agent workspace does, the sync creates that directory owned by root, and the
+# recorder could not make its root there (every shard exited 125). clean.sh removes it, and boat-tests.ts brings it
+# back from a failed run.
 python3 scripts/record-test-run.py --kind development --output-root /home/user/test-runs \
   --keep-farhelm-env FARHELM_TEST_PODMAN_PAYLOAD_DIR --keep-farhelm-env FARHELM_TEST_SKIP_PODMAN \
   --selection "boat sandbox rust shard $K/$N (hash partition): $* " \

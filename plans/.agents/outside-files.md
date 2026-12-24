@@ -101,10 +101,11 @@ pick or start the round.
   `.agents/test-worker.md`, rather than locally. On a host with no `~/.farhelm-test-worker`, note that in the log and
   carry on without it, with no notification.
 - `boats = <n>`, above 0: up to `<n>` boats of the size `boat_size` names (`--budget <n> --type <size>`) may be used for
-  builds and tests, per `.agents/boat.md`, with this slot's own `--scratch`. If the `boat` CLI is missing or signed out,
-  or boat refuses the size, note it in the log and carry on without boats. Delete them (`down`) before waiting for new
-  work or a pause to end, when the flow stops, and when a new reading names another size or fewer boats, 0 included: a
-  run uses the boats the pool already has whatever the budget says, and old ones of another size count against it.
+  builds and tests, per `.agents/boat.md`, in a pool of this slot's own (`kd boatpool open`), whose id goes in the log.
+  If `kd boatpool` or the `boat` CLI is missing or signed out, kd refuses the scripts' epoch, or boat refuses the size,
+  note it in the log and carry on without boats. Close the pool before waiting for new work or a pause to end, when the
+  flow stops, and when a new reading names another size or fewer boats, 0 included; open a new one when boats are needed
+  again. A pool the log names from before a resume is still this slot's: use it or close it.
 
 With both the test worker and boats, use the worker first, since it costs nothing, and boats for what it cannot do: when
 it is busy or unavailable, for x86_64-only behavior, or to spread one large test run. With neither, everything runs

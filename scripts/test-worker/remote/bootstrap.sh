@@ -5,9 +5,9 @@
 # is missing or names another version of this script. with-lock.sh holds exclusive worker ownership throughout.
 #
 # The worker builds the tests itself, unlike a boat sandbox, which runs binaries built on the development machine. So
-# besides what `scripts/boat/sandbox/bootstrap.sh` installs (rootless Podman with the exact production base image, the
-# distribution's tmux, Mutter and Mesa's software renderer for the GPUI app, the app's build packages, fallback fonts,
-# passwordless self-ssh), it adds:
+# besides what `.kd/boatpool.toml` and `scripts/boat/sandbox/setup.sh` put on a boat (rootless Podman with the exact
+# production base image, the distribution's tmux, Mutter and Mesa's software renderer for the GPUI app, the app's build
+# packages, fallback fonts, passwordless self-ssh), it adds:
 # - rustup, with the toolchain left to `rust-toolchain.toml` on first use;
 # - `musl-tools`, `file` and binutils, which `scripts/build-podman-test-payloads.sh` needs for the real Podman test;
 # - a static BusyBox at `/usr/bin/busybox`, the offline root filesystem of the opt-in `scoped_podman_real` test;

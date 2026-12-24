@@ -5,19 +5,23 @@ executors and the landing monitor, the `boats` setting is that request, and `boa
 (`plans/.agents/outside-files.md`, "The maintainer's settings"). Without that, run checks locally as
 `.agents/validation.md` describes. The SSH test worker (`.agents/test-worker.md`) is the other remote option.
 
-Boat sandboxes (https://docs.boat.dev) are full Ubuntu 24.04 VMs driven through the `boat` CLI, which must be installed
-and signed in. `scripts/boat/boat-tests.ts` (Deno; its header is the command reference) runs work on a pool of them from
-the development machine. When the maintainer asks you to use boats, use them for whatever the bottleneck of the work is,
-builds included, not only for running tests:
+Boats (https://docs.boat.dev) are full Ubuntu 24.04 VMs. `kd boatpool`, from https://github.com/scode/kd, runs work on a
+pool of them from the development machine: it owns the budget, leases, locks, cost rules and the sync of the checkout.
+Its guide comes with it. Run `kd boatpool instructions` and read it in full before the first use and again after a
+compaction; this file only adds what is specific to Farhelm. It needs the `boat` CLI signed in, and a `kd` that has the
+`boatpool` command and accepts the epoch the scripts here pass. If kd is missing, too old or too new, tell the user, who
+can run `kd cargo scode update`, and work without boats meanwhile. Unattended runs note it in their log and do not
+update kd themselves: other agents on the machine use the same one.
 
-- a lease (`lease`, then any number of `exec` commands) holds one or more boats for a time you choose and runs arbitrary
-  commands in a copy of your working copy there, keeping the tree and its Cargo `target/` between commands, so an
-  edit-build-test loop, a clippy, a narrow test selection or a workspace test run builds on the boat, incrementally;
-- `rust` runs hash partitions of a nextest archive built locally, one partition per boat, for spreading one test run
-  over several boats;
-- `gui` runs the GPUI app's end-to-end suites (`scripts/gui-e2e-smoke.py` and `scripts/gui-lifecycle.py`) against
-  binaries built locally;
-- `docs` runs the docs website's screenshot captures (`scripts/docs-screenshots.sh`), spread over the pool
+When the maintainer asks you to use boats, use them for whatever the bottleneck of the work is, builds included, not
+only for running tests:
+
+- `kd boatpool exec` with `scripts/boat/on-boat.sh` runs arbitrary commands in a copy of your working copy, keeping the
+  tree and its Cargo `target/` between commands, so an edit-build-test loop, a clippy, a narrow test selection or a
+  workspace test run builds on the boat, incrementally;
+- `scripts/boat/boat-tests.ts` runs the three fixed workloads: `rust`, which spreads hash partitions of a nextest
+  archive built locally over several boats; `gui`, the GPUI app's end-to-end suites (`scripts/gui-e2e-smoke.py` and
+  `scripts/gui-lifecycle.py`) against binaries built locally; and `docs`, the docs website's screenshot captures
   (`website/.agents/refreshing.md`, "With N boats").
 
 What stays local: the GPUI goldens, which compare pixels with references fetched through the maintainer's GitHub access,
@@ -34,151 +38,106 @@ rough:
   After an edit to the supervisor, the same build took 78 s. Building only `-p farhelm-supervisor`'s tests cold took 143
   s and 7 GB, because feature unification differs from the workspace build's, so a narrower build next to a workspace
   one is not free.
-- `cargo build --locked -p farhelm-supervisor` through `exec` took 32 s cold, 5 s after a one-line edit (only the
-  supervisor recompiled) and under a second with nothing changed.
-- 119 GB were free after bootstrap. One warm tree, even a full workspace build, fits comfortably; two do not fit
-  reliably, which is why a boat holds one tree at a time.
+- `cargo build --locked -p farhelm-supervisor` through an earlier version of this harness took 32 s cold, 5 s after a
+  one-line edit (only the supervisor recompiled) and under a second with nothing changed.
+- 119 GB were free after setup. One warm tree, even a full workspace build, fits comfortably; two do not fit reliably,
+  which is why a boat holds one tree at a time.
 
 So: when the local machine is the bottleneck for building (it is shared and often loaded), lease a boat and build there,
 then run the tests in the same tree. When the bottleneck is test time over a large selection, `rust` spreads one archive
 over several boats. A boat's single run of the whole workspace suite took about nine and a half minutes in November
 2026, built locally.
 
-## Cost rules, and why the pool exists
+## The pool
 
-Boat charges for every sandbox start, not only for running time: the account's plan includes a number of starts per
-rolling minute, hour and day, and starts beyond those cost money or are refused. Running time is cheap (a `large`
-sandbox costs about 7 cents an hour). A sandbox does not stop when idle; it runs until deleted or until its hard
-deadline (its TTL, counted from creation), which stops it even in the middle of a command and loses its disk.
+- Open one pool per session with the budget the maintainer gave (`--budget`) and the size they asked for (`--type`,
+  default `large`). Without a number, use at most 4. Record the pool id in your working log if you keep one, and give it
+  to delegates that should share the boats.
+- Close it (`kd boatpool close`) when the work that needed it is over and nothing is expected to need it within about 25
+  minutes, and always before the session ends. Report any boat it says is still present.
+- `.kd/boatpool.toml` lists the packages this repository needs on a boat, and `scripts/boat/sandbox/setup.sh` does the
+  rest. kd takes care of both by itself on the first `exec` that syncs, and runs the script again whenever the tree was
+  emptied (every fixed workload does that), which takes seconds. When work needs another package on every boat, add it
+  there; for a one-off experiment use a `--disposable` lease.
 
-So the harness keeps a pool: the first claim that needs a member creates and bootstraps it once, every later run resets
-and reuses it, and `down` deletes them all. A create happens only when `boat limits` says the start is free; otherwise
-the harness reports it and creates nothing. Every run and lease pushes a member's deadline out (to three hours, or past
-the lease's expiry) when less is left. A member whose state boat reports as neither running nor gone for good (a
-transient or error state) stays in the pool, where `status` shows it and `down` deletes it, but no claim uses it.
+## Running commands
 
-- Stay within the budget the maintainer gave (`--budget`, default 4) and the size they asked for (`--type`, default
-  `large`).
-- Name owned sandboxes with a prefix of your own (`--prefix`, default `farhelm-boat-<checkout>-`). Every member is
-  recorded in `<scratch>/pool.json` when it is created. A sandbox the pool does not list belongs to someone else: never
-  run anything on it, extend it or delete it, whatever its name.
-- Delete the pool (`down`) when the work that needed it is over and nothing is expected to need it within about 25
-  minutes (a `large` sandbox idling that long costs about one paid start), and always before the session ends. `down`
-  refuses while a lease is unexpired or a command is running on a member (`--force` overrides), and prints any member
-  that is still present afterwards; report those.
-- Agents that should share boats give the same `--scratch`: one scratch is one pool, and claims and leases coordinate
-  through kernel locks and records there, so two runs never use one member at once. Different scratches are different
-  pools that know nothing of each other. A sandbox whose exec ended without boat's exit frame may still be running that
-  command, so the harness deletes it instead of reusing it. Use a fresh scratch rather than one an older version of the
-  harness used: the older one kept pid files under other names, and the two do not coordinate.
+```sh
+kd boatpool exec --lease <id> --out <dir> -- scripts/boat/on-boat.sh <command...>
+```
 
-## Leases and exec
+`on-boat.sh` gives the command what Farhelm's builds and tests need, and prints the substrate its evidence depends on
+(source commit, systemd user manager, Podman, tmux, self-ssh, the disk guard's line) ahead of its output:
 
-A lease is an explicit hold on members, for a duration you choose from what you know about the work: an hour for a fix
-with a few build-test rounds, four for a long session. While it is unexpired no other claim or lease takes its members.
-When it expires or is released, the members stay in the pool with their trees, and the next lease from the same checkout
-gets them back first, warm, unless another run has taken them since.
+- the SSH worker's environment (`scripts/test-worker/remote/env.sh`): cargo and the pinned nextest on `PATH`, the pinned
+  toolchain as rustup's default, the user manager's bus;
+- a clean start: it stops the `farhelm-*` scopes, processes and containers an earlier run left, which kd cannot know
+  about, and clears `/home/user/test-runs` and `/home/user/out`;
+- the disk guard the SSH worker uses (`keep_disk_free`): it holds the tree's build output to 60 GB and wants 55 GB free,
+  removing incremental caches and then all of the tree's build output when either is missed. It exits 75 when the disk
+  is full by something else.
 
-- `scripts/boat/boat-tests.ts lease --scratch <dir> --minutes <m> [--count <n>] [--label <text>] [--disposable]` holds
-  `n` members (default 1) for `m` minutes (required, at most 240) and prints the lease id and each member, warm or cold.
-  It prefers members holding this checkout's warm tree, then empty ones, and takes one holding another checkout's tree
-  or a staged Rust archive last. It fails, holding nothing, when the budget has no room.
-- `renew --lease <id> --minutes <m>` sets an unexpired lease's expiry to `m` minutes from now. An expired lease cannot
-  be renewed, since its members may be someone else's by then; take a new lease, which gets the warm tree back if it is
-  still there.
-- `release --lease <id> [--delete]` ends a lease. Release as soon as the work is done rather than letting it run out.
-  `--delete` also deletes its members (for a pool you will not use again, or a member in a state you do not trust), but
-  only while the lease is unexpired: an expired lease's members may be another run's by now, so it says so and deletes
-  nothing (`down` deletes the whole pool).
-- `exec --scratch <dir> --lease <id> --out <dir> [--member <name>] [--reset] [--untracked] -- <command...>` runs one
-  command in the member's tree and exits with its status. `--member` is required when the lease holds more than one.
-  `--out` must be new or empty, one per exec. A member runs one command at a time; a second `exec` on it fails at once
-  rather than waiting.
-- Run any `exec` that can take more than a minute or two (a cold build: about 10 minutes for the workspace) in the
-  background with your shell tool's background mode, and wait for its completion rather than a foreground timeout. A
-  foreground timeout kills the local `exec`, boat then stops the remote command (observed December 2026), and the next
-  `exec` starts the build over, so a build longer than the timeout never finishes. If a remote command did outlive its
-  `exec`, the next `exec`'s reset stops it before touching the tree.
+Run it on the boat only; it refuses elsewhere. Run anything longer than a minute or two in your shell tool's background
+mode, as kd's guide says: a cold build of the workspace takes about 10 minutes.
 
-What `exec` ships and keeps:
+Some recipes, each after `kd boatpool lease`:
 
-- The working copy as it is: in a jj checkout, the files `jj file list -r @` names (jj has already picked up every file
-  it does not ignore, except new files over its `snapshot.max-new-file-size`, 1 MiB by default); in a git checkout, the
-  tracked files still on disk, plus the untracked ones git would not ignore with `--untracked`. It is unpacked at this
-  checkout's own absolute path, as every boat workload does.
-- The sync keeps every `target/`, `node_modules/` and `/.ci-nextest/` in the tree and removes every other file the
-  working copy no longer has. A changed file gets a new time and an unchanged one keeps its old time, so the next build
-  is incremental. The tree's `.git` is a one-commit snapshot of the shipped files.
-- `--reset` starts from an empty tree; so does an `exec` on a member whose tree is another checkout's or another
-  workload's. A lease is for one checkout: `exec` refuses a lease taken from another.
-- Before each command, the disk guard the SSH worker uses (`scripts/test-worker/remote/env.sh`, `keep_disk_free`) holds
-  the tree's build output to 60 GB and wants 55 GB free, removing incremental caches and then all of the tree's build
-  output when either is missed. It exits 75 when the disk is full by something else.
-
-The command runs with the SSH worker's environment (cargo on `PATH`, the pinned nextest on `PATH`, the user manager's
-bus), without the ambient capability boat's exec hands out (below), in a `farhelm-exec-*` systemd scope that the next
-reset stops if anything outlives the run. The recorder's default evidence root there is `/home/user/test-runs`, so run
-tests through `python3 scripts/record-test-run.py` as you would locally, nextest mode included. `<out>` gets
-`summary.txt` (the command, the substrate: source revision, systemd user manager, Podman, tmux, self-ssh, the disk
-guard's line, elapsed time, exit status and the console's tail), `console.log`, `exec.log` (what the harness saw), and,
-when the command failed, the recorder's run directories as `runs.tar.gz`; keep those as evidence. The harness names any
-file it could not copy back.
-
-A disposable lease (`--disposable`) is for work that changes the system outside the tree (an `apt install`, a `sudo`
-change, an experiment with the user manager): its members are never offered to anyone else, and are deleted on release
-or `down`, expired or not.
-
-Some recipes, each after `lease`:
-
-- An edit-build loop: `exec ... -- cargo build --locked -p <crate>`, edit locally, run again.
-- Lints: `exec ... -- cargo clippy --locked --workspace --all-targets -- -D warnings`.
+- An edit-build loop: `... on-boat.sh cargo build --locked -p <crate>`, edit locally, run again.
+- Lints: `... on-boat.sh cargo clippy --locked --workspace --all-targets -- -D warnings`.
 - A narrow test selection, with evidence:
-  `exec ... -- python3 scripts/record-test-run.py --kind development --runner nextest --selection '<what>' --concurrency '<how>' -- cargo nextest run --locked -p <crate> [<filter>]`.
-- The workspace suite, built on the boat: the same, with `--workspace --exclude farhelm-desktop`. The bootstrap installs
-  what the Podman test payload builder needs. The recorder refuses nextest's `--partition`, so spreading one run over
-  several boats remains `rust`'s job.
+  `... on-boat.sh python3 scripts/record-test-run.py --kind development --runner nextest --selection '<what>' --concurrency '<how>' -- cargo nextest run --locked -p <crate> [<filter>]`.
+- The workspace suite, built on the boat: the same, with `--workspace --exclude farhelm-desktop`. The recorder refuses
+  nextest's `--partition`, so spreading one run over several boats remains `rust`'s job.
 
-The `rust`, `gui` and `docs` workloads never take a leased member, but they do take a free member holding a warm tree,
-which they replace; a lease is the way to keep one.
+The recorder's evidence is in `/home/user/test-runs` on the boat, and the next run clears it. After a failure, fetch it
+before anything else: `kd boatpool pull --lease <id> /home/user/test-runs <dir>/test-runs`.
 
 ## The fixed workloads
 
-All subcommands take `--scratch <dir>` (outside the checkout, in your scratch directory) and the pool options above.
+Each takes `--pool <id>` and a new `--out <dir>` outside the checkout, leases the boats it needs for `--minutes` (120 by
+default), and releases them when it is done. The boats stay in the pool. If it is killed before that, release the lease
+it printed. Every run starts from a fresh tree, so it replaces whatever a free boat held, a warm tree of this checkout
+included; a lease of your own is the way to keep one. Leave the checkout and the archive alone until the run prints
+`SHIPPED`: each boat gets them only once it is leased, and a run whose source changed in between stops with an error.
 
 1. Rust: with the pinned nextest on `PATH` (`docs/test-run-evidence.md`) and an empty working copy of the revision under
    test, build the archive locally:
    `cargo nextest archive --locked --workspace --exclude farhelm-desktop --archive-file <file>` (or `-p` the packages
    you want). Then
-   `scripts/boat/boat-tests.ts rust --scratch <dir> --shards <n> --archive <file> --out <dir> [-- <nextest filter arguments>]`.
-   It packs the tracked source, a one-commit clone, the pinned nextest, `farhelm-fixtures` and this revision's static
-   Podman payloads (`scripts/build-podman-test-payloads.sh`, which needs `musl-tools`, `file` and binutils locally; an
-   intentional `FARHELM_TEST_SKIP_PODMAN=1` skips it and is forwarded to every shard, which you report as missing
-   coverage). A rerun of the same archive on the same members (a narrower filter, say) passes `--reuse-stage` instead of
-   `--archive` and uploads nothing; it is offered only when every shard of the run that staged it got the archive.
-2. GPUI: `scripts/boat/boat-tests.ts gui --scratch <dir> --out <dir> [--no-build] [smoke] [lifecycle]` builds what
+   `scripts/boat/boat-tests.ts rust --pool <id> --shards <n> --archive <file> --out <dir> [-- <nextest filter arguments>]`.
+   Besides the synced checkout it ships the archive, a one-commit clone, the pinned nextest, `farhelm-fixtures` and this
+   revision's static Podman payloads (`scripts/build-podman-test-payloads.sh`, which needs `musl-tools`, `file` and
+   binutils locally; an intentional `FARHELM_TEST_SKIP_PODMAN=1` skips it and is forwarded to every shard, which you
+   report as missing coverage). A rerun of the same archive (a narrower filter, say) passes `--reuse-stage` instead of
+   `--archive` and uploads nothing. It works only while every boat it gets still holds the archive this checkout staged
+   last, and refuses once anything else has synced the tree. It cannot see a `kd boatpool push`, or an `exec --no-sync`
+   that changed the tree, so do neither before a rerun.
+2. GPUI: `scripts/boat/boat-tests.ts gui --pool <id> --out <dir> [--no-build] [smoke] [lifecycle]` builds what
    `scripts/gui-agent.py start` builds (with `gui-agent.py`'s own build step, unless `--no-build`), ships those four
    binaries with the source, and runs the chosen suites (both by default) one after the other through the recorder with
    `--no-build`. The paste step of the smoke is skipped on Linux, as it is locally.
 3. Docs screenshots:
-   `scripts/boat/boat-tests.ts docs --scratch <dir> --out <dir> [--no-build] [--only <page[/shot]>]... [--members <n>]`
+   `scripts/boat/boat-tests.ts docs --pool <id> --out <dir> [--no-build] [--only <page[/shot]>]... [--members <n>]`
    ships the checkout's files (untracked ones git would not ignore included, for page modules being written) and the app
    binaries as `gui` does. Pass every affected page or shot in one invocation. The harness keeps a page's selected shots
-   together, spreads pages round-robin across available members (up to `--members`, one per page by default, within the
-   budget), and starts the app once per member. A full capture uses one member. Before claiming a member, a run clears
-   what it replaces in `<out>/docs/shots/`: every PNG for a full run, the selected pages' and shots' PNGs and the
-   capture record for a selected one. PNGs come back to `<out>/docs/shots/<page>/`. A run from shipped binaries is never
-   publishable. `docs --build-there` is the publishable one: it ships the source with main recorded beside it and no
-   binaries, and the member builds and captures every page in one run, which writes the capture record
-   (`<out>/docs/shots/capture.json`) a publish needs. A cold build there takes most of the run. Captures run as a
-   sandbox account of their own, `fhshots`, since the capture's leak check refuses any shot that draws the capturing
-   account's name, and the sandbox's own account, `user`, is a word the app prints (the Add host dialog's `user@host`).
-4. Read each `summary.txt` like a recorded run: the user manager's state, Podman and its image, self-ssh and tmux for a
-   Rust shard; the binaries' presence and unresolved libraries for a GUI run; then the summary, failures and any runtime
-   `SKIPPED` lines. A failed run's recorder directories come back as `runs.tar.gz`; keep them as evidence. Rust shards
-   run through the recorder's generic mode, because its nextest mode does not take an archive; say so when reporting,
-   with every run ID. That mode keeps no output of passing tests, so a shard keeps it in nextest's JUnit report instead
-   and counts the runtime `SKIPPED` lines it finds there into `summary.txt`; a count of `UNKNOWN` means the shard is no
-   evidence that nothing skipped.
+   together, spreads pages round-robin across the boats it can get (up to `--members`, one per page by default), and
+   starts the app once per boat. A full capture uses one. Before taking a lease, a run clears what it replaces in
+   `<out>/docs/shots/`: every PNG for a full run, the selected pages' and shots' PNGs and the capture record for a
+   selected one. PNGs come back to `<out>/docs/shots/<page>/`. A run from shipped binaries is never publishable.
+   `docs --build-there` is the publishable one: it ships the source with main recorded beside it and no binaries, and
+   the boat builds and captures every page in one run, which writes the capture record (`<out>/docs/shots/capture.json`)
+   a publish needs. A cold build there takes most of the run. Captures run as a sandbox account of their own, `fhshots`,
+   since the capture's leak check refuses any shot that draws the capturing account's name, and the sandbox's own
+   account, `user`, is a word the app prints (the Add host dialog's `user@host`). After an interrupted capture the tree
+   still belongs to that account, and a plain `exec` on the boat fails to sync: pass `--fresh` once.
+4. Each run's directory under `--out` holds kd's `console.log` and `summary.txt`, the runner's own outputs in `out/`,
+   and the recorder's run directories in `test-runs/` when it failed; keep those as evidence. Read each
+   `out/summary.txt` like a recorded run: the user manager's state, Podman and its image, self-ssh and tmux for a Rust
+   shard; the binaries' presence and unresolved libraries for a GUI run; then the summary, failures and any runtime
+   `SKIPPED` lines. Rust shards run through the recorder's generic mode, because its nextest mode does not take an
+   archive; say so when reporting, with every run ID. That mode keeps no output of passing tests, so a shard keeps it in
+   nextest's JUnit report instead and counts the runtime `SKIPPED` lines it finds there into `summary.txt`; a count of
+   `UNKNOWN` means the shard is no evidence that nothing skipped.
 
 What to expect, measured on 2026-11-17 from a cold local build of main: the workspace build took about 4.5 minutes, the
 workspace archive about 10 more (1.75 GB), its upload to one sandbox about two minutes, and the whole workspace (7,909
@@ -186,30 +145,21 @@ tests) about nine and a half minutes on one `large` sandbox, with only the macro
 runtime `SKIPPED`. The GPUI binaries took about 3.5 minutes to build; the GUI run took about seven minutes in all,
 packing and a 500 MB upload included, of which the smoke's 49 steps took 160 seconds.
 
-Other subcommands: `up --count <n>` creates and bootstraps members ahead of a run, `status` lists the pool with each
-member's deadline, lock holder and warm tree, then the leases, and `extend [--ttl <s>]` pushes every member's deadline
-out.
-
 ## How it works, and why
 
-- The test binaries have absolute paths compiled in (fixture directories, `CARGO_BIN_EXE_*`, the target directory), so
-  each sandbox unpacks the checkout at this checkout's own absolute path, and a shard extracts the archive over it with
-  nothing remapped. The GUI run and `exec` use the same place, so `cargo metadata` there names the target directory the
-  binaries are in.
+- The test binaries have absolute paths compiled in (fixture directories, `CARGO_BIN_EXE_*`, the target directory). kd
+  puts the tree at this checkout's own absolute path, so a shard extracts the archive over it with nothing remapped.
 - A Cargo target directory outside the checkout (`CARGO_TARGET_DIR`, as agent workspaces use) works without help for the
-  fixed workloads: the harness packs the fixtures and GUI binaries from wherever `cargo metadata` says the target
-  directory is, and the sandbox makes that absolute path a symlink to the tree's `target/`, where the packs and the
-  archive land. A target directory inside the checkout other than `target/`, or one that contains the checkout, is
-  refused. The packs take whatever that directory holds, so a target directory shared with other workspaces ships
+  fixed workloads: they ship the fixtures and GUI binaries from wherever `cargo metadata` says it is, into the tree's
+  `target/`, and make that absolute path on the boat a symlink to it. A target directory inside the checkout other than
+  `target/`, or one that contains the checkout, is refused. A target directory shared with other workspaces ships
   whichever workspace built the fixtures or GUI binaries last; build them from this checkout right before the run, or
-  give it a target directory of its own. `exec` builds on the boat, into the tree's own `target/`. The sandbox removes
-  and recreates the tree and the symlink as root, so both must be plain absolute paths (two or more components of
-  `[A-Za-z0-9._+-]`, no `.` or `..`) outside `/home/user`; the harness refuses others before it packs anything.
-- The sandbox runners record into `/home/user/test-runs`, not the recorder's default `/tmp/farhelm-tmp/test-runs`: agent
-  workspaces live under `/tmp/farhelm-tmp`, and unpacking one there creates that directory owned by root. A sandbox
-  holds one tree at a time: a reset that does not keep the stage removes the previous run's tree (and its target
-  symlink), whatever checkout it came from, and fails the run if it cannot. `--reuse-stage` reruns only on the members
-  of this checkout's last Rust run, and only once each member's own record of its tree names this checkout.
+  give it a target directory of its own. `exec` builds on the boat, into the tree's own `target/`.
+- The runners record into `/home/user/test-runs`, not the recorder's default `/tmp/farhelm-tmp/test-runs`: agent
+  workspaces live under `/tmp/farhelm-tmp`, and syncing one creates that directory owned by root.
+- The fixed workloads replace the `.git` that kd makes in the tree with a shallow clone's, so that a run's evidence
+  names the real commit. `--reuse-stage` relies on kd replacing `.git` on every sync: the marker naming the staged
+  archive is in there, and disappears once anything else has synced the tree.
 - Nextest's e2e setup script runs `cargo build -p farhelm-fixtures`. Shards run with a copy of `.config/nextest.toml`
   without that hook (the fixtures arrive prebuilt) but keep the Podman setup, which consumes the staged payloads and
   exposes `FARHELM_HELM_PAYLOAD_DIR` only to the matching test. `exec` runs the repository's own configuration, hook
@@ -217,23 +167,20 @@ out.
 - Shards run with four nextest slots, as the recorder's nextest mode does locally. With eight (a `large` sandbox's CPU
   count) the real Podman test, which reserves all four slots of the e2e group, and 57 other e2e tests were never
   scheduled, and nextest ended with "58/1910 tests were not run" and no failure (2026-11-13).
-- Boat's exec gives even the unprivileged `user` the ambient capability `CAP_DAC_READ_SEARCH` (observed 2026-11-13 and
-  2026-11-17), which lets it read files whose mode forbids it, so a test that expects a permission refusal would fail.
-  Every sandbox runner re-execs itself under `setpriv` without inheritable or ambient capabilities first. If a
-  permission-refusal test still fails on a boat and passes locally, the maintainer's call (2026-11-13) is to treat it as
-  a boat environment failure, not a code finding; say so where the run is reported.
+- If a test that expects a permission refusal fails on a boat and passes locally, the maintainer's call (2026-11-13) is
+  to treat it as a boat environment failure, not a code finding; say so where the run is reported. Boat's exec used to
+  grant every command an ambient capability that lets it read files whose mode forbids it. kd drops it if it is there.
 - A test that passes locally and fails on a boat is otherwise still a finding: the sandboxes are less loaded than the
   shared development machine, so races that the slow machine hides show up there.
 
-## What the image gives you, and what bootstrap adds
+## What the image gives you, and what setup adds
 
 Observed on fresh `large` sandboxes in November and December 2026; verify rather than assume, since boat changes the
 image without notice. Ubuntu 24.04 with glibc 2.39 (the same as the development machines, so locally built debug
 binaries run unchanged; if the development machine moves to a newer Ubuntu, this stops being true), systemd as PID 1
 with logind and a lingering user manager for `user` (uid 1000, passwordless `sudo`), an sshd on port 22, Python 3.12,
 Node 24, Rust (rustup, which installs the toolchain `rust-toolchain.toml` pins on first use), and Mesa's software Vulkan
-driver. `scripts/boat/sandbox/bootstrap.sh` adds rootless Podman with the exact cached production base the environment
-test requires, the distribution's tmux (the one Rust test that starts a real tmux server prints `SKIPPED` without it,
-which is missing coverage), Mutter for the GPUI runs, the GPUI app's build packages, the Podman test payload builder's
-prerequisites, and passwordless self-ssh for the tests' ssh-to-localhost second host. It takes about half a minute and
-runs on every claim, as a no-op once done.
+driver. `.kd/boatpool.toml` and `scripts/boat/sandbox/setup.sh` add rootless Podman with the exact cached production
+base the environment test requires, the distribution's tmux (the one Rust test that starts a real tmux server prints
+`SKIPPED` without it, which is missing coverage), Mutter for the GPUI runs, the GPUI app's build packages, the Podman
+test payload builder's prerequisites, and passwordless self-ssh for the tests' ssh-to-localhost second host.

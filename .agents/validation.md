@@ -1371,19 +1371,16 @@ systemd or SSH substrate ran.
   Run them, with `deno check`, when the harness changes; seconds, no sandbox. Using the harness itself is described in
   `.agents/tensorlake.md`.
 - `deno check scripts/boat/boat-tests.ts`, `deno test -A scripts/boat/boat-tests.ts` and
-  `shellcheck scripts/boat/sandbox/*.sh` — the boat harness's own checks (its leases and `exec`, the Rust shard, GPUI
-  and docs screenshot runners, and the pool in `scripts/boat/pool.ts`, whose tests run through the import): when a lease
-  holds its members, when release and `down` may delete them and what they then report, which members a renewal covers,
-  lease durations, which members a lease prefers, member locks refusing a second holder, what the warm-tree sync
-  (`sandbox/sync-tree.sh`, run locally against temporary directories) keeps, replaces and deletes, the shard
-  configuration dropping only the local fixture build and keeping the scoped Podman setup, how an exec's output frames
-  are read (an exec without its exit frame is never trusted, nor taken for a success) and how `boat new`'s are (a line
-  that is not JSON hides no sandbox id), how a docs run's pages spread over its members with the same page's shots kept
-  together, when a malformed count (a docs member limit, `--budget`, `--count` or `--shards`) is refused, which old
-  outputs a selected docs run clears, the default sandbox name prefix, when a target directory outside the checkout is
-  linked to the sandbox tree's `target/` (and which checkout and target paths are refused), and that a `--reuse-stage`
-  rerun only reuses a tree its own checkout staged. Run them when the harness changes (seconds, no sandbox; needs rsync
-  and git). Using the harness itself is described in `.agents/boat.md`.
+  `shellcheck scripts/boat/on-boat.sh scripts/boat/sandbox/*.sh` — the boat workloads' own checks: the shard
+  configuration dropping only the local fixture build and keeping the scoped Podman setup, that a workload's lease is
+  released when its work fails, that the helper which waits for a run's parts waits for all of them, how a boat's tree
+  is prepared and that an edit in between stops it, that missing or older evidence is never a pass, that `--reuse-stage`
+  refuses boats that do not all hold the archive staged last, how a docs run's pages spread over its boats with the same
+  page's shots kept together, when a malformed count is refused, which old outputs a selected docs run clears, and when
+  a target directory outside the checkout is linked to the boat tree's `target/` (and which are refused). Run them when
+  the harness changes (seconds, no boat). They do not cover the scripts that run on a boat or `.kd/boatpool.toml` beyond
+  shellcheck: after changing those, a run on a real boat is the evidence, when the maintainer allows one. The pool,
+  leases, locks and the sync are kd's, and tested there. Using the harness itself is described in `.agents/boat.md`.
 - `shellcheck -x scripts/test-worker/test-worker.sh scripts/test-worker/remote/*.sh` and
   `python3 -m py_compile scripts/test-worker/lock-output.py scripts/test-worker/remote/prune.py scripts/test-worker/remote/run-workload.py scripts/test-worker/test-test-worker.py`
   — the SSH test worker harness's own checks (the driver, the worker's bootstrap, runners, lock and stop, and the sync's
