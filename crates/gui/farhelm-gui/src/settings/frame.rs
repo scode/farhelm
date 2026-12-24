@@ -16,7 +16,7 @@ use crate::{focus, layers, theme};
 
 /// Settings' visual grouping determines the tile hue, independent of the page's storage scope.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Group {
+pub(super) enum Group {
     General,
     Placement,
     Agents,
@@ -32,7 +32,7 @@ impl Group {
     ];
 
     /// Group and section order agree with the order used by the search catalog.
-    fn of(section: &Section) -> Self {
+    pub(super) fn of(section: &Section) -> Self {
         match section {
             Section::Sessions
             | Section::Appearance
@@ -52,7 +52,7 @@ impl Group {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Placement => "Where sessions run",

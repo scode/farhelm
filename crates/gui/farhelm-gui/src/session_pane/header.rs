@@ -30,7 +30,8 @@
 //!   where it was before the menu opened: the caret only if it held focus then (R-DK175). A choice that cannot run
 //!   stays in the menu, greyed but focusable, with its reason as its description and help. When both choices are
 //!   unavailable the muted caret still opens for those reasons unless the session is busy or the environment won't
-//!   allow launch preparation. Clone opens the launcher too (`launcher::entry::open_clone`). Clone and the "with…"
+//!   allow launch preparation. A custom agent that lost resumption adds an entry to Restart's menu that opens the
+//!   setting (R-3TSBX). Clone opens the launcher too (`launcher::entry::open_clone`). Clone and the "with…"
 //!   choices wait for a pending launch or host change. A session that couldn't restart even after the wait keeps
 //!   its more specific Restart explanation. Clone, Restart and Replace stay focusable during a launcher wait.
 //!   The launcher returns focus to what held it when it opened: Clone where the click focused it,
@@ -143,6 +144,7 @@ use crate::session_list::replace_yolo::{self, Surface};
 use crate::session_list::{
     self, delete, environment, environment_delete, menu, outcome, replace, restart, retired, stop,
 };
+use crate::settings::Link;
 use crate::theme::{self, metrics};
 
 mod fit;
@@ -375,6 +377,18 @@ impl Split {
             availability.get(self.action().session_action(availability.stop)),
             availability.get(self.with_action()),
         )
+    }
+
+    /// The setting that would bring back the "with…" variant of session `key`, whose availability is `edited`. There is
+    /// none for a session that is retired or whose environment is being deleted: those grey the variant for good,
+    /// whatever its agent supports.
+    fn setting(self, key: &str, edited: Availability, cx: &App) -> Option<Link> {
+        match (self, edited.blocker()) {
+            (Split::Restart, Some(Blocker::RestartWithUnavailable)) => {
+                entry::restart_with_setting(key, cx)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -1268,19 +1282,17 @@ impl SessionPane {
             return;
         };
         let mark = Mark::take(cx);
-        let items: [FocusHandle; 2] = std::array::from_fn(|_| cx.focus_handle().tab_stop(true));
-        let start = match start {
-            MenuStart::First => items[0].clone(),
-            MenuStart::Last => items[1].clone(),
-        };
         let pane = cx.weak_entity();
-        let view = cx.new(|_| CaretMenu {
-            pane,
-            key: target.key.clone(),
-            split,
-            items,
-            action: ActionFrame::default(),
-        });
+        let view = cx.new(|cx| CaretMenu::new(pane, target.key.clone(), split, cx));
+        let start = match start {
+            MenuStart::First => view.read(cx).items[PLAIN].clone(),
+            MenuStart::Last => {
+                // Drawn from what the store says now, as the menu's first frame will be.
+                let setting = CaretMenu::offered(&target.key, cx)
+                    .and_then(|(_, now)| split.setting(&target.key, split.choices(&now).1, cx));
+                view.read(cx).last(setting.as_ref()).clone()
+            }
+        };
         let opened = layers::open_popover(
             Popover::menu(view, cx.focus_handle(), anchor, start)
                 // Named as the menu's opening caret: closing returns focus to it only if it held focus as the menu
@@ -1333,12 +1345,47 @@ impl SessionPane {
     }
 }
 
+impl SessionPane {
+    /// The entry of `split`'s menu that leads to a setting was activated at `mark` for `target`: close the menu, then
+    /// open Settings at `link`. The caret is named as the opener, so closing Settings returns focus to it when it held
+    /// focus before the menu opened, and otherwise to what did (R-DK175). Nothing opens when the open session has
+    /// changed.
+    fn open_menu_setting(
+        &mut self,
+        split: Split,
+        target: &menu::Actionable,
+        link: &Link,
+        mark: &Mark,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let caret = self
+            .header
+            .carets
+            .get(&split)
+            .map(|(_, caret)| caret.clone());
+        self.close_caret_menu(window, cx);
+        if self.open_key(cx).as_ref() == Some(&target.key)
+            && let Some(caret) = caret
+        {
+            let _ = link.open(&caret, mark, window, cx);
+        }
+    }
+}
+
+/// Where each entry's focus handle is in [`CaretMenu::items`]: the plain action, its "with…" variant, and the setting
+/// that brings a greyed variant back, which only Restart's menu has and only sometimes ([`Split::setting`]).
+const PLAIN: usize = 0;
+const WITH: usize = 1;
+const SETTING: usize = 2;
+
 /// A split button's open menu (the old `ActionMenu`'s flyout): a header naming the action, then the plain choice and
-/// its "with…" variant, each with an icon, a label and a line saying what it does or why it cannot. Drawn from the
-/// store while it is open, so availability and reasons follow the session.
+/// its "with…" variant, each with an icon, a label and a line saying what it does or why it cannot. When a setting would
+/// bring the variant back, an entry under it opens that setting (R-3TSBX). Drawn from the store while it is open, so
+/// availability, reasons and that entry follow the session.
 ///
 /// An unavailable choice stays focusable, so its reason is reachable by keyboard, and does nothing when activated
-/// ([`MenuItem::disabled`]). Up and Down walk the two choices (the layer manager's menu context), Home and End go to
+/// ([`MenuItem::disabled`]). Up and Down walk the entries (the layer manager's menu context), Home and End go to
 /// the first and the last ([`home_end_keys`]), and Escape closes the menu with focus back where it was before the menu
 /// opened (the caret, if it held focus then; R-DK175). Tab closes it the same way, which R-TB8SP asks of these menus
 /// alone ("Escape or Tab closes the menu and returns focus to where it was before the menu opened"): the menu takes
@@ -1348,22 +1395,47 @@ pub(crate) struct CaretMenu {
     pane: WeakEntity<SessionPane>,
     key: String,
     split: Split,
-    /// The two choices' focus handles, plain first: the menu starts on either, and Home and End move there.
-    items: [FocusHandle; 2],
+    /// The entries' focus handles, in menu order ([`PLAIN`], [`WITH`], [`SETTING`]). The last is unused while no such
+    /// entry is drawn. The menu starts on the first or the last drawn one, and Home and End move there.
+    items: [FocusHandle; 3],
     action: ActionFrame<menu::Actionable, OfferSnapshot>,
 }
 
-#[cfg(test)]
 impl CaretMenu {
-    /// Draw the real Restart menu for a pushed session without a toolbar or a live activation target.
-    pub(crate) fn restart_for_golden(key: &str, cx: &mut App) -> Self {
+    fn new(pane: WeakEntity<SessionPane>, key: String, split: Split, cx: &mut App) -> Self {
         Self {
-            pane: WeakEntity::new_invalid(),
-            key: key.to_owned(),
-            split: Split::Restart,
+            pane,
+            key,
+            split,
             items: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             action: ActionFrame::default(),
         }
+    }
+
+    /// Session `key` as the store has it now, with what can be done with it, or `None` once it is no longer listed.
+    fn offered(key: &str, cx: &mut App) -> Option<(SessionRow, SessionAvailability)> {
+        let launcher_wait = menu::launcher_wait(cx);
+        let store = session::current_store(cx)?;
+        let collections = store.read(cx).collections();
+        let row = collections.get::<SessionRow>(key)?.clone();
+        let availability = SessionAvailability::of(key, &row, collections, launcher_wait, cx);
+        Some((row, availability))
+    }
+
+    /// The last entry of a menu that draws `setting`, or none.
+    fn last(&self, setting: Option<&Link>) -> &FocusHandle {
+        &self.items[if setting.is_some() { SETTING } else { WITH }]
+    }
+
+    /// Draw the real Restart menu for a pushed session without a toolbar or a live activation target.
+    #[cfg(test)]
+    pub(crate) fn restart_for_golden(key: &str, cx: &mut App) -> Self {
+        Self::new(
+            WeakEntity::new_invalid(),
+            key.to_owned(),
+            Split::Restart,
+            cx,
+        )
     }
 }
 
@@ -1377,29 +1449,13 @@ impl Render for CaretMenu {
             .id(SharedString::from(format!("{id}-menu")))
             .debug_selector(move || format!("{id}-menu"))
             .w(px(CARET_MENU_WIDTH));
-        let Some(store) = session::current_store(cx) else {
-            self.action.clear();
-            return panel;
-        };
-        let Some(row) = store
-            .read(cx)
-            .collections()
-            .get::<SessionRow>(&self.key)
-            .cloned()
-        else {
+        let Some((row, availability)) = Self::offered(&self.key, cx) else {
             self.action.clear();
             return panel;
         };
         let shell = row.info.launch.is_shell();
-        let launcher_wait = menu::launcher_wait(cx);
-        let availability = SessionAvailability::of(
-            &self.key,
-            &row,
-            store.read(cx).collections(),
-            launcher_wait,
-            cx,
-        );
         let (plain, edited) = self.split.choices(&availability);
+        let setting = self.split.setting(&self.key, edited, cx);
         let plain_description = match (plain.blocker(), self.split) {
             (None | Some(Blocker::RestartUnavailable), Split::Restart) => {
                 Line::from(restart::menu_description(&row))
@@ -1469,7 +1525,7 @@ impl Render for CaretMenu {
                 Line::Sentence(sentence) => item.description_sentence(sentence),
             };
             item.disabled(unavailable)
-                .focus(&self.items[usize::from(with)])
+                .focus(&self.items[if with { WITH } else { PLAIN }])
                 .on_click(move |_, window, cx| {
                     if let Some(target) = captured.shown() {
                         let mark = Mark::take(cx);
@@ -1479,7 +1535,31 @@ impl Render for CaretMenu {
                     }
                 })
         };
-        let (first, last) = (self.items[0].clone(), self.items[1].clone());
+        let (first, last) = (
+            self.items[PLAIN].clone(),
+            self.last(setting.as_ref()).clone(),
+        );
+        let setting = setting.map(|link| {
+            const WORDS: &str = "Turn on session resumption for this agent";
+            let (pane, captured, split) = (self.pane.clone(), captured.clone(), self.split);
+            MenuItem::new(
+                format!("{id}-settings"),
+                Icon::Settings,
+                link.label(),
+                HoverHelp::tooltip(WORDS),
+                Role::MenuItem,
+            )
+            .description(WORDS)
+            .focus(&self.items[SETTING])
+            .on_click(move |_, window, cx| {
+                if let Some(target) = captured.shown() {
+                    let mark = Mark::take(cx);
+                    let _ = pane.update(cx, |pane, cx| {
+                        pane.open_menu_setting(split, target, &link, &mark, window, cx)
+                    });
+                }
+            })
+        });
         let (tabbed, shift_tabbed) = (self.pane.clone(), self.pane.clone());
         panel
             // Home and End, the old menu's: the layer manager's menu context binds only Up and Down.
@@ -1497,7 +1577,8 @@ impl Render for CaretMenu {
                     .flex()
                     .flex_col()
                     .child(item(false))
-                    .child(item(true)),
+                    .child(item(true))
+                    .children(setting),
             )
     }
 }

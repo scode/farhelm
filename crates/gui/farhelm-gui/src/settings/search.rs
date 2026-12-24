@@ -55,6 +55,10 @@ pub(super) enum Target {
     TensorlakeAsk,
     /// Create SSH key. Only a [`super::Link`] goes there; searching does not list it.
     TensorlakeSshKey,
+    /// The shown registered agent's "Supports session resumption". Only a [`super::Link`] goes there.
+    CustomAgentResumption,
+    /// The shown custom agent page's Display name. Only a [`super::Link`] goes there.
+    CustomAgentName,
     /// Edit of the recipe the Recipes page was last told about ([`super::recipes::Recipes::link_to`]). Only a
     /// [`super::Link`] goes there, and it names the recipe, which does not fit in a `Copy` target.
     LinkedRecipe,

@@ -366,10 +366,10 @@ linux/launcher-custom-recents--dark.png 50c34cabc024bf799c444bd561db36e29581df56
 linux/launcher-custom-recents--light.png fd6d645727e30661f7ce2c6eb8eab8e48f6c2dd8
 linux/launcher-custom-recents-narrow--dark.png ab0d9dc8223af14f8c3f06b0978d1c20a4e20230
 linux/launcher-custom-recents-narrow--light.png 224bfa475043eafe93bbf1c573baf1549b38813f
-linux/launcher-custom-restart-blocked--dark.png 47d934562b817fd4bf934e91c9ce07a127545889
-linux/launcher-custom-restart-blocked--light.png e3903017c11cd0abe86e1c1ce29859cc07df53a4
-linux/launcher-custom-restart-menu--dark.png 563847cacbd387de3dee6162434e80a060ae8599
-linux/launcher-custom-restart-menu--light.png 7ea4b429233eac5c1ce34a8c3cbd8f742e7bb23e
+linux/launcher-custom-restart-blocked--dark.png f197af8dc347ba9d19f8fdad3fbc93087a44e001
+linux/launcher-custom-restart-blocked--light.png 0bf08ebec711372cb104a72090148acc6ffb3d76
+linux/launcher-custom-restart-menu--dark.png 7d360782ffc9c3a6cc703ce8b5aee34ef89d211d
+linux/launcher-custom-restart-menu--light.png f4f8ab863a8ecd1077383384a481750b277bfa65
 linux/launcher-custom-yolo-question--dark.png 9a92096eea2fa29f15d946faf2b9cb90baebd91e
 linux/launcher-custom-yolo-question--light.png 2a7701ade25a41b707f5f56f972a32497abfd025
 linux/launcher-deleted-custom-quick-launch--dark.png 784d2f7909e1cd8cf50960d5f0f92f6bedb21393

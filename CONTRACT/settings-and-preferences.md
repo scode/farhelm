@@ -60,10 +60,10 @@ error rule and its full list of best-effort exceptions are in the global part.
   shows the section or the list, with **‹ Settings** back.
 - R-7GS15: The gear always opens the Sessions section and focuses its first switch, even at phone width; trust hints
   open the agent's page at its trust switch.
-- R-9BKQW: The messages listed in detail have a button that opens Settings at the control that addresses them, or on its
-  page when that control is not there. It changes no setting, and the dialog underneath keeps its draft. When Settings
-  closes, the launcher brings those messages up to date (limits in detail). Other messages may name a setting in words
-  only.
+- R-9BKQW: The messages listed in detail have a button (a menu entry in the Restart menu) that opens Settings at the
+  control that addresses them, or on its page when that control is not there. It changes no setting, and the dialog
+  underneath keeps its draft. When Settings closes, the launcher brings those messages up to date (limits in detail).
+  Other messages may name a setting in words only.
 - R-JAXZF: When Settings closes, focus returns to where it was before Settings opened (R-DK175), if that is still
   available.
 
@@ -320,9 +320,10 @@ review
 ### R-9BKQW: Buttons that open the setting a message names
 
 The messages: the launcher's refusal after Launch for a missing Tensorlake API key or SSH key, or for a recipe whose
-sandbox size is invalid, whose disk is too small for its snapshot or whose setup details are unavailable; New sandbox's
-setup line, while a key is missing (R-DHHS2); Add host's line about a missing Tensorlake API key (R-Y8MF7); and a failed
-What's new opt-out.
+sandbox size is invalid, whose disk is too small for its snapshot or whose setup details are unavailable; Restart with's
+refusal after Restart for a custom agent that was deleted or no longer supports resumption; New sandbox's setup line,
+while a key is missing (R-DHHS2); Add host's line about a missing Tensorlake API key (R-Y8MF7); and a failed What's new
+opt-out. In the Restart menu, only lost resumption has the entry (R-3TSBX).
 
 The refusal about unavailable setup details goes away without a recheck, and the next Launch gives it again if it still
 holds; a launcher waiting behind its notice keeps it (R-G2CDR). Other settings keep their own rules: the checkout folder
@@ -337,6 +338,8 @@ test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::closing_settings
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_launcher_behind_its_notice_keeps_the_refusal_through_settings,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_setup_lines_button_lands_on_a_missing_key_only,
 test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::closing_settings_opened_from_add_host_returns_focus_where_it_was_in_add_host,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::turning_resumption_back_on_from_the_refusal_readies_restart_with,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_deleted_agents_refusal_leads_to_add_custom_agent,
 review
 
 ### R-JAXZF: Focus after Settings closes

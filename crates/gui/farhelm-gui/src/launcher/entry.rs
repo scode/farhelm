@@ -60,6 +60,7 @@ use crate::host_text::{HostSentence, HostText};
 use crate::hosts::offers::HostKind;
 use crate::prompt;
 use crate::session_list::restart;
+use crate::settings::Link;
 use crate::{layers, local_state, session};
 
 /// New's hover text, for the button that opens it: it names the shortcut in the Mac app only, since the Linux app has
@@ -339,19 +340,38 @@ pub fn restart_with_unavailable(session: &str, cx: &App) -> Option<HostSentence>
     restart_with_reason_from_catalog(row, collections)
 }
 
+/// The setting that would offer Restart with again for the session `session` (its key), for the Restart menu's entry
+/// under the greyed one (R-3TSBX). Only lost resumption has one, and only when nothing else in the row stops the
+/// restart: with another reason in front of it, turning resumption on would leave the entry as grey as before.
+pub(crate) fn restart_with_setting(session: &str, cx: &App) -> Option<Link> {
+    let store = session::current_store(cx)?;
+    let collections = store.read(cx).collections();
+    let row = collections.get::<SessionRow>(session)?;
+    if restart_with_reason(row).is_some() {
+        return None;
+    }
+    let id = custom_agent(row)?;
+    CustomRegistration::read(collections, id)
+        .restart_fix(id)
+        .filter(|link| matches!(link, Link::CustomAgentResumption(_)))
+}
+
+/// The ID of the custom agent an agent launch runs.
+fn custom_agent(row: &SessionRow) -> Option<&str> {
+    row.info
+        .launch
+        .agent_selection()
+        .and_then(|selection| selection.custom_agent.as_deref())
+}
+
 /// Stored resume support makes the session eligible to open the editor while its current registration is unread.
 /// An answered catalog can rule out opening when the entry was deleted or lost resume support.
 fn restart_with_reason_from_catalog(
     row: &SessionRow,
     collections: &Collections,
 ) -> Option<HostSentence> {
-    let id = row
-        .info
-        .launch
-        .agent_selection()
-        .and_then(|selection| selection.custom_agent.as_deref());
     restart_with_reason(row).or_else(|| {
-        let registration = CustomRegistration::read(collections, id?);
+        let registration = CustomRegistration::read(collections, custom_agent(row)?);
         if registration.is_unread() {
             return None;
         }

@@ -1298,6 +1298,10 @@ impl SettingsDialog {
                 let section = self.tensorlake_section.as_ref()?.read(cx);
                 section.create_ssh_key_focus(cx)
             }
+            Target::CustomAgentResumption => {
+                Some(self.custom_editor()?.read(cx).resumption_focus())
+            }
+            Target::CustomAgentName => Some(self.custom_editor()?.read(cx).name_focus(cx)),
             Target::LinkedRecipe => self.recipes.as_ref()?.read(cx).linked_focus(cx),
             Target::Transfer(control) => self.transfer.as_ref()?.read(cx).search_focus(control),
         }

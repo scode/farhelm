@@ -2227,7 +2227,7 @@ static SCENES: &[Scene] = &[
     },
     Scene {
         name: "launcher-custom-restart-menu",
-        size: (420., 350.),
+        size: (420., 420.),
         draw: launcher_custom_restart_menu,
         setup: launcher_custom_restart_menu_setup,
     },

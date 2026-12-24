@@ -2078,6 +2078,204 @@ fn an_unavailable_choice_stays_in_its_menu_with_its_reason(cx: &mut TestAppConte
     assert_eq!(pending(&mut fake), []);
 }
 
+/// `a`, idle and resumable, as an agent launch of the custom agent `acme-code`.
+fn acme_session() -> KeyedEntry {
+    let a = idle("a").agent_kind("custom").launch(json!({
+        "kind": "agent", "selection": {"harness": "custom", "custom_agent": "acme-code"},
+        "start": ["acme-code", "{farhelm_args}"], "resume": ["acme-code", "{conversation}", "{farhelm_args}"],
+    }));
+    offering(&a, 0, "resume", "custom")
+}
+
+/// The custom agents the helm lists: `acme-code`, resuming conversations as `resumes` says, or none.
+fn acme_listed(resumes: Option<bool>) -> CollectionState {
+    let entries: Vec<KeyedEntry> = resumes
+        .into_iter()
+        .map(|resumes| KeyedEntry {
+            key: "acme-code".into(),
+            value: json!({
+                "id": "acme-code", "display_name": "Acme Code", "command": "acme-code",
+                "supports_resumption": resumes, "supports_reporting": true,
+            }),
+        })
+        .collect();
+    let order: Vec<&str> = entries.iter().map(|entry| entry.key.as_str()).collect();
+    CollectionState {
+        collection: Collection::CustomAgents,
+        meta: meta(&order),
+        entries,
+    }
+}
+
+/// Restart's menu entry that opens a setting, and the same entry's id if Replace's menu ever drew one.
+const RESTART_SETTING: &str = "session-header-restart-options-settings";
+const REPLACE_SETTING: &str = "session-header-replace-options-settings";
+
+/// R-3TSBX: the entry says "this setting gives Restart with… back", so under any other reason, or in Replace's menu,
+/// it would send the user to change something that does not help. Specified: Restart's menu draws it for a custom agent
+/// that lost resumption, under a greyed Restart with…; not for one that resumes, for a deleted one, or for a session
+/// that already has another reason beside the lost resumption (it stored no way to resume); and Replace's menu never
+/// draws one. Each case first shows what Restart with… says of itself, so that a missing entry is the case's own doing.
+#[gpui::test]
+fn only_lost_resumption_adds_a_setting_to_restarts_menu(cx: &mut TestAppContext) {
+    let no_resume_stored = {
+        let mut row = acme_session();
+        row.value["restart_offer"] = json!("no_resume_command");
+        row.value["launch"]["resume"] = json!(null);
+        row
+    };
+    for (name, row, resumes, says, offers) in [
+        (
+            "lost resumption",
+            acme_session(),
+            Some(false),
+            "This custom agent no longer supports resuming conversations.",
+            true,
+        ),
+        (
+            "resumes",
+            acme_session(),
+            Some(true),
+            "Resume this conversation with different settings",
+            false,
+        ),
+        (
+            "deleted",
+            acme_session(),
+            None,
+            "This custom agent is no longer registered.",
+            false,
+        ),
+        (
+            "another reason",
+            no_resume_stored,
+            Some(false),
+            "This session doesn't have a way to resume",
+            false,
+        ),
+    ] {
+        let mut app = cx.new_app();
+        let mut snapshot = snapshot_of(vec![row], false);
+        snapshot.push(acme_listed(resumes));
+        let (mut fake, cx) = open_main(&mut app, snapshot);
+        pending(&mut fake);
+        test_support::click(cx, RESTART_CARET);
+        assert!(
+            drawn(cx, "session-header-restart-options-menu"),
+            "{name}: the premise"
+        );
+        let said = hover(cx, "session-header-restart-options-with").unwrap_or_default();
+        assert!(said.starts_with(says), "{name}: the premise, not {said:?}");
+        assert_eq!(drawn(cx, RESTART_SETTING), offers, "{name}");
+        if offers {
+            assert!(
+                test_support::bounds(cx, RESTART_SETTING).top()
+                    >= test_support::bounds(cx, "session-header-restart-options-with").bottom(),
+                "{name}: the entry is under Restart with…"
+            );
+        }
+        test_support::keys(cx, "escape");
+        test_support::click(cx, REPLACE_CARET);
+        assert!(
+            drawn(cx, "session-header-replace-options-menu"),
+            "{name}: the premise"
+        );
+        assert!(!drawn(cx, REPLACE_SETTING), "{name}");
+        assert_eq!(pending(&mut fake), [], "{name}");
+    }
+}
+
+/// R-3TSBX, R-TB8SP, R-9BKQW: the entry is the menu's last one, so every key that means "last" has to reach it, or a
+/// keyboard user would find the greyed Restart with… and stop there. Specified, under the Linux click rule: from
+/// Restart, Down and Down reach the entry and a third wraps to Restart; Up from there and End reach it; Up on the closed
+/// caret opens the menu on it. It is named "Open Settings → Custom agents" and its help is "Turn on session resumption
+/// for this agent". Enter closes the menu and opens that agent's page with focus on "Supports session resumption"; Escape
+/// returns focus to the caret. Under the macOS rule, where a click focuses neither the caret nor the entry, a click on
+/// the entry lands on the same control and Escape returns focus to where it was before the menu opened. Nothing is
+/// sent for the session.
+#[gpui::test]
+fn the_setting_in_restarts_menu_is_its_last_entry_and_opens_the_checkbox(cx: &mut TestAppContext) {
+    let mut snapshot = snapshot_of(vec![acme_session()], false);
+    snapshot.push(acme_listed(Some(false)));
+    let (mut fake, cx) = open_main(cx, snapshot);
+    cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
+    pending(&mut fake);
+    let plain = "session-header-restart-options-plain";
+    let with = "session-header-restart-options-with";
+    let on_the_checkbox = |cx: &mut VisualTestContext, way_in: &str| {
+        assert!(
+            !drawn(cx, "session-header-restart-options-menu"),
+            "{way_in}: the menu closed"
+        );
+        assert_eq!(
+            label_of(cx, "settings-heading").as_deref(),
+            Some("Acme Code"),
+            "{way_in}"
+        );
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some("custom-agent-resumption"),
+            "{way_in}"
+        );
+    };
+
+    test_support::click(cx, RESTART_CARET);
+    assert_eq!(focused_id(cx).as_deref(), Some(plain), "the premise");
+    for (key, target) in [
+        ("down", with),
+        ("down", RESTART_SETTING),
+        ("down", plain),
+        ("up", RESTART_SETTING),
+        ("home", plain),
+        ("end", RESTART_SETTING),
+    ] {
+        test_support::keys(cx, key);
+        assert_eq!(focused_id(cx).as_deref(), Some(target), "after {key}");
+    }
+    assert_eq!(
+        label_of(cx, RESTART_SETTING).as_deref(),
+        Some("Open Settings → Custom agents")
+    );
+    assert_eq!(
+        hover(cx, RESTART_SETTING).as_deref(),
+        Some("Turn on session resumption for this agent")
+    );
+    test_support::keys(cx, "escape");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some(RESTART_CARET),
+        "the premise"
+    );
+    test_support::keys(cx, "up");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some(RESTART_SETTING),
+        "Up opens on the last entry"
+    );
+
+    test_support::keys(cx, "enter");
+    on_the_checkbox(cx, "Enter");
+    test_support::keys(cx, "escape");
+    assert!(!any_layer(cx), "Settings closed");
+    assert_eq!(focused_id(cx).as_deref(), Some(RESTART_CARET));
+
+    cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
+    test_support::keys(cx, "tab");
+    let before = focused_id(cx);
+    assert_eq!(
+        before.as_deref(),
+        Some("session-header-replace"),
+        "the premise: focus is off the caret"
+    );
+    test_support::click(cx, RESTART_CARET);
+    test_support::click(cx, RESTART_SETTING);
+    on_the_checkbox(cx, "a click");
+    test_support::keys(cx, "escape");
+    assert!(!any_layer(cx), "Settings closed");
+    assert_eq!(focused_id(cx), before, "back to where it was");
+    assert_eq!(pending(&mut fake), []);
+}
+
 /// A failed hook on a declared command keeps both Restart actions greyed. Its reason may include right-to-left
 /// host text. Check that the drawn tooltip and each menu description isolate the error. The description passed to
 /// accessibility spells the hidden character visibly and omits the drawing-only isolate. The GPUI test driver

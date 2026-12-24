@@ -10,7 +10,7 @@ use gpui::{App, FocusHandle, Role, SharedString, Window};
 
 use super::search::Target;
 use super::tensorlake_key::Place;
-use super::{Choice, Section, TrustAgent, open_dialog};
+use super::{Choice, Section, TrustAgent, frame, open_dialog};
 use crate::components::{Button, HoverHelp, Tier};
 use crate::focus::Mark;
 use crate::hook_setup::HookAgent;
@@ -32,6 +32,10 @@ pub(crate) enum Link {
     TensorlakeKey,
     /// Create SSH key on the Tensorlake page. It is there only while Farhelm has no such key.
     TensorlakeSshKey,
+    /// "Supports session resumption" on the page of the registered agent with this ID.
+    CustomAgentResumption(String),
+    /// Display name on Add custom agent, to register an agent again.
+    AddCustomAgent,
     /// The Edit button of the recipe with this name (its name, never its label: R-MGEX3). Edit is where both a sandbox
     /// size and a disk are changed, and a stray press of it bills nothing, unlike Rebuild snapshot beside it.
     Recipe(String),
@@ -49,14 +53,25 @@ impl Link {
                 Target::TensorlakeKey(Place::Tensorlake),
             ),
             Link::TensorlakeSshKey => (Section::Tensorlake, Target::TensorlakeSshKey),
+            Link::CustomAgentResumption(id) => (
+                Section::CustomAgent(id.clone()),
+                Target::CustomAgentResumption,
+            ),
+            Link::AddCustomAgent => (Section::AddCustomAgent, Target::CustomAgentName),
             // The page itself is told which recipe ([`Self::open`]), since a target is `Copy`.
             Link::Recipe(_) => (Section::Recipes, Target::LinkedRecipe),
         }
     }
 
-    /// The words on a button that opens this link: where it leads, by the page's name in the Settings sidebar.
+    /// The words on a button that opens this link: where it leads, by the name the Settings sidebar gives it. Custom
+    /// agents' pages go by their group's heading, since the sidebar lists each agent under a name of the user's own.
     pub(crate) fn label(&self) -> String {
-        format!("Open Settings → {}", self.destination().0.label())
+        let section = self.destination().0;
+        let page = match section {
+            Section::CustomAgent(_) | Section::AddCustomAgent => frame::Group::of(&section).label(),
+            _ => section.label(),
+        };
+        format!("Open Settings → {page}")
     }
 
     /// Open Settings on this link's page and put focus on its control: at once when the control can take focus, or as
