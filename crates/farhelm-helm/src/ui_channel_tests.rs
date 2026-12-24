@@ -3646,7 +3646,7 @@ async fn recipe_places_show_a_failure_kept_only_in_the_build_registry() {
     let events = harness.manager.events();
     let revision = events.revision();
     let deletion = builds
-        .begin_delete("dev", events)
+        .begin_delete("dev", builds.import_generation(), events)
         .expect("Delete is admitted");
     assert!(events.revision() > revision);
     assert!(

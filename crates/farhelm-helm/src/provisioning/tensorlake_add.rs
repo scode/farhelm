@@ -40,6 +40,14 @@ pub(super) struct TensorlakeAddPlan {
     recovery: Option<crate::store::TensorlakeBinding>,
     recipe_name: String,
     recipe: StoredRecipe,
+    /// The configuration imports committed when Continue began. A new host's
+    /// offer is refused once another has committed (R-E9DEE).
+    ///
+    /// Setup run again on an existing sandbox (`host` is set) does not compare
+    /// it. That sandbox's row blocks every import (R-CC2S1), so one can have
+    /// committed since only if the sandbox was removed, and then the rerun is
+    /// refused because its host is gone.
+    imports_seen: u64,
     steps: PlanSteps,
     tensorlake: Tensorlake,
 }
@@ -371,6 +379,12 @@ impl ProvisioningService {
         use crate::sessions::EnvironmentConsent;
         use farhelm_proto::environment::{CreationOwnership, CreationScope};
 
+        // Noted before anything is read, starting with the custom agent whose
+        // command the next line compiles. A configuration import only checks
+        // that nobody holds the lock taken below, without taking it, so one
+        // can commit during any read before the row is registered. The count
+        // is compared once the row exists (R-DRTZS).
+        let imports_seen = state.recipe_builds().import_generation();
         request.prepare_sandbox_launch(&state.store).await?;
         let request = request.with_environment_target(farhelm_proto::LaunchTarget::Environment {
             recipe: recipe.clone(),
@@ -388,10 +402,6 @@ impl ProvisioningService {
                 "This recipe is being deleted. Choose another recipe.",
             ));
         }
-        // A configuration import only checks that nobody holds the lock above;
-        // it does not take it. One can therefore commit between this read and
-        // the registration below, which is where this count is compared.
-        let imports_seen = state.recipe_builds().import_generation();
         let (definition, saved) = self
             .store
             .tensorlake_recipe_row(&recipe)
@@ -788,6 +798,9 @@ impl ProvisioningService {
         request: ProbeRequest,
         tensorlake: Tensorlake,
     ) -> anyhow::Result<ProbeResponse> {
+        // Noted before the wait for a slot and the first read, so an import
+        // that commits at any point after Continue is seen by the answer.
+        let imports_seen = tensorlake.builds().import_generation();
         let _slot = self
             .plan_slots
             .acquire()
@@ -981,6 +994,7 @@ impl ProvisioningService {
             recovery,
             recipe_name,
             recipe,
+            imports_seen,
             steps,
             tensorlake,
         };
@@ -1052,8 +1066,10 @@ impl ProvisioningService {
                 host
             }
             None => {
-                // Catalog edits do not rewrite this offer. Deletion does
-                // revoke it, including while cleanup still holds the row.
+                // Recipe edits do not rewrite this offer. Two things revoke
+                // it: deleting the recipe, including while cleanup still holds
+                // its row, and a configuration import (R-E9DEE), which is
+                // checked once the host's row exists.
                 if plan.tensorlake.builds().is_deleting(&plan.recipe_name) {
                     return Err(refused(
                         "This recipe is being deleted. Choose another recipe.",
@@ -1086,6 +1102,14 @@ impl ProvisioningService {
                 };
                 let host = self.store.register_tensorlake_host(new_host).await?;
                 let reconciled = async {
+                    // The recipe now under this name can be another
+                    // installation's, and the build would be recorded on it.
+                    // Checked with the row in place, because only the row
+                    // keeps a later import from committing (R-CC2S1).
+                    plan.tensorlake
+                        .builds()
+                        .registry()
+                        .ensure_not_imported(plan.imports_seen)?;
                     // Deletion may have won while confirmation was open.
                     // Check after insertion: from this point the recipe's
                     // transactional host-use check prevents its deletion.

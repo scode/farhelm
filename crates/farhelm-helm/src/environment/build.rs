@@ -2,7 +2,7 @@
 //! independent snapshot jobs and a job at each container host. Delete closes
 //! admission across all of them before either provider looks for work to cancel.
 //! A configuration import closes it for the whole catalog, and refuses work
-//! that began reading its recipe and keys before the import committed.
+//! that began before the import committed (R-DRTZS).
 //!
 //! The registry mutex protects admission and the live progress channels. It
 //! never spans provider I/O. Separate async locks protect each source through
@@ -63,12 +63,14 @@ pub(crate) struct Registry {
     importing: bool,
     /// How many configuration imports have committed in this process.
     ///
-    /// `importing` alone cannot protect a job's inputs. Admission reads the
-    /// recipe, the API key and SSH access before it takes this lock to
-    /// register the job, and a whole import can start, commit and reopen
-    /// admission during those reads. Admission notes this count before its
-    /// first read and compares it when it registers the job
-    /// ([`Self::ensure_not_imported`]). Only a commit advances it
+    /// `importing` alone cannot protect what work was given to act on. A job
+    /// reads the recipe, the API key and SSH access before it takes this lock
+    /// to register, and a whole import can start, commit and reopen admission
+    /// during those reads. The same goes for a recipe Delete's early checks,
+    /// a launch's reads, and an Add sandbox offer, which can wait for its
+    /// answer for minutes. Each notes this count before its first read and
+    /// compares it when it registers ([`Self::ensure_not_imported`]); R-DRTZS
+    /// says which work that is. Only a commit advances it
     /// ([`ConfigImportAdmission::clear_unrecorded_failures`]): a refused
     /// import replaced nothing, so it must not refuse the work it overlapped.
     import_generation: u64,
@@ -81,23 +83,28 @@ impl Registry {
         self.deleting.contains(name)
     }
 
-    /// The count to note before reading anything a job will run with, for
-    /// [`Self::ensure_not_imported`] to compare once those reads are done.
+    /// The count to note before reading anything the work will act on, for
+    /// [`Self::ensure_not_imported`] to compare when the work registers.
     pub(crate) fn import_generation(&self) -> u64 {
         self.import_generation
     }
 
     /// Refuse work while a configuration import holds the catalog, or when one
     /// has committed since `since` was noted: what the caller read after that
-    /// may be the replaced recipe, or an API key the import cleared (R-DRTZS).
+    /// may be the replaced recipe or custom agent, or an API key the import
+    /// cleared (R-DRTZS).
     ///
-    /// Call it under the same lock that registers the job. It carries the
-    /// conflict kind, so a route answers 409 rather than an internal error.
+    /// No import may start between this check and the work's registration.
+    /// Work kept in this registry checks under the same lock that registers
+    /// it. Work that registers an environment host checks after inserting its
+    /// row, because that row blocks every later import (R-CC2S1). The error
+    /// carries the conflict kind, so a route answers 409 rather than an
+    /// internal error.
     pub(crate) fn ensure_not_imported(&self, since: u64) -> anyhow::Result<()> {
         if self.importing || self.import_generation != since {
             return Err(anyhow::Error::new(crate::SupervisorError::helm(
                 farhelm_proto::ErrorKind::Conflict,
-                CONFIG_IMPORT_IN_PROGRESS.into(),
+                CONFIG_IMPORT_OVERLAP.into(),
             )));
         }
         Ok(())
@@ -142,20 +149,23 @@ impl Drop for PodmanJobAdmission {
     }
 }
 
-/// What a refusal because of a configuration import says, wherever a build,
-/// preparation, place job or Delete meets one. The import holds its barrier
-/// only for its own transaction, so trying again shortly is the right advice.
-/// Work that overlapped an import which has just finished gets the same words
-/// ([`Registry::ensure_not_imported`]): trying again is right there too.
-pub(crate) const CONFIG_IMPORT_IN_PROGRESS: &str =
-    "a configuration import is replacing this Farhelm's configuration; try again when it finishes";
+/// What every refusal because of a configuration import says (R-DRTZS).
+///
+/// The words have to be true both while an import runs and long after it
+/// finished: a build meets an import that is still running, while an Add
+/// sandbox question can be answered minutes after one committed. So they tell
+/// nobody to wait for an import that may be over. The maintainer chose them.
+pub(crate) const CONFIG_IMPORT_OVERLAP: &str =
+    "this overlapped with a configuration import; try again once the import has finished";
 
 /// Admission can fail before any provider has seen the request.
 #[derive(Debug)]
 pub(crate) enum DeleteAdmissionRefusal {
     /// Another delete of the same recipe is running.
     Deleting,
-    /// A configuration import is replacing the recipe catalog right now.
+    /// A configuration import holds the recipe catalog, or committed after
+    /// this delete was requested, so the recipe now under that name may not be
+    /// the one the user meant (R-DRTZS).
     ConfigImport,
 }
 
@@ -338,15 +348,20 @@ impl RecipeBuilds {
     }
 
     /// Admission is shared by every provider, before any cleanup observes work.
+    ///
+    /// `imports_seen` is the [`Registry::import_generation`] the caller noted
+    /// when the Delete was requested. An import committed since then refuses
+    /// it, in the same hold of the lock that would mark the recipe as deleting.
     pub(crate) fn begin_delete(
         self: &Arc<Self>,
         name: &str,
+        imports_seen: u64,
         events: &FleetEvents,
     ) -> Result<DeleteGuard, DeleteAdmissionRefusal> {
         let mut registry = self.registry();
-        if registry.importing {
-            return Err(DeleteAdmissionRefusal::ConfigImport);
-        }
+        registry
+            .ensure_not_imported(imports_seen)
+            .map_err(|_| DeleteAdmissionRefusal::ConfigImport)?;
         if !registry.deleting.insert(name.to_owned()) {
             return Err(DeleteAdmissionRefusal::Deleting);
         }
@@ -902,8 +917,9 @@ impl ConfigImportAdmission {
     /// host ID; after an import both name another installation's recipes and
     /// hosts, so a kept failure would show against an imported recipe that
     /// never ran there (R-88QNM). Advancing the import generation does the
-    /// same for work still on its way to admission: it read the old catalog,
-    /// so it is refused when it arrives ([`Registry::ensure_not_imported`]).
+    /// same for work that began before the commit and has not registered yet,
+    /// down to an Add sandbox offer still waiting for its answer: it is
+    /// refused when it registers ([`Registry::ensure_not_imported`]).
     pub(crate) fn clear_unrecorded_failures(&self) {
         let mut registry = self.builds.registry();
         registry.podman_failures.clear();

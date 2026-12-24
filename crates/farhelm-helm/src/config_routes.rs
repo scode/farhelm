@@ -423,8 +423,8 @@ async fn import_bundle(
         "configuration imported"
     );
     // First, so that nothing that goes wrong below can reopen recipe admission
-    // without it. This is also what refuses a build that read the old recipe
-    // or API key before the commit and has not registered yet (R-DRTZS).
+    // without it. This is also what refuses work that began before the commit
+    // and has not registered yet, open Add sandbox offers included (R-DRTZS).
     if let Some(recipes) = &recipes {
         recipes.clear_unrecorded_failures();
     }

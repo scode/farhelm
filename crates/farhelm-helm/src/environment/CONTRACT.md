@@ -1078,9 +1078,9 @@ enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_recipe_in
 
 The body is `RecipeInUse` in `farhelm-proto`: each host's id and display name, in registry order. It is never cut short,
 since the user has to delete every one. The marker (`HelmMarker::RecipeInUse`) tells it apart from the route's other
-409s: a capture to confirm, cleanup that failed, a Delete already running, a configuration import in progress. The early
-check refuses before anything is cancelled or cleaned up (R-469ZQ). A refusal at the final check can follow finished
-cleanup.
+409s: a capture to confirm, cleanup that failed, a Delete already running, a configuration import that holds recipe
+admission closed or that committed while the Delete was being admitted (R-DRTZS). The early check refuses before
+anything is cancelled or cleaned up (R-469ZQ). A refusal at the final check can follow finished cleanup.
 
 enforced_by: test:crates/farhelm-helm/src/environment/recipes_tests.rs::refusals_map_to_statuses,
 test:crates/farhelm-helm/src/environment/recipes_tests.rs::recipe_delete_waits_for_registration_before_checking_for_users,

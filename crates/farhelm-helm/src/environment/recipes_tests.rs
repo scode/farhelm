@@ -1038,6 +1038,71 @@ async fn recipe_delete_waits_for_registration_before_checking_for_users() {
     );
 }
 
+/// Spec: a recipe Delete that is still in its early checks when a
+/// configuration import commits is refused with 409 in the import's words. The
+/// recipe now under that name stays, with the snapshot it records, and no
+/// cleanup starts. A Delete overlapped only by a refused import goes ahead.
+///
+/// Why: the import may have put another installation's recipe under the name,
+/// which is not the one the user asked to delete. The Delete looks normal from
+/// there on, because the import has reopened admission by the time it arrives.
+#[farhelm_testtrace::test]
+async fn an_import_committed_while_a_delete_is_checked_refuses_the_delete() {
+    use crate::environment::build::{CONFIG_IMPORT_OVERLAP, with_import_during};
+    let harness = helm().await;
+    let builds = harness.state.recipe_builds();
+    for name in ["kept", "gone"] {
+        tests_support::create(&harness.store, name).await;
+    }
+    // Something for a cleanup to work on: one that started would answer for
+    // this snapshot instead of the import.
+    harness
+        .store
+        .update_tensorlake_recipe_state("kept", |_, state| {
+            state.snapshot = Some(crate::tensorlake::build::BuiltSnapshot {
+                id: "kept-snapshot".into(),
+                ..Default::default()
+            });
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let delete = |name: &str| {
+        delete_recipe_owned(
+            Arc::clone(&harness.state),
+            name.into(),
+            RecipeDeleteQuery {
+                forget_missing_captures: false,
+            },
+        )
+    };
+
+    let refused = with_import_during(builds, true, delete("kept")).await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    let body = axum::body::to_bytes(refused.into_body(), 4096)
+        .await
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&body), CONFIG_IMPORT_OVERLAP);
+    let (_, state) = harness
+        .store
+        .tensorlake_recipe_row("kept")
+        .await
+        .unwrap()
+        .expect("the recipe stays");
+    assert_eq!(state.snapshot.unwrap().id, "kept-snapshot");
+
+    let deleted = with_import_during(builds, false, delete("gone")).await;
+    assert_eq!(deleted.status(), StatusCode::OK);
+    assert!(
+        harness
+            .store
+            .tensorlake_recipe_row("gone")
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
 /// Spec: a label can be set, repeated on another recipe, changed and cleared
 /// (blank, or left out of the save) through the ordinary routes, trimmed on
 /// the way in. A save that changes only the label leaves the build state and

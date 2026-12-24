@@ -1025,7 +1025,11 @@ async fn unresolved_commit_absence_retains_ownership_until_positive_identity() {
     let guard = provider
         .0
         .builds
-        .begin_delete("dev", &crate::feed::FleetEvents::new())
+        .begin_delete(
+            "dev",
+            provider.0.builds.import_generation(),
+            &crate::feed::FleetEvents::new(),
+        )
         .unwrap();
     let guard = guard.with_missing_capture_consent(true);
     let helm = provider.tag().await.unwrap();
@@ -1519,7 +1523,11 @@ async fn shared_admission_joins_lazy_work_and_deletion_waits_for_its_boundary() 
             )
             .is_err()
     );
-    let guard = Arc::new(builds.begin_delete("dev", &events).unwrap());
+    let guard = Arc::new(
+        builds
+            .begin_delete("dev", builds.import_generation(), &events)
+            .unwrap(),
+    );
     assert!(builds.lock_podman_use("dev", place).await.is_err());
     assert!(
         builds

@@ -174,8 +174,10 @@ bound, counted from the handler's start.
 - R-H5QMQ: `POST /api/hosts/probe` accepts `tensorlake` and `tensorlake-host` targets, which refuse remote path
   overrides and `new_entry`.
 - R-E9DEE: A Tensorlake probe checks key, recipe and alias locally and freezes recipe, size and sandbox name in a
-  bounded one-use plan covering ownership and permitted billed work, with no API call; it may create Farhelm's SSH key
-  when missing, under R-XJC7V's condition that the UI says so.
+  bounded one-use plan covering ownership and permitted billed work, with no API call. Recipe edits leave the plan
+  usable, but a new host's plan is refused if a configuration import committed after its probe began, or holds recipe
+  admission closed when the host is registered (R-DRTZS). The probe may create Farhelm's SSH key when missing, under
+  R-XJC7V's condition that the UI says so.
 - R-BQNDA: The `tensorlake-provisionable` reply carries the confirmation and the step descriptions later used for
   progress.
 - R-DMA03: Confirming writes the host row before any billed work, then uses the host provisioning lock and the
@@ -406,8 +408,10 @@ review
 
 A probe checks the saved API key, the recipe and the alias locally, and freezes the recipe definition, size and
 generated sandbox name in a bounded, one-use outer plan. Consumption checks eligibility against current facts, keeps the
-frozen definition despite later edits, and honors the recorded host’s recovery facts. It makes no Tensorlake API call,
-so Continue is free of billing.
+frozen definition despite later edits, and honors the recorded host’s recovery facts. For a new host it is refused when
+a configuration import committed after the probe began, or holds recipe admission closed when the host is registered
+(R-DRTZS): the recipe now under that name can be another installation's, and the build would be recorded on it. A new
+probe offers the current recipe. It makes no Tensorlake API call, so Continue is free of billing.
 
 Beyond R-XJC7V (the key is generated only when the user asks for it): an explicit probe counts as asking, so it ensures
 Farhelm's SSH key exists, generating a missing one before any billed work, provided the UI tells the user that it does.
@@ -418,7 +422,9 @@ is missing.
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::setup_rechecks_the_key_before_registration,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_cleanup_excludes_add_registration,
-test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::tensorlake_probe_is_free_and_validates_outer_fields
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::tensorlake_probe_is_free_and_validates_outer_fields,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::an_import_committed_while_an_add_is_offered_refuses_the_answer,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::an_import_committed_while_an_add_is_probed_refuses_the_skipped_answer
 
 ### R-BQNDA: The provisionable reply
 

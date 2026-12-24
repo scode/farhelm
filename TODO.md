@@ -48,15 +48,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Close remaining configuration-import generation-guard gaps on Add sandbox offers, recipe Delete, and custom-agent
-  launches.** Three small gaps remain outside the recipe-build import counter: an Add host sandbox offer can outlive a
-  configuration import and build from the pre-import recipe (and record its snapshot on an imported recipe of the same
-  name; also queued in `review_feedback_queue/trailing-add-sandbox-answer-survives-import.md`), a recipe Delete that
-  passed its initial check right before an import commits can delete an imported recipe of the same name, and launching
-  a custom agent in a new sandbox or container reads the custom agent definition just before recording the import
-  counter. Close these together (settling whether open Add sandbox offers should be discarded on import). From plan
-  `config-import-recipe-build-generation`. Plan: `plans/queue/config-import-remaining-guards.md`.
-
 - **Adjust the refusal message when a link click arrives before its preview was shown whole.** Clicking a link whose
   destination preview was covered by an approval card or clicked a frame too early currently shows
   `"Can't open link: the full link preview isn't visible. Enlarge the window and hover again."` Enlarging the window

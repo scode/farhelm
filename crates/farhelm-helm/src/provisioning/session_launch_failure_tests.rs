@@ -234,11 +234,13 @@ impl Fixture {
     /// Retry through ordinary global deletion admission and both actual
     /// providers; no test erases ownership directly to manufacture cleanup.
     pub(crate) async fn clean_recipe(&self) -> anyhow::Result<()> {
-        let guard = self
-            .harness
-            .state
-            .recipe_builds()
-            .begin_delete("dev", self.harness.manager.events())
+        let builds = self.harness.state.recipe_builds();
+        let guard = builds
+            .begin_delete(
+                "dev",
+                builds.import_generation(),
+                self.harness.manager.events(),
+            )
             .map_err(|error| anyhow::anyhow!("{error:?}"))?;
         self.harness
             .manager
@@ -452,6 +454,42 @@ async fn cold_container_launch_success_establishes_real_task_and_session_premise
     f.commands.assert_ownership_accounted().await;
 }
 
+/// Start a user's launch of `request` in a new container with a whole import
+/// committed during its first store read, and check that it is refused as a
+/// conflict in the import's words, leaves no environment row and sends the
+/// container host nothing.
+async fn assert_import_refuses_launch(f: &Fixture, request: serde_json::Value) {
+    let sent = f.commands.phases();
+    let launch = f.service.clone().start_session_environment(
+        f.harness.state.clone(),
+        "dev".into(),
+        farhelm_proto::Place::PodmanHost(f.place),
+        serde_json::from_value(request).unwrap(),
+        None,
+        crate::sessions::EnvironmentConsent::Unconfirmed,
+    );
+    let refused = crate::environment::build::with_import_during(
+        f.harness.state.recipe_builds(),
+        true,
+        launch,
+    )
+    .await
+    .map(|_| ())
+    .expect_err("the launch read what the import replaced");
+    assert_eq!(
+        crate::error_kind(&refused),
+        farhelm_proto::ErrorKind::Conflict,
+        "{refused:#}"
+    );
+    assert_eq!(
+        refused.to_string(),
+        crate::environment::build::CONFIG_IMPORT_OVERLAP
+    );
+    let rows = f.store.list_hosts().await.unwrap();
+    assert!(rows.iter().all(|row| row.podman.is_none()), "{rows:?}");
+    assert_eq!(f.commands.phases(), sent);
+}
+
 /// Spec: a launch that reads its recipe before a configuration import commits
 /// and registers its environment afterwards is refused as a conflict, removes
 /// the environment it registered and sends the container host nothing.
@@ -463,34 +501,39 @@ async fn cold_container_launch_success_establishes_real_task_and_session_premise
 #[farhelm_testtrace::test]
 async fn an_import_committed_while_a_launch_reads_its_recipe_refuses_the_launch() {
     let f = Fixture::new().await;
-    let sent = f.commands.phases();
-    let launch = f.service.clone().start_session_environment(
-        f.harness.state.clone(),
-        "dev".into(),
-        farhelm_proto::Place::PodmanHost(f.place),
-        serde_json::from_value(serde_json::json!({
-            "cwd":"~","command":{"command":"true","yolo":false}
-        }))
-        .unwrap(),
-        None,
-        crate::sessions::EnvironmentConsent::Unconfirmed,
-    );
-    let refused = crate::environment::build::with_import_during(
-        f.harness.state.recipe_builds(),
-        true,
-        launch,
+    // A plain command needs nothing from the store, so the first read this
+    // launch makes is the recipe's.
+    assert_import_refuses_launch(
+        &f,
+        serde_json::json!({"cwd":"~","command":{"command":"true","yolo":false}}),
     )
-    .await
-    .map(|_| ())
-    .expect_err("the launch read the recipe the import replaced");
-    assert_eq!(
-        crate::error_kind(&refused),
-        farhelm_proto::ErrorKind::Conflict,
-        "{refused:#}"
-    );
-    let rows = f.store.list_hosts().await.unwrap();
-    assert!(rows.iter().all(|row| row.podman.is_none()), "{rows:?}");
-    assert_eq!(f.commands.phases(), sent);
+    .await;
+}
+
+/// Spec: the same launch of a custom agent is refused when the import commits
+/// while the agent's definition is being read, which comes before the recipe.
+///
+/// Why: the launch keeps the command that read returned. The recipe it reads
+/// afterwards is the imported one, so without a count noted before the first
+/// read nothing would look wrong, and the session would run the command of the
+/// custom agent the import replaced.
+#[farhelm_testtrace::test]
+async fn an_import_committed_while_a_launch_reads_its_custom_agent_refuses_the_launch() {
+    let f = Fixture::new().await;
+    let agent: farhelm_proto::custom_agents::CustomAgent =
+        serde_json::from_value(serde_json::json!({
+            "id": "acme-code", "display_name": "Acme Code", "command": "~/bin/acme",
+            "supports_reporting": false, "supports_resumption": false,
+        }))
+        .unwrap();
+    f.store.save_custom_agent(&agent, true).await.unwrap();
+    assert_import_refuses_launch(
+        &f,
+        serde_json::json!({
+            "cwd":"~","launch":{"harness":"custom","custom_agent":"acme-code"}
+        }),
+    )
+    .await;
 }
 
 /// A cold container launch's progress says R-778KG's container words:

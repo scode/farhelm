@@ -2783,7 +2783,8 @@ async fn a_configuration_import_closes_recipe_admission_until_it_ends() {
         Err(StartRefusal::ConfigImport)
     ));
     assert!(matches!(
-        f.builds.begin_delete(RECIPE, &f.events),
+        f.builds
+            .begin_delete(RECIPE, f.builds.import_generation(), &f.events),
         Err(crate::environment::build::DeleteAdmissionRefusal::ConfigImport)
     ));
     assert_eq!(

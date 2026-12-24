@@ -38,3 +38,7 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-21 (R-327ED) In `launcher-recipe-build`, the maintainer approved offering Build in the launcher as long as a
   stale press never buys a rebuild. The helm decides that at admission, because the launcher's view can lag a build
   Settings has just finished.
+- 2026-12-23 (R-E9DEE, R-DRTZS) In `config-import-remaining-guards`, the maintainer decided that a configuration import
+  which commits after Continue began makes a new host's open Add sandbox offer unusable, answered or skipped. Before,
+  the offer kept its recipe across an import, so it could build the replaced recipe and record the snapshot on an
+  imported one of the same name. The 2026-12-21 decision above still stands: recipe edits do not discard an offer.
