@@ -37,6 +37,12 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Add experimental Codex (Farhelm) with the host's existing sign-in.** Follow the
+  [implementation sequence](efforts/direct-agent-experience.md#codex-implementation-sequence) through one complete
+  conversation. Include steering, explicit queueing, supported decisions, safe refusals, linked child activity,
+  interruption, reattachment, clear and Restart. Keep terminal Codex unchanged. Expose the choice only after the launch
+  and recovery checks pass. Effort: `efforts/direct-agent-experience.md`.
+
 - **Adapt reply table widths as complete rows arrive.** Follow the
   [sizing brief](efforts/direct-agent-experience.md#adaptive-table-widths). Use spare space first, move columns only for
   a material improvement while streaming and always choose the final layout when the table closes. Keep the reader's
