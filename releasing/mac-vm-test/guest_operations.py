@@ -29,6 +29,7 @@ from checkpoint_contract import (ANNOUNCEMENTS_TEST_PATH, REMOTE_MAC_PASS, SIDES
                                  available_operations, fixed_operations, host_identity,
                                  prerequisite_checks, require_applicable_operation,
                                  require_remote_host_start, require_reopen_transition)
+import guest_inference
 from guest_ui import NativeUI, tool_definition, wait_running
 from window_geometry import calibrate, select_frame
 
@@ -651,15 +652,9 @@ exists is an ordinary answer (False), not a failed command.
                 # This peer runs only a plain-command session. Its authenticated
                 # SSH and launchd readiness were already proved at preparation.
                 return result
-            remote = self.ssh('''from pathlib import Path
-import subprocess,json,stat,os
-p=Path.home()/'.codex/auth.json'
-s=p.lstat()
-assert stat.S_ISREG(s.st_mode) and s.st_mode & 0o777 == 0o600 and s.st_uid==os.getuid()
-r=subprocess.run(['codex','--version'],capture_output=True,text=True,timeout=20)
-assert r.returncode==0
-print(json.dumps(dict(cli=r.stdout.strip(),authentication_metadata='private regular file owned by guest')))
-''')
+            # The peer has its own capability. Send only the check over SSH
+            # so its configuration never crosses into Mac evidence.
+            remote = self.ssh(inspect.getsource(guest_inference) + '\nlinux_probe()\n')
             result['linux'] = remote
             return result
         if operation == 'prior_receipts':

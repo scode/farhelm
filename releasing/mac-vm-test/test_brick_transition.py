@@ -31,7 +31,7 @@ class Transition(unittest.TestCase):
         self.addCleanup(operator.doCleanups)
         operator.setUp()
         self.operator = operator
-        self.enterContext(patch('brick_test.copy_credentials'))
+        self.connect = self.enterContext(patch('inference.connect'))
         self.owner = self.enterContext(ExitStack())
         self.lease = self.owner.enter_context(run.tester_owner())
         with run.locked():
@@ -64,6 +64,16 @@ class Transition(unittest.TestCase):
         """Use the same foreground entry point as the CLI."""
         brick_transition.serve(self.flow, self.args, time.time())
 
+    def test_dropped_inference_prevents_installer_handoff(self):
+        """Loss during the transition must stop staging without abandoning the new Tart children."""
+        with patch('inference.live', return_value=False), self.assertRaisesRegex(Refused, 'tunnel lost'):
+            self.advance()
+        self.supervise.assert_called_once()
+        self.assertEqual(len(self.supervise.call_args.args[0]), 2)
+        self.assertEqual(self.operator.actions, ['stage', 'export'])
+        with self.flow.locked():
+            self.assertNotIn('pending_task', self.flow.selected(INSTALLER))
+
     def test_stopped_reply_to_next_owned_assignment(self):
         """Show the new ID before blocking on supervision. Output loss cannot authorize another ask."""
         run = self.flow
@@ -83,6 +93,8 @@ class Transition(unittest.TestCase):
                 self.assertEqual(len(children), 2)
                 self.assertEqual([child.poll() for child in children], [None, None])
                 require_owner(run)
+                self.connect.return_value.__enter__.assert_called_once()
+                self.connect.return_value.__exit__.assert_not_called()
                 task = run.selected(INSTALLER)['pending_task']
                 self.assertIn(task['assignment'], self.output.getvalue())
                 self.assertNotIn('p2-feedback-send', task['checks'])
@@ -93,6 +105,7 @@ class Transition(unittest.TestCase):
         self.supervise.side_effect = wait
         self.advance()
         self.supervise.assert_called_once()
+        self.connect.return_value.__exit__.assert_called_once()
         self.assertEqual(self.operator.actions, ['stage', 'export', 'stage'])
         with run.tester_owner(INSTALLER):
             pass

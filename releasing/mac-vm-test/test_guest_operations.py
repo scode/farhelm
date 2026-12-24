@@ -272,6 +272,19 @@ database reads as no session ids rather than failing.
         with self.assertRaisesRegex(RuntimeError, 'job state is unavailable'):
             snapshot(home, mock.Mock(side_effect=[reply(0, 'domain'), reply(113, stderr='Permission denied\n')]), uid=501)
 
+    def test_linux_preflight_runs_the_catalog_probe_on_the_peer(self):
+        """The Mac's own relay cannot establish Linux readiness. Send the probe to the pinned peer."""
+        self.value['check_id'] = 'native-preflight'
+        operations = self.operations()
+        receipt = {'stdout': '{"relay_catalog":true}'}
+        with mock.patch.object(operations, 'command', side_effect=[{'stdout': '1'}, {}, receipt]) as calls:
+            self.assertEqual(operations.perform('prerequisites')['linux'], receipt)
+        peer = calls.call_args
+        self.assertEqual(peer.args[0][-3:], ['fixture-peer', '/usr/bin/python3', '-'])
+        source = peer.kwargs['data']
+        self.assertTrue(source.endswith(b'\nlinux_probe()\n'))
+        compile(source, '<peer>', 'exec')
+
     def test_remote_mac_uses_prepared_ssh_python_without_linux_preflight(self):
         """A headless Mac peer needs neither Codex credentials nor Linux-only process or Finder probes."""
         self.value['pass_id'] = REMOTE_MAC_PASS

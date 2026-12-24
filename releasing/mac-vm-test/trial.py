@@ -8,6 +8,7 @@ checkpoint into the release tester or issues a release verdict.
 import argparse
 import hashlib
 import json
+import inference
 import sys
 import time
 import uuid
@@ -368,6 +369,7 @@ def transition(run, args):
         if pending or entry['tasks'] or entry.get('in_flight') or entry['observations']:
             raise Refused('assignment already started')
         lifecycle.require_owner(run)
+        inference.require_live(run, pair, entry)
         task = entry['pending_task'] = dict(id=SCENARIOS[pair] + '-' + uuid.uuid4().hex[:8], started=time.time())
         run.save()
         stage = transfer(run, pair, 'stage')
@@ -375,6 +377,7 @@ def transition(run, args):
             raise Refused('staging failed, collect diagnostics')
         verify_stage(run, pair, stage['observations'])
         lifecycle.require_owner(run)
+        inference.require_live(run, pair, entry)
         task['assignment'] = assignment(run, pair, task['id'])
         run.save()
         return task['assignment']

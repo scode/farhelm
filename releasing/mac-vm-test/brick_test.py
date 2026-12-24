@@ -27,6 +27,7 @@ import uuid
 
 import brick_pool
 import brick_timing
+import inference
 import update_path as discovery
 
 from control import Control, Refused, atomic_json
@@ -38,7 +39,7 @@ from verify_release import require_comment
 from window_geometry import image_metadata, select_frame
 from guest_tester import (execution_calls, native_events, native_image_digests, request as tester_request,
                           RESULT_STATES, routing_fallback)
-from guest_workflow import (copy_credentials, execute as execute_guest, cancel as cancel_guest, require_setup,
+from guest_workflow import (execute as execute_guest, cancel as cancel_guest, require_setup,
                             source_url, task_for, Unavailable, CheckStopped, CleanupPending)
 from checkpoint_contract import (REMOTE_MAC_PASS, prerequisite_checks, reopen_quit_call, reopen_transition_ref,
                                  require_reopen_transition, turn_timeout)
@@ -81,7 +82,7 @@ def close_restored_chatgpt(control):
         return
     try:
         control.mutate(['exec', control.owned('mac'), '/bin/kill', '-TERM', str(pids[0])],
-                       'Request ChatGPT desktop exit in the Skydive guest before copying credentials.')
+                       'Request ChatGPT desktop exit in the Skydive guest before configuring inference.')
     except subprocess.CalledProcessError:
         # The app can exit between ps and the signal. The journal retains
         # the failed attempt. The operator handles any remaining window.
@@ -677,6 +678,7 @@ claims no guests and does not read or alter the persisted workflow.
         self.disk_usage = disk_usage
         self.connector = connector
         self.volume_id = volume_id
+        self.inference = contextlib.ExitStack()
         self.tester = tester
         self.pause = pause
         self.clock = clock
@@ -833,6 +835,8 @@ P0 scheduling and scope are checked before budget probes or clone mutations.
             raise Refused('product fixtures require the normal Mac desktop start')
         if self.skydive:
             self.require_operator_setup(feedback=self.in_scope('P2'))
+        elif self.data.get('gui_backend') == 'guest-native':
+            require_setup(self.profile)
         if self.data['plan'] and self.data['plan'].get('p0_sequence'):
             self.require_priority(pass_id)
         if entry['phase'] != 'pending':
@@ -879,12 +883,25 @@ P0 scheduling and scope are checked before budget probes or clone mutations.
                              input=(HERE / 'continuity.py').read_bytes())
                 if self.skydive:
                     close_restored_chatgpt(c)
-                    # The operator sees only the public window name and pinned alias.
-                    # Only pairs launching real agents need a copy of the login.
-                    if pass_id == 'p0-installer-upgrade' or entry['priority'] == 'bonus':
-                        destinations = ('mac', 'linux') if pass_id == 'p0-installer-upgrade' else ('mac',)
-                        copy_credentials(c, self.require_operator_setup(), roles=destinations)
                     entry.update(guests=c.data['vms'], ssh=c.data['ssh'])
+                # Only the foreground owner can keep inference alive through
+                # separate test invocations, operator replies and app restarts.
+                # A warm reservation never gets a provider or a tunnel.
+                backend = self.data.get('gui_backend')
+                destinations = ()
+                if backend == 'guest-native':
+                    destinations = ('mac',) if peer_role == 'remote-mac' else ('mac', 'linux')
+                elif self.skydive or self.data['kind'] == 'operator-trial':
+                    if pass_id == 'p0-installer-upgrade':
+                        destinations = ('mac', 'linux')
+                    elif entry['priority'] == 'bonus':
+                        destinations = ('mac',)
+                if destinations:
+                    config = require_setup(self.profile, native=not self.skydive)
+                    with brick_timing.phase(self, 'inference', pass_id):
+                        self.inference.enter_context(inference.connect(
+                            c, config, destinations, self.profile.values['linux_user']))
+                    entry['inference_roles'] = list(destinations)
             entry['phase'] = 'ready'
             self.save()
             self.note('decision', f'Pass `{pass_id}` has command readiness and verified guest SSH; GUI checks remain required.')
@@ -1183,16 +1200,9 @@ actions or failed cleanup.
             with c.locked():
                 if any(c.state(role)['State'] != 'running' for role in pass_roles(pass_id)):
                     raise Refused('both owned guests must be running before testing')
-                if not entry.get('credentials_injected'):
-                    roles = ('mac',) if pass_id == REMOTE_MAC_PASS else ('mac', 'linux')
-                    copy_credentials(c, config, roles)
-                    entry['credentials_injected'] = True
                 guest_home = c.command('exec', c.owned('mac'), config['settings']['python'], '-c',
                                        'from pathlib import Path; print(Path.home())', capture_output=True).stdout.decode().strip()
                 ssh = dict(c.data['ssh'])
-            with self.locked():
-                self.selected(pass_id)['credentials_injected'] = True
-                self.save()
             context.update(ssh=ssh, pass_directory=guest_home + '/farhelm-brick-test/' + self.data['run_id'] + '/' + pass_id)
             context.update(source_checkout=context['pass_directory'] + '/source',
                            signed_inputs=context['pass_directory'] + '/signed-inputs',
@@ -1200,7 +1210,7 @@ actions or failed cleanup.
                            agents=self.profile.values['agents'],
                            managed_operations=True)
             source_files = {name: (HERE / name).read_text() for name in
-                            ('guest_tester.py', 'guest_operations.py', 'guest_ui.py', 'checkpoint_contract.py',
+                            ('guest_tester.py', 'guest_operations.py', 'guest_inference.py', 'guest_ui.py', 'checkpoint_contract.py',
                              'window_geometry.py', 'window_geometry.swift', 'fixture_probe.py', 'verify_release.py',
                              'continuity.py', 'RECIPE.md', 'OPERATIONS.md')}
             with self.locked():
@@ -1225,6 +1235,7 @@ actions or failed cleanup.
                     # made while an earlier turn ran fences the later ones.
                     if not self.in_scope(priority):
                         continue
+                    inference.require_live(self, pass_id, entry)
                     is_feedback = check_id == 'p2-feedback-send'
                     if check_id != 'native-preflight':
                         # A checkpoint that can never run is already recorded
@@ -1240,7 +1251,7 @@ actions or failed cleanup.
                     context.pop('feedback_authorized', None)
                     if is_feedback:
                         # Recheck the separate live-send consent at its action
-                        # boundary; earlier credential consent cannot stand in.
+                        # boundary; earlier inference consent cannot stand in.
                         require_setup(self.profile, feedback=True)
                         context['feedback_authorized'] = True
                         report = self.report()
@@ -1310,6 +1321,7 @@ actions or failed cleanup.
                     self.pause(delay)
                     with self.locked():
                         entry = self.selected(pass_id)
+                        inference.require_live(self, pass_id, entry)
                         if check_id in ('update-discovery', 'update-relaunch') and (
                                 download(ORIGIN + '/latest').decode().strip() != entry['latest_at_selection']):
                             raise Unavailable('public default changed during provider backoff; replan before update actions')
@@ -2277,6 +2289,8 @@ projections.
                     value['control_prefix'] = shlex.join([
                         sys.executable, '-B', str(HERE / 'control.py'), '--run-dir', str(c.directory),
                         '--journal', self.profile.values['journal'], '--tart-home', self.profile.values['tart_home']])
+            if entry['phase'] == 'ready' and entry.get('inference_roles'):
+                value['inference_live'] = inference.live(self.directory / pass_id)
             output['passes'][pass_id] = value
         verdicts = [v['verdict'] for v in output['passes'].values()]
         outcome = 'fail' if 'fail' in verdicts else 'pass' if all(v == 'pass' for v in verdicts) else 'could not run'

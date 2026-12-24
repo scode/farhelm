@@ -82,7 +82,7 @@ def serve(run, args, started):
     processes = []
     lease = None
     advance = args.action == 'advance'
-    with ExitStack() as stack:
+    with ExitStack() as stack, run.inference:
         try:
             with run.locked():
                 pair = retire(run, args, started) if advance else args.pass_id
@@ -239,6 +239,8 @@ def brief(run, pair):
                    window=entry.get('guests', {}).get('mac', {}).get('name'),
                    peer=entry.get('ssh', {}).get('alias'), assignments=report['assignments'],
                    pending=bool(entry.get('pending_task')), pool=report['pool'])
+    if 'inference_live' in report['passes'][pair]:
+        binding['inference_live'] = report['passes'][pair]['inference_live']
     validation = {key: value['status'] for key, value in entry['results'].items()}
     summary = {k: task[k] for k in ('id', 'stage', 'report', 'export', 'monitor', 'timing', 'owner_lost',
                                     'collection_error', 'export_loss') if k in task}

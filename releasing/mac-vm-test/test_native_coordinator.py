@@ -7,9 +7,7 @@ capture is synthetic; no result here claims real CUA or a product agent ran.
 import io
 import base64
 import json
-import os
 import subprocess
-import sys
 import tarfile
 import struct
 import unittest
@@ -23,6 +21,7 @@ from checkpoint_contract import REMOTE_MAC_PASS
 from control import Refused
 from guest_workflow import CleanupPending
 import test_brick_test as fixtures
+from test_guest_workflow import provider_fixture
 from test_brick_test import FakeSource, PNG
 from test_guest_tester import events, fallback_prefix, result, task
 from test_fixture_probe import Commands
@@ -148,13 +147,14 @@ class NativeCoordinatorTests(unittest.TestCase):
         self.fixture = fixtures.WorkflowTests()
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
+        self.live = self.enterContext(mock.patch('inference.live', return_value=True))
+        self.connect = self.enterContext(mock.patch('inference.connect'))
         f = self.fixture
-        config = {'settings': task()['settings'], 'auth_source': str(f.root / 'fictional-login.json'),
+        config = {'settings': task()['settings'], 'inference_profile': provider_fixture(f.root),
                   'authorization': str(f.root / 'consent.json'), 'fixture_receipt': str(f.root / 'native-fixture.json')}
         f.profile.values.update(format=2, guest_tester=config)
-        values = {'fictional-login.json': {'fixture': 'fake-login'},
-                  'consent.json': {'format': 1, 'approved': True, 'scope': 'disposable-test-clones',
-                                   'destinations': ['mac', 'linux'], 'auth_source': config['auth_source']},
+        values = {'consent.json': {'format': 2, 'approved': True, 'scope': 'disposable-test-clones',
+                                   'destinations': ['mac', 'linux'], 'inference_profile': config['inference_profile']},
                   'native-fixture.json': {'format': 1,
                       'bases': {role: f.profile.values[role + '_base'] for role in ('mac', 'linux')},
                       'settings': config['settings'], 'checks': {key: True for key in (
@@ -303,6 +303,26 @@ class NativeCoordinatorTests(unittest.TestCase):
                         rows[:-1] + [{'type': 'turn.failed', 'error': {'message': 'permission refused'}}]):
             self.assertFalse(rate_limited_without_actions(execution, changed, protocol))
         self.assertFalse(rate_limited_without_actions(execution, rows, []))
+
+    def test_lost_tunnel_prevents_native_preflight(self):
+        """The ready manifest can outlive SSH. Check the lease before any native action."""
+        self.prepare()
+        self.live.return_value = False
+        with self.assertRaisesRegex(Refused, 'tunnel lost'):
+            self.run.test('p0-fresh', source=self.source)
+        self.assertEqual(self.seen, [])
+
+    def test_lost_tunnel_during_backoff_prevents_a_second_attempt(self):
+        """A retry that was safe before backoff still needs the same live pair afterwards."""
+        self.prepare()
+        self.run.tester = mock.Mock(side_effect=lambda c, task, files: self.provider_archive(c, task))
+        self.run.pause = lambda delay: setattr(self.live, 'return_value', False)
+        with self.assertRaisesRegex(Refused, 'tunnel lost'):
+            self.run.test('p0-fresh', source=self.source)
+        self.run.tester.assert_called_once()
+        with self.run.locked():
+            self.assertFalse(self.run.report()['passes']['p0-fresh']['inference_live'])
+            self.assertEqual(self.run.selected('p0-fresh')['tester']['phase'], 'failed')
 
     def test_pre_action_provider_retry_preserves_attempt_and_its_evidence(self):
         """A fresh attempt can recover a proven pre-action refusal without erasing its predecessor."""
@@ -492,7 +512,7 @@ neither the update endpoint nor the native capture is a live product oracle.
                 self.run.cleanup(pass_id)
 
     def approve_feedback(self):
-        """Record fictional send consent separately from the fixture's credential consent."""
+        """Record fictional send consent separately from the fixture's inference consent."""
         path = self.fixture.root / 'consent.json'
         value = json.loads(path.read_text())
         value['feedback_send_approved'] = True
@@ -551,7 +571,7 @@ follow every P0 turn. The long-turn floors apply to the agent conversations.
         self.drive_pair('p0-installer-upgrade')
         with self.run.locked():
             self.run.cleanup('p0-installer-upgrade')
-        first_call = len(f.model.calls)
+        self.connect.reset_mock()
         self.seen.clear()
         self.drive_pair(REMOTE_MAC_PASS)
         self.assertEqual([value['check_id'] for value in self.seen],
@@ -560,11 +580,8 @@ follow every P0 turn. The long-turn floors apply to the agent conversations.
         self.assertIn('This preflight does not require drag or double-click probes', self.seen[0]['instructions'])
         self.assertTrue(all('addendum' not in value['context'] for value in self.seen))
         self.assertIn('agent type none, /bin/sh', self.seen[-1]['instructions'])
-        authorized = [argv[3] for argv in f.model.calls[first_call:]
-                      if argv[1:3] == ['exec', '-i'] and '"fixture contains authentication"' in argv[-1]]
-        self.assertEqual(len(authorized), 1)
-        self.assertTrue(authorized[0].endswith('-mac'))
-        self.assertFalse(authorized[0].endswith('-remote-mac'))
+        self.connect.assert_called_once()
+        self.assertEqual(self.connect.call_args.args[2], ('mac',))
         with self.run.locked():
             report = self.run.report()
             self.assertEqual(report['p1']['checks']['remote-mac-uninstall'], 'pass')
@@ -774,7 +791,7 @@ A stop after P1 includes no send, so it needs no such consent.
                 self.assertEqual(len(self.fixture.model.calls), calls)
                 self.assertEqual(self.seen, [])
                 with self.run.locked():
-                    self.assertNotIn('credentials_injected', self.run.selected('p0-fresh'))
+                    self.assertNotIn('tester', self.run.selected('p0-fresh'))
         self.widen('p1-only')
         self.run.test('p0-fresh', source=self.source)
         with self.run.locked():
@@ -1646,39 +1663,19 @@ The original stopped attempt and its evidence still come through real import.
             self.assertEqual(report['p0']['unverified_product_failures'], [])
             self.assertFalse(report['promotion_blocked_pending_review'])
 
-    def test_partial_injection_failure_cannot_resume_or_start_a_tester(self):
-        """A copied Mac credential does not certify the Linux destination after its write fails."""
-        self.prepare()
-        home = self.fixture.root / 'mac-copy'
-        home.mkdir(mode=0o700)
-        original = self.fixture.model.runner
-        destinations = []
-        def injection(argv, **kwargs):
-            """Execute the real Mac stdin write, then independently refuse only Linux."""
-            if argv[1:3] == ['exec', '-i'] and 'fixture contains authentication' in argv[-1]:
-                destinations.append(argv[3])
-                if argv[3].endswith('-linux'):
-                    raise subprocess.CalledProcessError(1, argv)
-                return subprocess.run([sys.executable, *argv[5:]], check=True,
-                                      input=kwargs['input'], capture_output=True,
-                                      env={'HOME': str(home), 'PATH': os.defpath})
-            return original(argv, **kwargs)
-        self.fixture.model.runner = injection
-        with self.assertRaises(subprocess.CalledProcessError):
+    def test_partial_provider_failure_cannot_start_a_tester(self):
+        """One reachable guest cannot certify the pair. Failure still leaves both VMs supervised."""
+        self.connect.return_value.__enter__.side_effect = Refused('Linux catalog unavailable')
+        with self.assertRaisesRegex(Refused, 'Linux catalog'):
+            self.prepare()
+        self.assertEqual(self.connect.call_args.args[2], ('mac', 'linux'))
+        self.assertEqual(len(self.fixture.model.children), 2)
+        self.assertTrue(all(child.poll() is None for child in self.fixture.model.children))
+        with self.assertRaisesRegex(Refused, 'ready pass'):
             self.run.test('p0-fresh', source=self.source)
-        expected = (self.fixture.root / 'fictional-login.json').read_bytes()
-        self.assertEqual((home / '.codex/auth.json').read_bytes(), expected)
-        with self.assertRaisesRegex(Refused, 'failed automation is retained'):
-            self.run.test('p0-fresh', source=self.source)
-        self.assertEqual(len(destinations), 2)
-        self.assertTrue(destinations[0].endswith('-mac'))
-        self.assertTrue(destinations[1].endswith('-linux'))
         self.assertEqual(self.seen, [])
         with self.run.locked():
-            entry = self.run.selected('p0-fresh')
-            self.assertFalse(entry.get('credentials_injected', False))
-            self.assertEqual(entry['tester']['phase'], 'failed')
-            self.assertEqual(self.run.verdict(entry), 'could not run')
+            self.assertEqual(self.run.selected('p0-fresh')['phase'], 'failed')
 
     def test_aborted_turn_surfaces_its_unverified_product_failure(self):
         """Incomplete tool provenance must not hide a claimed product break as routine setup."""

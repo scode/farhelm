@@ -12,7 +12,7 @@ import uuid
 
 from brick_test import ORIGIN, REPO, Run, Source, download, metadata, plan, supervise
 from control import Refused
-from guest_workflow import copy_credentials, require_setup
+from guest_workflow import require_setup
 from machine_profile import Profile, discover
 
 
@@ -62,7 +62,7 @@ The foreground lease spans the wait but the workflow lock must be free for
 handoffs and stop. Only the installer pair needs authenticated product agents.
 """
     processes = []
-    with run.tester_owner():
+    with run.tester_owner(), run.inference:
         try:
             with run.locked():
                 entry = run.selected(pass_id)
@@ -74,8 +74,6 @@ handoffs and stop. Only the installer pair needs authenticated product agents.
                 control = run.pair(pass_id)
                 try:
                     with control.locked():
-                        if pass_id == 'p0-installer-upgrade':
-                            copy_credentials(control, require_setup(run.profile))
                         entry.update(guests=control.data['vms'], ssh=control.data['ssh'])
                         run.save()
                         print(json.dumps({'window': control.owned('mac'), 'ssh_alias': entry['ssh']['alias']}),

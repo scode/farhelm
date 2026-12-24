@@ -7,15 +7,14 @@ that boundary fails the automation rather than asking an operator to continue.
 """
 
 import json
-import os
 from pathlib import Path
 import re
-import stat
 import subprocess
 import uuid
 from urllib.parse import urlparse
 
 from control import Refused
+from inference_relay import provider
 from guest_tester import request
 from checkpoint_contract import (announcements_instructions, remote_host_instructions,
                                  update_instructions, window_instructions)
@@ -49,21 +48,29 @@ def require_setup(profile, feedback=False, *, native=True):
 
 These records are operator attestations, not cryptographic certificates. Their
 base identities must match the profile, and runtime preflight still exercises
-the actual clone. Credential-copy consent does not authorize P2's live feedback
+the actual clone. Inference consent does not authorize P2's live feedback
 send; that separate consent is required before any in-scope run starts.
 Historical profiles remain usable for status and cleanup.
 """
     config = profile.values.get('guest_tester')
     if config is None:
         raise Refused('guest-native fixture setup required: configure profile format 2')
+    if 'inference_profile' not in config:
+        raise Refused('replace auth_source with inference_profile and record inference consent before testing')
     authorization = private_json(config['authorization'])
-    if (authorization.get('format') != 1 or authorization.get('approved') is not True
+    if (authorization.get('format') != 2 or authorization.get('approved') is not True
             or authorization.get('scope') != 'disposable-test-clones'
             or authorization.get('destinations') != ['mac', 'linux']
-            or authorization.get('auth_source') != config['auth_source']):
-        raise Refused('fixture setup lacks standing consent for this credential and both disposable roles')
+            or authorization.get('inference_profile') != config['inference_profile']):
+        raise Refused('fixture setup lacks standing consent for this inference profile and both disposable roles')
     if feedback and authorization.get('feedback_send_approved') is not True:
         raise Unavailable('fixture setup lacks explicit consent for the fixed live P2 feedback send')
+    # Reject a bad private binding before a clone or graphical boot.
+    # Only the guest knows its CLI version for the live catalog request.
+    try:
+        provider(Path(config['inference_profile']))
+    except ValueError as error:
+        raise Refused('check the private Responses provider file, permissions and settings') from error
     receipt = private_json(config['fixture_receipt'])
     expected = {role: profile.values[role + '_base'] for role in ('mac', 'linux')}
     obligations = {'auth-not-in-bases', 'farhelm-clean', 'linux-codex-ready'}
@@ -81,43 +88,6 @@ Historical profiles remain usable for status and cleanup.
             or any(attested_settings.get(key) != config['settings'][key] for key in runtime_keys)):
         raise Refused('fixture receipt is incomplete or names different bases/runtime')
     return config
-
-
-def copy_credentials(control, config, roles=('mac', 'linux')):
-    """Inject only the explicitly authorized file through stdin into owned working clones.
-
-Prepared images must have no refreshed login. Therefore initial injection is a
-prerequisite, not a reactive permission workaround. Neither argv nor journal
-contains the bytes; a single immutable read feeds the requested approved roles.
-The remote Mac executes a plain command and is outside this authorization.
-"""
-    if roles not in (('mac',), ('mac', 'linux')):
-        raise Refused('credential copy is limited to the authorized Mac and Linux roles')
-    source = Path(config['auth_source'])
-    descriptor = os.open(source, os.O_RDONLY | os.O_NOFOLLOW)
-    try:
-        info = os.fstat(descriptor)
-        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or not 0 < info.st_size <= 1024 * 1024:
-            raise Refused('authorized authentication source must be a bounded private regular file')
-        with os.fdopen(descriptor, 'rb', closefd=False) as stream:
-            content = stream.read(1024 * 1024 + 1)
-        if len(content) > 1024 * 1024:
-            raise Refused('authorized authentication source grew past its bound')
-    finally:
-        os.close(descriptor)
-    script = ('from pathlib import Path; import os,sys; '
-              'd=Path.home()/".codex"; '
-              'assert not d.is_symlink(), "redirected auth directory"; '
-              'd.mkdir(mode=0o700,exist_ok=True); '
-              'p=d/"auth.json"; assert not p.exists() and not p.is_symlink(), "fixture contains authentication"; '
-              'fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600); '
-              's=os.fdopen(fd,"wb"); s.write(sys.stdin.buffer.read()); s.flush(); os.fsync(s.fileno()); s.close(); '
-              'assert p.stat().st_mode & 0o777 == 0o600')
-    for role in roles:
-        python = config['settings']['python'] if role == 'mac' else '/usr/bin/python3'
-        control.mutate(['exec', '-i', control.owned(role), python, '-c', script],
-                       'Inject authorized Codex authentication into this disposable guest only; stdin excluded.',
-                       input=content, capture_output=True)
 
 
 def source_url(source):
@@ -395,8 +365,8 @@ bind Finder, obtain actual native screenshot/AX, and perform an ordinary Finder
 click and nonsecret text-entry operation. Require all native operations usable
 with NO OS/CUA/login/setup prompts. Retain a real returned native image plus a
 small command receipt proving virtualized Mac and runtime versions. Through
-pinned SSH verify Linux Codex is executable and its injected auth file is mode
-0600 without reading/printing it. Do not create product state or grant anything.
+pinned SSH verify Linux Codex is executable and its local model catalog is
+reachable without a Codex login. Do not create product state or grant anything.
 Any prerequisite refusal is permission-block/automation failure, never a pass.''',
     }
     if check_id in contracts:

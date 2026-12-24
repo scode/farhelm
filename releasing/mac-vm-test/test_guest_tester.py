@@ -73,6 +73,13 @@ class GuestTesterTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
+        # These executor fixtures must never inspect the actual user's
+        # configuration. Provider parsing has its own isolated guest tests.
+        settings = mock.patch('guest_inference.native_settings', return_value=(
+            {'model_provider': 'brick', 'model_providers.brick.env_key': 'BRICK_INFERENCE_TOKEN'},
+            {'BRICK_INFERENCE_TOKEN': 'fictional-capability'}))
+        self.provider = settings.start()
+        self.addCleanup(settings.stop)
 
     def test_reconnect_requires_the_whole_fallback_and_normal_native_evidence(self):
         """A transport warning can precede a valid pass. It cannot excuse a failed tool or a missing capture."""
@@ -176,6 +183,7 @@ historical pass names when a later release raises the production boundary.
         summary = run(value, output, spawner=spawn)
         self.assertEqual(captured[0], sys.executable)
         self.assertIn('--fixed', captured)
+        self.provider.assert_not_called()
         self.assertNotIn(value['settings']['codex'], captured)
         self.assertEqual(summary['status'], 'pass')
         self.assertEqual(summary['native_calls'], 0)
@@ -240,11 +248,18 @@ historical pass names when a later release raises the production boundary.
         captured = []
         def spawn(argv, **kwargs):
             """Model the separate trusted operation record and native provider event stream in one owned child."""
+            self.assertEqual(kwargs['env']['BRICK_INFERENCE_TOKEN'], 'fictional-capability')
             captured.extend(argv)
             return subprocess.Popen([sys.executable, '-c', script], **kwargs)
         summary = run(value, output, spawner=spawn)
         self.assertEqual(summary['status'], 'pass')
         self.assertIn('--ignore-user-config', captured)
+        self.assertIn('model_provider="brick"', captured)
+        self.assertIn('model_providers.brick.env_key="BRICK_INFERENCE_TOKEN"', captured)
+        self.assertNotIn('fictional-capability', ' '.join(captured))
+        for path in (output / 'export').rglob('*'):
+            if path.is_file():
+                self.assertNotIn(b'fictional-capability', path.read_bytes())
         self.assertIn('danger-full-access', captured)
         self.assertIn('features.shell_tool=false', captured)
         self.assertNotIn('--yolo', captured)

@@ -97,8 +97,11 @@ Format-one profiles remain readable for historical inspection and cleanup, but
 cannot run the new tester. The configuration's file references belong to the
 operator; actual approval and clean-fixture receipts are checked before testing.
 """
-    if not isinstance(value, dict) or set(value) != {'settings', 'auth_source', 'authorization', 'fixture_receipt'}:
-        raise Refused('guest_tester requires settings, auth_source, authorization and fixture_receipt')
+    # Historical snapshots must still compare equal during cleanup. Only
+    # require_setup can authorize a new run and it rejects the old binding.
+    source = 'auth_source' if isinstance(value, dict) and 'auth_source' in value else 'inference_profile'
+    if not isinstance(value, dict) or set(value) != {'settings', source, 'authorization', 'fixture_receipt'}:
+        raise Refused('guest_tester requires settings, inference_profile, authorization and fixture_receipt')
     try:
         tester_request({'format': 1, 'attempt': 'validation', 'run_id': 'validation', 'pass_id': 'validation',
                         'check_id': 'validation', 'gui': False, 'timeout_seconds': 30,
@@ -106,7 +109,7 @@ operator; actual approval and clean-fixture receipts are checked before testing.
     except RuntimeError as error:
         raise Refused(str(error)) from error
     return dict(value, **{key: str(expand_path(value[key], home, relative_to))
-                          for key in ('auth_source', 'authorization', 'fixture_receipt')})
+                          for key in (source, 'authorization', 'fixture_receipt')})
 
 
 @dataclass(frozen=True)
@@ -180,7 +183,8 @@ into the public checkout or interpreted as additional script capabilities.
             for private in (path, Path(values['tart_home']), Path(values['journal']),
                             Path(values['evidence_root']), Path(values['operator_policy']),
                             *[Path(values['guest_tester'][key]) for key in
-                              ('auth_source', 'authorization', 'fixture_receipt') if 'guest_tester' in values]):
+                              ('auth_source', 'inference_profile', 'authorization', 'fixture_receipt')
+                              if key in values.get('guest_tester', {})]):
                 if private.is_relative_to(repo):
                     raise Refused('profile, VM storage, policy, journal and evidence must stay outside the public checkout')
         return cls(path, values)

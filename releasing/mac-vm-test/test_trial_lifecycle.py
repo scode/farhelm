@@ -18,6 +18,7 @@ class TrialLifecycleTests(unittest.TestCase):
         native = fixtures.NativeCoordinatorTests()
         self.addCleanup(native.doCleanups)
         native.setUp()
+        self.connect = native.connect
         self.machine = f = native.fixture
         run = partial(brick_test.Run, factory=f.model.factory, connector=f.model.connect, disk_usage=f.run.disk_usage)
         self.enterContext(mock.patch.object(lifecycle, 'Run', run))
@@ -95,10 +96,12 @@ class TrialLifecycleTests(unittest.TestCase):
         self.assertEqual(len(self.machine.model.children), 2)
         self.machine.free += 6 * 1024 ** 3
         self.retire(updater)
-        self.assertFalse(any('auth.json' in call[-1] for call in self.machine.model.calls))
+        self.connect.assert_not_called()
         self.retire(installer)
         calls = self.machine.model.calls
-        self.assertEqual(sum('auth.json' in call[-1] for call in calls), 2)
+        self.connect.assert_called_once()
+        self.assertEqual(self.connect.call_args.args[2], ('mac', 'linux'))
+        self.connect.return_value.__exit__.assert_called_once()
         self.assertFalse(any(call[1] == 'delete' for call in calls))
         self.assertEqual(list(self.machine.model.states.values()), ['stopped'] * 8)
 

@@ -14,7 +14,7 @@ from guest_operations import installer_environment, write_json
 
 
 ACTIONS = ('stage', 'inspect', 'export')
-STAGED_FILES = ('trial_guest.py', 'guest_operations.py', 'guest_ui.py', 'checkpoint_contract.py',
+STAGED_FILES = ('trial_guest.py', 'guest_operations.py', 'guest_inference.py', 'guest_ui.py', 'checkpoint_contract.py',
                 'window_geometry.py', 'fixture_probe.py', 'verify_release.py',
                 'trial_commands.py', 'trial_monitor.py', 'update_path.py')
 FORMAL_FILES = STAGED_FILES + ('skydive_commands.py', 'skydive_control.py', 'skydive_control.swift',
