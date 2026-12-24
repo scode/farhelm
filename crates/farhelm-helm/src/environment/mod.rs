@@ -68,11 +68,12 @@
 //! registration/admission methods preserve each provider's durable facts.
 //! Public wording and marks remain the UI's exhaustive provider home. Text the
 //! helm writes itself is decided here instead, per provider: refusals over the
-//! handle, [`plain_stop_refusal`], [`suspended_refusal`], the provider names a
-//! recipe cleanup refusal gives ([`cleanup_provider_name`]), and the launch's
-//! progress names and wait explanations over the place ([`LaunchStepNames`]). Tensorlake's
-//! account remedies, snapshot wait explanation and Copy plan disclosures
-//! live in [`tensorlake_creation`].
+//! handle, [`plain_stop_refusal`], [`suspended_refusal`],
+//! [`agent_removal_refusal`], the provider names a recipe cleanup refusal
+//! gives ([`cleanup_provider_name`]), and the launch's progress names and wait
+//! explanations over the place ([`LaunchStepNames`]). Tensorlake's account
+//! remedies, snapshot wait explanation and Copy plan disclosures live in
+//! [`tensorlake_creation`].
 
 pub(crate) mod auto_suspend;
 pub(crate) mod build;
@@ -228,18 +229,6 @@ impl ProviderHandle {
         match self {
             Self::Tensorlake(binding) => binding.resources,
             Self::Podman(_) => None,
-        }
-    }
-
-    /// Check launch prerequisites that an agent must satisfy before asking for approval.
-    /// Host-backed places have already reported their cached availability.
-    pub(crate) async fn preflight_agent_launch(
-        place: Place,
-        tensorlake: &crate::tensorlake::Tensorlake,
-    ) -> anyhow::Result<()> {
-        match place {
-            Place::TensorlakeAccount => tensorlake.require_session_ssh_key().await,
-            Place::PodmanHost(_) => Ok(()),
         }
     }
 
@@ -433,6 +422,25 @@ pub(crate) fn suspended_refusal(
     }
 }
 
+/// Why an agent may not remove the host `host_name`, whose removal deletes the
+/// machine behind it (R-7S8S4). An agent reads it in its terminal, so it says
+/// what would be lost and who can do it instead.
+///
+/// Worded per provider like [`suspended_refusal`]. `None` cannot come from a
+/// host whose removal deletes a machine, and names none.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) fn agent_removal_refusal(host_name: &str, provider: Option<ProviderKind>) -> String {
+    let (what, deleted) = match provider {
+        Some(ProviderKind::Tensorlake) => ("a Tensorlake sandbox", "the sandbox"),
+        Some(ProviderKind::Podman) => ("a container", "the container"),
+        None => ("an environment", "it"),
+    };
+    format!(
+        "{host_name} is {what}; removing it deletes {deleted}, so only the user can do that, in \
+         Farhelm"
+    )
+}
+
 /// The place can disconnect during the automatic start. Choose the remedy
 /// from the current connection state and retain the diagnostic verbatim.
 #[warn(clippy::wildcard_enum_match_arm)]
@@ -553,6 +561,9 @@ pub(crate) struct EnvironmentPlace {
 
 /// Provider facts shared by every recipe at a place. A missing key may
 /// block a session while an explicit Add probe can still generate one.
+/// `session_reason` is separate from [`EnvironmentPlace::reason`] because a
+/// caller of [`EnvironmentProvider::places`] that only asks whether the place
+/// exists and answers must not be stopped by it.
 /// No credential or installation path belongs in a recipe projection.
 #[derive(Default)]
 pub(crate) struct CreationPolicy {
@@ -573,6 +584,13 @@ pub(crate) mod tensorlake_creation {
         "No Tensorlake API key is saved in Settings → Tensorlake";
     pub(crate) const SSH_KEY_MISSING: &str = "Create Farhelm's SSH key in Settings → Tensorlake";
     pub(crate) const SSH_KEY_UNAVAILABLE: &str = "Check Farhelm's SSH key in Settings → Tensorlake";
+    /// Why a session cannot start without a readable key, for an agent's launch,
+    /// a launch already under way and a confirmed host setup.
+    /// [`SSH_KEY_MISSING`] and [`SSH_KEY_UNAVAILABLE`] are the recipe list's,
+    /// which can tell a missing key from an unreadable one and shows the setup
+    /// beside it. This one stands alone, so it also says to register the key.
+    pub(crate) const SESSION_SSH_KEY_NOT_READY: &str =
+        "create and register Farhelm's SSH key in Settings → Tensorlake first";
 
     /// The reason for the wait stays on the step as phase messages change.
     /// A rebuild can invalidate even a brand new prepared snapshot.

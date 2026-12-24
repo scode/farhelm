@@ -302,7 +302,8 @@ fn render(agent: &Command) -> String {
          template verbs and the host verbs are refused; do not retry them.\n\
          \n\
          From any other host, create --recipe NAME starts a session in a new Tensorlake sandbox\n\
-         built from that recipe, or with --container-host HOST in a new container on that host.\n\
+         built from that recipe, or with --container-host HOST in a new container on that host\n\
+         (a recipe that runs only in a container requires --container-host).\n\
          A template whose target is a recipe does the same, and clone of a sandbox or container\n\
          session (with no --host or --cwd) copies it into a new one. These always show the user\n\
          a card, whatever the host's settings, and a Tensorlake sandbox bills while it runs. They\n\

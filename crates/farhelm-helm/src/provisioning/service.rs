@@ -1135,16 +1135,11 @@ impl ProvisioningService {
             | ProbeDestination::TensorlakeHost { .. } => None,
         };
         // The ordinary SSH discovery path can adopt an answering supervisor
-        // and persist its coordinates. An unfinished sandbox must instead
-        // pass the Tensorlake run's copied-state check before that durable
-        // dial gate can open, even when a caller names its SSH destination.
-        if stored.as_ref().is_some_and(|row| {
-            row.tensorlake.is_some()
-                && (row.remote_farhelm.is_none() || row.remote_state_dir.is_none())
-        }) {
-            return Err(anyhow::Error::new(ProvisioningRequestError::Refused(
-                "initial Tensorlake setup must use the sandbox's setup action; run setup again from its host row".into(),
-            )));
+        // and persist its coordinates. An unfinished environment must instead
+        // pass its provider's copied-state check before that durable dial gate
+        // can open, even when a caller names its destination.
+        if let Some(row) = &stored {
+            require_environment_installed(row)?;
         }
         // What the person entered is held to the full rule, in the registry's
         // own words, before anything is probed: probing `~/...` reported
@@ -1963,16 +1958,7 @@ impl ProvisioningService {
         let _planning = self.lock_ssh_plan(Some(&row)).await?;
         // Update can discover and adopt install coordinates too. It cannot
         // replace the provider's initial copied-state admission check.
-        if row.kind.environment_provider().is_some()
-            && (row.remote_farhelm.is_none() || row.remote_state_dir.is_none())
-        {
-            let binding = row
-                .environment_binding()
-                .context("an environment host has no provider binding")?;
-            return Err(anyhow::Error::new(ProvisioningRequestError::Refused(
-                binding.handle.initial_setup_refusal().into(),
-            )));
-        }
+        require_environment_installed(&row)?;
         if let Some(reason) = self.lifecycle_refusal(&row) {
             return Err(anyhow::Error::new(ProvisioningRequestError::Refused(
                 reason.to_string(),
@@ -4426,6 +4412,30 @@ async fn require_no_running_sessions(
         "uninstall is refused while sessions on this host have not ended or still have terminal \
          tabs open: {named}. Stop those sessions and close their tabs, then choose uninstall \
          again"
+    )))
+}
+
+/// Refuse, in its provider's words, an environment host whose own setup has not
+/// recorded where Farhelm is installed on it. An ordinary host always passes.
+///
+/// Only the provider's setup run may write those coordinates first. It checks
+/// that the machine's image did not bring supervisor state from somewhere
+/// else, and the coordinates are what lets the helm dial the host. The generic
+/// probe and update can both discover an install and record it, so both ask
+/// here before they contact anything (R-HTK3H). A container's stored
+/// destination could not be reached anyway (R-EH3SH), and asking here gives the
+/// refusal that says its setup is unfinished.
+fn require_environment_installed(row: &HostRow) -> anyhow::Result<()> {
+    if row.kind.environment_provider().is_none()
+        || (row.remote_farhelm.is_some() && row.remote_state_dir.is_some())
+    {
+        return Ok(());
+    }
+    let binding = row
+        .environment_binding()
+        .context("an environment host has no provider binding")?;
+    Err(anyhow::Error::new(ProvisioningRequestError::Refused(
+        binding.handle.initial_setup_refusal().into(),
     )))
 }
 

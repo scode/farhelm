@@ -189,11 +189,30 @@ impl EnvironmentProvider for Tensorlake {
             refusal(kind, message)
         })
     }
+    /// The account, whatever its setup. `reason` comes from the API key alone,
+    /// because the launch task refuses on it. What only a session needs goes in
+    /// `session_reason`, for the agent launch to refuse before its card; the
+    /// launch task checks the key itself, in [`Self::ensure_prepared`].
+    /// Reading the settings never creates a key (R-DMAPJ), and a failed read is
+    /// a reason too, so it cannot fail this for the callers that ignore it.
     async fn places(&self) -> anyhow::Result<Vec<crate::environment::EnvironmentPlace>> {
+        use farhelm_proto::tensorlake::SshKeyStatus;
+        let session_reason = match self.settings().await {
+            Err(_) => Some(tensorlake_creation::ACCOUNT_UNREADABLE),
+            Ok(settings) => match settings.ssh_key {
+                SshKeyStatus::Ready { .. } => None,
+                SshKeyStatus::NotCreated | SshKeyStatus::Unavailable { .. } => {
+                    Some(tensorlake_creation::SESSION_SSH_KEY_NOT_READY)
+                }
+            },
+        };
         Ok(vec![crate::environment::EnvironmentPlace {
             place: farhelm_proto::Place::TensorlakeAccount,
             reason: self.api_key().await.err(),
-            creation: Default::default(),
+            creation: crate::environment::CreationPolicy {
+                session_reason,
+                ..Default::default()
+            },
         }])
     }
 
@@ -408,7 +427,7 @@ impl Tensorlake {
                 self.settings().await?.ssh_key,
                 farhelm_proto::tensorlake::SshKeyStatus::Ready { .. }
             ),
-            "create and register Farhelm's SSH key in Settings → Tensorlake first"
+            tensorlake_creation::SESSION_SSH_KEY_NOT_READY
         );
         Ok(())
     }
