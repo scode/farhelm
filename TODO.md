@@ -366,6 +366,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 - **Configure `gh` Git credential helper on ordinary SSH hosts.** Support opting into configuring `gh` as the Git
   credential helper on ordinary SSH hosts (beyond `ssh-host-credentials`'s `GH_TOKEN`-only delivery), taking care not to
   clobber user-owned `~/.gitconfig` unexpectedly. Asked for by the maintainer while planning `ssh-host-credentials`.
+  Plan: `plans/queue/git-credentials-ssh-hosts.md`.
 
 - **Built-in questions tool.** A built-in questions tool in the style of the interactive artifacts: how an agent asks
   the user a structured question (multiple choice, say), presented like those artifacts rather than as plain text.
@@ -385,7 +386,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 - **Cap the Mac app's own localhost tunnels.** Recipe tunnels are capped at 64 tunneled connections per host, but the
   relays the helm opens for the desktop app's localhost tunnels take no permit, so their number is unbounded
   (`crates/farhelm-supervisor/src/service/tcp_relays.rs`, around the relay start). Asked for by the maintainer on
-  2026-11-08 while planning the chunk-size change.
+  2026-11-08 while planning the chunk-size change. Plan: `plans/queue/localhost-tunnel-cap.md`.
 
 - **Search sessions by content or action.** Let the user find a session by what happened in it — which session ran a
   certain task, command, or produced a given output — rather than only by name. What gets indexed and how the search is
@@ -480,6 +481,12 @@ are not.
   protection checks, and where (the website build, a check against the live site, an alert to the maintainer), is to be
   decided when the entry is planned.
 
+- **Keep a session whose failed create could not be cleaned up.** Decided 2026-10-02 and 2026-10-11. When a create fails
+  after the agent started, keep the session if systemd does not confirm the scope's kill
+  (`create-rollback-orphans-unconfirmed-scope.md`), or if the database confirmation failed and the process sweep failed
+  too (`failed-confirmation-discard-session-despite-failed-process.md`), so that a later Delete can retry. The create
+  fails visibly either way. Plan: `plans/queue/failed-create-keeps-session.md`.
+
 - **Require a systemd user manager on Linux, with no fallback.** Decided 2026-10-02: on Linux, a usable `systemd --user`
   is simply required, and Farhelm has no fallback for working without one; macOS has no systemd and keeps the portable
   process sweep. A Linux host whose user manager is missing, hung or broken is a broken host, like one with an I/O error
@@ -495,35 +502,22 @@ are not.
   Linux-specific. The real gain is that a Linux host stops flip-flopping between systemd and no systemd: scope use is
   decided per launch and per tab against a cached verdict, so one session can mix scoped and unscoped processes, and a
   stale "no usable manager" verdict can make cleanup skip a scope that does exist. That mixing breeds edge cases like
-  these two, found in review-feedback triage on 2026-10-02 and folded into this entry rather than fixed separately:
+  this one, found in review-feedback triage on 2026-10-02 and folded into this entry rather than fixed separately:
   - Delete skips a tab's scope (`delete-skips-scoped-tab-on-stale-verdict.md`). An agent launched without a scope
     because systemd was briefly unreachable, a terminal tab later opened inside one, and a supervisor whose first
     systemd check after a restart failed: Delete then never checks the tab's scope and reports success, and a process
     the sweep cannot see (such as an `ssh-agent` started by the tab's shell startup files) outlives the session with
     nothing left that can find it.
-  - A failed create orphans its scope (`create-rollback-orphans-unconfirmed-scope.md`). When a create fails after the
-    agent started and systemd does not confirm the scope's kill, the rollback still removes the half-created session if
-    the sweep came up clean, so a daemon the sweep cannot see keeps running with no session to Delete. Dropping the
-    fallback does not change this by itself, because the trigger is a hung manager at rollback time. Make the rollback
-    behave like every other cleanup Farhelm cannot confirm: the create fails visibly and the session is kept, so a later
-    Delete can retry once the host is healthy.
 
-  A related case was folded into this entry on 2026-10-11 for the shared rollback site and remedy, rather than scoped
-  and unscoped process mixing:
-  - A failed database confirmation discards cleanup ownership
-    (`failed-confirmation-discard-session-despite-failed-process.md`). When a create's database confirmation fails and
-    its process sweep also fails, a confirmed end of the session's terminal host still drops the session record. A
-    surviving detached process then keeps running with no session left to Delete. The trigger is a local storage
-    failure. Keep the session when cleanup cannot be confirmed, so a later Delete can retry.
-
-  When executing, check that all three cases are actually gone.
+  When executing, check that this case is actually gone.
 
   Once the fallback is gone, also assess what the process sweep still has to do on Linux (to look into, not decided,
   2026-10-05). With every launch and tab in a scope, the walk from the process numbers of a session's terminals (their
   hosts' children) has no Linux reason left, since its stated purpose is hosts without tab scopes, and dropping it there
   removes the short process-number reuse race R-AZJV7 currently accepts as an interim measure. Whether the
   environment-marker sweep should stay as a backstop, for processes that left the scope but kept the session marker (an
-  agent running `systemd-run --user --scope`, say), is part of the assessment.
+  agent running `systemd-run --user --scope`, say), is part of the assessment. Plan:
+  `plans/queue/require-systemd-linux.md`.
 
 - **Decide what process cleanup promises on macOS.** macOS offers Farhelm no equivalent of a cgroup scope. launchd
   tracks a job by its process group, which `setsid` escapes, and the kernel's coalitions, the closest analogue, are as
@@ -536,11 +530,13 @@ are not.
 - Reconsider the first-use configuration experience for `gh:` launches when no working-copy root is configured. The
   first version refuses the launch and points to the CLI command; consider an inline GUI flow on initial use or another
   improvement that makes setup easier. Keep the general preference for CLI configuration of rarely changed settings.
+  Plan: `plans/queue/settings-links-at-control.md`.
 
 - Reconsider agent parent/child relationships: either remove them or make them useful. Current parent tracking is
   optional, and fleet `agent create`/`clone` do not record the asking session, so the parent filter cannot reliably
   answer which sessions an agent created. This is largely unused complexity today; assess whether useful tracking is
-  worth keeping before extending it. The current limitation is explicitly accepted in R-TD0NZ.
+  worth keeping before extending it. The current limitation is explicitly accepted in R-TD0NZ. Plan:
+  `plans/queue/remove-session-parent-tracking.md`.
 
 - Close the read side of what attached hosts can learn about the fleet. Acting across hosts already needs the user's
   approval (or the requesting host's "run farhelm commands without asking" setting), but any attached host can still
