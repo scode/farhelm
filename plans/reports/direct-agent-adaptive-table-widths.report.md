@@ -260,3 +260,99 @@ tables behave is the first follow-up above.
 
 **Scope.** The plan asks for a second look at the approach if the work departs from it substantially or needs repeated
 rounds of fixes. Neither happened.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. While it was being built, main gained the redesigned prompt of the same sessions
+(plan `direct-agent-compact-prompt`, #6106 and #6107), which the executor's work and tests didn't include. Apart from
+that, main gained only planning files and triage records.
+
+The two plans meet in one place. Since the redesign, a conversation shorter than the pane stands on the prompt, so each
+new row moves everything above it up. If you are pressing a link at that moment, the press ends, because the link is no
+longer under the pointer. The link then doesn't open, and you have to click it again. That comes from the redesign, not
+from this plan.
+
+#### The landing's review
+
+Two reviewers shared the written rules between them, checked the plan on top of the redesign and read its code and tests
+for bugs. One of them also traced how the two plans work together: a press or a selection while rows arrive, a table
+that gets shorter in a short conversation, and the end of a turn. They worked by reading and ran no tests. They found no
+bug in the app and nothing in the rules that needs you.
+
+They found one problem, in a test, and it failed when I ran it. The test presses a link in a short conversation and
+expects the table's columns to hold still while a row arrives. That was right before the redesign. The landing changed
+two things in #6111:
+
+- That test now uses a conversation that fills the pane, where a new row doesn't end the press.
+- A new test covers the short conversation, in the rarer case where the press has no selection going on beside it: the
+  new row ends the press, the columns then move, and letting go of the button opens nothing.
+
+The first change is what the reviewer wrote, and the second is what they suggested. I checked both myself and didn't
+have them reviewed again. No code of the app changed.
+
+#### What changed in the report
+
+- **"While you select rows or press a link, no table's columns move" has an exception.** In a conversation shorter than
+  the pane, a new row ends a link press, and then the press no longer holds the columns. Most of the time they still
+  wait until you let go, because pressing the mouse button also starts a selection, and that goes on.
+- **The compact prompt has landed.** So Codex (Farhelm) now waits only for the plan about long conversations.
+- **The timings, the row by row trace and the pictures of your example are from before the redesign.** I didn't repeat
+  them. The redesign changes neither the width of the pane nor how widths are chosen, so I expect the same widths. Where
+  the trace says "past the view" can differ now, because the redesign changed how much height the conversation has.
+
+#### Leftovers
+
+The landing leaves nothing new behind. The executor's leftovers still stand:
+
+- In narrower windows, one long value among the first three rows can keep room that later long names need more. The
+  brief asks for exactly this, so changing it needs your decision. The executor recommends a small plan that compares
+  both ways first.
+- Nobody has tried this on a Mac or with a trackpad, because none was available. The thing to look for is a column that
+  moves under your fingers right after a swipe.
+- Long tables are as slow to redraw as before. The plan about long conversations, which waited for this one, is about
+  that.
+
+#### Checks
+
+Checks run now, on the plan as it landed (commit 12850fab), except where a line says otherwise.
+
+On the test worker (Linux on arm64):
+
+- All unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`; 5254 passed, and the 4 others
+  are ignored by design (run 09b7be92-8fa5-42a7-aa9c-998a843cf688). They include the tests that the executor ran, and
+  cover the rest of the app too, which the executor left out.
+- The same tests before the landing's fix (commit cc0e925a): 1 of 5253 failed, the one described above (run
+  9f9ca736-2fbd-423d-9e56-8b5d32e6c733).
+- The tests of the app's package, `cargo nextest run --locked -p farhelm-desktop`; 189 passed (run
+  3349e750-4c5e-4824-b5c9-dc77e5403e1c).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+
+On the development machine:
+
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`; all matched (run
+  0b4eee97-383b-42e1-9610-4332f453037f). This ran on commit cc0e925a. It still counts, because only tests and a list of
+  tests changed after it.
+- The changed test and the new one, `cargo nextest run --locked -p farhelm-gui --lib` limited to those two; both passed
+  (run 94d439f0-4a62-44d8-a473-a94901d70a6f).
+- These passed on commit 12850fab: `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`,
+  `cargo fmt --all --check`, `python3 -B scripts/spec-for check` and `python -B scripts/check-test-sleeps.py` with the
+  isolated interpreter. `dprint check` (Markdown formatting) passed on the one document that the fix changed.
+- These passed on commit cc0e925a, and the fix changed nothing they read: `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check`, `python3 -B scripts/test-gui-agent.py`, and `dprint check` on the other
+  documents that the plan changes.
+
+Reused: the executor's checks of the third-party notices and licenses, which ran on the plan's PRs before the landing
+moved them onto the current main. The plan's changes to the app's dependencies are the same as then, and main hasn't
+changed any since.
+
+Skipped:
+
+- The timings and the row by row trace. The redesign changes neither how widths are chosen nor how a table is drawn.
+- The tests of the helm, the supervisor and the `farhelm` command, and the end-to-end tests. The plan changes only the
+  desktop app, and the app's own end-to-end tests never open a session where Farhelm draws the conversation.
+- The real Antigravity, because its turns use up a paid account and such tests run only when you ask for them.
+- Anything on a Mac, because none was available.
+- On-demand CI. Landing does not require it.
