@@ -173,6 +173,7 @@ Then, from the flow's start: write the log at its path in the clone as you go, a
 
 - right before anything the flow changes on GitHub (a PR pushed, opened, marked ready or merged, a release tag, a queue
   verb);
+- when the flow's own file says to (triage pushes each set of answers from the maintainer as it arrives);
 - once when the flow ends;
 - whenever the maintainer says "sync", "sync state", "sync please" or anything like it.
 

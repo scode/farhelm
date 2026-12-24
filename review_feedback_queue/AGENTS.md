@@ -45,9 +45,11 @@ removes its feedback file or narrows it to an undecided remainder: an executed o
 triage's immediate removal of an already fixed, covered or filtered item. Until that change lands on main the entry
 stays in `TRIAGE_OUTCOMES.md`, so a review or triage session still sees the decision while its fix is planned, in flight
 or in review, and does not raise the same item again. The archive is the historical record and nothing more: no reading
-list or coverage search includes it. Open it only to follow a citation into it, or when the maintainer asks about a past
-decision. Citations of `TRIAGE_OUTCOMES.md` written before the archive existed (2026-11-09), by heading or by line
-number, may name entries that now live in the archive; look them up there by heading.
+list or coverage search includes it. Open it only to follow a citation into it, when the maintainer asks about a past
+decision, or to search for earlier rulings on the subject of a question for the maintainer or the product council
+(`review_feedback_queue/.agents/triage.md`, "Grouping items into questions"). Citations of `TRIAGE_OUTCOMES.md` written
+before the archive existed (2026-11-09), by heading or by line number, may name entries that now live in the archive;
+look them up there by heading.
 
 Exception: when triage verifies that a finding is fully covered by behavior a rule of the module spec tree explicitly
 accepts (`review_feedback_queue/.agents/triage.md`, "Preparing each item", says when a rule accepts it), an existing
@@ -221,7 +223,7 @@ independent drop check for a finding it judged.
 
 ### Triage ("triage review feedback")
 
-Before presenting the first item, read these in full:
+Before preparing the first item, read these in full:
 
 - `review_feedback_queue/AGENTS.md`
 - `review_feedback_queue/.agents/triage.md`
@@ -235,21 +237,29 @@ Before presenting the first item, read these in full:
 - for each item: its feedback file, the code paths it names, and the rules that govern them (what `scripts/spec-for`
   lists as must-read for those paths, and the detail sections of the rules that bear on the item)
 
-Phase files: on deciding that an item needs a focused reproduction or check, read `.agents/validation.md`,
-`.agents/test-evidence.md` and `.agents/narrow-tests.md` before running it.
+Phase files:
+
+- on deciding that an item needs a focused reproduction or check, read `.agents/validation.md`,
+  `.agents/test-evidence.md` and `.agents/narrow-tests.md` before running it;
+- before grouping items into questions, read `product-council/AGENTS.md`, `product-council/PRINCIPLES.md` and
+  `product-council/.agents/convening.md`, unless the maintainer asked for no council;
+- before recording the maintainer's feedback on the council, read `product-council/.agents/reviewing.md`.
 
 Triage is a persistent mode and can run across many turns, so keep a working log in the records, at
 `farhelm/flows/triage/<checkout>/log.md` in the checkout's attended clone, where `<checkout>` is the checkout
 directory's name. Before creating or writing it, read `.agents/agent-records.md`, "Attended flows' logs", which says how
 to set up the clone, when to push, and what to do when either fails. It records the active mode (triage, or execution
-once a command that names it has started it), this reading list, the item in progress, and the session's scratch
-directory. After any compaction or resume, read it first. It is never committed to this repository.
+once a command that names it has started it), this reading list, the step in progress, the questions with the items each
+one covers, and the session's scratch directory. Each submission from the page goes in word for word and is pushed
+before anything else is done with it. After any compaction or resume, read the log first. It is never committed to this
+repository.
 
 Fence: during triage, “fix this”, “fix code”, “update the spec”, “let’s do that”, “agreed” and “yes” are decisions to
 record in `TRIAGE_OUTCOMES.md`, never permission to edit code, specifications, TODO entries or queue files; execution
-needs a separate command that names it. Questions go on one `interactive-artifact` page, not in conversation, unless the
-maintainer explicitly asks for the conversation instead (`review_feedback_queue/.agents/triage.md`, "Presenting items on
-one page").
+needs a separate command that names it. Unless the maintainer asks otherwise, ask the fewest questions that settle every
+item, each with the product council's opinion, on one `interactive-artifact` page and not in conversation
+(`review_feedback_queue/.agents/triage.md`, "Starting triage"). The council only advises: neither its opinion nor the
+maintainer's feedback on it decides an item.
 
 ### Executing triage outcomes ("execute triage outcomes", "execute the recorded triage outcomes", "implement the approved fixes now", "start the execution phase")
 
