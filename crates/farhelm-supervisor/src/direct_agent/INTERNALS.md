@@ -275,11 +275,11 @@ detached; the refusal says to try again once they have been sent, or to stop the
 reads Idle while the clear runs (`CONTRACT.md`, R-N0Z5E), so no stop consent covers those prompts, viewers were shown
 them as waiting at the agent, and Restart would only name them as not delivered in the new run's transcript: going on
 would give up prompts no consent covered. Only a clear's hold counts. Prompts held for another reason (behind a turn's
-permission request or a cancel, `CONTRACT.md`, R-S4ME6) are not covered by this rule: a Restart treats their run by its
-status alone, and a Waiting agent is stopped unasked (`CONTRACT/sessions-restart.md`, R-ZHVGQ). And the hold refuses
-only while the agent runs: an agent that ended has already dropped the prompts its clear held, each with a warning
-(`CONTRACT.md`, R-D4659), and once its host is gone nothing can deliver them, so they are lost with the run and waiting
-would block Restart for good.
+permission request or form, or a cancel, `CONTRACT.md`, R-S4ME6) are not covered by this rule: a Restart treats their
+run by its status alone, and a Waiting agent is stopped unasked (`CONTRACT/sessions-restart.md`, R-ZHVGQ). And the hold
+refuses only while the agent runs: an agent that ended has already dropped the prompts its clear held, each with a
+warning (`CONTRACT.md`, R-D4659), and once its host is gone nothing can deliver them, so they are lost with the run and
+waiting would block Restart for good.
 
 Before the old agent is stopped, every other agent host the session's launch records name (a failed earlier Restart's,
 R-SQ6T4, or after an ambiguous one the previous run's) is settled as Delete settles it: its start fenced and, if it

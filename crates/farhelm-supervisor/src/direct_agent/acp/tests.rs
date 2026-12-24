@@ -6856,10 +6856,14 @@ fn costly_held_prompt() -> DirectAgentInput {
 /// attachments, a cancel sends the cancel, sixteen answers and all sixteen
 /// prompts in one step (the most messages any step sends), within the
 /// bound; answering a permission request that holds those prompts back
-/// sends the answer and every prompt, within the bound too.
+/// sends the answer and every prompt, within the bound too, and so does the
+/// longest answer to a form.
 #[test]
 fn no_step_sends_more_than_the_declared_bound() {
     use crate::direct_agent::checkpoint::{MAX_INTENT_BYTES, MAX_INTENTS};
+    use farhelm_proto::direct_agent::{
+        DIRECT_AGENT_MAX_QUESTION_RESPONSE, QuestionAction, QuestionAnswer, QuestionValue,
+    };
 
     let bound = STEP_BOUND;
     assert!(bound.messages < MAX_INTENTS && bound.bytes < MAX_INTENT_BYTES);
@@ -6944,6 +6948,54 @@ fn no_step_sends_more_than_the_declared_bound() {
         messages,
         1 + MAX_QUEUED_PROMPTS,
         "the answer and every held prompt"
+    );
+    assert!(
+        messages <= bound.messages && bytes <= bound.bytes,
+        "{bytes} bytes"
+    );
+
+    // The same queue behind a form.
+    let mut asked = Agent::new(plan());
+    asked.driver.state.forms_offered = true;
+    asked.open(json!({}), json!({ "sessionId": conversation }));
+    asked.input(prompt("run")).expect("turn 1");
+    asked.line(
+        json!({ "jsonrpc": "2.0", "id": 900, "method": "elicitation/create", "params": {
+        "sessionId": conversation, "mode": "form", "message": "Which?",
+        "requestedSchema": { "type": "object",
+                             "properties": { "a": { "type": "string" } } } } }),
+    );
+    for _ in 0..MAX_QUEUED_PROMPTS {
+        asked
+            .input(costly_held_prompt())
+            .expect("held behind the form");
+    }
+    let form = asked.driver.view().pending_questions[0].clone();
+    let mut out = Effects::default();
+    asked
+        .driver
+        .on_input(
+            DirectAgentInput::RespondQuestion {
+                request_id: form.request_id,
+                submission_id: "try-1".to_string(),
+                action: QuestionAction::Submit,
+                content: vec![QuestionAnswer {
+                    field: form.fields[0].id.clone(),
+                    value: QuestionValue::Text {
+                        text: "x".repeat(DIRECT_AGENT_MAX_QUESTION_RESPONSE - 1024),
+                    },
+                }],
+            },
+            &asked.plan,
+            10_000,
+            &mut out,
+        )
+        .expect("answer");
+    let (messages, bytes) = step_size(&out);
+    assert_eq!(
+        messages,
+        1 + MAX_QUEUED_PROMPTS,
+        "the form's answer and every held prompt"
     );
     assert!(
         messages <= bound.messages && bytes <= bound.bytes,

@@ -519,7 +519,8 @@ pub(crate) trait DirectAgentDriver: Send {
     /// (`INTERNALS.md`, R-BQ832) rather than lose them without a word.
     ///
     /// Only a clear's hold counts. Prompts held for another reason (behind
-    /// a turn's permission request or a cancel, `CONTRACT.md`, R-S4ME6) are
+    /// a turn's permission request or form, or a cancel, `CONTRACT.md`,
+    /// R-S4ME6) are
     /// left out on purpose: Restart treats their run by its status alone,
     /// which stops a Waiting agent unasked (`CONTRACT/sessions-restart.md`,
     /// R-ZHVGQ), so this does not protect them.

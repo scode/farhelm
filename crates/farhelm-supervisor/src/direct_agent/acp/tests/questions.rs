@@ -1479,6 +1479,246 @@ fn lost_output_withdraws_the_waiting_forms() {
     assert_eq!(withdrawn_warning(&events_since(&quiet, events)), 0);
 }
 
+// ---- What a waiting form holds back ------------------------------------------------------
+
+/// Why: a prompt sent mid-turn ends the turn, which would withdraw the form
+/// the user has not answered and answer the agent for them. Once the form is
+/// settled, whoever settled it, nothing else may keep the prompt, or it would
+/// wait on a turn that can go on for as long as the agent likes (R-S4ME6,
+/// R-7SXR6).
+///
+/// Specified: with a form waiting, a prompt is held and listed. When the user
+/// submits, declines or cancels the form, or the agent takes it back, the
+/// answer goes out and the prompt right behind it. Lost output, which
+/// withdraws the form, lets it go too. Viewers hear of the form's end first,
+/// so that it stays in the turn that asked.
+#[test]
+fn prompts_wait_behind_a_form_and_follow_its_answer() {
+    /// What settles the form.
+    enum By {
+        User(QuestionAction, Vec<(&'static str, QuestionValue)>),
+        AgentTakingItBack,
+        LostOutput,
+    }
+    let cases = [
+        (
+            "submitted",
+            By::User(QuestionAction::Submit, vec![("f1", text("yes"))]),
+        ),
+        ("declined", By::User(QuestionAction::Decline, Vec::new())),
+        ("cancelled", By::User(QuestionAction::Cancel, Vec::new())),
+        ("taken back by the agent", By::AgentTakingItBack),
+        ("lost", By::LostOutput),
+    ];
+    for (case, by) in cases {
+        let mut agent = mid_turn();
+        agent.line(note_form(json!(1)));
+        let sent = agent.sent.len();
+        agent.input(prompt("held")).expect("accepted");
+        assert_eq!(agent.sent.len(), sent, "{case}: nothing goes yet");
+        assert_eq!(agent.driver.queued_prompts().len(), 1, "{case}");
+        let events = agent.events.len();
+
+        match by {
+            By::User(action, answers) => agent
+                .input(respond(&question(0), action, answers))
+                .expect("taken"),
+            By::AgentTakingItBack => agent.line(json!({
+                "jsonrpc": "2.0",
+                "method": "$/cancel_request",
+                "params": { "requestId": 1 }
+            })),
+            By::LostOutput => agent.gap(),
+        }
+        assert_eq!(
+            agent.methods()[sent..],
+            ["<reply>", "session/prompt"],
+            "{case}"
+        );
+        assert_eq!(agent.sent[sent]["id"], 1, "{case}");
+        assert_eq!(prompts_sent(&agent), ["go", "held"], "{case}");
+        assert!(agent.driver.queued_prompts().is_empty(), "{case}");
+        let told: Vec<&str> = events_since(&agent, events)
+            .iter()
+            .filter_map(|event| match event {
+                DirectAgentOutput::QuestionResolved { .. } => Some("resolved"),
+                DirectAgentOutput::TurnFinished { .. } => Some("finished"),
+                DirectAgentOutput::UserPrompt { .. } => Some("prompt"),
+                DirectAgentOutput::TurnStarted { .. } => Some("started"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            told,
+            ["resolved", "finished", "prompt", "started"],
+            "{case}"
+        );
+    }
+}
+
+/// Why: the user can face several requests at once, and a prompt that went
+/// after the first answer would end the turn under the others (R-S4ME6). A
+/// stopped turn has its own reason to hold prompts: it must end as cancelled.
+///
+/// Specified: a prompt held behind two forms and a permission request goes
+/// only when the last of the three is answered, in whatever order. Held when
+/// the turn is stopped, it goes only once the agent has ended that turn, which
+/// ends as cancelled. Taken back while a form waits, it never goes, and the
+/// form is still there to answer. `/clear` then names the permission request,
+/// the one of the three the user is shown first.
+#[test]
+fn a_held_prompt_waits_for_everything_asked_of_the_user() {
+    let asking = || {
+        let mut agent = mid_turn();
+        agent.line(note_form(json!(1)));
+        agent.line(permission_request(77));
+        agent.line(note_form(json!(2)));
+        agent.input(prompt("held")).expect("accepted");
+        agent
+    };
+    let decline = |number| respond(&question(number), QuestionAction::Decline, Vec::new());
+    let allow = |agent: &Agent| DirectAgentInput::RespondPermission {
+        request_id: agent.driver.view().pending_permissions[0]
+            .request_id
+            .clone(),
+        option_id: "o0".to_string(),
+    };
+
+    let mut permission_last = asking();
+    permission_last.input(decline(1)).expect("declined");
+    permission_last.input(decline(0)).expect("declined");
+    assert_eq!(prompts_sent(&permission_last), ["go"]);
+    permission_last
+        .input(allow(&permission_last))
+        .expect("allowed");
+    assert_eq!(prompts_sent(&permission_last), ["go", "held"]);
+
+    let mut form_last = asking();
+    form_last.input(allow(&form_last)).expect("allowed");
+    form_last.input(decline(0)).expect("declined");
+    assert_eq!(prompts_sent(&form_last), ["go"]);
+    form_last.input(decline(1)).expect("declined");
+    assert_eq!(prompts_sent(&form_last), ["go", "held"]);
+
+    let mut stopped = asking();
+    let turn = stopped.expect_request("session/prompt");
+    stopped.input(DirectAgentInput::CancelTurn).expect("stop");
+    assert_eq!(waiting(&stopped), Vec::<String>::new());
+    assert_eq!(prompts_sent(&stopped), ["go"], "the turn has to end first");
+    let (_, events) = step(
+        &mut stopped,
+        json!({ "jsonrpc": "2.0", "id": turn, "result": { "stopReason": "cancelled" } }),
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            DirectAgentOutput::TurnFinished {
+                turn: 1,
+                stop_reason: StopReason::Cancelled,
+                ..
+            }
+        )),
+        "{events:?}"
+    );
+    assert_eq!(prompts_sent(&stopped), ["go", "held"]);
+
+    let mut taken_back = asking();
+    let id = taken_back.driver.queued_prompts()[0].id;
+    let sent = taken_back.sent.len();
+    taken_back
+        .input(DirectAgentInput::RetractQueued { id })
+        .expect("taken back");
+    assert!(taken_back.driver.queued_prompts().is_empty());
+    assert_eq!(taken_back.sent.len(), sent, "the agent is told nothing");
+    assert_eq!(waiting(&taken_back), [question(0), question(1)]);
+    let why = taken_back
+        .input(DirectAgentInput::NewConversation)
+        .expect_err("asked twice over, and nothing left to discard");
+    assert!(why.contains("a permission answer"), "{why}");
+    taken_back.input(allow(&taken_back)).expect("allowed");
+    taken_back.input(decline(0)).expect("declined");
+    taken_back.input(decline(1)).expect("declined");
+    assert_eq!(prompts_sent(&taken_back), ["go"]);
+}
+
+/// Why: a new conversation or a setting change can make the agent drop the
+/// question it asked, and the user would be left filling in a form nobody
+/// reads (R-BWGME, R-HCKBW). `/clear` still has to do the half it promises
+/// whatever the agent is doing: discard the prompts that wait.
+///
+/// Specified: with a form waiting, a model change and a mode change are each
+/// refused with that reason. `/clear` discards the held prompt, reports the
+/// count and says the conversation stays because of the question; another one,
+/// with nothing left to discard, is refused with the same reason. None of
+/// them sends the agent anything or touches the form, which then takes its
+/// answer, and the setting change works again.
+#[test]
+fn a_waiting_form_keeps_its_conversation_and_settings() {
+    let mut agent = idle(plan());
+    agent.driver.state.forms_offered = true;
+    agent.input(prompt("go")).expect("turn");
+    agent.line(note_form(json!(1)));
+    agent.input(prompt("held")).expect("accepted");
+    let model = || DirectAgentInput::SetConfigOption {
+        option_id: "model".to_string(),
+        value: "pro".to_string(),
+    };
+    let mode = DirectAgentInput::SetMode {
+        mode_id: "auto".to_string(),
+    };
+    let sent = agent.sent.len();
+    for change in [model(), mode] {
+        let why = agent.input(change).expect_err("refused");
+        assert!(
+            why.contains("waiting for an answer to its question"),
+            "{why}"
+        );
+    }
+
+    let events = agent.events.len();
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("discards");
+    let notices: Vec<String> = events_since(&agent, events)
+        .into_iter()
+        .filter_map(|event| match event {
+            DirectAgentOutput::Notice { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    let [notice] = &notices[..] else {
+        panic!("one notice: {notices:?}")
+    };
+    assert!(
+        notice.contains("1 waiting prompt (0 attachments)"),
+        "{notice}"
+    );
+    assert!(
+        notice.contains("conversation stays open") && notice.contains("its question"),
+        "{notice}"
+    );
+    assert!(agent.driver.queued_prompts().is_empty());
+    let why = agent
+        .input(DirectAgentInput::NewConversation)
+        .expect_err("nothing left to discard");
+    assert!(why.contains("its question"), "{why}");
+    assert_eq!(agent.sent.len(), sent, "the agent heard none of it");
+    assert_eq!(waiting(&agent), [question(0)]);
+
+    agent
+        .input(respond(
+            &question(0),
+            QuestionAction::Submit,
+            vec![("f1", text("yes"))],
+        ))
+        .expect("still waiting");
+    agent.input(model()).expect("nothing waits any more");
+    assert_eq!(
+        agent.methods()[sent..],
+        ["<reply>", "session/set_config_option"]
+    );
+}
+
 // ---- One ID, two requests ---------------------------------------------------------------
 
 /// Why: an answer is matched to a request by its JSON-RPC ID alone. With one
