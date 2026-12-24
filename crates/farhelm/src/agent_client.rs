@@ -352,7 +352,6 @@ pub(crate) struct SpawnArgs {
     /// A one-time selector for the child's launch, separate from its reusable choices.
     pub(crate) conversation: Option<String>,
     pub(crate) launch: SpawnLaunch,
-    pub(crate) parent: Option<String>,
     pub(crate) idempotency_key: Option<String>,
 }
 
@@ -422,7 +421,6 @@ pub(crate) async fn spawn_session(env: &SessionEnv, args: SpawnArgs) -> anyhow::
             intent_key: args.idempotency_key,
             confirm_yolo: false,
             spawn: Some(farhelm_proto::SpawnPlacement {
-                parent: args.parent,
                 inherit_agent,
                 // Filled in by this session's supervisor on the way up; one
                 // sent from here would be refused.

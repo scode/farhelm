@@ -2163,7 +2163,6 @@ mod tests {
                         persistent_hook_setup: Default::default(),
                         setup_persistent_hooks_on_create: false,
                         id: id.into(),
-                        parent: None,
                         title: id.into(),
                         created_at: 1,
                         last_activity_at: 1,

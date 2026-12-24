@@ -872,7 +872,7 @@ pub fn peer_text_capped(text: &str, cap: usize) -> String {
 /// [`crate::session_cache::session_reference_problem`]'s rule (empty, past
 /// [`crate::session_cache::MAX_SESSION_ID_BYTES`], carrying a control
 /// character, or a dot segment: nothing could address it safely), including
-/// parent and checkout-origin IDs that the helm must qualify in client replies; an id
+/// checkout-origin IDs that the helm must qualify in client replies; an id
 /// listed twice (a list that contradicts itself has no single truth to
 /// cache), and a reply longer than the cap the protocol fixes (a peer
 /// ignoring the one bound on what this side retains). Order is NOT checked: the
@@ -2803,7 +2803,7 @@ impl ConnectionManager {
     /// actor, or its published generation has moved on. The alternative is
     /// worse than a missed write, which merely costs one refresh interval.
     ///
-    /// Accepts only payloads whose own, parent, and checkout-origin IDs were
+    /// Accepts only payloads whose own and checkout-origin IDs were
     /// admitted by [`crate::store::CachedRow`]. The caller retains its existing
     /// best-effort reporting when constructing that payload fails; a cache seed
     /// cannot revise a remote mutation's successful result.
@@ -10103,7 +10103,6 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: farhelm_proto::AgentKind::Generic,
-            parent: None,
             id: id.to_string(),
             title: id.to_string(),
             created_at,

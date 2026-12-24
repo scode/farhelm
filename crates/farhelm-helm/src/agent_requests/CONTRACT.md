@@ -23,7 +23,7 @@ reason = "about seventy wire-facing rules for every agent verb (keys, digests, l
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "67 rule summaries come to 11.0 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "66 rule summaries come to 10.9 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -65,7 +65,7 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
   logical host across adoption, so another registry or a host number reused after rollback cannot inherit it.
 - R-K0DSQ: Adding the host entry UUID to keys means a keyed retry in flight across that upgrade needs approval again and
   creates anew (known gap).
-- R-D59F5: A created session's ID, parent and origin are checked at helm ingress with the bare-ID rule and refused, not
+- R-D59F5: A created session's ID and origin are checked at helm ingress with the bare-ID rule and refused, not
   sanitized, on failure.
 - R-3ACJG: An accepted create reports `canonical_cwd`, which binds folder history to the destination the target
   supervisor actually accepted.
@@ -96,7 +96,7 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
 - R-PNGFN: The helm resolves an agent's create from template names and launcher edits; an agent cannot supply raw
   start/resume commands under an agent launch's YOLO verdict.
 - R-H2DPE: `farhelm agent create` and non-inheriting `farhelm spawn` send the helm launcher edits (templates in order,
-  flags as `TemplateFields`, host name, spawn parent), not a launch.
+  flags as `TemplateFields`, host name, whether it is a spawn), not a launch.
 - R-EPJHB: The resolved CLI launch needs a folder (or for agent create a managed checkout via `--gh`/`--github`), plus
   an agent type or command and a YOLO answer; spawn refuses checkouts.
 - R-ACPZM: Only `--command` sets the launch kind; agent-launch flags on a command template are refused naming the flag.
@@ -108,8 +108,6 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
   template's install among rows not in identity mismatch.
 - R-D3FC0: With an explicit `--host`, templates' host fields are dropped before applying, so the flag wins even over a
   reinstalled or removed template host.
-- R-YMBBX: A spawn's parent must be the asking session, and the relay holds that session's delete fence for the whole
-  request.
 - R-5Z9R4: An inheriting spawn is placed the same way with its supervisor-filled launch; a host row that vanished during
   the request refuses it instead of falling back.
 - R-73PH3: For a managed-checkout agent create, approval and create carry the resolved title and accepted path; no such
@@ -119,8 +117,8 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
 
 **Keyed retries**
 
-- R-SCFE9: The helm digests a dedicated versioned input: `agent_create_v1` (host name, templates, flags, spawn parent)
-  or `agent_clone_v1` (source, host, overrides), never `confirm_yolo`.
+- R-SCFE9: The helm digests a dedicated versioned input: `agent_create_v1` (host name, templates, flags, whether it is a
+  spawn) or `agent_clone_v1` (source, host, overrides), never `confirm_yolo`.
 - R-791W0: The digest input's JSON is frozen because it lands in reservations that outlive builds: a new shape gets a
   new tag.
 - R-0Z7AZ: The digest's SHA-256 travels as `request_fingerprint`; the supervisor stores ("agent_request_v1", digest) as
@@ -289,8 +287,8 @@ enforced_by: review
 
 ### R-D59F5: Created references are checked at ingress
 
-The check happens where the reply enters the helm: the ID, parent and working copy origin each satisfy the same
-non-empty, control-free, 40-byte bare-ID rule used for listed rows, including the refusal of `.` and `..`.
+The check happens where the reply enters the helm: the ID and working copy origin each satisfy the same non-empty,
+control-free, 40-byte bare-ID rule used for listed rows, including the refusal of `.` and `..`.
 
 Why: the created ID has a machine consumer (it is printed on the CLI's stdout, where a newline would forge a second
 line), and a scrubbed id is not the session's id, so everything done with it would address something that does not
@@ -392,7 +390,7 @@ review
 
 `AgentVerb::Create` (protocol 40) carries the template names in order, the flags as one more
 `farhelm_proto::launcher::TemplateFields` (`--cwd` as the destination folder, `--title` as the name), an optional host
-name, and for a spawn a placement naming the parent.
+name, and for a spawn a placement, which marks it as created on the asking session's own host.
 
 enforced_by: test:crates/farhelm/tests/agent_cli.rs::create_sends_every_flag_and_prints_only_the_new_id_on_stdout,
 test:crates/farhelm-helm/src/agent_requests.rs::a_template_supplies_the_launch_folder_title_and_host
@@ -434,7 +432,7 @@ test:crates/farhelm-helm/src/agent_launch.rs::template_name_kinds_survive_resolu
 Beyond R-4FDET (spawn refuses a template that sets a host): for a spawn, the template's host is refused through the
 launcher's host-fixed rule.
 
-enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_spawn_creates_on_its_own_host_with_its_parent,
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_spawn_creates_on_its_own_host,
 test:crates/farhelm-helm/src/agent_requests.rs::a_template_host_that_now_reaches_another_install_is_refused
 
 ### R-D3FC0: An explicit `--host` wins
@@ -443,12 +441,6 @@ Beyond R-RWJSJ (an explicit flag wins over a template): the launcher's `tl:` wou
 since reinstalled or removed; the CLI flag still wins over it.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::an_explicit_host_wins_over_a_templates_host
-
-### R-YMBBX: A spawn's parent
-
-Why: holding the fence keeps the parent from being deleted under the create.
-
-enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_spawn_creates_on_its_own_host_with_its_parent, review
 
 ### R-5Z9R4: Inheriting spawns
 
@@ -480,7 +472,8 @@ test:crates/farhelm-proto/src/approvals.rs::initial_prompt_cards_fail_an_older_a
 ### R-SCFE9: The request digest
 
 The input is `agent_requests::AgentRequestDigest`. `agent_create_v1` holds the `--host` name, the template names in
-order, the flags as `TemplateFields`, and whether it is a spawn with its parent. `agent_clone_v1` holds the source
+order, the flags as `TemplateFields`, the `--conversation` value when one is given, and whether it is a spawn. Its
+`parent` member is always null and stays because the JSON is frozen (R-791W0). `agent_clone_v1` holds the source
 session, the host name and the `--cwd`/`--title` overrides as given. Neither holds the `confirm_yolo` field an older CLI
 may still send.
 

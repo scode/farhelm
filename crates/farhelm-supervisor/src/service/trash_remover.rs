@@ -998,7 +998,6 @@ mod tests {
                     prompt: None,
                     named_start: None,
                     cwd,
-                    parent: None,
                     github_checkout: checkout,
                     launch: farhelm_proto::SessionLaunch::plain_command("agent"),
                     title: None,

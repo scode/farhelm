@@ -1725,10 +1725,7 @@ impl LaunchEditsRequest {
             templates: &self.templates,
             edits: &self.edits,
             spawned: self.spawn.is_some(),
-            parent: self
-                .spawn
-                .as_ref()
-                .and_then(|placement| placement.parent.as_deref()),
+            parent: (),
             conversation: self.conversation.as_deref(),
         }
         .digest()
@@ -1765,7 +1762,11 @@ enum AgentRequestDigest<'a> {
         templates: &'a [String],
         edits: &'a farhelm_proto::launcher::TemplateFields,
         spawned: bool,
-        parent: Option<&'a str>,
+        /// Always null. A spawn used to be able to name the session that
+        /// started it, and this was that ID. Requests no longer carry one,
+        /// but the member stays in the frozen shape so that a key first used
+        /// without a parent keeps matching its retry (R-791W0).
+        parent: (),
         // An omitted selector retains the exact original digest. A retry with a different
         // conversation must refuse rather than return a session on the wrong conversation.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -2074,12 +2075,12 @@ fn asker_scoped_intent_key(
 /// ## Which host
 ///
 /// A spawn creates on the asking session's own host, the one its request
-/// arrived from. Its parent, when it names one, must be the asking session;
-/// the relay already holds the asking session's delete fence for the whole
-/// request, so the parent cannot be deleted under the create. Its key is
-/// marked to live only as long as the child, as every spawn's is. An
+/// arrived from. Nothing here takes the asking session's delete fence,
+/// because the relay already holds it for the request (R-MZC01). A spawn's
+/// key is marked to live only as long as the child, as every spawn's is. An
 /// inheriting spawn takes its launch from its supervisor
-/// ([`inherited_spawn_resolution`]) rather than from templates and flags. Otherwise an explicit `--host` name
+/// ([`inherited_spawn_resolution`]) rather than from templates and flags.
+/// Otherwise an explicit `--host` name
 /// wins; failing that, the install a template named; failing both, the
 /// create is refused, since R-7K4D5's creation contract has no default host.
 ///
@@ -2143,26 +2144,6 @@ async fn create_for_agent(
         confine_create(state, own, &edits).await?;
     }
     let spawned = edits.spawn.is_some();
-    let parent = match edits.spawn.as_ref().and_then(|spawn| spawn.parent.clone()) {
-        Some(raw) => {
-            Some(resolve_target(state, origin, raw, asking_session, "spawn parent").await?)
-        }
-        None => None,
-    };
-    if let Some(parent) = &parent
-        && parent != &SessionKey::new(origin.host, asking_session)
-    {
-        return Err(anyhow::Error::new(crate::SupervisorError::helm(
-            ErrorKind::Unauthorized,
-            format!(
-                "a session-authenticated peer may name only itself ({}) as parent",
-                escape_for_log(asking_session)
-            ),
-        )));
-    }
-    // Fingerprints below still read the unmodified request. The supervisor
-    // receives only the resolved parent's bare suffix on this spawn's own entry.
-    let parent = parent.map(|key| key.session_id);
     // A template whose target is a recipe asks for a new environment, which
     // is its own path with its own card. `--host` replaces a template's
     // placement, and a spawn stays on its own host (its recipe templates are
@@ -2358,7 +2339,6 @@ async fn create_for_agent(
         AgentCreateDispatch {
             named_start,
             intent_key,
-            parent,
             spawned,
             request_fingerprint,
             expected_incarnation: composition_incarnation.or(approval.target_incarnation),
@@ -3223,7 +3203,6 @@ struct AgentCreateDispatch {
     /// Compiled after trust resolution so the displayed argv and the dispatched argv agree.
     named_start: Option<farhelm_proto::NamedConversationStart>,
     intent_key: Option<String>,
-    parent: Option<String>,
     spawned: bool,
     /// What the target matches a keyed retry by; see
     /// [`LaunchEditsRequest::request_fingerprint`].
@@ -3328,7 +3307,6 @@ async fn dispatch_agent_create(
                 settings_from_source: false,
                 // An agent's create never teaches the user's launch memory.
                 custom_registration: None,
-                parent: dispatch.parent,
                 spawned: dispatch.spawned,
                 request_fingerprint: dispatch.request_fingerprint,
             },
@@ -4416,7 +4394,6 @@ async fn clone_for_agent(
                 settings_from_source: false,
                 // An agent's create never teaches the user's launch memory.
                 custom_registration: None,
-                parent: None,
                 spawned: false,
                 request_fingerprint,
             },
@@ -5887,7 +5864,6 @@ mod tests {
             // basename recognition would have recorded it.
             agent_kind: farhelm_proto::AgentKind::Claude,
             id: id.to_string(),
-            parent: None,
             title: "a title".to_string(),
             created_at: 1,
             last_activity_at: 1,
@@ -9156,7 +9132,6 @@ mod tests {
         launch: Option<farhelm_proto::SessionLaunch>,
         title: Option<String>,
         intent_key: Option<String>,
-        parent: Option<String>,
         request_fingerprint: Option<String>,
     }
 
@@ -9267,7 +9242,6 @@ mod tests {
                         launch,
                         title,
                         intent_key,
-                        parent,
                         request_fingerprint,
                         ..
                     } => {
@@ -9278,7 +9252,6 @@ mod tests {
                             launch: launch.clone(),
                             title: title.clone(),
                             intent_key,
-                            parent,
                             request_fingerprint,
                         });
                         match refusal.clone() {
@@ -9623,11 +9596,12 @@ mod tests {
     /// Spec: the request digest covers the request as the agent sent it and
     /// nothing else. For a create: the `--host` name, the template list (in
     /// order), the flags (a sample here: title, folder, and a reset to the
-    /// default), a one-time conversation, whether it is a spawn and its parent. For a clone:
+    /// default), a one-time conversation, and whether it is a spawn. For a clone:
     /// the source, the host name, and each override, an absent override
     /// distinct from one that names a value. A create and a clone never
     /// share a digest, and an inheriting spawn sends none. One request of
-    /// each kind is pinned to its encoding, because the shape is frozen.
+    /// each kind is pinned to its encoding, because the shape is frozen; the
+    /// create's always-null `parent` is part of it.
     ///
     /// Why: each field the digest missed would let a reused key for a
     /// different request replay the first session, and each field it wrongly
@@ -9699,15 +9673,8 @@ mod tests {
         let mut spawned = create(None, &["x", "y"], TemplateFields::default());
         let unspawned = fingerprint(&spawned);
         spawned.spawn = Some(farhelm_proto::SpawnPlacement::default());
-        let orphan = fingerprint(&spawned);
+        assert_ne!(fingerprint(&spawned), unspawned);
         spawned.spawn = Some(farhelm_proto::SpawnPlacement {
-            parent: Some("asker".to_string()),
-            ..Default::default()
-        });
-        let parented = fingerprint(&spawned);
-        assert!(unspawned != orphan && orphan != parented && unspawned != parented);
-        spawned.spawn = Some(farhelm_proto::SpawnPlacement {
-            parent: Some("asker".to_string()),
             inherit_agent: true,
             ..Default::default()
         });
@@ -9753,7 +9720,7 @@ mod tests {
             templates: &[],
             edits: &TemplateFields::default(),
             spawned: false,
-            parent: None,
+            parent: (),
         }
         .digest()
         .unwrap();
@@ -9778,11 +9745,11 @@ mod tests {
                 ..Default::default()
             },
             spawned: true,
-            parent: Some("asker"),
+            parent: (),
         };
         assert_eq!(
             serde_json::to_string(&pinned_create).unwrap(),
-            r#"{"request":"agent_create_v1","host":"builder","templates":["base"],"edits":{"agent":"codex","model":null,"destination":{"folder":"/srv/w"},"name":"t"},"spawned":true,"parent":"asker"}"#
+            r#"{"request":"agent_create_v1","host":"builder","templates":["base"],"edits":{"agent":"codex","model":null,"destination":{"folder":"/srv/w"},"name":"t"},"spawned":true,"parent":null}"#
         );
         let pinned_clone = AgentRequestDigest::Clone {
             source: "s",
@@ -9918,7 +9885,6 @@ mod tests {
         let dispatch = || AgentCreateDispatch {
             named_start: None,
             intent_key: None,
-            parent: None,
             spawned: false,
             request_fingerprint: None,
             expected_incarnation: None,
@@ -9968,15 +9934,13 @@ mod tests {
     }
 
     /// Spec: a spawn with launch flags creates on the asking session's own
-    /// host and records the parent it names; a template that sets a host,
-    /// and a parent other than the asking session, are refused for a spawn,
-    /// with nothing sent.
+    /// host; a template that sets a host is refused for a spawn, with
+    /// nothing sent.
     ///
     /// Why: R-FJYK7 keeps `farhelm spawn` to its own host whichever way its
-    /// launch is described, and a parent may only ever be the asking session;
-    /// the helm is the one creating it here.
+    /// launch is described, and the helm is the one creating it here.
     #[farhelm_testtrace::test]
-    async fn a_spawn_creates_on_its_own_host_with_its_parent() {
+    async fn a_spawn_creates_on_its_own_host() {
         let (client_side, peer) = tokio::io::duplex(64 * 1024);
         let seen = spawn_create_responder(peer, None);
         let (h, _local, remote) = creating_fleet(client_side, vec![session("asker", 1)]).await;
@@ -9993,10 +9957,7 @@ mod tests {
             },
             intent_key: None,
             confirm_yolo: false,
-            spawn: Some(farhelm_proto::SpawnPlacement {
-                parent: Some("asker".to_string()),
-                ..Default::default()
-            }),
+            spawn: Some(farhelm_proto::SpawnPlacement::default()),
         };
         let outcome = handler
             .handle(origin_of(&h, remote), "asker", spawn(Vec::new()))
@@ -10034,25 +9995,9 @@ mod tests {
             message.contains("farhelm spawn always creates on its own host"),
             "{message}"
         );
-        let mut foreign = spawn(Vec::new());
-        if let AgentVerb::Create { spawn, .. } = &mut foreign {
-            *spawn = Some(farhelm_proto::SpawnPlacement {
-                parent: Some(full_id(&h, remote, "someone-else")),
-                ..Default::default()
-            });
-        }
-        let outcome = handler
-            .handle(origin_of(&h, remote), "asker", foreign)
-            .await;
-        let AgentOutcome::Err { kind, message } = outcome else {
-            panic!("a foreign parent is refused: {outcome:?}");
-        };
-        assert_eq!(kind, ErrorKind::Unauthorized);
-        assert!(message.contains("may name only itself"), "{message}");
         let seen = seen.lock().expect("seen mutex").clone();
         assert_eq!(seen.len(), 1, "only the first spawn was sent: {seen:?}");
         assert_eq!(seen[0].cwd, "/srv/child");
-        assert_eq!(seen[0].parent.as_deref(), Some("asker"));
     }
 
     /// Spec: the templates verb lists every template by name with what it
@@ -11424,7 +11369,7 @@ mod tests {
     /// Reachable by ordinary means, which is why it is guarded at all. A
     /// same-host clone with no overrides rebuilds precisely the fingerprint
     /// that created the asking session: same directory, same title, same
-    /// command, no parent. An agent that reuses the key its own create
+    /// command. An agent that reuses the key its own create
     /// used therefore triggers a legitimate reservation replay at the
     /// target, which answers with the ORIGINAL session. Reporting that as
     /// `Created` would hand the caller its own id as a new one — with
@@ -11808,7 +11753,6 @@ mod tests {
                     Some(SpawnPlacement {
                         inherit_agent: true,
                         inherited_launch: Some(Box::new(launch)),
-                        parent: None,
                     }),
                 ),
                 "--inherit-agent",
@@ -12194,10 +12138,7 @@ mod tests {
                     },
                     intent_key: None,
                     confirm_yolo: false,
-                    spawn: spawned.then(|| SpawnPlacement {
-                        parent: Some("asker".into()),
-                        ..Default::default()
-                    }),
+                    spawn: spawned.then(SpawnPlacement::default),
                 };
                 let _gui = h.manager.ui_seat().hold();
                 let handler = HelmAgentRequests::for_state(&h.state);
@@ -12269,7 +12210,6 @@ mod tests {
                 assert_eq!(creates.len(), 1);
                 assert_eq!(creates[0].launch.as_ref(), Some(&expected));
                 assert_eq!(creates[0].cwd, "/target-directory");
-                assert_eq!(creates[0].parent.as_deref(), spawned.then_some("asker"));
                 assert_eq!(browsed.lock().unwrap().as_slice(), expected_browses);
             }
         }
@@ -12371,7 +12311,6 @@ mod tests {
             AgentCreateDispatch {
                 named_start: None,
                 intent_key: None,
-                parent: None,
                 spawned: false,
                 request_fingerprint: None,
                 expected_incarnation: Some(claim.incarnation),
@@ -14190,7 +14129,6 @@ mod tests {
                                 intent_key: Some("inherited-trust".into()),
                                 confirm_yolo: false,
                                 spawn: Some(farhelm_proto::SpawnPlacement {
-                                    parent: Some("asker".into()),
                                     inherit_agent: true,
                                     inherited_launch: Some(Box::new(inherited)),
                                 }),
@@ -14317,7 +14255,6 @@ mod tests {
                         intent_key: None,
                         confirm_yolo: false,
                         spawn: Some(farhelm_proto::SpawnPlacement {
-                            parent: Some("asker".into()),
                             inherit_agent: true,
                             inherited_launch: Some(Box::new(inherited.clone())),
                         }),
@@ -14386,7 +14323,6 @@ mod tests {
             intent_key: None,
             confirm_yolo: false,
             spawn: Some(farhelm_proto::SpawnPlacement {
-                parent: Some("asker".to_string()),
                 inherit_agent: true,
                 inherited_launch: Some(Box::new(inherited.clone())),
             }),
@@ -14437,7 +14373,6 @@ mod tests {
             assert_eq!(seen[0].launch.as_ref(), Some(&inherited));
             assert_eq!(seen[0].cwd, "/srv/child");
             assert_eq!(seen[0].title.as_deref(), Some("child"));
-            assert_eq!(seen[0].parent.as_deref(), Some("asker"));
         }
         match handler
             .handle(origin_of(&h, remote), "asker", spawn(vec!["t".to_string()]))
@@ -14502,7 +14437,6 @@ mod tests {
                         intent_key: None,
                         confirm_yolo: false,
                         spawn: Some(farhelm_proto::SpawnPlacement {
-                            parent: Some("asker".to_string()),
                             inherit_agent: true,
                             inherited_launch: Some(Box::new(inherited)),
                         }),
@@ -14539,7 +14473,6 @@ mod tests {
         let created = seen.lock().unwrap();
         assert_eq!(created.len(), 1);
         assert_eq!(created[0].launch.as_ref(), Some(&launch));
-        assert_eq!(created[0].parent.as_deref(), Some("asker"));
     }
 
     /// Spec: the agent YOLO rule is applied again when the user approves: a
@@ -14622,7 +14555,6 @@ mod tests {
             intent_key: None,
             confirm_yolo: false,
             spawn: Some(farhelm_proto::SpawnPlacement {
-                parent: None,
                 inherit_agent: true,
                 inherited_launch: Some(Box::new(farhelm_proto::SessionLaunch::plain_command(
                     "inherited-agent",
@@ -16649,10 +16581,7 @@ mod tests {
             let mut spawn = command_create("unused", "/spawned", "true", None, None);
             if let AgentVerb::Create { host, spawn, .. } = &mut spawn {
                 *host = None;
-                *spawn = Some(farhelm_proto::SpawnPlacement {
-                    parent: Some("asker".into()),
-                    ..Default::default()
-                });
+                *spawn = Some(farhelm_proto::SpawnPlacement::default());
             }
             let mut no_host = command_create("unused", "/no-host", "true", None, None);
             if let AgentVerb::Create { host, .. } = &mut no_host {
@@ -16834,10 +16763,7 @@ mod tests {
             let mut spawn = command_create("unused", "/spawned", "true", None, None);
             if let AgentVerb::Create { host, spawn, .. } = &mut spawn {
                 *host = None;
-                *spawn = Some(farhelm_proto::SpawnPlacement {
-                    parent: Some("asker".into()),
-                    ..Default::default()
-                });
+                *spawn = Some(farhelm_proto::SpawnPlacement::default());
             }
             let task = tokio::spawn(async move { handler.handle(origin, "asker", spawn).await });
             let card = await_card(&h, &task).await;
@@ -19377,10 +19303,7 @@ mod tests {
                                 edits: command_template("echo matrix-create"),
                                 intent_key: None,
                                 confirm_yolo: false,
-                                spawn: Some(farhelm_proto::SpawnPlacement {
-                                    parent: Some("asker".into()),
-                                    ..Default::default()
-                                }),
+                                spawn: Some(farhelm_proto::SpawnPlacement::default()),
                             },
                             Verb::Clone => AgentVerb::Clone {
                                 source_session_id: Some(source_id.clone()),
@@ -19511,7 +19434,6 @@ mod tests {
                                     cwd,
                                     launch,
                                     prompt,
-                                    parent,
                                     ..
                                 },
                                 AgentOutcome::Ok {
@@ -19527,11 +19449,6 @@ mod tests {
                                 assert_eq!(
                                     prompt.as_deref(),
                                     (verb == Verb::CreateWithPrompt).then_some(PROMPT),
-                                    "{case}"
-                                );
-                                assert_eq!(
-                                    parent.as_deref(),
-                                    (verb == Verb::Spawn).then_some("asker"),
                                     "{case}"
                                 );
                                 let expected_cwd = match verb {
@@ -19941,10 +19858,7 @@ mod tests {
                         },
                         intent_key: None,
                         confirm_yolo: false,
-                        spawn: Some(farhelm_proto::SpawnPlacement {
-                            parent: Some("asker".into()),
-                            ..Default::default()
-                        }),
+                        spawn: Some(farhelm_proto::SpawnPlacement::default()),
                     },
                 )
                 .await
@@ -20199,10 +20113,7 @@ mod tests {
                     edits: command_template("matrix command"),
                     intent_key: None,
                     confirm_yolo: true,
-                    spawn: Some(farhelm_proto::SpawnPlacement {
-                        parent: Some("asker".into()),
-                        ..Default::default()
-                    }),
+                    spawn: Some(farhelm_proto::SpawnPlacement::default()),
                 },
             ),
             (
@@ -20220,7 +20131,6 @@ mod tests {
                     intent_key: None,
                     confirm_yolo: true,
                     spawn: Some(farhelm_proto::SpawnPlacement {
-                        parent: Some("asker".into()),
                         inherit_agent: true,
                         inherited_launch: Some(Box::new(launch.clone())),
                     }),

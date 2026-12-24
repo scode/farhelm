@@ -2397,7 +2397,6 @@ async fn explicit_spawn_inheritance_relays_the_parents_stored_launch() {
                 intent_key: None,
                 confirm_yolo: false,
                 spawn: Some(SpawnPlacement {
-                    parent: Some(parent.id.clone()),
                     inherit_agent: true,
                     inherited_launch: Some(Box::new(farhelm_proto::SessionLaunch::plain_command(
                         "forged-by-the-session",
@@ -2489,7 +2488,6 @@ async fn restricted_raw_data_is_refused() {
                 prompt: None,
                 named_start: None,
                 req_id: 1,
-                parent: Some(parent.id.clone()),
                 cwd: fixture.work.path().to_string_lossy().into_owned(),
                 launch,
                 inherit_agent,

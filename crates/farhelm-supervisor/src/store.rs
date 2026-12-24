@@ -1342,8 +1342,6 @@ impl TerminalKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredSession {
     pub id: String,
-    /// Direct parent metadata, or `None` for an ordinary root session.
-    pub parent: Option<String>,
     pub title: String,
     /// Seconds since the Unix epoch when this row was inserted (`now_unix`,
     /// called once by the caller so the exact instant matches what
@@ -3399,13 +3397,13 @@ fn insert_session_row(
          (id, title, cwd, terminal_address, created_at, creation_seq, \
           outcome_state, exit_code, annotation, error_detail, \
           canonical_cwd, captured_conversation, \
-          generation, launch_scoped, parent, session_token, \
+          generation, launch_scoped, session_token, \
           last_activity_at, last_work_started_at, conversation_source, session_launch, \
           capture_ownership_version, omp_reporter_asset, omp_launch_program, launch_hooked, launch_boot_ended, \
           terminal_kind, persistent_hook_setup, setup_persistent_hooks_on_create, handoff_marker_expected, \
           failed_before_host) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-                 ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
+                 ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29)",
         rusqlite::params![
             row.id,
             row.title,
@@ -3421,7 +3419,6 @@ fn insert_session_row(
             row.captured_conversation,
             row.generation,
             i64::from(row.launch_scoped),
-            row.parent,
             session_token,
             row.last_activity_at,
             row.last_work_started_at,
@@ -3484,7 +3481,7 @@ const SESSION_COLUMNS: &str = "id, title, cwd, terminal_address, \
                                outcome_state, exit_code, annotation, error_detail, \
                                canonical_cwd, \
                                captured_conversation, generation, launch_scoped, created_at, \
-                               parent, creation_seq, \
+                               creation_seq, \
                                last_activity_at, last_work_started_at, conversation_source, \
                                session_launch, \
                                capture_ownership_version, omp_reporter_asset, omp_launch_program, launch_hooked, launch_boot_ended, \
@@ -3518,7 +3515,6 @@ fn read_session_columns(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionColumn
     Ok((
         StoredSession {
             id: r.get(0)?,
-            parent: r.get(13)?,
             title: r.get(1)?,
             cwd: r.get(2)?,
             launch: farhelm_proto::SessionLaunch::plain_command(""),
@@ -3532,25 +3528,25 @@ fn read_session_columns(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionColumn
             generation: r.get(10)?,
             launch_scoped: r.get::<_, i64>(11)? != 0,
             created_at: r.get(12)?,
-            last_activity_at: r.get(15)?,
-            last_work_started_at: r.get(16)?,
+            last_activity_at: r.get(14)?,
+            last_work_started_at: r.get(15)?,
             creation_seq: 0,
-            conversation_source: r.get(17)?,
-            capture_ownership_version: r.get(19)?,
-            omp_reporter_asset: r.get(20)?,
-            omp_launch_program: r.get(21)?,
-            launch_hooked: r.get::<_, i64>(22)? != 0,
-            handoff_marker_expected: r.get(27)?,
+            conversation_source: r.get(16)?,
+            capture_ownership_version: r.get(18)?,
+            omp_reporter_asset: r.get(19)?,
+            omp_launch_program: r.get(20)?,
+            launch_hooked: r.get::<_, i64>(21)? != 0,
+            handoff_marker_expected: r.get(26)?,
             persistent_hook_setup: PersistentHookSetup::default(),
-            setup_persistent_hooks_on_create: r.get(26)?,
-            launch_boot_ended: r.get::<_, i64>(23)? != 0,
-            failed_before_host: r.get(28)?,
+            setup_persistent_hooks_on_create: r.get(25)?,
+            launch_boot_ended: r.get::<_, i64>(22)? != 0,
+            failed_before_host: r.get(27)?,
         },
         (r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?),
-        r.get::<_, i64>(14)?,
-        r.get(18)?,
+        r.get::<_, i64>(13)?,
+        r.get(17)?,
+        r.get(23)?,
         r.get(24)?,
-        r.get(25)?,
     ))
 }
 
@@ -8094,7 +8090,6 @@ mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: id.to_string(),
-                    parent: None,
                     title: id.to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -8759,10 +8754,6 @@ mod tests {
             reopened.session_token("old-a").await.unwrap().as_deref(),
             Some(a.as_str()),
             "a relaunch reuses the durable credential"
-        );
-        assert!(
-            migrated.iter().all(|row| row.parent.is_none()),
-            "pre-spawn rows gain no invented parent"
         );
     }
 
@@ -12068,7 +12059,6 @@ mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: "s1".to_string(),
-                    parent: None,
                     title: "demo".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -12134,7 +12124,6 @@ mod tests {
                     failed_before_host: false,
                     id: "s1".to_string(),
                     title: "demo".to_string(),
-                    parent: None,
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
                     last_work_started_at: 0,
@@ -12777,7 +12766,6 @@ mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: "s1".to_string(),
-                    parent: Some("parent-7".to_string()),
                     title: "demo".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -12807,7 +12795,6 @@ mod tests {
         let rows = reopened.load_all().await.expect("load");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, "s1");
-        assert_eq!(rows[0].parent.as_deref(), Some("parent-7"));
         assert_eq!(rows[0].title, "demo");
         assert_eq!(rows[0].cwd, "/tmp/work");
         assert_eq!(rows[0].invocation(), "agent --flag");
@@ -12864,7 +12851,6 @@ mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: "s1".to_string(),
-                    parent: None,
                     title: "structured".to_string(),
                     created_at: 1_700_000_000,
                     last_activity_at: 1_700_000_123,
@@ -13012,7 +12998,6 @@ mod tests {
                         handoff_marker_expected: false,
                         launch_boot_ended: false,
                         failed_before_host: false,
-                        parent: None,
                         title: "structured launch".to_string(),
                         created_at: now_unix(),
                         last_activity_at: now_unix(),
@@ -13232,7 +13217,7 @@ mod tests {
                  ALTER TABLE working_copies DROP COLUMN path_birth_ns;
                  UPDATE sessions SET archived = 1,
                      title = 'retained title', pane = '', outcome_state = 'exited',
-                     exit_code = 0, annotation = 'archived by user', parent = 'parent-session',
+                     exit_code = 0, annotation = 'archived by user',
                      captured_conversation = 'conversation-42', conversation_source = 'hook'
                  WHERE id = 'retained';
                  INSERT INTO working_copies (
@@ -13282,7 +13267,6 @@ mod tests {
             row.terminal_address, "",
             "migration must preserve terminal absence"
         );
-        assert_eq!(row.parent.as_deref(), Some("parent-session"));
         assert_eq!(
             row.captured_conversation.as_deref(),
             Some("conversation-42")
@@ -14082,7 +14066,6 @@ mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: "s1".to_string(),
-                    parent: None,
                     title: "s1".to_string(),
                     created_at: SENTINEL_CREATED_AT,
                     last_activity_at: SENTINEL_CREATED_AT,
@@ -14166,7 +14149,6 @@ mod tests {
             failed_before_host: false,
             canonical_cwd: None,
             id: id.to_string(),
-            parent: None,
             title: id.to_string(),
             created_at: now_unix(),
             last_activity_at: now_unix(),
@@ -16160,7 +16142,6 @@ mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: "s1".to_string(),
-                    parent: None,
                     title: "t".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -16725,7 +16706,6 @@ mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: "s1".to_string(),
-                    parent: None,
                     title: "s1".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -18266,7 +18246,6 @@ mod tests {
             launch_boot_ended: false,
             failed_before_host: false,
             id: "s1".to_string(),
-            parent: None,
             title: title.to_string(),
             created_at: 1_700_000_000,
             last_activity_at: 1_700_000_000,

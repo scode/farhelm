@@ -375,7 +375,6 @@ fn session_list_path(query: &SessionQuery) -> String {
         params.append_pair("host", &host.to_string());
     }
     for (name, value) in [
-        ("parent", &query.parent),
         ("directory", &query.directory),
         ("status", &query.status),
         ("title", &query.title),

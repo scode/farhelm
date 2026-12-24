@@ -100,3 +100,10 @@ retired: R-BB46B
   neither name nor tell ended, so a reload settles such a row by its launch record instead of leaving every refusal from
   before the upgrade undeletable. Source: the `direct-agent-failed-before-host-column` plan, from triage item
   `trailing-sentinel-error-misclassifies-retained-failure.md` (Q5).
+
+## Session parent tracking removed
+
+- 2026-12-23 (R-MD34X, R-J3J0B, R-PWQWX): the maintainer chose to remove session parent tracking. New creates write null
+  where `session_launch_v1`, `named_session_launch_v1` and `github_checkout_v4` held a spawn's parent. A new tag would
+  have refused every outstanding key, so only keys first used with `--parent` stop matching. Matching those too would
+  have meant carrying the ignored value over the wire for good. Source: the `remove-session-parent-tracking` plan.

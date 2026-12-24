@@ -218,7 +218,7 @@ test:crates/farhelm-helm/src/agent_requests.rs::an_explicit_host_wins_over_a_tem
 
 ### R-4FDET: Spawn keeps its own host
 
-enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_spawn_creates_on_its_own_host_with_its_parent, review
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_spawn_creates_on_its_own_host, review
 
 ### R-D5BQ2: Inherited spawns take no launch flags
 

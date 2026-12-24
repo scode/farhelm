@@ -69,9 +69,9 @@ here add the command-line surface on top of them. Agents are taught this surface
 
 **Spawn**
 
-- R-25XFK:
-  `farhelm spawn [--cwd <dir>] (--inherit-agent | <launch flags>) [--title ...] [--parent ...] [--idempotency-key ...]`
-  is the in-session spawn CLI; `--inherit-agent` needs `--cwd` (R-96QQ9).
+- R-25XFK: `farhelm spawn [--cwd <dir>] (--inherit-agent | <launch flags>) [--title ...] [--idempotency-key ...]` is the
+  in-session spawn CLI; `--inherit-agent` needs `--cwd` (R-96QQ9), and a hidden `--parent` is accepted and ignored
+  (R-WFSX2).
 - R-TMYWJ: clap refuses `--inherit-agent` beside a launch flag or `--conversation`, and a spawn with neither
   `--inherit-agent` nor a launch flag, as a usage error before anything is dialed.
 - R-FTXSA: `farhelm spawn --inherit-agent` needs the helm, because the owning helm decides every spawn (approval or

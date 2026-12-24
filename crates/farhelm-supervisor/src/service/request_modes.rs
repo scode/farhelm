@@ -218,7 +218,6 @@ declare_execution_classes! {
             prompt: None,
             req_id: c.req_id,
             named_start: None,
-            parent: None,
             cwd: c.cwd.into(),
             launch: Some(c.launch.clone()),
             inherit_agent: false,

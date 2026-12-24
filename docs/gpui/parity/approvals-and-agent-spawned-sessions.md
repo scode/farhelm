@@ -125,14 +125,14 @@ replaced: end-to-end steps 60 (a spawn waits on its card; Allow starts the child
 nothing else done), 62 ("Always allow on <host> only" turns on that host's session grant alone, and the next spawn
 starts without a card) and 63 (Deny starts nothing and the agent is told the user declined); "Always allow from <host>"
 turning the host's setting on is `approvals::card_tests` and `approvals::answers_tests` for the window's answer and the
-helm's `always_allow_turns_the_host_setting_on_and_approves`; the parent filter is `farhelm-helm`'s `sessions_tests`.
-The real-Claude case is dropped: it needs vendor credentials and network, which no automated run has, and a real agent's
-request reaches the window the way the fake agent's does
+helm's `always_allow_turns_the_host_setting_on_and_approves`; the parent filter was removed with session parent
+tracking. The real-Claude case is dropped: it needs vendor credentials and network, which no automated run has, and a
+real agent's request reaches the window the way the fake agent's does
 
 - The window's Always allow: `approvals::card_tests::answer_buttons_answer_their_choice_and_nothing_while_busy` (the
   card's "Always allow from <host>" button answers Always allow), with
   `approvals::answers_tests::a_refusal_of_a_waiting_request_stays_on_its_card` for its `always_allow` body.
-- The parent filter: `crates/farhelm-helm/src/sessions_tests.rs` `every_filter_dimension_narrows_the_list_on_its_own`.
+- The parent filter was removed, with the parent a spawn used to record (R-WFSX2); there is nothing left to test.
 - "explicit inheritance must preserve the parent's own command": `crates/farhelm/tests/e2e/structured_launches.rs`
   `explicit_spawn_inheritance_relays_the_parents_stored_launch` and the supervisor's
   `an_inheriting_spawn_is_relayed_with_the_sessions_own_launch` (the parent's launch relayed to the helm), and

@@ -297,7 +297,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// remembered launcher defaults never travel here: the helm resolves them
 /// into a concrete launch bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_116` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_117` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -308,7 +308,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 116;
+pub const PROTOCOL_VERSION: u32 = 117;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -1242,11 +1242,6 @@ pub struct SessionInfo {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub screen_yolo: bool,
     pub id: String,
-    /// The session that created this one through `farhelm spawn`, if any
-    /// (PLAN_M7.md item 2). `None` covers interactive sessions,
-    /// deliberately parentless spawned sessions, and senders predating the
-    /// field; all three mean that no trustworthy parent is known.
-    pub parent: Option<String>,
     pub title: String,
     /// Seconds since the Unix epoch when this session was created —
     /// `StoredSession::created_at`'s own value, carried onto the wire
@@ -1704,9 +1699,8 @@ impl SessionInfo {
 /// PLAN_M7.md item 4; this type only fixes the wire shape.
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionAuth {
-    /// The session identity this credential authenticates. It is distinct
-    /// from `CreateSession::parent`, which is optional ancestry metadata,
-    /// and is capped at [`MAX_SESSION_ID_BYTES`] during the handshake.
+    /// The session identity this credential authenticates, capped at
+    /// [`MAX_SESSION_ID_BYTES`] during the handshake.
     pub session_id: String,
     /// The unguessable bearer value minted specifically for that session.
     /// It remains opaque, but the handshake bounds its encoded length; see
@@ -2626,8 +2620,8 @@ pub enum AgentVerb {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         confirm_yolo: bool,
         /// Present for `farhelm spawn`: create on the asking session's own
-        /// host, recording `parent`. Such a request names no host and
-        /// applies no template that sets one.
+        /// host. Such a request names no host and applies no template that
+        /// sets one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spawn: Option<SpawnPlacement>,
     },
@@ -2925,13 +2919,11 @@ impl AgentVerb {
     }
 }
 
-/// Where a `farhelm spawn` create lands: the asking session's own host,
-/// with an optional organizational parent (R-FP4NW: "Parent tracking is not
-/// comprehensive"; it never defaults to the asking session).
+/// Marks a create as `farhelm spawn`: it lands on the asking session's own
+/// host (R-BE7NZ).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct SpawnPlacement {
-    pub parent: Option<String>,
     /// `farhelm spawn --inherit-agent`: run the asking session's own stored
     /// launch rather than one resolved from templates and flags. The asking
     /// CLI sets this and nothing else; the launch itself is filled in by the
@@ -3275,8 +3267,8 @@ pub struct AgentHost {
 /// One session, as an agent sees it.
 ///
 /// The same narrowing rule [`AgentHost`] follows: what an agent can name,
-/// reason about, or act on later, and nothing else. Timestamps, parentage,
-/// and tabs remain private; `restart_offer` is included because an agent
+/// reason about, or act on later, and nothing else. Timestamps and tabs
+/// remain private; `restart_offer` is included because an agent
 /// must know whether a restart can resume, and why not, without learning a
 /// resume template, conversation locator, or launch command.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -4144,9 +4136,9 @@ pub enum ControlMsg {
     /// has a message rather than a decode error.
     ///
     /// The resolved bundle joins the idempotency fingerprint (`intent_key`
-    /// below), as does `parent`: a retry under the same key with different
-    /// launch settings is refused as key reuse rather than replaying an
-    /// outcome under the old ones. The exception is an agent's create, which
+    /// below): a retry under the same key with different launch settings is
+    /// refused as key reuse rather than replaying an outcome under the old
+    /// ones. The exception is an agent's create, which
     /// the helm fingerprints by the request the agent sent instead
     /// (`request_fingerprint`).
     CreateSession {
@@ -4174,11 +4166,6 @@ pub enum ControlMsg {
         /// captured identity; named creates refuse new managed checkouts.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         named_start: Option<NamedConversationStart>,
-        /// The spawning session, when this create came from `farhelm
-        /// spawn`. PLAN_M7.md item 4 validates it against the connection's
-        /// authenticated identity; this vocabulary-only step carries and
-        /// fingerprints the caller's value without trusting it.
-        parent: Option<String>,
         /// Working directory to launch the agent in. UTF-8-only (see the
         /// module-level "Paths are UTF-8-only" note); the sender must
         /// reject a non-UTF-8 host path before it ever reaches this
@@ -4206,9 +4193,9 @@ pub enum ControlMsg {
         /// included, but never `cols`/`rows` — those shape the
         /// attachment, not the session) replays the original outcome
         /// instead of launching a second process. The resolved launch joins
-        /// the fingerprint, and version 11 adds `parent`; a retry cannot
-        /// change any of them under cover of the same key, unless
-        /// `request_fingerprint` replaces them as what is compared. `None` preserves
+        /// the fingerprint; a retry cannot change any of them under cover of
+        /// the same key, unless `request_fingerprint` replaces them as what is
+        /// compared. `None` preserves
         /// pre-M3 behavior exactly: every request is its own create, with
         /// no deduplication — the safe default for raw API callers (curl,
         /// an older UI build) that never learned this field exists, so
@@ -6403,7 +6390,6 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: crate::AgentKind::Generic,
-            parent: None,
             id: "s1".to_string(),
             title: "demo".to_string(),
             created_at: 1_700_000_000,
@@ -6786,7 +6772,6 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: crate::AgentKind::Generic,
-            parent: None,
             id: "s1".to_string(),
             title: "demo".to_string(),
             created_at: 0,
@@ -6868,7 +6853,6 @@ mod tests {
             prompt: None,
             named_start: None,
             req_id: 30,
-            parent: None,
             cwd: "/checkouts/bar".to_string(),
             launch: Some(SessionLaunch::plain_command("claude")),
             inherit_agent: false,
@@ -7258,6 +7242,9 @@ mod tests {
     /// Version 116 raises `MAX_TCP_TUNNEL_CONNECTIONS` from 64 to 256. No
     /// message carries the number, but a helm still at 64 would refuse most
     /// of a burst that a supervisor at 256 accepts (R-8GDN4).
+    /// Version 117 stops carrying which session started another one (R-WFSX2):
+    /// a create, a listed session and a spawn's placement each lose `parent`,
+    /// and removing a field earns a bump.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -7268,8 +7255,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_116() {
-        assert_eq!(PROTOCOL_VERSION, 116);
+    fn protocol_version_is_pinned_at_117() {
+        assert_eq!(PROTOCOL_VERSION, 117);
     }
 
     /// Discovery is a read-only relay with a fixed reply tag and only the fields needed to choose
@@ -7859,7 +7846,6 @@ mod tests {
             prompt: None,
             named_start: None,
             req_id: 1,
-            parent: None,
             cwd: "/work".to_string(),
             launch: Some(SessionLaunch::plain_command("agent")),
             inherit_agent: false,
@@ -8823,7 +8809,6 @@ mod tests {
             workspace_trust_prompt: false,
             agent_kind,
             id: "s1".to_string(),
-            parent: None,
             title: "demo".to_string(),
             created_at: 0,
             last_activity_at: 0,
@@ -8934,8 +8919,8 @@ mod tests {
 
     /// The additive-decode half of PLAN_M2.md's "Proto growth" contract for
     /// the `SessionInfo` rows a `SessionList` carries: JSON shaped like a
-    /// much older sender — no `state`, no `created_at`, no `parent`, no
-    /// `archived` — must still decode, with every later field taking its
+    /// much older sender — no `state`, no `created_at`, no `archived` — must
+    /// still decode, with every later field taking its
     /// documented default. The envelope around the rows is version 14's
     /// (`truncated` present), because the envelope is NOT tolerant — see
     /// `session_list_json_shape_is_pinned` — and this test is about the
@@ -8987,7 +8972,6 @@ mod tests {
             SessionStatus::Unknown,
             "a SessionInfo with no state field must decode as Unknown, never a guess"
         );
-        assert_eq!(sessions[0].parent, None, "a v10 session has no parent");
         assert_eq!(
             sessions[0].creation_seq, None,
             "an older sender has no supervisor creation sequence"
@@ -9062,7 +9046,6 @@ mod tests {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
-            parent: None,
             id: "s1".to_string(),
             title: "demo".to_string(),
             created_at: 1_700_000_000,
@@ -9114,8 +9097,6 @@ mod tests {
     /// `last_activity_at` and `last_work_started_at` ride along in both
     /// halves rather than earning separate wire-shape tests. Their distinct
     /// values pin that output age and stable work ordering are independent.
-    /// The populated half also preserves clone-parent identity on the wire;
-    /// removing unrelated fields must not erase that relationship.
     #[farhelm_testtrace::test]
     fn session_info_annotation_and_restart_offer_json_shapes_are_pinned() {
         let bare = SessionInfo {
@@ -9126,7 +9107,6 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: crate::AgentKind::Generic,
-            parent: None,
             id: "s1".to_string(),
             title: "demo".to_string(),
             created_at: 1_700_000_000,
@@ -9149,7 +9129,6 @@ mod tests {
             serde_json::to_value(&bare).unwrap(),
             serde_json::json!({
                 "id": "s1",
-                "parent": null,
                 "title": "demo",
                 "created_at": 1_700_000_000,
                 "last_activity_at": 1_700_000_600,
@@ -9192,7 +9171,6 @@ mod tests {
         );
 
         let stopped = SessionInfo {
-            parent: Some("parent-session".to_string()),
             status: SessionStatus::Exited { exit_code: Some(0) },
             annotation: Some(STOP_ANNOTATION.to_string()),
             restart_offer: RestartOffer::Resume,
@@ -9207,7 +9185,6 @@ mod tests {
             serde_json::json!("resume")
         );
         let json = serde_json::to_value(&stopped).unwrap();
-        assert_eq!(json["parent"], "parent-session");
         assert_eq!(
             serde_json::from_value::<SessionInfo>(json).unwrap(),
             stopped
@@ -9238,7 +9215,6 @@ mod tests {
         });
         let decoded: SessionInfo = serde_json::from_value(old_shape).unwrap();
         assert_eq!(decoded.annotation, None);
-        assert_eq!(decoded.parent, None);
         assert_eq!(decoded.creation_seq, None);
         assert_eq!(decoded.restart_offer, RestartOffer::NotCaptured);
         assert_eq!(
@@ -9282,7 +9258,6 @@ mod tests {
             workspace_trust_prompt: false,
             agent_kind: crate::AgentKind::Generic,
             id: "s1".to_string(),
-            parent: None,
             title: "demo".to_string(),
             created_at,
             last_activity_at,
@@ -9330,7 +9305,6 @@ mod tests {
             workspace_trust_prompt: false,
             agent_kind: crate::AgentKind::Generic,
             id: "s1".to_string(),
-            parent: None,
             title: "demo".to_string(),
             created_at: 1_700_000_000,
             last_activity_at: 1_800_000_000,
@@ -9374,7 +9348,6 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: crate::AgentKind::Generic,
-            parent: None,
             id: "s1".to_string(),
             title: "demo".to_string(),
             created_at: 1_700_000_000,
@@ -9407,7 +9380,8 @@ mod tests {
     }
 
     /// Cached sessions keep their tabs across the removal of terminal kinds
-    /// (protocol 77) and shell activity (111). The helm reads the last listing
+    /// (protocol 77) and shell activity (111), and stay readable after the
+    /// removal of a session's recorded parent (117). The helm reads the last listing
     /// from `helm.db` even when a host needs an update. Rejecting the old keys
     /// would hide those sessions until the host can list again.
     #[test]
@@ -9420,7 +9394,6 @@ mod tests {
             unknown_authoritative: false,
             workspace_trust_prompt: false,
             agent_kind: crate::AgentKind::Generic,
-            parent: None,
             id: "s1".to_string(),
             title: "demo".to_string(),
             created_at: 1_700_000_000,
@@ -9466,11 +9439,20 @@ mod tests {
 
         // Rows cached while listings included shell activity survive an
         // upgrade too. Neither value may change tab identity or order.
-        let mut cached = json;
+        let mut cached = json.clone();
         cached["tabs"][0]["has_running_children"] = serde_json::json!(true);
         cached["tabs"][1]["has_running_children"] = serde_json::json!(false);
         let decoded: SessionInfo =
             serde_json::from_value(cached).expect("a cached session with shell activity decodes");
+        assert_eq!(decoded, info);
+
+        // Nothing rewrites the helm's cache when a member goes away, so a row
+        // cached with the session that started this one keeps it until the
+        // host lists again.
+        let mut cached = json;
+        cached["parent"] = serde_json::json!("s0");
+        let decoded: SessionInfo =
+            serde_json::from_value(cached).expect("a cached session with a parent decodes");
         assert_eq!(decoded, info);
     }
 
@@ -9807,7 +9789,6 @@ mod tests {
             prompt: None,
             named_start: None,
             req_id: 1,
-            parent: None,
             inherit_agent: false,
             cwd: "/some/dir".to_string(),
             launch: Some(SessionLaunch::Agent {
@@ -9850,7 +9831,6 @@ mod tests {
         let expected = serde_json::json!({
             "type": "create_session",
             "req_id": 1,
-            "parent": null,
             "inherit_agent": false,
             "cwd": "/some/dir",
             "launch": {
@@ -9895,7 +9875,6 @@ mod tests {
             prompt: None,
             named_start: None,
             req_id: 2,
-            parent: None,
             inherit_agent: false,
             cwd: "/some/dir".to_string(),
             launch: Some(SessionLaunch::Command(CommandLaunch {
@@ -9918,7 +9897,6 @@ mod tests {
             "type": "create_session",
             "req_id": 2,
             "bulk_replace": {"session_id": "source", "guard": "nothing_alive"},
-            "parent": null,
             "inherit_agent": false,
             "cwd": "/some/dir",
             "launch": {
@@ -9958,7 +9936,6 @@ mod tests {
             prompt: None,
             named_start: None,
             req_id: 4,
-            parent: Some("parent-1".to_string()),
             cwd: "/some/dir".to_string(),
             launch: None,
             inherit_agent: true,
@@ -9974,7 +9951,6 @@ mod tests {
         let expected = serde_json::json!({
             "type": "create_session",
             "req_id": 4,
-            "parent": "parent-1",
             "cwd": "/some/dir",
             "launch": null,
             "inherit_agent": true,
@@ -10015,7 +9991,6 @@ mod tests {
                 prompt: None,
                 named_start: None,
                 req_id: 3,
-                parent: None,
                 inherit_agent,
                 cwd: "/some/dir".to_string(),
                 launch,
@@ -10066,7 +10041,6 @@ mod tests {
             bulk_replace: None,
             prompt: None,
             named_start: None,
-            parent,
             launch,
             intent_key,
             inherit_agent,
@@ -10080,7 +10054,6 @@ mod tests {
         assert_eq!(intent_key, None);
         assert!(!inherit_agent && !confirm_yolo);
         assert_eq!(github_checkout, None);
-        assert_eq!(parent, None, "an unparented create has no spawn parent");
         assert_eq!(launch, Some(SessionLaunch::plain_command("some-agent")));
     }
 
@@ -10132,7 +10105,6 @@ mod tests {
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
                 agent_kind: crate::AgentKind::Generic,
-                parent: None,
                 id: "s1".to_string(),
                 title: "demo".to_string(),
                 created_at: 1_700_000_000,
@@ -10218,7 +10190,7 @@ mod tests {
         let golden = serde_json::json!({
             "type": "prompt_target", "req_id": 8, "attached": false,
             "session": {
-                "id": "s1", "parent": null, "title": "demo",
+                "id": "s1", "title": "demo",
                 "created_at": 1_700_000_000, "last_activity_at": 1_700_000_000,
                 "last_work_started_at": 0, "creation_seq": null,
                 "cwd": "/tmp", "invocation": "claude", "status": {"state": "running"},
@@ -10355,7 +10327,6 @@ mod tests {
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
                 agent_kind: crate::AgentKind::Generic,
-                parent: None,
                 id: "s1".to_string(),
                 title: "demo".to_string(),
                 created_at: 1_700_000_000,
@@ -10382,7 +10353,6 @@ mod tests {
                 "req_id": 8,
                 "session": {
                     "id": "s1",
-                    "parent": null,
                     "title": "demo",
                     "created_at": 1_700_000_000,
                     "last_activity_at": 1_700_000_000,
@@ -10505,7 +10475,6 @@ mod tests {
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
                         agent_kind: crate::AgentKind::Generic,
-                        parent: None,
                         id: "s1".to_string(),
                         title: "renamed title".to_string(),
                         created_at: 1_700_000_000,
@@ -10530,7 +10499,6 @@ mod tests {
                     "req_id": 50,
                     "session": {
                         "id": "s1",
-                        "parent": null,
                         "title": "renamed title",
                         "created_at": 1_700_000_000,
                         "last_activity_at": 1_700_000_000,
@@ -11125,7 +11093,6 @@ mod tests {
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
                 agent_kind: crate::AgentKind::Generic,
-                parent: None,
                 id: "s1".to_string(),
                 title: "t".repeat(4096),
                 created_at: 0,
@@ -11624,10 +11591,7 @@ mod tests {
                 },
                 intent_key: None,
                 confirm_yolo: true,
-                spawn: Some(SpawnPlacement {
-                    parent: Some("fh-parent".to_string()),
-                    ..Default::default()
-                }),
+                spawn: Some(SpawnPlacement::default()),
             },
         };
         assert_eq!(
@@ -11642,7 +11606,7 @@ mod tests {
                     "edits": {"kind": "command", "command": "sh", "yolo": false},
                     "intent_key": null,
                     "confirm_yolo": true,
-                    "spawn": {"parent": "fh-parent"},
+                    "spawn": {},
                 },
             })
         );

@@ -2238,7 +2238,9 @@ async fn the_shipped_agent_creating_commands_act_through_the_real_helm() {
     // A template stored through the helm's API supplies the whole launch:
     // `create` then needs only a host and a folder, the templates listing
     // reports the command as set without its text, and a `spawn` naming the
-    // template goes through the helm onto this host with its parent.
+    // template goes through the helm onto this host. It also passes
+    // `--parent`, which does nothing any more but must still be accepted from
+    // an agent that learned it before (R-WFSX2).
     let response = client
         .put(format!("{}/api/templates/e2e-fixture", helm.base))
         .json(&serde_json::json!({
@@ -2331,11 +2333,6 @@ async fn the_shipped_agent_creating_commands_act_through_the_real_helm() {
         .trim()
         .to_string();
     let child = get_json(&client, &format!("{}/api/sessions/{spawned_id}", helm.base)).await;
-    assert_eq!(
-        child["parent"],
-        asker_id.as_str(),
-        "the spawn recorded its parent: {child}"
-    );
     assert_eq!(child["launch"]["command"], invocation, "{child}");
 
     // A directory that does not exist is the TARGET supervisor's own

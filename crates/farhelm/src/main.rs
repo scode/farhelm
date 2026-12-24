@@ -117,8 +117,13 @@ enum Cmd {
         inherit_agent: bool,
         #[command(flatten)]
         launch: LaunchFlags,
-        /// Organizational parent id. Never defaults to this session.
-        #[arg(long)]
+        /// Accepted and ignored. It used to record which session started the
+        /// new one, and an agent or a resumed conversation that learned the
+        /// flag may still pass it, so removing it would break their spawns
+        /// (R-WFSX2, R-ZZXEG). It parses like any other value flag, nothing
+        /// reads what it was given, and it stays out of help so that nobody
+        /// new learns it.
+        #[arg(long, hide = true)]
         parent: Option<String>,
         /// Retry key, valid only for the child session's lifetime.
         #[arg(long, value_name = "KEY")]
@@ -2052,7 +2057,6 @@ fn main() -> anyhow::Result<()> {
             conversation,
             inherit_agent,
             launch,
-            parent,
             idempotency_key,
             ..
         } => {
@@ -2071,7 +2075,6 @@ fn main() -> anyhow::Result<()> {
                             edits: Box::new(launch.edits.fields(None, None)),
                         }
                     },
-                    parent,
                     idempotency_key,
                 },
             ))?;
@@ -4757,12 +4760,14 @@ mod tests {
 
     /// Spec: `farhelm spawn` needs `--inherit-agent` or at least one launch flag, which clap reports as a usage error
     /// before anything is dialed; any number of launch flags may come together; `--conversation` alone is not a
-    /// launch, and `--inherit-agent` conflicts with it as with every launch flag.
+    /// launch, and `--inherit-agent` conflicts with it as with every launch flag. The ignored `--parent` still parses
+    /// and is not in the help (R-WFSX2).
     ///
     /// Why: the same rule used to be checked after parsing, which made a missing launch exit 1 with a message of its
     /// own instead of clap's usage error. `--conversation` used to sit in the list of launch flags only so that
     /// `--inherit-agent` conflicted with it; it is no launch, so it must neither satisfy the requirement nor lose
-    /// that conflict.
+    /// that conflict. `--parent` does nothing any more, so showing it would teach new callers a flag that only old
+    /// ones need.
     #[farhelm_testtrace::test]
     fn spawn_requires_inherit_agent_or_a_launch_flag() {
         use clap::error::ErrorKind;
@@ -4808,6 +4813,13 @@ mod tests {
             Cli::try_parse_from(full.iter().copied())
                 .unwrap_or_else(|error| panic!("{full:?}: {error}"));
         }
+        let help = <Cli as clap::CommandFactory>::command()
+            .find_subcommand_mut("spawn")
+            .unwrap()
+            .render_long_help()
+            .to_string();
+        assert!(help.contains("--inherit-agent"), "premise: {help}");
+        assert!(!help.contains("--parent"), "{help}");
     }
 
     /// Spec: `--key` takes one of the ten digits and `--title-kind` one of `base` and `fixed`, refused otherwise as an

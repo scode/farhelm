@@ -72,7 +72,6 @@ async fn seed_pin_session(sup: &Arc<Supervisor>, id: &str, case: PinCase) {
         persistent_hook_setup: Default::default(),
         setup_persistent_hooks_on_create: false,
         id: id.into(),
-        parent: None,
         title: "Positional pin fixture".into(),
         created_at: now_unix(),
         last_activity_at: now_unix(),

@@ -32,7 +32,7 @@ pub const MAX_SESSION_ID_BYTES: usize = farhelm_proto::MAX_BARE_SESSION_ID_BYTES
 /// so anything this refuses comes from a broken or hostile peer, and each
 /// clause is about what the id goes on to do on this side:
 ///
-/// - empty: no REST path or `parent` filter can name it;
+/// - empty: no REST path can name it;
 /// - past [`MAX_SESSION_ID_BYTES`]: outside the helm's UUID-sized ID contract;
 /// - a control character: the agent relay prints ids on a CLI's stdout,
 ///   where a newline forges a second line and an ESC reaches a terminal;
@@ -50,19 +50,14 @@ pub fn session_id_problem(id: &str) -> Option<&'static str> {
 }
 
 /// Why a row's references cannot all be qualified at the helm boundary.
-/// Parent and working-copy origin are bare supervisor metadata, even when their
-/// spelling resembles a full reference. They follow the same admission rule as
+/// The working-copy origin is bare supervisor metadata, even when its
+/// spelling resembles a full reference. It follows the same admission rule as
 /// the row ID so every accepted row can be projected without inventing an encoding.
 /// Static reasons let wire callers retain their typed invalid-reply error without
 /// echoing any peer-supplied ID into a client error.
 pub fn session_reference_problem(info: &SessionInfo) -> Option<&'static str> {
     if let Some(problem) = session_id_problem(&info.id) {
         return Some(problem);
-    }
-    if let Some(parent) = &info.parent
-        && session_id_problem(parent).is_some()
-    {
-        return Some("the session parent is not an admissible bare session id");
     }
     if let Some(copy) = &info.working_copy
         && session_id_problem(&copy.origin_session_id).is_some()

@@ -49,8 +49,10 @@ pub enum Script {
     Spawner,
     /// Accepts `spawn <cwd>` on stdin and runs this binary's `spawn`
     /// command as the current session, reporting the child id. The
-    /// `spawn-parented <cwd>` form supplies this session's id explicitly,
-    /// so a test can observe the public parent filter too.
+    /// `spawn-parented <cwd>` form also passes `--parent` with this session's
+    /// id, which does nothing any more (R-WFSX2), so a test shows that the
+    /// real command still accepts it. It answers with its own marker, which
+    /// lets a test tell the two replies apart.
     ///
     /// The spawned child inherits this same command and script but remains
     /// idle until driven, which keeps the fixture deterministic instead of
@@ -403,8 +405,8 @@ fn antigravity_hook_agent() -> anyhow::Result<()> {
 /// Keeping this fixture on the real executable is the point: the desktop
 /// app's end-to-end smoke (its approval card steps, `scripts/gui-e2e-smoke.py`)
 /// crosses launch-time credential injection, the private
-/// supervisor admission path, explicit parent-bundle reuse, and the
-/// public session list before it observes success. The line protocol avoids
+/// supervisor admission path, explicit reuse of this session's launch, and
+/// the public session list before it observes success. The line protocol avoids
 /// a test-only environment knob and lets one long-lived terminal choose an
 /// isolated temporary directory at runtime.
 fn spawn_session() -> anyhow::Result<()> {

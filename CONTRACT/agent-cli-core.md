@@ -1,6 +1,6 @@
 +++
 kind = "area"
-scope = "The in-session agent CLI: spawn, full session IDs, ask-and-act verbs relayed to the owning helm, agent delete/stop, create/clone, notify, discovery listings, instructions and help, read-side openness, parent metadata, CLI as primary surface, disabled agent prompt"
+scope = "The in-session agent CLI: spawn, full session IDs, ask-and-act verbs relayed to the owning helm, agent delete/stop, create/clone, notify, discovery listings, instructions and help, read-side openness, no session hierarchy, CLI as primary surface, disabled agent prompt"
 +++
 
 # Agent CLI: core
@@ -165,15 +165,11 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
   about two seconds can receive the message (accepted gap in detail).
 - R-FYSVC: The design kept for re-enabling agent prompt is history, not current behavior.
 
-**Parent metadata**
+**No session hierarchy**
 
-- R-WFSX2: There is no mandatory session hierarchy: an optional parent reference is usable by the API but does not nest
-  the list and implies nothing about VCS state.
-- R-FYR46: A session's parent reference is optional organizational metadata with no VCS meaning; an agent-created
-  session may have none.
-- R-FP4NW: Parent tracking is not comprehensive: `farhelm spawn --parent` can record a parent, while
-  `farhelm agent create` and `clone` need not record the asking session.
-- R-TD0NZ: The resulting incomplete parent filter is an accepted limitation, not a missing correctness guarantee.
+- R-WFSX2: Sessions form no hierarchy: no session record says, and no session list shows, which session started it.
+  `farhelm spawn --parent` is still accepted, hidden from help, and does nothing (one retry across the update in
+  detail).
 
 **The read side**
 
@@ -209,7 +205,7 @@ enforced_by: review
 ### R-2X1BJ: Agents create sessions
 
 The stable CLI is `farhelm spawn`, for example
-`farhelm spawn --cwd /home/user/ws/auth-followup --title auth-followup --agent claude --parent "$FARHELM_SESSION_ID"`.
+`farhelm spawn --cwd /home/user/ws/auth-followup --title auth-followup --agent claude`.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::the_shipped_agent_creating_commands_act_through_the_real_helm,
@@ -244,7 +240,7 @@ review
 
 ### R-FJYK7: Where each verb creates
 
-enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_spawn_creates_on_its_own_host_with_its_parent, review
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_spawn_creates_on_its_own_host, review
 
 ### R-PHYNF: Spawn needs the owning helm
 
@@ -717,29 +713,19 @@ Nothing in it binds until agent prompt is re-enabled.
 
 enforced_by: review
 
-### R-WFSX2: No mandatory hierarchy
+### R-WFSX2: No session hierarchy
 
-enforced_by: review
+`--parent` takes any value (one that starts with a hyphen only as `--parent=-x`, R-T5BK9), prints nothing and is not
+sent to the supervisor. It is not part of what a keyed retry is matched by (R-9XRNS, R-3VCPS), so a retry may add or
+drop it. It stays because an agent or a resumed conversation that learned the flag may still pass it (R-ZZXEG).
 
-### R-FYR46: What a parent reference is
+Accepted gap: a keyed spawn first run with `--parent` by a release that still recorded it, and retried after the update,
+is refused as key reuse, with or without the flag. It never starts a second session (R-J3J0B).
 
-The parent filter need not identify everything an agent created.
-
-enforced_by: review
-
-### R-FP4NW: Parent tracking is not comprehensive
-
-enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_spawn_creates_on_its_own_host_with_its_parent, review
-
-### R-TD0NZ: An accepted, incomplete parent filter
-
-Beyond R-FP4NW (spawn can record a parent; create and clone need not attribute the new session to the asking session):
-parent tracking is explicitly optional for now.
-
-Accepted gap: the parent filter is incomplete. Future work should consider either removing agent parent and child
-relationships or making them useful; neither direction is chosen or required now.
-
-enforced_by: review
+enforced_by:
+test:crates/farhelm/tests/spawn_cli.rs::success_is_one_stdout_line_and_the_wire_request_preserves_every_flag,
+test:crates/farhelm/tests/spawn_cli.rs::a_spawn_with_launch_flags_is_relayed_to_the_helm,
+test:crates/farhelm/src/main.rs::spawn_requires_inherit_agent_or_a_launch_flag, review
 
 ### R-18NTD: Templates are readable by attached hosts
 

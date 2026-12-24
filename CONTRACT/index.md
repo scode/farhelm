@@ -186,12 +186,12 @@ reason = "79 rule summaries come to 12.4 KB, over the 5.0 KB summary cap for a p
 [[allowance]]
 file = "CONTRACT/agent-cli-core.md"
 kind = "size"
-reason = "84 rules covering every agent verb, discovery, the manual, parent metadata and the read-side acceptance; 38.2 KB, over the 25 KB part budget"
+reason = "81 rules covering every agent verb, discovery, the manual, no session hierarchy and the read-side acceptance; 37.8 KB, over the 25 KB part budget"
 
 [[allowance]]
 file = "CONTRACT/agent-cli-core.md"
 kind = "summary"
-reason = "84 rule summaries come to 12.3 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+reason = "81 rule summaries come to 12.0 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/agent-cli-launch.md"

@@ -1777,7 +1777,7 @@ fn classify_unallocated_checkout_conflict(
 ///
 /// ## What is in it, and what is deliberately not
 ///
-/// Every SESSION-shaping field: `parent`, `cwd`, `title` (as SENT — `None`
+/// Every SESSION-shaping field: `cwd`, `title` (as SENT — `None`
 /// means "auto-generate", which is a different request from an explicit
 /// title that happens to equal the derived one), and the resolved launch
 /// whole, so a retry that would launch anything different (another
@@ -1814,9 +1814,16 @@ fn classify_unallocated_checkout_conflict(
 /// A FRESH GitHub-checkout create gets its own versioned encoding
 /// ([`FreshCreateFingerprint`]), binding the helm's authoritative
 /// resolution beside the launch, because reconciliation decodes it.
+///
+/// ## The null after the tag
+///
+/// `farhelm spawn --parent` used to record which session started the new
+/// one, and that position held it. Creates carry no parent now, but the
+/// position stays, always null: a create without a parent has always
+/// written null there, so a key claimed before the parent was removed still
+/// matches its retry (R-W1XCE).
 pub(crate) fn create_fingerprint(
     checkout: Option<&farhelm_proto::ResolvedGithubCheckout>,
-    parent: Option<&str>,
     cwd: &str,
     launch: &SessionLaunch,
     title: Option<&str>,
@@ -1825,7 +1832,7 @@ pub(crate) fn create_fingerprint(
     if let Some(checkout) = checkout {
         return serde_json::to_string(&FreshCreateFingerprint::GithubCheckout {
             prompt: prompt.map(str::to_owned),
-            parent: parent.map(str::to_owned),
+            parent: None,
             requested_cwd: cwd.to_owned(),
             launch: Box::new(launch.clone()),
             title: title.map(str::to_owned),
@@ -1833,7 +1840,9 @@ pub(crate) fn create_fingerprint(
         })
         .expect("a fingerprint of strings and options always serializes");
     }
-    let ordinary = serde_json::to_string(&("session_launch_v1", parent, cwd, title, launch))
+    // The unit is the position of the parent a spawn used to record. It
+    // serializes as null.
+    let ordinary = serde_json::to_string(&("session_launch_v1", (), cwd, title, launch))
         .expect("a fingerprint of strings and options always serializes");
     bind_prompt_fingerprint(ordinary, prompt)
 }
@@ -1900,8 +1909,9 @@ fn bind_prompt_fingerprint(ordinary: String, prompt: Option<&str>) -> String {
 ///
 /// Both selector and resolved argv matter: recovering a pending create runs
 /// the retry's transient command, while the row retains its ordinary launch.
+/// The null after the tag is [`create_fingerprint`]'s, kept for the same
+/// reason.
 pub(crate) fn named_create_fingerprint(
-    parent: Option<&str>,
     cwd: &str,
     launch: &SessionLaunch,
     title: Option<&str>,
@@ -1909,7 +1919,7 @@ pub(crate) fn named_create_fingerprint(
     prompt: Option<&str>,
 ) -> String {
     let ordinary =
-        serde_json::to_string(&("named_session_launch_v1", parent, cwd, title, launch, named))
+        serde_json::to_string(&("named_session_launch_v1", (), cwd, title, launch, named))
             .expect("named create inputs always serialize");
     bind_prompt_fingerprint(ordinary, prompt)
 }
@@ -2573,8 +2583,6 @@ struct LaunchRequest {
     /// The named start's conversation, for a direct agent, whose protocol
     /// opens it (R-A6JEC): a terminal agent's named start is its argv.
     named_conversation: Option<String>,
-    /// Direct organizational parentage, persisted verbatim with the child.
-    parent: Option<String>,
     /// Which destination this create was validated against (Design C's
     /// `DestinationResolution`). Carried until the post-record allocation
     /// finishes — `launch_reserved` consumes it, and for a fresh checkout
@@ -2643,8 +2651,7 @@ struct LaunchRequest {
 /// The launch inputs retained after a create's wire shape is fingerprinted.
 ///
 /// A bundle rather than a parameter list because the idempotency state
-/// machine threads these through three functions unchanged. `parent`
-/// travels with the durable session after being bound into the fingerprint.
+/// machine threads these through three functions unchanged.
 /// Terminal dimensions ride along despite shaping the attachment rather
 /// than the session (and are deliberately absent from the fingerprint),
 /// since the launch does need them.
@@ -2657,7 +2664,6 @@ pub(crate) struct CreateInputs<'a> {
     /// One-time start only; the ordinary launch still supplies durable choices.
     pub(crate) named_start: Option<farhelm_proto::NamedConversationStart>,
     pub(crate) cwd: &'a str,
-    pub(crate) parent: Option<String>,
     /// The helm-resolved fresh-checkout intent (protocol 24), when this
     /// create is a fresh GitHub checkout. `None` is every pre-checkout create:
     /// the destination is the `cwd` string alone. The supervisor validates
@@ -2697,6 +2703,12 @@ enum FreshCreateFingerprint {
         /// Absence preserves older reservations' exact encoding and meaning.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         prompt: Option<String>,
+        /// The session that started this one, which creates stopped carrying
+        /// when parent tracking was removed. New reservations write null,
+        /// and only a reservation written before that can hold a value. The
+        /// member has to stay: this type refuses unknown members, so without
+        /// it no stored reservation would decode, and a value read back must
+        /// be written back unchanged for the reservation to keep matching.
         parent: Option<String>,
         requested_cwd: String,
         /// Keep the durable launch out of the enum's inline storage. Agent
@@ -7873,7 +7885,6 @@ impl Supervisor {
                         claude_trust_prompt: false,
                         unknown_authoritative: false,
                         workspace_trust_prompt: false,
-                        parent: row.parent,
                         id: row.id,
                         title: row.title,
                         created_at: row.created_at,
@@ -9497,7 +9508,8 @@ impl Supervisor {
         }
         let FreshCreateFingerprint::GithubCheckout {
             prompt,
-            parent,
+            // Stored only so an old reservation decodes; nothing uses it.
+            parent: _,
             requested_cwd,
             launch,
             title,
@@ -9516,7 +9528,6 @@ impl Supervisor {
                 extra_instructions: None,
                 named_start: None,
                 cwd: &requested_cwd,
-                parent,
                 github_checkout: Some(*checkout),
                 launch: *launch,
                 title,
@@ -9759,7 +9770,6 @@ impl Supervisor {
                 extra_instructions: None,
                 named_start: None,
                 cwd,
-                parent: None,
                 github_checkout: None,
                 launch: SessionLaunch::plain_command(invocation.to_string()),
                 title,
@@ -9866,7 +9876,6 @@ impl Supervisor {
             extra_instructions,
             named_start,
             cwd,
-            parent,
             launch,
             title,
             cols,
@@ -10050,7 +10059,6 @@ impl Supervisor {
             extra_instructions,
             named: named_start.is_some(),
             named_conversation: named_start.as_ref().map(|named| named.conversation.clone()),
-            parent,
             destination,
             cwd: cwd.clone(),
             // A create has no prior identity to have verified, so the
@@ -10723,7 +10731,6 @@ impl Supervisor {
                     .named_start
                     .as_ref()
                     .map(|named| named.conversation.clone()),
-                parent: row.parent,
                 // Fresh origins recover their original resolution; borrowers
                 // retain the ordinary Existing contract.
                 destination,
@@ -11221,7 +11228,6 @@ impl Supervisor {
                     claude_trust_prompt: false,
                     unknown_authoritative: false,
                     workspace_trust_prompt: false,
-                    parent: row.parent,
                     restart_offer: snapshot.restart_offer(
                         row.captured_conversation.as_deref(),
                         row.capture_ownership_version,
@@ -11542,7 +11548,6 @@ impl Supervisor {
             extra_instructions,
             named,
             named_conversation,
-            parent,
             cwd,
             launch_cwd,
             argv,
@@ -11742,7 +11747,6 @@ impl Supervisor {
                 launch_boot_ended: false,
                 failed_before_host: false,
                 id: id.clone(),
-                parent: parent.clone(),
                 title: title.clone(),
                 created_at,
                 // Seeded to creation, never to 0: a session nobody has
@@ -11885,7 +11889,6 @@ impl Supervisor {
                 launch_boot_ended: false,
                 failed_before_host: false,
                 id: id.clone(),
-                parent: parent.clone(),
                 title: title.clone(),
                 created_at,
                 // Nothing has been observed happening in a session
@@ -12240,7 +12243,6 @@ impl Supervisor {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
-            parent,
             id: id.clone(),
             title,
             // The same value just persisted: a fresh mint for a first-time
@@ -14399,7 +14401,6 @@ impl Supervisor {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
-            parent: entry.info.parent.clone(),
             id: entry.info.id.clone(),
             title: entry.info.title.clone(),
             // A restart is a new LAUNCH GENERATION of the same session, not
@@ -16587,7 +16588,6 @@ impl Supervisor {
             claude_trust_prompt: false,
             unknown_authoritative: false,
             workspace_trust_prompt: false,
-            parent: row.parent.clone(),
             id: row.id.clone(),
             title: row.title.clone(),
             created_at: row.created_at,
@@ -18673,7 +18673,6 @@ pub(crate) mod tests {
                         prompt: Some("first message".into()),
                         named_start: None,
                         cwd,
-                        parent: None,
                         github_checkout: None,
                         launch: named_test_launch(),
                         title: None,
@@ -18728,7 +18727,6 @@ pub(crate) mod tests {
             prompt: Some(prompt.into()),
             named_start: None,
             cwd,
-            parent: None,
             github_checkout: None,
             launch: named_test_launch(),
             title: None,
@@ -18880,15 +18878,13 @@ pub(crate) mod tests {
                 .filled_named_resume_argv("target")
                 .unwrap(),
         };
-        let fingerprint =
-            named_create_fingerprint(None, &cwd, &ordinary, Some("named"), &named, None);
+        let fingerprint = named_create_fingerprint(&cwd, &ordinary, Some("named"), &named, None);
         sup.store
             .insert_session(
                 StoredSession {
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     id: "named".into(),
-                    parent: None,
                     title: "named".into(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -18931,7 +18927,6 @@ pub(crate) mod tests {
             prompt: None,
             named_start: Some(named.clone()),
             cwd: &cwd,
-            parent: None,
             github_checkout: None,
             launch: ordinary.clone(),
             title: Some("named".into()),
@@ -18959,11 +18954,11 @@ pub(crate) mod tests {
         changed.argv[2] = "other".into();
         assert_ne!(
             fingerprint,
-            named_create_fingerprint(None, &cwd, &ordinary, Some("named"), &changed, None)
+            named_create_fingerprint(&cwd, &ordinary, Some("named"), &changed, None)
         );
         assert_ne!(
             fingerprint,
-            create_fingerprint(None, None, &cwd, &ordinary, Some("named"), None)
+            create_fingerprint(None, &cwd, &ordinary, Some("named"), None)
         );
     }
 
@@ -19614,7 +19609,6 @@ pub(crate) mod tests {
                     prompt: None,
                     named_start: None,
                     cwd,
-                    parent: None,
                     github_checkout: None,
                     launch: declared_command(
                         &format!("sh -c {} {{farhelm_args}}", shell_words::quote(script)),
@@ -20138,7 +20132,6 @@ pub(crate) mod tests {
                         launch_boot_ended: false,
                         failed_before_host: false,
                         id: id.to_string(),
-                        parent: None,
                         title: id.to_string(),
                         created_at: 1_700_000_000,
                         last_activity_at: 1_700_000_000,
@@ -20323,7 +20316,6 @@ pub(crate) mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: id.to_string(),
-                    parent: None,
                     title: id.to_string(),
                     created_at: 1_700_000_000,
                     last_activity_at: 1_700_000_000,
@@ -20421,7 +20413,6 @@ pub(crate) mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: id.to_string(),
-                    parent: None,
                     title: id.to_string(),
                     created_at: 1_700_000_000,
                     last_activity_at: 1_700_000_000,
@@ -21448,7 +21439,6 @@ pub(crate) mod tests {
                 unknown_authoritative: false,
                 workspace_trust_prompt: false,
                 agent_kind: farhelm_proto::AgentKind::Generic,
-                parent: None,
                 id: "s1".to_string(),
                 title: "t".to_string(),
                 created_at: 1_700_000_000,
@@ -21527,7 +21517,6 @@ pub(crate) mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: entry.info.id.clone(),
-                    parent: None,
                     title: title.to_string(),
                     created_at: entry.info.created_at,
                     last_activity_at: entry.info.last_activity_at,
@@ -22797,7 +22786,6 @@ pub(crate) mod tests {
                     prompt: None,
                     named_start: None,
                     cwd: "/tmp",
-                    parent: None,
                     github_checkout: None,
                     launch: launch(before),
                     title: None,
@@ -23037,7 +23025,6 @@ pub(crate) mod tests {
                     prompt: None,
                     named_start: None,
                     cwd: cwd.to_str().expect("UTF-8 fixture path"),
-                    parent: None,
                     github_checkout: None,
                     launch: launch.clone(),
                     title: None,
@@ -23306,7 +23293,6 @@ pub(crate) mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: scoped_id.clone(),
-                    parent: None,
                     title: "scoped".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -23437,7 +23423,6 @@ pub(crate) mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: id.clone(),
-                    parent: None,
                     title: "kind".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -23508,7 +23493,6 @@ pub(crate) mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: id.to_string(),
-                    parent: None,
                     title: "codex".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -24063,7 +24047,6 @@ pub(crate) mod tests {
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: id.to_string(),
-                    parent: None,
                     title: "grok".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -24115,7 +24098,6 @@ pub(crate) mod tests {
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     id: id.clone(),
-                    parent: None,
                     title: "Pi wait fixture".into(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -24274,7 +24256,6 @@ pub(crate) mod tests {
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     id: id.clone(),
-                    parent: None,
                     title: "Claude wait fixture".into(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -24611,7 +24592,6 @@ pub(crate) mod tests {
             prompt: None,
             named_start: None,
             cwd: state.path().to_str().unwrap(),
-            parent: None,
             github_checkout: None,
             launch,
             title: None,
@@ -25293,7 +25273,6 @@ pub(crate) mod tests {
                         launch_boot_ended: false,
                         failed_before_host: false,
                         id: id.clone(),
-                        parent: None,
                         title: "identity".to_string(),
                         created_at: now_unix(),
                         last_activity_at: now_unix(),
@@ -25391,7 +25370,6 @@ pub(crate) mod tests {
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     id: id.clone(),
-                    parent: None,
                     title: "Claude".into(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -25502,7 +25480,6 @@ pub(crate) mod tests {
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     id: id.clone(),
-                    parent: None,
                     title: "Pi".into(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -26194,7 +26171,6 @@ await new Promise(() => {});
                         persistent_hook_setup: Default::default(),
                         setup_persistent_hooks_on_create: false,
                         id: id.to_string(),
-                        parent: None,
                         title: "Omp".into(),
                         created_at: now_unix(),
                         last_activity_at: now_unix(),
@@ -27557,7 +27533,6 @@ exit 1
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     id: id.to_string(),
-                    parent: None,
                     title: "Omp".into(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -27787,7 +27762,6 @@ exit 1
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: doomed.to_string(),
-                    parent: None,
                     title: "hooked".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -27886,7 +27860,6 @@ exit 1
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: id.to_string(),
-                    parent: None,
                     title: "unhooked".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -27952,7 +27925,6 @@ exit 1
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: "s1".to_string(),
-                    parent: None,
                     title: "t".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -28060,7 +28032,6 @@ exit 1
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: "s1".into(),
-                    parent: None,
                     title: "t".into(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -28163,7 +28134,6 @@ exit 1
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: "s1".to_string(),
-                    parent: None,
                     title: "t".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -28760,7 +28730,6 @@ exit 1
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: "s1".to_string(),
-                    parent: None,
                     title: "pending archive".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -29310,7 +29279,6 @@ exit 1
                 prompt: None,
                 named_start: None,
                 req_id: 1,
-                parent: None,
                 inherit_agent: false,
                 cwd: "/".to_string(),
                 launch: Some(farhelm_proto::SessionLaunch::plain_command(
@@ -29360,7 +29328,7 @@ exit 1
     }
 
     /// The fingerprint binds every SESSION-shaping field and nothing else
-    /// (PLAN_M3.md item 6): the parent, the cwd, the title as sent (an
+    /// (PLAN_M3.md item 6): the cwd, the title as sent (an
     /// omitted title asks the server to derive one, a different request from
     /// spelling out the same string), and every part of the launch.
     ///
@@ -29382,7 +29350,7 @@ exit 1
             })
         };
         let plain = command("agent --flag", false, None, None);
-        let base = launch_fingerprint(None, "/work", &plain, Some("t"));
+        let base = launch_fingerprint("/work", &plain, Some("t"));
         let declared = command(
             "claude {farhelm_args}",
             false,
@@ -29406,10 +29374,9 @@ exit 1
             resume: None,
         };
         let cases = [
-            (launch_fingerprint(None, "/other", &plain, Some("t")), "cwd"),
+            (launch_fingerprint("/other", &plain, Some("t")), "cwd"),
             (
                 launch_fingerprint(
-                    None,
                     "/work",
                     &command("agent --other", false, None, None),
                     Some("t"),
@@ -29418,38 +29385,30 @@ exit 1
             ),
             (
                 launch_fingerprint(
-                    None,
                     "/work",
                     &command("agent --flag", true, None, None),
                     Some("t"),
                 ),
                 "the YOLO assertion",
             ),
+            (launch_fingerprint("/work", &plain, Some("other")), "title"),
             (
-                launch_fingerprint(None, "/work", &plain, Some("other")),
-                "title",
-            ),
-            (
-                launch_fingerprint(None, "/work", &plain, None),
+                launch_fingerprint("/work", &plain, None),
                 "an omitted title",
-            ),
-            (
-                launch_fingerprint(Some("parent-1"), "/work", &plain, Some("t")),
-                "the parent",
             ),
         ];
         for (fingerprint, what) in cases {
             assert_ne!(fingerprint, base, "{what} must change the fingerprint");
         }
         assert_eq!(
-            launch_fingerprint(None, "/work", &plain, Some("t")),
+            launch_fingerprint("/work", &plain, Some("t")),
             base,
             "the same request must fingerprint identically every time"
         );
         // Adjacent fields cannot bleed into one another.
         assert_ne!(
-            launch_fingerprint(None, "/a", &command("bc", false, None, None), None),
-            launch_fingerprint(None, "/ab", &command("c", false, None, None), None),
+            launch_fingerprint("/a", &command("bc", false, None, None), None),
+            launch_fingerprint("/ab", &command("c", false, None, None), None),
         );
         let resumed = command(
             "claude {farhelm_args}",
@@ -29469,16 +29428,11 @@ exit 1
             (&agent, "the launch kind"),
         ] {
             assert_ne!(
-                launch_fingerprint(None, "/work", other, None),
-                launch_fingerprint(None, "/work", &declared, None),
+                launch_fingerprint("/work", other, None),
+                launch_fingerprint("/work", &declared, None),
                 "{what} must change the fingerprint"
             );
         }
-        assert_ne!(
-            launch_fingerprint(Some("parent-1"), "/work", &plain, None),
-            launch_fingerprint(Some("parent-2"), "/work", &plain, None),
-            "same key with a different parent must conflict"
-        );
     }
 
     /// Delete removes the retry key with its session; reusing it creates a
@@ -29577,19 +29531,14 @@ exit 1
 
     /// [`create_fingerprint`] of an existing-directory create, one line per
     /// case so the field being varied is the visible thing.
-    fn launch_fingerprint(
-        parent: Option<&str>,
-        cwd: &str,
-        launch: &SessionLaunch,
-        title: Option<&str>,
-    ) -> String {
-        create_fingerprint(None, parent, cwd, launch, title, None)
+    fn launch_fingerprint(cwd: &str, launch: &SessionLaunch, title: Option<&str>) -> String {
+        create_fingerprint(None, cwd, launch, title, None)
     }
 
     /// [`create_fingerprint`] of the plain command launch
     /// `create_session_without_overrides` sends for `invocation`.
     fn command_fingerprint(cwd: &str, invocation: &str, title: Option<&str>) -> String {
-        launch_fingerprint(None, cwd, &SessionLaunch::plain_command(invocation), title)
+        launch_fingerprint(cwd, &SessionLaunch::plain_command(invocation), title)
     }
 
     /// The PERSISTED fingerprint, byte for byte.
@@ -29605,7 +29554,6 @@ exit 1
     fn the_persisted_fingerprint_encoding_is_pinned() {
         assert_eq!(
             launch_fingerprint(
-                Some("parent-1"),
                 "/work",
                 &SessionLaunch::Command(farhelm_proto::CommandLaunch {
                     custom_agent: None,
@@ -29616,11 +29564,10 @@ exit 1
                 }),
                 Some("title"),
             ),
-            r#"["session_launch_v1","parent-1","/work","title",{"kind":"command","command":"claude {farhelm_args}","yolo":true,"agent":"claude","resume":"claude --resume {conversation} {farhelm_args}"}]"#
+            r#"["session_launch_v1",null,"/work","title",{"kind":"command","command":"claude {farhelm_args}","yolo":true,"agent":"claude","resume":"claude --resume {conversation} {farhelm_args}"}]"#
         );
         assert_eq!(
             launch_fingerprint(
-                None,
                 "/work",
                 &SessionLaunch::Agent {
                     custom_reporting: None,
@@ -29648,6 +29595,40 @@ exit 1
             ),
             r#"["session_launch_v1",null,"/work",null,{"kind":"agent","selection":{"harness":"codex","model":"gpt-6-astra","effort":"high","permissions":"yolo"},"start":["codex","--yolo","{farhelm_args}"],"resume":["codex","--yolo","resume","{conversation}","{farhelm_args}"]}]"#,
             "changing the encoding would permanently reject a matching retry after upgrade"
+        );
+        // A create that opens a named conversation has its own encoder, with
+        // the same retained null slot, so it needs its own literal. This one
+        // was printed by the encoder as it was before the slot lost its
+        // value.
+        let named_launch = SessionLaunch::Agent {
+            custom_reporting: None,
+            selection: farhelm_proto::LaunchSelection {
+                custom_agent: None,
+                permission_flags: None,
+                harness: LaunchHarness::Codex,
+                model: None,
+                effort: None,
+                permissions: None,
+                wrapper_prefix: None,
+                container: None,
+                workspace_trust: None,
+            },
+            start: vec!["codex".into(), "{farhelm_args}".into()],
+            resume: None,
+        };
+        assert_eq!(
+            named_create_fingerprint(
+                "/work",
+                &named_launch,
+                Some("title"),
+                &farhelm_proto::NamedConversationStart {
+                    conversation: "conv-1".into(),
+                    argv: vec!["codex".into(), "resume".into(), "conv-1".into()],
+                },
+                None,
+            ),
+            r#"["named_session_launch_v1",null,"/work","title",{"kind":"agent","selection":{"harness":"codex","model":null,"effort":null,"permissions":null},"start":["codex","{farhelm_args}"],"resume":null},{"conversation":"conv-1","argv":["codex","resume","conv-1"]}]"#,
+            "changing the encoding would permanently reject a matching named retry after upgrade"
         );
     }
 
@@ -29683,7 +29664,7 @@ exit 1
             start: start.clone(),
             resume: resume.clone(),
         };
-        let recorded = launch_fingerprint(None, "/work", &saved, Some("title"));
+        let recorded = launch_fingerprint("/work", &saved, Some("title"));
         let migrated = SessionLaunch::Agent {
             custom_reporting: None,
             selection: LaunchSelection {
@@ -29693,7 +29674,7 @@ exit 1
             start: start.clone(),
             resume: resume.clone(),
         };
-        let retry = launch_fingerprint(None, "/work", &migrated, Some("title"));
+        let retry = launch_fingerprint("/work", &migrated, Some("title"));
         assert_ne!(recorded, retry, "premise: metadata changed on disk");
         assert!(same_plain_create_after_permission_migration(
             &recorded, &retry
@@ -29723,7 +29704,7 @@ exit 1
         };
         assert!(!same_plain_create_after_permission_migration(
             &recorded,
-            &launch_fingerprint(None, "/work", &different_argv, Some("title")),
+            &launch_fingerprint("/work", &different_argv, Some("title")),
         ));
         assert!(!same_launch_across_permission_migration(
             &different_argv,
@@ -29731,7 +29712,7 @@ exit 1
         ));
         assert!(!same_plain_create_after_permission_migration(
             &recorded,
-            &launch_fingerprint(None, "/work", &migrated, Some("another title")),
+            &launch_fingerprint("/work", &migrated, Some("another title")),
         ));
     }
 
@@ -30113,7 +30094,6 @@ exit 1
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: "stranded".to_string(),
-                    parent: None,
                     title: "stranded".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -30254,7 +30234,6 @@ exit 1
                     named_start: None,
                     github_checkout: None,
                     cwd: &cwd,
-                    parent: None,
                     launch: declared_command(
                         "/opt/bin/claude --dangerously-skip-permissions {farhelm_args}",
                         LaunchHarness::Claude,
@@ -30310,7 +30289,6 @@ exit 1
                     named_start: None,
                     github_checkout: None,
                     cwd: &cwd,
-                    parent: None,
                     launch: declared_command(
                         "claude {farhelm_args}",
                         LaunchHarness::Claude,
@@ -30423,7 +30401,6 @@ exit 1
             launch_boot_ended: false,
             failed_before_host: false,
             id: id.clone(),
-            parent: None,
             title: "retired borrower".into(),
             created_at: now_unix(),
             last_activity_at: now_unix(),
@@ -30546,7 +30523,6 @@ exit 1
                     named_start: None,
                     github_checkout: None,
                     cwd: &original.cwd,
-                    parent: None,
                     launch: incoming,
                     title: None,
                     cols: 80,
@@ -30664,7 +30640,6 @@ exit 1
                 named_start: None,
                 github_checkout: None,
                 cwd: &cwd,
-                parent: None,
                 launch: SessionLaunch::plain_command(format!(
                     "{} claude",
                     crate::agent_kind::CWD_PLACEHOLDER
@@ -30732,7 +30707,6 @@ exit 1
             named_start: None,
             github_checkout: Some(checkout),
             cwd: "",
-            parent: None,
             launch,
             title: None,
             cols: 80,
@@ -30776,7 +30750,6 @@ exit 1
                 named_start: None,
                 github_checkout: None,
                 cwd: &cwd,
-                parent: None,
                 launch: declared_command(
                     &format!(
                         "{} --model x {{farhelm_args}}",
@@ -30827,7 +30800,6 @@ exit 1
                 named_start: None,
                 github_checkout: None,
                 cwd: &cwd,
-                parent: None,
                 launch: SessionLaunch::plain_command(format!(
                     "wrapper {} claude",
                     crate::agent_kind::CWD_PLACEHOLDER
@@ -30900,7 +30872,6 @@ exit 1
                         named_start: None,
                         github_checkout: None,
                         cwd: &cwd,
-                        parent: None,
                         launch: declared_command(
                             &format!("{invocation} {{farhelm_args}}"),
                             LaunchHarness::Claude,
@@ -31005,7 +30976,6 @@ exit 1
             prompt: None,
             named_start: None,
             req_id,
-            parent: None,
             inherit_agent: false,
             cwd: "/".to_string(),
             launch: Some(SessionLaunch::Command(farhelm_proto::CommandLaunch {
@@ -31219,7 +31189,6 @@ exit 1
                     persistent_hook_setup: Default::default(),
                     setup_persistent_hooks_on_create: false,
                     id: "refused".into(),
-                    parent: None,
                     title: "retained".into(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -31389,7 +31358,6 @@ exit 1
                 prompt: None,
                 named_start: None,
                 req_id,
-                parent: None,
                 inherit_agent: false,
                 cwd: "/".to_string(),
                 launch: Some(SessionLaunch::plain_command(command)),
@@ -31860,7 +31828,6 @@ exit 1
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: "stranded".to_string(),
-                    parent: None,
                     title: "stranded".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -31952,7 +31919,6 @@ exit 1
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: "ended".to_string(),
-                    parent: None,
                     title: "ended".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -32104,7 +32070,6 @@ exit 1
                     prompt: None,
                     named_start: None,
                     req_id,
-                    parent: None,
                     inherit_agent: false,
                     cwd: "/".to_string(),
                     launch: Some(farhelm_proto::SessionLaunch::plain_command(
@@ -32160,7 +32125,6 @@ exit 1
                 prompt: None,
                 named_start: None,
                 req_id: 6,
-                parent: None,
                 inherit_agent: false,
                 cwd: "/".to_string(),
                 launch: Some(farhelm_proto::SessionLaunch::plain_command(
@@ -32227,7 +32191,6 @@ exit 1
                 prompt: None,
                 named_start: None,
                 req_id: 1,
-                parent: None,
                 inherit_agent: false,
                 cwd: evil.to_str().expect("tempdir paths are UTF-8").to_string(),
                 launch: Some(farhelm_proto::SessionLaunch::plain_command(
@@ -32310,7 +32273,6 @@ exit 1
             prompt: None,
             named_start: None,
             req_id,
-            parent: None,
             inherit_agent: false,
             cwd: "/".to_string(),
             launch: Some(farhelm_proto::SessionLaunch::plain_command(
@@ -32629,7 +32591,6 @@ exit 1
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: "stranded".to_string(),
-                    parent: None,
                     title: "stranded".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -32730,7 +32691,6 @@ exit 1
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: "stranded".to_string(),
-                    parent: None,
                     title: "stranded".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -32931,7 +32891,6 @@ exit 1
                     named_start: None,
                     github_checkout: None,
                     cwd: &cwd,
-                    parent: None,
                     // A reporting agent type with a resume command: restart
                     // only resumes, and the conversation is recorded below.
                     launch: declared_command(
@@ -33041,7 +33000,6 @@ exit 1
                         launch_boot_ended: false,
                         failed_before_host: false,
                         id: id.clone(),
-                        parent: None,
                         title: "recorded title".to_string(),
                         created_at: now_unix(),
                         last_activity_at: now_unix(),
@@ -33200,7 +33158,6 @@ exit 1
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: "stranded".to_string(),
-                    parent: None,
                     title: "stranded".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -33351,7 +33308,6 @@ exit 1
             launch_boot_ended: false,
             failed_before_host: false,
             id: "stranded".to_string(),
-            parent: None,
             title: "as created".to_string(),
             created_at: now_unix(),
             last_activity_at: now_unix(),
@@ -33402,7 +33358,6 @@ exit 1
                     prompt: None,
                     named: false,
                     named_conversation: None,
-                    parent: None,
                     destination: DestinationResolution::Existing,
                     cwd: cwd.clone(),
                     launch_cwd: cwd.clone(),
@@ -33506,7 +33461,6 @@ exit 1
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: "stranded".to_string(),
-                    parent: None,
                     title: "stranded".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -33689,7 +33643,6 @@ exit 1
                 named_start: None,
                 github_checkout: None,
                 cwd: &cwd,
-                parent: None,
                 launch: SessionLaunch::plain_command("claude"),
                 title: None,
                 cols: 80,
@@ -33805,7 +33758,6 @@ exit 1
                     launch_boot_ended: false,
                     failed_before_host: false,
                     id: "stranded".to_string(),
-                    parent: None,
                     title: "stranded".to_string(),
                     created_at: now_unix(),
                     last_activity_at: now_unix(),
@@ -35917,7 +35869,6 @@ exit 1
                     named_start: None,
                     github_checkout: None,
                     cwd: "/",
-                    parent: None,
                     launch: declared_command("claude {farhelm_args}", LaunchHarness::Claude, None),
                     title: None,
                     cols: 80,
@@ -36100,7 +36051,6 @@ exit 1
                         prompt: None,
                         named_start: None,
                         cwd: "",
-                        parent: None,
                         github_checkout: Some(checkout),
                         launch: SessionLaunch::plain_command("agent"),
                         title: title.map(str::to_owned),
@@ -36164,7 +36114,6 @@ exit 1
                     prompt: None,
                     named_start: None,
                     cwd: "",
-                    parent: None,
                     github_checkout: Some(checkout),
                     launch: SessionLaunch::plain_command("agent"),
                     title: None,
@@ -36462,14 +36411,18 @@ exit 1
     }
 
     /// A fresh-checkout reservation keeps the whole resolved launch, with
-    /// its parent and title inputs, so recovery rebuilds the accepted create
+    /// its directory and title inputs, so recovery rebuilds the accepted create
     /// without a catalog lookup, and two launches differing only in a
     /// choice their commands do not show (agent selection or spare policy) never
-    /// share a fingerprint.
+    /// share a fingerprint. The `parent` member is always written as null,
+    /// and a reservation that still holds one decodes and is written back
+    /// byte for byte.
     ///
     /// Why: reconciliation after a lost reply recovers the create from this
     /// stored value alone; a fingerprint that dropped the selection would let
-    /// a reused key replay a different saved setup.
+    /// a reused key replay a different saved setup. Dropping or clearing the
+    /// old `parent` member would strand a checkout that was interrupted
+    /// before parent tracking was removed (R-3DX2F).
     #[farhelm_testtrace::test]
     fn fresh_fingerprint_binds_and_recovers_the_resolved_launch() {
         let root = tempfile::tempdir().unwrap();
@@ -36490,12 +36443,12 @@ exit 1
             start: vec!["same-command".into(), "{farhelm_args}".into()],
             resume: None,
         };
-        let original = create_fingerprint(Some(&checkout), None, "", &agent(None), None, None);
+        let original = create_fingerprint(Some(&checkout), "", &agent(None), None, None);
         let mut with_spare = checkout.clone();
         with_spare.keep_spare = true;
         assert_ne!(
             original,
-            create_fingerprint(Some(&with_spare), None, "", &agent(None), None, None),
+            create_fingerprint(Some(&with_spare), "", &agent(None), None, None),
             "prepared checkout policy is part of the accepted create even when argv is identical"
         );
         let old_wire = serde_json::to_value(&checkout).unwrap();
@@ -36504,19 +36457,12 @@ exit 1
         assert!(!old.keep_spare);
         assert_eq!(
             original,
-            create_fingerprint(Some(&old), None, "", &agent(None), None, None),
+            create_fingerprint(Some(&old), "", &agent(None), None, None),
             "a pre-field resolved snapshot must retain its exact fingerprint bytes"
         );
         assert_ne!(
             original,
-            create_fingerprint(
-                Some(&checkout),
-                None,
-                "",
-                &agent(Some("explicit")),
-                None,
-                None
-            ),
+            create_fingerprint(Some(&checkout), "", &agent(Some("explicit")), None, None),
             "the selection is bound even when the commands are identical"
         );
         let launch = declared_command(
@@ -36526,7 +36472,6 @@ exit 1
         );
         let encoded = create_fingerprint(
             Some(&checkout),
-            Some("parent-id"),
             "requested-cwd",
             &launch,
             Some("accepted-title"),
@@ -36543,7 +36488,8 @@ exit 1
         else {
             panic!("a launch fingerprint must retain its resolved snapshot");
         };
-        assert_eq!(parent.as_deref(), Some("parent-id"));
+        assert!(encoded.contains(r#""parent":null"#), "{encoded}");
+        assert_eq!(parent, None);
         assert_eq!(requested_cwd, "requested-cwd");
         assert_eq!(title.as_deref(), Some("accepted-title"));
         assert_eq!(*resolved, checkout);
@@ -36552,13 +36498,22 @@ exit 1
             encoded,
             create_fingerprint(
                 Some(&resolved),
-                parent.as_deref(),
                 &requested_cwd,
                 &recovered,
                 title.as_deref(),
                 prompt.as_deref(),
             ),
             "recovery must reconstruct all accepted inputs"
+        );
+
+        let with_parent = encoded.replace(r#""parent":null"#, r#""parent":"parent-id""#);
+        assert_ne!(with_parent, encoded, "premise: the stored parent was set");
+        let stored: FreshCreateFingerprint = serde_json::from_str(&with_parent)
+            .expect("a reservation made with a parent must still decode");
+        assert_eq!(
+            serde_json::to_string(&stored).unwrap(),
+            with_parent,
+            "wrapper approval writes a decoded reservation back, so nothing in it may change"
         );
     }
 
@@ -36575,11 +36530,11 @@ exit 1
         let root = tempfile::tempdir().unwrap();
         let checkout = checkout_fixture(root.path());
         let launch = SessionLaunch::plain_command("accepted-command");
-        let encoded = create_fingerprint(Some(&checkout), None, "", &launch, None, None);
+        let encoded = create_fingerprint(Some(&checkout), "", &launch, None, None);
         let mut unknown: serde_json::Value = serde_json::from_str(&encoded).unwrap();
         unknown["kind"] = serde_json::json!("github_checkout_future");
         assert!(serde_json::from_value::<FreshCreateFingerprint>(unknown).is_err());
-        let existing = create_fingerprint(None, None, "/work", &launch, None, None);
+        let existing = create_fingerprint(None, "/work", &launch, None, None);
         assert!(serde_json::from_str::<FreshCreateFingerprint>(&existing).is_err());
         let mut v3: serde_json::Value = serde_json::from_str(&encoded).unwrap();
         let object = v3.as_object_mut().unwrap();
@@ -36677,7 +36632,6 @@ exit 1
         let root = tempfile::tempdir().unwrap();
         let checkout = checkout_fixture(root.path());
         let plain = create_fingerprint(
-            None,
             None,
             "/work",
             &SessionLaunch::plain_command("agent"),
@@ -36889,7 +36843,7 @@ exit 1
             resume: None,
         };
         let key = "wrapped-checkout-recovery";
-        let original = create_fingerprint(Some(&checkout), None, "", &launch, None, None);
+        let original = create_fingerprint(Some(&checkout), "", &launch, None, None);
         let claim = IntentClaim {
             intent_key: key.into(),
             fingerprint: original.clone(),
@@ -36902,7 +36856,6 @@ exit 1
             prompt: None,
             named_start: None,
             cwd: "",
-            parent: None,
             github_checkout: Some(checkout.clone()),
             launch: launch.clone(),
             title: None,
@@ -37288,7 +37241,6 @@ exit 1
     fn checkout_fingerprint(checkout: &farhelm_proto::ResolvedGithubCheckout) -> String {
         create_fingerprint(
             Some(checkout),
-            None,
             "",
             &SessionLaunch::plain_command("agent"),
             None,
@@ -37311,7 +37263,6 @@ exit 1
                 prompt: None,
                 named_start: None,
                 cwd: "",
-                parent: None,
                 github_checkout: Some(checkout.clone()),
                 launch: SessionLaunch::plain_command("agent"),
                 title: None,
@@ -37348,7 +37299,6 @@ exit 1
                 prompt: None,
                 named_start: None,
                 cwd: "",
-                parent: None,
                 github_checkout: Some(checkout.clone()),
                 launch: spare_resumable_launch(),
                 title: None,
@@ -37376,7 +37326,6 @@ exit 1
             intent_key: "spare-on".into(),
             fingerprint: create_fingerprint(
                 Some(&checkout),
-                None,
                 "",
                 &spare_resumable_launch(),
                 None,
@@ -39397,7 +39346,7 @@ exit 1
         assert_eq!(checkout_directories(&root), 1);
         // Seed the earlier build's launch on both sides of the durable
         // agreement. Today's admission doesn't let us start that create.
-        let fingerprint = create_fingerprint(Some(&checkout), None, "", &old, None, None);
+        let fingerprint = create_fingerprint(Some(&checkout), "", &old, None, None);
         {
             let conn = sup.store.conn.lock();
             assert_eq!(conn.execute(
@@ -40781,7 +40730,6 @@ exit 1
                     prompt: None,
                     named_start: None,
                     cwd: "",
-                    parent: None,
                     github_checkout: Some(checkout_fixture(&root)),
                     launch: declared_command(
                         "agent {farhelm_args}",
@@ -41145,7 +41093,6 @@ exit 1
                         prompt: None,
                         named_start: None,
                         cwd: cwd.to_str().unwrap(),
-                        parent: None,
                         github_checkout: None,
                         launch: SessionLaunch::plain_command("agent"),
                         title: None,
