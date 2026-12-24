@@ -1470,6 +1470,13 @@ retired: R-M5WZD
   banner while Save still wrote every saved credential in the clear. The `config-export-lock-opt-in-checkboxes` plan
   extended the lock to an import's Open panel, inspection and import, since the page does one thing at a time. Source:
   triage outcome `trailing-config-export-uncheck-creds-while-save-open.md`, Q8.
+- 2026-12-23 (R-9BKQW, R-HMS9P, R-3TSBX): asked how the launcher should help with a missing checkout folder, the
+  maintainer chose buttons that open Settings or Host settings at the control a message names, for the ten messages the
+  planning page listed rather than for every message that names a setting, and kept the launcher's inline Default
+  checkout folder field as it is. The maintainer then took one of the ten out: the notice about a late Always allow
+  answer, above the approval cards, gets no button. Where a custom agent's lost resumption greys Restart with…, the
+  Restart menu gets an entry that opens the setting, since a menu entry cannot hold a button. Source: the maintainer's
+  planning answers for the `settings-links-at-control` plan.
 
 ## Desktop app chrome
 

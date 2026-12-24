@@ -60,6 +60,9 @@ error rule and its full list of best-effort exceptions are in the global part.
   shows the section or the list, with **‹ Settings** back.
 - R-7GS15: The gear always opens the Sessions section and focuses its first switch, even at phone width; trust hints
   open the agent's page at its trust switch.
+- R-9BKQW: The messages listed in detail have a button that opens Settings at the control that addresses them, or on its
+  page when that control is not there. It changes no setting, and the dialog underneath keeps its draft. Other messages
+  may name a setting in words only.
 - R-JAXZF: When Settings closes, focus returns to where it was before Settings opened (R-DK175), if that is still
   available.
 
@@ -312,6 +315,12 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::the_gear_opens_settings_at_sessions_with_focus_on_its_first_switch,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::the_trust_hint_entry_point_focuses_its_agents_switch_once_known,
 review
+
+### R-9BKQW: Buttons that open the setting a message names
+
+The messages: a failed What's new opt-out.
+
+enforced_by: test:crates/gui/farhelm-gui/src/whats_new/tests.rs::a_refused_opt_out_offers_its_setting, review
 
 ### R-JAXZF: Focus after Settings closes
 

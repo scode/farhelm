@@ -76,6 +76,7 @@ use crate::notices::{self, Notice};
 use crate::session_list::quick_switcher::Mode;
 use crate::session_list::{self, SessionList};
 use crate::session_pane::{SessionPane, header};
+use crate::settings::Link;
 use crate::sidebar::{self, Sidebar};
 use crate::templates;
 use crate::terminal::set::TabStep;
@@ -578,6 +579,31 @@ fn open_launcher_banner(notice: &Notice, help: &'static str) -> Banner {
     )
 }
 
+/// A banner whose words send the user to a setting, with a button that opens Settings there (R-9BKQW), hovering as
+/// `help` says. A press that opens Settings also withdraws the notice, as Open launcher does for a launch notice: the
+/// user is acting on it, so it has nothing left to say.
+fn open_settings_banner(notice: &Notice, link: Link, help: &'static str) -> Banner {
+    let pressed = notice.clone();
+    Banner::new(notice.text()).lead_action(
+        Button::new(
+            "notice-open-settings",
+            link.label(),
+            HoverHelp::tooltip(help),
+            Role::Button,
+        )
+        .on_click(move |_, window, cx| {
+            let mark = Mark::take(cx);
+            // Settings names the control that opened it so closing can return focus there. This button goes away with
+            // its notice, so nothing is left to return to, and a handle no control draws says so: closing puts focus
+            // back where it was before the press, or home when this button held it (R-DK175, R-S0XCJ).
+            let opener = cx.focus_handle();
+            if link.open(&opener, &mark, window, cx).is_some() {
+                notices::withdraw(pressed.clone(), cx);
+            }
+        }),
+    )
+}
+
 /// One posted notice as a banner across the top of the window, with the way to dismiss it.
 ///
 /// The old app had no connection-lost notice, so this copies the nearest one it had: the red detach banner its
@@ -589,9 +615,12 @@ pub(crate) fn banner(notice: Notice) -> AnyElement {
     // What a notice offers besides dismissing it, before Dismiss. Exhaustive, so a new notice decides.
     let banner = match &notice {
         // Plain notices offer only Dismiss. Late answers are drawn in the approval region (see [`is_banner`]).
-        Notice::ConnectionLost
-        | Notice::UpgradeHighlightsOptOutFailed
-        | Notice::LateAnswer { .. } => Banner::new(notice.text()),
+        Notice::ConnectionLost | Notice::LateAnswer { .. } => Banner::new(notice.text()),
+        Notice::UpgradeHighlightsOptOutFailed => open_settings_banner(
+            &notice,
+            Link::WhatsNew,
+            "Open the setting that turns off What's new popups",
+        ),
         // A voice notice usually outlives the recording pill (a timeout
         // always does), so give its explanation a screen-reader node of
         // its own. Notices deduplicate by message, so a shutdown warning
