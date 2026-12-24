@@ -670,10 +670,10 @@ fn replay(
     // The placement after the host, as the fold takes them; the fold refuses both in one template, so at most one of
     // the two applies here, and a later template's host leaves this placement (`choose_host` clears the target). A
     // new environment is entered as the Runs on switch enters one, which also puts the folder at its home; on the
-    // segment already chosen the switch changes nothing, so the recipe and container host are then chosen as their own
-    // fields would be (on a newly entered segment they already hold these values). A provider's place is fixed by its
-    // container host, or it has one place only (the Tensorlake account); a provider with several places that are not
-    // on a host needs its own edit here.
+    // segment already chosen the switch keeps the recipe and place and only marks the environment as the user's choice
+    // (R-VB8K5), so the recipe and container host are then chosen as their own fields would be (on a newly entered
+    // segment they already hold these values). A provider's place is fixed by its container host, or it has one place
+    // only (the Tensorlake account); a provider with several places that are not on a host needs its own edit here.
     if let Some(target) = fields.launch_target() {
         draft.choose_runs_on(RunsOn::of(Some(&target)), Some(target.clone()));
         draft.choose_recipe(target.recipe().to_owned());

@@ -848,6 +848,7 @@ fn clone_of_an_environment_session_starts_a_fresh_one_from_its_recipe(cx: &mut T
     let opened = draft(cx);
     assert_eq!(opened.mode, Mode::Clone);
     assert_eq!(opened.target, Some(sandbox("web")));
+    assert!(!opened.environment_chosen, "copied, not chosen (R-VB8K5)");
     assert_eq!(destination(cx), (Some(1), "~".to_owned()));
     pick_host_menu_row(cx, "launcher-host-option-1");
     assert_eq!(draft(cx).target, None, "the premise: Existing host chosen");
@@ -898,6 +899,10 @@ fn new_beside_an_open_environment_session_preselects_its_recipe_and_place(cx: &m
     assert_eq!(selected(cx).as_deref(), Some("c"), "the premise: c is open");
     assert!(new(cx), "New opened");
     assert_eq!(draft(cx).target, Some(sandbox("web")));
+    assert!(
+        !draft(cx).environment_chosen,
+        "preselected, not chosen (R-VB8K5)"
+    );
     assert_eq!(destination(cx), (Some(1), "~".to_owned()));
     test_support::keys(cx, "escape");
     assert!(cx.update(|window, cx| open_new_named("fix-login", window, cx)));

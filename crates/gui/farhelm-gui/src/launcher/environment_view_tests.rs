@@ -17,6 +17,7 @@ use gpui::TestAppContext;
 use super::environment_launch_tests::{
     answer_except, plain_preferences, window_with, window_with_more,
 };
+use super::folder_default_tests::edit_draft;
 use super::launch_tests::command_draft;
 use super::recents_view_tests::{answer_history, chosen, history, launched};
 use super::view_tests::{
@@ -447,6 +448,51 @@ fn no_note_once_the_container_host_is_gone(cx: &mut TestAppContext) {
     let refusal = name_of(cx, "launcher-refusal").expect("the missing host prevents launch");
     pick_host_menu_row(cx, "launcher-host-option-New container");
     assert_eq!(name_of(cx, "launcher-refusal"), Some(refusal));
+}
+
+/// R-VB8K5: Save as template checks an environment that Clone or New filled in only once the user picks it, also when
+/// that is what the launcher already shows. The menu and the selects would otherwise swallow such a pick, since it
+/// changes nothing on screen, and a refused launch must keep its refusal for the same reason. Specified: on a launcher
+/// opened with a container of `web` on host1 filled in, picking New container, `web` or host1 again each make it the
+/// user's choice and leave the placement and the refusal on show alone.
+#[gpui::test]
+fn picking_the_filled_in_environment_again_makes_it_the_users_choice(cx: &mut TestAppContext) {
+    let mut seeded = command_draft();
+    seeded.edit_command(String::new());
+    seeded.seed_target(LaunchTarget::Environment {
+        recipe: "web".into(),
+        place: Place::PodmanHost(1),
+    });
+    let target = seeded.target.clone();
+    let hosts = fixture_hosts(&[0, 1, 2]);
+    let (mut helm, cx) = window_with(cx, seeded, hosts, plain_preferences());
+    answer_except(&mut helm, cx, |_| false);
+    test_support::click(cx, "launcher-launch");
+    let refusal = name_of(cx, "launcher-refusal").expect("an empty command cannot launch");
+    for (control, option) in [
+        ("launcher-host", "launcher-host-option-New container"),
+        ("launcher-recipe", "launcher-recipe-option-web"),
+        (
+            "launcher-container-host",
+            "launcher-container-host-option-1",
+        ),
+    ] {
+        edit_draft(cx, |draft| draft.environment_chosen = false);
+        assert!(
+            !draft(cx).environment_chosen,
+            "the premise, before {option}"
+        );
+        click_in_body(cx, control);
+        test_support::click(cx, option);
+        let picked = draft(cx);
+        assert!(picked.environment_chosen, "{option}");
+        assert_eq!(picked.target, target, "{option}");
+        assert_eq!(
+            name_of(cx, "launcher-refusal"),
+            Some(refusal.clone()),
+            "{option}"
+        );
+    }
 }
 
 /// Why the last row taken from the composer search changed nothing, as the line above the box says it.

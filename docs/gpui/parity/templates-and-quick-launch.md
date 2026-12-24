@@ -519,13 +519,13 @@ later template's host (`templates::apply_tests::a_container_template_enters_a_ne
 `a_template_for_the_chosen_segment_changes_only_its_recipe_and_host`,
 `a_legacy_recipe_template_becomes_a_sandbox_target`,
 `a_missing_recipe_or_removed_place_host_is_refused_with_nothing_applied`, `a_template_host_leaves_the_environment`,
-`restart_with_refuses_a_placement`, `a_template_folder_is_refused_in_a_new_environment`); Save as template left out for
-a recipe as well as on a host an environment owns, as the old footer left it out (R-KCWCF keeps Save as template from an
-environment launch deferred; decided 2026-11-16 by the GPUI migration's coordinator, in place of capturing the
-placement), tested by `templates::save_tests::an_environments_host_offers_no_save_as_template` and
-`a_launch_into_a_new_environment_offers_no_save_as_template`. The Podman check the old place read started for a host
-never checked is the launcher's: a quick launch made out of sight asks for every container host's check and comes back
-shown until one answers
+`restart_with_refuses_a_placement`, `a_template_folder_is_refused_in_a_new_environment`); Save as template left out on a
+host an environment owns, as the old footer left it out
+(`templates::save_tests::an_environments_host_offers_no_save_as_template`). The old footer also left it out for a new
+environment, and so did this app until 2026-12; it is offered there now and saves the recipe and place (R-0ZDVS, tested
+by `a_new_environments_launch_saves_its_recipe_and_place`). The Podman check the old place read started for a host never
+checked is the launcher's: a quick launch made out of sight asks for every container host's check and comes back shown
+until one answers
 (`launcher::environment_launch_tests::a_quick_launch_asks_for_the_checks_and_comes_back_until_one_answers`).
 
 ### `tests/launch-progress.spec.ts`

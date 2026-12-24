@@ -21,7 +21,7 @@
 use farhelm_proto::LaunchTarget;
 use farhelm_proto::recipes::RecipeView;
 use farhelm_proto::ui_channel::HostView;
-use gpui::{App, Window};
+use gpui::{App, SharedString, Window};
 
 use super::draft::{DestinationKind, RunsOn};
 use super::request::{container_reason, is_container_host};
@@ -49,6 +49,20 @@ pub(crate) enum PlacementMode<'a> {
         /// Opening availability applies even when the catalog has no recipe to project.
         account: Result<&'a LaunchAvailability, &'a Remedy>,
     },
+}
+
+/// Have `select` report its picks to `handler`. The launcher hears a pick of the option already shown too, because that
+/// makes an environment Clone or New filled in the user's own choice (R-VB8K5). In the template editor a repeated pick
+/// is no edit.
+fn hear_picks(
+    select: Select,
+    mode: &PlacementMode<'_>,
+    handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
+) -> Select {
+    match mode {
+        PlacementMode::Authoring => select.on_choose(handler),
+        PlacementMode::Launch { .. } => select.on_pick(handler),
+    }
 }
 
 /// Edits the owning draft applies synchronously so a launch on Enter can read the just-chosen value.
@@ -211,8 +225,8 @@ pub(crate) fn build_placement_controls(
     )
     .options(options)
     .placeholder("Choose a recipe")
-    .retained("Unavailable recipe", help)
-    .on_choose(move |value, window, cx| {
+    .retained("Unavailable recipe", help);
+    recipe = hear_picks(recipe, &mode, move |value, window, cx| {
         edit_recipe(PlacementEdit::Recipe(value.to_string()), window, cx);
     });
     if !target.recipe().is_empty() {
@@ -245,8 +259,8 @@ pub(crate) fn build_placement_controls(
         )
         .options(options)
         .chosen(chosen.to_string())
-        .retained("Unavailable host", help)
-        .on_choose(move |value, window, cx| {
+        .retained("Unavailable host", help);
+        host = hear_picks(host, &mode, move |value, window, cx| {
             if let Ok(host) = value.parse() {
                 edit(PlacementEdit::ContainerHost(host), window, cx);
             }

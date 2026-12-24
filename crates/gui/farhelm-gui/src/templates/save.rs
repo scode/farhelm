@@ -1,21 +1,27 @@
 //! Save as template's model: what the launcher offers to keep, and what is checked when the panel opens.
 //!
-//! R-MRGZF, R-VB8K5 and R-0ZDVS (the Save as template rules): an inline checklist "capture[s] the current tab's
-//! choices, host, destination, and session name", with some values checked and others offered unchecked, and "The saved
-//! template contains exactly the checked fields and always the active launch kind". R-PQZPJ and R-GESSP:
-//! the panel "shares the snapshot reader used for application" ([`super::apply::snapshot`]), and "A pure mapping offers
-//! only the active tab's values and marks explicit choices separately from remembered defaults and Clone's inherited
-//! placement". This module is that mapping, with no GPUI types; the panel drawing it is [`super::save_panel`].
+//! R-MRGZF, R-VB8K5 and R-0ZDVS (the Save as template rules): an inline checklist offers the current tab's choices, the
+//! host or new environment, the destination and the session name, some of them checked, and the saved template holds
+//! the checked ones and the active launch kind. R-PQZPJ and R-GESSP: the panel "shares the snapshot reader used for
+//! application" ([`super::apply::snapshot`]), and what the user chose is told apart from what the launcher filled in by
+//! itself. This module is that mapping, with no GPUI types; the panel drawing it is [`super::save_panel`].
 //!
 //! Ported from the old app's `Candidate` and `choice_text` (`list/save_template.rs` at reference commit `24bc0580`).
 //! Where the old launcher kept its own flags for what the user chose by hand, this reads the draft's own record of it:
-//! the folder's and the name's touched marks, and the draft's `host_chosen`, `permissions_explicit` and
-//! `wrapper_explicit`, all set by its hand-edit methods, which template application goes through too.
+//! the folder's and the name's touched marks, and the draft's `host_chosen`, `environment_chosen`,
+//! `permissions_explicit` and `wrapper_explicit`, all set by its hand-edit methods, which template application goes
+//! through too.
+//!
+//! A new environment takes the Host row's place ([`Field::Host`]), as it does in the Templates editor. It is saved as
+//! its recipe and place, which make a new environment each time, never as the host an environment runs on. The old app
+//! offered no Save as template there.
 //!
 //! The destination offered is the snapshot's: the folder, or a managed checkout's chosen repository, which is always
 //! checked (R-VB8K5: "A GitHub repository is always checked"). While a checkout is chosen the set-aside folder is not
-//! offered, and a repository field holding only typed text offers no destination.
+//! offered, and a repository field holding only typed text offers no destination. Neither is a new environment's
+//! folder, which is always its home.
 
+use farhelm_proto::LaunchTarget;
 use farhelm_proto::launcher::{
     LauncherKind, TemplateDestination, TemplateFields, TemplateNameKind,
 };
@@ -23,6 +29,7 @@ use farhelm_proto::ui_channel::HostView;
 
 use super::fields::Field;
 use super::summary::permission_label;
+use crate::environment_ui::ProviderUi;
 use crate::launcher::draft::{LaunchDraft, harness_label};
 use crate::permission::words::launch_effort_label;
 
@@ -35,19 +42,36 @@ pub struct Candidate {
     pub fields: TemplateFields,
     /// The offered fields checked when the panel opens, in the editor's field order.
     pub checked: Vec<Field>,
+    /// Why the Host row is missing, for the panel to say in its place: the host cannot be identified, or the new
+    /// environment has no recipe to make it from (R-0ZDVS). `None` when the row is offered.
+    pub host_omitted: Option<String>,
+}
+
+/// Why an ordinary host is not offered: a template names one by its install identity, and this one has no usable one.
+const HOST_UNIDENTIFIED: &str =
+    "This host isn't set up or verified yet, so it can't be saved in a template.";
+
+/// Why a new environment is not offered: a place without a recipe says nothing a later launch could start from. The
+/// provider supplies the noun, so the line says "sandbox" or "container" (R-C2J4H).
+fn without_recipe(target: &LaunchTarget) -> String {
+    let noun = ProviderUi(target.provider()).noun();
+    format!("Choose a recipe to save the new {noun} in the template.")
 }
 
 impl Candidate {
     /// What the launcher's `draft` offers, read through the one launcher snapshot, with `hosts` naming the draft's host
-    /// by its install identity (a host without a usable one is not offered).
+    /// by its install identity. A host without a usable one is not offered, and neither is a new environment with no
+    /// recipe chosen; [`Self::host_omitted`] then says why.
     ///
-    /// Only the active tab's values are read: the other tab's draft is kept for a later switch, never saved. Agent type,
-    /// model, effort, the initial prompt, the command, its YOLO answer and an opted-in resume command start checked
-    /// whenever they are set, Clone's launch choices included. Permissions and the wrapper prefix start checked only
-    /// after an explicit choice, the host only after a hand pick, the folder only after typing or picking it, and the
-    /// session name only after typing it or applying a template that sets it; until then they are offered unchecked. A
-    /// permission or prompt the chosen agent type cannot take is not offered at all, even when a Clone's or a recent
-    /// setup's choice marks it explicit, so the default checklist always saves a template that fits.
+    /// Only the active tab's values are read: the other tab's draft is kept for a later switch, never saved. Agent
+    /// type, model, effort, the initial prompt, the command, its YOLO answer and an opted-in resume command start
+    /// checked whenever they are set, Clone's launch choices included. Permissions and the wrapper prefix start checked
+    /// only after an explicit choice, the host only after a hand pick, a new environment only once it is the user's
+    /// choice and not only what Clone or New filled in ([`LaunchDraft::environment_chosen`]), the folder only after
+    /// typing or picking it, and the session name only after typing it or applying a template that sets it; until then
+    /// they are offered unchecked. A permission or prompt the chosen agent type cannot take is not offered at all, even
+    /// when a Clone's or a recent setup's choice marks it explicit, so the default checklist always saves a template
+    /// that fits.
     pub fn from_draft(draft: &LaunchDraft, hosts: &[HostView]) -> Candidate {
         let state = super::apply::snapshot(draft, hosts);
         // A template's base name comes through the snapshot as its original text; a typed name has no kind, and is
@@ -58,10 +82,19 @@ impl Candidate {
                 .name_kind
                 .filter(|kind| *kind == TemplateNameKind::Fixed),
         );
+        let environment = state.target.is_some();
         let mut fields = TemplateFields {
             kind: state.kind,
             host: state.host.clone(),
-            destination: state.destination.clone(),
+            target: state
+                .target
+                .clone()
+                .filter(|target| !target.recipe().is_empty()),
+            // A new environment's folder is always its home, never the user's choice, so it is not offered (R-VB8K5),
+            // although the snapshot reports it.
+            destination: state.destination.clone().filter(|destination| {
+                !environment || matches!(destination, TemplateDestination::Github(_))
+            }),
             name,
             name_kind,
             ..TemplateFields::default()
@@ -109,6 +142,7 @@ impl Candidate {
                     && match field {
                         Field::Permissions => explicit_permissions,
                         Field::Wrapper => draft.agent.wrapper_explicit,
+                        Field::Host if environment => draft.environment_chosen,
                         Field::Host => draft.host_chosen,
                         Field::Destination => {
                             draft.folder.is_touched()
@@ -122,7 +156,15 @@ impl Candidate {
                     }
             })
             .collect();
-        Candidate { fields, checked }
+        let host_omitted = (!Field::Host.is_set(&fields)).then(|| match &state.target {
+            Some(target) => without_recipe(target),
+            None => HOST_UNIDENTIFIED.to_owned(),
+        });
+        Candidate {
+            fields,
+            checked,
+            host_omitted,
+        }
     }
 
     /// The fields to save with `checked` checked and the session name as `name_kind` (`None` is a base name): the active
@@ -147,8 +189,8 @@ impl Candidate {
 /// How the checklist shows `field`'s offered value, as raw text for the host-text element to draw escaped (template
 /// text may hold characters an agent or the command line wrote). The old panel's `choice_text`: an initial prompt by its
 /// first line, with an ellipsis when more lines follow; approvals and effort in the launcher's words; an empty wrapper
-/// prefix as "None"; an unset value as "Default". The host is the launcher's own label for it, which the panel draws
-/// from the host row instead, so it is `None` here.
+/// prefix as "None"; an unset value as "Default". A host or a new environment is shown by the launcher's own label for
+/// it, which the panel is given, so it is `None` here.
 pub fn choice_text(field: Field, fields: &TemplateFields) -> Option<String> {
     let value = match field {
         Field::Prompt => fields

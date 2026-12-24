@@ -50,12 +50,13 @@ template commands are in the agent CLI parts.
 
 **Save as template**
 
-- R-MRGZF: New, Clone and Restart with offer "Save as template" (inline name and checklist); Replace with does not.
+- R-MRGZF: New, Clone and Restart with offer "Save as template" (inline name and checklist); Replace with, and a launch
+  on a host that a disposable environment owns, do not.
 - R-VB8K5: Save as template pre-checks each field by a fixed rule; remembered defaults start unchecked (list in detail).
 - R-XHRZ4: Save as template's name row offers base or fixed (typed names default to base); a base is saved as its
   original text, never the numbered name.
-- R-0ZDVS: A saved template contains exactly the checked fields plus always the active launch kind; a host without
-  usable install identity is omitted.
+- R-0ZDVS: A saved template contains exactly the checked fields plus always the active launch kind; a new environment is
+  stored as its recipe and place, never a host; a host without usable install identity is omitted.
 - R-THAAP: Save as template refuses a taken name without overwriting; Enter in the name field saves without launching;
   success opens the template in the editor.
 
@@ -242,20 +243,26 @@ test:crates/gui/farhelm-gui/src/templates/checkout_name_tests.rs::a_taken_base_s
 
 ### R-MRGZF: Where Save as template is offered
 
-The checklist captures the current tab's choices, host, destination and session name.
+The checklist captures the current tab's choices, host or new environment, destination and session name. A host that a
+disposable environment owns is not a place a later launch can go.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::the_footer_offers_save_as_template_before_the_main_action,
-test:crates/gui/farhelm-gui/src/templates/save_tests.rs::replace_with_offers_no_save_as_template
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::replace_with_offers_no_save_as_template,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::an_environments_host_offers_no_save_as_template,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_new_environments_launch_saves_its_recipe_and_place
 
 ### R-VB8K5: Save as template's checklist defaults
 
 Agent type, model and effort are checked whenever set, including Clone's launch choices. A nonempty initial prompt is
 checked too, shown by its escaped first line with an ellipsis when more lines follow. Command, YOLO and opted-in resume
 are checked when set. Permissions and a wrapper prefix are checked only after an explicit choice (the user changed or
-cleared them); host only after a hand pick; a folder only after typing or picking it; session name after typing it or
-applying a template that sets it. A GitHub repository is always checked. Remembered defaults and Clone's inherited host
-and folder are offered unchecked.
+cleared them); host only after a hand pick (a template's host counts); a new environment's recipe and place only after
+the user picked the environment, its recipe or its container host, or took a recent setup or a template that sets them;
+a folder only after typing or picking it; session name after typing it or applying a template that sets it. A GitHub
+repository is always checked. Remembered defaults, Clone's inherited host, environment and folder, and the environment
+that New takes from an open environment session are offered unchecked. A new environment's folder is always its home, so
+it is not offered.
 
 Why: a passive remembered value must not become a template edit.
 
@@ -265,7 +272,10 @@ test:crates/gui/farhelm-gui/src/templates/save_tests.rs::hand_edits_check_permis
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_remembered_wrapper_prefix_is_offered_unchecked_until_edited,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::clone_checks_its_launch_choices_and_offers_its_placement_unchecked,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::the_initial_prompt_is_checked_by_its_first_line_where_it_can_be_sent,
-test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_chosen_repository_is_offered_checked_and_the_folder_is_not
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_chosen_repository_is_offered_checked_and_the_folder_is_not,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_new_environment_is_checked_once_it_is_the_users_choice,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::leaving_an_environment_keeps_what_was_said_about_the_host,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::picking_the_filled_in_environment_again_makes_it_the_users_choice
 
 ### R-XHRZ4: Saving a name's kind
 
@@ -279,11 +289,14 @@ test:crates/farhelm-helm/src/templates.rs::template_name_base_is_absent_in_reply
 
 ### R-0ZDVS: What Save as template stores
 
-The omitted host comes with an explanation.
+The omitted host comes with an explanation, and so does an environment omitted because no recipe is chosen.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::unchecking_a_field_and_choosing_fixed_change_what_is_saved,
-test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_template_name_keeps_its_kind_and_an_unidentified_host_is_omitted
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_template_name_keeps_its_kind_and_an_unidentified_host_is_omitted,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_new_environment_is_saved_as_its_recipe_and_place_and_applies_again,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::an_environment_without_a_recipe_is_left_out_with_its_own_reason,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::the_panel_says_why_a_place_is_left_out
 
 ### R-THAAP: Saving from the launcher
 

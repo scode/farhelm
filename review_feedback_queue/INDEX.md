@@ -3253,10 +3253,6 @@ consequences.
   (`farhelm-proto/src/launcher.rs:714`), but the UI channel refuses paths that encode one, so the app can't save, rename
   away or delete such a template, which an agent or an import can create.
 
-- [`omitted-host-explanation-untested.md`](omitted-host-explanation-untested.md) — Test gap: neither test cited by
-  `R-0ZDVS` checks that Save as template explains an omitted host (`templates/save_panel.rs:438`); the line's id appears
-  in no test.
-
 - [`cloned-checkout-saves-numbered-base-name.md`](cloned-checkout-saves-numbered-base-name.md) — `from_draft`
   (`templates/save.rs:52`) offers a Clone's numbered default name as a template's base name, so later sessions become
   `fix-clone-2-2` (`R-XHRZ4`: a base is never the numbered name).

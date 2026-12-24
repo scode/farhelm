@@ -1816,9 +1816,9 @@ fn a_container_template_enters_a_new_container_at_its_home() {
     );
 }
 
-/// The Runs on switch ignores a press of the segment already chosen, so a template for that segment must change its
-/// recipe and host as choosing them in their own fields does, or it would apply as nothing; and like those fields it
-/// must change nothing else. Specified: a draft already in a container of `web` on host 1, with a typed name, given a
+/// A press of the Runs on segment already chosen keeps the recipe and place, so a template for that segment must change
+/// its recipe and host as choosing them in their own fields does, or it would leave the old ones; and like those fields
+/// it must change nothing else. Specified: a draft already in a container of `web` on host 1, with a typed name, given a
 /// template of `api` on host 2, differs from before in its target alone.
 #[test]
 fn a_template_for_the_chosen_segment_changes_only_its_recipe_and_host() {
