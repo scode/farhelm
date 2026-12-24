@@ -477,9 +477,9 @@ pub(crate) trait ProvisioningBackend: Send + Sync {
         ))
     }
 
-    /// Configure gh's own github.com helper without receiving a token. False
-    /// means gh is missing; the token file can still serve new child processes.
-    async fn setup_github_git(&self, _target: &ProvisioningTarget) -> Result<bool, BackendFailure> {
+    /// Configure gh's own github.com helper without receiving a token. A host
+    /// without gh has nothing to configure, which is a success (R-3241S).
+    async fn setup_github_git(&self, _target: &ProvisioningTarget) -> Result<(), BackendFailure> {
         Err(BackendFailure::new(
             "this backend cannot configure the GitHub helper",
             "",
@@ -2779,13 +2779,12 @@ impl ProvisioningBackend for SystemBackend {
         SystemBackend::remove_owned_file(self, target, path).await
     }
 
-    async fn setup_github_git(&self, target: &ProvisioningTarget) -> Result<bool, BackendFailure> {
+    async fn setup_github_git(&self, target: &ProvisioningTarget) -> Result<(), BackendFailure> {
         let output = self.run_shell(target,
-            "command -v gh >/dev/null 2>&1 || exit 42\ngh auth setup-git --force --hostname github.com >/dev/null",
+            "command -v gh >/dev/null 2>&1 || exit 0\ngh auth setup-git --force --hostname github.com >/dev/null",
             COMMAND_TIMEOUT).await?;
         match output.code {
-            Some(0) => Ok(true),
-            Some(42) => Ok(false),
+            Some(0) => Ok(()),
             _ => Err(BackendFailure::new(
                 format!(
                     "could not configure GitHub's git helper ({})",

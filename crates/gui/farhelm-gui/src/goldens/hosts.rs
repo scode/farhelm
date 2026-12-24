@@ -482,7 +482,7 @@ pub(super) fn hosts_panel_credentials_not_delivered_setup(
     });
     sandbox.credential_warning = Some(
         "Claude recipe credential cleanup is pending (could not install the agent settings). \
-             GitHub CLI (gh) is missing; private clones need gh installed"
+             could not configure GitHub's git helper (exit status 1)"
             .into(),
     );
     let mut listed = reference_hosts();

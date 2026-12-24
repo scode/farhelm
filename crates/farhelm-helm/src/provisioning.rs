@@ -422,8 +422,9 @@ mod tests {
         /// the fixture's notifications with the existing action gate.
         block_probe: std::sync::atomic::AtomicBool,
         pub(super) stateful: std::sync::atomic::AtomicBool,
-        /// A reused image may lack gh while still accepting the token file.
-        pub(super) github_cli: std::sync::atomic::AtomicBool,
+        /// gh refuses to configure its Git helper while the host still accepts the token file. Separate from `fail`,
+        /// which holds one operation's name, so a test can fail another step at the same time.
+        pub(super) github_setup_fails: std::sync::atomic::AtomicBool,
         /// Run once when the named operation is recorded: what that step
         /// "did" to the far side, for a test that needs the host to change
         /// at a specific point in the run (the new supervisor coming up at
@@ -513,7 +514,7 @@ mod tests {
                 block_first: std::sync::atomic::AtomicBool::new(false),
                 block_probe: std::sync::atomic::AtomicBool::new(false),
                 stateful: std::sync::atomic::AtomicBool::new(false),
-                github_cli: std::sync::atomic::AtomicBool::new(true),
+                github_setup_fails: std::sync::atomic::AtomicBool::new(false),
                 on_operation: Mutex::new(None),
                 present: Mutex::new(None),
                 repeat_probe: Mutex::new(None),
@@ -640,9 +641,15 @@ mod tests {
         async fn setup_github_git(
             &self,
             _target: &ProvisioningTarget,
-        ) -> Result<bool, BackendFailure> {
+        ) -> Result<(), BackendFailure> {
             self.record("configure-github-helper")?;
-            Ok(self.github_cli.load(std::sync::atomic::Ordering::SeqCst))
+            if self
+                .github_setup_fails
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                return Err(BackendFailure::new("planted gh setup failure", ""));
+            }
+            Ok(())
         }
         async fn host_home(&self, _target: &ProvisioningTarget) -> Result<PathBuf, BackendFailure> {
             self.record("read-home")?;

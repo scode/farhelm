@@ -20,8 +20,8 @@ the one-time legacy settings cleanup and the onboarding seed edit a host's agent
   a changed slot unknown before sending with a strictly increasing in-memory order, retrying `Behind` once and stopping
   on `Replaced` unless a newer lease is live (environment-host gap in detail).
 - R-FXK33: Delivery reconciles the combined launch environment, then GitHub, resolving each name at its own slot.
-- R-210AQ: On an environment host a successful GitHub stamp implies helper setup succeeded, so ordinary token
-  replacements do not rerun it; on an ordinary SSH host it covers only the token file.
+- R-210AQ: On an environment host a successful GitHub token stamp implies helper setup succeeded or gh was missing, so
+  ordinary token replacements do not rerun it; on an ordinary SSH host it covers only the token file.
 - R-HR7TV: Delivery-record reads and writes require the same host entry identity and the same kind of row: an
   environment host's environment binding, or a row that is still an ordinary SSH host.
 
@@ -134,7 +134,7 @@ a host whose Codex launch stamp is known. Whether an abandoned provisioning comm
 not handled.
 
 enforced_by:
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_without_gh_keeps_the_file_and_retries_only_the_unfinished_slot,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_gh_setup_keeps_the_file_and_retries_only_the_unfinished_slot,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_delivery_abandoned_at_the_deadline_is_resent_when_the_save_returns,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_delivery_abandoned_with_its_connection_is_resent_on_reconnect,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::delivery_orders_grow_per_host_and_slot_from_the_clock,

@@ -68,8 +68,6 @@ struct E2eBehavior {
     hold_actions: bool,
     fail_action: Option<String>,
     action_delay_ms: u64,
-    /// Reused-image degradation without turning file delivery into a refusal.
-    github_cli: bool,
     /// The supervisor's unit file is gone and its unit inactive, as a host is
     /// after an uninstall run that failed past removing the unit. An
     /// uninstall then plans without a connection (R-C8FF5: such a
@@ -93,7 +91,6 @@ impl Default for E2eBehavior {
             hold_actions: false,
             fail_action: None,
             action_delay_ms: 0,
-            github_cli: true,
             unit_removed: false,
         }
     }
@@ -260,9 +257,9 @@ impl ProvisioningBackend for E2eProvisioningBackend {
         Ok(())
     }
 
-    async fn setup_github_git(&self, target: &ProvisioningTarget) -> Result<bool, BackendFailure> {
+    async fn setup_github_git(&self, target: &ProvisioningTarget) -> Result<(), BackendFailure> {
         self.action(target, "configure-github-helper").await?;
-        Ok(self.behavior(target).await?.github_cli)
+        Ok(())
     }
     async fn wait_tensorlake_ssh(&self, target: &ProvisioningTarget) -> Result<(), BackendFailure> {
         self.action(target, "wait-tensorlake-ssh").await?;

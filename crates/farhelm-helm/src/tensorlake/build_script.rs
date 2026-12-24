@@ -129,9 +129,8 @@ fn readiness_script(pid1: &str, os_release: &str) -> String {
 }
 
 /// Install the recipe's packages, after the agent installers' HTTPS tools and
-/// gh, whose credential helper enables private GitHub clones. Ubuntu supplies
-/// these packages (apt treats already-installed packages as
-/// no-ops).
+/// gh, whose Git credential helper delivery configures (R-2DMB9). Ubuntu
+/// supplies these packages (apt treats already-installed packages as no-ops).
 ///
 /// - `sudo -n --preserve-env=... env ...`: sudo retains only the fixed proxy
 ///   names from the caller; their values never enter a command argument. The

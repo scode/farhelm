@@ -363,7 +363,7 @@ test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::replacem
 ### R-64NN4: Deliveries per host
 
 enforced_by:
-test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_without_gh_keeps_the_file_and_retries_only_the_unfinished_slot,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_gh_setup_keeps_the_file_and_retries_only_the_unfinished_slot,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::unchanged_reconnect_uses_durable_stamps_without_remote_work
 
 ### R-JP9V3: A failed delivery

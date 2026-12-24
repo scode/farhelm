@@ -475,8 +475,13 @@ reason = "47 rule summaries come to 7.3 KB, over the 5.0 KB summary cap for a pr
 
 [[allowance]]
 file = "CONTRACT/environments-credentials.md"
+kind = "size"
+reason = "how Git uses a host's chosen GitHub token, with its accepted gaps, in the wording the maintainer approved for R-AJ5AV, takes the part past 25.0 KB"
+
+[[allowance]]
+file = "CONTRACT/environments-credentials.md"
 kind = "summary"
-reason = "38 rule summaries come to 5.6 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+reason = "40 rule summaries come to 7.1 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/feedback-announcements-help.md"

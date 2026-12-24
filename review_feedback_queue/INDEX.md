@@ -226,9 +226,9 @@ consequences.
   `Status::resolve` (`ssh/tailscale.rs:681`) matches a short name against each node's self-reported HostName as well as
   its DNS name, so another tailnet node can block the host or receive its sign-in answers.
 
-- [`withdrawn-github-token-stays-without-gh.md`](withdrawn-github-token-stays-without-gh.md) — On a recipe host without
-  `gh`, `apply_github_token` (`credential_delivery.rs:2163`) installs the token but keeps the old Absent stamp, so
-  choosing None again removes nothing and agents keep getting the token.
+- [`withdrawn-github-token-stays-after-failed-gh-setup.md`](withdrawn-github-token-stays-after-failed-gh-setup.md) — On
+  a recipe host whose `gh auth setup-git` fails or times out, `apply_github_token` (`credential_delivery.rs`) installs
+  the token but keeps the old Absent stamp, so choosing None again removes nothing and agents keep getting the token.
 
 - [`lost-delivery-reply-keeps-withdrawn-credential.md`](lost-delivery-reply-keeps-withdrawn-credential.md) — On recipe
   hosts, `forgets_before_send` (`credential_delivery.rs:194`) keeps the old stamp while sending, so if an install lands

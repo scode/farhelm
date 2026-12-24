@@ -15,6 +15,19 @@ where a later entry describes one of those decisions at more length, it repeats 
   dimmed in an inactive window and behind a menu or dialog too, until 400 ms after the user is back, over an ordinary
   look while they are away. What the guard accepts did not change. Source: the TODO entry "Explain why a permission
   request can't be answered yet" and the planning questions page of the `permission-request-blocked-reason` plan.
+- 2026-12-23 (R-AJ5AV, R-865TB, R-2DMB9, R-3241S, R-JEW0T, R-TJCEE): the maintainer decided that choosing a GitHub token
+  for a host is enough for Git there to use it for github.com, with no separate switch, and that the chosen token wins
+  over the user's own credential helpers for that one host. If those helpers stayed in the list, Git would hand them the
+  token after a successful use, and `store` or the macOS keychain helper would save it. This supersedes the half of the
+  2026-12-08 decision that an ordinary SSH host gets `GH_TOKEN` alone, and the 2026-12-10 wording of R-TJCEE, R-865TB
+  and R-2DMB9. R-3241S loses its missing-gh warning and retry, because private clones no longer need gh. R-JEW0T accepts
+  that until Update an older supervisor adds only `GH_TOKEN`, so a recipe host without gh fails private clones without a
+  warning. The settings go in the environment because `gh auth setup-git --force` edits `~/.gitconfig` and replaces the
+  user's github.com helper there. They go in `GIT_CONFIG_PARAMETERS`, which Git's own `git -c` uses but its manual does
+  not describe, rather than the documented `GIT_CONFIG_COUNT`: with the count, an agent that filters variables named
+  like keys leaves every Git command failing, a startup file's own count drops Farhelm's settings, and Git before 2.31
+  ignores it (compared offline with Git 2.43.0 and Codex 0.180.0; Git 2.17.1 ignores the count and accepts the settings
+  Farhelm sends). Source: the planning questions page of the `git-credentials-ssh-hosts` plan.
 - 2026-12-23 (R-YC4WY, R-N40W8, R-K1HWE, R-WSGMQ): the maintainer confirmed the contract for a form a directly
   integrated agent asks the user to fill in: it stands in the prompt editor's place, never in a dialog, gives way to
   permission requests, and shares their 400 ms guard for Submit, Decline and Cancel question, which an open agent

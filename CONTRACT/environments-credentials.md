@@ -62,17 +62,22 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
   host keeps both agents' last delivered launch credentials and warns per affected agent.
 - R-865TB: Farhelm atomically replaces one private GitHub token file in the host's supervisor state directory; the
   supervisor reads it afresh at every agent spawn, tab spawn and Restart and injects `GH_TOKEN`.
+- R-AJ5AV: While a GitHub token is chosen for a host, Git in the sessions, terminal tabs and checkouts Farhelm starts
+  there uses it for `https://github.com` instead of the user's own credential helpers. Farhelm does this through those
+  processes' environment, not a Git configuration file (recipe hosts' separate gh setup is R-2DMB9), and keeps Git from
+  handing the token to those helpers to save. Logins that need no helper, helpers added with `git -c`, and supervisors
+  not yet updated, are in detail.
 - R-YR3Z7: The GitHub token is never persisted in a session launch or passed on a command line.
 - R-GNY02: GitHub None removes only Farhelm's own token file; host environment and manually configured Git
   authentication stay untouched.
 - R-JEW0T: Existing processes keep their environment when the GitHub token changes; older supervisors ignore the token
-  file and need setup or Update.
+  file, or pass it on only as `GH_TOKEN` without R-AJ5AV's Git settings, and need setup or Update.
 - R-KD6JX: Farhelm-built snapshots include Ubuntu's gh package.
-- R-2DMB9: On an environment recipe host, the first GitHub-token delivery configures gh's global Git credential helper
-  for github.com without passing the token to that command; an ordinary SSH host gets only the token file, and Farhelm
-  never runs that gh setup there.
-- R-3241S: Environment recipe hosts without gh (older images or snapshots) still get the token file and stay usable,
-  with a host-details warning that private clones need gh; the next connection retries.
+- R-2DMB9: On an environment recipe host with gh installed, the first GitHub-token delivery also configures gh's global
+  Git credential helper for github.com without passing the token to that command; an ordinary SSH host gets only the
+  token file, and Farhelm never runs that gh setup there.
+- R-3241S: Environment recipe hosts without gh (older images or snapshots) get the token file, and private clones work
+  there without gh once the host is updated (R-AJ5AV); a missing gh is not a warning.
 
 **Removing a credential**
 
@@ -280,13 +285,36 @@ test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::claude_l
 ### R-865TB: The GitHub token file
 
 The matching supervisor reads the file afresh at every host-terminal agent spawn, terminal-tab spawn and Restart
-relaunch, injecting `GH_TOKEN` before the login shell, so managed checkout clones see it too. On an ordinary SSH host,
-where Farhelm does not set gh up as Git's credential helper (R-2DMB9), a private HTTPS clone uses `GH_TOKEN` when the
-host's Git is already configured to use gh.
+relaunch, injecting `GH_TOKEN` before the login shell, so managed checkout clones see it too. The same processes' Git
+uses it for github.com (R-AJ5AV), whether or not gh is installed.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::managed_github_token_is_fresh_for_agents_tabs_and_restart,
 test:crates/farhelm/tests/e2e/github_checkouts.rs::a_host_checkout_clone_receives_the_managed_github_token,
 test:crates/farhelm-common/src/github_token.rs::each_injection_reads_the_current_file_and_preserves_unmanaged_environment
+
+### R-AJ5AV: Git uses the chosen GitHub token
+
+Every process Farhelm gives its managed `GH_TOKEN` (R-865TB), a directly integrated agent's and a background checkout
+build's included, also gets Git settings in its environment. They make the process's own `GH_TOKEN` the only answer a
+credential helper gives for `https://github.com`. The settings hold no token. Git's other configuration keeps working,
+including helpers for other hosts, `gist.github.com` and GitHub Enterprise servers. The user's logins outside Farhelm
+are unaffected. Where the host has no token file, Farhelm adds nothing; a removed choice lasts there as long as R-42X20
+says. A startup file that sets another `GH_TOKEN` decides what Git uses, as it does for `gh`.
+
+Accepted gaps: a login Git uses without asking a helper still comes first (in the remote's URL, `~/.netrc` or
+`http.extraHeader`), and a remote the user's Git rewrites to SSH does not use the token. A process that drops the
+settings, or a tool that resets Git's helper list itself, gets Git's behavior without them. A helper that a tool adds
+with `git -c` runs after Farhelm's: Git still uses the token, and hands it to that helper to save after a successful
+use. A process that keeps the settings but loses `GH_TOKEN` gets nothing from a helper for github.com, even where the
+user's own helper has a login. A supervisor from before this rule adds only `GH_TOKEN` (R-JEW0T).
+
+enforced_by:
+test:crates/farhelm-common/src/github_token.rs::git_uses_the_managed_token_for_github_and_the_users_helpers_elsewhere,
+test:crates/farhelm-common/src/github_token.rs::inherited_git_settings_still_apply,
+test:crates/farhelm-common/src/github_token.rs::git_follows_the_tokens_later_changes_in_the_child,
+test:crates/farhelm-common/src/github_token.rs::each_injection_reads_the_current_file_and_preserves_unmanaged_environment,
+test:crates/farhelm/tests/e2e/host_creates.rs::managed_github_token_is_fresh_for_agents_tabs_and_restart,
+test:crates/farhelm/tests/e2e/github_checkouts.rs::a_host_checkout_clone_receives_the_managed_github_token, review
 
 ### R-YR3Z7: The GitHub token stays out of launches and command lines
 
@@ -302,8 +330,10 @@ review
 
 ### R-JEW0T: Token changes and older supervisors
 
-Existing processes keep their environment when the GitHub token selection or value changes. Older supervisors ignore the
-token file and need setup or Update before the token takes effect.
+Existing processes keep their environment when the GitHub token selection or value changes. Supervisors from before the
+token file ignore it and need setup or Update before the token takes effect. A supervisor from before R-AJ5AV injects
+only `GH_TOKEN`, so Git there behaves as it did until Update. On an environment recipe host without gh, private HTTPS
+clones then fail until Update, with no host-details warning (accepted).
 
 enforced_by: review
 
@@ -313,21 +343,21 @@ enforced_by: review
 
 ### R-2DMB9: gh as Git's credential helper
 
-The first GitHub-token delivery to an environment recipe host configures gh's own global Git credential helper for
-github.com, without supplying a token to that configuring command. An ordinary SSH host receives only the token file
-(R-865TB): Farhelm never runs `gh auth setup-git` there, so the user's own Git configuration stays as it is.
+The first GitHub-token delivery to an environment recipe host that has gh configures gh's own global Git credential
+helper for github.com, without supplying a token to that configuring command. This is in addition to R-AJ5AV, for
+programs that read only Git's configuration files. An ordinary SSH host receives only the token file (R-865TB): Farhelm
+never runs `gh auth setup-git` there, so the user's own Git configuration files stay as they are, and Git uses the token
+through R-AJ5AV alone.
 
 enforced_by: review
 
 ### R-3241S: Hosts without gh
 
-Hosts created from reused images before recipes always built snapshots, and hosts using older snapshots, need `gh`
-installed for private HTTPS clones. If `gh` is missing, the token file is still installed, the connection remains
-usable, and host details warn that private clones need gh. The next connection or credential replacement retries the gh
-configuration. Ordinary SSH hosts get no gh configuration (R-2DMB9), so this check and warning do not apply to them.
+Hosts created from reused images before recipes always built snapshots, and hosts using older snapshots, can lack `gh`.
+Delivery then installs the token file, skips the gh configuration of R-2DMB9 and counts as complete. Installing gh later
+does not by itself run that configuration. Ordinary SSH hosts get no gh configuration (R-2DMB9).
 
-enforced_by:
-test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_without_gh_keeps_the_file_and_retries_only_the_unfinished_slot
+enforced_by: review
 
 ### R-42X20: Removal is best effort
 
