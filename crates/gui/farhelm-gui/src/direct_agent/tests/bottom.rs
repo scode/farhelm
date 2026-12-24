@@ -1,0 +1,571 @@
+//! A conversation shorter than the pane stands right above the prompt, with the spare space above it (R-P2FZ3, R-Q76YA).
+//!
+//! How much space is left depends on how the lines wrap, so these tests use the real text system and compare what a
+//! frame draws. The transcript's own padding is measured on a conversation that fills the pane ([`Edges::measure`]):
+//! a short one has to keep the same room below its last row, and one that just overflows the same room above its first.
+//!
+//! What new output does to a reader who scrolled up or opened some work is tested in `tests.rs` and `tests/work.rs`,
+//! mostly on conversations that fill the pane. Here it is the change between the two that matters.
+
+use super::super::view::TRANSCRIPT_ID;
+use super::*;
+use crate::launcher::view_tests::with_real_text_system;
+
+/// What the transcript keeps around its rows, and how tall one unwrapped line is. Lines have a fractional height and
+/// GPUI puts each on a whole device pixel, so one line's own bounds don't give it.
+struct Edges {
+    above: gpui::Pixels,
+    below: gpui::Pixels,
+    line: gpui::Pixels,
+}
+
+impl Edges {
+    /// Measure a conversation of 100 lines, scrolled to its end and to its beginning. It is in an app of its own, so
+    /// call this before the test's own [`with_real_text_system`]. [`TestAppContext::new_app`] would not do: the app it
+    /// makes has GPUI's stub text system, whose lines have another height.
+    fn measure() -> Self {
+        let mut measured = None;
+        with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+            let (offset, max) = h.scroll();
+            assert!(max > px(0.), "the premise: it fills the pane");
+            assert_eq!(offset, -max, "the premise: it follows its end");
+            let view = h.seen();
+            let last = h.row_bounds("line 100");
+            let line = (last.top() - h.row_bounds("line 1").top()) / 99.;
+            h.wheel(100_000.);
+            settle(h.cx);
+            measured = Some(Self {
+                above: h.row_bounds("line 1").top() - view.top(),
+                below: view.bottom() - last.bottom(),
+                line,
+            });
+        });
+        measured.expect("the measuring app ran")
+    }
+}
+
+/// Whether two places are the same, to within a pixel: each is on a whole device pixel, and `expected` is a sum of
+/// fractional line heights. A line is many times as tall, so this can't pass for a row that is one off.
+#[track_caller]
+fn assert_place(actual: gpui::Pixels, expected: gpui::Pixels, what: &str) {
+    assert!(
+        (actual - expected).abs() <= px(1.),
+        "{what}: {actual:?} is not at {expected:?}"
+    );
+}
+
+/// `text` as the next part of the agent's reply.
+fn more(text: &str) -> DirectAgentOutput {
+    DirectAgentOutput::AssistantTextDelta {
+        observed_at_ms: None,
+        text: text.into(),
+    }
+}
+
+impl Harness<'_> {
+    /// The part of the window the transcript is seen through.
+    fn seen(&mut self) -> gpui::Bounds<gpui::Pixels> {
+        test_support::bounds(self.cx, TRANSCRIPT_ID)
+    }
+
+    /// Make the pane as tall as it has to be for `lines` lines to fill the transcript, to the next whole pixel.
+    fn room_for(&mut self, lines: u8, edges: &Edges) {
+        let room = (edges.above + edges.below + edges.line * f32::from(lines)).ceil();
+        let pane = self.pane.read_with(self.cx, |pane, _| pane.height);
+        let height = pane + room - self.seen().size.height;
+        self.resize(f32::from(height));
+        assert_place(self.seen().size.height, room, "the premise: the room");
+    }
+
+    /// Check that the row named `last` ends right above the prompt.
+    #[track_caller]
+    fn assert_last(&mut self, last: &str, edges: &Edges) {
+        let bottom = self.seen().bottom() - edges.below;
+        assert_place(self.row_bounds(last).bottom(), bottom, last);
+    }
+}
+
+/// Why: the answer, the current work and the draft are read together, so a conversation that has only begun belongs next
+/// to the prompt and not at the far end of a tall pane (R-P2FZ3). The spare space must be gone the moment the
+/// conversation fills the pane, or its first rows couldn't be reached by scrolling any more (R-Q76YA).
+///
+/// Spec: an empty transcript has no rows and nothing to scroll. In a pane with room for exactly ten lines, a reply
+/// grows line by line: each time its newest line ends right above the prompt, and the lines before it stand on it.
+/// Nothing scrolls up to and including the tenth. The tenth then grows by wrapping: its end stays above the prompt, the
+/// transcript scrolls by the lines that no longer fit, and at the top the first line is where a full pane has it.
+#[test]
+fn a_short_conversation_stands_on_the_prompt_until_it_fills_the_pane() {
+    let edges = Edges::measure();
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        assert!(h.rows().is_empty(), "the premise: nothing was said");
+        assert_eq!(h.scroll(), (px(0.), px(0.)));
+        h.room_for(10, &edges);
+        for line in 1..=10_u8 {
+            let before = if line == 1 { "" } else { "\n" };
+            h.send(more(&format!("{before}line {line}")));
+            h.assert_last(&format!("line {line}"), &edges);
+            let (view, first) = (h.seen(), h.row_bounds("line 1"));
+            let expected = view.bottom() - edges.below - edges.line * f32::from(line);
+            assert_place(first.top(), expected, &format!("line 1 of {line}"));
+            assert_eq!(h.scroll(), (px(0.), px(0.)), "{line} lines fit");
+        }
+        let view = h.seen();
+        assert_place(
+            h.row_bounds("line 1").top(),
+            view.top() + edges.above,
+            "the exact fit",
+        );
+
+        let rows = h.rows().len();
+        let words = " word".repeat(100);
+        h.send(more(&words));
+        let last = format!("line 10{words}");
+        assert_eq!(h.rows().len(), rows, "the premise: no row was added");
+        let over = h.row_bounds(&last).size.height - edges.line;
+        assert!(over >= edges.line, "the premise: the last line wrapped");
+        h.assert_last(&last, &edges);
+        let (offset, max) = h.scroll();
+        assert_place(max, over, "what no longer fits");
+        assert_eq!(offset, -max, "the newest line is followed");
+        assert_eq!(h.pill(), None);
+        h.wheel(100_000.);
+        settle(h.cx);
+        assert_eq!(h.scroll().0, px(0.));
+        let first = h.row_bounds("line 1").top();
+        assert_place(first, view.top() + edges.above, "scrolled to the top");
+    });
+}
+
+/// Why: the space is whatever the pane has left, and the pane changes as often as the conversation does: the window is
+/// resized, the draft grows, an approval comes up (R-Q76YA).
+///
+/// Spec: five lines end right above the prompt in a taller pane, in one with room for three, where the first two are
+/// scrolled out of view, and in the first pane again, where nothing scrolls any more.
+#[test]
+fn a_short_conversation_stays_on_the_prompt_through_resizes() {
+    let edges = Edges::measure();
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(vec![long_reply(5)], None, Vec::new()));
+        let resting = h.row_bounds("line 1").top();
+        h.assert_last("line 5", &edges);
+        h.resize(PANE.1 + 90.);
+        h.assert_last("line 5", &edges);
+        assert_place(h.row_bounds("line 1").top(), resting + px(90.), "taller");
+        h.room_for(3, &edges);
+        h.assert_last("line 5", &edges);
+        let (offset, max) = h.scroll();
+        assert_place(max, edges.line * 2., "two lines don't fit");
+        assert_eq!(offset, -max);
+        h.resize(PANE.1);
+        h.assert_last("line 5", &edges);
+        assert_eq!(h.scroll(), (px(0.), px(0.)));
+        assert_place(h.row_bounds("line 1").top(), resting, "back");
+    });
+}
+
+/// Why: a long tool output that is folded away again leaves a short conversation, which must not hang at the top of the
+/// pane where its rows happened to be (R-Q76YA).
+///
+/// Spec: forty reads above a short reply are unfolded, which fills the pane and holds the reader at its top, and folded
+/// again. The reply is right above the prompt as before, nothing scrolls, and the next line of the reply is followed.
+#[test]
+fn folding_a_long_output_brings_the_conversation_back_to_the_prompt() {
+    let edges = Edges::measure();
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let mut events: Vec<_> = (0..40)
+            .flat_map(|n| {
+                let id = format!("r{n}");
+                [running_read(&id), read_finished(&id)]
+            })
+            .collect();
+        events.push(long_reply(3));
+        h.attach(snapshot(events, None, Vec::new()));
+        h.assert_last("line 3", &edges);
+        let resting = h.row_bounds("line 1").top();
+        h.click_work("40 reads");
+        let (work, _) = h.work_row("40 reads");
+        h.click_drawer(work + 1);
+        let (offset, max) = h.scroll();
+        assert!(max > px(0.), "the premise: the reads fill the pane");
+        assert_eq!(offset, px(0.), "the reader stays with what they opened");
+        h.click_work("40 reads");
+        assert_eq!(h.scroll(), (px(0.), px(0.)));
+        assert_place(h.row_bounds("line 1").top(), resting, "folded again");
+        h.send(more("\nline 4"));
+        h.assert_last("line 4", &edges);
+        assert_eq!(h.pill(), None);
+    });
+}
+
+/// Why: someone who opened the work to read it is held there while output arrives, and a conversation that still fits
+/// has nothing to hold it by: its rows stand on the prompt and move up for every new one. The two have to meet where the
+/// pane fills up, without a jump and without losing the reader (R-Q76YA).
+///
+/// Spec: with the work open and all of it in view, lines arrive one by one. While they fit, each lifts the rows by its
+/// own height, ends right above the prompt and draws no pill. The first that doesn't fit leaves the transcript at its
+/// very top. The heading stays exactly there for the lines after it, which are counted, that first one included.
+#[test]
+fn open_work_is_held_from_the_moment_the_pane_is_full() {
+    let edges = Edges::measure();
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(work::Trace::answer(work::ORIGIN, false).snapshot(23_000));
+        h.click_work(work::RETRY);
+        let heading = format!("{}, expanded", work::RETRY);
+        assert_eq!(h.scroll().1, px(0.), "the premise: all of it fits");
+        h.send(more("line 1"));
+        let mut line = 1;
+        let first = h.row_bounds(&heading).top();
+        let mut top = first;
+        loop {
+            assert!(line < 60, "the premise: the lines fill the pane");
+            line += 1;
+            h.send(more(&format!("\nline {line}")));
+            if h.scroll().1 > px(0.) {
+                break;
+            }
+            h.assert_last(&format!("line {line}"), &edges);
+            let lifted = h.row_bounds(&heading).top();
+            let expected = first - edges.line * (line - 1) as f32;
+            assert_place(lifted, expected, "the heading, lifted by each line");
+            assert_eq!(h.pill(), None, "{line} lines are all in view");
+            top = lifted;
+        }
+        assert!(line > 3, "the premise: some lines fitted");
+        assert_eq!(h.scroll().0, px(0.));
+        assert_eq!(h.pill().as_deref(), Some("↓ 1 new line"));
+        let held = h.row_bounds(&heading).top();
+        assert!(held <= top, "the pane's last spare space went");
+        for count in 2..=6 {
+            line += 1;
+            h.send(more(&format!("\nline {line}")));
+            assert_eq!(h.row_bounds(&heading).top(), held, "line {line}");
+            assert_eq!(h.scroll().0, px(0.));
+            assert_eq!(h.pill(), Some(format!("↓ {count} new lines")));
+        }
+    });
+}
+
+/// Why: a snapshot can be much shorter than what the view had: a `/clear`, or a transcript whose start was cut off. It
+/// has to come up in place, and not where the scroll offset of the old one would put it (R-Q76YA).
+///
+/// Spec: after a reconnect, three lines below the marker of a cut transcript take the place of a hundred. The last is
+/// right above the prompt, the marker is the first row, below the spare space, and nothing scrolls or is counted as new.
+#[test]
+fn a_shorter_snapshot_comes_up_on_the_prompt() {
+    let edges = Edges::measure();
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+        assert!(h.scroll().1 > px(0.), "the premise: it fills the pane");
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        let DirectAgentOutput::Snapshot(mut cut) = snapshot(vec![long_reply(3)], None, Vec::new())
+        else {
+            unreachable!()
+        };
+        cut.earlier_omitted = true;
+        h.attach(DirectAgentOutput::Snapshot(cut));
+        h.assert_last("line 3", &edges);
+        let marker = h.row_bounds("Earlier transcript not shown");
+        assert!(marker.bottom() <= h.row_bounds("line 1").top());
+        assert!(marker.top() > h.seen().top() + edges.above);
+        assert_eq!(h.scroll(), (px(0.), px(0.)));
+        assert_eq!(h.pill(), None);
+    });
+}
+
+/// Why: the space above a short conversation is part of the transcript and looks like it, but there is nothing in it to
+/// select. A row picked up from a press there would be copied over whatever the user has on the clipboard (R-NZ6AQ).
+///
+/// Spec: a click and a drag in the space above three lines select nothing and write nothing to the clipboard. A drag
+/// over the lines, where they are drawn, selects and copies those three.
+#[test]
+fn the_space_above_a_short_conversation_selects_nothing() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(vec![long_reply(3)], None, Vec::new()));
+        let view = h.seen();
+        let first = h.row_bounds("line 1");
+        let above = gpui::point(view.left() + px(60.), view.top() + px(20.));
+        let lower = gpui::point(above.x + px(80.), above.y + px(40.));
+        assert!(lower.y < first.top(), "the premise: both above the rows");
+        let writes = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+        h.click_at(above);
+        assert_eq!(drag_rows(&mut h, above, lower), writes);
+        assert!(h.read(|view, _| view.selected_rows().is_none()));
+
+        let row = |bounds: gpui::Bounds<gpui::Pixels>| {
+            gpui::point(bounds.left() + px(60.), bounds.center().y)
+        };
+        let last = row(h.row_bounds("line 3"));
+        drag_rows(&mut h, row(first), last);
+        assert_eq!(
+            h.clipboard_text().as_deref(),
+            Some("line 1\nline 2\nline 3")
+        );
+    });
+}
+
+/// Why: in a short conversation every new line moves all the others up, with no scrolling to show for it. A press that
+/// began on one link must not open the one that took its place, and yet a pointer that rests while output arrives has to
+/// see the link it is on, as it does when following the output scrolls one there (R-NFHM0).
+///
+/// Spec: with links on three lines and the pointer resting on the first, a new line brings the second under it, which
+/// is hovered with no movement. The button goes down there, another line brings the third, and the release opens
+/// neither. A click then opens the third, still with no movement in between.
+#[test]
+fn a_link_lifted_by_output_loses_its_press_and_the_next_one_gets_the_hover() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(
+            vec![more(
+                "see https://example.com/1\nsee https://example.com/2\nsee https://example.com/3",
+            )],
+            turn_one(),
+            Vec::new(),
+        ));
+        let at = h.link_point(0, 0);
+        h.rest_on(at);
+        assert!(h.points_at(0), "the premise: the first link is hovered");
+        h.send(more("\nmore"));
+        assert!(!h.points_at(0));
+        assert!(h.points_at(1), "the second came under the pointer");
+
+        h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        let pressing = |h: &mut Harness<'_>| h.read(|view, _| view.links.pressing());
+        assert!(pressing(&mut h), "the premise: the second is pressed");
+        h.send(more("\nand more"));
+        assert!(
+            h.read(|view, _| view.links.on_link(2, at)),
+            "the premise: the third is under the pointer"
+        );
+        // The release below is on another row, which alone is reason enough to open nothing. What ends the press and the
+        // hover is the move.
+        assert!(!pressing(&mut h));
+        assert!(!h.points_at(1));
+        h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert_eq!(h.cx.opened_url(), None, "the press was on another link");
+        assert!(h.points_at(2));
+        h.click_at(at);
+        assert_eq!(h.cx.opened_url().as_deref(), Some("https://example.com/3"));
+    });
+}
+
+/// Why: GPUI's click asks only whether the button went down and came up on the same element, so a heading that moved a
+/// little in between still counts. What the user pressed isn't where it was, and folding it moves everything again
+/// (R-NFHM0).
+///
+/// Spec: with a tool call's heading pressed, the pane gets a few pixels shorter, which moves the heading but leaves it
+/// under the pointer. The release opens nothing. A click after it does.
+#[test]
+fn a_heading_that_moves_while_pressed_does_not_open() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(
+            vec![running_read("a"), read_finished("a")],
+            None,
+            Vec::new(),
+        ));
+        h.open_work();
+        let call = h
+            .rows()
+            .iter()
+            .position(|row| {
+                row.drawer
+                    .as_ref()
+                    .is_some_and(|head| matches!(head.key, FoldKey::Tool(_)))
+            })
+            .expect("the premise: the call is a row");
+        let open = |h: &mut Harness<'_>| h.rows()[call].drawer.as_ref().unwrap().open;
+        assert!(!open(&mut h), "the premise: the call is folded");
+        let id = super::super::view::control_id(
+            super::super::view::DRAWER_ID,
+            h.rows()[call].drawer.as_ref().unwrap(),
+        );
+        let heading = |h: &mut Harness<'_>| {
+            let frame = test_support::frame(h.cx);
+            let node = frame
+                .iter()
+                .find(|node| node.element_id.as_ref() == Some(&id));
+            node.expect("the heading is drawn").bounds
+        };
+        let at = heading(&mut h).center();
+        h.rest_on(at);
+        h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        let before = heading(&mut h);
+        h.resize(PANE.1 - 5.);
+        let moved = heading(&mut h);
+        assert_place(moved.top(), before.top() - px(5.), "the premise: it moved");
+        assert!(moved.contains(&at), "the premise: still under the pointer");
+        h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        assert!(!open(&mut h));
+        h.click_at(at);
+        assert!(open(&mut h));
+    });
+}
+
+/// Why: opening a thought moves its heading up by what it shows, so the last line of it lands under a pointer that never
+/// moved. If that line holds a link, the second click of a double-click would open it (R-NFHM0).
+///
+/// Spec: in a short conversation that ends with a folded thought whose last line is an address, a click on the heading
+/// opens the thought and puts the address under the pointer. It isn't hovered and a second click there opens nothing.
+/// Once the pointer moves it is a link like any other.
+#[test]
+fn opening_a_thought_holds_back_the_link_it_lifts() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let address = format!("https://example.com/{}", "long".repeat(12));
+        h.attach(snapshot(
+            vec![DirectAgentOutput::ThoughtDelta {
+                text: format!("Look this up\nin the manual\n{address}"),
+            }],
+            None,
+            Vec::new(),
+        ));
+        h.open_work();
+        let rows = h.rows();
+        let thought = rows
+            .iter()
+            .position(|row| {
+                row.drawer
+                    .as_ref()
+                    .is_some_and(|head| matches!(head.key, FoldKey::Thought { .. }))
+            })
+            .expect("the premise: the thought is a row");
+        assert_eq!(thought, rows.len() - 1, "the premise: it is folded");
+        let id = super::super::view::control_id(
+            super::super::view::DRAWER_ID,
+            rows[thought].drawer.as_ref().unwrap(),
+        );
+        let head = node_bounds(&test_support::frame(h.cx), &id);
+        let at = gpui::point(head.left() + px(120.), head.center().y);
+        h.rest_on(at);
+        h.click_at(at);
+        let last = h.rows().len() - 1;
+        assert!(last > thought, "the premise: it opened");
+        assert!(
+            h.read(|view, _| view.links.on_link(last, at)),
+            "the premise: the address is under the pointer"
+        );
+        assert!(!h.points_at(last));
+        h.click_at(at);
+        assert_eq!(h.cx.opened_url(), None);
+        let moved = at + gpui::point(px(2.), px(0.));
+        h.rest_on(moved);
+        assert!(h.points_at(last));
+        h.click_at(moved);
+        assert_eq!(h.cx.opened_url(), Some(address));
+    });
+}
+
+/// Why: a frame can be drawn for a blinking dot or a clock while nothing moved. If such a frame took the rows for moved,
+/// presses would be lost at random, and at a fractional display scale the same layout can come out a hair different
+/// (R-NFHM0).
+///
+/// Spec: at display scales of 1, 1.5 and 2, a short conversation's rows are in the same place in every one of several
+/// further frames, and a click on a link with frames drawn between the press and the release opens it.
+#[test]
+fn a_frame_that_changes_nothing_moves_nothing() {
+    for scale in [1., 1.5, 2.] {
+        with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            h.cx.simulate_scale_factor_change(scale);
+            h.attach(snapshot(
+                vec![long_reply(4), more("\nsee https://example.com/up")],
+                None,
+                Vec::new(),
+            ));
+            let rows = |h: &mut Harness<'_>| ["line 1", "line 4"].map(|line| h.row_bounds(line));
+            let before = rows(&mut h);
+            let at = h.link_point(4, 0);
+            h.rest_on(at);
+            h.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            for _ in 0..4 {
+                h.present();
+                assert_eq!(rows(&mut h), before, "scale {scale}");
+            }
+            h.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            settle(h.cx);
+            assert_eq!(
+                h.cx.opened_url().as_deref(),
+                Some("https://example.com/up"),
+                "scale {scale}"
+            );
+        });
+    }
+}
+
+/// Why: a table's heading is pinned while its rows scroll, and both are placed from the same measurements as the space
+/// above a short conversation. Counted twice or not at all, that space would pin the heading in the middle of the pane
+/// or let a click land on another row (R-Q76YA, R-NFHM0).
+///
+/// Spec: in a wide pane a table and the line after it stand on the prompt with space above, the heading at its own
+/// place. In a narrow one the cells wrap and fill the pane: the last line is still right above the prompt and the
+/// heading is pinned at the top. Wide again, all is where it was. A link in the last row opens each time.
+#[test]
+fn a_table_stands_on_the_prompt_and_pins_its_heading_once_the_pane_is_full() {
+    with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        let prose = "several words of ordinary prose that wrap in a narrow column";
+        let rows: String = (0..12)
+            .map(|row| format!("| https://example.com/{row} | {prose} |\n"))
+            .collect();
+        let after = DirectAgentOutput::Notice {
+            kind: farhelm_proto::direct_agent::NoticeKind::Info,
+            text: "after".into(),
+        };
+        h.attach(snapshot(
+            vec![
+                more(&format!("| Address | Note |\n|---|---|\n{rows}")),
+                after,
+            ],
+            None,
+            Vec::new(),
+        ));
+        let mut places = Vec::new();
+        for width in [1200., 420., 1200.] {
+            h.pane_width(width);
+            let view = h.seen();
+            let (offset, max) = h.scroll();
+            assert_eq!(offset, -max, "{width}: the end is in view");
+            let heading = h.row_bounds("Address").top();
+            assert_eq!(max > px(0.), width == 420., "the premise: {width}");
+            if max > px(0.) {
+                assert_place(heading, view.top(), "the pinned heading");
+            } else {
+                assert!(heading > view.top() + px(40.), "space above it");
+            }
+            places.push((heading, view.bottom() - h.row_bounds("after").bottom()));
+
+            let cell = "Address: https://example.com/11";
+            let cell = h.row_bounds(cell);
+            let row = (0..40)
+                .find(|&row| {
+                    h.read(|view, _| view.links.link_point(row, 0))
+                        .is_some_and(|at| cell.contains(&at))
+                })
+                .expect("the last row's address is a link");
+            let at = h.link_point(row, 0);
+            h.rest_on(at);
+            h.click_at(at);
+            assert_eq!(
+                h.cx.opened_url().as_deref(),
+                Some("https://example.com/11"),
+                "{width}"
+            );
+        }
+        assert_eq!(places[0], places[2], "wide again");
+        assert_place(places[1].1, places[0].1, "the room below the last line");
+    });
+}

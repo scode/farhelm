@@ -9,6 +9,12 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-P2FZ3): the maintainer decided that a conversation shorter than the pane stands right above the prompt.
+  It used to start at the top, which in a tall window put the first answer and the draft at opposite ends. Of the four
+  arrangements compared this one keeps the answer, the current work and the draft together, and output never moves the
+  insertion point down the screen. The accepted price is that earlier text moves up from the first wrapped line on.
+  Source: `efforts/direct-agent-experience.md` ("Bottom-aligned conversation and compact prompt"), plan
+  `direct-agent-compact-prompt`.
 - 2026-12-23 (R-VZRF9): the maintainer chose to keep refusing `farhelm agent create --recipe` when the recipe runs only
   in a container and no container host is named, and to have the refusal say how to fix it. Starting it on the host New
   container would pick was the alternative; that host can be the user's own machine, though the agent never named it.

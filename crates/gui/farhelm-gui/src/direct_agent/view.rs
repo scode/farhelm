@@ -317,7 +317,11 @@
 //! ## Layout
 //!
 //! The scrolling transcript sits below any red stream banner. It starts with the experimental notice, then the
-//! model's rows, the prompts the supervisor holds and the prompts on their way.
+//! model's rows, the prompts the supervisor holds and the prompts on their way. While all of that is shorter than the
+//! pane it stands at the bottom, right above the prompt area, so that the answer and the draft are next to each other
+//! (R-P2FZ3). The spare space above it is one blank element that grows and shrinks with the layout, not rows, so
+//! nothing in it can be selected, copied or counted. Every new line moves the earlier ones up with no scrolling to show
+//! for it, which matters to whoever keeps something under the pointer ([`RowPlaces::take_moved`]).
 //!
 //! The prompt area below it starts with the activity line (R-P2FZ3), which shows the agent's state with the open turn's
 //! elapsed time right beside it, then the current operation and plan. A tool call that has been open for a while shows
@@ -354,6 +358,8 @@
 //! to see: the open work can end exactly there, or the whole transcript can fit. So only an act of theirs sets
 //! `following` again ([`Transcript::inspecting`]). Rows that arrive in sight are still not new to them, and since only
 //! the finished layout shows whether they are, the pill waits a frame for its answer in that one case ([`Tail`]).
+//! While everything fits, not following holds nothing in place: the rows still stand on the prompt and move up as more
+//! arrive. The reader is held from the first row that doesn't fit.
 //!
 //! The user's scrolling is told from the frame's own by comparing the scroll offset at each draw with where the last
 //! frame left it (GPUI clamps the offset and applies a scroll to the bottom after the view renders, so a canvas drawn
@@ -1663,11 +1669,17 @@ struct ReaderAnchor {
 /// The scroll handle knows this only for the scroller's own children, and a row can sit deeper than that. It is read
 /// between the layout and the scroller's own prepaint, which is the one moment when the new places are known and the
 /// scroll offset can still change for the same frame.
+///
+/// A short transcript stands at the bottom of the pane, so its rows' places include the spare space above them, once
+/// (R-Q76YA). Whatever changes that space moves every row on screen with no scroll to show for it, which is why this
+/// also notes when the first row moved ([`RowPlaces::take_moved`]).
 #[derive(Clone, Default)]
 struct RowPlaces {
     /// This frame's layout ids. They mean nothing once the frame is over.
     ids: Rc<RefCell<Vec<gpui::LayoutId>>>,
     places: Rc<RefCell<Vec<Range<Pixels>>>>,
+    /// The first row has moved since [`RowPlaces::take_moved`] last asked.
+    moved: Rc<Cell<bool>>,
 }
 
 impl RowPlaces {
@@ -1688,6 +1700,7 @@ impl RowPlaces {
     /// Take the rows' places from the layout just computed, given where in the window the scrolled content would start
     /// at offset zero.
     fn read(&self, origin: Pixels, window: &mut Window) {
+        let was = self.top(0);
         *self.places.borrow_mut() = self
             .ids
             .take()
@@ -1697,6 +1710,19 @@ impl RowPlaces {
                 bounds.top() - origin..bounds.bottom() - origin
             })
             .collect();
+        // At a fractional display scale the same layout can come out a tiny bit different, which is no move. Taking it
+        // for one would keep every link from being clicked.
+        if let (Some(was), Some(now)) = (was, self.top(0))
+            && (now - was).abs() >= px(0.5)
+        {
+            self.moved.set(true);
+        }
+    }
+
+    /// Whether the first row has moved since this was last asked, as every row does when the space above a short
+    /// transcript grows or shrinks. Scrolling doesn't count: places are measured in the content, not on screen.
+    fn take_moved(&self) -> bool {
+        self.moved.take()
     }
 
     fn top(&self, row: usize) -> Option<Pixels> {
@@ -5908,8 +5934,12 @@ impl DirectAgentView {
     /// Rows that moved to make room for a pinned heading count as a table that moved: a link that arrives this way does
     /// nothing until the pointer moves. A change of the pane's height is enough for that, with every column where it
     /// was, so [`Self::table_grids`] can't tell.
+    ///
+    /// Rows that moved because the space above a short transcript changed end the gesture too, but hold nothing back
+    /// ([`TranscriptLinks::rows_moved`]).
     pub(super) fn transcript_painted(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
         let shifted = self.tables.shown.take_shifted();
+        let moved = self.places.take_moved();
         // Under the veil the scrim covers the transcript, so a repaint under a still pointer must not find a link again
         // (`set_inert` dropped the hover). GPUI's own idea of whether the transcript is hovered is left alone: it
         // reports a change only when its hit test changes, so clearing it here could leave it stuck off if the veil
@@ -5919,6 +5949,9 @@ impl DirectAgentView {
         }
         if shifted {
             self.links.table_moved(pointer, true, cx);
+        }
+        if moved {
+            self.links.rows_moved(pointer, cx);
         }
         let dragging = self.selection.is_some_and(|selection| selection.dragging);
         self.links.repainted(pointer, dragging, cx);
@@ -6784,7 +6817,7 @@ impl DirectAgentView {
         .into_any_element()
     }
 
-    /// A work group's heading, on one line open or closed, so that opening it moves nothing but what follows it.
+    /// A work group's heading, on one line open or closed, so that opening it never changes its own height.
     ///
     /// The failures have to stay readable in the narrowest pane at the largest text, so everything else gives way to
     /// them: several counts become one, then the name of the group is cut, then the failures say only how many. What
@@ -7143,18 +7176,20 @@ impl DirectAgentView {
                                 {
                                     return;
                                 }
+                                // GPUI takes a press and a release on the same heading for a click even if the heading
+                                // moved in between. The user pressed something that isn't there any more.
+                                if matches!(event, gpui::ClickEvent::Mouse(_))
+                                    && view.links.disturbed()
+                                {
+                                    return;
+                                }
                                 // No selection to drop: the guard above returned while there was one. A selection made
                                 // later is checked against the changed rows by `refresh_rows`. The row's own drawn state
                                 // goes with the key, so the click flips the drawer it landed on.
-                                if matches!(
-                                    drawer.key,
-                                    super::transcript::FoldKey::Tool(_)
-                                        | super::transcript::FoldKey::Group(_)
-                                        | super::transcript::FoldKey::WorkGroup(_)
-                                        | super::transcript::FoldKey::Question { .. }
-                                ) {
-                                    view.links.line_toggled(event.position(), cx);
-                                }
+                                //
+                                // Any drawer can bring a link under the pointer by opening too, since in a short
+                                // transcript the heading moves up by what it shows (R-NFHM0).
+                                view.links.line_toggled(event.position(), cx);
                                 view.toggle_drawer(&drawer, cx);
                             },
                         ))),
@@ -9515,10 +9550,28 @@ impl Render for DirectAgentView {
                     .text_color(tone_color(Tone::Dim))
                     .child(CONNECTING_TEXT)
             });
+        // A short conversation stands right above the prompt, with whatever room is left over above it (R-P2FZ3,
+        // R-Q76YA). The spacer takes only that room: it starts from nothing and grows, and the content never shrinks,
+        // so once the content overflows the spacer is gone and scroll offset zero is the first row's top. Aligning the
+        // content to the end instead would put the overflow above offset zero, out of reach. The content is one block,
+        // so its rows are laid out as they would be with no spacer.
+        let content = div()
+            .flex_none()
+            .w_full()
+            .children(experimental)
+            .children(connecting)
+            .children(rows)
+            .children(
+                local
+                    .into_iter()
+                    .map(|line| div().px(px(PANE_PADDING)).child(line)),
+            );
         let scroller = div()
             .id(TRANSCRIPT_ID)
             .debug_selector(|| TRANSCRIPT_ID.into())
             .size_full()
+            .flex()
+            .flex_col()
             .overflow_y_scroll()
             // A wheel turn that moves the transcript redraws this view by itself (GPUI notifies the view that drew a
             // scrolled element), so the pill hears of a scroll back to the bottom with no listener here; the cached
@@ -9560,14 +9613,8 @@ impl Render for DirectAgentView {
                     view.links.dropped();
                 }),
             )
-            .children(experimental)
-            .children(connecting)
-            .children(rows)
-            .children(
-                local
-                    .into_iter()
-                    .map(|line| div().px(px(PANE_PADDING)).child(line)),
-            );
+            .child(div().flex_1())
+            .child(content);
         // An inert surface tracks no focus handle, so it holds none (see `set_inert`), and has no scroll stop either.
         // Otherwise the transcript is the component layer's scroll stop (see "Keyboard scrolling" in the module docs):
         // the stop wraps the scrolling element, and a press inside still focuses the view's handle, the innermost.

@@ -414,8 +414,9 @@ pub(super) struct TranscriptLinks {
     /// there later by scrolling or following new output gets its usual hover.
     folded_at: Option<(Point<Pixels>, Option<Hover>)>,
     press: Option<Press>,
-    /// Whether a table moved its text under the pointer since the primary button was last pressed. The release then isn't
-    /// a click on what the user pressed, whatever it lands on ([`TranscriptLinks::disturbed`]).
+    /// Whether text moved under the pointer since the primary button was last pressed, by a table
+    /// ([`TranscriptLinks::table_moved`]) or by the space above a short transcript ([`TranscriptLinks::rows_moved`]).
+    /// The release then isn't a click on what the user pressed, whatever it lands on ([`TranscriptLinks::disturbed`]).
     moved_since_press: bool,
     /// The press's disclosure disposition, taken in the capture phase, before the layer manager can close the display.
     press_visibility: Option<Result<(), Hidden>>,
@@ -927,8 +928,24 @@ impl TranscriptLinks {
         self.folded_at = Some((pointer, None));
     }
 
-    /// Whether a table moved its text while the button was down. A link's press is dropped then. A line opens or closes on
-    /// GPUI's click instead, which knows nothing of that, so it has to ask.
+    /// Every row moved without a scroll, because the space above a short transcript changed (new output, a fold, a
+    /// resize). What the user pressed is elsewhere now, so the release must not click whatever took its place: a link's
+    /// press is off, and so is a click on a line or a heading ([`Self::disturbed`]). A hover ends too, unless its link
+    /// is still under the pointer.
+    ///
+    /// Unlike [`Self::table_moved`] this holds nothing back. New output moves a short transcript all the time, and a
+    /// link it brings under a resting pointer gets its usual hover, as one brought there by scrolling does (R-NFHM0).
+    pub(super) fn rows_moved(&mut self, pointer: Point<Pixels>, cx: &mut Context<DirectAgentView>) {
+        self.dropped();
+        self.moved_since_press = true;
+        if !self.still_hovered(pointer) {
+            self.hover_to(None, cx);
+        }
+    }
+
+    /// Whether the text moved under the pointer while the button was down, by a table or by the space above a short
+    /// transcript. A link's press is dropped then. A line, a drawer or a group opens and closes on GPUI's click instead,
+    /// which knows nothing of that, so each has to ask.
     pub(super) fn disturbed(&self) -> bool {
         self.moved_since_press
     }
@@ -999,13 +1016,17 @@ impl TranscriptLinks {
     /// ([`TranscriptLinks::moved_over_row`]), in either order.
     pub(super) fn moved(&mut self, position: Point<Pixels>, cx: &mut Context<DirectAgentView>) {
         self.pointer = Some(position);
-        let still = self.hover.as_ref().is_some_and(|hover| {
-            self.link_at(hover.row, position)
-                .is_some_and(|(link, target)| link == hover.link && target == hover.target)
-        });
-        if !still {
+        if !self.still_hovered(position) {
             self.hover_to(None, cx);
         }
+    }
+
+    /// Whether the pointer at `position` is on the hovered link in the rows as last drawn. With no hover it is not.
+    fn still_hovered(&self, position: Point<Pixels>) -> bool {
+        self.hover.as_ref().is_some_and(|hover| {
+            self.link_at(hover.row, position)
+                .is_some_and(|(link, target)| link == hover.link && target == hover.target)
+        })
     }
 
     /// The pointer is over the transcript again, by this frame's hit test.
@@ -1073,11 +1094,7 @@ impl TranscriptLinks {
             return;
         }
         self.pointer = Some(pointer);
-        let still = self.hover.as_ref().is_some_and(|hover| {
-            self.link_at(hover.row, pointer)
-                .is_some_and(|(link, target)| link == hover.link && target == hover.target)
-        });
-        if still {
+        if self.still_hovered(pointer) {
             // A fold drops the hover first, so this is a link that a table elsewhere left where it was.
             self.folded_at = None;
             return;

@@ -26,20 +26,22 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 
 **The surface**
 
-- R-P2FZ3: The surface is local and terminal-styled: flat monospace rows in the terminal palette, a 2-cell status
-  gutter, each sent prompt on a full-width tinted band, collapsible tool, thought and recording rows (R-MQKCY) that take
-  one line while folded, and one activity line pinned above the prompt editor showing the agent's state with the open
-  turn's elapsed time beside it (labeled `turn` while waiting), the current operation, the selected unfinished tool
-  call's elapsed time beside its title after five seconds, and plan progress (`plan n/m`). Its spinner moves while the
-  agent works or a prompt is on its way to an idle agent, and a steady mark stands in while a request or a form waits
-  (when nothing moves is in detail). Each uninterrupted stretch of thoughts and tool calls in a turn folds into one
-  initially closed work-group row; inside an open work group, consecutive successful reads and searches fold together.
-  Manual folds stay put for retained thoughts, calls, outer and inner groups, and recordings, even after a group loses
-  its first members. A turn starts without a divider. On a normal end, when the turn duration is known, a single uncut
-  work group settles to `Worked for <compact duration>` and split or cut-start work shows `Turn <compact duration>` on
-  the last group (otherwise counts or `Thinking details` remain); a plain reply with no work leaves no completion row,
-  and a normal stop known to have had neither work nor reply leaves a quiet `Turn complete` row (with compact duration
-  when known, e.g. `Turn complete · 4s`). Other endings and a lost connection say what happened.
+- R-P2FZ3: The surface is local and terminal-styled: flat monospace rows in the terminal palette, a conversation shorter
+  than the pane standing right above the prompt with the spare space above it (gone once it fills the pane, detail), a
+  2-cell status gutter, each sent prompt on a full-width tinted band, collapsible tool, thought and recording rows
+  (R-MQKCY) that take one line while folded, and one activity line pinned above the prompt editor showing the agent's
+  state with the open turn's elapsed time beside it (labeled `turn` while waiting), the current operation, the selected
+  unfinished tool call's elapsed time beside its title after five seconds, and plan progress (`plan n/m`). Its spinner
+  moves while the agent works or a prompt is on its way to an idle agent, and a steady mark stands in while a request or
+  a form waits (when nothing moves is in detail). Each uninterrupted stretch of thoughts and tool calls in a turn folds
+  into one initially closed work-group row; inside an open work group, consecutive successful reads and searches fold
+  together. Manual folds stay put for retained thoughts, calls, outer and inner groups, and recordings, even after a
+  group loses its first members. A turn starts without a divider. On a normal end, when the turn duration is known, a
+  single uncut work group settles to `Worked for <compact duration>` and split or cut-start work shows
+  `Turn <compact duration>` on the last group (otherwise counts or `Thinking details` remain); a plain reply with no
+  work leaves no completion row, and a normal stop known to have had neither work nor reply leaves a quiet
+  `Turn complete` row (with compact duration when known, e.g. `Turn complete · 4s`). Other endings and a lost connection
+  say what happened.
 - R-MQKCY: A recording dictated into a prompt shows in the transcript as one line,
   `Voice prompt · <file name> · <m:ss>`. Opening it shows the instruction Farhelm inserted and the file's full path.
   Fold only an instruction Farhelm recorded inserting and the user left unedited. Everything else in the prompt stays
@@ -89,16 +91,16 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
   web link choice. A shortened path or differing label only toggles the full line (the drawer for a tool title). Name
   the full path or target to assistive technology even when closed. A link moved under the pointer by either toggle, or
-  by opening or closing a work group or an inner exploration group, waits for pointer movement (whole-target and fold
-  rules in detail). Keep an unfinished or unsupported inline `[label](target)` literal, including the path. Copying
-  gives what the surface shows, except that a folded row cut at the pane's edge copies its whole line with long paths
-  still shortened, and a folded or narrowed work-group header its full untruncated summary row with displayed timing
-  (never hidden bodies). A cut folded row's links do nothing. In a table (R-PW8TS), copy the displayed spelling across
-  all columns, including those outside the viewport. Separate explicit cells with tabs and rows with newlines. Keep
-  explicit empties, omit implicit trailing cells, syntax, padding and wraps, and copy a surplus line as one escaped
-  literal line. Selection keeps stats and visible times. Copy table takes the completed table including headings without
-  reply metadata. Neither includes a destination hidden behind a closed label. Only fully visible table targets act. A
-  link moved under the pointer by table layout or panning waits for pointer movement too.
+  by opening or closing any other drawer, a work group or an inner exploration group, waits for pointer movement
+  (whole-target and fold rules in detail). Keep an unfinished or unsupported inline `[label](target)` literal, including
+  the path. Copying gives what the surface shows, except that a folded row cut at the pane's edge copies its whole line
+  with long paths still shortened, and a folded or narrowed work-group header its full untruncated summary row with
+  displayed timing (never hidden bodies). A cut folded row's links do nothing. In a table (R-PW8TS), copy the displayed
+  spelling across all columns, including those outside the viewport. Separate explicit cells with tabs and rows with
+  newlines. Keep explicit empties, omit implicit trailing cells, syntax, padding and wraps, and copy a surplus line as
+  one escaped literal line. Selection keeps stats and visible times. Copy table takes the completed table including
+  headings without reply metadata. Neither includes a destination hidden behind a closed label. Only fully visible table
+  targets act. A link moved under the pointer by table layout or panning waits for pointer movement too.
 - R-PW8TS: Only assistant replies render pipe tables. Require a complete matching header and delimiter in one quote
   context outside code, never joining across blocks or gaps. Keep streaming tails visible, absent trailing values empty
   and surplus rows literal. A completed pipe-free line ends the table. Keep aligned columns at every width, wrapping
@@ -201,6 +203,12 @@ turn that ends normally with neither work nor a reply leaves a quiet `Turn compl
 start is cut away, since what is missing may be what it did. A cancelled, refused, limited or failed turn and a lost
 connection each say so in their own words.
 
+A short conversation sits at the bottom of the pane, right above the prompt area, so the newest answer, the work under
+way and the draft stay together in a tall window too. All the spare space is above it. New output takes from that space
+and moves the earlier text up, never the prompt down. Once the conversation fills the pane the space is gone and it
+scrolls as usual, from its first line to its last. The space is blank and part of no row, and it changes at once, with
+no animation.
+
 The activity line sits outside the transcript, directly above the recording status, permission request, warnings and
 editor, and stays in place between turns. The pane has no other status header or turn clock. For a ready agent a pending
 permission request comes first, whether or not a turn is open, and then a waiting form (R-YC4WY). With an open turn the
@@ -227,6 +235,8 @@ form waits. The spinner stands still under reduced motion (R-XNP4W) and while th
 current activity across missing output (R-F20D9).
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/bottom.rs::a_short_conversation_stands_on_the_prompt_until_it_fills_the_pane,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/bottom.rs::a_short_conversation_stays_on_the_prompt_through_resizes,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::the_approved_examples_get_the_headings_they_were_approved_with,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::everything_but_work_divides_it,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::only_a_turn_with_neither_work_nor_reply_ends_empty,
@@ -629,12 +639,12 @@ and unfinished links show as written.
 When the label differs from the target, clicking it with or without modifiers reveals the line's full text. Each such
 target appears after its label. Clicking the line again anywhere but on a live link closes it. The line stays open
 through updates and reattachment. A growing line takes the fold of its new text, closed by default. A link that opening
-or closing a line, a tool call's drawer or a group brings under the pointer can't be clicked until the pointer moves.
-The same goes for a link that a table's layout or panning moved there. In a table, only links, labels and shortened
-paths that are fully visible act. Clicking a link that is cut off there does nothing, not even close its line. A cut-off
-label or shortened path doesn't open its line, but a click on a cut-off label still closes an open one. Assistive
-technology gets the target with the label even while the line is closed. A web address or path shown in full follows the
-rules below. A `file://` address never opens, and Farhelm never treats it as the same file as a path.
+or closing a line, a drawer (its `… N more lines` included) or a group brings under the pointer can't be clicked until
+the pointer moves. The same goes for a link that a table's layout or panning moved there. In a table, only links, labels
+and shortened paths that are fully visible act. Clicking a link that is cut off there does nothing, not even close its
+line. A cut-off label or shortened path doesn't open its line, but a click on a cut-off label still closes an open one.
+Assistive technology gets the target with the label even while the line is closed. A web address or path shown in full
+follows the rules below. A `file://` address never opens, and Farhelm never treats it as the same file as a path.
 
 A long path in a reply, attachment row or folded tool title keeps its start and its whole file name, with `…` in the
 middle. Resizing the pane leaves that spelling alone. Clicking it with or without modifiers reveals the full line just
@@ -685,6 +695,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_printed_url_keeps_its_u
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_label_discloses_its_escaped_target_without_opening_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::opening_and_closing_a_line_hold_back_the_link_under_the_pointer,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/work.rs::toggling_a_group_holds_back_the_link_it_moves,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/work.rs::showing_every_line_holds_back_the_link_that_takes_its_place,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/bottom.rs::opening_a_thought_holds_back_the_link_it_lifts,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/work.rs::a_narrow_heading_keeps_its_failures_and_copies_everything,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_shortened_path_discloses_before_its_first_check,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::approvals_and_literal_rows_keep_paths_exact,
