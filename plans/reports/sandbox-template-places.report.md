@@ -162,3 +162,106 @@ because this work changes neither the installer nor what is installed on a host.
 - User-facing text review: two findings, both about the wording of the new flag requirement, in the help and in the
   agent instructions. Both are fixed, with small changes to the suggested words. The new words weren't reviewed again. A
   test checks the new words in the help, but none checks the ones in the instructions.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. While it was being built and waiting to land, main gained five other changes. One
+keeps a session whose failed start couldn't be cleaned up (#6090), and has nothing to do with this plan. The other four
+add buttons, and one menu entry, that take you from a message to the setting it is about, in Settings or in a host's own
+settings (#6089, #6093, #6094, #6095). One of them changes the launcher near the places that this plan reworks: when
+Settings closes, the launcher checks again whether what it complained about is fixed. That still works: the check
+doesn't affect which places the launcher offers, and the app's tests pass with both changes in.
+
+The app tests and the picture comparison in the report are from before those changes came in. The ones under Checks
+below are from after.
+
+#### The landing's review
+
+Four reviewers shared the written rules between them, checked the rebased plan and read its code and tests for bugs.
+They found nothing that has to be fixed, and nothing in the rules that needs you. They worked by reading and ran no
+tests. The landing changed nothing in the plan.
+
+They looked specifically at whether something that worked before could now be refused. They found no such case: a recipe
+without `--container-host` is refused only if it can't run in a Tensorlake sandbox, and such a launch was refused before
+too, only with a less helpful message.
+
+#### Leftovers
+
+Two older problems are close to this plan. Both are in the review feedback queue already, and I left them because the
+plan doesn't set out to fix them:
+
+- **A template can start a container on a machine you didn't choose it for.** If a container host's address comes to
+  lead to a different machine and you accept that machine for the entry, a saved template for a new container there
+  still starts one, without showing anything first, and the recipe's credentials go to the new machine. New container
+  also still starts on that host if it was the last one you used. Both need everything Farhelm had built on the old
+  machine to be gone first. The queue has this in its highest bucket, because of the credentials.
+- **The refusal of a mistyped recipe name is still vague.** The agent reads that "a flag" names an unavailable recipe,
+  not that `--recipe` is the flag. The new refusal covers only a recipe that exists and can't run in a sandbox.
+
+The executor's leftovers still stand:
+
+- A template can still send a container-only recipe to a Tensorlake sandbox, and the agent then gets the old answers.
+  The plan kept that on purpose.
+- The refusal for setting up an unfinished container as an ordinary SSH host doesn't say what to do next. The executor
+  left it because Update shows the same words, so both would change.
+- A few places in the shared code still assume the two providers. The executor left them because they matter only once
+  there is a third one, or because the plan left existing storage alone.
+- Nothing was tried against a real Tensorlake account. The landing had none either. The report says the same about real
+  containers. The landing did run the end-to-end test that uses them, and it passed, so starting and running a real
+  container still works. That test doesn't use a template, `--container-host` or a container-only recipe, so those were
+  still tried only with stand-ins.
+
+The report also recommends what to plan next for this effort. Nothing in the landing changes that.
+
+#### Checks
+
+Checks run now, on Linux, on the rebased plan (commit cccd8935). The tests and `cargo clippy` ran on the test worker
+(Linux on arm64), everything else on the development machine.
+
+- All unit tests of the messages between the helm and a host, the helm, the supervisor, the `farhelm` command and the
+  test stand-ins,
+  `cargo nextest run --locked -p farhelm-proto -p farhelm-helm -p farhelm-helm-client -p farhelm-supervisor -p farhelm-fixtures -p farhelm --lib --bins`;
+  5345 passed, and the 15 others are ignored by design (run c0f2f84a-d700-49b7-86c6-51ac31788e77). Three of the 5345
+  count as passed but checked nothing; see "Reused".
+- The tests of the `farhelm spawn` and `farhelm agent` commands,
+  `cargo nextest run --locked -p farhelm --test spawn_cli --test agent_cli`; 70 passed (run
+  5c2b3594-f016-412b-a321-8f0ed15c3025).
+- The end-to-end tests of session listings, requests from agents, new sessions, retries, stopping and restarting,
+  checkouts, launch settings and connections to hosts, `cargo nextest run --locked -p farhelm --test e2e` limited to
+  those; 184 passed (run df0ad0d2-7b79-42f5-abd5-93c4d7d66895).
+- The end-to-end test with real containers,
+  `cargo nextest run --locked -p farhelm --test e2e -E 'test(/^podman_environments::/)'`; it passed (run
+  1c6c5c5d-c902-4294-87ef-b7e59b80b482). A throwaway Farhelm builds a recipe, starts sessions in a new container on the
+  same machine, pauses, resumes and deletes it. The agents in it are stand-ins.
+- All unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`; 5205 passed, and the 4 others
+  are ignored by design (run e2073571-d39b-40f3-a9b2-b7404eecc4bf). The tests of the app's package,
+  `cargo nextest run --locked -p farhelm-desktop`; 189 passed (run 89af01c3-5436-489a-8508-667f508af67f).
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`; all matched (run
+  3a08dcac-987b-4d22-9a1c-0398469bcde1).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- These passed too: `cargo fmt --all --check`, `python3 -B scripts/spec-for check`,
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check`, `python3 -B scripts/check-gui-lints.py`,
+  `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py` and `dprint check` (Markdown formatting)
+  on the documents that the plan changes.
+
+Reused, all from the executor's work on the plan before the rebase (delivered as 0a82363e). The rebase left the plan's
+code and words unchanged:
+
+- The three tests that skipped themselves here, because they didn't find a built `farhelm` program: installing Farhelm
+  on a host over SSH, installing it on the same machine, and uninstalling while a terminal is running. The report's run
+  1706ca84-66df-4071-9f39-fa054a672506 did run them. Main hasn't changed how hosts are set up since.
+- The eight deliberately broken versions of the code, which the tests caught, and the review of the user-facing wording.
+  Its two findings, in the command's help and the agent instructions, were fixed, and the new words weren't reviewed
+  again.
+
+Skipped:
+
+- A real Tensorlake account. None was available.
+- A real CentOS host and the installer's tests. The plan changes neither the installer nor what is installed on a host.
+- The end-to-end tests of areas that the plan doesn't change, such as terminals and file transfers, and the desktop
+  app's end-to-end smoke test.
+- On-demand CI. Landing does not require it.
