@@ -39,13 +39,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Put the additional-prompt count before the quoted prompt in two-line returned-prompt notes.** In the direct-agent
-  Restart note and the notes for prompts that could not return to the editor because the user was already typing, the
-  quoted first line currently precedes the count of additional prompts saved to prompt history, and two-line truncation
-  can hide the count completely when the first line is long. Reorder those notes so the count appears before the quoted
-  prompt (and consider counting all dropped in-flight prompts when a direct agent exits, matching the Restart note).
-  From plan `direct-agent-prompt-ids`. Plan: `plans/queue/returned-prompt-count-first.md`.
-
 - **Wave 3: session launcher polish.** Remove the permanent `tl sbx ssh keys add` registration command block from the
   session launcher in favor of a Settings/setup link (preserving the registration-failure remedy), restore
   `Save as template` in the launcher footer for sandbox launches saving `(recipe, place)`, and surface Tensorlake

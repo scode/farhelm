@@ -583,4 +583,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   explain themselves. Options that share an ID keep the ordinary look, since the request's other options still answer.
   Source: the maintainer's TODO entry and the plan `permission-request-blocked-reason`.
 
+- 2026-12-23 (R-A70GF): a note that quotes a returned prompt gives the count of others before the quote. The note is cut
+  to two lines, so a long prompt used to hide the count, and with it that other prompts had come back at all. The count
+  also stopped giving the others' reasons where they differed from the quoted prompt's, a planning choice that keeps one
+  sentence for every case. For the note left when the agent ends, the maintainer chose to say how many prompts were lost
+  over leaving it to name the first alone. The view still keeps no copy of their text: the maintainer wants it kept on
+  the host instead, since a copy in the view goes when the user switches sessions
+  (`product-council/decisions/2026-12-23-unsent-messages-when-agent-exits.md`). Source: plan
+  `returned-prompt-count-first`.
+
 retired: R-89Q4W

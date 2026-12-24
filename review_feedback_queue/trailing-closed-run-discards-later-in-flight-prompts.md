@@ -1,19 +1,24 @@
-# When an agent ends with several prompts unanswered, all but the first are discarded silently
+# When an agent ends with prompts unanswered, their text is lost
 
 Reviewed commit: e734645f07093eba5de0e895f525f62ace42e65b
 
 ## TLDR
 
-You send three prompts and the agent exits before any is answered. The app names the first. The other two are gone, and
-after you restart the agent Up does not bring back any of the three.
+You send three prompts and the agent exits before any is answered. The app names the first and says that two more were
+lost. After you restart the agent, Up does not bring back any of the three.
 
 ## Details
 
 Bucket: `highest`. The text of submitted prompts is lost with no copy. If the exemption for something the user can
-recreate in a moment covers prompts, this is `high`. `TODO.md`, "Plan follow-ups", already asks to consider counting all
-dropped prompts when a direct agent exits; keeping their text in the prompt history goes beyond that entry.
-`prompt-ids/c4` recorded the same behavior. Older than the reviewed range. An independent check disagreed that it is
-outside `highest`: any number of composed prompts can go, under a note that reads as if there were one.
+recreate in a moment covers prompts, this is `high`. The maintainer wants the text kept on the host, so that Up brings
+it back after a Restart, and not in the chat view
+(`product-council/decisions/2026-12-23-unsent-messages-when-agent-exits.md`). `TODO.md` has an entry for that work,
+"Keep prompts an Antigravity (Farhelm) agent never got, on the host". `prompt-ids/c4` recorded the same behavior. Older
+than the reviewed range. An independent check disagreed that it is outside `highest`: any number of composed prompts can
+go.
+
+Narrowed 2026-12-23: the note now says how many prompts were lost with the one it names. What remains is that their text
+is gone. The records below are from before that.
 
 From the trailing review of `02a74e952997cc98d1e886eb6f45f1ea7fd79321..e734645f07093eba5de0e895f525f62ace42e65b` (run
 `49f55b64-44ef-47fe-afb9-c8dfd78b50e8`, Claude Code `claude -p`, `claude-opus-5-6` at medium effort under
@@ -68,13 +73,12 @@ Still present, now at `direct_agent/view.rs:3398-3421`. Six reviewers recorded i
   lose that text too unless this is fixed with it.
 - The new note replaces a standing one without joining its `in_history()` count, unlike `put_back` and `bind_run`, and a
   waiting put-back's own count is dropped.
-- `Unsent::Dropped` carries no count, not even of the attached files that were lost.
+- `Unsent::Dropped` does not count the attached files that were lost.
 - The view survives a Restart in the same pane (`tests.rs:27648` and `:9035-9045` rely on it), so entries in the prompt
   history would be reachable then.
 
-Tests that pin the loss and need changing with `R-A70GF`:
-`the_agent_ending_drops_the_queue_and_names_the_first_unsent_prompt` (`tests.rs:5136`),
+Tests that pin the loss and need changing with `R-A70GF`: `the_agent_ending_drops_the_queue_and_counts_the_lost_prompts`
+(`tests.rs`, renamed since), `the_count_of_lost_prompts_leaves_out_one_in_the_prompt_history` (added since),
 `a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts` (`:27790`), the exited case of
 `a_cut_off_retraction_that_may_have_gone_is_named_not_put_back` (`:1992`) and
-`a_new_dropped_prompt_warning_takes_precedence_over_the_history_count` (`:3953`). The first two send `first` and
-`second` and never ask what the user is told about `second`.
+`a_new_dropped_prompt_warning_takes_precedence_over_the_history_count` (`:3953`).
