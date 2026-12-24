@@ -1410,9 +1410,11 @@ enum CheckoutConfigCmd {
 
 #[derive(Subcommand)]
 enum SupervisorCmd {
-    // This is R-FNKWQ's no-fuss try-it path, and systemd wraps this same
-    // invocation later. The doc comment below is the `run` subcommand's
-    // `--help` text, which is why the rule id lives here instead.
+    // This is R-FNKWQ's plain command-line path to a working host, which
+    // the systemd unit wraps too. On Linux the account's user manager has to
+    // work either way before a session can start. The doc comment below is
+    // the `run` subcommand's `--help` text, which is why the rule id lives
+    // here instead.
     /// Run the supervisor in the foreground.
     Run {
         /// State directory (default: ~/.local/state/farhelm).

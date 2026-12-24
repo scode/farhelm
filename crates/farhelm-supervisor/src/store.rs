@@ -1486,7 +1486,9 @@ pub struct StoredSession {
     pub generation: i64,
     /// Whether this LAUNCH was wrapped in its own systemd transient scope
     /// (PLAN_M3.md item 10), as opposed to relying on the portable sweep
-    /// alone.
+    /// alone. Always true for a launch a shipped build makes on Linux, and never
+    /// on macOS; a Linux row that says false was written by an earlier
+    /// release on a host whose user manager was unusable then.
     ///
     /// The SELECTION only — never the unit's name. The name is a pure
     /// function of [`StoredSession::id`] and [`StoredSession::generation`]
@@ -1494,10 +1496,10 @@ pub struct StoredSession {
     /// value this database holds can aim a kill at a unit belonging to
     /// another session; see the version-6 migration for the full argument.
     ///
-    /// Per-launch, like the generation it is derived alongside: re-decided
-    /// and re-recorded by every create and every relaunch, because a session
-    /// started without a scope, when its host had no usable user manager,
-    /// gets one at its Restart, and stop has to know to look for it.
+    /// Per-launch, like the generation it is derived alongside, and
+    /// recorded anew by every create and every relaunch: the Restart of such
+    /// an older session moves it into a scope, and a stale claim would leave
+    /// stop unaware of it.
     ///
     /// Durable so that stop still knows what a launch this supervisor never
     /// performed chose — a restarted supervisor has no memory of the probe
@@ -5113,11 +5115,10 @@ impl SessionStore {
     ///   provenance write republishes the new generation's pair; if that
     ///   write fails, the columns stay unknown and admission fails closed
     ///   instead of reading stale authority.
-    /// - `launch_scoped` is re-decided from `scope_available`, because the
+    /// - `launch_scoped` is recorded anew from `scope_available`, because the
     ///   selection belongs to a launch and not to a session (PLAN_M3.md item
-    ///   10): a session started without a scope, when its host had no usable
-    ///   user manager, gets one at its Restart, and Stop has to know to look
-    ///   for it.
+    ///   10): a session an earlier release started without a scope gets one
+    ///   at its Restart, and Stop has to know to look for it.
     ///
     /// The stored launch is untouched here. Restart with replaces it through
     /// [`Self::begin_relaunch_named`], in this same transaction; the kind
@@ -17968,7 +17969,7 @@ mod tests {
     }
 
     /// The re-decide half of PLAN_M3.md item 10, in both directions: a
-    /// relaunch's `scope_available` argument is the CURRENT probe result,
+    /// relaunch's `scope_available` argument is the new launch's own choice,
     /// not a carry-over of the previous launch's own selection, because a
     /// session started without a scope gets one at its Restart (see
     /// `begin_relaunch`'s docs).

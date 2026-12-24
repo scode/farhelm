@@ -72,6 +72,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   pending create on a tmux row before any retry can find it, and nothing reads `FARHELM_TMUX`, so a supervisor whose
   unit an earlier release wrote passes it on unread until its next Update rewrites the unit; source: the maintainer's
   planning answers for the `remove-remaining-tmux-remnants` plan.
+- 2026-12-23 (R-FHJE0): decided that a retried create whose first attempt's scope cannot be asked about stays unresolved
+  when nothing else shows the launch. It had read a user manager it could not ask as "no scope", and could start a
+  second agent beside a first one that only its scope would show; source: the `TODO.md` entry "Require a systemd user
+  manager on Linux, with no fallback", plan `require-systemd-linux`.
 
 retired: R-DJRXS
 

@@ -5,9 +5,8 @@ Reviewed commit: 4e37eb7dfda23b360aa77897bab84c00336c7631
 ## TLDR
 
 If a direct agent's session takes too long to start, Farhelm gives up, ends what it started and removes the session.
-Unlike a failed Restart, it doesn't first note which process the agent is. On a Mac, or a Linux machine without systemd
-scopes, an agent that ignores the end signal and hides its session marker could keep running with no session to stop it
-from.
+Unlike a failed Restart, it doesn't first note which process the agent is. On a Mac, an agent that ignores the end
+signal and hides its session marker could keep running with no session to stop it from.
 
 ## Details
 

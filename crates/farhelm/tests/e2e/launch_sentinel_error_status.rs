@@ -355,7 +355,7 @@ async fn a_reload_classified_error_session_keeps_its_terminal_for_attach_and_del
                 &state,
                 farhelm_bin().into(),
                 SupervisorTimeouts::default(),
-                SupervisorSeams::default(),
+                scopeless_seams(),
             )
             .await
             .expect("reload onto the sentinel-classified row")

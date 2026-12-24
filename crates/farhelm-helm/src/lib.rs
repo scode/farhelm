@@ -2024,9 +2024,10 @@ fn supervisor_reply_status(kind: ErrorKind) -> axum::http::StatusCode {
         // Clients display these without acting on the status, and each
         // already describes a failure upstream of the helm. `Unavailable`
         // is how a supervisor refuses a request before doing anything: any
-        // management request while it is busy, and a Restart while a Linux
-        // host's systemd user manager is not usable. A supervisor lying with
-        // it can only make its own host's actions show an error.
+        // management request while it is busy, and a create, Restart or tab
+        // open while a Linux host's systemd user manager is not usable. A
+        // supervisor lying with it can only make its own host's actions show
+        // an error.
         ErrorKind::Internal => axum::http::StatusCode::INTERNAL_SERVER_ERROR,
         ErrorKind::Unavailable => axum::http::StatusCode::SERVICE_UNAVAILABLE,
         ErrorKind::Timeout => axum::http::StatusCode::GATEWAY_TIMEOUT,

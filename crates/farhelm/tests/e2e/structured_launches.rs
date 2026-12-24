@@ -1275,7 +1275,7 @@ fn codex_profile_seams(
     fixture.login_shell_seams(SupervisorSeams {
         agent_hooks,
         scopes: Arc::new(farhelm_supervisor::scope::ScopeManager::disabled()),
-        ..SupervisorSeams::default()
+        ..scopeless_seams()
     })
 }
 
@@ -1757,7 +1757,7 @@ async fn a_codex_custom_command_is_not_probed_and_uses_the_login_shells_home() {
             SupervisorSeams {
                 agent_hooks: farhelm_supervisor::agent_kind::AgentHooks::All,
                 scopes: Arc::new(farhelm_supervisor::scope::ScopeManager::disabled()),
-                ..SupervisorSeams::default()
+                ..scopeless_seams()
             },
             &setup(&login_home),
         ),

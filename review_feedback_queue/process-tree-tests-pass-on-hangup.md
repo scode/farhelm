@@ -59,8 +59,7 @@ A third test has the same weakness: `stopping_a_wrapper_session_reaps_the_wrappe
 root process a session leader with the terminal as its controlling terminal and default signal handling
 (`crates/terminal-host/src/spawn.rs:556-574`), so when that leader dies the kernel hangs up the terminal's foreground
 group, which ends the `sh` and the `sleep`. `fake_agent.rs:319-325` and `session_lifecycle.rs:5689-5698` record the same
-effect. The wrapper test also keeps systemd scopes on, so on an ordinary Linux machine the scope kill ends the whole
-tree and the sweep it describes never runs.
+effect.
 
 More on the two stronger tests in `crates/farhelm/tests/e2e/host_terminals.rs` (`:294` for Stop, `:711` for Delete):
 `hangup_immune_tree` (`:629`) checks from `/proc` that the grandchild ignores SIGHUP and carries no session marker. Stop

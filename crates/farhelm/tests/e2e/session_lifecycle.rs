@@ -191,7 +191,7 @@ async fn a_session_dates_its_activity_to_creation_and_output_moves_it() {
         SupervisorSeams {
             activity_quantum: Duration::ZERO,
             ticker_interval: Duration::from_millis(100),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;
@@ -1328,7 +1328,7 @@ async fn create_with_tilde_cwd_expands_against_the_supervisors_home() {
         SupervisorTimeouts::default(),
         SupervisorSeams {
             user_home: Some(home.path().to_path_buf()),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;
@@ -2398,7 +2398,7 @@ async fn stdio_proxy_carries_a_real_session() {
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
-        SupervisorSeams::default(),
+        scopeless_seams(),
     )
     .await
     .expect("supervisor");
@@ -2795,7 +2795,7 @@ async fn persisted_sessions_survive_a_supervisor_restart() {
                 &state,
                 farhelm_bin().into(),
                 SupervisorTimeouts::default(),
-                SupervisorSeams::default(),
+                scopeless_seams(),
             )
             .await
             .expect("second supervisor construction on the same state dir")
@@ -2924,7 +2924,7 @@ async fn restart_gap_is_decided_per_session() {
                 &state,
                 farhelm_bin().into(),
                 SupervisorTimeouts::default(),
-                SupervisorSeams::default(),
+                scopeless_seams(),
             )
             .await
             .expect("second supervisor construction after one session's terminal was ended")
@@ -3134,15 +3134,12 @@ async fn stop_kills_the_whole_process_tree() {
 /// forever under a SIGTERM-only kill, so its death here is what pins the
 /// escalation actually runs, not just that SIGTERM is sent.
 ///
-/// Which escalation depends on the host: under a systemd user manager
-/// (this project's development hosts and the release gate) the plain
-/// harness launches in a cgroup scope and it is `kill_scope`'s grace and
-/// `systemctl kill`'s SIGKILL that end the child; without a manager it is
-/// `kill_process_tree`'s. The observables are the same either way. The
-/// child ignores HUP as well as TERM on purpose: before it did, on a
-/// manager host it died to the pty hangup moments after the root process,
-/// the scope retired inside the grace, and this test passed without any
-/// SIGKILL ever being sent.
+/// The plain harness launches without a cgroup scope, so it is
+/// `kill_process_tree`'s escalation this pins. `kill_scope`'s own, by
+/// `systemctl kill`, is the scope-gated tests' subject. The child ignores
+/// HUP as well as TERM on purpose: otherwise it can die to the pty hangup
+/// moments after the root process, and this test pass without any SIGKILL
+/// ever being sent.
 ///
 /// Waits for `stubborn-ready` (written by the child itself, AFTER
 /// installing the trap) before stopping — without that wait, a stop
@@ -3197,10 +3194,9 @@ async fn stop_kills_a_child_that_ignores_sigterm() {
 /// request on the SAME connection behind it. `stop_session` against a
 /// `spawner-stubborn` session is the slow one here: its child ignores
 /// SIGTERM (and SIGHUP), so the stop waits out its whole grace before the
-/// SIGKILL — `kill_scope`'s grace under a systemd user manager,
-/// `kill_process_tree`'s where there is none; either ends early only once
-/// EVERY signalled process is gone, and this child never is until the
-/// SIGKILL.
+/// SIGKILL — `kill_process_tree`'s, since the plain harness launches
+/// without a scope. It ends early only once EVERY signalled process is
+/// gone, and this child never is until the SIGKILL.
 /// An unknown-session `attach` is about as cheap as a request gets: one
 /// lock-guarded map lookup, nothing that reaches a terminal host.
 ///
@@ -4016,7 +4012,7 @@ async fn stop_kills_a_reparented_marked_daemon() {
         SupervisorTimeouts::default(),
         SupervisorSeams {
             scopes: Arc::new(farhelm_supervisor::scope::ScopeManager::disabled()),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;
@@ -4076,7 +4072,7 @@ async fn stop_kills_a_reparented_daemon_with_no_live_root_to_walk_from() {
         SupervisorTimeouts::default(),
         SupervisorSeams {
             scopes: Arc::new(farhelm_supervisor::scope::ScopeManager::disabled()),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;
@@ -4163,7 +4159,7 @@ async fn stop_kills_an_unmarked_child_of_a_reparented_daemon_via_closure_seeding
         SupervisorTimeouts::default(),
         SupervisorSeams {
             scopes: Arc::new(farhelm_supervisor::scope::ScopeManager::disabled()),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;
@@ -4645,7 +4641,7 @@ async fn a_recorded_scope_survives_a_supervisor_restart_and_still_kills() {
 
     // The SAME probed manager, not a fresh `ScopeManager::for_platform()`: the
     // stop below reaches `exists`/`kill` (sweep.rs's `kill_scope`), and
-    // those touch the manager's `OnceCell` on their own first call exactly
+    // those ask the manager's cached verdict on their own first call exactly
     // as `available` does — independent of the FIRST supervisor's verdict.
     // A restarted supervisor built with default seams would re-probe right
     // here, under the same load that can make any probe lose, and this
@@ -4660,7 +4656,7 @@ async fn a_recorded_scope_survives_a_supervisor_restart_and_still_kills() {
         SupervisorTimeouts::default(),
         SupervisorSeams {
             scopes,
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await
@@ -4681,6 +4677,94 @@ async fn a_recorded_scope_survives_a_supervisor_restart_and_still_kills() {
         .await
         .expect("stop through the restarted supervisor");
     wait_until_pid_gone(cloaked_pid, 15).await;
+}
+
+/// A session an earlier release started without a scope gets one when it is
+/// restarted, and every later Restart gives the new launch its own.
+///
+/// Why: such sessions keep running across an update (R-5519D), and their
+/// Restart is what ends the weaker cleanup they live with (R-CEY1Z). It is
+/// also this suite's one Restart on the real user manager: a scope name that
+/// clashed with the previous launch's, or a scope that was made for the
+/// wrong process, shows only there.
+///
+/// Specified: a session started with scopes off is listed without one. Under
+/// the next supervisor, which has the real user manager (else `SKIPPED`), a
+/// Restart puts the new agent in the scope of launch 1 and a second Restart
+/// in that of launch 2, with launch 1's scope gone. Stop then ends the last.
+#[farhelm_testtrace::test]
+async fn an_unscoped_session_from_an_earlier_release_restarts_into_a_scope() {
+    let Some(scopes) =
+        probed_scope_manager("an_unscoped_session_from_an_earlier_release_restarts_into_a_scope")
+            .await
+    else {
+        return;
+    };
+    let h = harness().await;
+    let work = farhelm_teststate::tempdir().unwrap();
+    let session = create_resumable_session(
+        &h,
+        &work.path().to_string_lossy(),
+        &fixture_cmd("fake-agent --script basic"),
+        80,
+        24,
+    )
+    .await;
+    wait_for_agent_ready(&h, &session.id).await;
+    let _cleanup = MarkerCleanupGuard::new(session.id.clone());
+    assert_eq!(
+        launch_scope_of(&h, &session.id).await,
+        None,
+        "premise: the earlier release's launch has no scope"
+    );
+    let seams = scopes.clone();
+    let h = h
+        .restart_supervisor(|state| async move {
+            crate::harness::new_supervisor(
+                &state,
+                farhelm_bin().into(),
+                SupervisorTimeouts::default(),
+                SupervisorSeams {
+                    scopes: seams,
+                    ..SupervisorSeams::default()
+                },
+            )
+            .await
+            .expect("the updated supervisor")
+        })
+        .await;
+
+    let unit = |generation| {
+        farhelm_supervisor::scope::unit_name(&session.id, generation).expect("a unit name")
+    };
+    for generation in [1, 2] {
+        h.client
+            .restart_session(&session.id, true)
+            .await
+            .expect("restart");
+        wait_for_agent_ready(&h, &session.id).await;
+        assert_eq!(
+            launch_scope_of(&h, &session.id).await,
+            Some(unit(generation))
+        );
+        let agent = h
+            .sup
+            .agent_host_for_test(&session.id)
+            .await
+            .expect("the agent's terminal")
+            .probe()
+            .expect("read the agent's terminal")
+            .live_pid()
+            .expect("the agent runs");
+        let cgroup = std::fs::read_to_string(format!("/proc/{agent}/cgroup")).unwrap();
+        assert!(
+            cgroup.contains(&unit(generation)),
+            "launch {generation} runs in its own scope: {cgroup}"
+        );
+    }
+    wait_until_scope_gone(&scopes, &unit(1), 15).await;
+    h.client.stop_session(&session.id).await.expect("stop");
+    wait_until_scope_gone(&scopes, &unit(2), 15).await;
 }
 
 /// Delete must still succeed through the cgroup when the agent is
@@ -5049,7 +5133,7 @@ async fn an_unscoped_login_shell_startup_failure_classifies_as_error() {
         SupervisorSeams {
             launch_shell: Some(shell.to_string_lossy().into_owned()),
             scopes: Arc::new(farhelm_supervisor::scope::ScopeManager::disabled()),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;
@@ -5172,7 +5256,7 @@ async fn assert_stop_during_login_shell_startup(scoped: bool) {
         SupervisorSeams {
             launch_shell: Some(shell.to_string_lossy().into_owned()),
             scopes,
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;
@@ -5224,28 +5308,25 @@ async fn assert_stop_during_login_shell_startup(scoped: bool) {
     ));
 }
 
-/// The fallback proof, run on EVERY host including the ones that have a
-/// manager: a supervisor with no usable user manager records no scope and
-/// stops exactly as M2 did (PLAN_M3.md item 10, acceptance 10's second
-/// half).
+/// On a platform without scopes a launch records none and stops exactly as
+/// M2 did, by the process-tree sweep alone (PLAN_M3.md item 10, acceptance
+/// 10's second half).
 ///
-/// CI proves this incidentally by having no manager at all; this test
-/// makes it provable on a developer machine too, through the injected
-/// `ScopeManager::disabled()`. Without it, the fallback would be exercised
-/// only where nobody is looking — and the assertion that matters most
-/// (`launch_scope` is NULL, so stop is sweep-only) would never run beside
+/// macOS works this way, and the injected `ScopeManager::disabled()` stands
+/// in for it, so that a Linux machine runs this too. The assertion that
+/// matters most (`launch_scope` is NULL, so stop is sweep-only) runs beside
 /// the scope path it must stay distinguishable from.
 ///
 /// The cloaked daemon is deliberately NOT part of this test: with no
 /// cgroup, nothing can reach it, and asserting its survival would pin a
 /// known gap as if it were a feature.
 #[farhelm_testtrace::test]
-async fn without_a_user_manager_a_launch_records_the_fallback_and_stops_like_m2() {
+async fn a_launch_on_a_platform_without_scopes_records_none_and_stops_like_m2() {
     let h = harness_with_seams(
         SupervisorTimeouts::default(),
         SupervisorSeams {
             scopes: Arc::new(farhelm_supervisor::scope::ScopeManager::disabled()),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;
@@ -5276,7 +5357,7 @@ async fn without_a_user_manager_a_launch_records_the_fallback_and_stops_like_m2(
     assert_eq!(
         launch_scope_of(&h, &session.id).await,
         None,
-        "a launch with no usable user manager must durably record the fallback"
+        "a launch without a scope must durably say so"
     );
 
     h.client.stop_session(&session.id).await.expect("stop");
@@ -5295,14 +5376,15 @@ async fn without_a_user_manager_a_launch_records_the_fallback_and_stops_like_m2(
 /// that builds a `SupervisorStartup` in Rust skips. If the read or its
 /// hand-over broke, a harness on a private session bus would go back to
 /// asking for a user manager it cannot reach. Specified, on a host with a
-/// usable manager only (elsewhere both launches are unscoped and the test
-/// proves nothing): the launch by a debug supervisor given the variable
+/// usable manager only (elsewhere the launch without the variable is
+/// refused): the launch by a debug supervisor given the variable
 /// records no scope, and the launch by one without it does. An optimized
 /// run of this test starts an optimized supervisor, which must give both
 /// launches a scope.
 ///
-/// Each supervisor asks the manager for itself, so one that goes silent
-/// after this test's own check also leaves a launch without a scope.
+/// Each supervisor asks the manager for itself, so a manager that goes
+/// silent after this test's own check fails the create of the launch without
+/// the variable.
 #[farhelm_testtrace::test]
 async fn the_scope_opt_out_reaches_a_real_supervisor_process() {
     let _slot = SLOTS.acquire().await.expect("semaphore is never closed");
@@ -5313,8 +5395,7 @@ async fn the_scope_opt_out_reaches_a_real_supervisor_process() {
         return;
     }
     for (value, scoped) in [("1", !cfg!(debug_assertions)), ("0", true)] {
-        let supervisor =
-            supervisor_process_with_env([("FARHELM_TEST_NO_SCOPES", value.into())]).await;
+        let supervisor = supervisor_process_with_env([(NO_SCOPES, value.into())]).await;
         wait_for_supervisor_ready(supervisor.state.path()).await;
         let stream = farhelm_supervisor::service::connect(supervisor.state.path())
             .await
@@ -5336,8 +5417,7 @@ async fn the_scope_opt_out_reaches_a_real_supervisor_process() {
         assert_eq!(
             scope.is_some(),
             scoped,
-            "FARHELM_TEST_NO_SCOPES={value}: the launch recorded {scope:?}. If a scope is \
-             missing, the supervisor's own check of the user manager may have failed"
+            "FARHELM_TEST_NO_SCOPES={value}: the launch recorded {scope:?}"
         );
         client.delete_session(&session.id).await.expect("delete");
     }
@@ -5758,7 +5838,7 @@ async fn stop_quiesce_survives_no_marked_process() {
         SupervisorTimeouts::default(),
         SupervisorSeams {
             scopes: Arc::new(farhelm_supervisor::scope::ScopeManager::disabled()),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;

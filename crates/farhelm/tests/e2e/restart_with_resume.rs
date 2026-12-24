@@ -46,7 +46,7 @@ async fn restart_with_fixture(fixture: FakeHarness) -> (Harness, FakeHarness, Se
             ],
             launch_shell: Some(shell),
             scopes: Arc::new(farhelm_supervisor::scope::ScopeManager::disabled()),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;
@@ -1225,7 +1225,7 @@ async fn interrupted_session_resumes_its_conversation(structured: bool) {
             Arc::new(move || Ok(Some(boot.clone())))
         },
 
-        ..SupervisorSeams::default()
+        ..scopeless_seams()
     };
 
     let work = farhelm_teststate::tempdir().expect("workdir");
@@ -1551,7 +1551,7 @@ async fn an_interrupted_hook_reported_session_resumes_its_conversation() {
             Arc::new(move || Ok(Some(boot.clone())))
         },
 
-        ..SupervisorSeams::default()
+        ..scopeless_seams()
     };
     let claude = bin.path().join("claude");
     let invocation = format!(
@@ -1771,7 +1771,7 @@ async fn an_rc_file_change_between_launches_reaches_the_relaunched_agent() {
                     home.path().join(".shinit").to_string_lossy().into_owned(),
                 ),
             ],
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;

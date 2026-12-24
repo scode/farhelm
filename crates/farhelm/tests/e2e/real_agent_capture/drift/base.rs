@@ -642,7 +642,7 @@ async fn with_private_codex_daemon(
     let daemon = PrivateDaemon {
         unit: format!("farhelm-{}-codex-daemon.scope", uuid::Uuid::new_v4()),
     };
-    let Some(mut prefix) = scopes.launch_prefix(&daemon.unit).await else {
+    let Ok(Some(mut prefix)) = scopes.launch_prefix(&daemon.unit).await else {
         return Err(DriftError::CouldNotRun(
             "no systemd user manager to contain a private Codex shared server in a scope".into(),
         ));

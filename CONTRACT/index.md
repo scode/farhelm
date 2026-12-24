@@ -165,6 +165,11 @@ reason = "54 rule summaries come to 8.2 KB, over the 5.0 KB summary cap for a pr
 
 [[allowance]]
 file = "CONTRACT/process-cleanup.md"
+kind = "size"
+reason = "the limits of scoped and unscoped cleanup, each with its accepted gaps kept whole, take the part just past 25.0 KB"
+
+[[allowance]]
+file = "CONTRACT/process-cleanup.md"
 kind = "summary"
 reason = "the rules on confirmed cleanup, in the summary wording the maintainer approved with plan require-systemd-linux, take the part just past the 5.0 KB summary cap"
 

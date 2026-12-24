@@ -1782,7 +1782,7 @@ async fn a_report_survives_a_supervisor_restart() {
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
-        SupervisorSeams::default(),
+        scopeless_seams(),
     )
     .await
     .expect("restarted supervisor");
@@ -3299,7 +3299,7 @@ async fn successor(state: &std::path::Path) -> Arc<Supervisor> {
         state,
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
-        SupervisorSeams::default(),
+        scopeless_seams(),
     )
     .await
     .expect("successor supervisor");

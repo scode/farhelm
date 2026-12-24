@@ -105,8 +105,8 @@ create is unwound, and how the next start converges after a crash are in this mo
 - R-HHQBD: Opening a tab requires the agent's host (terminal host or agent host) to still run (its program or its final
   screen or transcript); an ended host is the restart gap and an unreadable one refuses the open. A direct agent's
   runtime still connecting is waited for, up to one connection attempt's deadline, then refuses as unreadable.
-- R-KM6WZ: A tab host's child is the tab chain (the forwarder, then `internal tab-shell`, in the tab's own scope when
-  there is a user manager); the tab's markers and credential reach only that child.
+- R-KM6WZ: A tab host's child is the tab chain (the forwarder, then `internal tab-shell`, in the tab's own scope on
+  Linux); the tab's markers and credential reach only that child.
 - R-S9BQ7: A tab host starts at the size of the agent's terminal, or 80x24 when that cannot be read.
 - R-BWNEN: A tab host's tag names the session, the tab, whether it runs in its own scope, and a creation time never at
   or below the session's newest tab's.
@@ -323,9 +323,9 @@ review
 
 ### R-KM6WZ: A tab host's child
 
-The tab chain is the forwarder, then `internal tab-shell`, in the tab's own systemd scope when there is a user manager.
-Its environment is the one an agent's command gets, plus the tab's markers and credential, which reach only the child,
-never the host process.
+The tab chain is the forwarder, then `internal tab-shell`, in the tab's own systemd scope on Linux. Its environment is
+the one an agent's command gets, plus the tab's markers and credential, which reach only the child, never the host
+process.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::a_tab_starts_its_helper_through_the_forwarder_in_the_layout,

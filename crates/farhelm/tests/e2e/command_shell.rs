@@ -35,7 +35,7 @@ async fn shell_harness(home: &std::path::Path) -> Harness {
                 ("COMMAND_SHELL_VALUE".to_string(), ENV_VALUE.to_string()),
             ],
             launch_shell: Some(shell.to_string_lossy().into_owned()),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await

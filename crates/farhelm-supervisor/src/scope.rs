@@ -1,5 +1,11 @@
 //! Per-launch systemd transient scopes: Linux containment for lifecycle
-//! cleanup, with the portable process-tree sweep as its fallback.
+//! cleanup.
+//!
+//! On Linux every launch and terminal tab runs in a scope of its own, and a
+//! host whose user manager cannot provide one is refused
+//! ([`ScopeManager::require`], R-CEY1Z). The portable process-tree sweep is
+//! what macOS has instead, and what is left for a session or tab an earlier
+//! release started without a scope.
 //!
 //! # What this buys — and the guarantee it does NOT make
 //!
@@ -74,9 +80,9 @@ use std::time::Duration;
 /// milliseconds. The bound exists for the pathological case — a wedged or
 /// overloaded manager — where waiting indefinitely would convert a
 /// hardening feature into a hang on the stop path a user is waiting on.
-/// A timed-out query never establishes cleanup. A launch can run unscoped
-/// when its probe times out; teardown retains the portable sweep, and an
-/// unconfirmed recorded scope can still make the operation refuse.
+/// A timed-out query never establishes cleanup. A launch whose probe times
+/// out is refused; teardown retains the portable sweep, and an unconfirmed
+/// recorded scope can still make the operation refuse.
 ///
 /// The LAUNCH wrapper is the deliberate exception and is not run through
 /// here at all: `systemd-run --scope` `exec`s into the agent, so its
@@ -101,17 +107,16 @@ const SYSTEMCTL_OUTPUT_CAP: usize = 1024 * 1024;
 /// (or a first create) indefinitely.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// How long after a probe that ran out of time the next caller may probe
-/// again. A timeout is not an answer: a busy manager is not an absent one,
-/// so it is not cached as "no manager" for the supervisor's lifetime the way
-/// a definite negative is. The create or tab that met it runs unscoped, and
-/// a later one tries again once this has passed. One fixed interval, not a
-/// backoff: the cost it bounds is one probe round trip per interval on the
-/// create path of a host whose manager keeps timing out. Teardown
-/// deliberately waits it out as well (and so refuses inside it, for a
-/// recorded scope and for every Delete) rather than probing again per
-/// teardown; R-EJ80N records that decision and why. Restart does not wait
-/// ([`ScopeManager::require`]).
+/// How long after a probe that ran out of time teardown may probe again. A
+/// timeout is not an answer: a busy manager is not an absent one. Teardown
+/// refuses inside the interval, for a recorded scope and for every Delete,
+/// rather than probing again per teardown, which would cost each up to
+/// [`PROBE_TIMEOUT`]; R-EJ80N records that decision and why. One fixed
+/// interval, not a backoff.
+///
+/// Launches, Restarts and tab opens do not wait
+/// ([`ScopeManager::require`]): each is one action somebody asked for, on a
+/// host that is broken until the manager answers.
 const TIMED_OUT_REPROBE_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Poll interval while waiting for a unit to appear or disappear.
@@ -164,7 +169,7 @@ pub(crate) struct ScopeMembers {
 /// lowercase hyphenated UUID — the shape `service::new_session_identity`
 /// mints for every session — which is injective by construction. An id
 /// outside that shape can only come from a hand-edited or foreign database;
-/// it selects the fallback (the sweep alone, exactly M2) rather than a name
+/// it gets no scope, and so no launch, Restart or tab on Linux, rather than a name
 /// that might belong to somebody else.
 pub fn unit_name(session_id: &str, generation: i64) -> Option<String> {
     is_uuid_shaped(session_id).then(|| format!("{UNIT_PREFIX}{session_id}-{generation}.scope"))
@@ -186,8 +191,8 @@ pub fn unit_name(session_id: &str, generation: i64) -> Option<String> {
 /// a tab id is read back from places other processes can write (a process's
 /// `FARHELM_TAB_ID`; see [`is_uuid_shaped`]). A unit name derived from
 /// an id this supervisor did not mint could aim a kill at something else
-/// entirely, so an unrecognized shape selects the same fallback a missing
-/// user manager does — the marker sweep alone.
+/// entirely, so an unrecognized shape gets no name. On Linux no tab opens
+/// under such an ID, and closing one relies on the marker sweep alone.
 ///
 /// The `-tab-` infix keeps this namespace disjoint from `unit_name`'s
 /// `<session>-<generation>` shape without needing a second prefix: a
@@ -375,22 +380,19 @@ struct Tools {
 /// This supervisor's access to a systemd user manager, and its cached
 /// verdict on whether one is usable.
 ///
-/// The verdict is cached because it is a property of the host's user
+/// A "usable" verdict is cached because it is a property of the host's user
 /// session rather than of a moment (PLAN_M3.md item 10's "probe once,
 /// cache"), and because probing means creating and tearing down a real
 /// transient unit — cheap, but not free, and not something to repeat on
-/// every launch. Each LAUNCH still makes and records its own selection from
-/// that verdict, which is what lets a session created on a host with no
-/// usable manager honestly record the fallback. A probe that runs out of
-/// time is not a verdict at all: the create or tab that met it runs unscoped
-/// and a later one, once [`TIMED_OUT_REPROBE_INTERVAL`] has passed, probes
-/// again, because a busy manager is not an absent one.
+/// every launch.
 ///
-/// A definite negative binds creates and tabs, but not Delete or a teardown
-/// that knows of a scope, which probe again each time ([`Self::reprobe`]): an
-/// old transient failure must not hide a scope that can hold a daemon the
-/// process sweep cannot see. No negative binds Restart, which asks again at
-/// once and is refused if the answer is still no ([`Self::require`]).
+/// Any other verdict describes a broken host, which somebody may repair at
+/// any moment, so nothing that depends on it treats it as final. What is
+/// about to be started asks again at once ([`Self::require`]). Teardown asks
+/// again after a definite negative ([`Self::reprobe`]), because an old
+/// transient failure must not hide a scope that can hold a daemon the
+/// process sweep cannot see, and waits [`TIMED_OUT_REPROBE_INTERVAL`] after
+/// a time-out.
 ///
 /// Residual, accepted and documented rather than engineered around: a user
 /// manager that dies DURING a supervisor's lifetime leaves the cached
@@ -398,11 +400,10 @@ struct Tools {
 /// fails inside the terminal. That failure is CLASSIFIED rather than silent —
 /// `service.rs`'s `wrapper_failure_detail` recognizes the unconsumed-spec
 /// shape it leaves and reports the session as `error` — but it is still a
-/// failed launch. The next supervisor start re-probes. The alternative
-/// (probing before every launch) buys a narrow window at the cost of a
-/// D-Bus round trip on the create path, where a failed launch loses nothing.
-/// Restart, which would lose the running agent, does pay for one question
-/// ([`Self::confirm_answering`]).
+/// failed launch. The next supervisor start re-probes. Restart and a tab
+/// open ask one more question first ([`Self::confirm_answering`]), because
+/// there the user would lose an agent or see a tab vanish; a create risks
+/// neither, and does not pay for the question.
 pub struct ScopeManager {
     mode: Mode,
     #[cfg(all(target_os = "linux", any(test, feature = "test-seams")))]
@@ -864,9 +865,14 @@ impl ScopeManager {
         }
     }
 
-    /// Whether a usable systemd user manager exists: probed once and cached,
-    /// except that a probe which ran out of time is retried by the first
-    /// caller after [`TIMED_OUT_REPROBE_INTERVAL`] (see [`Verdict::TimedOut`]).
+    /// Whether a usable systemd user manager exists, as far as is known:
+    /// probed by the first caller and then answered from the cache, except
+    /// that a probe which ran out of time is retried by the first caller
+    /// after [`TIMED_OUT_REPROBE_INTERVAL`] (see [`Verdict::TimedOut`]).
+    ///
+    /// For questions where a stale "no" does no harm. Whatever is about to
+    /// start something uses [`Self::require`], and teardown
+    /// [`Self::reprobe`].
     ///
     /// "Usable" is deliberately a FUNCTIONAL question about the WHOLE
     /// interface, not a `which systemd-run` question: a container image can
@@ -877,12 +883,6 @@ impl ScopeManager {
     /// answer is expensive. So the probe runs a real transient scope, looks
     /// it up, kills it, and confirms it went away, believing only the exit
     /// statuses it saw.
-    ///
-    /// Any failure selects the fallback SILENTLY as far as the user is
-    /// concerned — a host without a user manager is not misconfigured, it is
-    /// just a host — but never silently as far as the record goes: the
-    /// verdict is logged once here and every launch records its own
-    /// selection durably.
     pub async fn available(&self) -> bool {
         self.tools(Recheck::OldTimeout).await.is_ok()
     }
@@ -917,16 +917,19 @@ impl ScopeManager {
         }
     }
 
-    /// Ask a manager believed usable one question about `unit`, to learn
-    /// whether it still answers (5 seconds at most).
+    /// Ask a manager believed usable whether it knows `unit`, and say how it
+    /// failed to answer if it did (5 seconds at most).
     ///
     /// The cached verdict outlives the manager. Restart uses this before it
     /// stops the running agent, since a manager found dead only afterwards
-    /// would leave the user with neither the old agent nor a new one. Whether
-    /// the unit exists does not matter.
-    pub(crate) async fn confirm_answering(&self, unit: &str) -> Result<(), NoManager> {
-        let Err(error) = self.exists(unit).await else {
-            return Ok(());
+    /// would leave the user with neither the old agent nor a new one. A tab
+    /// open uses it because a tab whose scope cannot be made closes by
+    /// itself without a word. Neither cares whether the unit exists; a
+    /// retried create does.
+    pub(crate) async fn confirm_answering(&self, unit: &str) -> Result<bool, NoManager> {
+        let error = match self.exists(unit).await {
+            Ok(exists) => return Ok(exists),
+            Err(error) => error,
         };
         let why = match classify_probe_failure(&error) {
             ProbeFailureShape::Timeout => NoManager::TimedOut,
@@ -1057,15 +1060,13 @@ impl ScopeManager {
                         "systemd user manager is usable; launches will run in their own \
                          transient scope, with the process-tree sweep where containment is uncertain"
                     ),
-                    ProbeOutcome::Absent => tracing::info!(
-                        "no usable systemd user manager; new sessions and terminal tabs will \
-                         run without their own scope"
+                    ProbeOutcome::Absent => tracing::warn!(
+                        "no usable systemd user manager; sessions and terminal tabs cannot \
+                         start until there is one"
                     ),
-                    ProbeOutcome::TimedOut => tracing::info!(
-                        "the systemd user manager did not answer in time; new sessions and \
-                         terminal tabs run without their own scope until it is asked again, \
-                         {TIMED_OUT_REPROBE_INTERVAL:?} from now at the earliest unless a Restart \
-                         asks sooner"
+                    ProbeOutcome::TimedOut => tracing::warn!(
+                        "the systemd user manager did not answer in time; sessions and terminal \
+                         tabs cannot start until it does"
                     ),
                 }
                 outcome
@@ -1073,8 +1074,9 @@ impl ScopeManager {
         }
     }
 
-    /// The argv prefix that wraps a launch in `unit`, or `None` when this
-    /// host has no usable manager.
+    /// The argv prefix that wraps a launch in `unit`: `None` on a platform
+    /// without scopes, and an error when the manager a launch needs is not
+    /// usable.
     ///
     /// Every element is load-bearing:
     ///
@@ -1095,13 +1097,13 @@ impl ScopeManager {
     /// - `--unit` pins the generation-scoped name stop later derives;
     ///   without it systemd invents a random name nothing could find again;
     /// - `--` stops flag parsing before the shim's own argv.
-    pub async fn launch_prefix(&self, unit: &str) -> Option<Vec<String>> {
+    pub async fn launch_prefix(&self, unit: &str) -> Result<Option<Vec<String>>, NoManager> {
         let tools = match &self.mode {
-            Mode::Systemd => self.tools(Recheck::OldTimeout).await.ok()?,
+            Mode::Systemd => self.tools(Recheck::Any).await?,
             // A fake never launches anything; a disabled manager has nothing
             // to wrap with. Both answer honestly rather than handing back a
             // prefix naming a binary they never probed.
-            _ => return None,
+            _ => return Ok(None),
         };
         // `resolve_program_in` only ever returns a UTF-8 path, so this never
         // changes the path; a lossy conversion here would silently launch a
@@ -1123,7 +1125,7 @@ impl ScopeManager {
         }
         prefix.push(format!("--unit={unit}"));
         prefix.push("--".to_string());
-        Some(prefix)
+        Ok(Some(prefix))
     }
 
     /// Whether `unit` is still known to the manager.
@@ -1526,9 +1528,9 @@ async fn probe_systemd() -> ProbeOutcome {
             expand_environment_flag,
         })),
         Ok(Err(e)) => {
-            // warn!, not debug!: this is production silently losing cgroup
-            // containment and falling back to the sweep alone, which is
-            // exactly the kind of degradation that must not be invisible.
+            // warn!, not debug!: until this is fixed nothing can start on
+            // this host, and the refusals the user sees say only that the
+            // manager is not working.
             // The named shape tells an operator what to do about it — a
             // "timeout" points at an overloaded manager, a "retry_failed"
             // at both attempts failing (read the attached error for which
@@ -1955,7 +1957,7 @@ mod tests {
         );
         assert_ne!(unit_name(UUID_A, 0), unit_name(UUID_A, 1));
         // Everything that is not the exact shape `new_session_identity` mints
-        // selects the fallback rather than a name that might collide.
+        // gets no name rather than one that might collide.
         for bad in [
             "s1",
             "a/b c@d",
@@ -2031,7 +2033,7 @@ mod tests {
         let scopes = ScopeManager::disabled();
         assert!(!scopes.available().await);
         assert!(!scopes.exists("farhelm-x-0.scope").await.unwrap());
-        assert!(scopes.launch_prefix("farhelm-x-0.scope").await.is_none());
+        assert_eq!(scopes.launch_prefix("farhelm-x-0.scope").await, Ok(None));
         assert!(scopes.kill("farhelm-x-0.scope", "SIGTERM").await.is_err());
         assert_eq!(scopes.reprobe().await, Err(NoManager::NoScopes));
         assert_eq!(scopes.require().await, Ok(false));
@@ -2161,7 +2163,7 @@ mod tests {
     }
 
     /// Every teardown asks again after a definite negative, however often the
-    /// answer was "no" before; a launch in between does not.
+    /// answer was "no" before; `available()` in between does not.
     ///
     /// Why: a second negative used to be final for the supervisor's life, so
     /// a host whose manager was fixed later kept refusing or skipping scopes
@@ -2181,7 +2183,10 @@ mod tests {
 
         assert!(!scopes.available().await);
         assert_eq!(scopes.reprobe().await, Err(NoManager::Unusable));
-        assert!(!scopes.available().await, "a launch uses the cached answer");
+        assert!(
+            !scopes.available().await,
+            "`available()` uses the cached answer"
+        );
         assert_eq!(scopes.reprobe().await, Err(NoManager::Unusable));
         assert_eq!(ops.lock().unwrap().len(), 3, "one probe per teardown");
         assert_eq!(scopes.reprobe().await, Ok(()));
@@ -2246,15 +2251,16 @@ mod tests {
         }
     }
 
-    /// A probe that runs out of time is not an answer: the launch that met
-    /// it runs unscoped, callers within the re-probe interval do not probe
-    /// again, and the first caller after it does, with its answer cached.
+    /// A probe that runs out of time is not an answer: teardown callers
+    /// within the re-probe interval do not probe again, and the first one
+    /// after it does, with its answer cached.
     ///
     /// Why: a timeout used to be cached as "no manager" for the whole
-    /// supervisor lifetime, so a manager that was merely busy once left
-    /// every later launch without its cgroup scope until a restart. The
-    /// interval is what keeps a manager that keeps timing out from costing
-    /// a probe on every launch.
+    /// supervisor lifetime, so a manager that was merely busy once was never
+    /// asked again until a restart. The interval is what keeps a manager
+    /// that keeps timing out from costing every Stop, Delete and tab close a
+    /// probe (R-EJ80N). Launches do not wait it out; see
+    /// `a_start_reprobes_any_negative_at_once_and_teardown_shares_the_answer`.
     #[farhelm_testtrace::test]
     async fn a_timed_out_probe_is_retried_after_the_interval_not_cached() {
         tokio::time::pause();
@@ -2265,31 +2271,30 @@ mod tests {
         };
         let scopes = ScopeManager::fake_probing(vec![FakeProbe::TimedOut, FakeProbe::Usable], sink);
 
-        assert!(
-            !scopes.available().await,
-            "the timed-out launch runs unscoped"
-        );
+        assert_eq!(scopes.reprobe().await, Err(NoManager::TimedOut));
         tokio::time::advance(TIMED_OUT_REPROBE_INTERVAL / 2).await;
-        assert!(
-            !scopes.available().await,
-            "within the interval, a launch runs unscoped without probing"
+        assert_eq!(
+            scopes.reprobe().await,
+            Err(NoManager::TimedOut),
+            "within the interval, teardown refuses without probing"
         );
         assert_eq!(*ops.lock().unwrap(), vec![ScopeOp::Probe]);
         tokio::time::advance(TIMED_OUT_REPROBE_INTERVAL).await;
-        assert!(
-            scopes.available().await,
-            "the first launch after the interval probes and uses the answer"
+        assert_eq!(
+            scopes.reprobe().await,
+            Ok(()),
+            "the first teardown after the interval probes and uses the answer"
         );
-        assert!(scopes.available().await, "and the answer is cached");
+        assert_eq!(scopes.reprobe().await, Ok(()), "and the answer is cached");
         assert_eq!(*ops.lock().unwrap(), vec![ScopeOp::Probe, ScopeOp::Probe]);
     }
 
-    /// A definite negative after a timeout is cached for launches like any
+    /// A definite negative after a timeout is cached for `available()` like any
     /// other, however long ago it was found, and teardown asks about it again.
     ///
     /// Why: the timeout path must not bypass the rules for a definite "no".
     /// The minute belongs to time-outs only, so it must neither hold a
-    /// teardown back here nor expire this answer for a launch.
+    /// teardown back here nor expire this answer for `available()`.
     #[farhelm_testtrace::test]
     async fn a_definite_negative_after_a_timeout_follows_the_negative_rules() {
         tokio::time::pause();
@@ -2460,14 +2465,17 @@ mod tests {
                 Err(gone)
             );
             scopes.fail_questions(None);
-            assert_eq!(scopes.confirm_answering("farhelm-x-0.scope").await, Ok(()));
+            assert_eq!(
+                scopes.confirm_answering("farhelm-x-0.scope").await,
+                Ok(true)
+            );
         }
     }
 
     /// Neither a create nor a teardown health-checks a manager that was
     /// usable. The residual where it dies later is intentional: only a
-    /// negative answer is ever probed again. (Restart checks for itself, with
-    /// `confirm_answering`.)
+    /// negative answer is ever probed again. (Restart and a tab open check
+    /// for themselves, with `confirm_answering`.)
     #[farhelm_testtrace::test]
     async fn a_positive_verdict_is_never_reprobed() {
         let ops = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -2523,7 +2531,8 @@ mod tests {
         let prefix = scopes
             .launch_prefix("farhelm-x-0.scope")
             .await
-            .expect("an available manager must yield a prefix");
+            .expect("an available manager must yield a prefix")
+            .expect("a platform with scopes wraps its launches");
         assert!(
             Path::new(&prefix[0]).is_absolute() && Path::new(&prefix[0]).exists(),
             "the prefix must name the probed binary by absolute path, got {:?}",
@@ -2554,7 +2563,11 @@ mod tests {
             return;
         }
         let unit = format!("{UNIT_PREFIX}test-{}.scope", uuid::Uuid::new_v4());
-        let prefix = scopes.launch_prefix(&unit).await.expect("prefix");
+        let prefix = scopes
+            .launch_prefix(&unit)
+            .await
+            .expect("a usable manager")
+            .expect("prefix");
         let out = tokio::process::Command::new(&prefix[0])
             .args(&prefix[1..])
             .arg("/bin/sh")

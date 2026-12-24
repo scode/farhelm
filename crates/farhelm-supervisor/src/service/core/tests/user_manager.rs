@@ -6,8 +6,10 @@
 //! covers the same actions on a real manager that works.
 
 use super::direct_agents::{
-    RestartPrograms, any_kill, direct_row, plant_row, stored_direct_session_shaped,
+    RestartPrograms, any_kill, create_claim, direct_row, plant_row, reservation_outcome,
+    restarted_supervisor_with, retry_create, stored_direct_session_shaped,
 };
+use super::host_terminals::host_row;
 use super::*;
 use crate::direct_agent::runtime::tests::{SH_AGENT, launch, until};
 use crate::direct_agent::runtime::{DirectAgentHandle, Link};
@@ -344,4 +346,484 @@ async fn a_restart_on_a_platform_without_scopes_needs_no_user_manager() {
         .expect("restart");
     let row = sup.store.session(&id).await.unwrap().unwrap();
     assert_eq!((row.generation, row.launch_scoped), (1, false));
+}
+
+// ---- Creates and terminal tabs --------------------------------------------------
+
+/// A supervisor on `state` whose sessions run in real hosts and whose user
+/// manager is `scopes`.
+async fn supervisor_on(state: &StateDir, scopes: ScopeManager) -> Arc<Supervisor> {
+    Supervisor::new_with_seams(
+        state.path(),
+        long_lived_launcher(state),
+        SupervisorTimeouts::default(),
+        SupervisorSeams {
+            scopes: Arc::new(scopes),
+            ..host_seams()
+        },
+    )
+    .await
+    .expect("supervisor")
+}
+
+/// The refusal of a create or a tab open whose manager has `problem`.
+fn nothing_started(problem: &str) -> String {
+    format!(
+        "This host's systemd user manager {problem}, so nothing was started. Farhelm needs it to \
+         run sessions on Linux. Check it on the host with `systemctl --user status`, then try \
+         again."
+    )
+}
+
+/// Create a session running `launch` in `/tmp` under `claim`, replacing
+/// `source` when there is one.
+async fn create(
+    sup: &Arc<Supervisor>,
+    launch: SessionLaunch,
+    claim: Option<IntentClaim>,
+    source: Option<farhelm_proto::BulkReplace>,
+) -> anyhow::Result<SessionInfo> {
+    let guards = sup
+        .admit_create(claim.as_ref().map(|claim| claim.intent_key.as_str()))
+        .await?;
+    let inputs = CreateInputs {
+        extra_instructions: None,
+        setup_persistent_hooks: false,
+        prompt: None,
+        named_start: None,
+        cwd: "/tmp",
+        github_checkout: None,
+        launch,
+        title: None,
+        cols: 80,
+        rows: 24,
+    };
+    sup.create_session_admitted(inputs, claim, guards, source)
+        .await
+}
+
+/// A create that could not run in a scope is refused with nothing left
+/// behind, and the same request works once the manager does.
+///
+/// Why: on Linux a session outside a scope is no longer an option (R-CEY1Z).
+/// The create used to run without one. A refusal that left a row, a checkout,
+/// a running host or a spent key would make the user clean up after a broken
+/// host machine.
+///
+/// Specified, for a missing and for a silent manager: a command, a terminal
+/// agent, a directly integrated agent and a fresh checkout are each refused
+/// as `Unavailable`, in words that name the manager. There is no session,
+/// row, reservation, checkout or terminal host afterwards. With the manager back, the same
+/// key and request create the session, in a scope.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_create_is_refused_with_nothing_left_without_a_user_manager() {
+    let state = StateDir::new();
+    let root = state.path().join("checkouts");
+    std::fs::create_dir_all(&root).unwrap();
+    let checkout = checkout_fixture(&root);
+    let checkout_claim = IntentClaim {
+        intent_key: "checkout".to_string(),
+        fingerprint: checkout_fingerprint(&checkout),
+        dedup_scope: DedupScope::SessionLifetime,
+    };
+    let sup = supervisor_on(&state, ScopeManager::fake(true, Arc::new(|_| {}))).await;
+    let launches = [
+        ("command", SessionLaunch::plain_command("agent")),
+        (
+            "terminal agent",
+            declared_command("agent {farhelm_args}", LaunchHarness::Claude, None),
+        ),
+        ("direct agent", direct_row("s1", 0).launch),
+    ];
+    for (probe, problem) in [
+        (FakeProbe::Absent, "isn't working"),
+        (FakeProbe::TimedOut, "didn't answer in time"),
+    ] {
+        sup.seams.scopes.start_over(vec![probe; 4]);
+        let mut refusals = Vec::new();
+        for (case, launch) in &launches {
+            let result = create(&sup, launch.clone(), Some(create_claim(case)), None).await;
+            refusals.push((*case, result));
+        }
+        let result = fresh_create(&sup, &checkout, Some(checkout_claim.clone())).await;
+        refusals.push(("checkout", result));
+        for (case, result) in refusals {
+            let error = result.expect_err(case);
+            assert_eq!(error_kind(&error), ErrorKind::Unavailable, "{case}");
+            assert_eq!(format!("{error:#}"), nothing_started(problem), "{case}");
+            assert!(
+                sup.store.reservation(case).await.unwrap().is_none(),
+                "{case}: the key is not spent"
+            );
+        }
+        assert!(sup.sessions.lock().await.is_empty());
+        assert!(sup.store.load_all().await.unwrap().is_empty());
+        assert_eq!(checkout_directories(&root), 0);
+        // The directory itself appears only with the first host.
+        let hosts = std::fs::read_dir(crate::hosts::hosts_dir(state.path()))
+            .map_or(0, |entries| entries.count());
+        assert_eq!(hosts, 0, "no host was started");
+    }
+
+    sup.seams.scopes.start_over(vec![FakeProbe::Usable]);
+    let command = create(
+        &sup,
+        SessionLaunch::plain_command("agent"),
+        Some(create_claim("command")),
+        None,
+    )
+    .await
+    .expect("the same command works now");
+    let checked_out = fresh_create(&sup, &checkout, Some(checkout_claim))
+        .await
+        .expect("and so does the checkout");
+    assert_eq!(checkout_directories(&root), 1);
+    for id in [command.id, checked_out.id] {
+        let row = sup.store.session(&id).await.unwrap().unwrap();
+        assert!(row.launch_scoped, "a new session runs in a scope");
+    }
+}
+
+/// Without a usable manager, a repeated create still answers with the session
+/// it made, a sealed supervisor still says that it is sealed, and a Replace
+/// leaves its original alone.
+///
+/// Why: the check sits among others, and its place decides these three. A
+/// client whose reply was lost must learn what ran (R-KY294). `Sealed` is what
+/// tells the helm that the environment is going away. A Replace creates first
+/// (R-5ET5A), so its refusal must cost the user nothing.
+///
+/// Specified: with one session created under a key while the manager worked
+/// and no manager since, the same key answers with that session, a Replace of
+/// it is refused with the session still running, and after the seal a new
+/// create is refused as `Sealed`.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn the_manager_check_of_a_create_yields_to_a_replay_and_to_the_seal() {
+    let state = StateDir::new();
+    let sup = supervisor_on(&state, ScopeManager::fake(true, Arc::new(|_| {}))).await;
+    let command = || SessionLaunch::plain_command("agent");
+    let claim = create_claim("replayed");
+    let original = create(&sup, command(), Some(claim.clone()), None)
+        .await
+        .expect("a create while the manager works");
+    sup.seams.scopes.start_over(Vec::new());
+
+    let replayed = create(&sup, command(), Some(claim), None)
+        .await
+        .expect("a replay starts nothing, so it needs no manager");
+    assert_eq!(replayed.id, original.id);
+
+    let source = farhelm_proto::BulkReplace {
+        session_id: original.id.clone(),
+        guard: farhelm_proto::DeleteGuard::for_session(&original),
+    };
+    let refused = create(&sup, command(), None, Some(source))
+        .await
+        .expect_err("a Replace needs a new session");
+    assert_eq!(error_kind(&refused), ErrorKind::Unavailable, "{refused:#}");
+    let kept = sup.sessions.lock().await[&original.id].clone();
+    let agent = kept.terminal.as_ref().expect("its terminal");
+    agent
+        .probe()
+        .expect("read the original's terminal")
+        .live_pid()
+        .expect("the original still runs");
+    assert_eq!(sup.sessions.lock().await.len(), 1);
+
+    sup.sealed.store(true, std::sync::atomic::Ordering::SeqCst);
+    let sealed = create(&sup, command(), None, None)
+        .await
+        .expect_err("a sealed supervisor starts nothing");
+    assert_eq!(error_kind(&sealed), ErrorKind::Sealed, "{sealed:#}");
+}
+
+/// A tab that could not run in a scope is refused before anything starts, and
+/// opens on the next try once the manager works.
+///
+/// Why: a tab used to open without a scope. One whose scope cannot be made
+/// after the check dies too late to be reported and closes without a word, so
+/// a manager that has died since it was found usable has to be noticed first
+/// (R-CEY1Z, R-X6VMT).
+///
+/// Specified, for a manager that is missing, silent, dead since its probe or
+/// silent since its probe: the open is refused as `Unavailable`, naming the
+/// problem; the session has no tab, no other host was started, and the agent
+/// runs on. With the manager back the next open works.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_tab_is_refused_with_nothing_started_without_a_user_manager() {
+    let state = StateDir::new();
+    let sup = supervisor_on(&state, ScopeManager::fake(true, Arc::new(|_| {}))).await;
+    let id = create(&sup, SessionLaunch::plain_command("agent"), None, None)
+        .await
+        .expect("a session")
+        .id;
+    let hosts = || {
+        std::fs::read_dir(crate::hosts::hosts_dir(state.path()))
+            .expect("the hosts' sockets")
+            .count()
+    };
+    let before = hosts();
+    let scopes = &sup.seams.scopes;
+    for (probe, questions, problem) in [
+        (FakeProbe::Absent, None, "isn't working"),
+        (FakeProbe::TimedOut, None, "didn't answer in time"),
+        (
+            FakeProbe::Usable,
+            Some(NoManager::Unusable),
+            "isn't working",
+        ),
+        (
+            FakeProbe::Usable,
+            Some(NoManager::TimedOut),
+            "didn't answer in time",
+        ),
+    ] {
+        scopes.start_over(vec![probe]);
+        scopes.fail_questions(questions);
+        let refused = sup.open_tab(&id).await.expect_err("no tab without a scope");
+        assert_eq!(refused.kind, ErrorKind::Unavailable);
+        assert_eq!(refused.to_string(), nothing_started(problem));
+        let entry = sup.sessions.lock().await[&id].clone();
+        assert!(entry.session.host_tabs.lock().unwrap().is_empty());
+        assert_eq!(hosts(), before, "no host was started");
+        let agent = entry.terminal.as_ref().expect("its terminal");
+        agent.probe().unwrap().live_pid().expect("the agent runs");
+    }
+
+    scopes.fail_questions(None);
+    scopes.start_over(vec![FakeProbe::Usable]);
+    sup.open_tab(&id).await.expect("the next try opens a tab");
+    assert_eq!(hosts(), before + 1);
+}
+
+/// A create or a tab open for a session whose ID cannot name a scope is
+/// refused, as an internal error, since trying again does not help.
+///
+/// Why: only a damaged or hand-edited database holds such an ID. Both used to
+/// go on outside any scope, where a detached process outlives Delete.
+///
+/// Specified, with a usable manager and session `s1`: the retry of a create
+/// that never launched it, and opening a tab once it has a running agent
+/// (borrowed from a healthy session), both say what is wrong and that
+/// nothing was started.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_session_whose_id_cannot_name_a_scope_starts_nothing() {
+    const DAMAGED: &str = "This session's ID is damaged, so nothing was started.";
+    let state = StateDir::new();
+    let launch = SessionLaunch::plain_command("agent");
+    let claim = IntentClaim {
+        fingerprint: launch_fingerprint("/tmp", &launch, None),
+        ..create_claim("damaged")
+    };
+    let row = crate::store::StoredSession {
+        launch: launch.clone(),
+        terminal_address: String::new(),
+        outcome: LastOutcome::Launching,
+        ..host_row("s1", Path::new("/unused"))
+    };
+    plant_row(&state, row, Some(claim.clone())).await;
+    let sup = supervisor_on(&state, ScopeManager::fake(true, Arc::new(|_| {}))).await;
+
+    let refused = create(&sup, launch.clone(), Some(claim), None)
+        .await
+        .expect_err("no launch");
+    assert_eq!(error_kind(&refused), ErrorKind::Internal);
+    assert_eq!(format!("{refused:#}"), DAMAGED);
+    assert!(
+        sup.agent_host_for_test("s1").await.is_none(),
+        "no terminal was started"
+    );
+
+    let healthy = create(&sup, launch, None, None).await.expect("a session");
+    {
+        let mut sessions = sup.sessions.lock().await;
+        let entry = &sessions[&healthy.id];
+        let borrowed = SessionEntry {
+            info: SessionInfo {
+                id: "s1".to_owned(),
+                ..entry.info.clone()
+            },
+            terminal: entry.terminal.clone(),
+            direct: None,
+            run: entry.run.clone(),
+            session: entry.session.clone(),
+            snapshot: entry.snapshot.clone(),
+            canonical_cwd: entry.canonical_cwd.clone(),
+            generation: entry.generation,
+            scope: None,
+        };
+        sessions.insert("s1".to_owned(), Arc::new(borrowed));
+    }
+    let tab = sup.open_tab("s1").await.expect_err("no tab");
+    assert_eq!(
+        (tab.kind, tab.to_string()),
+        (ErrorKind::Internal, DAMAGED.into())
+    );
+}
+
+/// A create and a tab open that overlap ask the user manager once.
+///
+/// Why: a check can take 15 seconds and starts a real transient unit. Each
+/// action checks for itself after a "no", so without sharing, several tabs
+/// opened on a silent host would each add a check of their own.
+///
+/// Specified: while a tab open's check is held, a create starts; the check
+/// then finds the manager usable, both succeed, and there was one check. A
+/// create too slow to arrive during the check finds its answer cached, which
+/// makes the test prove less, not fail.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_create_and_a_tab_open_that_overlap_share_one_check() {
+    let state = StateDir::new();
+    let ops = Arc::new(ScopeOps::default());
+    let sink = Arc::clone(&ops);
+    let gate = Arc::new(tokio::sync::Semaphore::new(1));
+    let sup = supervisor_on(
+        &state,
+        ScopeManager::fake_with_probe_gate(
+            vec![true],
+            Arc::clone(&gate),
+            Arc::new(move |op| sink.lock().unwrap().push(op.clone())),
+        ),
+    )
+    .await;
+    let command = || SessionLaunch::plain_command("agent");
+    let id = create(&sup, command(), None, None)
+        .await
+        .expect("a session to open a tab in")
+        .id;
+    let probes = || {
+        let ops = ops.lock().unwrap();
+        ops.iter().filter(|op| **op == ScopeOp::Probe).count()
+    };
+    let before = probes();
+    sup.seams.scopes.start_over(vec![FakeProbe::Usable]);
+
+    let release = async {
+        super::host_terminals::poll_until("a check to start", || probes() > before).await;
+        // sleep-ok: nothing announces a caller that waits for another's check; see the test's docs.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        gate.add_permits(1);
+    };
+    let (tab, created, ()) = tokio::join!(
+        sup.open_tab(&id),
+        create(&sup, command(), None, None),
+        release
+    );
+    tab.expect("the tab opens");
+    created.expect("the session starts");
+    assert_eq!(probes(), before + 1);
+}
+
+/// A retried create whose first attempt cannot be checked is neither replayed
+/// nor started again, and is settled by what turns up.
+///
+/// Why: the first attempt may have left a process that only its scope shows.
+/// The retry used to take a manager that could not be asked for "no scope",
+/// and could start a second agent beside the first (R-FHJE0). Nor may it say
+/// that nothing was started, which is what it does not know.
+///
+/// Specified, for a terminal agent and a directly integrated one, each with a
+/// launching row, a pending reservation and no trace of its launch: while the
+/// manager is missing, silent or dead since its probe, the retry fails,
+/// saying which, that the earlier attempt could not be checked, and to send
+/// the same request again, and the reservation stays pending. Then either the
+/// launch's sentinel turns up, with the manager still missing, or the manager
+/// answers that the scope exists, right after a time-out. The next retry
+/// answers with the session and settles the reservation.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_retried_create_stays_open_while_its_scope_cannot_be_asked_about() {
+    use crate::store::{ReservationOutcome, StoredSession};
+
+    for (kind, by_sentinel) in [
+        ("terminal", true),
+        ("terminal", false),
+        ("direct", true),
+        ("direct", false),
+    ] {
+        let case = format!("{kind}, settled by its sentinel: {by_sentinel}");
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let claim = create_claim("unchecked");
+        let row = match kind {
+            "direct" => direct_row(&id, 0),
+            _ => StoredSession {
+                terminal_address: String::new(),
+                outcome: LastOutcome::Launching,
+                ..host_row(&id, Path::new("/unused"))
+            },
+        };
+        plant_row(&state, row, Some(claim.clone())).await;
+        let sup =
+            restarted_supervisor_with(&state, ScopeManager::fake(false, Arc::new(|_| {}))).await;
+        let scopes = &sup.seams.scopes;
+        for (probe, questions, problem) in [
+            (FakeProbe::Absent, None, "isn't working"),
+            (
+                FakeProbe::Usable,
+                Some(NoManager::Unusable),
+                "isn't working",
+            ),
+            (FakeProbe::TimedOut, None, "didn't answer in time"),
+        ] {
+            scopes.start_over(vec![probe]);
+            scopes.fail_questions(questions);
+            let unresolved = retry_create(&sup, &claim).await.expect_err(&case);
+            assert_eq!(
+                format!("{unresolved:#}"),
+                format!(
+                    "This host's systemd user manager {problem}, so Farhelm can't tell whether \
+                     the earlier attempt started. Once `systemctl --user status` works on the \
+                     host, send the same request again."
+                ),
+                "{case}"
+            );
+            assert_ne!(error_kind(&unresolved), ErrorKind::Unavailable, "{case}");
+            assert_eq!(
+                reservation_outcome(&sup, &claim).await,
+                ReservationOutcome::Pending,
+                "{case}"
+            );
+        }
+
+        scopes.fail_questions(None);
+        if by_sentinel {
+            scopes.start_over(Vec::new());
+            let sentinel = LaunchArtifacts::for_launch(state.path(), &id, 0)
+                .status()
+                .to_path_buf();
+            std::fs::create_dir_all(sentinel.parent().unwrap()).unwrap();
+            std::fs::write(sentinel, "the launch failed").unwrap();
+        } else {
+            scopes.start_over(vec![FakeProbe::TimedOut, FakeProbe::Usable]);
+            retry_create(&sup, &claim).await.expect_err(&case);
+        }
+        let replayed = retry_create(&sup, &claim).await.expect(&case);
+        assert_eq!(replayed.id, id, "{case}");
+        assert_eq!(
+            reservation_outcome(&sup, &claim).await,
+            ReservationOutcome::Created,
+            "{case}"
+        );
+    }
+}
+
+/// On a platform without scopes, a session and a tab start without one and
+/// nothing is asked of a user manager.
+///
+/// Why: this is macOS, where requiring systemd would end every launch. The
+/// test stands in for a Mac, which runs in the same mode.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_platform_without_scopes_starts_sessions_and_tabs_unscoped() {
+    let state = StateDir::new();
+    let sup = supervisor_on(&state, ScopeManager::disabled()).await;
+    let id = create(&sup, SessionLaunch::plain_command("agent"), None, None)
+        .await
+        .expect("a session")
+        .id;
+    sup.open_tab(&id).await.expect("a tab");
+    let row = sup.store.session(&id).await.unwrap().unwrap();
+    assert!(!row.launch_scoped);
+    let entry = sup.sessions.lock().await[&id].clone();
+    let tabs = entry.session.host_tabs.lock().unwrap();
+    assert!(!tabs[0].scoped);
 }

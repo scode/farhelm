@@ -330,7 +330,7 @@ async fn resident_codex_launcher_captures_and_resumes_its_child() {
     let fixture = crate::structured_launches::fake_harness();
     let h = harness_with_seams(
         SupervisorTimeouts::default(),
-        codex_seams(&fixture, SupervisorSeams::default()),
+        codex_seams(&fixture, scopeless_seams()),
     )
     .await;
     let serving = ServeTask::spawn(&h.sup, h.state.path()).await;
@@ -461,7 +461,7 @@ async fn child_first_codex_capture_corrects_and_resumes_the_parent() {
         let fixture = crate::structured_launches::fake_harness();
         let h = harness_with_seams(
             SupervisorTimeouts::default(),
-            codex_seams(&fixture, SupervisorSeams::default()),
+            codex_seams(&fixture, scopeless_seams()),
         )
         .await;
         let serving = ServeTask::spawn(&h.sup, h.state.path()).await;
@@ -568,7 +568,7 @@ async fn a_shell_child_can_report_first_until_its_codex_parent_reports() {
     let fixture = crate::structured_launches::fake_harness();
     let h = harness_with_seams(
         SupervisorTimeouts::default(),
-        codex_seams(&fixture, SupervisorSeams::default()),
+        codex_seams(&fixture, scopeless_seams()),
     )
     .await;
     let serving = ServeTask::spawn(&h.sup, h.state.path()).await;
@@ -717,7 +717,7 @@ async fn nested_native_codex_reports_cannot_replace_the_foreground_conversation(
                     )),
                     ..FaultHooks::default()
                 },
-                ..SupervisorSeams::default()
+                ..scopeless_seams()
             },
         ),
     )
@@ -858,7 +858,7 @@ async fn nested_native_codex_reports_cannot_replace_the_foreground_conversation(
                     })),
                     ..FaultHooks::default()
                 },
-                ..SupervisorSeams::default()
+                ..scopeless_seams()
             },
         ),
     )
@@ -1725,7 +1725,7 @@ async fn nested_native_codex_reports_cannot_replace_the_foreground_conversation(
         state.path(),
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
-        codex_seams(&fixture, SupervisorSeams::default()),
+        codex_seams(&fixture, scopeless_seams()),
     )
     .await
     .unwrap();

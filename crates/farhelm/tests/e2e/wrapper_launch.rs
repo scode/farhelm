@@ -597,7 +597,7 @@ async fn a_structured_agent_wrapper_forwards_start_resume_and_environment() {
             ],
             launch_shell: Some(shell),
             scopes: Arc::new(farhelm_supervisor::scope::ScopeManager::disabled()),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;

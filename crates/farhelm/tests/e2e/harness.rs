@@ -628,8 +628,8 @@ pub(crate) struct SupervisorProcess {
 /// Start a real `farhelm supervisor run` on a fresh state directory and
 /// wait for its socket path to appear.
 ///
-/// The bare command, as every shipped launch runs it, so its sessions run in
-/// terminal hosts.
+/// The command every shipped launch runs, except that its launches get no
+/// systemd scopes (see [`NO_SCOPES`]), so its sessions run in terminal hosts.
 ///
 /// This establishes that startup has published the path, not that a peer
 /// can connect or that later initialization is finished. Call
@@ -677,7 +677,8 @@ pub(crate) async fn supervisor_process_with_env_removed(
 /// client straight into `handle_connection` and never runs `serve`, which
 /// is where the startup sweeps live. This spawns the real
 /// `supervisor run` CLI, so what runs over the planted state is the
-/// production startup path, byte for byte.
+/// production startup path, except that its launches get no systemd scopes
+/// (see [`NO_SCOPES`]).
 pub(crate) async fn supervisor_process_on_state(
     state: farhelm_teststate::TestDir,
     env: impl IntoIterator<Item = (&'static str, std::ffi::OsString)>,
@@ -685,9 +686,19 @@ pub(crate) async fn supervisor_process_on_state(
     spawn_supervisor_process(state, env, std::iter::empty()).await
 }
 
-/// Shared spawn path for every real-process supervisor fixture: removals
-/// before explicit fixture values, so test-owned configuration wins without
-/// changing the test process's environment or runtime substrate.
+/// The variable that makes a debug-build `farhelm supervisor run` launch
+/// without systemd scopes when it is `1` (R-S4XJZ).
+///
+/// Every supervisor process these fixtures start gets it, for the reason
+/// [`scopeless_seams`] gives for the supervisors inside the test process. A
+/// test about scopes on a real supervisor process passes `0` instead, as
+/// `the_scope_opt_out_reaches_a_real_supervisor_process` does.
+pub(crate) const NO_SCOPES: &str = "FARHELM_TEST_NO_SCOPES";
+
+/// Shared spawn path for every real-process supervisor fixture: the scope
+/// opt-out ([`NO_SCOPES`]), then removals, then explicit fixture values, so
+/// test-owned configuration wins without changing the test process's
+/// environment or runtime substrate.
 async fn spawn_supervisor_process(
     state: farhelm_teststate::TestDir,
     env: impl IntoIterator<Item = (&'static str, std::ffi::OsString)>,
@@ -696,7 +707,8 @@ async fn spawn_supervisor_process(
     let mut command = tokio::process::Command::new(farhelm_bin());
     command
         .args(["supervisor", "run", "--state-dir"])
-        .arg(state.path());
+        .arg(state.path())
+        .env(NO_SCOPES, "1");
     isolate_codex_home(&mut command, state.path());
     for key in removed {
         command.env_remove(key);
@@ -1431,9 +1443,9 @@ pub(crate) async fn terminal_text_at(state_dir: &std::path::Path, session_id: &s
 /// # Why a post-exec marker and not a live terminal
 ///
 /// A launch is a chain: the host runs a login shell, the shell runs the
-/// transient cgroup scope wrapper (`systemd-run --user --scope`, wherever a
-/// systemd user manager exists), the wrapper `exec`s farhelm's launch shim,
-/// and the shim `exec`s the agent. Every link before the last one holds a
+/// transient cgroup scope wrapper (`systemd-run --user --scope`, when the
+/// test turned scopes on), the wrapper `exec`s farhelm's launch shim, and
+/// the shim `exec`s the agent. Every link before the last one holds a
 /// LIVE terminal, so "the terminal exists" and even "the session lists as
 /// live" are satisfied by a launch that is about to die without ever having
 /// run an agent. Only a post-exec write proves the chain completed. On
@@ -1868,37 +1880,37 @@ pub(crate) async fn harness() -> Harness {
     harness_with_timeouts(SupervisorTimeouts::default()).await
 }
 
-/// A supervisor on `state_dir`, with default timeouts and seams and the
-/// built `farhelm` as its launch shim, outside any [`Harness`]: for a test
-/// that starts a supervisor again on a harness's state directory.
+/// A supervisor on `state_dir`, with default timeouts, [`scopeless_seams`]
+/// and the built `farhelm` as its launch shim, outside any [`Harness`]: for a
+/// test that starts a supervisor again on a harness's state directory.
 pub(crate) async fn supervisor_on(state_dir: &std::path::Path) -> anyhow::Result<Arc<Supervisor>> {
     new_supervisor(
         state_dir,
         farhelm_bin().into(),
         SupervisorTimeouts::default(),
-        SupervisorSeams::default(),
+        scopeless_seams(),
     )
     .await
 }
 
-/// Default seams with the user manager turned off
-/// (`ScopeManager::disabled`), for a test that restarts a supervisor on one
-/// state directory and has nothing to say about launch scopes.
+/// Default seams with systemd scopes turned off (`ScopeManager::disabled`):
+/// what every test uses that has nothing to say about launch scopes, and
+/// what [`harness`] and its siblings start from.
 ///
-/// On the default seams such a test passes or fails on the host's systemd.
-/// The first supervisor records a scoped launch, and the restarted one gets
-/// a fresh manager whose first probe can run out its 15-second bound on a
-/// loaded runner. A later Delete then refuses the recorded scope it cannot
-/// check, as it must (R-TMNM3, R-A2RY0). A create retry asks
-/// the same manager whether the reserved launch's scope exists. This
-/// failed `create_idempotency` on loaded Tensorlake shards and
-/// `containerized_sessions` in a release gate (FLAKES_ARCHIVE.md, 2026-11-09 and
-/// 2026-11-17). A disabled manager never asks systemd and never records a
-/// scoped launch, so teardown takes the process-tree sweep and a retry
-/// relies on its host and sentinel evidence. Every supervisor the test
-/// builds on the directory must use it, not only the first.
+/// On the shipped seams such a test passes or fails on the machine's one
+/// systemd user manager, which every agent and test here shares. When that
+/// stays silent past the probe's 15 seconds, a create, Restart or tab open is
+/// refused (R-CEY1Z), and so is the Delete of a session whose recorded scope
+/// cannot be checked (R-TMNM3, R-A2RY0). That failed `create_idempotency`
+/// on loaded Tensorlake shards and `containerized_sessions` in a release
+/// gate (FLAKES_ARCHIVE.md, 2026-11-09 and 2026-11-17). A disabled manager
+/// never asks systemd and never records a scoped launch, so teardown takes
+/// the process-tree sweep and a retried create relies on its host and
+/// sentinel evidence, all of it as on macOS. Every supervisor a test builds
+/// on one state directory must use it, not only the first.
 ///
-/// Tests about the scope path itself use [`probed_scope_manager`] instead.
+/// Tests about the scope path itself use [`probed_scope_manager`] instead,
+/// which keeps what ships on Linux covered.
 pub(crate) fn scopeless_seams() -> SupervisorSeams {
     SupervisorSeams {
         scopes: Arc::new(farhelm_supervisor::scope::ScopeManager::disabled()),
@@ -2053,7 +2065,7 @@ pub(crate) async fn end_agent_terminal(
 /// never mutate the process environment, and a per-process knob would be
 /// shared by every concurrently-running harness in the binary anyway.
 pub(crate) async fn harness_with_timeouts(timeouts: SupervisorTimeouts) -> Harness {
-    harness_with_seams(timeouts, SupervisorSeams::default()).await
+    harness_with_seams(timeouts, scopeless_seams()).await
 }
 
 /// Like [`harness_with_timeouts`], but with the supervisor's injection
@@ -2780,23 +2792,20 @@ pub(crate) async fn wait_for_pid_file(path: &std::path::Path, secs: u64) -> u32 
 /// independent probes of the same host property: this one, and a second
 /// one the supervisor under test would lazily run on ITS OWN manager at
 /// first launch (`core.rs`'s `scope_selected`, via
-/// `scope::ScopeManager::available`). Each probe retries a real
-/// `systemd-run`/`systemctl` round trip inside a shared 15s budget and then
-/// caches whatever verdict it saw FOREVER in a `OnceCell` — cheap
-/// insurance against repeating the experiment, but it also means two
-/// probes racing a loaded user manager can durably disagree: one sees the
-/// manager answer in time, the other times out and caches "unavailable"
-/// forever. A test whose setup assertion required "this launch was
-/// scoped" would then flake — not because scoping was broken, but because
-/// the test's own precondition check and the supervisor's lazy probe asked
-/// the same question twice and kept two different answers. (Flaked for
-/// real in CI on 2026-08-03.)
+/// `scope::ScopeManager::require`). Each probe retries a real
+/// `systemd-run`/`systemctl` round trip inside a shared 15s budget, so two
+/// probes racing a loaded user manager can disagree: one sees the manager
+/// answer in time, the other times out and refuses the launch. The test
+/// would then flake — not because scoping was broken, but because its own
+/// precondition check and the supervisor's lazy probe asked the same
+/// question twice and got two different answers. (Flaked for real in CI on
+/// 2026-08-03, when such a launch still ran unscoped.)
 ///
 /// Handing back the same `Arc<ScopeManager>` this function already probed,
 /// for injection into a supervisor's seams, collapses the two probes into
-/// one verdict: whichever supervisor is built with THIS `Arc` gets an
-/// `OnceCell` that arrives pre-populated, so any of its calls that reach
-/// the manager — `available` (which `scope_selected` reads at launch),
+/// one verdict: whichever supervisor is built with THIS `Arc` gets a cached
+/// "usable" that is never taken back, so any of its calls that reach
+/// the manager — `require` (which `scope_selected` reads at launch),
 /// but equally `exists`/`kill` (which the stop path's `kill_scope` reads,
 /// see sweep.rs) — can only ever agree with what this function saw, never
 /// re-probe and never re-race. The one probe still runs through the
@@ -2847,9 +2856,9 @@ pub(crate) async fn probe_scope_manager(
         return Some(scopes);
     }
     eprintln!(
-        "SKIPPED {test}: this host has no usable systemd user manager, so the cgroup path \
-         (PLAN_M3.md item 10) cannot be exercised here; the fallback path is what runs and \
-         is proved by the rest of this suite"
+        "SKIPPED {test}: this host has no usable systemd user manager, so nothing here covers \
+         running a session in a systemd scope (PLAN_M3.md item 10), which is the only way \
+         Farhelm runs one on Linux; the rest of this suite runs with scopes turned off"
     );
     None
 }

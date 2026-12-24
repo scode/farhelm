@@ -52,7 +52,7 @@ impl PodmanFixture {
                 SupervisorTimeouts::default(),
                 SupervisorSeams {
                     scopes,
-                    ..SupervisorSeams::default()
+                    ..scopeless_seams()
                 },
             )
             .await,

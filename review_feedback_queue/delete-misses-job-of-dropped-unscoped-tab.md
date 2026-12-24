@@ -5,8 +5,8 @@ Reviewed commit: 4e37eb7dfda23b360aa77897bab84c00336c7631
 ## TLDR
 
 On Linux, a server started in the background from a shell tab can survive deleting its session, and the delete reports
-success. It takes a session whose agent is contained by systemd, a tab that was opened while systemd did not answer, and
-that tab's shell ending while the supervisor was down.
+success. It takes a session whose agent is contained by systemd, a tab that an earlier release opened while systemd did
+not answer, and that tab's shell ending while the supervisor was down.
 
 ## Details
 
@@ -22,6 +22,9 @@ Coverage check when recorded: R-V41AF's accepted gap is limited to sessions move
 accepts an untracked process after "a crash and a failed systemd probe", but an ordinary supervisor restart is not a
 crash. TODO.md's "Require a systemd user manager on Linux, with no fallback" would remove the mix of scoped and unscoped
 launches this needs and lists a sibling case, but it is under "Maybe later", not Planned.
+
+Plan `require-systemd-linux` has since made that change: a tab on Linux now opens in a scope or not at all. What is left
+is a tab an earlier release opened without one, which keeps running across the update.
 
 Paths are under `crates/farhelm-supervisor/src`. The defect spans `adopt_tab_hosts` (`service/core/host_tabs.rs:1604`),
 `service/core/host_reclaim.rs` and `delete_scope_selection` in `service/core.rs`.
@@ -62,6 +65,3 @@ Possible cover: R-V41AF's accepted gap concerns only sessions moved out of an ol
 this. R-XJFA6 (CONTRACT/durability-and-upgrades.md) accepts an untracked process after 'a crash and a failed systemd
 probe'; an ordinary supervisor restart is not a crash, so it does not appear to cover this, but the maintainer may read
 it that way.
-
-TODO.md's "Require a systemd user manager on Linux, with no fallback" would make a tab open fail visibly instead of
-starting unscoped, which removes the premise.

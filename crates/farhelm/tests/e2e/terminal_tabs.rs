@@ -29,7 +29,7 @@ async fn harness_with_shell(shell: &str) -> Harness {
         SupervisorTimeouts::default(),
         SupervisorSeams {
             launch_shell: Some(shell.to_string()),
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await
@@ -81,7 +81,7 @@ impl Drop for DeniedDirectory {
 pub(crate) async fn harness_counting_host_starts() -> (Harness, Arc<AtomicUsize>) {
     let starts = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&starts);
-    let mut seams = SupervisorSeams::default();
+    let mut seams = scopeless_seams();
     seams.faults.host_start_interrupt = Some(Arc::new(move || {
         count.fetch_add(1, Ordering::Relaxed);
         Ok(())
@@ -151,7 +151,7 @@ async fn agent_restores_session_directory_but_tab_keeps_startup_cd() {
         SupervisorSeams {
             launch_shell: Some("/bin/bash".into()),
             launch_env: vec![("HOME".into(), home.path().to_str().unwrap().into())],
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;
@@ -1572,7 +1572,7 @@ async fn an_rc_file_change_between_two_tab_opens_reaches_the_second_tab() {
                     home.path().join(".shinit").to_string_lossy().into_owned(),
                 ),
             ],
-            ..SupervisorSeams::default()
+            ..scopeless_seams()
         },
     )
     .await;

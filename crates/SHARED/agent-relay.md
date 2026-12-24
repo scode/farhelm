@@ -193,9 +193,9 @@ The relay's failure vocabulary is two kinds, split by whether a retry is free. `
 holding the request: no helm is connected to the host, its connection died before or during the request, the request
 could not be delivered onto that connection at all, or the helm itself is not in a state to answer (still starting up,
 shutting down, or serving a connection with no fleet behind it). A target host's supervisor also answers with it when it
-refuses before doing anything because every management slot is taken or, for a Restart, because a Linux host's systemd
-user manager is not usable. The helm passes that on. For a mutating verb, a connection lost after the request was queued
-is `Timeout` instead (R-66SF7).
+refuses before doing anything because every management slot is taken or, for a Restart or a new create, because a Linux
+host's systemd user manager is not usable. The helm passes that on. For a mutating verb, a connection lost after the
+request was queued is `Timeout` instead (R-66SF7).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/agent_relay.rs::a_request_with_no_helm_link_is_refused_as_no_helm_connected,

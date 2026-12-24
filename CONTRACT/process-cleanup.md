@@ -29,11 +29,12 @@ directory has vanished (R-2S528).
 - R-2S528: If the working directory vanished since creation, Restart and opening a tab fail with an error naming it; the
   session remains and Delete still works.
 
-**Scoped launches (Linux with a usable user manager)**
+**Scoped launches (Linux)**
 
-- R-CEY1Z: On Linux, Restart checks for a usable systemd user manager before it stops anything. When the check finds
-  none, Restart is refused visibly and the agent, its terminal and its tabs keep running; a manager that fails after
-  that check can still leave the session stopped (detail).
+- R-CEY1Z: On Linux, every session launch, Restart and terminal tab runs in its own systemd scope, with no fallback.
+  When Farhelm's check finds no usable user manager, the action is refused visibly, with nothing started and nothing
+  stopped; a manager that fails after that check can still leave a session stopped or showing the error, or a new tab
+  closing by itself (detail).
 - R-YQ043: For a launch or tab in a systemd scope, cleanup trusts the scope instead of scanning every process; a program
   that moved itself out of the scope, or carries the session's marker without ever having been in it, survives.
 - R-V41AF: The machine-wide sweep is omitted only when every listed containment condition holds; Delete with incomplete
@@ -41,7 +42,7 @@ directory has vanished (R-2S528).
 - R-WYGMZ: Jobs a user-run tmux moves outside the session's scopes may survive Stop, Restart, Replace, Delete or tab
   close; the tmux server inside the scope still ends.
 
-**Unscoped launches (macOS, or Linux with no usable user manager)**
+**Unscoped launches (macOS, and Linux sessions from earlier releases)**
 
 - R-VWAAM: Without a scope, cleanup covers only processes still descended from the session's terminal (for a directly
   integrated agent, its agent host's child) or whose environment marker Farhelm can still read.
@@ -49,7 +50,7 @@ directory has vanished (R-2S528).
   Delete (examples in detail).
 - R-3MGAF: Without a cgroup, a create retried after a supervisor crash that also lost the terminal may launch again
   while the first attempt's detached processes run on.
-- R-MMTRR: The limits of hosts without a usable scope are accepted limits, not defects to engineer around.
+- R-MMTRR: The limits of unscoped launches and tabs are accepted limits, not defects to engineer around.
 - R-CWRRM: Detached services started by shell initialization before the agent launches are outside the agent's cleanup
   guarantee.
 
@@ -80,8 +81,7 @@ directory has vanished (R-2S528).
 - R-TMNM3: Cleanup counts as confirmed only under every mechanism used: a scoped launch or tab needs its scope confirmed
   gone even if the sweep found nothing (accepted gap in detail: some sessions from earlier releases), and an
   unexaminable process counts as unconfirmed.
-- R-M2CHK: Processes Farhelm has no way to identify on hosts without a usable user manager do not make an operation
-  fail.
+- R-M2CHK: Processes Farhelm has no way to identify from an unscoped launch or tab do not make an operation fail.
 - R-WJ1HG: If Podman cannot confirm a container stopped, process cleanup decides; Stop, Restart and tab close notify,
   and Delete warns in its reply unless it destroys the environment.
 
@@ -157,16 +157,25 @@ test:crates/farhelm/tests/e2e/terminal_tabs.rs::opening_a_tab_after_the_working_
 ### R-CEY1Z: Linux sessions need a systemd user manager
 
 A Linux host whose systemd user manager is missing, hung or broken is a broken host, like one with a full disk. A failed
-check of the manager is never final: the next Restart checks again. Restart checks before it stops the running agent,
-even when an earlier check found the manager usable. A manager that fails between that check and the new launch can
-still leave the session stopped, with the failure shown. A session that an earlier release started without a scope keeps
-running under the limits of unscoped launches until it is restarted. macOS has no scopes and is not affected.
+check of the manager is never final: the next launch, Restart or tab open checks again. Restart checks before it stops
+the running agent, and a tab open before it starts anything, even when an earlier check found the manager usable. A
+manager that fails between that check and the new launch can still leave the session stopped, with the failure shown, or
+a new tab closing by itself. A new session does not check a manager found usable earlier: one that has failed since is
+noticed only when the scope cannot be made, so the session can be left showing that error. Sessions and tabs that an
+earlier release started without a scope keep running under the limits of unscoped launches until they are restarted or
+closed. macOS has no scopes and is not affected.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::a_terminal_agents_restart_is_refused_before_the_stop_without_a_user_manager,
 test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::a_direct_agents_restart_is_refused_before_the_stop_without_a_user_manager,
 test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::a_restart_of_a_session_whose_id_cannot_name_a_scope_is_refused,
 test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::a_restart_on_a_platform_without_scopes_needs_no_user_manager,
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::a_create_is_refused_with_nothing_left_without_a_user_manager,
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::the_manager_check_of_a_create_yields_to_a_replay_and_to_the_seal,
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::a_tab_is_refused_with_nothing_started_without_a_user_manager,
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::a_session_whose_id_cannot_name_a_scope_starts_nothing,
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::a_platform_without_scopes_starts_sessions_and_tabs_unscoped,
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::an_unscoped_session_from_an_earlier_release_restarts_into_a_scope,
 review
 
 ### R-YQ043: Scope-only cleanup and what it lets go
@@ -224,8 +233,8 @@ test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_scoped_stop_leaves_jobs_in
 
 ### R-VWAAM: Unscoped cleanup reaches what Farhelm can still identify
 
-Unscoped covers macOS and a Linux launch made while no usable systemd user manager answered. There is no cgroup to
-contain a detached descendant there. A server that stays in the foreground under the agent remains in the terminal's
+Unscoped covers macOS and, on Linux, a launch or tab that an earlier release started without a scope. There is no cgroup
+to contain a detached descendant there. A server that stays in the foreground under the agent remains in the terminal's
 process tree and is still reaped. The same limit applies to a terminal tab's processes when the tab is closed, reaped or
 deleted. A directly integrated agent has no terminal; its agent host's child plays that part, and its tree is reached
 from that child as the supervisor pinned it (`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-KQHJK), with or
@@ -251,15 +260,17 @@ the terminal's tree nothing claims it. Only cgroup containment closes this; the 
 
 enforced_by: review
 
-### R-3MGAF: A retried create on an unscoped host
+### R-3MGAF: A retried create of an unscoped launch
 
-With no cgroup to consult, the retry cannot see the first attempt's detached processes.
+With no cgroup to consult, the retry cannot see the first attempt's detached processes. On Linux this is left only for a
+create an earlier release started without a scope.
 
 enforced_by: review
 
 ### R-MMTRR: Unscoped limits are accepted
 
-The limits of R-VWAAM, R-EWWP0 and R-3MGAF belong to macOS and to Linux without a usable systemd user manager.
+The limits of R-VWAAM, R-EWWP0 and R-3MGAF belong to macOS and to what an earlier release started without a scope on
+Linux.
 
 Why: macOS offers no cgroup equivalent that an unprivileged process can use.
 
@@ -346,8 +357,8 @@ A create that lost to a Delete has no session to keep; its error names what was 
 was the first in a new sandbox or container, the helm may still discard that environment, and the kept session with it
 (R-DS5H8, R-RQ73C).
 
-Exceptions: the accepted limits of hosts without a usable user manager (R-M2CHK), the accepted gap in R-TMNM3, and
-coinciding rare faults and exactly timed crashes (R-XJFA6, in the durability part).
+Exceptions: the accepted limits of unscoped launches and tabs (R-M2CHK), the accepted gap in R-TMNM3, and coinciding
+rare faults and exactly timed crashes (R-XJFA6, in the durability part).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_create_whose_host_never_started_keeps_its_session_when_its_sweep_cannot_confirm,
@@ -400,8 +411,7 @@ Agents and tabs run without `TMUX`, so a plain `tmux` there reaches the user's o
 One the agent started first ends with the agent's processes (Stop, Restart, Replace, Delete); one a terminal tab started
 first ends with that tab (closing it, Stop, or Delete), as the session-view part describes. It ends along with
 everything later run in it or through it, including windows and work the user started in it from outside Farhelm (for
-example over an SSH login), within this part's cleanup limits, including those of hosts without a usable systemd user
-manager.
+example over an SSH login), within this part's cleanup limits, including those of unscoped launches and tabs.
 
 enforced_by: review
 

@@ -3639,6 +3639,15 @@ impl Supervisor {
             .into());
         }
 
+        // `check_restart_scope` has found a usable manager, so this does not
+        // fail; if it did, the session would keep its previous run.
+        let scoped = match self.scope_selected(&id).await {
+            Ok(scoped) => scoped,
+            Err(refusal) => {
+                self.reopen_previous_runtime(entry, None).await;
+                return Err(refusal.into());
+            }
+        };
         // Even submitting the identical launch clears the saved choices.
         let claim = self
             .store
@@ -3648,7 +3657,7 @@ impl Supervisor {
                     captured_conversation: snapshot.captured_conversation.clone(),
                     capture_ownership_version: snapshot.capture_ownership_version,
                 },
-                self.scope_selected(&id).await,
+                scoped,
                 false,
                 Some(crate::store::TerminalKind::AgentHost),
                 restart_with.as_ref(),

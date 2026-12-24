@@ -403,11 +403,13 @@ that has no drift profile.
 
 ## Prerequisites
 
-The `browser_opener` and `credential_delivery` cases need no login. Cases that spend model turns use your existing
-vendor credentials. You do not need to set up any agent's hooks first. The runner handles updates and each case handles
-hook setup as described above. A login refusal in `credential_delivery` is a failure since the case needs no login. An
-agent running this suite reports a missing required login as COULD NOT RUN. It reports an UPGRADE FAILED line with the
-agent and the updater's reason. The rules in `.agents/real-agent-tui.md` apply.
+Every case launches sessions the way a shipped Farhelm does, so the account needs a working systemd user manager.
+Without one each launch is refused with the reason, and the case fails unless it reports COULD NOT RUN itself. The
+`browser_opener` and `credential_delivery` cases need no login. Cases that spend model turns use your existing vendor
+credentials. You do not need to set up any agent's hooks first. The runner handles updates and each case handles hook
+setup as described above. A login refusal in `credential_delivery` is a failure since the case needs no login. An agent
+running this suite reports a missing required login as COULD NOT RUN. It reports an UPGRADE FAILED line with the agent
+and the updater's reason. The rules in `.agents/real-agent-tui.md` apply.
 
 ## Reading the result
 

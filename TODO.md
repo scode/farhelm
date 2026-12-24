@@ -412,37 +412,14 @@ are not.
   protection checks, and where (the website build, a check against the live site, an alert to the maintainer), is to be
   decided when the entry is planned.
 
-- **Require a systemd user manager on Linux, with no fallback.** Decided 2026-10-02: on Linux, a usable `systemd --user`
-  is simply required, and Farhelm has no fallback for working without one; macOS has no systemd and keeps the portable
-  process sweep. A Linux host whose user manager is missing, hung or broken is a broken host, like one with an I/O error
-  or a full disk, not a mode Farhelm adapts to. What is left is the implementation, not the decision.
-
-  Today there are two fallbacks. A Linux supervisor that finds no usable user manager uses the same sweep macOS uses,
-  with the weaker cleanup guarantee R-VWAAM and R-EWWP0 describe; a definite "no usable manager" answer is cached for
-  the supervisor's lifetime, while a probe that times out is retried a minute later. And since #1279, a launch that
-  meets a slow user manager still starts, just without a scope, so that session relies on the sweep for good while later
-  launches check again. Both go. A launch or tab open on Linux that cannot get its scope fails visibly instead of
-  starting unscoped, and a supervisor that once found the manager unusable checks again rather than keeping that
-  verdict. The code saving is small, since the sweep itself is shared with macOS and only the `/proc` reader is
-  Linux-specific. The real gain is that a Linux host stops flip-flopping between systemd and no systemd: scope use is
-  decided per launch and per tab against a cached verdict, so one session can mix scoped and unscoped processes, and a
-  stale "no usable manager" verdict can make cleanup skip a scope that does exist. That mixing breeds edge cases like
-  this one, found in review-feedback triage on 2026-10-02 and folded into this entry rather than fixed separately:
-  - Delete skips a tab's scope (`delete-skips-scoped-tab-on-stale-verdict.md`). An agent launched without a scope
-    because systemd was briefly unreachable, a terminal tab later opened inside one, and a supervisor whose first
-    systemd check after a restart failed: Delete then never checks the tab's scope and reports success, and a process
-    the sweep cannot see (such as an `ssh-agent` started by the tab's shell startup files) outlives the session with
-    nothing left that can find it.
-
-  When executing, check that this case is actually gone.
-
-  Once the fallback is gone, also assess what the process sweep still has to do on Linux (to look into, not decided,
-  2026-10-05). With every launch and tab in a scope, the walk from the process numbers of a session's terminals (their
-  hosts' children) has no Linux reason left, since its stated purpose is hosts without tab scopes, and dropping it there
-  removes the short process-number reuse race R-AZJV7 currently accepts as an interim measure. Whether the
-  environment-marker sweep should stay as a backstop, for processes that left the scope but kept the session marker (an
-  agent running `systemd-run --user --scope`, say), is part of the assessment. Plan:
-  `plans/queue/require-systemd-linux.md`.
+- **Decide what the process sweep still has to do on Linux.** Every new launch, Restart and terminal tab on Linux runs
+  in its own systemd scope. The walk down from the process numbers of a session's terminals has one job left there:
+  sessions and tabs an earlier release started without a scope, until they are restarted or closed. Decide when it can
+  go, which would also remove on Linux the short process-number reuse race R-AZJV7 accepts for now. Decide too whether
+  the environment-marker sweep stays as a backstop for a process that left the scope but kept the session marker (an
+  agent running `systemd-run --user --scope`, say). R-YQ043 already accepts that such a process can survive when the
+  scope is confirmed gone, so the sweep is no dependable backstop today. Settle it together with what process cleanup
+  promises on macOS. From plan `require-systemd-linux`.
 
 - **Decide what process cleanup promises on macOS.** macOS offers Farhelm no equivalent of a cgroup scope. launchd
   tracks a job by its process group, which `setsid` escapes, and the kernel's coalitions, the closest analogue, are as

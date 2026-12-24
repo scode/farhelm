@@ -40,8 +40,8 @@ terminal-core part; process cleanup in general is the process-cleanup part.
   about a minute apart; a user's close that fails while the shell still runs is reported and retried only by the user.
 - R-BV9CM: A tab close's retry lives only while the supervisor runs; after a supervisor restart, what remains is left to
   the session's Delete (accepted).
-- R-SQN98: Beyond R-MP3CE and R-YQ043, tab close follows the cleanup policy: systemd scopes on Linux with a usable user
-  manager; without one, and for programs that ignore SIGHUP, cheap sanity checks only.
+- R-SQN98: Beyond R-MP3CE and R-YQ043, tab close follows the cleanup policy: systemd scopes on Linux; for tabs without a
+  scope, and for programs that ignore SIGHUP, cheap sanity checks only.
 
 **The tab strip**
 
@@ -154,9 +154,9 @@ agent outside its cleanup guarantee (R-CWRRM), though cleanup may still reach on
 tree. The agent's launch has normally already run the same startup files, so a tab usually finds such a service running
 and only reuses it; a shared service dies with a tab only when the tab's startup files are the first to start it.
 
-Residuals: tab-started processes have the same residuals as the agent's processes: in a scope, R-YQ043 and R-WYGMZ; on
-hosts without a usable systemd user manager, R-VWAAM and R-EWWP0; and for an unscoped tab, a detached tab-started
-process whose environment is unreadable escapes the sweep.
+Residuals: tab-started processes have the same residuals as the agent's processes: in a scope, R-YQ043 and R-WYGMZ; for
+an unscoped tab, R-VWAAM and R-EWWP0, so a detached tab-started process whose environment is unreadable escapes the
+sweep.
 
 Why: the tab shell is itself what closing the tab promises to kill, and a tab has nothing that could run after its
 shell's initialization to apply containment later.
@@ -232,9 +232,9 @@ enforced_by: review
 
 ### R-SQN98: Tab close follows the cleanup policy
 
-On Linux with a usable systemd user manager, Farhelm relies on systemd scopes to end a session's and a tab's processes;
-without one, and for programs that ignore SIGHUP when their terminal host is killed, Farhelm applies cheap sanity checks
-only and adds no significant complexity.
+On Linux, Farhelm relies on systemd scopes to end a session's and a tab's processes; without a scope (macOS, and tabs an
+earlier release opened without one), and for programs that ignore SIGHUP when their terminal host is killed, Farhelm
+applies cheap sanity checks only and adds no significant complexity.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::closing_a_tab_kills_an_environment_scrubbed_double_fork_through_its_scope,

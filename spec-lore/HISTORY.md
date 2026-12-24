@@ -556,6 +556,14 @@ retired: R-CVE73
   systemd user manager. Restart had stopped the agent and then started the new one without a scope. The maintainer
   counts such a host as broken, not as a mode to adapt to, so there is no standing warning about it either: the refusal
   is where the user meets it. Same source.
+- 2026-12-23 (R-CEY1Z, R-FNKWQ, R-5TGQN): decided that new sessions and terminal tabs on Linux are refused in the same
+  way, which ends the last way to start anything there without a scope. Starting the supervisor by hand no longer helps
+  on a host without a user manager, so R-FNKWQ stops promising a working host there, and setup, which used to send the
+  user down that path (R-5TGQN), says what to fix instead. Same source.
+- 2026-12-23 (R-VWAAM, R-3MGAF, R-MMTRR, R-A2RY0, R-M2CHK, R-XEDC6, R-SQN98, R-1S92G): "unscoped" on Linux now means
+  only what an earlier release started without a scope. The limits themselves, and the earlier confirmations that accept
+  them, stand; what this replaces is that they also covered new launches and tabs on a Linux host without a usable user
+  manager. Same source.
 
 ## Security
 

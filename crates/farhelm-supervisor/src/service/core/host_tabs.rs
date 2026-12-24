@@ -7,9 +7,8 @@
 //!
 //! A host whose child is today's tab chain (the forwarder, then
 //! `farhelm internal tab-shell`, which enters the session's directory and
-//! execs the user's login shell), inside the tab's own scope when there is a
-//! user manager; its environment is
-//! a host child's (`host_launch::host_child_env`: the supervisor's
+//! execs the user's login shell), inside the tab's own scope on Linux; its
+//! environment is a host child's (`host_launch::host_child_env`: the supervisor's
 //! environment with Farhelm's terminal variables), with the tab's markers
 //! and credential, which reach the child only. The host itself
 //! carries none, so no marker sweep ever ends it.
@@ -458,7 +457,8 @@ impl Supervisor {
     ) -> Result<TabInfo, RequestError> {
         let session_id = entry.info.id.as_str();
         let tab_id = uuid::Uuid::new_v4().to_string();
-        let (scope_prefix, _unit) = self.tab_scope_prefix(session_id, &tab_id).await;
+        // Before anything starts: without a scope there is no tab (R-CEY1Z).
+        let scope_prefix = self.tab_scope_prefix(session_id, &tab_id).await?;
         let scoped = !scope_prefix.is_empty();
         let env = self.tab_environment(session_id, session_token, &tab_id);
         let (argv, shell) = self.tab_command(cwd, scope_prefix).await;

@@ -43,14 +43,14 @@ the environment Delete's lock order, and what is left of the retired supervisor-
 
 - R-90NVW: The cgroup targets accidental daemonization: descendants that double-fork and exec away their environment
   marker.
-- R-8QR2Y: On Linux each launch runs in its own generation-named systemd scope when a functional user manager is proven
-  by a real transient-scope probe via absolute paths.
+- R-8QR2Y: On Linux each launch runs in its own generation-named systemd scope, once a real transient-scope probe via
+  absolute paths has proven the user manager; without that proof it is refused.
 - R-Q7DTB: Whether a launch selected a scope is stored durably as a boolean; the unit name is re-derived from session ID
   and generation at every use, never stored.
 - R-00GZB: Stop kills through the scope first: SIGTERM, the sweep's grace, SIGKILL, then confirms the unit was actually
   collected.
-- R-YR8KD: The manager probe is cached, except that a timed-out one (15 s overall, 5 s per query) is no answer, Restart
-  asks again after any negative, and teardown with scope evidence, and every Delete, after a definite one.
+- R-YR8KD: A usable manager is cached; a negative or timed-out probe (15 s overall, 5 s per query) never is for a
+  launch, Restart or tab open, which probes again; teardown follows R-EJ80N after a time-out.
 - R-JYC0E: Without scope-only conditions the portable sweep runs unchanged; a named scope must be seen live before
   signalling and confirmed collected after, else the sweep stays.
 - R-HBEHS: Scope-name provenance and containment completeness are separate: an absent guessed name proves nothing, and
@@ -185,7 +185,7 @@ test:crates/farhelm-supervisor/src/procs.rs::a_marker_on_the_command_line_never_
 
 ### R-W3ZFV: The macOS platform-binary residual
 
-Beyond R-VWAAM (processes whose environment the system withholds can survive on unscoped hosts): macOS 26 and later
+Beyond R-VWAAM (processes whose environment the system withholds can survive on unscoped launches): macOS 26 and later
 withhold the environment region of `KERN_PROCARGS2` for Apple platform binaries even from a same-uid parent (observed on
 real hardware, pinned by a macOS-only test). A reparented descendant exec'd into `/bin/sh` or another platform binary
 therefore escapes the marker scan on macOS; the PPID closure still reaps it while it remains in the terminal's tree.
@@ -223,8 +223,8 @@ test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_scope_launched_stop_kills_
 Beyond R-YQ043 (cleanup trusts the systemd scope of a scoped launch or tab): `systemd-run --user --scope` cgroup scopes
 provide containment on Linux. A functional systemd user manager is established by actually running a trivial transient
 scope and then showing, killing and confirming the collection of it (not by `which`), through absolute binary paths.
-Where such a manager exists, each launch is wrapped in its own generation-named scope. The wrapper execs in place, so
-the terminal's process tree, exit codes and liveness checks see exactly the unwrapped shape.
+Each launch is wrapped in its own generation-named scope. The wrapper execs in place, so the terminal's process tree,
+exit codes and liveness checks see exactly the unwrapped shape.
 
 Why: absolute paths keep a login shell's `$PATH` from substituting what the probe approved.
 
@@ -255,14 +255,10 @@ test:crates/farhelm-supervisor/src/service/sweep.rs::a_failed_kill_exit_status_i
 
 ### R-YR8KD: Caching the manager probe
 
-The user manager is probed once and the answer cached, with three exceptions. A probe that runs out of time (15 seconds
-overall, 5 per query) is not an answer: a create or tab open that meets one runs without its own scope, and the first
-create, tab open or teardown at least a minute later probes again (teardown meanwhile follows R-EJ80N). A definite
-negative stays cached for creates and tab opens, but teardown probes again after it each time it holds evidence of a
-scope (a unit its durable row says was scoped, or a tab whose host's tag records that it was opened in a scope), and
-always for Delete. Restart probes again after any negative, however recent, and is refused if there is still no usable
-manager (R-CEY1Z). It also asks a manager believed usable one question before it stops anything, since the cached answer
-outlives the manager. Callers that arrive while a probe runs share its answer.
+A usable answer is cached for the supervisor's life. After any other answer, every launch, Restart and tab open probes
+again, sharing a probe already running. Teardown probes again after a definite negative when it holds evidence of a
+scope, and always for Delete, and waits a minute after a time-out (R-EJ80N). Restart and a tab open also ask a manager
+believed usable one question before they stop or start anything, since the cached answer outlives the manager.
 
 Why: a busy manager is not an absent one.
 
@@ -275,6 +271,7 @@ test:crates/farhelm-supervisor/src/scope.rs::a_new_timeout_restarts_teardowns_wa
 test:crates/farhelm-supervisor/src/scope.rs::overlapping_teardowns_share_a_probe_but_not_a_cancelled_one,
 test:crates/farhelm-supervisor/src/scope.rs::a_start_reprobes_any_negative_at_once_and_teardown_shares_the_answer,
 test:crates/farhelm-supervisor/src/scope.rs::one_question_finds_a_manager_that_died_after_its_probe,
+test:crates/farhelm-supervisor/src/service/core/tests/user_manager.rs::a_create_and_a_tab_open_that_overlap_share_one_check,
 test:crates/farhelm-supervisor/src/service/sweep.rs::a_recorded_scope_reprobes_and_restores_the_full_kill_set
 
 ### R-JYC0E: When the scope replaces the sweep
@@ -318,7 +315,7 @@ A tab has no database row, so whether its open selected a scope is recorded in i
 tab decides from that whether an unconfirmable scope fails the close. The session's own launch is no substitute. A tab
 whose host's tag cannot be read (a startup placeholder) counts as unscoped, which keeps the portable sweep required.
 
-Why: the agent and a later tab can see different verdicts about the user manager.
+Why: a session an earlier release started without a scope can have a tab with one, and the reverse.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::tab_reap_follows_the_tabs_own_scope_marker,
 test:crates/farhelm-supervisor/src/scope.rs::tab_unit_names_are_keyed_by_both_ids_and_refuse_anything_else

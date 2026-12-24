@@ -40,7 +40,8 @@ What is set, from source:
   group.
 - The host processes themselves: no scope. `host_launch.rs` module docs ('a host gets no systemd scope of its own') and
   R-SCDAF ('it lives in the supervisor's control group') say so, for terminal and agent hosts alike.
-- On a launch without a usable user manager there is no prefix, so the command stays in the host's group too.
+- A session that an earlier release started without a systemd scope has no prefix, so its command stays in the host's
+  group too. New launches on Linux always have one.
 - A search of the supervisor, helm, farhelm, terminal-host and agent-host sources for Delegate, OOMPolicy, ManagedOOM,
   MemoryMax, --property and --slice found no use on a unit or scope Farhelm runs (the one --property hit in `scope.rs`
   is a query of ControlGroup).
