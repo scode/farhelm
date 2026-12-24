@@ -231,6 +231,7 @@ second clippy run on floating stable is needed.
   medians and spreads for typical, true-color and image-like output. It asserts fixture shape and repeated bytes, not
   speed; the workspace batteries skip this ignored measurement too.
 - The recorded portable brick-test helper suite from `.agents/validation.md`, including parallel boot and shutdown,
+  per-guest inference forwarding, signed-out Codex configuration and relay teardown,
   quiet inventory checks, ASIF startup probe ordering, Skydive historical selection, disk reservations and headless
   peers, operator window limits, foreground owner handoff, progress reports, host and supervision timing, concurrent
   release input downloads, native-runtime and Codex model selection, shared guest update selection, manual restart

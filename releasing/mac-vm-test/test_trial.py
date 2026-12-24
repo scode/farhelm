@@ -40,6 +40,15 @@ class Conversation(unittest.TestCase):
         self.enterContext(run.tester_owner())
         self.execute = self.enterContext(patch.object(trial.trial_guest, 'execute', side_effect=self.probe))
 
+    def test_lost_inference_prevents_installer_assignment(self):
+        """A live trial owner alone cannot establish the two agent paths are still available."""
+        self.prepare()
+        self.pair = INSTALLER
+        self.workflow.selected(INSTALLER)['inference_roles'] = ['mac', 'linux']
+        with self.assertRaisesRegex(Refused, 'tunnel lost'):
+            self.step('ask')
+        self.execute.assert_not_called()
+
     def probe(self, run, pair, action):
         """Leave a digestible artifact like the staged tool. No Tart operations are allowed."""
         task = run.selected(pair)['pending_task']

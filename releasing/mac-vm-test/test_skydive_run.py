@@ -21,6 +21,7 @@ class OperatorRun(unittest.TestCase):
         self.f = f = fixtures.WorkflowTests()
         self.addCleanup(f.doCleanups)
         f.setUp()
+        self.enterContext(patch('inference.live', return_value=True))
         self.setup = s = setup.SetupTests()
         self.addCleanup(s.doCleanups)
         s.setUp()
@@ -138,10 +139,10 @@ class OperatorRun(unittest.TestCase):
     def test_p2_needs_retained_p0_and_current_consent(self):
         """A plan, an issued batch and an old approval are each insufficient authority to send."""
         run = self.flow
-        with run.locked(), patch('brick_test.copy_credentials') as copy:
+        with run.locked(), patch('inference.connect') as connect:
             run.prepare(FRESH, [])
             run.cleanup(FRESH, discard_failed=True)
-            copy.assert_not_called()
+            connect.assert_not_called()
             # Model a completed fresh pair before dispatching the independent installer.
             path = run.directory / 'receipt'
             path.write_bytes(b'checked')
@@ -149,7 +150,7 @@ class OperatorRun(unittest.TestCase):
             fresh = run.selected(FRESH)
             fresh['results'] = dict.fromkeys(fresh['required'], result)
             run.prepare(INSTALLER, [])
-            copy.assert_called_once()
+            connect.assert_called_once()
             entry = run.selected(INSTALLER)
             first = run.operator_checks(INSTALLER)
             self.assertIn('old-sessions', first)

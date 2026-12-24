@@ -13,7 +13,7 @@ is missing, resolve it before testing. The script mechanics for supervised full 
 candidate needs its own evidence.
 
 Each pass gets a fresh Mac and a fresh Linux peer (a second Mac for remote Mac Uninstall). Work only in guests. Leave
-the host's live installation and prepared bases untouched. Working clones contain real credentials and must never be
+the host's live installation and prepared bases untouched. Working clones can contain temporary tokens and must never be
 published. Store private evidence on the host outside repositories; redact any report you share.
 
 ## Inputs and readiness
@@ -55,7 +55,7 @@ sequence. Establish Mac desktop and SSH readiness and verify the Linux systemd u
 versions privately. Confirm no Farhelm binaries or state exist in either fresh clone. A broken fixture is “could not
 run,” not a product pass.
 
-Fixture setup resolves OS/CUA permissions, tester installation and credential-copy consent before a release run. During
+Fixture setup resolves OS/CUA permissions, tester installation and inference consent before a release run. During
 actual checks, a permission, login or tool refusal is a harness bug: stop and retain the failed attempt. Never grant
 permissions or request manual approval to rescue that run. Ordinary Farhelm confirmations, including its YOLO launch
 confirmation and per-run workspace trust, are authorized product actions handled by the guest tester. Do not change
@@ -88,13 +88,8 @@ next. Unless scope is P0-only, keep the installer pair's candidate app running f
 cleanup. Once a failed pair is investigated and cleaned up per BRICK-TEST.md, "Record evidence and finish", the next P0
 pair still runs, so a broken updater cannot hide a bricked supervisor.
 
-Identify genuine agent CLI/authentication prerequisites for the Mac and Linux hosts during environment readiness; Codex
-is the baseline. Follow BRICK-TEST.md's permission preflight and obtain missing approvals together before product
-checks, including any needed credential refresh on Mac and CLI/authentication setup on Linux. Prepare them when needed
-for step 5 and P1's old sessions; do not delay available install/start checks while doing broader agent setup. Resolve
-missing fixtures under the private operator policy. Authorization to copy a credential into Mac clones does not
-authorize copying it into Linux clones. Keep credentials out of evidence. Agent version output or login status
-establishes only a prerequisite, not successful agent execution.
+Verify the genuine Codex CLI and inference setup for both Mac and Linux under BRICK-TEST's permission preflight.
+Keep tokens out of evidence. A version or catalog check alone cannot establish a working conversation.
 
 1. **Fresh install and start.** Confirm both guests have no Farhelm binaries or state (`fixture-clean`). Install the
    candidate through its public version-path installer (`install`), open the installed Mac app, and require the

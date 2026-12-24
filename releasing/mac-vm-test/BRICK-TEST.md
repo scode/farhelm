@@ -42,7 +42,7 @@ For Skydive read [Supervised Skydive](#supervised-skydive) before preparing gues
 operator separately. Only that operator may drive the assigned Tart window. For guest-native an independent Codex
 process inside the Mac guest drives native CUA and survives Farhelm quit/restart. The coordinator handles Tart
 lifecycle, pinned networking and evidence in either case. Resolve runner permissions and explicit Mac/Linux
-credential-copy consent during fixture setup. Prepared bases remain credential-free; standing authorization may cover
+inference consent during fixture setup. Prepared bases remain credential-free; standing authorization may cover
 this machine's disposable test clones. An OS/CUA/authentication permission block during P0 or an evaluation is a harness
 bug: end that attempt, retain the failure, repair already-authorized setup separately and start a safe new attempt or
 run. Do not manually approve or switch to host UI to rescue it. Ordinary Farhelm confirmations are authorized product
@@ -248,7 +248,7 @@ memory check is unavailable, leave it stopped. Never start a graphical guest in 
 Tart window can steal input from the operator.
 
 On activation, the two guests boot concurrently unless the peer is already running. Recheck the peer, pin SSH, then
-stage credentials only where authorized. The pool prepares a compressed helper bundle and public release inputs in the
+configure inference only where authorized. The pool prepares a compressed helper bundle and public release inputs in the
 private run directory. A cache miss uses the normal guest path. Guests still check the previous release tag and download
 the installer, signature and checksums directly, in parallel. A mismatch with prepared bytes fails verification. Update
 selection still reads the public default at the upgrade boundary.
@@ -506,8 +506,8 @@ optional `remote_mac_base` is described after the example.
       "model": "gpt-6.2-sol",
       "effort": "high"
     },
-    "auth_source": "~/.codex/auth.json",
-    "authorization": "operator/credential-authorization.json",
+    "inference_profile": "operator/provider.toml",
+    "authorization": "operator/inference-authorization.json",
     "fixture_receipt": "operator/native-fixture.json"
   }
 }
@@ -535,7 +535,7 @@ desktop automation receipt and native preflight. Set the optional `remote_mac_ba
 peer needs a different image. The peer defaults to `mac_base`. Its image needs Remote Login, Homebrew Python at
 `/opt/homebrew/bin/python3` for SSH setup and Python at `guest_tester.settings.python` for the checks. One interpreter
 suffices when those paths match. All reusable bases must be free of Codex authentication and Farhelm state. The private
-control project owns the bases, credential authorization, image provenance, budgets, journal and profile installation.
+control project owns the bases, inference authorization, image provenance, budgets, journal and profile installation.
 It may have its own setup adapter. Farhelm does not discover that project by scanning home directories or depend on its
 location. Its portable interface is this profile. Installation of the profile is a separate host write to agree during
 machine setup. If the profile, approved bases, GUI access or permissions are missing, report **could not run** and
@@ -562,16 +562,26 @@ change, which exercises the manual Update action.
 During environment readiness and basic coverage planning, inventory the permissions needed for the **requested scope**
 before creating a release run. Read the profile, operator policy and previous provisioning/authentication records;
 inspect available prerequisites without printing credentials or starting frozen bases. Include the genuine agent CLI and
-authentication on **both** Mac and Linux, even though their P0 checks run later. A stale copied login may need a
-refresh; a successful `login status` is not proof that it can serve a conversation.
+inference access on **both** Mac and Linux. Leave the desktop app signed out. A working catalog is a prerequisite.
+Only a genuine response establishes agent execution.
 
-Make any necessary approval request concrete: identify the candidate/run, credential source and each working-clone
-destination, CLI installation source, guest GUI permissions, and the bounded private evidence to retain and where it
-will go. Review the planned operations first, reuse explicit authorization that already covers them, and ask for the
-remaining approvals together. Credential approval must name Mac and Linux separately; authorization for one does not
-cover the other. Setup may record explicit standing consent for this machine's disposable Mac and Linux test clones. The
-executor checks that private record and injects the named authentication file via stdin with mode 0600 before its first
-turn. Keep credentials out of reusable fixtures, logs and exports. Record consent privately without its contents.
+Use a private host Codex TOML file (mode 0600, at most 1 MiB). Its `model_provider` selects a table under
+`model_providers` with `wire_api = "responses"`, `requires_openai_auth = false`, a trusted `base_url` and
+`experimental_bearer_token`. If set, `model_catalog_url` must equal the base URL plus `/models`. Use HTTPS or a
+trusted private transport. The provider must support HTTP streaming and a versioned `/models` request returning
+a nonempty `models` array with a `slug` for each model. WebSockets are off in the guest. The setup check validates
+the file before cloning. Each participating guest probes the catalog with its own installed CLI version.
+
+Record explicit inference consent for both disposable roles per BRING-UP. Preserve the old profile and consent
+for historical cleanup. Replace `auth_source` with `inference_profile` and point `authorization` to the new record.
+Old consent cannot start a new test. Keep the provider file, guest configuration and all tokens out of logs,
+exports and reusable disks. Confirm the guest CLIs, GUI permissions and private evidence scope during setup.
+
+`serve` (or `advance`) owns one loopback relay per participating guest. Only the host reads the upstream bearer.
+Each guest receives its own temporary bearer and a pinned SSH reverse forward. The relay accepts only model
+discovery and Responses requests. Keep the owner alive through restarts and cleanup.
+If `inference_live` turns false in status or brief, stop dispatch, retain the
+evidence and start a fresh pair after cleanup. Never sign in or copy a login to repair a failed connection.
 
 For full or stop-after-P2 scope, include approval to send the live P2 feedback through the candidate app to
 `farhelm.io`: it creates an issue in the maintainer's private feedback inbox, with the fixed brick-test title and no
@@ -580,7 +590,7 @@ approvals. Stop-after-P0 and stop-after-P1 scopes do not include this send and n
 
 Record that separate setup approval as `feedback_send_approved: true` in the private authorization record. It authorizes
 only RECIPE's fixed brick-test message, sent through the disposable candidate app to `farhelm.io` and its private inbox,
-with blank contact. Credential-copy consent does not authorize this send. Full and stop-after-P2 initialization and
+with blank contact. Inference consent does not authorize this send. Full and stop-after-P2 initialization and
 testing refuse before product mutations without that field; widening scope to include P2 and the P2 action boundary
 recheck it. Narrower scopes ignore the field and never schedule the send. Do not set it without the maintainer's actual
 authorization.
@@ -673,8 +683,8 @@ Use [Supervised Skydive](#supervised-skydive) for each ready Skydive fixture.
 ### Guest-native execution and receipts
 
 For each ready guest-native fixture, run `python3 -B releasing/mac-vm-test/brick_test.py test "$test_run" <pass>`. Keep
-its separate `serve` owner alive. The `test` command injects already-authorized credentials into the GUI Mac and its
-Linux peer. For `p1-remote-mac`, only the GUI Mac receives the login. The test checks actual native
+its separate `serve` owner alive. It configures the GUI Mac and its Linux peer before readiness. For
+`p1-remote-mac`, only the GUI Mac needs inference. The test checks actual native
 screenshot/click/text entry before Farhelm, then executes the ordered checkpoints inside the owned disposable guest.
 Signature verification, fixture cleanliness and fresh installation run as fixed command-only children without model
 turns. GUI checkpoints use fresh guest Codex turns with shell tools disabled. Fixed operations and native CUA share one

@@ -39,7 +39,7 @@ upgrade floor on runs without it. The Linux base needs key-based SSH, a working 
 guest privileges for persistent user services.
 
 Install Codex in Linux too. For guest-native prepare the official Mac CUA helper and guest permissions, then prove
-native use and genuine agents in disposable validation clones. Keep both bases credential-free; authorized injection
+native use and genuine agents in disposable validation clones. Keep both bases credential-free; inference setup
 happens before each test in its working clones. Never collect authentication stores as evidence. Prove Linux's user
 manager through both the command channel and an SSH login. Stop the bases with guest shutdown; verify stopped Tart state
 and absence of Farhelm binaries/state. Once frozen, create new clones for all tests. Do not start or provision the bases
@@ -411,14 +411,10 @@ again (a different point within the same path worked). An earlier repeated click
 correctly refused to download that selection gesture. Require both the actual saved-file message and an independent
 check of the resulting file's bytes, not just the hover tooltip.
 
-A copied Codex login can become stale when shared refresh tokens rotate. File presence and `codex login status` do not
-prove that a genuine conversation can run; a sign-in request or `refresh_token_reused` is a fixture-authentication
-failure. Keep credential contents out of diagnostics and evidence. Reusable bases must remain credential-free. The named
-authorized file enters working clones before testing; any later authentication failure stops the run as a harness
-failure. Diagnose and repair setup separately, without mid-test refresh or session replacement. Never export
-authentication stores or log out a clone to clean it up. Do not infer credential-copy permission from a brick-test
-request alone. A dedicated test login is preferable when available. Standing consent authorizes the copy, not a
-guarantee that the vendor accepts concurrent use.
+A signed-out Codex app is expected. Check the foreground owner, guest SSH and the model catalog if inference
+fails. Guest-native preflight checks the Linux catalog again over pinned SSH. The Mac tester passes its temporary
+token through its child environment. Interactive sessions use the guest's private Codex configuration. Never
+collect either. A failed setup ends the attempt. Keep diagnostics and repair the fixture separately.
 
 Install `continuity.py` inside Linux before freezing the base or copy it into the owned working clone. Launch this as
 Farhelm's **plain command**, with agent type none:
@@ -467,7 +463,7 @@ out of the frozen clean base after exporting them.
   BRICK-TEST.md, "Record evidence and finish", even when the run ends early.
 
 Keep the manifest, journal, archive hashes and explicit evidence directory for later cleanup. Working clones contain
-real credentials; reusable bases must contain none. Never publish either or export raw evidence to GitHub. Set a
+temporary capabilities; reusable bases must contain none. Never publish either or export raw evidence to GitHub. Set a
 disk/free-space budget with the maintainer during setup.
 
 ## Harness validation

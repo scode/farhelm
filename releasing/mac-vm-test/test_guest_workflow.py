@@ -5,13 +5,15 @@ from pathlib import Path
 import tempfile
 import subprocess
 import os
-import sys
 import types
 import unittest
+from unittest.mock import MagicMock, patch
+
+import inference
 
 from control import Refused
 from brick_test import Source
-from guest_workflow import (copy_credentials, instructions, managed_instructions, require_setup, source_url,
+from guest_workflow import (instructions, managed_instructions, require_setup, source_url,
                             task_for)
 from test_guest_tester import task
 
@@ -291,22 +293,32 @@ separates missing CUA input from a Farhelm failure.
                 self.assertIn(phrase, text)
 
 
+def provider_fixture(root):
+    """Use a syntactically valid provider with no live endpoint for offline setup tests."""
+    path = root / 'provider.toml'
+    path.write_text('model_provider = "fixture"\n[model_providers.fixture]\n'
+                    'wire_api = "responses"\nrequires_openai_auth = false\n'
+                    'base_url = "https://fixture.invalid"\nexperimental_bearer_token = "fixture"\n')
+    path.chmod(0o600)
+    return str(path)
+
+
 class SetupTests(unittest.TestCase):
-    """Require prepared native fixtures before any actual test can copy authentication."""
+    """Require prepared native fixtures before any actual test can use inference."""
 
     def setUp(self):
         """Create fictional private setup records with independently checked file modes."""
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        self.config = {'settings': task()['settings'], 'auth_source': str(self.root / 'source.json'),
+        self.config = {'settings': task()['settings'], 'inference_profile': provider_fixture(self.root),
                        'authorization': str(self.root / 'consent.json'),
                        'fixture_receipt': str(self.root / 'fixture.json')}
         self.profile = types.SimpleNamespace(values={'guest_tester': self.config,
             'mac_base': {'name': 'mac-fixture', 'mac_address': '02:00:00:00:00:01'},
             'linux_base': {'name': 'linux-fixture', 'mac_address': '02:00:00:00:00:02'}})
-        self.authorization = {'format': 1, 'approved': True, 'scope': 'disposable-test-clones',
-                              'destinations': ['mac', 'linux'], 'auth_source': self.config['auth_source']}
+        self.authorization = {'format': 2, 'approved': True, 'scope': 'disposable-test-clones',
+                              'destinations': ['mac', 'linux'], 'inference_profile': self.config['inference_profile']}
         self.receipt = {'format': 1, 'bases': {role: self.profile.values[role + '_base']
                                              for role in ('mac', 'linux')},
                         'settings': self.config['settings'], 'checks': {key: True for key in (
@@ -314,7 +326,6 @@ class SetupTests(unittest.TestCase):
                             'auth-not-in-bases', 'farhelm-clean', 'linux-codex-ready')}}
         self.write('consent.json', self.authorization)
         self.write('fixture.json', self.receipt)
-        self.write('source.json', {'fixture': 'fictional-login-bytes'})
 
     def write(self, name, value):
         """Write only owned fixture files, never ambient authentication or environment."""
@@ -323,10 +334,10 @@ class SetupTests(unittest.TestCase):
         path.chmod(0o600)
 
     def test_consent_requires_both_disposable_roles_and_exact_source(self):
-        """Mac consent alone must not authorize a later remote-agent credential copy."""
+        """Mac consent alone must not authorize a later remote-agent inference request."""
         self.assertEqual(require_setup(self.profile), self.config)
         for changed in ({'destinations': ['mac']}, {'approved': False},
-                        {'auth_source': '/fictional/other-login'}, {'scope': 'reusable-base'}):
+                        {'inference_profile': '/fictional/other-login'}, {'scope': 'reusable-base'}):
             self.write('consent.json', dict(self.authorization, **changed))
             with self.subTest(changed=changed), self.assertRaisesRegex(Refused, 'standing consent'):
                 require_setup(self.profile)
@@ -367,7 +378,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(require_setup(self.profile)['settings'], self.config['settings'])
 
     def test_feedback_consent_is_separate_from_credential_destinations(self):
-        """Credential injection cannot authorize an external feedback issue.
+        """Inference access cannot authorize an external feedback issue.
 
 P0 and P1 remain runnable without feedback consent. Full and stop-after-P2
 setup must refuse before starting unless the operator separately recorded that
@@ -382,27 +393,51 @@ exact live-send scope.
         with self.assertRaisesRegex(Refused, 'live P2 feedback'):
             require_setup(self.profile, feedback=True)
 
-    def test_credentials_use_stdin_and_owned_destinations_only(self):
-        """Journaled argv must not carry bytes, even when both roles share one immutable read."""
-        calls = []
-        class Controller:
-            """Expose exact owned names and capture the otherwise private stdin boundary."""
-            def owned(self, role):
-                """Return the fixture-owned name rather than a caller-supplied destination."""
-                return 'owned-' + role
-            def mutate(self, argv, detail, **kwargs):
-                """Retain inputs separately so tests can detect argv or journal disclosure."""
-                calls.append((argv, detail, kwargs))
-        expected = (self.root / 'source.json').read_bytes()
-        copy_credentials(Controller(), self.config)
-        self.assertEqual([call[0][2] for call in calls], ['owned-mac', 'owned-linux'])
-        for argv, detail, kwargs in calls:
-            self.assertEqual(kwargs['input'], expected)
-            self.assertNotIn('fictional-login-bytes', json.dumps(argv) + detail)
-        (self.root / 'source.json').chmod(0o644)
-        with self.assertRaisesRegex(Refused, 'private'):
-            copy_credentials(Controller(), self.config)
-        self.assertEqual(len(calls), 2)
+    def test_ssh_loss_fences_dispatch_while_owner_stays_alive(self):
+        """A detached guest must lose readiness even if another SSH child is still healthy."""
+        tunnel = MagicMock()
+        with inference._lease(self.root, [tunnel]) as worker:
+            run = types.SimpleNamespace(directory=self.root)
+            entry = {'inference_roles': ['mac']}
+            inference.require_live(run, '.', entry)
+            tunnel.check.side_effect = Refused('lost SSH')
+            worker.join(timeout=3)
+            self.assertFalse(worker.is_alive())
+            tunnel.check.assert_called()
+            with self.assertRaisesRegex(Refused, 'tunnel lost'):
+                inference.require_live(run, '.', entry)
+        self.assertFalse(inference.live(self.root))
+
+    def test_partial_setup_revokes_both_roles(self):
+        """A failed Linux catalog must unwind the already usable Mac as well as the failed role."""
+        relays = [MagicMock(), MagicMock()]
+        tunnels = [MagicMock(), MagicMock()]
+        with (patch('inference.Relay', side_effect=relays), patch('inference.Tunnel', side_effect=tunnels),
+              patch('inference.configure', side_effect=[None, Refused('Linux catalog')]) as configure):
+            with self.assertRaisesRegex(Refused, 'Linux catalog'):
+                with inference.connect(object(), self.config, ('mac', 'linux'), 'fixture'):
+                    self.fail('partial pair reached readiness')
+        for index, role in enumerate(('mac', 'linux')):
+            relay, tunnel = relays[index], tunnels[index]
+            self.assertEqual(configure.call_args_list[index].args[1:4],
+                             (role, tunnel.__enter__.return_value.port, relay.__enter__.return_value.token))
+            relay.__exit__.assert_called_once()
+            tunnel.__exit__.assert_called_once()
+
+    def test_bad_provider_refuses_before_preparation(self):
+        """Consent for a provider file cannot make a missing file usable."""
+        Path(self.config['inference_profile']).unlink()
+        with self.assertRaisesRegex(Refused, 'provider file'):
+            require_setup(self.profile)
+
+    def test_copy_consent_never_authorizes_inference(self):
+        """Old profiles remain useful for cleanup without granting a new form of access."""
+        self.write('consent.json', dict(self.authorization, format=1))
+        with self.assertRaisesRegex(Refused, 'standing consent'):
+            require_setup(self.profile)
+        self.config['auth_source'] = self.config.pop('inference_profile')
+        with self.assertRaisesRegex(Refused, 'replace auth_source'):
+            require_setup(self.profile)
 
     def test_records_are_private_and_legacy_profiles_cannot_start(self):
         """Historical cleanup support cannot become a host-UI fallback for new tests."""
@@ -411,30 +446,6 @@ exact live-send scope.
             require_setup(self.profile)
         with self.assertRaisesRegex(Refused, 'format 2'):
             require_setup(types.SimpleNamespace(values={}))
-
-    def test_real_credential_writer_refuses_overwrite_and_restricts_modes(self):
-        """Execute the actual stdin writer in child homes without mutating the harness environment."""
-        homes = {role: self.root / role for role in ('mac', 'linux')}
-        for home in homes.values():
-            home.mkdir(mode=0o700)
-        class Controller:
-            """Map fictional owned guests to explicit isolated subprocess homes."""
-            def owned(self, role):
-                """Keep role lookup independent from arbitrary caller file paths."""
-                return role
-            def mutate(self, argv, detail, **kwargs):
-                """Run the unchanged production write script with a child-only HOME."""
-                return subprocess.run([sys.executable, *argv[4:]], check=True,
-                                      env={'HOME': str(homes[argv[2]]), 'PATH': os.defpath}, **kwargs)
-        copy_credentials(Controller(), self.config)
-        for home in homes.values():
-            stored = home / '.codex/auth.json'
-            self.assertEqual(stored.read_bytes(), (self.root / 'source.json').read_bytes())
-            self.assertEqual(stored.stat().st_mode & 0o777, 0o600)
-        with self.assertRaises(subprocess.CalledProcessError):
-            copy_credentials(Controller(), self.config)
-        for home in homes.values():
-            self.assertEqual((home / '.codex/auth.json').read_bytes(), (self.root / 'source.json').read_bytes())
 
     def test_source_origin_does_not_export_git_authentication(self):
         """Only an ordinary public GitHub URL can be passed to the guest source checkout."""

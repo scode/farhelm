@@ -255,7 +255,8 @@ into the historical journal. GUI screenshots remain a separate required check.
         # Remote Login starts sshd on demand, so connect once before requiring
         # the host key it generates. The pinned SSH check later proves login.
         probes = {
-            'mac': mac_guest + ' && test "$(/usr/bin/stat -f %Su /dev/console)" = "$(id -un)"',
+            'mac': mac_guest + ' && test "$(/usr/bin/stat -f %Su /dev/console)" = "$(id -un)" && '
+                   '/usr/bin/nc -z -w 2 127.0.0.1 22 && test -s /etc/ssh/ssh_host_ed25519_key.pub',
             'remote-mac': mac_guest + ' && /usr/bin/nc -z -w 2 127.0.0.1 22 && '
                           'test -s /etc/ssh/ssh_host_ed25519_key.pub && '
                           '/bin/launchctl print "user/$(id -u)" >/dev/null',

@@ -24,6 +24,7 @@ from checkpoint_contract import (EffectFailure, old_session_side, require_old_se
                                  fixed_operations, required_operations, require_remote_host_effect,
                                  reopen_quit_call, reopen_transition_ref, require_new_desktop_pids,
                                  require_reopen_transition)
+import guest_inference
 from window_geometry import require_window_trace
 
 
@@ -43,12 +44,12 @@ class TesterError(RuntimeError):
     """An attempt cannot supply valid, unattended guest-native evidence."""
 
 
-def native_args(settings, managed=None):
+def native_args(settings, managed=None, overrides=None):
     """Use the official bundle's native provider rather than browser-only defaults.
 
 CLI overrides leave the packaged plugin and global vendor configuration alone.
 All paths refer to the guest; credentials never appear in subprocess argv.
-Authentication is supplied separately by the authorized host preparation step.
+Only nonsecret provider settings belong in overrides.
 """
     resources = Path(settings['desktop_app']) / 'Contents/Resources/cua_node'
     modules = resources / 'lib/node_modules'
@@ -61,6 +62,7 @@ Authentication is supplied separately by the authorized host preparation step.
         'NODE_REPL_TRUSTED_SERVICES': json.dumps({'sky': '@oai/sky/service'}, separators=(',', ':')),
     }
     values = {
+        **(overrides or {}),
         'model_reasoning_effort': settings['effort'],
         'mcp_servers.cua_repl.command': str(resources / 'bin/node'),
         'mcp_servers.cua_repl.args': [str(modules / '@oai/cua-repl/bin/cua-repl.mjs')],
@@ -877,18 +879,26 @@ authentication configuration is changed.
                   'detail': {'type': 'string'}}, 'required': ['status', 'detail'], 'additionalProperties': False}
         (root / 'observation-schema.json').write_text(json.dumps(schema))
         options += ['--output-schema', str(root / 'observation-schema.json')]
-    argv = native_args(task['settings'], root if managed else None) + [
-        'exec', *options, '-m', task['settings']['model'], '--skip-git-repo-check',
-        '--json', '-C', str(work), '-o', str(root / 'final.txt'), prompt(task),
-    ]
-    if fixed_operations(task) is not None:
-        argv = [task['settings']['python'], str(Path(__file__).with_name('guest_operations.py')),
-                '--fixed', '--task', str(root / 'task.json'), '--output', str(root)]
     process = None
     cleanup_ok = False
     try:
+        child_env = None
+        if fixed_operations(task) is not None:
+            argv = [task['settings']['python'], str(Path(__file__).with_name('guest_operations.py')),
+                    '--fixed', '--task', str(root / 'task.json'), '--output', str(root)]
+        else:
+            # Only managed turns ignore the guest defaults. Rebuild their
+            # provider here so the task and its export stay credential-free.
+            overrides = None
+            if managed:
+                overrides, credentials = guest_inference.native_settings()
+                child_env = dict(os.environ, **credentials)
+            argv = native_args(task['settings'], root if managed else None, overrides) + [
+                'exec', *options, '-m', task['settings']['model'], '--skip-git-repo-check',
+                '--json', '-C', str(work), '-o', str(root / 'final.txt'), prompt(task),
+            ]
         with (root / 'events.jsonl').open('xb') as output, (root / 'stderr.txt').open('xb') as errors:
-            process = spawner(argv, stdin=subprocess.DEVNULL, stdout=output, stderr=errors,
+            process = spawner(argv, env=child_env, stdin=subprocess.DEVNULL, stdout=output, stderr=errors,
                               start_new_session=True, close_fds=True)
             deadline = clock() + task['timeout_seconds']
             while not child_exited(process):

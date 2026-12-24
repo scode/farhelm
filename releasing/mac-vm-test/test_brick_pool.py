@@ -24,7 +24,7 @@ class Pool(unittest.TestCase):
         self.model = fixture.f.model
         self.bases = self.model.states.copy()
         self.spawns = self.enterContext(patch.object(self.model, 'spawn', wraps=self.model.spawn))
-        self.copy = self.enterContext(patch('brick_test.copy_credentials'))
+        self.connect = self.enterContext(patch('inference.connect'))
         self.room = self.enterContext(patch('brick_pool.room_for_peer', return_value=True))
         self.inputs = self.enterContext(patch('skydive_inputs.prepare_inputs', return_value={}))
 
@@ -108,7 +108,7 @@ class Pool(unittest.TestCase):
                     self.assertIn('--no-graphics', peer)
                     self.assertTrue(peer[-1].endswith('-linux'))
                     self.assertEqual(self.model.states[peer[-1]], 'running')
-                    self.copy.assert_not_called()
+                    self.connect.assert_not_called()
                     with self.assertRaises(Refused):
                         run.prepare(INSTALLER, [])
                     with self.assertRaisesRegex(Refused, 'outstanding'):
@@ -124,7 +124,7 @@ class Pool(unittest.TestCase):
                     self.assertNotIn('--no-graphics', self.spawns.call_args.args[0])
                     with self.assertRaises(Refused):
                         run.prepare(INSTALLER, [])
-                    self.copy.assert_called_once()
+                    self.connect.assert_called_once()
                     return
                 if remote.get('reserve') != 'peer':
                     return

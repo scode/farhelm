@@ -6,6 +6,7 @@ preserved. Only the operator can say what they actually saw on screen.
 """
 
 import json
+import inference
 import sys
 import time
 import uuid
@@ -389,6 +390,7 @@ def transition(run, args):
             raise Refused('assignment already started')
         require_owner(run)
         require_pool(run, entry)
+        inference.require_live(run, pair, entry)
         checks = run.operator_checks(pair)
         task = dict(id=f'{pair}-{uuid.uuid4().hex[:8]}', checks=checks, started=time.time())
         if 'addendum' in checks:
@@ -402,6 +404,7 @@ def transition(run, args):
         skydive_commands.validate(run, pair, 'stage', stage['observations'])
         require_owner(run)
         require_pool(run, entry)
+        inference.require_live(run, pair, entry)
         if 'p2-feedback-send' in checks:
             run.require_operator_setup(feedback=True)
             reason = run.chain_block(pair, 'p2-feedback-send', 'pass')

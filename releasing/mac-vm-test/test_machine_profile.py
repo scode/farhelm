@@ -70,12 +70,22 @@ class ProfileTests(unittest.TestCase):
         self.data.update(format=2, guest_tester={
             'settings': {'codex': '/fixture/codex', 'python': '/fixture/python',
                          'desktop_app': '/fixture/Codex.app', 'model': 'fixture-model', 'effort': 'high'},
-            'auth_source': 'fixture-login.json', 'authorization': 'consent.json', 'fixture_receipt': 'native.json'})
+            'inference_profile': 'provider.toml', 'authorization': 'consent.json', 'fixture_receipt': 'native.json'})
         self.write()
         profile = self.load()
         self.assertEqual(profile.values['guest_tester']['authorization'], str(self.root / 'consent.json'))
-        self.assertEqual(profile.values['guest_tester']['auth_source'], str(self.root / 'fixture-login.json'))
+        self.assertEqual(profile.values['guest_tester']['inference_profile'], str(self.root / 'provider.toml'))
         self.assertNotIn('remote_mac_base', profile.values, 'saved runs compare their exact profile snapshots')
+        # A historical run still needs its original binding for inspection
+        # and deletion, even if the old login file no longer exists.
+        tester = self.data['guest_tester']
+        tester['auth_source'] = 'retired.json'
+        self.write()
+        with self.assertRaises(Refused):
+            self.load()
+        del tester['inference_profile']
+        self.write()
+        self.assertEqual(self.load().values['guest_tester']['auth_source'], str(self.root / 'retired.json'))
         self.data['guest_tester']['settings']['codex'] = 'relative/codex'
         self.write()
         with self.assertRaisesRegex(Refused, 'absolute'):
@@ -104,7 +114,7 @@ class ProfileTests(unittest.TestCase):
         """Historical cleanup compatibility must not silently acquire new credential capabilities."""
         config = {'settings': {'codex': '/fixture/codex', 'python': '/fixture/python',
                               'desktop_app': '/fixture/Codex.app', 'model': 'fixture-model', 'effort': 'high'},
-                  'auth_source': 'public/login.json', 'authorization': 'consent.json', 'fixture_receipt': 'native.json'}
+                  'inference_profile': 'public/login.json', 'authorization': 'consent.json', 'fixture_receipt': 'native.json'}
         self.data['guest_tester'] = config
         self.write()
         with self.assertRaisesRegex(Refused, 'format'):

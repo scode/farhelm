@@ -45,10 +45,9 @@ portable recommendations in the repository.
   public Tart image. A Cirrus Tahoe base was exercised with macOS 26.6.2. Install the genuine agent CLIs selected with
   the maintainer in the run addendum (the bring-up uses Codex only) and the prerequisites the public installer and
   recipe need. Put the CLIs on the guest user's shell PATH through its startup files; verify launches from the app, not
-  only a terminal. No release from the upgrade floor on needs tmux, so the guest does not either. Resolve authentication
-  with the maintainer. Guest sign-in or an explicitly authorized copy of the selected CLI's authentication file can be
-  used in disposable validation clones. Install the official desktop bundle containing the native CUA runtime, and
-  Python 3.13+ for the tester. Record explicit guest runtime paths in the format-two profile. Through the guest's normal
+  only a terminal. No release from the upgrade floor on needs tmux, so the guest does not either. Keep Codex signed out.
+  Install the official desktop bundle containing the native CUA runtime, and Python 3.13+ for the tester.
+  Record explicit guest runtime paths in the format-two profile. Through the guest's normal
   Settings UI, grant Accessibility and Screen Recording to the official helper. Host computer use is allowed for this
   setup only. Resolve administrator or interactive sign-in steps before freezing. Never copy unrelated authentication
   stores or publish credentials. Stop agents before saving the base.
@@ -59,8 +58,8 @@ portable recommendations in the repository.
   systemd user service; prove that user manager works before saving the base. Install genuine Codex on the SSH
   login-shell PATH: P0 requires a successful remote agent.
 
-For the remote Mac uninstall pass, enable Remote Login on `mac_base`, or set `remote_mac_base` to a separate prepared
-image with Remote Login enabled. The headless peer needs the Tart command channel and a responding launchd user domain.
+Enable Remote Login on the primary Mac for inference, and also on `remote_mac_base` if it is separate.
+The headless peer needs the Tart command channel and a responding launchd user domain.
 SSH setup uses `/opt/homebrew/bin/python3`. The paired fixture check and SSH probes use the profile's
 `guest_tester.settings.python` path, which must also exist in the peer. Start with Farhelm absent, including
 `Farhelm.app`. The owned clone needs noninteractive sudo for clean shutdown, guest routing when enabled and replacement
@@ -68,9 +67,10 @@ of an inherited SSH host key when both clones have the same key. The primary sup
 tester. The peer runs a plain command.
 
 All reusable bases must contain **no agent authentication**. Remove inherited authentication files locally during setup;
-logging out a clone may revoke a shared login. Obtain explicit standing credential-copy consent for this machine's
-disposable Mac and Linux test clones (or the exact run scope). Inject that named file via stdin with mode 0600 before
-testing. Treat fixtures and clones as private: never publish them or raw evidence. Respect the host's macOS VM
+logging out a clone may revoke a shared login. Enable SSH on the working Mac and Linux images with ordinary loopback
+forwarding and Ed25519 host keys. The primary Mac uses the admin account and Homebrew Python. Linux needs
+`/usr/bin/python3` >= 3.11. Verify the guest catalog and an actual turn in each disposable clone through the
+host provider. Treat fixtures and clones as private: never publish them or raw evidence. Respect the host's macOS VM
 licensing/concurrency constraints. The remote Mac uninstall pass needs two running macOS guests at once. All other
 passes use one Mac alongside a Linux peer.
 
@@ -97,7 +97,7 @@ The staged-candidate override remains deferred until a carrying stable release i
    authenticated validation clone, prove actual returned screenshots, clicks and exact nonsecret text entry. Prove the
    tester survives Farhelm quit/reopen. Repeat native use and a genuine product agent in a fresh clone of the
    credential-free prepared image, without host UI input or permission grants. An inherited signed-in desktop app does
-   not establish that clean images work with only the authorized CLI authentication injection.
+   not establish that clean images work with only the temporary inference provider.
 5. Check whether a published stable release carries the override, using the source lookup in RECIPE.md. If none does,
    leave its native demonstration explicitly deferred; this does not stop the ordinary latest-stable dry run. Once a
    carrying stable release R is available, install R in an owned guest, quit the app, and test
@@ -154,10 +154,9 @@ Use the command-only smoke to prove discovery, readiness, guest SSH, export and 
 ## Certify the native fixture
 
 Save private mode-0600 consent and fixture records referenced by `guest_tester` in BRICK-TEST's format-two profile. The
-consent record uses `format: 1`, `approved: true`, `scope: "disposable-test-clones"`, `destinations: ["mac", "linux"]`
-and `auth_source` matching the profile's normalized path. Record the maintainer's actual response and scope privately;
-this is authorization metadata. For `p1-remote-mac`, the existing consent covers the GUI Mac. Credentials are copied
-only to that Mac.
+consent record uses `format: 2`, `approved: true`, `scope: "disposable-test-clones"`, `destinations: ["mac", "linux"]`
+and `inference_profile` matching the normalized host provider path. Record the maintainer's actual response privately.
+The headless remote Mac runs only a shell and receives no inference access.
 
 Full and stop-after-P2 runs also need separately recorded `feedback_send_approved: true` in that authorization record,
 covering only RECIPE's fixed message through the disposable candidate app to `farhelm.io` and its private inbox with

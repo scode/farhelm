@@ -26,7 +26,7 @@ promotion, feedback, old-session checks, P1, P2 or bonus work.
    `brick_test.py` or manufacture native receipts.
 2. Check the profile, operator policy, journal, current Tart inventory and ownership records. Leave existing guests
    alone. Resolve any conflict before starting. Check disk headroom for retained clones and both stopped base
-   identities. Confirm permissions for the intended operator, separate Mac and Linux credential-copy authorization
+   identities. Confirm permissions for the intended operator, separate Mac and Linux inference authorization
    including retention, working agent CLIs and consent for real agent turns. Keep credentials out of the conversation,
    evidence and base images. Use no host Farhelm, host shell via the operator, host clipboard or host permission
    changes.
@@ -39,7 +39,7 @@ promotion, feedback, old-session checks, P1, P2 or bonus work.
    `p0-updater-upgrade` (stable only), `p0-installer-upgrade`. The current pair's name is `PASS`.
 5. Start `trial serve DIR PASS` in a supervised foreground tool session that survives conversation turns. Keep its
    handle. Wait for readiness, including the logged-in Mac desktop and pinned SSH to Linux with a working user manager.
-   Use the readiness line's `window` and `ssh_alias`. Only the installer pair receives the approved agent credentials.
+   Use the readiness line's `window` and `ssh_alias`. Only the installer pair gets temporary inference access.
    Recheck the owner and window identity after handoffs. A title mismatch, missing window or lost owner calls for
    reconciliation, never a second launch.
 
