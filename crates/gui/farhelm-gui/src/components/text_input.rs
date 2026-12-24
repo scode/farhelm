@@ -242,10 +242,12 @@ pub enum TextInputEvent {
 /// The placeholder is [`theme::DARK`]'s in either appearance, since a field is given an ink for a ground that stays dark
 /// ([`TextInput::ink`]).
 ///
+/// `caret` is the caret's color where it isn't the text's ([`TextInput::block_caret`]).
+///
 /// The setter replaces the whole style, so the colors a plain text field shows are given again as Kit gives them. What
 /// only a code editor shows is left at Kit's defaults, and so are the diagnostic colors: a spelling underline would come
 /// out invisible here, but no Farhelm field has a spell checker.
-fn ink_caret(field: Field, ink: Hsla) -> impl IntoElement {
+fn ink_caret(field: Field, ink: Hsla, caret: Option<Hsla>) -> impl IntoElement {
     canvas(
         move |_, _, cx| {
             let theme = gpui_component::Theme::global(cx);
@@ -255,7 +257,7 @@ fn ink_caret(field: Field, ink: Hsla) -> impl IntoElement {
                 background: theme.background,
                 border: theme.border,
                 selection: theme.selection,
-                caret: ink,
+                caret: caret.unwrap_or(ink),
                 ..Default::default()
             };
             match field {
@@ -269,6 +271,149 @@ fn ink_caret(field: Field, ink: Hsla) -> impl IntoElement {
     )
     .absolute()
     .size_0()
+}
+
+/// Paint a steady block over the caret Kit draws in a prompt composer ([`TextInput::block_caret`]).
+///
+/// Kit's caret is a thin stroke and has no other shape, so this is a second pass over it. It has to stand after the
+/// field among their parent's children: what is painted later is on top, and Kit works out where its text and caret are
+/// while it prepares the field for painting, so by the time this paints, the places are this frame's. Anything earlier
+/// would put the block where the caret was before the last key press.
+///
+/// Kit's own stroke stays under the block, in the same color and at the same edge. It is what shows whenever there is
+/// no block to draw.
+fn block_caret(area: Entity<TextareaState>, color: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, (), window, cx| {
+            let Some(caret) = BlockCaret::of(&area, window, cx) else {
+                return;
+            };
+            // A translucent block lets Kit's stroke through, and that one blinks. A solid edge over it keeps the caret
+            // steady. It is as wide as Kit's: one pixel, rounded to whole device pixels.
+            let edge = caret.over_text.then(|| {
+                let scale = window.scale_factor();
+                let width = gpui::px(scale.round().max(1.) / scale);
+                let size = gpui::size(width, caret.bounds.size.height);
+                gpui::fill(gpui::Bounds::new(caret.bounds.origin, size), color)
+            });
+            let color = if caret.over_text {
+                color.opacity(BLOCK_CARET_OVER_TEXT)
+            } else {
+                color
+            };
+            let mask = gpui::ContentMask { bounds: caret.clip };
+            window.with_content_mask(Some(mask), |window| {
+                window.paint_quad(gpui::fill(caret.bounds, color));
+                if let Some(edge) = edge {
+                    window.paint_quad(edge);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+/// The block's height as a share of the line's, and its width as a share of its height. The proportions are those of
+/// the block in Farhelm's wordmark, 17.4 by 42.3.
+const BLOCK_CARET_HEIGHT: f32 = 19.5 / 22.;
+const BLOCK_CARET_ASPECT: f32 = 17.4 / 42.3;
+
+/// How much of its color the block has over a character, which has to stay readable. The block is painted on top of the
+/// text, since Kit paints the text itself and has no way to draw one character in another color.
+const BLOCK_CARET_OVER_TEXT: f32 = 0.4;
+
+/// Where the block goes in this frame.
+struct BlockCaret {
+    bounds: gpui::Bounds<Pixels>,
+    /// The field's own bounds. A draft taller than the field scrolls inside it, and the caret can be out of view.
+    clip: gpui::Bounds<Pixels>,
+    /// A character follows the caret on its line, so the block covers it.
+    over_text: bool,
+}
+
+impl BlockCaret {
+    /// The block for `area`'s caret, or `None` when only Kit's own feedback should show: without focus or in an
+    /// inactive window, with a selection or several carets, while an input method composes, and before the first
+    /// layout.
+    ///
+    /// Exactly where a long line wraps, [`BlockCaret::row_at_wrap`] says which of the two rows the caret is on. If it
+    /// can't tell, there is no block: one on the wrong row would be a second cursor, and Kit's stroke is in the right
+    /// place.
+    fn of(area: &Entity<TextareaState>, window: &Window, cx: &App) -> Option<Self> {
+        let state = area.read(cx);
+        let at = state.selected_range();
+        if !at.is_empty()
+            || state.selections().len() != 1
+            || state.is_composing()
+            || !state.focus_handle(cx).is_focused(window)
+            || !window.is_window_active()
+        {
+            return None;
+        }
+        let mut line = state.range_to_bounds(&at)?;
+        let text = state.text();
+        let next = text.chars_at(at.start).next();
+        let mut over_text = !matches!(next, None | Some('\n' | '\r'));
+        if let Some(before) = text.chars_at(at.start).reversed().next()
+            && before != '\n'
+        {
+            let start = at.start - before.len_utf8();
+            let before = state.range_to_bounds(&(start..start))?;
+            if before.top() != line.top() {
+                let row = Self::row_at_wrap(state, before, line)?;
+                // What follows the end of the upper row is on the lower one, so the block covers nothing there.
+                over_text &= row == line;
+                line = row;
+            }
+        }
+        // On whole device pixels, or the block's edges blur at a fractional line height.
+        let scale = window.scale_factor();
+        let snap = |length: Pixels| gpui::px((f32::from(length) * scale).round() / scale);
+        let height = snap(line.size.height * BLOCK_CARET_HEIGHT);
+        let size = gpui::size(snap(height * BLOCK_CARET_ASPECT), height);
+        let origin = gpui::point(
+            snap(line.left()),
+            snap(line.top() + (line.size.height - height) / 2.),
+        );
+        Some(Self {
+            bounds: gpui::Bounds::new(origin, size),
+            clip: state.input_bounds(),
+            over_text,
+        })
+    }
+
+    /// Where the caret is when it stands exactly at the point a long line wraps. That one offset has two places: the
+    /// end of the upper row, where a click past the row's end puts the caret, and the start of the lower one, where an
+    /// arrow key does. `before` is the place of the character before the caret, on the upper row, and `below` the start
+    /// of the lower row, which is what `range_to_bounds` always answers for this offset. `None` if Kit's answer fits
+    /// neither row.
+    ///
+    /// NOTE: `cursor_layout` is public but hidden from Kit's documentation, so an update can change or remove it without
+    /// a word. Nothing documented tells the two places apart. The decision to use it (2026-12-24, plan
+    /// `direct-agent-compact-prompt`) covers this function and this purpose, not other hidden parts of Kit. Kit is
+    /// pinned to one exact version (R-N5DRS). Whoever updates it has to run
+    /// `the_block_caret_follows_kits_own_over_every_wrap`, which fails if the function starts to answer differently.
+    ///
+    /// Only the left edge of its answer is used. Its top leaves out how far the field is scrolled, while both rows'
+    /// tops are already known here.
+    fn row_at_wrap(
+        state: &TextareaState,
+        before: gpui::Bounds<Pixels>,
+        below: gpui::Bounds<Pixels>,
+    ) -> Option<gpui::Bounds<Pixels>> {
+        let (caret, _) = state.cursor_layout()?;
+        // Half a pixel is well under a character's width and well over what adding up fractions can be off by.
+        if (caret.left() - below.left()).abs() < gpui::px(0.5) {
+            Some(below)
+        } else if caret.left() > before.left() {
+            let origin = gpui::point(caret.left(), before.top());
+            Some(gpui::Bounds::new(origin, below.size))
+        } else {
+            None
+        }
+    }
 }
 
 /// Which of Kit's fields holds the text.
@@ -910,6 +1055,8 @@ pub struct TextInput {
     line_suffix: Option<AnyElement>,
     /// The color of the text and its caret, in place of the theme's foreground ([`TextInput::ink`]).
     ink: Option<Hsla>,
+    /// The color of the caret drawn as a block, if it is ([`TextInput::block_caret`]).
+    block_caret: Option<Hsla>,
     /// Whether the surrounding address field owns the well and its border.
     embedded: bool,
     /// Drawn with the warning outline ([`TextInput::invalid`]).
@@ -1052,6 +1199,7 @@ impl TextInput {
             line_prefix: None,
             line_suffix: None,
             ink: None,
+            block_caret: None,
             embedded: false,
             invalid: false,
             on_unselected_prefix: None,
@@ -1105,6 +1253,21 @@ impl TextInput {
     /// either ground.
     pub(crate) fn ink(mut self, ink: Hsla) -> Self {
         self.ink = Some(ink);
+        self
+    }
+
+    /// Draw the caret as a steady block in `color`, shaped like the one in Farhelm's wordmark, instead of Kit's
+    /// blinking stroke. Solid at the end of a line, it is translucent over a character, which stays readable, but for
+    /// a solid left edge.
+    ///
+    /// This is for the prompt editor of the Farhelm interface: a field made with [`TextInputState::new_composer`] and
+    /// given an [`TextInput::ink`]. No other kind of field draws a block. It changes only what is drawn. With no focus,
+    /// with text selected or while an input method composes there is no block, and what Kit shows then is untouched.
+    ///
+    /// NOTE: Kit's stroke remains under the block and blinks there unseen. It is what shows if the block's place can't
+    /// be told ([`BlockCaret::of`]).
+    pub(crate) fn block_caret(mut self, color: Hsla) -> Self {
+        self.block_caret = Some(color);
         self
     }
 
@@ -1467,7 +1630,7 @@ impl RenderOnce for TextInput {
             None => wrapper,
         };
         let wrapper = match self.ink {
-            Some(ink) => wrapper.child(ink_caret(self.state.0.clone(), ink)),
+            Some(ink) => wrapper.child(ink_caret(self.state.0.clone(), ink, self.block_caret)),
             None => wrapper,
         };
         // Kit fills a dark-mode input with its border color at 30%, not the old stylesheet's recessed `--well`, and
@@ -1610,7 +1773,7 @@ impl RenderOnce for TextInput {
             // The prompt sits directly on the terminal background, so it needs no well or border of its own.
             // Turning off Kit's appearance leaves padding inside the editor. XSmall has no vertical padding.
             // Let its left padding sit in the prompt gutter so the text starts exactly where the gutter ends.
-            // Kit also sets its own line height, so give the editor the same one as the mark beside it.
+            // Kit also sets its own line height, so give the editor the one that the elbow beside it is placed by.
             Field::Composer(area) => wrapper
                 .ml(-Size::XSmall.input_px())
                 // As for the field that keeps line breaks: plain Enter is Kit's submission, which lets the key go on, and
@@ -1634,7 +1797,8 @@ impl RenderOnce for TextInput {
                         .when(self.monospace, |area| {
                             area.font_family(crate::assets::TERMINAL_FONT)
                         }),
-                ),
+                )
+                .children(self.block_caret.map(|color| block_caret(area, color))),
             // The old multi-line boxes' look (`.templates-field textarea`: the well, the small radius, 13-pixel text at
             // a line height of 1.45); Kit sizes the box from its rows and that line height. Each old box had its own
             // padding and minimum height (the launcher's first message: 8 by 12 pixels, at least 80 high); this kind

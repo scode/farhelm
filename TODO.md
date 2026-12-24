@@ -57,14 +57,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   place and match replay. Effort: `efforts/direct-agent-experience.md`. Plan:
   `plans/queue/direct-agent-adaptive-table-widths.md`.
 
-- **Bottom-align short conversations and compact the Farhelm prompt.** Follow the
-  [approved prompt](https://snippets.scode.org/s/farhelm-prompt/) and
-  [implementation brief](efforts/direct-agent-experience.md#bottom-aligned-conversation-and-compact-prompt). Keep the
-  editor at the bottom. Put Model, Effort and Permissions in its top rule, connect it to the draft with a green elbow
-  and use the wordmark's green block as the caret. Check the actual pane against the animation, including narrow widths,
-  streaming while typing, reading earlier work and returning from a question. Effort:
-  `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-compact-prompt.md`.
-
 - **Keep long conversations and tables responsive in the Farhelm interface.** Follow the
   [rendering brief](efforts/direct-agent-experience.md#render-only-the-rows-in-reach). Limit repeated layout and drawing
   to the rows in reach. Preserve offscreen reading, keyboard access, selection, copying and scroll position. Measure

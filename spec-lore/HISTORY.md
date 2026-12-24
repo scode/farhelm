@@ -9,6 +9,19 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-P2FZ3, R-0STE1, R-QHC43, R-X7A0R, R-Q52B9): the maintainer decided that the prompt of a directly
+  integrated agent is one compact control: the reported settings on the editor's top edge, a green elbow from them to
+  the draft, and the green block of Farhelm's wordmark as its caret. It replaces the rule above the editor, the `›` in
+  its gutter and the line of settings under it. An idle agent's `● Ready` line goes too, since the lit elbow says it.
+  That reverses the earlier choice to keep the activity line between turns, which was made so that the prompt would not
+  move. The prompt still doesn't, because the transcript now takes and gives the room. The settings keep their labels,
+  since "Default" alone doesn't tell which one is at its default. The strip also carries `· exp`. Its values keep the
+  old line's smaller size, while its labels, and its end markers where a narrow pane needs the room, take the size of
+  the app's controls. A thin green caret was not to be accepted in place of the block. That holds where a long line
+  wraps exactly at the caret too, although only a function hidden from the toolkit's documentation can tell which of the
+  two rows the caret is on. Source: `efforts/direct-agent-experience.md` ("Bottom-aligned conversation and compact
+  prompt"), plan `direct-agent-compact-prompt`; for the wrap, the landing monitor's answer on the maintainer's behalf
+  2026-12-24 (a decision to revisit), to that plan's block.
 - 2026-12-24 (R-P2FZ3): the maintainer decided that a conversation shorter than the pane stands right above the prompt.
   It used to start at the top, which in a tall window put the first answer and the draft at opposite ends. Of the four
   arrangements compared this one keeps the answer, the current work and the draft together, and output never moves the

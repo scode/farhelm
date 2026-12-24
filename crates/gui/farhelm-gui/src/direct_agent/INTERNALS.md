@@ -544,14 +544,15 @@ window.
 The scrolling part of an open form (R-YC4WY) is a stop named "Question" or "Review answers". Its options are not stops
 of their own: the arrows move among them, as in a list, so a long list isn't a long walk. Its steps, text field, `Edit`
 and the buttons under it are. Page Up, Page Down, Home and End scroll it from any of them, except the keys a text field
-uses itself (R-4QMTF). It never takes more than four fifths of the pane, and its buttons and what is wrong stay below
-the part that scrolls. The transcript is still reached with Shift+Tab.
+uses itself (R-4QMTF). It never takes more than 84 percent of what the prompt strip leaves of the pane, and its buttons
+and what is wrong stay below the part that scrolls. The transcript is still reached with Shift+Tab.
 
 enforced_by: test:tests/questions.rs::the_buttons_stay_in_view_whatever_the_form_holds,
 test:tests/questions.rs::a_text_box_that_takes_focus_is_in_view,
 test:tests/questions.rs::a_held_space_leaves_the_options_where_they_are,
 test:tests/questions.rs::the_page_keys_scroll_the_form_from_its_controls,
 test:tests.rs::tab_reaches_the_transcript_and_the_scroll_keys_scroll_it,
+test:tests/strip.rs::the_strip_adds_no_tab_stops,
 test:tests.rs::ask_arrows_reveal_the_pick_and_enter_checks_it_after_reconnect_and_resize,
 test:tests.rs::focused_ask_buttons_reveal_before_answering_and_stay_scrollable_while_busy,
 test:tests.rs::an_overflowing_upload_strip_is_a_named_tab_stop_the_scroll_keys_scroll,
@@ -587,7 +588,12 @@ same draft, scroll and the menu's own position included, none may have hidden th
 last shown must have been drawn over the transcript of the attachment the click would act on. Otherwise the press
 cancels the click, so a row that moved, a menu that was hidden, or one over a reconnect's transcript never runs before
 the screen shows it there, such as Farhelm's `/clear` moved under the pointer by a withdrawal, or drawn for a key over a
-conversation the user has not seen yet. It opens above one element holding the activity line, the ask bar and the
+conversation the user has not seen yet. A press also runs nothing until the menu has been shown in its place for the 400
+ms of R-N40W8's guard after its lower edge has moved. What stands above the editor can move it, such as the activity
+line that comes and goes with a turn or a reconnect (R-F20D9), a request, a warning or the draft's chips. So can a new
+pane or text size, a prompt strip that changes its shape, and typing that wraps the draft onto another row. The user may
+have been aiming at the row that stood there. The wheel, the agent's own changes to its rows and typing that leaves the
+draft's height alone start no such wait. It opens above one element holding the activity line, the ask bar and the
 editor, capped to the room above it (R-JARBF), so it never covers a waiting request's details or options (R-N40W8), not
 even in the frame where a request's arrival raises the ask bar. Where not one row fits it is not drawn. Enter, Tab and
 the arrows then treat it as closed, except that Enter refuses a hidden agent `/clear` pick and never runs Farhelm's
@@ -823,6 +829,7 @@ test:tests.rs::a_row_that_replaced_the_pressed_one_is_not_run,
 test:tests.rs::a_click_on_a_row_moved_in_an_unshown_frame_runs_nothing,
 test:tests.rs::a_click_on_a_row_scrolled_in_an_unshown_frame_runs_nothing,
 test:tests.rs::a_click_on_a_menu_raised_in_an_unshown_frame_runs_nothing,
+test:tests.rs::a_click_on_a_menu_a_turn_just_moved_runs_nothing,
 test:tests.rs::a_click_on_rows_moved_and_moved_back_in_unshown_frames_runs_nothing,
 test:tests.rs::a_click_on_a_menu_back_from_hidden_in_an_unshown_frame_runs_nothing,
 test:tests.rs::a_click_over_a_reconnect_in_an_unshown_frame_runs_nothing,

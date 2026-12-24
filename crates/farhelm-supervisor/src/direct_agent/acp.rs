@@ -2736,7 +2736,7 @@ impl AcpDriver {
     /// Warn when the agent accepts a request without confirming the
     /// setting. Its reply (`reported`) can give a different value,
     /// omit the setting or leave the active mode unknown.
-    /// Without the warning the status line
+    /// Without the warning the prompt strip
     /// would quietly show the agent's value as if the change had gone
     /// through (R-0GZCQ, R-QHC43), and a setting a clear carries could fall
     /// back silently, where R-BWGME warns only about one the new

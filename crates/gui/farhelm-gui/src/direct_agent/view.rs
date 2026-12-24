@@ -21,13 +21,13 @@
 //! The stream says where the agent's protocol session stands (its phase: starting, ready, failed or lost), in every
 //! snapshot and in a live change after it, and the transcript model keeps it. The surface shows the way from launch to
 //! the first prompt in two places at once (R-0STE1): the activity line reads `Connecting…` until the attachment is
-//! live, then an amber `◐ Starting…`, then a green `● Ready` whenever no turn runs, no request waits and no prompt is
-//! on its way to the agent (see "Motion"). The editor's `›` gutter is dim until the agent is ready. A run that opened
-//! its conversation by loading it gets the conversation's earlier prompts replayed while it starts; they are history,
-//! not this run's, so the activity line reads none of them as a turn. Output from preparing the session (a clone, the
-//! post-clone command, the shell's startup messages) shows as notices while the agent starts and stays if the start
-//! fails, and the transcript model leaves it out once the agent is ready, so a ready session opens on a clean
-//! transcript (R-20EX4).
+//! live, then an amber `◐ Starting…`, and is gone once the agent is ready with no turn running, no request waiting and
+//! no prompt on its way to it (see "Motion"). At that moment the elbow that joins the editor to its strip, dim until
+//! then, lights up green ([`prompt_strip`]). A run that opened its conversation by loading it gets the conversation's
+//! earlier prompts replayed while it starts; they are history, not this run's, so the activity line reads none of them
+//! as a turn. Output from preparing the session (a clone, the post-clone command, the shell's startup messages) shows
+//! as notices while the agent starts and stays if the start fails, and the transcript model leaves it out once the
+//! agent is ready, so a ready session opens on a clean transcript (R-20EX4).
 //!
 //! A stream that stopped on the red band has nothing current to show, so the activity line reads `Not connected` until
 //! the user's Reconnect starts another attach. A stream the helm closed offers no Reconnect, so there the words stay.
@@ -325,14 +325,15 @@
 //!
 //! The prompt area below it starts with the activity line (R-P2FZ3), which shows the agent's state with the open turn's
 //! elapsed time right beside it, then the current operation and plan. A tool call that has been open for a while shows
-//! its own time after its title. The line is there in every state, so a turn that starts or ends moves nothing in the
-//! pane, and it is outside the transcript, so it stays in view while the user reads earlier output. Nothing else in the
-//! pane shows the turn's status or clock.
+//! its own time after its title. Between turns there is no line and no room kept for one. It stands above the draft, so
+//! the draft stays put as it comes and goes, and it is outside the transcript, so it stays in view while the user reads
+//! earlier output. Nothing else in the pane shows the turn's status or clock.
 //!
-//! The upload strip has its own space above the activity line. The recording controls and ask bar (R-N40W8) have
-//! theirs below it, so none of them covers the newest rows. Once the agent takes no more prompts a calm line replaces
-//! the editor beside any remaining chips. Below that the status line shows mode, model, effort and queue count with
-//! `· exp` on the right for an experimental integration (R-X7A0R).
+//! The upload strip has its own space above the activity line. The recording controls and ask bar (R-N40W8) have theirs
+//! below it, so none of them covers the newest rows. The draft's chips are next, and then the prompt strip on the
+//! editor's top edge: model, effort and permissions, with the queue's count and an experimental integration's `· exp`
+//! at the far end ([`prompt_strip`]). Once the agent takes no more prompts a calm line replaces the editor beside any
+//! remaining chips, with the strip by itself below it.
 //!
 //! An unsent prompt, a refused submission or command, and a refused attachment each get a warning between
 //! the ask bar and editor (or the closed line), in that order, below the upload strip, and `/clear`'s notes follow them
@@ -341,9 +342,9 @@
 //! anchor, so it opens above them all and closes when the editor goes.
 //!
 //! Each of these that is status text reaches assistive technology (R-R6TZG). The activity line is a label named by its
-//! words, without its glyph or its ticking times. Each timing label can be read on demand without announcing
-//! every tick. The catch-up placeholder and the closed line are statuses, announced as they appear, so a screen reader
-//! hears why the editor went.
+//! words, without its glyph or its ticking times, and between turns it still is, though nothing of it is drawn. Each
+//! timing label can be read on demand without announcing every tick. The catch-up placeholder and the closed line are
+//! statuses, announced as they appear, so a screen reader hears why the editor went.
 //!
 //! ## Following the newest rows
 //!
@@ -410,6 +411,7 @@
 //! inert terminal holds none. The handle is no tab stop: it is only ever focused by code, and as a stop drawn before
 //! the editor it would take Shift+Tab from the editor and hand it straight back, trapping the user there.
 
+pub(crate) mod prompt_strip;
 pub(crate) mod question_dock;
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -531,8 +533,10 @@ pub(crate) const ACTIVITY_STARTING: ActivityState = ActivityState {
     glyph: Some("◐"),
     words: "Starting…",
 };
+/// Nothing to do and nothing to wait for. This one is never drawn: the prompt's lit elbow says it, and the line is
+/// there only for assistive technology, with no height (R-0STE1, R-F20D9).
 pub(crate) const ACTIVITY_READY: ActivityState = ActivityState {
-    glyph: Some("●"),
+    glyph: None,
     words: "Ready",
 };
 pub(crate) const ACTIVITY_FAILED: ActivityState = ActivityState {
@@ -656,6 +660,12 @@ impl ActivityLine {
             plan: String::new(),
             tone,
         }
+    }
+
+    /// Whether the agent is ready with nothing to do and nothing to wait for, which the prompt's lit elbow says without
+    /// a line (R-0STE1).
+    fn idle(&self) -> bool {
+        self.status == ActivityStatus::State(ACTIVITY_READY.words)
     }
 
     /// Whether the line needs a frame every second. A tool call counts from its start, not from when its time shows:
@@ -1081,7 +1091,7 @@ fn reattach_text(others: usize, files: usize) -> String {
 /// run (R-51AQN).
 const PICK_GONE_TEXT: &str = "That command is no longer shown. Choose again.";
 
-/// The status line's key hint while the slash-command menu is open and drawn, in place of "Enter sends": Enter then
+/// The prompt strip's key hint while the slash-command menu is open and drawn, in place of "Enter sends": Enter then
 /// runs the highlighted command or choice, Tab completes it into the draft, and Escape closes the menu, never the turn
 /// (R-P8XKC, R-QHC43). Shift+Enter still breaks the line, which ends the one-line `/` draft the menu reads, so the hint
 /// leaves it out.
@@ -1197,6 +1207,8 @@ pub(crate) const ATTACHMENT_NOTE_ID: &str = "direct-agent-attachment-note";
 pub(crate) const ATTACHMENT_NOTE_ROW_ID: &str = "direct-agent-attachment-note-row";
 pub(crate) const STATUS_ID: &str = "direct-agent-status";
 pub(crate) const EXP_ID: &str = "direct-agent-exp";
+/// What marks an experimental integration on the prompt strip (R-X7A0R).
+pub(crate) const EXP_TEXT: &str = "· exp";
 pub(crate) const NEW_LINES_ID: &str = "direct-agent-new-lines";
 pub(crate) const ENDED_ID: &str = "direct-agent-ended";
 pub(crate) const CONNECTING_ID: &str = "direct-agent-connecting";
@@ -1271,14 +1283,15 @@ const ASK_DETAIL_LINES: f32 = 12.;
 /// leaves about 145 px for the permission buttons, their key hint and the bar's spacing at the narrowest width.
 const ASK_CONTROLS: f32 = 354.;
 
-/// Both edges of the activity line, editor and status line. A short pane gives this space to approvals.
-const TURN_PADDING: f32 = 2. * (6. + 8. + 6.);
+/// The spacing of the activity line and the editor. A short pane gives this space to approvals. The prompt strip gives
+/// up its own as well, which its height accounts for ([`prompt_strip::StripFit::height`]).
+const TURN_PADDING: f32 = 2. * 6. + prompt_strip::EDITOR_PADDING.0 + prompt_strip::EDITOR_PADDING.1;
 
 /// The most height, in pixels, the upload strip takes below the transcript: about two of its lines, after which it
 /// scrolls. It is the one slot the editor's budgets ([`ASK_CONTROLS`], `fit_composer`) keep for the strip and the
 /// slash menu together: the menu opens over the strip, so with a request up the transcript and the strip share the
 /// menu's least room (R-51AQN) rather than each taking its own. A strip allowed to grow past this slot would take its
-/// height from the prompt area, squeezing the editor or the permission buttons under the status line.
+/// height from the prompt area, squeezing the editor or the permission buttons out of the pane.
 const STRIP_ROOM: f32 = slash::MENU_MIN_ROOM;
 
 /// The surface's inner padding, the terminal pane's.
@@ -2294,6 +2307,11 @@ pub struct DirectAgentView {
     last_editor_activity: Option<Instant>,
     /// The pane's height without any voice status, as last laid out. It caps an open form.
     pane_height: Pixels,
+    /// The pane's width as last laid out, which decides the shape of the prompt strip.
+    pane_width: Pixels,
+    /// The prompt strip's shape in the last frame drawn. The budgets of the editor and of an open form take its height
+    /// from here.
+    strip_fit: prompt_strip::StripFit,
     /// Made at the first draw, which has the window a text input needs.
     composer: Option<Composer>,
     scroll: ScrollHandle,
@@ -2453,6 +2471,8 @@ impl DirectAgentView {
             left_dock: None,
             last_editor_activity: None,
             pane_height: px(0.),
+            pane_width: px(0.),
+            strip_fit: prompt_strip::StripFit::default(),
             composer: None,
             scroll: ScrollHandle::new(),
             following: true,
@@ -5237,7 +5257,7 @@ impl DirectAgentView {
     }
 
     /// Drop a command refusal that what the agent advertises now answers ([`slash::Refusal::settled`]): left up, "This
-    /// agent offers no effort setting" would stand beside a status line naming its effort (R-0GZCQ). Only such a
+    /// agent offers no effort setting" would stand beside a prompt strip naming its effort (R-0GZCQ). Only such a
     /// refusal goes; every other note beside the editor stays, since each still says what is wrong (R-F20D9, R-1S9PD).
     fn retire_settled_refusal(&mut self) {
         if let Some(ViewRefusal::Slash(refusal)) = &self.refusal
@@ -6447,9 +6467,9 @@ fn tone_color(tone: Tone) -> Hsla {
     })
 }
 
-/// What the status line names an advertised mode or setting value by: its `name`, unless that would draw as nothing
+/// What the prompt strip names an advertised mode or setting value by: its `name`, unless that would draw as nothing
 /// (empty, or only ordinary blanks), in which case its `id`. The protocol bounds a name's length but not its content,
-/// so an agent can name a choice `""`, and the status line would then read `model ` with nothing after it. The test
+/// so an agent can name a choice `""`, and the strip would then have a label with nothing after it. The test
 /// is on the escaped spelling ([`blank_placeholder`]), so a name made of invisible or control characters, which draw
 /// as their escapes, still shows as itself (R-67S0N).
 fn shown_name<'a>(name: &'a str, id: &'a str) -> &'a str {
@@ -6633,6 +6653,11 @@ fn markdown_line(
     (sentence, parts)
 }
 
+/// Secondary text follows zoom in whole points, on the same baselines as the transcript.
+fn secondary_size(metrics: CellMetrics) -> Pixels {
+    (metrics.font_size() - px(1.)).max(px(f32::from(TextSize::MIN)))
+}
+
 /// Measure escaped text once at the compact button's size. Repeated sizing probes on an entire list of
 /// buttons otherwise shape the same text over and over (R-44AXK).
 fn compact_width(window: &Window, text: SharedString) -> Pixels {
@@ -6651,8 +6676,20 @@ fn terminal_width(
     size: Pixels,
     weight: gpui::FontWeight,
 ) -> Pixels {
+    text_width(window, TERMINAL_FONT, text, size, weight)
+}
+
+/// How wide `text` is drawn on one line in the face `family`, in whole pixels, so that a box of this width never cuts
+/// it.
+fn text_width(
+    window: &Window,
+    family: &'static str,
+    text: SharedString,
+    size: Pixels,
+    weight: gpui::FontWeight,
+) -> Pixels {
     let run = gpui::TextStyle {
-        font_family: TERMINAL_FONT.into(),
+        font_family: family.into(),
         font_weight: weight,
         ..Default::default()
     }
@@ -6719,9 +6756,8 @@ impl DirectAgentView {
         self.metrics.char_width() * 2.
     }
 
-    /// Secondary text follows zoom in whole points, on the same baselines as the transcript.
     fn secondary_size(&self) -> Pixels {
-        (self.metrics.font_size() - px(1.)).max(px(f32::from(TextSize::MIN)))
+        secondary_size(self.metrics)
     }
 
     /// Fit both fields in the space between the gutter and clock. Cutting either field
@@ -7965,8 +8001,12 @@ impl DirectAgentView {
     /// The activity line pinned above the prompt editor: where the agent stands, with the running turn's elapsed time
     /// right beside it, then the current action and the plan's progress (R-P2FZ3). The active tool's title is agent
     /// text (R-67S0N). The status and the action take the state's tone ([`DirectAgentView::activity_state`]), the times,
-    /// the counts and the plan stay dim. Draw it in every state, and at one height, so that nothing around it moves when
-    /// a turn starts or ends. Every glyph, the spinner's dots included, is one cell wide, so the words don't move either.
+    /// the counts and the plan stay dim. Every glyph, the spinner's dots included, is one cell wide, so the words don't
+    /// move as they change.
+    ///
+    /// An idle agent that takes prompts gets no line, not even an empty one. The prompt's lit elbow says so, and the
+    /// words are left for assistive technology on a label with no height (R-0STE1). The line stands above everything of
+    /// the prompt, so the draft doesn't move as it comes and goes. The transcript's end does.
     ///
     /// A status would announce every turn and plan step over the transcript. Keep the line a label
     /// with a stable accessible name across ticks, with the full words however little a narrow pane draws of them. Each
@@ -7976,6 +8016,20 @@ impl DirectAgentView {
     /// While a form waits its buttons end the line ([`DirectAgentView::dock_controls`]), on a row of their own where a
     /// narrow pane has no room beside the words. They stay outside the label, whose name would swallow them.
     fn activity_line(&self, activity: ActivityLine, cx: &mut Context<Self>) -> AnyElement {
+        let label = |name: SharedString| {
+            div()
+                .id(ACTIVITY_LINE_ID)
+                .debug_selector(|| ACTIVITY_LINE_ID.into())
+                .role(Role::Label)
+                .aria_label(name)
+        };
+        if activity.idle() {
+            return label(ACTIVITY_READY.words.into())
+                .flex_none()
+                .w_full()
+                .h(px(0.))
+                .into_any_element();
+        }
         let ActivityLine {
             glyph,
             moves,
@@ -8043,12 +8097,7 @@ impl DirectAgentView {
         )
         .w_full()
         .h(metrics.line_height());
-        let label = div()
-            .id(ACTIVITY_LINE_ID)
-            .debug_selector(|| ACTIVITY_LINE_ID.into())
-            .role(Role::Label)
-            .aria_label(name)
-            .child(fitted);
+        let label = label(name).child(fitted);
         let padded = self.use_padding();
         let framed = |line: gpui::Stateful<gpui::Div>| {
             line.flex_none()
@@ -8085,12 +8134,12 @@ impl DirectAgentView {
     /// `Connecting…` comes first while an attach is under way. Then the reason the agent takes no more prompts, if
     /// there is one ([`DirectAgentView::closed`]), since that holds with or without a stream. `Not connected` follows,
     /// because everything after it describes work we can only know about from a live stream: `Starting…`, a waiting
-    /// request, the running turn, `Sending`, and `● Ready` before and between turns. Only a running turn with nothing
-    /// to answer and `Sending` move, so motion always means that the agent is busy or about to be.
+    /// request, the running turn, `Sending`, and `Ready` before and between turns, which is not drawn. Only a running
+    /// turn with nothing to answer and `Sending` move, so motion always means that the agent is busy or about to be.
     ///
-    /// A request can wait with no turn open (R-S4ME6), so it needs no turn to show here. Any other operation does. The
-    /// harness can announce a call before it starts executing. Use the drawer's action word and first line without
-    /// claiming that any two calls are running in parallel.
+    /// A permission request or a form can wait with no turn open (R-S4ME6), so neither needs one to show here. Any
+    /// other operation does. The harness can announce a call before it starts executing. Use the drawer's action word
+    /// and first line without claiming that any two calls are running in parallel.
     fn activity_state(&self) -> ActivityLine {
         let stopped = self.status_line().is_some();
         if !self.live && !self.retired && !stopped {
@@ -8116,14 +8165,14 @@ impl DirectAgentView {
             ) => {}
         }
         let turn = self.transcript.turn();
-        if turn.is_none() && self.transcript.ask().is_none() {
+        if turn.is_none() && self.transcript.ask().is_none() && !self.question_waits() {
             return if self.prompt_on_its_way() {
                 ActivityLine {
                     moves: true,
                     ..ActivityLine::state(ACTIVITY_SENDING, Tone::Prompt)
                 }
             } else {
-                ActivityLine::state(ACTIVITY_READY, Tone::Added)
+                ActivityLine::state(ACTIVITY_READY, Tone::Dim)
             };
         }
         let words = || HostSentence::new(ACTIVITY_WORDS_ID);
@@ -8213,21 +8262,6 @@ impl DirectAgentView {
             | Timing::Turn(_)
             | Timing::Waited(_) => time.shown(self.drawn_at),
         }
-    }
-
-    /// The `›` gutter's tone: dim until the agent is ready, then the prompt's.
-    fn gutter_tone(&self) -> Tone {
-        if self.ready() {
-            Tone::Prompt
-        } else {
-            Tone::Dim
-        }
-    }
-
-    /// The `›` gutter's tone, for tests.
-    #[cfg(test)]
-    pub(crate) fn prompt_gutter_tone(&self) -> Tone {
-        self.gutter_tone()
     }
 
     /// Pin the oldest waiting request above the editor (R-N40W8), showing the action exactly as the request carries
@@ -8602,9 +8636,9 @@ impl DirectAgentView {
     }
 
     /// The prompt editor, or `None` where none is drawn: once the agent takes no more prompts (ended, failed or lost:
-    /// [`DirectAgentView::closed`]), while inert, or while the user is in a form that has its place. Its `›` gutter is
-    /// dim until the agent is ready and takes the prompt tone then, the editor's own part of the startup cue (see
-    /// "Startup" in the module docs).
+    /// [`DirectAgentView::closed`]), while inert, or while the user is in a form that has its place. This is the draft
+    /// alone. The strip above it, the elbow in its gutter and the chips are added where the prompt area is put together
+    /// ([`DirectAgentView::attach_strip`]).
     fn composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         // No editor is drawn while the surface is inert or the agent takes no prompts, so nothing is put back into it
         // then: an inert surface keeps the prompt for its next draw, and a closed one drops it (`drop_unsendable`). One
@@ -8617,7 +8651,9 @@ impl DirectAgentView {
             self.put_back(restore, &state, window, cx);
         }
         let composer = self.composer.as_ref()?;
-        let gutter_tone = self.gutter_tone();
+        // Under a form that opened by itself the editor takes no room but goes on taking what is typed, so that a
+        // prompt begun as the form came up loses nothing (`question_dock`).
+        let hidden = self.dock_open();
         let (escape, interrupt, vertical, paste) = (
             cx.weak_entity(),
             cx.weak_entity(),
@@ -8632,7 +8668,7 @@ impl DirectAgentView {
         )
         .monospace()
         .line_text_size(self.metrics.font_size())
-        .ink(tone_color(Tone::Prompt))
+        .ink(tone_color(Tone::Plain))
         .on_escape_when_empty(move |_, cx| {
             escape
                 .update(cx, |view, cx| view.escape(cx))
@@ -8649,35 +8685,55 @@ impl DirectAgentView {
         .on_paste(move |target, window, cx| {
             let _ = paste.update(cx, |view, cx| view.composer_paste(target, window, cx));
         });
-        // Under a form that opened by itself the editor takes no room but goes on taking what is typed, so that a prompt
-        // begun as the form came up loses nothing (`question_dock`).
-        let hidden = self.dock_open();
+        let input = if hidden {
+            input
+        } else {
+            input.block_caret(theme::color(theme::PROMPT_ACCENT))
+        };
+        let (above, below) = prompt_strip::EDITOR_PADDING;
         Some(
             div()
                 .flex_none()
                 .flex()
-                .flex_col()
-                .when(hidden, |editor| editor.h(px(0.)).overflow_hidden())
+                .flex_row()
                 .px(px(PANE_PADDING))
-                .when(self.use_padding() && !hidden, |editor| editor.py(px(8.)))
-                .when(!hidden, |editor| editor.border_t_1().border_b_1())
-                .border_color(tone_color(Tone::Dim).opacity(0.3))
-                .children(self.chip_list(window, cx))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(self.gutter())
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(tone_color(gutter_tone))
-                                .child(Mark::Prompt.glyph()),
-                        )
-                        .child(div().flex_1().min_w_0().child(input)),
-                )
+                .when(self.use_padding() && !hidden, |editor| {
+                    editor.pt(px(above)).pb(px(below))
+                })
+                .child(div().flex_none().w(self.gutter()))
+                .child(div().flex_1().min_w_0().child(input))
                 .into_any_element(),
+        )
+    }
+
+    /// The editor with the draft's chips above it and `strip` on its top edge.
+    ///
+    /// `strip` is `None` while a form is open over the editor, which then has no height and shows nothing, though it
+    /// can still have focus. The chips go with it, and the strip stands alone at the bottom of the pane.
+    fn attach_strip(
+        &self,
+        editor: AnyElement,
+        strip: Option<(AnyElement, bool)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let chips = self
+            .chip_list(window, cx)
+            .map(|chips| div().flex_none().px(px(PANE_PADDING)).child(chips));
+        let area = div().flex_none().flex().flex_col().children(chips);
+        let Some((strip, has_settings)) = strip else {
+            return area.h(px(0.)).overflow_hidden().child(editor);
+        };
+        let padded = self.use_padding();
+        area.child(
+            div()
+                .relative()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .child(strip)
+                .child(editor)
+                .child(self.elbow(self.strip_fit.height(padded), !has_settings, padded)),
         )
     }
 
@@ -8690,18 +8746,40 @@ impl DirectAgentView {
     /// Fit a long draft to the whole pane less any voice status. Basing the cap on the remaining transcript
     /// height would make it depend on the editor's own height. Changing it when a warning arrives could grow
     /// the transcript and clamp a scrolled-up reader to the bottom (R-Q76YA).
-    fn fit_composer(&mut self, height: Pixels, cx: &mut Context<Self>) {
+    ///
+    /// The prompt strip's height comes out of the same budget, in the shape this frame drew. A new width can call for
+    /// another shape, which is worth another frame only when it would look different.
+    fn fit_composer(
+        &mut self,
+        width: Pixels,
+        height: Pixels,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pane_width != width {
+            self.pane_width = width;
+            let padded = self.use_padding();
+            let fit = self
+                .prompt_strip(window, cx)
+                .fit(width, self.metrics, padded, window);
+            if fit != self.strip_fit {
+                cx.notify();
+            }
+        }
         if self.pane_height != height {
             self.pane_height = height;
             if self.dock_open() {
                 cx.notify();
             }
         }
+        let line = self.metrics.line_height();
+        let (bare, strip) = (self.strip_fit.height(false), self.strip_fit.height(true));
         let Some(composer) = &mut self.composer else {
             return;
         };
         // When even the fixed controls might not fit, let the menu yield to the request (R-51AQN).
-        // Keep this independent of the current warnings and of how much text the request happens to hold.
+        // Keep this independent of the current warnings, of how much text the request happens to hold and of the
+        // prompt strip's shape. The smallest pane has little more than this left beside a recording.
         let room_for_menu = height >= px(ASK_CONTROLS);
         if composer.room_for_menu != room_for_menu {
             composer.room_for_menu = room_for_menu;
@@ -8709,19 +8787,25 @@ impl DirectAgentView {
         }
         // Without a request, budget 274 px for eight 17 px warning lines (see `ASK_CONTROLS`), three chip rows
         // (85 px) and the slot the upload strip and the menu share (44 px, `STRIP_ROOM`). Allow two terminal lines for
-        // the activity line and one for the status, plus at least one for the request's scrolling text when it is up.
-        // Four reserved lines plus one for the draft must fit before keeping the extra padding.
-        let roomy = height >= px(ASK_CONTROLS + TURN_PADDING) + self.metrics.line_height() * 5.;
+        // the activity line, plus at least one for the request's scrolling text when it is up. Those three and one for
+        // the draft must fit with the strip before keeping the extra padding.
+        let roomy = height >= px(ASK_CONTROLS + TURN_PADDING) + strip + line * 4.;
         if composer.room_for_padding != roomy {
             composer.room_for_padding = roomy;
             cx.notify();
         }
         let (controls, lines) = if self.transcript.ask().is_some() {
-            (ASK_CONTROLS + if roomy { TURN_PADDING } else { 0. }, 4)
+            let strip = if roomy {
+                px(TURN_PADDING) + strip
+            } else {
+                bare
+            };
+            (px(ASK_CONTROLS) + strip, 3)
         } else {
-            (274. + 3. + TURN_PADDING, 3)
+            // The last pixel is the activity line's border.
+            (px(274. + TURN_PADDING + 1.) + strip, 2)
         };
-        let rows = ((height - px(controls)) / self.metrics.line_height()) as usize;
+        let rows = ((height - controls) / line) as usize;
         let max_rows = rows
             .saturating_sub(lines)
             .clamp(1, TextInputState::COMPOSER_MAX_ROWS);
@@ -8732,7 +8816,7 @@ impl DirectAgentView {
     }
 
     /// The draft's chips once the agent takes no more prompts, drawn above the closed line in the editor's place, or
-    /// `None` while the surface is open (the editor draws them, [`Self::composer`]) or inert (R-1S9PD).
+    /// `None` while the surface is open (they stand above the strip then, [`Self::attach_strip`]) or inert (R-1S9PD).
     ///
     /// The draft outlives the run (R-F8PMQ), and an upload admitted while the agent was starting can finish after its
     /// setup failed, its chip joining that draft (`uploaded`). Hiding the chips with the editor left such a file on
@@ -8823,81 +8907,6 @@ impl DirectAgentView {
         Some(focus::scroll_region(scroll_from_controls(list, &scroll), &scroll).into_any_element())
     }
 
-    /// The status line: the agent's mode, model and effort as it advertises them, and the queue, on the left, on one
-    /// line cut at the edge, and `· exp` on the right for an experimental integration (R-X7A0R, R-QHC43). Every
-    /// advertised name is the agent's text, drawn escaped (R-67S0N). With none of those to show it gives the editor's
-    /// key hints instead, which follow the slash-command menu: while it is open and drawn, Enter, Tab and Escape are
-    /// the menu's, so the hint names those rather than promising a send or a cancelled turn (R-P8XKC). While a form
-    /// waits neither happens, and the open form names its own keys.
-    fn status_line_element(&self, window: &Window, cx: &App) -> AnyElement {
-        let mut sentence = HostSentence::new(STATUS_ID);
-        let mut said = false;
-        let settings = [
-            ("mode ", self.current_mode()),
-            ("model ", self.current_setting(ConfigCategory::Model)),
-            ("effort ", self.current_setting(ConfigCategory::Effort)),
-        ];
-        for (word, value) in settings {
-            if let Some(value) = value {
-                sentence = sentence
-                    .text(if said {
-                        format!(" · {word}")
-                    } else {
-                        word.to_owned()
-                    })
-                    .host(&value);
-                said = true;
-            }
-        }
-        let held = self.transcript.held().len();
-        if held > 0 {
-            let queued = format!("{held} queued");
-            sentence = sentence.text(if said {
-                format!(" · {queued}")
-            } else {
-                queued
-            });
-            said = true;
-        }
-        // The key hints describe the editor, so a closed pane, which draws none, shows none.
-        if !said && self.closed().is_none() {
-            // The menu's own test of "open": a menu with no room to draw a row leaves Enter and Tab to the editor, so
-            // the editor's hint stands then (`slash_shown_open`). The room is the one the last frame measured, so when it
-            // crosses the menu's least height with nothing else changing, the hint follows on the next frame drawn,
-            // as the "Choose again" note does.
-            let menu = self.slash_shown_open(window, cx).is_some();
-            // The hint offers Escape only for a turn the transcript shows. The key can interrupt earlier (R-DBDAA).
-            sentence = sentence.text(if menu {
-                SLASH_KEYS_TEXT
-            } else if self.question_waits() {
-                ""
-            } else if self.transcript.turn().is_some() {
-                "Enter sends · Shift+Enter new line · Esc cancels the turn"
-            } else {
-                "Enter sends · Shift+Enter new line"
-            });
-        }
-        div()
-            .flex_none()
-            .flex()
-            .flex_row()
-            .px(px(PANE_PADDING))
-            .when(self.use_padding(), |line| line.py(px(6.)))
-            .text_size(self.secondary_size())
-            .text_color(tone_color(Tone::Dim))
-            .child(div().flex_1().min_w_0().truncate().child(sentence))
-            .when(self.experimental, |line| {
-                line.child(
-                    div()
-                        .id(EXP_ID)
-                        .debug_selector(|| EXP_ID.into())
-                        .flex_none()
-                        .child("· exp"),
-                )
-            })
-            .into_any_element()
-    }
-
     /// The current mode's name, as the agent advertised it, or its ID when that name would show as nothing.
     fn current_mode(&self) -> Option<HostText> {
         let meta = self.transcript.meta();
@@ -8929,7 +8938,7 @@ impl DirectAgentView {
 
     /// A reattach can replace every transcript row. Keep the clear's refusal and uncertain send beside the editor,
     /// below the upload strip, each with its own accessible name. The prompt can be arbitrarily long, so cut its
-    /// preview at the edge as the status line does (R-67S0N). The discard's count is the supervisor's notice, in the
+    /// preview at the edge (R-67S0N). The discard's count is the supervisor's notice, in the
     /// transcript (R-QHC43), which the upload strip never covers.
     fn clear_notes(&self) -> impl Iterator<Item = gpui::Div> + use<> {
         let line = || {
@@ -9555,9 +9564,13 @@ impl Render for DirectAgentView {
         // so once the content overflows the spacer is gone and scroll offset zero is the first row's top. Aligning the
         // content to the end instead would put the overflow above offset zero, out of reach. The content is one block,
         // so its rows are laid out as they would be with no spacer.
+        //
+        // The room below the last row keeps its letters off the strip or the activity line's rule. It belongs to the
+        // content, so it scrolls away with it, and a short pane gives it to a waiting request.
         let content = div()
             .flex_none()
             .w_full()
+            .when(self.use_padding(), |content| content.pb(px(6.)))
             .children(experimental)
             .children(connecting)
             .children(rows)
@@ -9877,6 +9890,27 @@ impl Render for DirectAgentView {
         } else {
             self.slash.moved_default = None;
         }
+        // The strip goes on the editor. Where a form or nothing at all is in the editor's place, it stands by itself at
+        // the bottom of the pane.
+        let settings = self.prompt_strip(window, cx);
+        let padded = self.use_padding();
+        self.strip_fit = settings.fit(self.pane_width, self.metrics, padded, window);
+        let has_settings = settings.has_settings();
+        let settings = settings.draw(
+            &self.strip_fit,
+            self.strip_fit.height(padded),
+            self.gutter(),
+        );
+        let (attached, standalone) = if composer.is_some() && !self.dock_open() {
+            (Some((settings, has_settings)), None)
+        } else {
+            let gap = px(if padded {
+                prompt_strip::STANDALONE_PADDING
+            } else {
+                0.
+            });
+            (None, Some(div().flex_none().py(gap).child(settings)))
+        };
         let warnings = self.prompt_warnings();
         // When a long call can take up the whole pane, leave room above the prompt area for one menu row (R-51AQN)
         // even before the first warning. Growing a short transcript when the menu opens or an offer is refused can
@@ -9932,7 +9966,7 @@ impl Render for DirectAgentView {
                 .debug_selector(|| slash::ANCHOR_ID.into())
                 .relative()
                 .child(self.slash.track_anchor(window, cx))
-                .child(composer)
+                .child(self.attach_strip(composer, attached, window, cx))
                 .into_any_element()
         } else {
             prompt_area
@@ -9957,10 +9991,11 @@ impl Render for DirectAgentView {
             |_, _, _| (),
             move |bounds, (), window, cx| {
                 let scale = window.scale_factor();
-                window.defer(cx, move |_, cx| {
+                window.defer(cx, move |window, cx| {
                     let measured = view
                         .update(cx, |view, cx| {
-                            view.fit_composer(bounds.size.height - px(voice_room), cx);
+                            let height = bounds.size.height - px(voice_room);
+                            view.fit_composer(bounds.size.width, height, window, cx);
                             view.measured.clone()
                         })
                         .ok()
@@ -10072,7 +10107,7 @@ impl Render for DirectAgentView {
             )
             .child(prompt_area)
             .children(ended)
-            .child(self.status_line_element(window, cx))
+            .children(standalone)
             .children(card)
             .children(self.inert.then(|| chrome::inert_scrim(cx)))
             .child(measure)

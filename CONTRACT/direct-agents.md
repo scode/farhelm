@@ -19,7 +19,7 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   — amber at rest, inverse contrast on accent-filled selected chips or highlighted rows — wherever the user chooses the
   agent and on Restart with's held agent, with "Experimental" in each badged place's accessible name, plus a
   non-focusable amber warning callout note below the agent chips or held agent when selected; exclusions and wording in
-  detail), quietly in open sessions (the Agent tab's exp chip, a dim first-line notice, and · exp on the status line),
+  detail), quietly in open sessions (the Agent tab's exp chip, a dim first-line notice, and · exp on the prompt strip),
   and on their own Settings → Agents page; the agent CLI listing gains no field (R-WF3TF).
 - R-GB343: A directly integrated session's main surface is the direct-agent surface, not a terminal; its shell tabs are
   ordinary terminals in the session's directory.
@@ -29,11 +29,13 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
 - R-P2FZ3: The surface is local and terminal-styled: flat monospace rows in the terminal palette, a conversation shorter
   than the pane standing right above the prompt with the spare space above it (gone once it fills the pane, detail), a
   2-cell status gutter, each sent prompt on a full-width tinted band, collapsible tool, thought and recording rows
-  (R-MQKCY) that take one line while folded, and one activity line pinned above the prompt editor showing the agent's
-  state with the open turn's elapsed time beside it (labeled `turn` while waiting), the current operation, the selected
-  unfinished tool call's elapsed time beside its title after five seconds, and plan progress (`plan n/m`). Its spinner
-  moves while the agent works or a prompt is on its way to an idle agent, and a steady mark stands in while a request or
-  a form waits (when nothing moves is in detail). Each uninterrupted stretch of thoughts and tool calls in a turn folds
+  (R-MQKCY) that take one line while folded, and one activity line pinned above the prompt showing the agent's state
+  with the open turn's elapsed time beside it (labeled `turn` while waiting), the current operation, the selected
+  unfinished tool call's elapsed time beside its title after five seconds, and plan progress (`plan n/m`), and gone
+  while a ready agent is idle (R-0STE1). A rounded elbow, green once the agent is ready, joins the draft to the settings
+  on the editor's top edge (R-QHC43), and the caret is a steady green block (detail). The activity line's spinner moves
+  while the agent works or a prompt is on its way to an idle agent, and a steady mark stands in while a request or a
+  form waits (when nothing moves is in detail). Each uninterrupted stretch of thoughts and tool calls in a turn folds
   into one initially closed work-group row; inside an open work group, consecutive successful reads and searches fold
   together. Manual folds stay put for retained thoughts, calls, outer and inner groups, and recordings, even after a
   group loses its first members. A turn starts without a divider. On a normal end, when the turn duration is known, a
@@ -114,8 +116,10 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   only to the first row below it.
 - R-TVR0D: Every piece of host or agent text in the surface, controls and transcript alike, is escaped (R-07RYQ).
 - R-Q52B9: A directly integrated agent's transcript and prompt editor draw at the terminal text size and step with it.
-  Transcript times, stats, quiet notices and the status line are one point smaller, down to the smallest terminal size.
-  The surface counts as an open terminal for the text size shortcut.
+  Transcript times, stats, quiet notices and the values on the prompt strip are one point smaller, down to the smallest
+  terminal size (in a pane too short beside a request, values under their labels are at most control size, detail).
+  Labels and controls keep the size of the app's controls (detail). The surface counts as an open terminal for the text
+  size shortcut.
 - R-QHC43: Typing `/` at the start of a single-line prompt opens a non-focusing menu above the editor and ask bar with
   built-ins (`/clear`, `/model`, `/effort`) and agent commands (navigation, `/model`/`/effort` in detail), visibly and
   accessibly distinguished by origin (Farhelm's mark vs. the session's harness mark, quiet section headers,
@@ -124,7 +128,8 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   completed, or recalled. Farhelm's `/clear` discards all waiting prompts atomically on the host without confirmation,
   which its menu row warns about, reporting one count of discarded prompts and attachment references once persisted,
   even if a fresh conversation is refused or fails (and refuses without discarding while starting or disconnected). It
-  starts a fresh conversation only when idle and ready (limits and recovery in detail).
+  starts a fresh conversation only when idle and ready (limits and recovery in detail). A strip on the editor's top edge
+  shows the settings the agent reports, as Model, Effort and Permissions, and never what the launch asked for (detail).
 
 **Durability and the transcript**
 
@@ -209,11 +214,23 @@ and moves the earlier text up, never the prompt down. Once the conversation fill
 scrolls as usual, from its first line to its last. The space is blank and part of no row, and it changes at once, with
 no animation.
 
-The activity line sits outside the transcript, directly above the recording status, permission request, warnings and
-editor, and stays in place between turns. The pane has no other status header or turn clock. For a ready agent a pending
-permission request comes first, whether or not a turn is open, and then a waiting form (R-YC4WY). With an open turn the
-line then shows what the harness reports: the latest known unfinished tool action, then thinking if that is the current
-activity, and otherwise `Working` alone.
+The prompt editor has no rule and no mark of its own. The prompt strip is its top edge, and a rounded elbow, two pixels
+thick, goes from the strip's left end down into the status gutter and across to the draft's first line. It says that the
+settings belong to the draft. It is dim until the agent is ready and green from then on (R-0STE1), and it stays in place
+when a long draft scrolls. The caret is a steady green block in the shape of the one in Farhelm's wordmark, solid where
+nothing follows it on its row and see-through over a character, which stays readable. It shows that typing goes into the
+draft, whether or not the agent takes prompts yet, and is never drawn outside the editor. Without focus there is none. A
+selection, several carets and text an input method is still composing look as in any other text field. Where there is no
+editor, under an open form or once the agent takes no more prompts, there is neither elbow nor block. No other field has
+a block caret.
+
+The activity line sits outside the transcript, directly above the recording status, the permission request or form, the
+warnings, the draft's chips, the prompt strip (R-QHC43) and the editor. While a ready agent is idle it is not shown and
+takes no room (R-0STE1). The transcript gives up that room when the line comes and gets it back when it goes, so the
+draft stays where it is. The pane has no other status header or turn clock. For a ready agent a pending permission
+request comes first, whether or not a turn is open, and then a waiting form (R-YC4WY). With an open turn the line then
+shows what the harness reports: the latest known unfinished tool action, then thinking if that is the current activity,
+and otherwise `Working` alone.
 
 The turn's elapsed time comes right after the status, where the user already looks for the spinner: `Working (1m 5s)`,
 then `Working (1m 5s) · run cargo test` or `Working (1m 5s) · Thinking`. When it is unknown the action follows `Working`
@@ -237,6 +254,12 @@ current activity across missing output (R-F20D9).
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests/bottom.rs::a_short_conversation_stands_on_the_prompt_until_it_fills_the_pane,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/bottom.rs::a_short_conversation_stays_on_the_prompt_through_resizes,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::the_elbow_stays_at_the_drafts_first_line,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::reading_back_while_the_agent_writes_leaves_the_draft_alone,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::the_block_caret_shows_only_where_typing_goes,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::the_block_caret_stands_on_kits_own,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::the_block_caret_follows_kits_own_over_every_wrap,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::the_block_caret_leaves_kits_other_feedback_alone,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::the_approved_examples_get_the_headings_they_were_approved_with,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::everything_but_work_divides_it,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::only_a_turn_with_neither_work_nor_reply_ends_empty,
@@ -262,7 +285,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::appended_members_rem
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_names_the_latest_action_across_prompts,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_request_waiting_between_turns_shows_on_the_activity_line,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_latest_unfinished_call_needs_evidence_after_a_gap,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_prompt_caret_and_text_start_two_cells_after_the_mark, review
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_prompt_caret_and_text_start_two_cells_in_beside_the_elbow,
+review
 
 ### R-MQKCY: Sent recordings
 
@@ -343,12 +367,13 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::only_disclosed_reads_show
 An agent takes a while to start: a managed checkout may be cloned or updated first, and the agent itself has to set up
 its protocol session. The activity line says where that stands. It reads `Connecting…` until the desktop app has the
 session's transcript, `Not connected` once the connection has stopped and only the user can restart it, if anyone can
-(an ended, failed or lost agent keeps its own words), `◐ Starting…` in amber while the agent sets up, `● Ready` in green
-whenever it takes prompts, no turn is running and no permission request waits, before and after turns alike (`Sending`
-replaces it while a prompt is on its way to the idle agent, R-P2FZ3), and a red line when its setup failed. The prompt
-editor's `›` stays dim until the agent is ready. The move from starting to ready is the visible transition: the activity
-line turns green and the `›` lights up. When a launch prompt's turn already runs at that move, the activity line shows
-that turn instead. After a Restart the new run starts again from `◐ Starting…`.
+(an ended, failed or lost agent keeps its own words), `◐ Starting…` in amber while the agent sets up, and a red line
+when its setup failed. A ready agent is idle when no turn is running, no permission request or form waits and no prompt
+is on its way to it (`Sending`, R-P2FZ3). Then there is no activity line and no gap where it was, before and after turns
+alike. The elbow between the prompt strip and the draft says that the agent is ready (R-P2FZ3): it is dim until then and
+green from then on. Assistive technology still reads the status as `Ready` (R-R6TZG). The move from starting to ready is
+the visible transition: `◐ Starting…` goes and the elbow lights up. When a launch prompt's turn already runs at that
+move, the activity line shows that turn instead. After a Restart the new run starts again from `◐ Starting…`.
 
 A `/clear` that opens a fresh conversation (R-BWGME) but fails the run during setup (R-3CZP5) reads as failed in the
 same words, which say that the setup failed rather than naming startup. A failed agent keeps its transcript and takes no
@@ -358,8 +383,9 @@ a failed start, when its protocol stream ends or Farhelm gives up on the session
 the activity line reads `Ended` whatever its startup did.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_and_gutter_show_the_agent_starting_then_ready,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_reads_ready_before_and_after_a_turn,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_and_elbow_show_the_agent_starting_then_ready,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_is_gone_before_and_after_a_turn,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::a_form_that_waits_between_turns_is_not_idle,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_request_waiting_between_turns_shows_on_the_activity_line,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_stopped_stream_reads_not_connected_until_the_user_reconnects,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_closed_agent_keeps_its_own_words_after_the_stream_stops,
@@ -777,8 +803,11 @@ change with every terminal (R-1G35Z). A directly integrated agent's session coun
 text size shortcut (R-WQ1JJ) even with no shell tab.
 
 Secondary text stays on whole points (R-WNZFC). Warnings pinned above the editor, an approval's waiting time and key
-line, and the voice controls keep the size of the app's controls, so large terminal text doesn't crowd out the draft
-(R-F20D9).
+line, the voice controls and the prompt strip's labels keep the size of the app's controls, so large terminal text
+doesn't crowd out the draft (R-F20D9). The strip's queued count and `· exp` have the size of its values, or that of the
+app's controls where a narrow pane needs the room. While a permission request waits in a pane too short for the usual
+spacing, the values under their labels and what stands at the strip's far end beside them are at most that size too, so
+that the answers and the draft fit.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_text_size_shortcut_steps_a_direct_agent_session_with_no_shell_tab,
@@ -807,8 +836,18 @@ never retries the command on a guess.
 
 In the menu, Up and Down move the highlight, Tab completes the highlighted command or choice into the editor, and Enter
 runs it. Esc closes the menu without clearing the draft or cancelling a turn. During voice dictation, Esc cancels
-dictation and leaves the menu open (R-Y35VV). The status line under the editor shows the active model and effort
-alongside the mode when the agent advertises them.
+dictation and leaves the menu open (R-Y35VV).
+
+The prompt strip on the editor's top edge shows the settings the agent reports now, in the order **Model**, **Effort**,
+**Permissions**, each under that word. One the agent doesn't report is left out with its separator. What the launch
+asked for never stands in for it, and the permissions are never inferred from the session's shield. The agent's mode
+counts as **Permissions** only where its modes are about permissions. A harness whose modes mean something else has to
+say what they are through its adapter. The strip only shows. Nothing on it is a button or a Tab stop.
+
+On one row each label stands before its value. In a pane 430 px wide or less, or where the settings don't fit on one
+row, each label goes above its value, in the same order. A label is never cut, since `Default` alone doesn't say which
+setting is at its default. A value can be, and assistive technology always gets all of it. Where an open form has the
+editor's place, or the agent takes no more prompts, the same strip stands once at the bottom of the pane instead.
 
 `/model` and `/effort` change the session's advertised configuration options. While a form waits for the user, they and
 a mode change are refused with that reason: the agent could drop what it was doing and leave the user answering nobody.
@@ -852,7 +891,11 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_unknown_slash_command_
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_closes_the_menu_and_keeps_the_draft_and_the_turn,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_leaves_the_slash_menu_open,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_menu_opens_above_the_editor_and_any_waiting_request,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_status_line_shows_the_model_and_effort_beside_the_mode,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::the_strip_shows_only_what_the_agent_reports,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::everything_on_the_strip_fits_at_any_width,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::only_a_value_without_room_is_cut,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::the_strip_stands_alone_where_there_is_no_editor,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/strip.rs::the_strip_adds_no_tab_stops,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_discards_the_queue_for_good_and_keeps_its_viewer,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_restart_keeps_the_viewers_model_and_effort,
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_after_reboot_keeps_the_viewers_model_and_effort,

@@ -471,6 +471,13 @@ pub struct TerminalPalette {
     pub ansi: [Token; 16],
 }
 
+/// The green of the block in Farhelm's dark wordmark. In the Farhelm interface it marks the prompt: the model's name,
+/// the elbow of an agent that takes prompts, and the caret.
+///
+/// It has no light counterpart and so is not in [`Palette`]. Like [`TERMINAL`], it is for a ground that stays dark in
+/// both appearances.
+pub const PROMPT_ACCENT: Token = rgb_token(0x5cf08a);
+
 /// Ghostty's default terminal theme, as the old app's `terminal-theme.js` held it.
 pub const TERMINAL: TerminalPalette = TerminalPalette {
     foreground: rgb_token(0xffffff),

@@ -908,7 +908,7 @@ fn the_first_click_on_a_form_counts(cx: &mut TestAppContext) {
     }
 }
 
-/// Why: R-P8XKC. The line under the editor says that Enter sends and Escape cancels the turn. While a form waits
+/// Why: R-P8XKC. The prompt strip's hint says that Enter sends and Escape cancels the turn. While a form waits
 /// neither is true, and a user who believed it would lose the turn or wonder where their prompt went.
 ///
 /// Spec: with nothing else to show there, the hint is up during a turn, gone while a form waits, open or as a strip,

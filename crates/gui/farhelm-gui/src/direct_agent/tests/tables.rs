@@ -564,7 +564,7 @@ fn paging_skips_no_row_behind_a_heading_or_scrollbar(cx: &mut TestAppContext) {
         assert!((moved - rows).abs() < px(0.1), "{key}: {moved:?} {rows:?}");
         assert_eq!(h.place("Title 0").top(), view.top(), "pinned");
     }
-    h.resize(420.);
+    h.resize(376.);
     let height = h
         .place(super::super::view::TRANSCRIPT_STOP_LABEL)
         .size

@@ -336,8 +336,8 @@ and that agents may change behavior between versions. A directly integrated agen
 command (`agy acp`), so every permission hover of its launch, whatever the mode, and the session details bar's command
 field also name the model, effort and mode that Farhelm requested through the agent's protocol at launch. An unavailable
 model or effort falls back to the agent's own with a warning, and a later `/model` or `/effort` choice never shows in
-those hovers or that field; the live model and effort are in the session's status line under the prompt editor
-(R-QHC43).
+those hovers or that field; the live model and effort are on the session's prompt strip, above the editor or alone where
+there is none (R-QHC43).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::an_agent_launch_description_gives_the_mode_its_help_and_the_stored_command,
