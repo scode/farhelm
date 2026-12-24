@@ -73,8 +73,10 @@ const SUCCESSOR: &str = "a fresh session with the same settings takes its place:
 /// What happens to the source's agent, by its status, under the old app's no-guessing rule: a live status says the agent
 /// is killed, an unknown one only that it may be, and an ended one claims no kill. A directly integrated agent's Error
 /// counts as live until the listing shows its agent ended ([`super::stop::shows_agent_ended`]), and then says it failed
-/// rather than that it never started. Every arm also says the conversation is discarded, because that is what Replace
-/// costs even when nothing runs; an agent that never started may still have an earlier run's conversation to resume.
+/// and has ended. A terminal agent's or a shell's Error says that the launch failed, not that the program never started,
+/// which a session kept after its create failed can make false (R-NDD3T). Every arm also says the conversation is
+/// discarded, because that is what Replace costs even when nothing runs; an agent whose launch failed may still have an
+/// earlier run's conversation to resume.
 fn replaced_program(row: &SessionRow) -> &'static str {
     if row.info.launch.is_shell() {
         return match row.info.status {
@@ -86,7 +88,7 @@ fn replaced_program(row: &SessionRow) -> &'static str {
             }
             SessionStatus::Exited { .. } => "the shell exited",
             SessionStatus::Interrupted => "a host reboot or a Farhelm update ended the shell",
-            SessionStatus::Error { .. } => "the shell never started",
+            SessionStatus::Error { .. } => "the shell's launch failed",
         };
     }
     match row.info.status {
@@ -112,7 +114,7 @@ fn replaced_program(row: &SessionRow) -> &'static str {
              session could resume"
         }
         SessionStatus::Error { .. } => {
-            "the agent never started, but replacing still discards any conversation the session could resume"
+            "the agent's launch failed, but replacing still discards any conversation the session could resume"
         }
     }
 }

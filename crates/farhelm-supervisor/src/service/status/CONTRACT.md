@@ -49,8 +49,9 @@ maps them onto replies.
   the live statuses of a terminal its host reports alive, below the recorded-error and dead-terminal rules (direct-agent
   exceptions in detail).
 - R-CF6Z6: A directly integrated agent's listed Error sets `agent_ended` only on authoritative evidence that its agent
-  ended, the same way whichever of the runtime's report, the durable record or a cached launch error the Error comes
-  from; any doubt, and every grid session's Error, leaves it false and omitted.
+  ended or that no host of its launch is left (an agent that outlived the host then counts as ended, R-M5PQW), the same
+  way whichever of the runtime's report, the durable record or a cached launch error the Error comes from; any other
+  doubt, and every grid session's Error, leaves it false and omitted.
 - R-XBHY2: The generic reader counts a session's own samples, never elapsed time: three consecutive unchanged samples
   read idle, anything else live reads running, and it never reads waiting.
 - R-GPJJR: A new launch reads running before its first comparison; a reloaded live terminal reports provisional
@@ -201,13 +202,16 @@ consent that never mentioned it, so the flag is set only on authoritative eviden
   that rare failure a missing record does not rule out a host that started late. Nor does a record deleted by hand
   (R-75GZX).
 
+Evidence about the host is enough. An agent that outlived its host counts as ended here, the agent of a failed create
+whose cleanup could not be confirmed (R-A2RY0) included: consent given for an ended agent covers reaping it (R-M5PQW).
+
 Everything else leaves it false: a running agent, a host still unread, a closed runtime (`Link::Closed`) or a host the
 runtime refused for good, even after an exit it witnessed (R-1PMHJ, R-BQ832), and a direct session with no runtime for
 any other reason, since a closed or missing runtime proves nothing about its process. The same rule applies whichever of
 the three sources the Error comes from: the runtime's own failure report, the durable recorded Error, or a cached launch
-error. A grid session's Error never sets it: its program never ran, and `SessionStatus::has_ended` already answers for
-it. A change in the runtime's liveness answer alone hints connected helms (R-MQYER), since the durable Error's text does
-not change with it.
+error. A grid session's Error never sets it: `SessionStatus::has_ended` already counts every such Error as ended. A
+change in the runtime's liveness answer alone hints connected helms (R-MQYER), since the durable Error's text does not
+change with it.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/status.rs::a_direct_errors_agent_ended_needs_authoritative_exit_evidence,

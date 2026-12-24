@@ -794,17 +794,24 @@ impl HostStatus {
     /// root must be certain, and the caller refuses rather than sweep
     /// without one.
     pub fn pinned_child_root(&self) -> Result<Option<ProcessRoot>, String> {
-        let Some(start) = self.child_start else {
-            return Ok(None);
-        };
-        if self.child_pid <= 1 {
-            return Ok(None);
+        match self.pinned_child_identity() {
+            Some(root) => root.recheck(),
+            None => Ok(None),
         }
-        ProcessRoot {
+    }
+
+    /// The child's identity as pinned at adoption, NOT checked against the
+    /// process table: what a failed create hands to the session it keeps, so
+    /// that a later Stop, Restart or Delete still has a root once this
+    /// runtime is gone (R-KQHJK). Never sweep or signal from it directly;
+    /// [`ProcessRoot::recheck`] it at each use, as
+    /// [`Self::pinned_child_root`] does.
+    pub(crate) fn pinned_child_identity(&self) -> Option<ProcessRoot> {
+        let start = self.child_start?;
+        (self.child_pid > 1).then_some(ProcessRoot {
             pid: self.child_pid,
             start,
-        }
-        .recheck()
+        })
     }
 
     /// The pinned child checked against the process table: `Ok` while it

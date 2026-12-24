@@ -152,10 +152,15 @@ async fn claude_session(
         let (path, stopped, old_agent) = (path.clone(), stopped.clone(), old_agent.clone());
         seams.faults.restart_stopped = Some(Arc::new(move || {
             let pid = old_agent.load(std::sync::atomic::Ordering::SeqCst);
-            // SAFETY: signal 0 only checks that the process exists; it sends nothing.
-            let alive = pid != 0 && unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
+            // An exited process its host has not reaped yet counts as gone, as it does for the stop's own sweep
+            // (`ProcessState::Zombie`). A check that the pid exists would race the reap.
+            let gone = pid != 0
+                && matches!(
+                    crate::procs::read_process(pid),
+                    Ok(None | Some((_, _, crate::procs::ProcessState::Zombie)))
+                );
             std::fs::write(&path, b"{}\n").expect("save the transcript after the stop");
-            stopped.store(pid != 0 && !alive, std::sync::atomic::Ordering::SeqCst);
+            stopped.store(gone, std::sync::atomic::Ordering::SeqCst);
         }));
     }
     let sup = Supervisor::new_with_seams(state.path(), shim, SupervisorTimeouts::default(), seams)

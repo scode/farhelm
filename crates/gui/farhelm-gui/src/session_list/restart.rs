@@ -122,7 +122,7 @@ fn offer_continuation(sentence: HostSentence, row: &SessionRow, menu: bool) -> H
         }
         SessionStatus::Error { .. } => {
             let program = super::stop::program_word(row);
-            format!("the {program} never started — ")
+            format!("the {program}'s launch failed — ")
         }
         SessionStatus::Running
         | SessionStatus::Waiting

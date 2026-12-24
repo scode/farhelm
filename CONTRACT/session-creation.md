@@ -186,7 +186,8 @@ The spec also calls an agent type a harness, after the vendor program behind it.
   visible error and no session.
 - R-158VX: A created session's launch failure shows on it: Error if the program handed to exec could not start, Exited
   if it started then ended; a directly integrated agent whose protocol session cannot be opened or kept shows Error,
-  also after its process ends (detail).
+  also after its process ends; a session kept after its create failed with no host left shows Error, even if its program
+  had started (detail).
 - R-0WZW2: A missing bare program makes the session Error naming the program; a wrapper that exits 127 makes it Exited,
   except that a Codex launch whose home probe goes unanswered is Error with Farhelm's explanation (R-158VX).
 - R-Q8HQG: In the session launcher, every refused draft, helm or wake-preparation launch shows a bordered warning alert
@@ -722,7 +723,11 @@ unusable or unwritable login-shell Codex home fails before exec as Error (R-T7RS
 A directly integrated agent's program can start and its launch still fail: when its protocol session cannot be opened or
 kept (R-N0Z5E), the session shows Error with a message naming the cause, and keeps it after the process ends.
 
+A create that failed with no terminal or agent host left, and kept its session (R-A2RY0, R-T6ZVQ), shows Error with the
+create's error, whether or not its program had started (R-NDD3T).
+
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_confirmation_with_an_unconfirmed_scope_keeps_its_session_until_its_delete,
 test:crates/farhelm/tests/e2e/launch_sentinel_error_status.rs::exec_that_succeeds_and_exits_126_or_127_is_exited_never_error,
 test:crates/farhelm/tests/e2e/launch_sentinel_error_status.rs::unexecutable_invocation_lists_as_error_and_outranks_a_reboot,
 test:crates/farhelm/tests/e2e/command_shell.rs::a_missing_command_program_exits_127_without_an_exec_failure_sentinel,

@@ -8836,7 +8836,7 @@ mod tests {
         // An Antigravity (Farhelm) session's Error can leave its agent running,
         // idle: the card must ask for stop consent and the dispatch send no
         // guard that the supervisor would refuse for that same agent, while
-        // a terminal agent's Error is a program that never ran.
+        // a terminal agent's Error counts as ended (R-NDD3T).
         let error = SessionStatus::Error {
             detail: "the agent ended before its session opened".into(),
             failed_run: Some(farhelm_proto::FailedRun::Id([1; 16])),

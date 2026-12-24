@@ -111,8 +111,8 @@ use crate::hosts::HostTerminal;
 use crate::launch::LaunchArtifacts;
 use crate::service::launch_artifacts::retire_superseded_profiles;
 use crate::service::sweep::{
-    ScopeKillFailure, ScopeUnits, SweepTarget, reap_process_tree,
-    reap_process_tree_with_podman_deadline, reap_recorded_scope,
+    ScopeUnits, SweepTarget, reap_process_tree, reap_process_tree_with_podman_deadline,
+    reap_recorded_scope,
 };
 use crate::store::{LastOutcome, Transition};
 
@@ -825,7 +825,6 @@ impl Supervisor {
             None,
             id,
             &SweepTarget::AgentOnly,
-            ScopeKillFailure::Refuse,
         )
         .await
         {
@@ -874,7 +873,6 @@ impl Supervisor {
             None,
             id,
             &SweepTarget::AgentOnly,
-            ScopeKillFailure::Refuse,
         )
         .await;
         let tree_ended = swept.is_ok();
@@ -1072,7 +1070,6 @@ impl Supervisor {
                             None,
                             &id,
                             &SweepTarget::AgentOnly,
-                            ScopeKillFailure::Refuse,
                             Some(podman_deadline),
                         )
                         .await

@@ -57,7 +57,7 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-CBH9A: Restart and an agent exiting on its own leave tabs running; tabs can be opened after Stop, and another Stop
   closes them too.
 - R-Y0HXW: Stop is refused, for anyone and changing nothing, on a session whose latest launch was never confirmed and
-  that has no main terminal.
+  has not been settled as failed, and that has no main terminal.
 - R-2VNK1: A Stop shows a spinner and "Stopping…" on the session's row and at the top of the open session until it
   finishes.
 - R-VZ9N7: Stop, Stop and suspend, and the teardown in Delete and Replace send Bash or Zsh a hangup so the shell can
@@ -293,9 +293,13 @@ Restart that failed without knowing whether its agent started. The refusal appli
 and changes nothing, open terminal tabs included. It says so and names Delete, which settles such a launch, and Restart,
 which settles it too where Restart is offered.
 
+A create that failed with no terminal or agent host left and kept its session (R-A2RY0, R-T6ZVQ) is settled as failed,
+not unconfirmed: Stop treats its agent as ended and sweeps for what it left.
+
 Why: with no terminal to probe, Stop cannot tell what is running.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_kept_sessions_next_operation_reaps_the_agent_its_create_had_pinned,
 test:crates/farhelm-supervisor/src/service/handlers.rs::stop_refuses_an_unconfirmed_terminal_less_launch_whoever_asks,
 test:crates/farhelm/tests/e2e/host_creates.rs::stop_refuses_an_unconfirmed_start_and_leaves_it_for_delete
 

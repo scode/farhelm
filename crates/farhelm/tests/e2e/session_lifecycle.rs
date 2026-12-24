@@ -4691,10 +4691,10 @@ async fn a_recorded_scope_survives_a_supervisor_restart_and_still_kills() {
 /// though the kill worked and the scope is retired within the same
 /// second (reproduced on this project's own Ubuntu/systemd 255.4/kernel
 /// 6.8 development host; see [`Script::StubbornThreads`]'s own docs for
-/// the exact repro). `reap_process_tree`'s `ScopeKillFailure::Refuse`
-/// (PR #597) turns ANY such scope-teardown error into a kept-row refusal
-/// for delete, even when — as here — the process-tree sweep run
-/// immediately afterward finds nothing left alive at all.
+/// the exact repro). `reap_process_tree` fails for ANY scope it could not
+/// confirm gone, which keeps the row for delete, even when — as here — the
+/// process-tree sweep run immediately afterward finds nothing left alive at
+/// all.
 ///
 /// This is not a test of `kill_scope`'s internals; it holds delete to
 /// what a real user experiences with a real multithreaded agent (every

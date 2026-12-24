@@ -75,18 +75,19 @@ pub(crate) fn guard(row: &SessionRow) -> SessionStopRequest {
 
 /// Whether `row` shows its agent ended, as every consent drawn from a row reads it: Stop's agent guard and wording,
 /// whether Delete and Replace ask and the guard they send, and what an environment's Stop names. It is the listing's
-/// own `SessionInfo::agent_known_ended`, which the helm's agent Delete and uninstall check share: an Error row's
-/// program never ran, except for a directly integrated agent, whose program can start and its protocol session still
-/// fail (R-NDD3T, the supervisor's R-N0Z5E). That row stays in Error even after the process exits, so it shows its
+/// own `SessionInfo::agent_known_ended`, which the helm's agent Delete and uninstall check share: an Error row counts
+/// as ended (R-NDD3T), except for a directly integrated agent, whose program can start and its protocol session still
+/// fail (the supervisor's R-N0Z5E). That row stays in Error even after the process exits, so it shows its
 /// agent ended only once its listing says so (`agent_ended`). Until then Delete and Replace warn that it may still run,
 /// and all three actions guard the run the row showed (R-9BG71); after, they take the ended-agent guards and wording.
 pub(crate) fn shows_agent_ended(row: &SessionRow) -> bool {
     row.info.agent_known_ended()
 }
 
-/// Whether an Error on `row` can leave its agent's process running: true for a directly integrated agent, whose Error
-/// can be a failed protocol session rather than a program that never started. The consent wording of Delete, Replace
-/// and Restart picks its Error sentence by it, so each says "failed" only where "never started" could be false.
+/// Whether an Error on `row` can leave its agent running with its host still up: true for a directly integrated agent,
+/// whose Error can be a failed protocol session. A terminal agent's or a shell's Error counts as ended (R-NDD3T), which
+/// does not say that its program never ran. The consent wording of Delete, Replace and Restart picks its Error sentence
+/// by it: the program failed and may still be running, or its launch failed.
 /// Decided by stream kind, the one answer to whether an agent is directly integrated (the `agent_kind` map in
 /// `farhelm-supervisor`, R-48XTJ), so no harness is named here.
 pub(crate) fn may_run_after_error(row: &SessionRow) -> bool {

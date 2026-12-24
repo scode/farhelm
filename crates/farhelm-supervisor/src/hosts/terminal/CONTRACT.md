@@ -90,9 +90,10 @@ socket directories, client tags, discovery and `stop-terminal-hosts` live in the
   exception in detail).
 - R-ZF624: The ticker samples a host's screen and title only after the runtime has caught up with the host's journal;
   the shared notifier wakes the reap pass so exits are recorded promptly.
-- R-KQHJK: Stop, Restart and Delete take their kill root from the host's child (a terminal host's, or a directly
-  integrated agent's agent host's) as pinned at adoption or over a recorded host's verified connection, re-checked
-  against the process table, also when only that child still runs; a host never read to pin it gives no root (R-JTD92).
+- R-KQHJK: Stop, Restart, Delete and the rollback of a create whose host started take their kill root from the host's
+  child (a terminal host's, or a directly integrated agent's agent host's) as pinned at adoption or over a recorded
+  host's verified connection, re-checked against the process table, also when only that child still runs; a host never
+  read to pin it gives no root (R-JTD92).
 - R-EXVER: The host carries no session marker and is outside the launch's scope, so Stop leaves the host running and
   showing the final screen.
 - R-2SM19: A launch that never started is classified, and quoted from the emulator's screen (a directly integrated
@@ -359,11 +360,25 @@ afterwards; and a failed Restart's new host over the one it is then ended over. 
 host (still connecting, or unable to read it) and carries no earlier pin gives no root, and so does a host that stopped
 answering before its child was read.
 
+The rollback of a create that failed after its host started roots its sweep at the pinned child in the same way. An
+agent host's runtime may still be connecting then: the rollback waits for it to adopt the host, as long as one
+connection attempt may take, and an agent host that runs and that its runtime could not adopt leaves the cleanup
+unconfirmed (R-TMNM3). A host start that itself failed (R-FPGPW), a terminal host that reported ready but could not be
+adopted included, never pinned a child, so that rollback has no root and goes by the scope and the markers. A failed
+session it keeps because that sweep was not confirmed keeps the pinned child as the root of its later Stop, Restart or
+Delete while this supervisor runs. A later supervisor never read that host, so only markers reach the tree then
+(R-VWAAM).
+
 Why: an agent host starts its child with no session marker, which the launch shim adds only later, and the agent or a
 wrapper may scrub its environment or have it withheld; on a launch with no confirmed scope only a root reaches that
 foreground tree (`CONTRACT/process-cleanup.md`, R-VWAAM, R-SB991).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_confirmation_reaps_the_agent_its_host_pinned_and_leaves_no_session,
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_create_that_fails_before_its_agent_host_is_adopted_still_finds_the_agent,
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_rollback_ends_an_agent_host_whose_child_it_cannot_read,
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_kept_sessions_next_operation_reaps_the_agent_its_create_had_pinned,
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_later_supervisor_deletes_a_kept_session_by_its_markers_alone,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_sweeps_the_agent_of_a_new_host_it_cannot_end,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_whose_new_host_died_sweeps_its_agent_and_restores_the_previous_run,
 test:crates/farhelm/tests/e2e/host_terminals.rs::stop_reaps_a_child_that_outlived_its_killed_host,

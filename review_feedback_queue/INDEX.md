@@ -4142,15 +4142,12 @@ consequences.
 
 - [`failed-direct-create-skips-pinning-agent.md`](failed-direct-create-skips-pinning-agent.md) — `start_direct_create`
   (`core/direct_agents.rs:1755`) ends a leftover agent host without pinning its child, as a failed Restart does, so on a
-  launch without a scope an unmarked agent could outlive the rollback (route not shown).
+  launch without a scope an unmarked agent could outlive the rollback; a terminal agent's create does the same (route
+  not shown).
 
 - [`closed-run-carry-test-never-closes.md`](closed-run-carry-test-never-closes.md) — Test gap:
   `a_restart_carries_the_prompts_still_held` (`direct_agent/runtime/tests.rs:3559`) never closes the run, and no test
   covers an event after the close or a clear that changes conversation during a Restart.
-
-- [`failed-create-sweeps-without-root.md`](failed-create-sweeps-without-root.md) — A failed create sweeps with no
-  process root (`service/core.rs:12729`) and then removes the row, so without systemd containment an unmarked agent that
-  ignores hangup survives; no shipped agent was shown to do both.
 
 - [`reload-first-stage-test-stand-in-unsignalable.md`](reload-first-stage-test-stand-in-unsignalable.md) — Test gap:
   `a_reload_leaves_an_unconfirmed_launch_whose_first_stage_still_runs` (`service/core/tests/direct_agents.rs:7032`) uses

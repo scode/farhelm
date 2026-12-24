@@ -425,12 +425,15 @@ enforced_by: review
 - **Interrupted**: the host rebooted while the session was last known live (or an update ended the old tmux terminal its
   agent ran in, or the supervisor's schema 42 upgrade found it still recorded live there); an explicit lost-track state
   (the durability-and-upgrades and terminal parts).
-- **Error**: the agent process could not be started at all, or, for a directly integrated agent, it started but its
-  protocol session could not be opened or kept (R-N0Z5E); that Error stays after the process ends.
+- **Error**: the agent process could not be started at all; or its create failed, Farhelm confirmed that no terminal or
+  agent host of it is left, and the session was kept (R-A2RY0, R-T6ZVQ); or, for a directly integrated agent, it started
+  but its protocol session could not be opened or kept (R-N0Z5E); that Error stays after the process ends.
 
 A session nothing has classified yet shows no status (R-A2A3P).
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_confirmation_with_an_unconfirmed_scope_keeps_its_session_until_its_delete,
+review
 
 ### R-RSKP3: Exit codes
 

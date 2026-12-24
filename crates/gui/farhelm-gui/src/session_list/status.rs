@@ -74,7 +74,8 @@ pub(crate) enum Live {
 }
 
 /// The ended statuses, which differ in color: an exit is quiet, an interruption amber (nothing failed, but the user may
-/// want to act), an error red (the agent never started, or a directly integrated agent's protocol session failed).
+/// want to act), an error red (the launch or its create failed, or a directly
+/// integrated agent's protocol session did, R-NDD3T).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Ended {
     Exited,

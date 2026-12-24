@@ -100,8 +100,9 @@ the environment a launch hands the agent, and checkout preparation in the sessio
 
 - R-CHXEX: Beyond R-7BF1B (what an ended session's terminal shows), the exit code comes from the terminal host's exit
   record.
-- R-HWJTJ: Launch errors are classified from a per-launch shim sentinel, never from exit codes; the one sentinel-less
-  error is R-J7NRA's login shell or scope wrapper dying before the shim ran.
+- R-HWJTJ: Launch errors are classified from a per-launch shim sentinel, never from exit codes; the one launch
+  classified so without a sentinel is R-J7NRA's login shell or scope wrapper dying before the shim ran. An Error kept
+  from a failed create has no sentinel either and does not mean that nothing ran (detail).
 - R-7W50T: A scoped command first execs `farhelm internal launch-wrapped`, whose generation-named `.waypoint` lets the
   error name whether the shell or the scope wrapper failed.
 - R-ABQ2M: A pending user Stop excludes every terminal-based launch inference; the shim's direct failure report still
@@ -392,13 +393,14 @@ test:crates/farhelm/tests/e2e/host_restarts.rs::an_exit_while_no_supervisor_was_
 
 ### R-HWJTJ: The shim sentinel
 
-Beyond R-158VX (Error means the program handed to exec could not be started): exec failure and ran-and-died cannot be
-told apart by exit code alone (a missing command yields 127 and a non-executable file 126, both indistinguishable from a
-program exiting with that code), so classification does not rely on exit codes. The shell execs
-`farhelm internal launch`, a shim that always exists, which resolves and execs the session's invocation and, on exec
-failure, writes a sentinel with the errno detail to a per-launch status file before exiting. The status file is named by
-session and launch generation, so a sentinel left by a failed earlier launch can never describe a later relaunch. The
-supervisor classifies **error** on that sentinel; the one launch error without a sentinel is R-J7NRA's.
+Beyond R-158VX (when a session shows Error or Exited): exec failure and ran-and-died cannot be told apart by exit code
+alone (a missing command yields 127 and a non-executable file 126, both indistinguishable from a program exiting with
+that code), so classification does not rely on exit codes. The shell execs `farhelm internal launch`, a shim that always
+exists, which resolves and execs the session's invocation and, on exec failure, writes a sentinel with the errno detail
+to a per-launch status file before exiting. The status file is named by session and launch generation, so a sentinel
+left by a failed earlier launch can never describe a later relaunch. The supervisor classifies a launch as **error** on
+that sentinel; the one launch classified so without a sentinel is R-J7NRA's. An Error kept from a failed create
+(R-A2RY0, R-T6ZVQ) records the create's failure and classifies nothing.
 
 Why: exit codes 126 and 127 are indistinguishable from a program exiting with that code, and a sentinel written by the
 shell itself would never run for zsh users.

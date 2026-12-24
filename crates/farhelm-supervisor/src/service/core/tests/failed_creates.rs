@@ -1,0 +1,1261 @@
+//! A create that fails after something of it started, and whose cleanup
+//! Farhelm cannot confirm, keeps its session as a failed one, so that a
+//! later Delete can retry the cleanup (R-A2RY0). Its opposite too: a create
+//! whose cleanup is confirmed leaves no session.
+//!
+//! Each test runs real creates of a terminal agent and, where the rule
+//! covers both, a directly integrated agent. The terminal and agent hosts
+//! are real processes started through the test host program; the launch shim
+//! is a script that hides every Farhelm marker and becomes an agent that
+//! ignores the hangup, so that only a sweep rooted at the host's pinned
+//! child, or a scope, can reach it. A failed confirmation is an SQLite
+//! trigger on the one write that confirms a launch.
+
+use super::direct_agents::{KillProcess, UnmarkedTree, executable, tree_dir, unmarked_tree_script};
+use super::*;
+use crate::scope::ScopeManager;
+use crate::service::status::entry_info;
+use farhelm_proto::{DeleteGuard, FailedRun};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// How long any wait here may take before it fails. Longer than the 15 s a
+/// create gives a terminal runtime to shut its host down, which one test
+/// runs out on purpose.
+const WAIT: Duration = Duration::from_secs(60);
+
+/// How long a late adoption ([`Adoption::Late`]) comes after its create went
+/// on: far longer than the refused confirmation in between takes, and well
+/// within what the rollback waits for an adoption.
+const LATE: Duration = Duration::from_millis(500);
+
+/// The title every create here asks for, which the kept session's error
+/// must name.
+const TITLE: &str = "Kept one";
+
+/// The intent key of every keyed create here.
+const KEY: &str = "failed-create";
+
+/// Which kind of agent a create starts. Both roll a failed create back
+/// through the same code, but the process each may leave is pinned by a
+/// different runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Terminal,
+    Direct,
+}
+
+impl Kind {
+    const BOTH: [Kind; 2] = [Kind::Terminal, Kind::Direct];
+
+    /// A launch the create accepts and a Restart can resume. Its command
+    /// never runs: the test's shim stands in for it.
+    fn launch(self) -> SessionLaunch {
+        match self {
+            Kind::Terminal => declared_command(
+                "agent {farhelm_args}",
+                LaunchHarness::Goose,
+                Some("agent {conversation} {farhelm_args}"),
+            ),
+            Kind::Direct => super::direct_agents::direct_row("unused", 0).launch,
+        }
+    }
+}
+
+/// What the create meets once its host is up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Confirmation {
+    /// The database refuses to record the launch as running.
+    Refused,
+    /// A Delete removed the row meanwhile.
+    LostToDelete,
+}
+
+/// When a direct agent's runtime adopts its host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Adoption {
+    /// Before the create's confirmation fails, so its child is pinned then.
+    Early,
+    /// While the create rolls back: the runtime has reached its host before
+    /// the confirmation, and goes on to adopt it [`LATE`] after.
+    Late,
+}
+
+/// A supervisor whose creates fail, and what a test reads to judge how it
+/// cleaned up. [`Self::heal`] ends every injected fault.
+struct Failing {
+    state: StateDir,
+    sup: Arc<Supervisor>,
+    kind: Kind,
+    /// Where the agent reports its process tree.
+    tree: PathBuf,
+    /// While set, a failed create's rollback sweep fails without sweeping.
+    sweep_fails: Arc<AtomicBool>,
+    /// While set, the next create to reach its confirmation is held until
+    /// its agent has reported, and meets [`Confirmation::LostToDelete`].
+    armed: Arc<AtomicBool>,
+}
+
+impl Failing {
+    /// A supervisor on `scopes` whose creates of `kind` fail as
+    /// `confirmation` says, with `faults` and the rollback sweep's fault on
+    /// top. The create is held until its agent has reported its tree and its
+    /// host's child is pinned, so that neither is a race.
+    async fn new(
+        kind: Kind,
+        confirmation: Confirmation,
+        scopes: ScopeManager,
+        sweep_fails: bool,
+        faults: FaultHooks,
+    ) -> Self {
+        Self::adopted(
+            kind,
+            confirmation,
+            scopes,
+            sweep_fails,
+            faults,
+            Adoption::Early,
+        )
+        .await
+    }
+
+    /// [`Self::new`], with a direct agent's host adopted as `adoption` says.
+    /// For a late one the create is held until the runtime has reached its
+    /// host, instead of until the child is pinned.
+    async fn adopted(
+        kind: Kind,
+        confirmation: Confirmation,
+        scopes: ScopeManager,
+        sweep_fails: bool,
+        mut faults: FaultHooks,
+        adoption: Adoption,
+    ) -> Self {
+        let state = StateDir::new();
+        let tree = tree_dir(&state, "tree");
+        // An agent host's runtime writes the agent's first input only after
+        // it pinned the child, so a direct agent reports its tree after
+        // reading that line, unless its adoption is to come late. A
+        // terminal's adoption is over before the create goes on, so its agent
+        // can report at once.
+        //
+        // `reached` says that a late runtime waits at its host, and
+        // `went_on` that the create goes on to its confirmation.
+        let reached = Arc::new(AtomicBool::new(adoption == Adoption::Early));
+        let went_on = Arc::new(AtomicBool::new(false));
+        if adoption == Adoption::Late {
+            let (reached, went_on) = (Arc::clone(&reached), Arc::clone(&went_on));
+            faults.agent_adoption_gate = Some(Arc::new(move || {
+                let (reached, went_on) = (Arc::clone(&reached), Arc::clone(&went_on));
+                Box::pin(async move {
+                    reached.store(true, Ordering::SeqCst);
+                    super::host_terminals::poll_until("the create to go on", || {
+                        went_on.load(Ordering::SeqCst)
+                    })
+                    .await;
+                    // sleep-ok: nothing announces that a rollback has begun to wait, so the adoption is only made late.
+                    tokio::time::sleep(LATE).await;
+                })
+            }));
+        }
+        let wait_for_pin = match kind {
+            Kind::Direct if adoption == Adoption::Early => "read -r line",
+            Kind::Terminal | Kind::Direct => "echo output",
+        };
+        std::fs::write(
+            tree.join("agent.sh"),
+            format!(
+                "if [ -e {dir}/plain ]; then exec sleep 600; fi\n{wait_for_pin}\n{}",
+                unmarked_tree_script(&tree),
+                dir = tree.display(),
+            ),
+        )
+        .unwrap();
+        // The shim is also what puts a scoped launch in its scope, by running
+        // itself again behind the wrapper it is given: `internal
+        // launch-wrapped SPEC --farhelm-exe EXE -- WRAPPER...`. The test host
+        // starts its child without the variable that leads `systemd-run` to
+        // the user manager, so the script brings it.
+        let shim = executable(
+            &state,
+            "fake-farhelm",
+            &format!(
+                "if [ \"$2\" = launch-wrapped ]; then\n\
+                 \x20 export XDG_RUNTIME_DIR={runtime_dir}\n\
+                 \x20 spec=$3; shift 6\n\
+                 \x20 exec \"$@\" \"$0\" internal launch \"$spec\"\n\
+                 fi\n\
+                 exec env -i PATH=/usr/local/bin:/usr/bin:/bin /bin/sh {tree}/agent.sh\n",
+                runtime_dir =
+                    shell_words::quote(&std::env::var("XDG_RUNTIME_DIR").unwrap_or_default()),
+                tree = tree.display(),
+            ),
+        );
+        let sweep_fails = Arc::new(AtomicBool::new(sweep_fails));
+        let sweep_fault = Arc::clone(&sweep_fails);
+        let armed = Arc::new(AtomicBool::new(true));
+        let hold = Arc::clone(&armed);
+        let db = state.path().join("supervisor.db");
+        let reported = tree.join("agent");
+        let during_launch: CreateCrashSeam = Arc::new(move |stage| {
+            if stage != CreateStage::DuringLaunch || !hold.swap(false, Ordering::SeqCst) {
+                return Ok(());
+            }
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async {
+                    super::host_terminals::poll_until("the agent to report its tree", || {
+                        reported.exists()
+                    })
+                    .await;
+                    super::host_terminals::poll_until("the runtime to reach its host", || {
+                        reached.load(Ordering::SeqCst)
+                    })
+                    .await;
+                    if confirmation == Confirmation::LostToDelete {
+                        let store = SessionStore::open(&db, false).await?;
+                        for row in store.load_all().await? {
+                            store.delete_session_settling_reservations(&row.id).await?;
+                        }
+                    }
+                    went_on.store(true, Ordering::SeqCst);
+                    anyhow::Ok(())
+                })
+            })
+        });
+        let sup = Supervisor::new_with_seams(
+            state.path(),
+            shim,
+            SupervisorTimeouts::default(),
+            SupervisorSeams {
+                scopes: Arc::new(scopes),
+                host_program: Some(host_program(&state)),
+                faults: FaultHooks {
+                    create_crash: Some(during_launch),
+                    create_rollback_sweep_fault: Some(Arc::new(move || {
+                        if sweep_fault.load(Ordering::SeqCst) {
+                            return Err("injected: the sweep was not confirmed".into());
+                        }
+                        Ok(())
+                    })),
+                    ..faults
+                },
+                ..SupervisorSeams::default()
+            },
+        )
+        .await
+        .expect("supervisor");
+        if confirmation == Confirmation::Refused {
+            // Only the confirmation writes a running outcome, so the write
+            // that settles the failed session still goes through.
+            sql(
+                &state,
+                "CREATE TRIGGER refuse_confirm BEFORE UPDATE OF outcome_state ON sessions \
+                 WHEN NEW.outcome_state = 'running' \
+                 BEGIN SELECT RAISE(FAIL, 'injected confirmation failure'); END;",
+            );
+        }
+        Failing {
+            state,
+            sup,
+            kind,
+            tree,
+            sweep_fails,
+            armed,
+        }
+    }
+
+    /// The plainest failure: the confirmation is refused, on a launch with
+    /// no scope, and nothing else is injected but the sweep's fault.
+    async fn unscoped(kind: Kind, sweep_fails: bool) -> Self {
+        Self::new(
+            kind,
+            Confirmation::Refused,
+            ScopeManager::disabled(),
+            sweep_fails,
+            FaultHooks::default(),
+        )
+        .await
+    }
+
+    /// End every injected fault, and make later agents ordinary ones that
+    /// end with their host.
+    fn heal(&self) {
+        self.sweep_fails.store(false, Ordering::SeqCst);
+        self.armed.store(false, Ordering::SeqCst);
+        std::fs::write(self.tree.join("plain"), b"").unwrap();
+        let _ = std::fs::remove_file(self.state.path().join("refuse-host-starts"));
+        sql(&self.state, "DROP TRIGGER IF EXISTS refuse_confirm;");
+    }
+
+    /// Start the next supervisor on this state directory, after a stop of
+    /// the current one, with `scopes`. It meets no injected fault.
+    async fn restart_supervisor(self, scopes: Arc<ScopeManager>) -> Self {
+        self.heal();
+        let Failing {
+            state,
+            sup,
+            kind,
+            tree,
+            sweep_fails,
+            armed,
+        } = self;
+        drop(sup);
+        let sup = Supervisor::new_with_seams(
+            state.path(),
+            state.path().join("fake-farhelm"),
+            SupervisorTimeouts::default(),
+            SupervisorSeams {
+                scopes,
+                host_program: Some(state.path().join("counting-host")),
+                ..SupervisorSeams::default()
+            },
+        )
+        .await
+        .expect("the next supervisor");
+        assert!(sup.owns_state_dir(), "premise: the stopped one let go");
+        Failing {
+            state,
+            sup,
+            kind,
+            tree,
+            sweep_fails,
+            armed,
+        }
+    }
+
+    /// Send `message` as the helm would and return the reply.
+    async fn send(&self, message: ControlMsg) -> ControlMsg {
+        super::host_terminals::control_reply_within(&self.sup, message, WAIT).await
+    }
+
+    /// The keyed create every test here starts from. The same call again is
+    /// that create's retry.
+    async fn create(&self) -> ControlMsg {
+        self.send(ControlMsg::CreateSession {
+            bulk_replace: None,
+            extra_instructions: None,
+            setup_persistent_hooks: false,
+            prompt: None,
+            named_start: None,
+            req_id: 1,
+            inherit_agent: false,
+            cwd: "/".into(),
+            launch: Some(self.kind.launch()),
+            title: Some(TITLE.into()),
+            cols: 80,
+            rows: 24,
+            intent_key: Some(KEY.into()),
+            confirm_yolo: false,
+            github_checkout: None,
+            key_lives_with_session: true,
+            request_fingerprint: None,
+        })
+        .await
+    }
+
+    /// [`Self::create`], expected to fail: the message, and whether the
+    /// reply proves that a fresh attempt is safe (`create_unaccepted`).
+    async fn refused_create(&self) -> (String, bool) {
+        match self.create().await {
+            ControlMsg::Error {
+                message,
+                create_unaccepted,
+                ..
+            } => (message, create_unaccepted),
+            other => panic!("{:?}: the create must fail: {other:?}", self.kind),
+        }
+    }
+
+    /// Delete session `shown` with the guard the list draws for it.
+    async fn delete(&self, shown: &SessionInfo) -> ControlMsg {
+        self.send(ControlMsg::DeleteSession {
+            req_id: 2,
+            session_id: shown.id.clone(),
+            guard: DeleteGuard::for_session(shown),
+            refuse_if_agent_request_in_flight: false,
+            bulk_replace: false,
+        })
+        .await
+    }
+
+    /// The only session, as the list shows it.
+    async fn listed(&self) -> SessionInfo {
+        let sessions = self.sup.sessions.lock().await;
+        assert_eq!(sessions.len(), 1, "{:?}: one session is listed", self.kind);
+        entry_info(sessions.values().next().unwrap())
+    }
+
+    /// Assert that the create which failed with `message` kept its session:
+    /// listed as failed with that message, which says the session was kept,
+    /// and stored as failed with no host left, its request settled. An
+    /// integrated agent is listed as ended.
+    async fn assert_kept(&self, message: &str) -> SessionInfo {
+        let kind = self.kind;
+        assert!(
+            message.contains(&format!(
+                "kept the new session \"{TITLE}\". If the new session"
+            )),
+            "{kind:?}: the error says that the session is kept: {message}"
+        );
+        let shown = self.listed().await;
+        let SessionStatus::Error {
+            detail,
+            failed_run,
+            agent_ended,
+        } = &shown.status
+        else {
+            panic!("{kind:?}: the kept session is failed: {:?}", shown.status);
+        };
+        assert_eq!(detail, message, "{kind:?}");
+        assert_eq!(*failed_run, None::<FailedRun>, "{kind:?}");
+        assert_eq!(*agent_ended, kind == Kind::Direct, "{kind:?}");
+        assert_eq!(DeleteGuard::for_session(&shown), DeleteGuard::NothingAlive);
+
+        let row = self.sup.store.session(&shown.id).await.unwrap().unwrap();
+        assert!(
+            matches!(row.outcome, LastOutcome::Error { .. }),
+            "{kind:?}: {row:?}"
+        );
+        assert!(row.failed_before_host, "{kind:?}: no host is left: {row:?}");
+        let reservation = self.sup.store.reservation(KEY).await.unwrap().unwrap();
+        assert!(
+            matches!(reservation.outcome, ReservationOutcome::Failed { .. }),
+            "{kind:?}: {reservation:?}"
+        );
+        shown
+    }
+
+    /// Assert that a retry of the failed create gets `message` again, is not
+    /// told that a fresh attempt is safe, and starts no host.
+    async fn assert_retry_replays(&self, message: &str) {
+        let before = self.host_starts();
+        assert_eq!(
+            self.refused_create().await,
+            (message.to_string(), false),
+            "{:?}",
+            self.kind
+        );
+        assert_eq!(self.host_starts(), before, "{:?}", self.kind);
+    }
+
+    /// Delete the kept session `shown` and assert that it is gone, with the
+    /// agent's private profile, and that the same request creates a session
+    /// again. The faults must have been healed.
+    async fn assert_deletes_and_frees_the_key(&self, shown: &SessionInfo) {
+        let kind = self.kind;
+        let deleted = self.delete(shown).await;
+        assert!(
+            matches!(deleted, ControlMsg::SessionDeleted { .. }),
+            "{kind:?}: {deleted:?}"
+        );
+        assert!(
+            self.sup.store.session(&shown.id).await.unwrap().is_none(),
+            "{kind:?}"
+        );
+        assert!(!self.profile().exists(), "{kind:?}: Delete removes it");
+        let created = self.create().await;
+        let ControlMsg::SessionCreated { session, .. } = created else {
+            panic!("{kind:?}: the key is free again: {created:?}");
+        };
+        assert_ne!(session.id, shown.id, "{kind:?}");
+    }
+
+    /// The per-launch profile file in the agent's home that every launch
+    /// here is recorded to have written ([`host_program`]).
+    fn profile(&self) -> PathBuf {
+        self.state.path().join("farhelm-test-profile")
+    }
+
+    /// How many times a host start was tried.
+    fn host_starts(&self) -> usize {
+        std::fs::read_to_string(self.state.path().join("host-starts"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    }
+
+    /// Assert that the agent and the child it reported have ended.
+    fn assert_tree_ended(&self, what: &str) {
+        for name in ["agent", "child"] {
+            let pid: u32 = std::fs::read_to_string(self.tree.join(name))
+                .expect("premise: the agent reported its tree")
+                .trim()
+                .parse()
+                .unwrap();
+            let now = crate::procs::read_process(pid).unwrap();
+            assert!(
+                now.is_none_or(|(_, _, state)| state != crate::procs::ProcessState::Running),
+                "{:?}, {what}: the {name} still runs",
+                self.kind
+            );
+        }
+    }
+
+    /// The agent's process tree, with the premise that it still runs and is
+    /// unmarked. Take it as soon as the create returned: dropping it ends
+    /// what is left.
+    async fn left_tree(&self) -> UnmarkedTree {
+        UnmarkedTree::read(&self.tree).await
+    }
+}
+
+/// Run `statement` on the supervisor's database, as a second connection.
+fn sql(state: &StateDir, statement: &str) {
+    rusqlite::Connection::open(state.path().join("supervisor.db"))
+        .unwrap()
+        .execute_batch(statement)
+        .unwrap();
+}
+
+/// The test host program behind a script that counts each start in
+/// `host-starts` and records a profile the launch's shim would have written,
+/// as a trailing Codex launch's does; while `refuse-host-starts` exists it
+/// refuses the start, as a host that cannot start does.
+fn host_program(state: &StateDir) -> PathBuf {
+    let dir = state.path().display();
+    executable(
+        state,
+        "counting-host",
+        &format!(
+            "echo start >> {dir}/host-starts\n\
+             for spec in {dir}/launch/*.json; do\n\
+             \x20 [ -f \"$spec\" ] || continue\n\
+             \x20 : > {dir}/farhelm-test-profile\n\
+             \x20 printf %s {dir}/farhelm-test-profile > \"${{spec%.json}}.codex-profile\"\n\
+             done\n\
+             if [ -e {dir}/refuse-host-starts ]; then\n\
+             \x20 cat > /dev/null\n\
+             \x20 echo 'host: refused by the test' >&2\n\
+             \x20 exit 1\n\
+             fi\n\
+             exec {binary} \"$@\"\n",
+            binary = shell_words::quote(
+                crate::hosts::test_program::unit_test_host_program()
+                    .to_str()
+                    .unwrap()
+            ),
+        ),
+    )
+}
+
+/// A scope manager that has a usable user manager and never confirms that a
+/// scope went away, and the log of what it was asked.
+fn unconfirming_scopes() -> ScopeManager {
+    ScopeManager::fake(true, Arc::new(|_| {}))
+}
+
+/// Why: a create whose host does not start still sweeps, since the launch may
+/// have got far enough to leave something running. When that sweep could not
+/// be confirmed, the session was kept as a launch that might still be
+/// running, with a pending request that a retry could launch again.
+///
+/// Specified, for both kinds: the host program refuses the start and the
+/// rollback sweep fails. The create fails saying that it kept the session.
+/// The session is listed as failed with that error, a retry replays the
+/// error, starts no host and is not told that a fresh attempt is safe, and
+/// the profile stays. A Delete with the guard the list draws removes the
+/// session and the profile, and the same request then creates a session.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_create_whose_host_never_started_keeps_its_session_when_its_sweep_cannot_confirm() {
+    for kind in Kind::BOTH {
+        let failing = Failing::unscoped(kind, true).await;
+        std::fs::write(failing.state.path().join("refuse-host-starts"), b"").unwrap();
+        let (message, unaccepted) = failing.refused_create().await;
+        assert!(
+            message.contains("host: refused by the test")
+                && message.contains("the sweep was not confirmed"),
+            "{kind:?}: both failures are named: {message}"
+        );
+        assert!(!unaccepted, "{kind:?}: a session survives");
+        assert_eq!(failing.host_starts(), 1, "{kind:?}: premise");
+        let shown = failing.assert_kept(&message).await;
+        assert!(failing.profile().exists(), "{kind:?}: kept for Delete");
+        failing.assert_retry_replays(&message).await;
+
+        failing.heal();
+        failing.assert_deletes_and_frees_the_key(&shown).await;
+    }
+}
+
+/// Why: this is the reported bug. The rollback logged a scope kill it could
+/// not confirm and dropped the session once the portable sweep came up
+/// clean, so a process hidden in the scope ran on with nothing to delete it
+/// by (R-A2RY0, R-TMNM3). The private profile must outlive the rollback too,
+/// since the survivor may be the agent (R-1C96D).
+///
+/// Specified, for both kinds: the launch has a scope, the confirmation is
+/// refused and the scope never goes away. The create fails saying that it
+/// kept the session, which is listed as failed. While the scope stays
+/// unconfirmed a Delete refuses and keeps the session. After a supervisor
+/// restart the session is still listed the same way, a retry still replays
+/// the error and starts nothing, and a Delete signals the scope of that very
+/// launch, removes the session and the profile, and frees the request.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_confirmation_with_an_unconfirmed_scope_keeps_its_session_until_its_delete() {
+    for kind in Kind::BOTH {
+        let failing = Failing::new(
+            kind,
+            Confirmation::Refused,
+            unconfirming_scopes(),
+            false,
+            FaultHooks::default(),
+        )
+        .await;
+        let (message, unaccepted) = failing.refused_create().await;
+        assert!(
+            message.contains("injected confirmation failure"),
+            "{kind:?}: premise: {message}"
+        );
+        assert!(!unaccepted, "{kind:?}: a session survives");
+        let shown = failing.assert_kept(&message).await;
+        assert!(failing.profile().exists(), "{kind:?}: kept for Delete");
+        failing.assert_retry_replays(&message).await;
+        let refused = failing.delete(&shown).await;
+        assert!(
+            matches!(&refused, ControlMsg::Error { message, .. } if message.contains("scope")),
+            "{kind:?}: the scope is still unconfirmed: {refused:?}"
+        );
+        failing.listed().await;
+
+        let ops = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = Arc::clone(&ops);
+        let healthy = ScopeManager::fake_vanishing_after_signal(
+            "SIGTERM",
+            Arc::new(move |op| seen.lock().unwrap().push(op.clone())),
+        );
+        let failing = failing.restart_supervisor(Arc::new(healthy)).await;
+        let reloaded = failing.assert_kept(&message).await;
+        assert_eq!(reloaded.status, shown.status, "{kind:?}");
+        failing.assert_retry_replays(&message).await;
+        assert!(failing.profile().exists(), "{kind:?}: kept for Delete");
+        failing.assert_deletes_and_frees_the_key(&reloaded).await;
+        let unit = crate::scope::unit_name(&shown.id, 0).unwrap();
+        assert!(
+            ops.lock().unwrap().iter().any(
+                |op| matches!(op, crate::scope::ScopeOp::Kill { unit: killed, .. } if *killed == unit)
+            ),
+            "{kind:?}: Delete signalled {unit}: {:?}",
+            ops.lock().unwrap()
+        );
+    }
+}
+
+/// Why: on a launch with no scope the rollback looked only for processes that
+/// show the session's marker. An agent that hides its marker and ignores the
+/// hangup outlived its host, and the sweep still reported success (R-VWAAM),
+/// so the create dropped its session over a running agent. A create whose
+/// cleanup is confirmed must still leave nothing behind.
+///
+/// Specified, for both kinds: the confirmation is refused with no scope and
+/// such an agent running. The create fails; the agent, its child and its host
+/// have ended; no session, stored or listed, and no profile remain; and the
+/// failure says that no session was accepted, so a fresh attempt is safe.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_confirmation_reaps_the_agent_its_host_pinned_and_leaves_no_session() {
+    for kind in Kind::BOTH {
+        let failing = Failing::unscoped(kind, false).await;
+        let (message, unaccepted) = failing.refused_create().await;
+        failing.assert_tree_ended(&message);
+        assert!(
+            message.contains("injected confirmation failure") && !message.contains(TITLE),
+            "{kind:?}: {message}"
+        );
+        assert!(unaccepted, "{kind:?}: nothing survives");
+        assert!(failing.sup.sessions.lock().await.is_empty(), "{kind:?}");
+        assert!(
+            failing.sup.store.load_all().await.unwrap().is_empty(),
+            "{kind:?}"
+        );
+        assert!(!failing.profile().exists(), "{kind:?}");
+        assert_eq!(failing.host_starts(), 1, "{kind:?}: premise");
+    }
+}
+
+/// How a late adopted host's agent takes the hangup its host's end sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hangup {
+    /// It and what it started ignore it.
+    Ignored,
+    /// It ends, and what it started, in a session of its own, runs on.
+    EndsAgent,
+}
+
+/// Why: an agent host's runtime adopts its host in the background, so a
+/// create whose confirmation fails at once can roll back before the agent
+/// process was pinned. The sweep then had no root on a launch with no scope,
+/// found nothing by marker and counted as confirmed, and the session was
+/// dropped over a running agent (R-KQHJK, R-A2RY0). The rollback must wait
+/// for the pin, and sweep from it before it ends the host: the hangup that
+/// end sends kills an ordinary agent, and nothing leads to what it started
+/// after that.
+///
+/// Specified: a direct agent's runtime has reached its host but adopts it
+/// only after the confirmation was refused, and there is no scope. The create
+/// ends the agent and its child all the same and leaves no session, whether
+/// or not the agent ignores the hangup. With a rollback sweep that fails too,
+/// the session is kept, and its Delete ends them.
+///
+/// NOTE: the adoption is late by a fixed delay, so a create slower than that
+/// would pass without having tested the wait. It could fail wrongly only on a
+/// machine so slow that the released adoption takes longer than the rollback
+/// waits for it (`ROLLBACK_ADOPTION_WAIT`).
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_create_that_fails_before_its_agent_host_is_adopted_still_finds_the_agent() {
+    for (hangup, sweep_fails) in [
+        (Hangup::Ignored, false),
+        (Hangup::EndsAgent, false),
+        (Hangup::Ignored, true),
+    ] {
+        let failing = Failing::adopted(
+            Kind::Direct,
+            Confirmation::Refused,
+            ScopeManager::disabled(),
+            sweep_fails,
+            FaultHooks::default(),
+            Adoption::Late,
+        )
+        .await;
+        if hangup == Hangup::EndsAgent {
+            // The child reports from inside its own session, so its report is
+            // the evidence that the hangup of the agent's group cannot reach
+            // it; the agent reports only after that.
+            let dir = failing.tree.display();
+            std::fs::write(
+                failing.tree.join("agent.sh"),
+                format!(
+                    "setsid sh -c 'echo $$ > {dir}/child.tmp && mv {dir}/child.tmp {dir}/child; \
+                     exec sleep 600' &\n\
+                     while [ ! -e {dir}/child ]; do sleep 0.05; done\n\
+                     echo $$ > {dir}/agent.tmp && mv {dir}/agent.tmp {dir}/agent\n\
+                     exec sleep 600\n"
+                ),
+            )
+            .unwrap();
+        }
+        let what = format!("{hangup:?}, sweep fails: {sweep_fails}");
+        let (message, unaccepted) = failing.refused_create().await;
+        assert_eq!(unaccepted, !sweep_fails, "{what}: {message}");
+        if sweep_fails {
+            let tree = failing.left_tree().await;
+            let shown = failing.assert_kept(&message).await;
+            tree.assert_running("premise");
+            failing.heal();
+            let deleted = failing.delete(&shown).await;
+            assert!(
+                matches!(deleted, ControlMsg::SessionDeleted { .. }),
+                "{deleted:?}"
+            );
+            tree.assert_reaped("Delete");
+        } else {
+            failing.assert_tree_ended(&format!("{what}: {message}"));
+            assert!(
+                failing.sup.sessions.lock().await.is_empty(),
+                "{what}: {message}"
+            );
+        }
+    }
+}
+
+/// Why: a host whose child cannot be read is never adopted, so a failed
+/// create's rollback has no root to sweep from and must not call its cleanup
+/// confirmed (R-TMNM3). That is no reason to leave the host running, though: a
+/// create that lost to a Delete has no session left to end it by (R-3ZX8N).
+/// Nor may a runtime that never finishes adopting hold the create for ever.
+///
+/// Specified: a stand-in agent host says its child runs but names one that
+/// cannot be pinned, or its runtime never gets past connecting. Either way the
+/// rollback returns, has asked the host to shut down, and reports the cleanup
+/// as unconfirmed with the reason. The stand-in is served by this test's own
+/// process, which never ends, so the end itself is not confirmed either.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_rollback_ends_an_agent_host_whose_child_it_cannot_read() {
+    let stuck: BoundaryGate = Arc::new(|| Box::pin(std::future::pending()));
+    // At once, since each waits out real deadlines.
+    tokio::join!(
+        roll_back_unread_host(None, "the child could not be read"),
+        roll_back_unread_host(Some(stuck), "did not answer in time"),
+    );
+}
+
+/// One case of `a_rollback_ends_an_agent_host_whose_child_it_cannot_read`,
+/// where the runtime meets `agent_adoption_gate` and the unconfirmed cleanup
+/// must name `reason`.
+async fn roll_back_unread_host(agent_adoption_gate: Option<BoundaryGate>, reason: &str) {
+    use super::super::direct_agents::{DirectHost, LaunchedHost};
+    use crate::direct_agent::runtime::tests::StandInAgentHost;
+    use crate::hosts::tag::{HostRole, HostTag};
+
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        state.path().join("never-run"),
+        SupervisorTimeouts::default(),
+        SupervisorSeams {
+            scopes: Arc::new(ScopeManager::disabled()),
+            faults: FaultHooks {
+                agent_adoption_gate,
+                ..FaultHooks::default()
+            },
+            ..SupervisorSeams::default()
+        },
+    )
+    .await
+    .expect("supervisor");
+    let id = uuid::Uuid::new_v4().to_string();
+    let name = crate::hosts::HostName::random().unwrap();
+    let socket = crate::hosts::ensure_agents_dir(state.path())
+        .unwrap()
+        .join(name.to_string());
+    let tag = HostTag {
+        session_id: id.clone(),
+        created_ns: crate::hosts::tag::creation_stamp(),
+        role: HostRole::Agent { generation: 0 },
+    };
+    let host = StandInAgentHost::unpinnable(&socket, tag.encode().unwrap());
+    let launched = LaunchedHost::Direct(DirectHost {
+        handle: sup.start_direct_runtime(&id, 0, AgentKind::AntigravityAcp, &socket),
+        name,
+        socket,
+    });
+
+    let unwound = tokio::time::timeout(
+        WAIT,
+        sup.unwind_unpublished_launch(&launched, &id, None, None),
+    )
+    .await
+    .expect("the rollback's wait for an adoption is bounded");
+    assert!(
+        host.shut_down.load(Ordering::SeqCst),
+        "{reason}: the host was asked to end: {:?}",
+        unwound.ended
+    );
+    let swept = format!("{:#}", unwound.swept.unwrap_err());
+    assert!(swept.contains(reason), "{swept}");
+    assert_eq!(unwound.child, None);
+    host.task.abort();
+}
+
+/// What a user does next with a kept session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Next {
+    Delete,
+    /// Rename it first, which rebuilds the session's entry.
+    RenameThenDelete,
+    Stop,
+    Restart,
+}
+
+/// Why: without a scope, the process the ended host's runtime had pinned is
+/// the only way to an agent that hides its marker. If the kept session forgot
+/// it, its Delete would find nothing, report success and drop the session
+/// while the agent runs: the reported bug, one step later (R-KQHJK,
+/// R-SB991). Stop of a session that was never confirmed is refused
+/// (R-Y0HXW); this one is settled as failed, so it must run.
+///
+/// Specified, for both kinds: the confirmation is refused with no scope, and
+/// the rollback sweep fails, so the session is kept and the agent and its
+/// child still run. The next Delete, Delete after a rename, Stop or Restart
+/// succeeds, and the agent and its child have ended when it returns.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_kept_sessions_next_operation_reaps_the_agent_its_create_had_pinned() {
+    for kind in Kind::BOTH {
+        for next in [
+            Next::Delete,
+            Next::RenameThenDelete,
+            Next::Stop,
+            Next::Restart,
+        ] {
+            let what = format!("{kind:?}, {next:?}");
+            let failing = Failing::unscoped(kind, true).await;
+            let (message, _) = failing.refused_create().await;
+            let tree = failing.left_tree().await;
+            let mut shown = failing.assert_kept(&message).await;
+            tree.assert_running(&format!("{what}: premise"));
+            failing.heal();
+
+            if next == Next::RenameThenDelete {
+                let renamed = failing
+                    .send(ControlMsg::RenameSession {
+                        req_id: 3,
+                        session_id: shown.id.clone(),
+                        title: "Renamed".into(),
+                        expected_title: None,
+                    })
+                    .await;
+                let ControlMsg::SessionRenamed { session, .. } = renamed else {
+                    panic!("{what}: {renamed:?}");
+                };
+                assert_eq!(session.title, "Renamed");
+                shown = failing.listed().await;
+            }
+            match next {
+                Next::Delete | Next::RenameThenDelete => {
+                    failing.assert_deletes_and_frees_the_key(&shown).await;
+                }
+                Next::Stop => {
+                    let stopped = failing
+                        .send(ControlMsg::StopSession {
+                            req_id: 4,
+                            session_id: shown.id.clone(),
+                            failed_run: shown.failed_run_guard(),
+                            refuse_if_tabs_open: true,
+                            refuse_if_agent_running: shown.agent_known_ended(),
+                        })
+                        .await;
+                    assert!(
+                        matches!(stopped, ControlMsg::SessionStopped { .. }),
+                        "{what}: {stopped:?}"
+                    );
+                    assert_eq!(failing.listed().await.status, shown.status, "{what}");
+                }
+                Next::Restart => {
+                    // Restart resumes a conversation, which this agent never
+                    // reported.
+                    failing
+                        .sup
+                        .record_conversation_for_test(&shown.id, TEST_CONVERSATION)
+                        .await;
+                    failing
+                        .sup
+                        .restart_session(&shown.id, true, None, None)
+                        .await
+                        .unwrap_or_else(|error| panic!("{what}: {error:#}"));
+                }
+            }
+            tree.assert_reaped(&what);
+        }
+    }
+}
+
+/// Why: the pinned process is remembered only while the supervisor that read
+/// it runs, because a bare process number must not be stored (R-AZJV7). What
+/// a later supervisor then does is a stated limit (R-VWAAM), and must be the
+/// ordinary markers sweep rather than a refusal the user cannot get past.
+///
+/// Specified, for both kinds: a kept session whose unmarked agent still runs
+/// is still listed as failed after a supervisor restart. Its Delete succeeds
+/// and leaves that agent running, since nothing leads to it any more.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_later_supervisor_deletes_a_kept_session_by_its_markers_alone() {
+    for kind in Kind::BOTH {
+        let failing = Failing::unscoped(kind, true).await;
+        let (message, _) = failing.refused_create().await;
+        let tree = failing.left_tree().await;
+        let failing = failing
+            .restart_supervisor(Arc::new(ScopeManager::disabled()))
+            .await;
+        let shown = failing.assert_kept(&message).await;
+        failing.assert_deletes_and_frees_the_key(&shown).await;
+        tree.assert_running(&format!("{kind:?}: nothing leads to it"));
+    }
+}
+
+/// Why: a terminal runtime that does not take up the shutdown is stopped, and
+/// its host is ended by a signal instead (R-3ZX8N). Such a runtime keeps the
+/// last answer it had, a running agent, so a kept session that held on to it
+/// would refuse the Delete its own row offers (R-NNGTQ).
+///
+/// Specified: with the runtime held in a snapshot encode, the confirmation
+/// refused and the rollback sweep failing, the create fails no sooner than
+/// the runtime's 15 s bound and keeps its session as a failed one. A Delete
+/// with the ended-agent guard succeeds and ends the agent.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_kept_session_whose_host_was_ended_by_a_signal_deletes_as_ended() {
+    let gate = crate::hosts::terminal::EncodeGate::closed();
+    let held = gate.clone();
+    let failing = Failing::new(
+        Kind::Terminal,
+        Confirmation::Refused,
+        ScopeManager::disabled(),
+        true,
+        FaultHooks {
+            host_terminal_options: Some(Arc::new(move |options| {
+                options.encode_gate = Some(held.clone());
+                options.checkpoints = crate::hosts::CheckpointPolicy {
+                    min_bytes: 1,
+                    max_bytes: 1,
+                    ..Default::default()
+                };
+            })),
+            ..FaultHooks::default()
+        },
+    )
+    .await;
+    let started = tokio::time::Instant::now();
+    let (message, _) = failing.refused_create().await;
+    let took = started.elapsed();
+    let tree = failing.left_tree().await;
+    assert!(
+        took >= Duration::from_secs(15),
+        "premise: the runtime did not take up the shutdown: {took:?}"
+    );
+    assert!(
+        !gate.expired(),
+        "premise: the encode was held throughout: {took:?}"
+    );
+    let shown = failing.assert_kept(&message).await;
+    tree.assert_running("premise");
+    failing.heal();
+    let deleted = failing.delete(&shown).await;
+    assert!(
+        matches!(deleted, ControlMsg::SessionDeleted { .. }),
+        "{deleted:?}"
+    );
+    tree.assert_reaped("Delete");
+    gate.open();
+}
+
+/// Why: a session kept over its managed checkout and one kept over its
+/// unconfirmed cleanup are the same failed session, so a create with both
+/// must say both, and Delete must handle both. An agent's keyed retry first
+/// inspects the recorded attempt, and an answer other than the recorded
+/// failure would put a second approval card in front of the user (R-CZKAR).
+///
+/// Specified: a create with a managed checkout has its confirmation refused
+/// and its rollback sweep fail. The error says that the checkout and the
+/// session are kept, the session is listed as failed, and the checkout stays
+/// recorded as allocated. The retry's inspection answers with that same
+/// error. Delete ends the agent, removes the session and takes the checkout
+/// out of its place.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_kept_checkout_session_replays_its_failure_and_deletes_with_its_checkout() {
+    let failing = Failing::unscoped(Kind::Terminal, true).await;
+    let root = failing.state.path().join("checkouts");
+    std::fs::create_dir(&root).unwrap();
+    let checkout = checkout_fixture(&root);
+    let failure = fresh_create(
+        &failing.sup,
+        &checkout,
+        Some(IntentClaim {
+            intent_key: KEY.into(),
+            fingerprint: checkout_fingerprint(&checkout),
+            dedup_scope: DedupScope::SessionLifetime,
+        }),
+    )
+    .await
+    .expect_err("the confirmation is refused");
+    let tree = failing.left_tree().await;
+    let message = format!("{failure:#}");
+    assert!(
+        message.contains("allocated and is kept for inspection")
+            && message.contains("could not confirm that everything it started has stopped"),
+        "{message}"
+    );
+    let shown = failing.listed().await;
+    assert!(
+        matches!(&shown.status, SessionStatus::Error { detail, .. } if *detail == message),
+        "{:?}",
+        shown.status
+    );
+    let plan = failing
+        .sup
+        .store
+        .member_working_copy(&shown.id)
+        .await
+        .unwrap()
+        .expect("the checkout stays recorded");
+    assert_eq!(
+        plan.allocation_state,
+        crate::working_copies::AllocationState::Allocated
+    );
+    let directory = PathBuf::from(plan.canonical_path.unwrap());
+    assert!(directory.is_dir(), "premise: the checkout was made");
+
+    let inspected = failing
+        .sup
+        .reconcile_github_checkout_checked(
+            KEY.into(),
+            &checkout.client_identity,
+            80,
+            24,
+            false,
+            true,
+            None,
+            false,
+        )
+        .await
+        .expect_err("the retry gets the recorded failure");
+    assert_eq!(format!("{inspected:#}"), message);
+    assert_eq!(failing.host_starts(), 1, "and starts nothing");
+
+    failing.heal();
+    let deleted = failing.delete(&shown).await;
+    assert!(
+        matches!(deleted, ControlMsg::SessionDeleted { .. }),
+        "{deleted:?}"
+    );
+    tree.assert_reaped("Delete");
+    assert!(!directory.exists(), "Delete took the checkout with it");
+    assert!(
+        failing
+            .sup
+            .store
+            .session(&shown.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// Why: a host that may still run is a different case. Its agent may be
+/// alive and its host may still answer, so the session must stay an
+/// unconfirmed launch with a pending request, which a retry can recover
+/// (R-SQ25T), and not a failed one that says nothing is left (R-N0C8H).
+///
+/// Specified: the confirmation is refused, the rollback sweep fails and the
+/// agent host does not confirm its end. The session is stored as launching
+/// and not as failed, its request stays pending, and the error does not
+/// promise that a Delete retries only a cleanup.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_create_whose_host_cannot_be_ended_stays_an_unconfirmed_launch() {
+    let host_stays = Arc::new(AtomicBool::new(true));
+    let fault = Arc::clone(&host_stays);
+    let failing = Failing::new(
+        Kind::Direct,
+        Confirmation::Refused,
+        ScopeManager::disabled(),
+        true,
+        FaultHooks {
+            agent_host_shutdown_fault: Some(Arc::new(move || {
+                if fault.load(Ordering::SeqCst) {
+                    return Err("injected: the host did not confirm its end".into());
+                }
+                Ok(())
+            })),
+            ..FaultHooks::default()
+        },
+    )
+    .await;
+    let (message, unaccepted) = failing.refused_create().await;
+    let tree = failing.left_tree().await;
+    assert!(
+        message.contains("the host did not confirm its end") && !message.contains(TITLE),
+        "{message}"
+    );
+    assert!(!unaccepted);
+    let shown = failing.listed().await;
+    let row = failing.sup.store.session(&shown.id).await.unwrap().unwrap();
+    assert_eq!(row.outcome, LastOutcome::Launching);
+    assert!(!row.failed_before_host);
+    assert_eq!(
+        failing
+            .sup
+            .store
+            .reservation(KEY)
+            .await
+            .unwrap()
+            .unwrap()
+            .outcome,
+        ReservationOutcome::Pending
+    );
+    assert!(failing.profile().exists(), "the agent may still use it");
+    tree.assert_running("premise");
+    host_stays.store(false, Ordering::SeqCst);
+}
+
+/// Why: a create that lost to a Delete has no session left to keep, so its
+/// error is the only thing that can say what may still run. It used to pass
+/// over a scope it could not confirm (R-A2RY0).
+///
+/// Specified, for both kinds: the row is deleted while the launch is under
+/// way and the scope never goes away. The create fails as deleted, its error
+/// names the scope, no session remains, and the profile of an agent that may
+/// still run is left alone.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_create_lost_to_a_delete_names_the_scope_it_could_not_confirm() {
+    for kind in Kind::BOTH {
+        let failing = Failing::new(
+            kind,
+            Confirmation::LostToDelete,
+            unconfirming_scopes(),
+            false,
+            FaultHooks::default(),
+        )
+        .await;
+        let (message, _) = failing.refused_create().await;
+        assert!(
+            message.contains("deleted while it was being created")
+                && message.contains("scope")
+                && !message.contains(TITLE),
+            "{kind:?}: {message}"
+        );
+        assert!(failing.sup.sessions.lock().await.is_empty(), "{kind:?}");
+        assert!(
+            failing.sup.store.load_all().await.unwrap().is_empty(),
+            "{kind:?}"
+        );
+        assert!(failing.profile().exists(), "{kind:?}: it may be in use");
+    }
+}
+
+/// Why: the scope is what reaches a daemon that hides its marker and left the
+/// agent's process tree, so only a real scope proves the reported case end to
+/// end: the session is kept, and its Delete kills what the user could not
+/// see.
+///
+/// Specified, with the real user manager (else `SKIPPED`): a terminal
+/// agent's launch starts such a daemon in its scope, the confirmation is
+/// refused and the rollback sweep fails. The session is kept and the daemon
+/// runs on. A Delete under the next supervisor, which has no pinned process
+/// to start from, ends the daemon and removes the session.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn deleting_a_kept_session_ends_the_hidden_daemon_in_its_real_scope() {
+    let scopes = ScopeManager::systemd();
+    if !scopes.available().await {
+        eprintln!(
+            "SKIPPED deleting_a_kept_session_ends_the_hidden_daemon_in_its_real_scope: no usable \
+             systemd user manager on this host"
+        );
+        return;
+    }
+    let failing = Failing::new(
+        Kind::Terminal,
+        Confirmation::Refused,
+        scopes,
+        true,
+        FaultHooks::default(),
+    )
+    .await;
+    // In a session of its own and, once its parent has gone, nobody's
+    // descendant but init's. The report of the agent's tree comes last, so
+    // the create goes on only once the daemon's pid is there too.
+    let script = failing.tree.join("agent.sh");
+    let agent = std::fs::read_to_string(&script).unwrap();
+    std::fs::write(
+        &script,
+        format!(
+            "[ -e {dir}/plain ] || (setsid sleep 600 & echo $! > {dir}/daemon)\n{agent}",
+            dir = failing.tree.display()
+        ),
+    )
+    .unwrap();
+
+    let (message, _) = failing.refused_create().await;
+    let _tree = failing.left_tree().await;
+    let pid: u32 = std::fs::read_to_string(failing.tree.join("daemon"))
+        .expect("premise: the daemon started")
+        .trim()
+        .parse()
+        .unwrap();
+    let (_, start, _) = crate::procs::read_process(pid)
+        .unwrap()
+        .expect("premise: the daemon runs");
+    let daemon = crate::hosts::ProcessRoot { pid, start };
+    // Nothing else ends it if this test fails before the Delete does.
+    let _killed = KillProcess(daemon);
+    assert_eq!(daemon.recheck(), Ok(Some(daemon)), "premise: it runs on");
+    let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap();
+    assert!(
+        cgroup.contains("/farhelm-") && cgroup.contains("-0.scope"),
+        "premise: it is in the launch's scope: {cgroup}"
+    );
+
+    let failing = failing
+        .restart_supervisor(Arc::new(ScopeManager::systemd()))
+        .await;
+    let shown = failing.assert_kept(&message).await;
+    let deleted = failing.delete(&shown).await;
+    assert!(
+        matches!(deleted, ControlMsg::SessionDeleted { .. }),
+        "{deleted:?}"
+    );
+    assert_eq!(daemon.recheck(), Ok(None), "Delete ended the daemon");
+}
