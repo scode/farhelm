@@ -9,3 +9,4 @@ One line per landed plan whose report the maintainer has not reviewed yet, oldes
 - [`permission-request-blocked-reason`](reports/permission-request-blocked-reason.report.md) landed 2026-12-24 in #6073: Say why a permission request can't be answered yet, and dim its answers until they work.
 - [`link-preview-refusal-advice`](reports/link-preview-refusal-advice.report.md) landed 2026-12-24 in #6071: Tell the user to enlarge the window after a refused link click only when the link's preview doesn't fit.
 - [`guarded-clear-any-loss`](reports/guarded-clear-any-loss.report.md) landed 2026-12-24 in #6072: Fail a guarded `/clear` on agent output lost after its new conversation opened, even before the model or effort request was sent.
+- [`returned-prompt-count-first`](reports/returned-prompt-count-first.report.md) landed 2026-12-24 in #6074: Put the count of other returned prompts before the quoted one, and count the prompts lost when the agent ends.

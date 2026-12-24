@@ -106,3 +106,84 @@ Skipped:
   a comment fix. I checked that no written rule quotes those words, so it was not repeated.
 - User-facing text review (Gemini 4 Neon, high effort): two proposals, "2 other prompts" and "then re-attach", both
   applied.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. After the version it was built on, main gained six other changes:
+
+- Two change the same chat view and its tests: the one that says why a permission request can't be answered yet (#6073),
+  and the one that corrects the advice after a refused link click (#6071). Neither touches these notes.
+- One stops a Guarded `/clear` in more cases when some of the agent's output is lost (#6072). A prompt you had just sent
+  can then be on its way when the session stops. So the note "The agent cannot take prompts, so this one and 2 more were
+  lost" can appear a little more often. Prompts that were waiting in the host's queue get a warning of their own, and
+  this note doesn't count them again.
+- Three don't affect this plan: the fix for permission requests that could show an outdated command (#6068), the new
+  wording for agent names (#6069) and the refusals of work overtaken by a configuration import (#6070).
+
+The only conflict was in `TODO.md`, where finished entries of several plans stood next to each other. All of them are
+gone.
+
+#### The landing's review
+
+One reviewer checked the rebased plan against the specs, read its code and tests for bugs, and looked for clashes with
+what else had landed. It found nothing to fix. It wrote out the notes for every combination of reason, number of prompts
+and number of files, and each reads correctly. It also confirmed that the two review queue entries this plan removes are
+solved, and that the two it narrows still hold. It worked by reading and ran no tests. The landing changed no code and
+no wording.
+
+#### Leftovers
+
+The reviewer noticed three things that I left. All are older than this plan, and the plan did not set out to change
+them.
+
+- While a question form from the agent is open, it takes the prompt editor's place, but a note about returned prompts
+  still offers "Up recalls them". Up works again once the form is minimized or gone. The notes did this before this
+  plan, and the rules only say that the offer goes once the agent takes no more prompts. I left it because the text goes
+  back to being true by itself.
+- After a Restart, the note "The agent cannot take prompts, so this one and 2 more were lost" stays up until you send
+  the next prompt, although the agent can take prompts again.
+- If you take a queued prompt back after that Restart while you are writing something else, the note about it replaces
+  the one about the lost prompts, with their count.
+
+I left the last two because they concern how long a note stays, not what it says. No TODO entry records any of the
+three.
+
+The executor's open question still stands: should the reminder to attach files again always be visible? In a narrow pane
+it can now be cut off when several prompts come back, some with files. The executor left it because the plan fixed the
+order of the words and the two-line limit, and recommends leaving it. I agree, so approving the plan as it is keeps it
+that way. If you want the reminder on a row of its own, ask for a follow-up.
+
+The executor also left the two older gaps in the report, because the plan put them out of scope. Both are recorded
+already: the lost text of prompts in `TODO.md`, and the wrong reason for a prompt you took back in the review feedback
+queue.
+
+#### Checks
+
+Checks run now, on Linux, on commit f233ade4, which is the rebased plan. The code that landed is the same, though its
+commit on main has another id.
+
+- The desktop app's whole library suite, `cargo nextest run -p farhelm-gui --lib`; 5173 passed, and the 4 others are
+  ignored by design (run d8748ef8-12fb-44fc-b712-9e43f1f44df6). It includes the plan's new tests, and it covers the
+  notes together with the two other changes to the same view.
+- The reference pictures, `python3 scripts/check-gui-goldens.py`; all matched (run
+  eb4e4c7f-efcd-4ff9-b4cf-45dd0f2959f2). None of them shows these notes.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- These passed too: `cargo fmt --all --check`, `python3 -B scripts/spec-for check`,
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check`, `python3 -B scripts/check-gui-lints.py`,
+  `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py` and `dprint check` (Markdown formatting)
+  on the documents that the plan changes.
+
+Reused: the executor's review of the wording, and its measurement of the notes in a narrow pane. The rebase left the
+plan's code and words unchanged.
+
+Skipped:
+
+- The tests of the helm and the supervisor, and the end-to-end tests. The plan changes neither, nor the messages between
+  them.
+- The real Antigravity. The notes depend only on what the host reports, which the tests supply, and a real turn costs
+  vendor usage.
+- On-demand CI. Landing does not require it.
