@@ -49,8 +49,8 @@ the environment Delete's lock order, and what is left of the retired supervisor-
   and generation at every use, never stored.
 - R-00GZB: Stop kills through the scope first: SIGTERM, the sweep's grace, SIGKILL, then confirms the unit was actually
   collected.
-- R-YR8KD: The manager probe is cached, except a timed-out probe (15 s overall, 5 s per query) is no answer and a
-  definite negative gets one re-probe for teardown with scope evidence.
+- R-YR8KD: The manager probe is cached, except that a timed-out one (15 s overall, 5 s per query) is no answer, and
+  teardown with scope evidence, and every Delete, asks again after a definite negative.
 - R-JYC0E: Without scope-only conditions the portable sweep runs unchanged; a named scope must be seen live before
   signalling and confirmed collected after, else the sweep stays.
 - R-HBEHS: Scope-name provenance and containment completeness are separate: an absent guessed name proves nothing, and
@@ -257,16 +257,20 @@ test:crates/farhelm-supervisor/src/service/sweep.rs::a_failed_kill_exit_status_i
 
 The user manager is probed once and the answer cached, with two exceptions. A probe that runs out of time (15 seconds
 overall, 5 per query) is not an answer: that launch runs without its own scope, and the first launch or teardown at
-least a minute later probes again (teardown meanwhile follows R-EJ80N). A definite negative stays cached, except that
-teardown with evidence of a scope gets one re-probe: a unit its durable row says was scoped, or a tab whose host's tag
-records that it was opened in a scope.
+least a minute later probes again (teardown meanwhile follows R-EJ80N). A definite negative stays cached for launches,
+but teardown probes again after it each time it holds evidence of a scope (a unit its durable row says was scoped, or a
+tab whose host's tag records that it was opened in a scope), and always for Delete. Callers that arrive while a probe
+runs share its answer.
 
 Why: a busy manager is not an absent one.
 
 enforced_by: test:crates/farhelm-supervisor/src/scope.rs::availability_is_probed_at_most_once,
 test:crates/farhelm-supervisor/src/scope.rs::a_timed_out_probe_is_retried_after_the_interval_not_cached,
-test:crates/farhelm-supervisor/src/scope.rs::a_negative_verdict_reprobes_once_and_can_become_usable,
-test:crates/farhelm-supervisor/src/scope.rs::a_still_negative_reprobe_is_final_for_this_process,
+test:crates/farhelm-supervisor/src/scope.rs::teardown_reprobes_a_negative_verdict_and_can_find_the_manager_usable,
+test:crates/farhelm-supervisor/src/scope.rs::a_negative_verdict_is_never_final_for_teardown,
+test:crates/farhelm-supervisor/src/scope.rs::a_definite_negative_after_a_timeout_follows_the_negative_rules,
+test:crates/farhelm-supervisor/src/scope.rs::a_new_timeout_restarts_teardowns_wait_and_a_definite_negative_ends_it,
+test:crates/farhelm-supervisor/src/scope.rs::overlapping_teardowns_share_a_probe_but_not_a_cancelled_one,
 test:crates/farhelm-supervisor/src/service/sweep.rs::a_recorded_scope_reprobes_and_restores_the_full_kill_set
 
 ### R-JYC0E: When the scope replaces the sweep
@@ -319,10 +323,16 @@ test:crates/farhelm-supervisor/src/scope.rs::tab_unit_names_are_keyed_by_both_id
 
 Delete collects tab scope units both from the session's tab hosts and independently from the systemd manager using the
 session-specific tab-unit glob (`scope::tab_unit_glob`). The second source preserves a cleanup handle when no host
-supplies a tab's ID any more. A manager enumeration failure is distinct from having no usable manager; it can refuse
-Delete before the portable sweep.
+supplies a tab's ID any more. A listing that fails refuses Delete before the portable sweep, including when the manager
+was found usable earlier and has died since, because a usable answer is never checked again. A definite "no usable
+manager" from a check made for this Delete refuses it only for a session with a recorded scope; without one the sweep is
+what is left.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_finds_a_forgotten_tab_scope_of_an_unscoped_session,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_refuses_when_a_usable_manager_fails_its_listing,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_refuses_over_a_manager_it_could_not_ask,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_without_a_manager_or_a_recorded_scope_relies_on_the_sweep
 
 ### R-7Z3VW: Tab shells are hung up by their hosts
 

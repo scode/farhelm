@@ -4643,7 +4643,7 @@ async fn a_recorded_scope_survives_a_supervisor_restart_and_still_kills() {
     wait_for_supervisor_connections_to_drain(&sup).await;
     drop(sup);
 
-    // The SAME probed manager, not a fresh `ScopeManager::systemd()`: the
+    // The SAME probed manager, not a fresh `ScopeManager::for_platform()`: the
     // stop below reaches `exists`/`kill` (sweep.rs's `kill_scope`), and
     // those touch the manager's `OnceCell` on their own first call exactly
     // as `available` does — independent of the FIRST supervisor's verdict.

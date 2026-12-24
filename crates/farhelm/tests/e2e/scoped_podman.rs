@@ -45,7 +45,7 @@ impl PodmanFixture {
     /// Use the exact scope manager that passed the production probe, with
     /// this fixture's engine path as the sole difference from a real spawn.
     async fn harness(&self, test: &str) -> Option<Harness> {
-        let scopes = ScopeManager::systemd().with_podman(self.work.path().join("podman"));
+        let scopes = ScopeManager::for_platform().with_podman(self.work.path().join("podman"));
         let scopes = probe_scope_manager(test, scopes).await?;
         Some(
             harness_with_seams(

@@ -128,8 +128,8 @@ behind these promises are in this module's INTERNALS.
   `failed_run`.
 - R-R9KTJ: Stop includes dead-but-unreaped tabs, tries the remaining tabs after a close failure, and returns unresolved
   cleanup in `SessionStopped.notice`, shown by the GUI.
-- R-EJ80N: After a timed-out scope probe, Stop, Restart, Delete and tab close on a recorded scope refuse until the
-  minute passes; periodic dead-tab reaping warns each tick.
+- R-EJ80N: After a timed-out scope probe, Stop, Restart and tab close on a recorded scope, and Delete, refuse until a
+  minute after the latest such probe; periodic dead-tab reaping warns each tick.
 
 **Environment Delete and the seal**
 
@@ -509,17 +509,20 @@ test:crates/farhelm/tests/e2e/terminal_tabs.rs::stopping_the_agent_closes_a_host
 
 ### R-EJ80N: Teardown waits out a timed-out probe
 
-After a scope probe timed out, teardown waits out the one-minute re-probe interval (R-YR8KD): Stop, Restart, Delete and
-tab close on a session or tab whose scope is recorded (a scoped launch row, or a tab whose host's tag records a scope)
-refuse until it has passed, and the periodic reaping of dead tabs warns on each tick for the same reason. Teardown does
-not probe again for each such request. A retry after the minute probes again and succeeds once the manager answers.
+After a scope probe timed out, Stop, Restart and tab close on a session or tab whose scope is recorded (a scoped launch
+row, or a tab whose host's tag records a scope) wait out the one-minute re-probe interval (R-YR8KD): they refuse until a
+minute after the latest probe that timed out, and the periodic reaping of dead tabs warns on each tick for the same
+reason. Delete does the same, with or without a recorded scope, since it lists the session's scopes from the manager.
+They do not probe again for each such request. A retry after the minute probes again and succeeds once the manager
+answers.
 
 Why: a scope that cannot be checked is an unconfirmed cleanup; probing again for every teardown would cost up to the
 probe's 15 seconds each while the manager stays slow, which is what the minute exists to avoid, and a timed-out probe is
 rare.
 
 enforced_by: test:crates/farhelm-supervisor/src/scope.rs::a_timed_out_probe_is_retried_after_the_interval_not_cached,
-review
+test:crates/farhelm-supervisor/src/scope.rs::a_new_timeout_restarts_teardowns_wait_and_a_definite_negative_ends_it,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_refuses_over_a_manager_it_could_not_ask, review
 
 ### R-HGZ4T: Who may send the environment Delete
 

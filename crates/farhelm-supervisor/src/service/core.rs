@@ -1275,7 +1275,7 @@ impl Default for SupervisorSeams {
             activity_quantum: ACTIVITY_STAMP_QUANTUM,
             work_start_clock: Arc::new(work_start_now),
             launch_env: Vec::new(),
-            scopes: Arc::new(crate::scope::ScopeManager::systemd()),
+            scopes: Arc::new(crate::scope::ScopeManager::for_platform()),
             launch_shell: None,
             upload_fs: Arc::new(crate::files::RealFs),
             state_dir_claim_wait: Duration::ZERO,
@@ -15898,9 +15898,9 @@ impl Supervisor {
     /// tab that was scoped has its unit handled like a recorded one, even
     /// when this supervisor's availability probe says there is no user
     /// manager: the scope may predate this supervisor, or the probe may have
-    /// run while the manager was briefly unreachable. It then gets the one
-    /// re-probe, and a unit that still cannot be checked, or is found but not
-    /// confirmed gone, fails the reap. For a tab opened unscoped the name is
+    /// run while the manager was briefly unreachable. The manager is then
+    /// asked again, and a unit that still cannot be checked, or is found but
+    /// not confirmed gone, fails the reap. For a tab opened unscoped the name is
     /// only a guess and is skipped quietly when there is no manager.
     async fn reap_tab_tree(
         &self,
@@ -15941,7 +15941,7 @@ impl Supervisor {
     ) -> anyhow::Result<Reaped> {
         // Which provenance the tab's scope name gets decides what a negative
         // "no user manager" verdict does to it. A tab that was opened scoped
-        // gets the scope manager's one re-probe, and if the manager still
+        // has the manager asked again, and if that still
         // cannot be used its unit counts as unconfirmed and fails the reap
         // (R-TMNM3: believing there is no manager
         // does not excuse skipping a scope the tab may have). A tab opened

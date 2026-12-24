@@ -43,6 +43,7 @@ use super::uploads::{
     UploadHandle, UploadOutcome, UploadRequest, UploadRoute, UploadSignal, commit_without_upload,
     run_upload,
 };
+use crate::scope::NoManager;
 use crate::store::{DedupScope, IntentClaim, LastOutcome, Transition};
 use crate::terminal_process::TerminalProbe;
 
@@ -1471,8 +1472,25 @@ async fn handle_delete_session(
 /// What a Delete whose teardown failed tells its caller. Shared by the
 /// ordinary Delete and the environment Delete, so the two never word the
 /// same failure differently.
-fn teardown_failure_message(error: TeardownError) -> String {
+pub(super) fn teardown_failure_message(error: TeardownError) -> String {
     match error {
+        TeardownError::NoScopeManager(why) => {
+            // The two endings differ because the ways out do: a slow manager
+            // is asked again once the minute is over (R-EJ80N), a broken one
+            // has to be fixed first.
+            let way_out = match why {
+                NoManager::TimedOut => "Try again in a minute.",
+                // A platform without scopes never refuses for want of a
+                // manager, so `NoScopes` only completes the match.
+                NoManager::Unusable | NoManager::NoScopes => {
+                    "Once `systemctl --user status` works on the host, try again."
+                }
+            };
+            format!(
+                "{why}, so Farhelm can't check for processes this session left running. The \
+                 session was kept. {way_out}"
+            )
+        }
         TeardownError::TabScopeEnumeration(error) => format!(
             "could not enumerate this session's systemd scopes. The session was kept: {error:#}"
         ),

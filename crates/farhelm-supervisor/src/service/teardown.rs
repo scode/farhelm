@@ -64,6 +64,7 @@ use super::session_hosts::{HostSweepRoots, SessionHosts};
 use super::sweep::{ScopeUnits, SweepTarget, reap_process_tree};
 use super::terminals::{ActiveAttach, AttachmentKey, join_forwarder};
 use super::uploads::abort_session_uploads;
+use crate::scope::NoManager;
 
 use std::path::PathBuf;
 use tracing::{debug, error, warn};
@@ -74,6 +75,12 @@ use tracing::{debug, error, warn};
 /// later retry whenever teardown cannot prove the process tree and terminal
 /// are gone.
 pub(crate) enum TeardownError {
+    /// The session's scopes could not be asked for, because there was no
+    /// usable user manager and that alone is a reason to refuse
+    /// ([`Supervisor::prepare_teardown`] says when). Nothing was touched.
+    NoScopeManager(crate::scope::NoManager),
+    /// A user manager believed usable failed to answer about the session's
+    /// scopes. Nothing was touched.
     TabScopeEnumeration(anyhow::Error),
     Sweep(anyhow::Error),
     /// The session's recorded hosts could not be settled, or one's program
@@ -511,35 +518,47 @@ impl Supervisor {
         // too: an agent's scope must
         // not conceal an unscoped tab's detached jobs from cleanup.
         hosts.add_tab_scopes(session_id, &mut units);
-        // Settle a stale "no manager" verdict BEFORE enumerating. The row's
-        // recorded launch or tab unit is the durable evidence that earns one
-        // re-probe, and the sweep below would spend it anyway; spending it
-        // after the globs had been skipped would kill only the names the
-        // session's runtimes still listed, missing older generations and closed tabs, and then
-        // publish "deleted" over them. A second negative stays final, so the
-        // sweep's own re-probe costs nothing extra.
-        if units.has_recorded() && !self.seams.scopes.available().await {
-            self.seams.scopes.reprobe().await;
-        }
-
-        for glob in [
+        // Ask for the manager BEFORE listing, and again even when an earlier
+        // check failed: the listing is the only way to find an older
+        // generation's scope, or that of a tab whose host is gone, and
+        // Delete drops the last thing that could name them later.
+        //
+        // Without a manager, two cases go ahead on the process sweep alone:
+        // a platform that has no scopes, and a definite "no" for a session
+        // that nothing says ran in one (the accepted gap in R-TMNM3). A
+        // manager that was merely slow may still know such a scope, so that
+        // refuses for every session until the minute is over (R-EJ80N).
+        //
+        // A session whose ID cannot name a scope (one no Farhelm ever wrote)
+        // has none to look for, so nothing is asked and nothing can refuse.
+        let globs = [
             crate::scope::tab_unit_glob(session_id),
             crate::scope::launch_unit_glob(session_id),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            match self.seams.scopes.units_matching(&glob).await {
-                Ok(found) => units.extend_derived(found),
-                // With recorded scope evidence, a later recovery of the manager
-                // cannot compensate for skipping the older generations' listing.
-                Err(e) if !units.has_recorded() && !self.seams.scopes.available().await => debug!(
-                    session = %session_id, error = %format!("{e:#}"),
-                    "no systemd user manager to enumerate this session's scopes; \
-                     the process-tree sweep is the whole mechanism"
-                ),
-                Err(e) => return Err(TeardownError::TabScopeEnumeration(e)),
+        ];
+        let manager = if globs.iter().any(Option::is_some) {
+            self.seams.scopes.reprobe().await
+        } else {
+            Err(NoManager::NoScopes)
+        };
+        match manager {
+            Ok(()) => {
+                for glob in globs.into_iter().flatten() {
+                    let found = self
+                        .seams
+                        .scopes
+                        .units_matching(&glob)
+                        .await
+                        .map_err(TeardownError::TabScopeEnumeration)?;
+                    units.extend_derived(found);
+                }
             }
+            Err(NoManager::NoScopes) => {}
+            Err(NoManager::Unusable) if !units.has_recorded() => debug!(
+                session = %session_id,
+                "no usable systemd user manager to list this session's scopes, and none is \
+                 recorded; the process-tree sweep is the whole mechanism"
+            ),
+            Err(why) => return Err(TeardownError::NoScopeManager(why)),
         }
         let container_runtime = crate::container::ContainerRuntime::for_session(
             &self.state_dir,
@@ -1450,8 +1469,33 @@ mod tests {
         timeouts: SupervisorTimeouts,
         id: &str,
     ) -> (StateDir, Arc<Supervisor>, Arc<SessionEntry>) {
+        session_recording_scope(seams, timeouts, id, true).await
+    }
+
+    /// [`scoped_session`] for a session whose launch recorded no scope: one an
+    /// earlier release started while the user manager was unreachable.
+    async fn unscoped_session(
+        scopes: crate::scope::ScopeManager,
+        id: &str,
+    ) -> (StateDir, Arc<Supervisor>, Arc<SessionEntry>) {
+        let seams = SupervisorSeams {
+            scopes: Arc::new(scopes),
+            ..SupervisorSeams::default()
+        };
+        session_recording_scope(seams, SupervisorTimeouts::default(), id, false).await
+    }
+
+    /// The row and entry behind the fixtures above. `scoped` says whether the
+    /// launch recorded a scope.
+    async fn session_recording_scope(
+        seams: SupervisorSeams,
+        timeouts: SupervisorTimeouts,
+        id: &str,
+        scoped: bool,
+    ) -> (StateDir, Arc<Supervisor>, Arc<SessionEntry>) {
         let state = StateDir::new();
-        let unit = crate::scope::unit_name(id, 0).expect("a UUID id must name a scope unit");
+        let unit = scoped
+            .then(|| crate::scope::unit_name(id, 0).expect("a UUID id must name a scope unit"));
         let sup = Supervisor::new_with_seams(state.path(), dummy_exe(), timeouts, seams)
             .await
             .expect("supervisor");
@@ -1486,7 +1530,7 @@ mod tests {
                     canonical_cwd: None,
                     captured_conversation: None,
                     generation: 0,
-                    launch_scoped: true,
+                    launch_scoped: scoped,
                 },
                 None,
             )
@@ -1494,7 +1538,7 @@ mod tests {
             .expect("seed the session row");
         let mut entry = entry_with(None, LastOutcome::Running);
         entry.info.id = id.to_string();
-        entry.scope = Some(unit);
+        entry.scope = unit;
         let entry = Arc::new(entry);
         sup.sessions
             .lock()
@@ -1510,11 +1554,51 @@ mod tests {
         crate::scope::ScopeManager::fake_vanishing_after_signal("SIGTERM", Arc::new(|_| {}))
     }
 
+    /// A running child that carries a session's markers and belongs to no
+    /// scope, so only the process sweep can end it. Killed on drop, so a
+    /// failed test leaves nothing behind. Its environment is readable on
+    /// modern macOS, unlike `/bin/sleep`'s.
+    struct MarkedChild(std::process::Child);
+
+    impl MarkedChild {
+        /// Start it with the session's marker and `more` variables, and check
+        /// that the marker can be read, without which no sweep could find it.
+        fn spawn(session_id: &str, more: &[(&str, &str)]) -> MarkedChild {
+            let mut markers = vec![(crate::launch::SESSION_ID_ENV_VAR, session_id)];
+            markers.extend_from_slice(more);
+            let child = MarkedChild(crate::procs::sleeper::spawn(&markers));
+            assert!(
+                !child.ended(),
+                "fixture premise: the marked child is running"
+            );
+            let environment =
+                crate::procs::read_environ(child.0.id()).expect("fixture markers readable");
+            assert!(environment.split(|byte| *byte == 0).any(|field| {
+                field == format!("{}={session_id}", crate::launch::SESSION_ID_ENV_VAR).as_bytes()
+            }));
+            child
+        }
+
+        /// Whether the process has exited, reaped or not.
+        fn ended(&self) -> bool {
+            matches!(
+                crate::procs::read_process(self.0.id()),
+                Ok(None | Some((_, _, crate::procs::ProcessState::Zombie)))
+            )
+        }
+    }
+
+    impl Drop for MarkedChild {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
     /// Model the lost inventory independently of containment: the recorded
     /// agent scope confirms successfully, while a live tab-marked child has
     /// never belonged to it. Only Delete's portable marker fallback can end
-    /// this child. The custom sleeper's environment is readable on modern
-    /// macOS, unlike /bin/sleep's; the guard owns cleanup during unwinding.
+    /// this child.
     async fn assert_incomplete_discovery_reaps_unscoped_tab() {
         let id = uuid::Uuid::new_v4().to_string();
         let (_state, sup, original) = scoped_session(working_scopes(), &id).await;
@@ -1530,31 +1614,8 @@ mod tests {
             entry.terminal.is_none() && sup.session_tabs_including_dead(&entry).is_empty(),
             "fixture has no historical tab inventory"
         );
-        /// Own the portable sleeper through assertions and async teardown;
-        /// failed cleanup must not leave its fixture running until timeout.
-        struct ChildGuard(std::process::Child);
-        impl Drop for ChildGuard {
-            fn drop(&mut self) {
-                let _ = self.0.kill();
-                let _ = self.0.wait();
-            }
-        }
         let tab_id = uuid::Uuid::new_v4().to_string();
-        let mut child = ChildGuard(crate::procs::sleeper::spawn(&[
-            (crate::launch::SESSION_ID_ENV_VAR, &id),
-            (crate::launch::TAB_ID_ENV_VAR, &tab_id),
-        ]));
-        let pid = child.0.id();
-        assert!(matches!(
-            crate::procs::read_process(pid),
-            Ok(Some((_, _, crate::procs::ProcessState::Running)))
-        ));
-        let environment = crate::procs::read_environ(pid).expect("fixture markers readable");
-        assert!(
-            environment
-                .split(|byte| *byte == 0)
-                .any(|field| field == format!("FARHELM_SESSION_ID={id}").as_bytes())
-        );
+        let child = MarkedChild::spawn(&id, &[(crate::launch::TAB_ID_ENV_VAR, &tab_id)]);
         assert!(
             sup.teardown_session(&entry, &id, test_admission(&sup).await)
                 .await
@@ -1562,13 +1623,9 @@ mod tests {
             "incomplete discovery keeps marker cleanup"
         );
         assert!(
-            matches!(
-                crate::procs::read_process(pid),
-                Ok(None | Some((_, _, crate::procs::ProcessState::Zombie)))
-            ),
+            child.ended(),
             "successful Delete must reap the job even though the confirmed agent scope never contained it"
         );
-        child.0.wait().expect("reap owned fixture child");
     }
 
     /// A missing agent terminal cannot prove former tabs were scoped, even
@@ -1689,7 +1746,7 @@ mod tests {
     ///
     /// Why it matters: the launch ran in a scope that may still hold a
     /// daemon the process sweep cannot see; a manager that stopped answering
-    /// (both the startup probe and the one re-probe failed) is no evidence
+    /// (both the first probe and the one Stop asks for failed) is no evidence
     /// the scope is gone, so reporting a clean stop would hide survivors
     /// (R-TMNM3). Specified: with both probes negative
     /// and a recorded scope, `stop_live_agent` returns a sweep failure.
@@ -1846,9 +1903,9 @@ mod tests {
     /// left the process tree and scrubbed its environment. Enumerating under
     /// the stale verdict skipped that listing; the sweep's later re-probe
     /// then killed only the recorded unit and Delete removed the row, leaving
-    /// the daemon running with nothing left to find it. Spec: the recorded
-    /// launch unit earns one re-probe before enumeration, and a successful
-    /// one puts the manager-listed units in the kill set.
+    /// the daemon running with nothing left to find it. Spec: Delete probes
+    /// again before enumeration, and a manager found usable then puts the
+    /// units it lists in the kill set.
     #[farhelm_testtrace::test]
     async fn delete_reprobes_a_stale_negative_verdict_before_listing_scopes() {
         let id = uuid::Uuid::new_v4().to_string();
@@ -1887,15 +1944,15 @@ mod tests {
         let observed = observed.lock().expect("op sink mutex poisoned");
         // The fake lists units whatever its verdict, so the kill alone would
         // also pass with the re-probe left to the sweep. The ordering is the
-        // distinguishing observable: the permitted re-probe (the second
-        // probe) must come before the first listing.
+        // distinguishing observable: Delete's own check (the second probe)
+        // must come before the first listing.
         let reprobe_at = observed
             .iter()
             .enumerate()
             .filter(|(_, op)| matches!(op, crate::scope::ScopeOp::Probe))
             .nth(1)
             .map(|(at, _)| at)
-            .expect("the recorded launch unit must earn one re-probe");
+            .expect("Delete must probe again after a cached \"no\"");
         let first_list_at = observed
             .iter()
             .position(|op| matches!(op, crate::scope::ScopeOp::List(_)))
@@ -1910,6 +1967,268 @@ mod tests {
                 crate::scope::ScopeOp::Kill { unit, .. } if *unit == older_generation
             )),
             "the manager-listed older generation must be killed: {observed:?}"
+        );
+    }
+
+    /// A sink that keeps what a fake manager was asked, and the log it fills.
+    fn recorded_ops() -> (
+        Arc<std::sync::Mutex<Vec<crate::scope::ScopeOp>>>,
+        crate::scope::ScopeOpSink,
+    ) {
+        let ops = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = {
+            let ops = Arc::clone(&ops);
+            Arc::new(move |op: &crate::scope::ScopeOp| ops.lock().unwrap().push(op.clone()))
+                as crate::scope::ScopeOpSink
+        };
+        (ops, sink)
+    }
+
+    /// Assert that a refused Delete left the session as it was, in memory and
+    /// in the database, so that it can be tried again.
+    async fn assert_session_kept(sup: &Supervisor, id: &str) {
+        assert!(
+            sup.store.session(id).await.expect("read row").is_some(),
+            "a refused Delete must keep the row"
+        );
+        assert!(
+            sup.sessions.lock().await.contains_key(id),
+            "a refused Delete must keep the session listed"
+        );
+    }
+
+    /// Delete ends the scope of a tab that nothing names any more, for an
+    /// agent launched without a scope and after a first check that found no
+    /// manager.
+    ///
+    /// Why: this is the exact way a process escaped. systemd is briefly
+    /// unreachable, so the agent starts without a scope; a tab opened later
+    /// has one; the supervisor restarts and its first check fails. Delete
+    /// used to trust that check, because the session itself recorded no
+    /// scope, and reported success over an `ssh-agent` in the tab's scope
+    /// that the process sweep cannot see. Specified: Delete checks again,
+    /// lists the tab's scope from the manager and kills it.
+    #[farhelm_testtrace::test]
+    async fn delete_finds_a_forgotten_tab_scope_of_an_unscoped_session() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let tab_unit = crate::scope::tab_unit_name(&id, &uuid::Uuid::new_v4().to_string())
+            .expect("UUIDs name a tab scope");
+        let (ops, sink) = recorded_ops();
+        let (_state, sup, entry) = unscoped_session(
+            crate::scope::ScopeManager::fake_reprobing_with_matching_units_vanishing(
+                false,
+                true,
+                vec![tab_unit.clone()],
+                3,
+                sink,
+            ),
+            &id,
+        )
+        .await;
+        assert!(
+            !sup.seams.scopes.available().await,
+            "fixture premise: the first check found no manager"
+        );
+        assert!(
+            !sup.delete_scope_selection(&entry, &id).has_recorded(),
+            "fixture premise: nothing records a scope for this session"
+        );
+
+        assert!(
+            sup.teardown_session(&entry, &id, test_admission(&sup).await)
+                .await
+                .is_ok(),
+            "the tab's scope is confirmed gone, so the Delete succeeds"
+        );
+        assert!(
+            ops.lock().unwrap().iter().any(|op| matches!(
+                op,
+                crate::scope::ScopeOp::Kill { unit, .. } if *unit == tab_unit
+            )),
+            "the tab's scope must be killed: {:?}",
+            ops.lock().unwrap()
+        );
+    }
+
+    /// Delete refuses while the manager does not answer, whether or not a
+    /// scope is recorded, and after a definite "no" when one is. The session
+    /// stays, and the message says which of the two happened.
+    ///
+    /// Why: in each of these cases a scope may hold a process nothing else
+    /// can find, so success would be a guess (R-TMNM3, R-EJ80N). The message
+    /// matters because the ways out differ: waiting helps with a slow
+    /// manager and does nothing for a broken one, so a time-out must never
+    /// claim that there is no manager.
+    ///
+    /// Each case also runs after an earlier definite "no". That is how a
+    /// supervisor started while systemd was unreachable gets here, and the
+    /// old answer must not stand in for the check that just timed out.
+    #[farhelm_testtrace::test]
+    async fn delete_refuses_over_a_manager_it_could_not_ask() {
+        use crate::scope::{FakeProbe, NoManager, ScopeManager};
+        for (scoped, stale_no, answer, why) in [
+            (false, false, FakeProbe::TimedOut, NoManager::TimedOut),
+            (false, true, FakeProbe::TimedOut, NoManager::TimedOut),
+            (true, false, FakeProbe::TimedOut, NoManager::TimedOut),
+            (true, true, FakeProbe::TimedOut, NoManager::TimedOut),
+            (true, false, FakeProbe::Absent, NoManager::Unusable),
+            (true, true, FakeProbe::Absent, NoManager::Unusable),
+        ] {
+            let case = format!("scoped={scoped}, stale_no={stale_no}, answer={answer:?}");
+            let id = uuid::Uuid::new_v4().to_string();
+            let (ops, sink) = recorded_ops();
+            let mut answers = vec![answer];
+            if stale_no {
+                answers.insert(0, FakeProbe::Absent);
+            }
+            let scopes = ScopeManager::fake_probing(answers, sink);
+            let (_state, sup, entry) = if scoped {
+                scoped_session(scopes, &id).await
+            } else {
+                unscoped_session(scopes, &id).await
+            };
+            if stale_no {
+                assert!(
+                    !sup.seams.scopes.available().await,
+                    "{case}: fixture premise: an earlier check found no manager"
+                );
+            }
+
+            let error = sup
+                .teardown_session(&entry, &id, test_admission(&sup).await)
+                .await
+                .expect_err("a manager that could not be asked must refuse the Delete");
+
+            assert!(
+                matches!(error, TeardownError::NoScopeManager(found) if found == why),
+                "{case}"
+            );
+            let message = super::super::handlers::teardown_failure_message(error);
+            assert!(message.contains("The session was kept."), "{message}");
+            let (says, never) = match why {
+                NoManager::TimedOut => ("didn't answer in time", "isn't working"),
+                _ => ("isn't working", "in time"),
+            };
+            assert!(
+                message.contains(says) && !message.contains(never),
+                "{case}: {message}"
+            );
+            assert_eq!(
+                *ops.lock().unwrap(),
+                vec![crate::scope::ScopeOp::Probe; 1 + usize::from(stale_no)],
+                "{case}: one check of its own, then nothing: a refusal lists and kills no scope"
+            );
+            assert_session_kept(&sup, &id).await;
+        }
+    }
+
+    /// With no manager on two checks in a row and no scope on record, Delete
+    /// goes ahead on the process sweep alone.
+    ///
+    /// Why: this is the gap R-TMNM3 accepts for sessions an earlier release
+    /// started without a scope. Refusing here would leave such a session
+    /// undeletable for as long as the host's manager is broken. Specified:
+    /// Delete's own check is a new one, no scope is asked about, and a
+    /// process carrying the session's marker is still ended.
+    #[farhelm_testtrace::test]
+    async fn delete_without_a_manager_or_a_recorded_scope_relies_on_the_sweep() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let (ops, sink) = recorded_ops();
+        let (_state, sup, entry) = unscoped_session(
+            crate::scope::ScopeManager::fake_reprobing(false, false, sink),
+            &id,
+        )
+        .await;
+        assert!(
+            !sup.seams.scopes.available().await,
+            "fixture premise: the first check found no manager"
+        );
+        let marked = MarkedChild::spawn(&id, &[]);
+
+        assert!(
+            sup.teardown_session(&entry, &id, test_admission(&sup).await)
+                .await
+                .is_ok(),
+            "a definite \"no\" with nothing recorded leaves the sweep as the whole mechanism"
+        );
+        assert!(marked.ended(), "the sweep must still have run");
+        assert_eq!(
+            *ops.lock().unwrap(),
+            [crate::scope::ScopeOp::Probe, crate::scope::ScopeOp::Probe]
+        );
+    }
+
+    /// Delete refuses when a manager found usable earlier fails to list the
+    /// session's scopes, also for a session that records none.
+    ///
+    /// Why: a usable answer is never checked again, so this is what a manager
+    /// that died later looks like. It is not the definite "no" that lets an
+    /// unscoped session go: until the failure, launches and tabs could get
+    /// scopes, and one may still be running.
+    #[farhelm_testtrace::test]
+    async fn delete_refuses_when_a_usable_manager_fails_its_listing() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let (_state, sup, entry) = unscoped_session(
+            crate::scope::ScopeManager::fake_dead_after_probe(Arc::new(|_| {})),
+            &id,
+        )
+        .await;
+        assert!(
+            sup.seams.scopes.available().await,
+            "fixture premise: the manager was found usable"
+        );
+
+        let result = sup
+            .teardown_session(&entry, &id, test_admission(&sup).await)
+            .await;
+        assert!(matches!(result, Err(TeardownError::TabScopeEnumeration(_))));
+        assert_session_kept(&sup, &id).await;
+    }
+
+    /// Delete asks nothing about scopes for a session whose ID cannot name
+    /// one, so a silent manager does not refuse it.
+    ///
+    /// Why: such an ID (only a hand-edited or foreign database has one) never
+    /// had a scope, so refusing would protect nothing and leave the session
+    /// undeletable while the manager hangs.
+    #[farhelm_testtrace::test]
+    async fn delete_of_a_session_that_cannot_have_a_scope_ignores_a_silent_manager() {
+        let (ops, sink) = recorded_ops();
+        let (_state, sup, entry) = unscoped_session(
+            crate::scope::ScopeManager::fake_probing(vec![crate::scope::FakeProbe::TimedOut], sink),
+            "damaged",
+        )
+        .await;
+        assert!(
+            sup.teardown_session(&entry, "damaged", test_admission(&sup).await)
+                .await
+                .is_ok()
+        );
+        assert!(
+            ops.lock()
+                .unwrap()
+                .iter()
+                .all(|op| matches!(op, crate::scope::ScopeOp::Probe)),
+            "no scope is listed or killed: {:?}",
+            ops.lock().unwrap()
+        );
+    }
+
+    /// On a platform without scopes Delete goes ahead with the sweep and
+    /// never refuses for want of a user manager.
+    ///
+    /// Why: macOS has no systemd at all, so the refusals above must not reach
+    /// it. That such a manager never probes is structural: it has nothing to
+    /// probe with (`ScopeManager::reprobe` answers `NoScopes`).
+    #[farhelm_testtrace::test]
+    async fn delete_on_a_platform_without_scopes_never_wants_a_manager() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let (_state, sup, entry) =
+            unscoped_session(crate::scope::ScopeManager::disabled(), &id).await;
+        assert!(
+            sup.teardown_session(&entry, &id, test_admission(&sup).await)
+                .await
+                .is_ok()
         );
     }
 

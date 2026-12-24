@@ -546,6 +546,12 @@ retired: R-CVE73
   also covers a session kept after such a failure, whether or not its program had started; source: the maintainer's
   decisions of 2026-10-02 and 2026-10-11 in the `TODO.md` entry "Require a systemd user manager on Linux, with no
   fallback", plan `failed-create-keeps-session`.
+- 2026-12-23 (R-TMNM3, R-A2RY0): decided that Delete checks for the user manager again before it goes ahead without
+  looking for scopes, and that it goes ahead on the process sweep when that check finds definitely no manager and no
+  scope is recorded. R-TMNM3, confirmed on 2026-09-28 without exceptions, now names the gap this leaves, and R-A2RY0
+  lists it. Refusing there would have kept a session an earlier release started without a scope undeletable for as long
+  as its host's manager is broken; source: the maintainer's decision of 2026-10-02 in the `TODO.md` entry "Require a
+  systemd user manager on Linux, with no fallback" and planning answers of 2026-12-23, plan `require-systemd-linux`.
 
 ## Security
 

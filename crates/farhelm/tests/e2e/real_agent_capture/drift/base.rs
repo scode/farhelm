@@ -638,7 +638,7 @@ async fn with_private_codex_daemon(
     case_start: tokio::time::Instant,
     body: impl AsyncFnOnce(&PrivateDaemon) -> DriftResult,
 ) -> DriftResult {
-    let scopes = ScopeManager::systemd();
+    let scopes = ScopeManager::for_platform();
     let daemon = PrivateDaemon {
         unit: format!("farhelm-{}-codex-daemon.scope", uuid::Uuid::new_v4()),
     };

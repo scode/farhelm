@@ -164,6 +164,11 @@ kind = "summary"
 reason = "54 rule summaries come to 8.2 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
+file = "CONTRACT/process-cleanup.md"
+kind = "summary"
+reason = "the rules on confirmed cleanup, in the summary wording the maintainer approved with plan require-systemd-linux, take the part just past the 5.0 KB summary cap"
+
+[[allowance]]
 file = "CONTRACT/sessions-restart.md"
 kind = "size"
 reason = "Restart spans every harness and both supervisors; 49 rules, 28.6 KB, just over the 25 KB part budget"
