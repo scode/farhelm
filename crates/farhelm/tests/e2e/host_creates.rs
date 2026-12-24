@@ -609,6 +609,8 @@ async fn codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_
 /// including Restart, without becoming durable launch input or host argv.
 /// The GitHub witness also covers the login shell. Existing agents keep
 /// their environment and removing a file restores the ordinary values.
+/// The agent and the tab also ask Git for its github.com login, which must be
+/// the token of their own launch through settings that do not hold it (R-AJ5AV).
 /// Invalid credentials refuse a spawn without leaving a host or launch record.
 #[farhelm_testtrace::test]
 async fn managed_github_token_is_fresh_for_agents_tabs_and_restart() {
@@ -619,9 +621,20 @@ async fn managed_github_token_is_fresh_for_agents_tabs_and_restart() {
     const RECIPE_SECOND: &str = "fictional-second-recipe-token";
     const RECIPE_AMBIENT: &str = "fictional-unmanaged-recipe-token";
     const RECIPE_KEY: &str = "ANTHROPIC_AUTH_TOKEN";
+    const GIT_SETTINGS: &str = farhelm_supervisor::github_token::GIT_CONFIG_PARAMETERS;
     let owned = farhelm_teststate::tempdir().unwrap();
     let shell_witness = owned.path().join("shell-token");
     let agent_witness = owned.path().join("agent-token");
+    let agent_login = owned.path().join("agent-login");
+    // Writes the password Git finds for github.com to the file it is given.
+    // Renamed into place, so a reader never sees it half written.
+    let login = script(
+        &owned.path().join("github-login"),
+        "printf 'protocol=https\\nhost=github.com\\n\\n' \
+         | GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 git credential fill \
+         | grep '^password=' > \"$1.part\"\nmv \"$1.part\" \"$1\"",
+    );
+    let login = shell_words::quote(&login.to_string_lossy()).into_owned();
     let shell = script(
         &owned.path().join("login-shell"),
         &format!(
@@ -632,8 +645,9 @@ async fn managed_github_token_is_fresh_for_agents_tabs_and_restart() {
     let agent = script(
         &owned.path().join("agent"),
         &format!(
-            "printf '%s\\n' \"$GH_TOKEN\" >> {}\nprintf 'GITHUB-AGENT-READY\\n'\nexec /bin/sleep 600",
+            "printf '%s\\n' \"$GH_TOKEN\" >> {}\n{login} {}\nprintf 'GITHUB-AGENT-READY\\n'\nexec /bin/sleep 600",
             shell_words::quote(&agent_witness.to_string_lossy()),
+            shell_words::quote(&agent_login.to_string_lossy()),
         ),
     );
     let h = harness_with_seams(
@@ -643,6 +657,9 @@ async fn managed_github_token_is_fresh_for_agents_tabs_and_restart() {
             launch_env: vec![
                 ("HOME".into(), owned.path().to_string_lossy().into_owned()),
                 ("GH_TOKEN".into(), AMBIENT.into()),
+                // A test run started from a Farhelm session can inherit these
+                // settings, which would then arrive without this supervisor.
+                (GIT_SETTINGS.into(), String::new()),
                 (RECIPE_KEY.into(), RECIPE_AMBIENT.into()),
             ],
             ..host_seams()
@@ -674,6 +691,14 @@ async fn managed_github_token_is_fresh_for_agents_tabs_and_restart() {
             Some(expected)
         );
     };
+    // Git's settings are the same for every token and never contain one.
+    let check_git = |host: &HostTerminal| {
+        let settings = environ(host.status().child_pid)
+            .remove(GIT_SETTINGS)
+            .expect("the child has Git settings");
+        assert!(settings.contains("credential.https://github.com.helper="));
+        assert!(!settings.contains(FIRST) && !settings.contains(SECOND));
+    };
     write_recipe(RECIPE_FIRST);
     std::fs::write(&token_path, format!(" {FIRST}\n")).unwrap();
     let session = create_resumable_session_on(
@@ -702,6 +727,11 @@ async fn managed_github_token_is_fresh_for_agents_tabs_and_restart() {
             .map(String::as_str),
         Some(FIRST)
     );
+    check_git(&original);
+    assert_eq!(
+        std::fs::read_to_string(&agent_login).unwrap(),
+        format!("password={FIRST}\n")
+    );
     let original_pid = host_process(original.socket()).unwrap();
     assert!(environ(original_pid).is_empty());
     assert_eq!(
@@ -723,6 +753,20 @@ async fn managed_github_token_is_fresh_for_agents_tabs_and_restart() {
     crate::host_restarts::type_line(&tab_host, "printf 'GITHUB-TAB-%s\\n' READY").await;
     wait_for_screen(&tab_host, "GITHUB-TAB-READY").await;
     check_recipe(&tab_host, RECIPE_SECOND);
+    check_git(&tab_host);
+    let tab_login = owned.path().join("tab-login");
+    crate::host_restarts::type_line(
+        &tab_host,
+        &format!(
+            "{login} {}",
+            shell_words::quote(&tab_login.to_string_lossy())
+        ),
+    )
+    .await;
+    assert_eq!(
+        wait_for_file(&tab_login, WAIT_SECS).await,
+        format!("password={SECOND}\n").as_bytes()
+    );
     check_recipe(&original, RECIPE_FIRST);
     assert_eq!(
         environ(tab_host.status().child_pid)
@@ -745,6 +789,11 @@ async fn managed_github_token_is_fresh_for_agents_tabs_and_restart() {
     assert_ne!(restarted.socket(), original.socket());
     wait_for_screen(&restarted, "GITHUB-AGENT-READY").await;
     check_recipe(&restarted, RECIPE_SECOND);
+    check_git(&restarted);
+    assert_eq!(
+        std::fs::read_to_string(&agent_login).unwrap(),
+        format!("password={SECOND}\n")
+    );
     assert_eq!(
         std::fs::read_to_string(&agent_witness).unwrap(),
         format!("{FIRST}\n{SECOND}\n")
@@ -770,6 +819,13 @@ async fn managed_github_token_is_fresh_for_agents_tabs_and_restart() {
             .get("GH_TOKEN")
             .map(String::as_str),
         Some(AMBIENT)
+    );
+    assert_eq!(
+        environ(unmanaged_host.status().child_pid)
+            .get(GIT_SETTINGS)
+            .map(String::as_str),
+        Some(""),
+        "without a token file Farhelm adds no Git settings of its own"
     );
     let before = host_sockets(&h);
     let records = std::fs::read_dir(h.state.path().join("launch"))
@@ -826,10 +882,12 @@ async fn managed_github_token_is_fresh_for_agents_tabs_and_restart() {
     }
     let stored = stored_row(&h, &session.id).await.unwrap();
     let persisted = serde_json::to_string(&stored.launch).unwrap();
-    for marker in [FIRST, SECOND, RECIPE_FIRST, RECIPE_SECOND] {
+    // The Git settings hold no secret, but a launch that persisted them would
+    // keep applying them after the token is gone.
+    for marker in [FIRST, SECOND, RECIPE_FIRST, RECIPE_SECOND, GIT_SETTINGS] {
         assert!(
             !persisted.contains(marker),
-            "the launch must not persist the token"
+            "the launch must not persist {marker}"
         );
         for entry in std::fs::read_dir(h.state.path().join("launch")).unwrap() {
             assert!(

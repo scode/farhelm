@@ -520,16 +520,21 @@ async fn run_guard(
     command.arg("internal").arg("build-spare-guard").arg(path);
     // This clone has no terminal child spec. Read the same current host file
     // before its login shell, keeping the token out of BuildSpec and argv.
-    match crate::github_token::read_file(&crate::github_token::host_file(&sup.state_dir)) {
-        Ok(Some(token)) => {
-            command.env("GH_TOKEN", token);
-        }
-        Ok(None) => {}
-        Err(error) => {
-            remove_artifacts(path).await;
-            return Err(error);
-        }
+    // The command inherits the supervisor's environment, so the list holds
+    // only what the injection reads from it. Passing the rest along would put
+    // back the session variables background_guard_command removed.
+    let inherited = crate::github_token::GIT_CONFIG_PARAMETERS;
+    let mut env: Vec<_> = std::env::var_os(inherited)
+        .map(|value| (inherited.into(), value))
+        .into_iter()
+        .collect();
+    if let Err(error) =
+        crate::github_token::inject(&mut env, &crate::github_token::host_file(&sup.state_dir))
+    {
+        remove_artifacts(path).await;
+        return Err(error);
     }
+    command.envs(env);
     let mut child = match GroupChild::spawn_detached_tethered(&mut command, caps) {
         Ok(child) => child,
         Err(error) => {

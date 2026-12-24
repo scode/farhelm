@@ -44,7 +44,7 @@ stamp unknown before sending (R-0FYHC).
 
 Verify: source reading of those sites. Fix: make the slot unknown before sending on provisioning transports too, and
 give the two readers of old stamps (gh helper setup, Setup's skip on a known Codex stamp) their own durable marker. The
-same change would also fix the deterministic case where a host has no gh and keeps a withdrawn GitHub token.
+same change would also fix `withdrawn-github-token-stays-after-failed-gh-setup.md`.
 
 Confidence: confirmed by source that a lost reply after the rename leaves the stale stamp; not executed, and how often
 it happens is unknown.

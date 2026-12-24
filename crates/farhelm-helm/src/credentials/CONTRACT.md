@@ -154,9 +154,9 @@ R-..." adds only what this module does past that product rule.
 
 **GitHub**
 
-- R-GEKT5: On an environment host without a previous successful GitHub stamp, delivery runs
-  `gh auth setup-git --force --hostname github.com`; a missing gh is a fixed warning, and a failure leaves the slot
-  unknown or at its previous stamp. Ordinary SSH hosts never run it.
+- R-GEKT5: On an environment host without a previous successful GitHub token stamp, delivery runs
+  `gh auth setup-git --force --hostname github.com`; a missing gh skips it and completes the slot, and a failure leaves
+  the slot unknown or at its previous stamp. Ordinary SSH hosts never run it.
 - R-AE7P0: Selecting None for GitHub edits no Git configuration; there is no helper journal or credential cache.
 
 **Legacy settings cleanup**
@@ -602,13 +602,14 @@ test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::backend
 
 ### R-GEKT5: First GitHub delivery sets up gh
 
-The command is token-free. A missing gh is a fixed warning after the token file is installed, and failure leaves the
-slot unknown or at its previous successful stamp. Endpoint stamps committed earlier stay successful. On an ordinary SSH
-host the GitHub slot installs or removes only the token file (R-2DMB9).
+The command is token-free. A missing gh completes the slot without a warning (R-3241S), and failure leaves the slot
+unknown or at its previous successful stamp. Endpoint stamps committed earlier stay successful. On an ordinary SSH host
+the GitHub slot installs or removes only the token file (R-2DMB9).
 
 enforced_by:
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_without_gh_keeps_the_file_and_retries_only_the_unfinished_slot,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_delivery_replaces_on_push_and_removes_on_reconnect
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_gh_setup_keeps_the_file_and_retries_only_the_unfinished_slot,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_delivery_replaces_on_push_and_removes_on_reconnect,
+review
 
 ### R-AE7P0: None leaves Git alone
 

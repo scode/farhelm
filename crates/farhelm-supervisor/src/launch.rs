@@ -3154,7 +3154,9 @@ pub(crate) fn background_git_command(farhelm_bin_dir: &Path) -> std::process::Co
 }
 
 /// Repository redirections must not outrank our explicit paths. Configuration
-/// variables deliberately remain: credential helpers and URL rewrites are user policy.
+/// variables deliberately remain: credential helpers and URL rewrites are user
+/// policy, and they also carry Farhelm's own settings for the host's GitHub
+/// token (R-AJ5AV).
 fn scrub_git_repository_environment(command: &mut std::process::Command) {
     // `git rev-parse --local-env-vars`, excluding its configuration variables:
     // -C and explicit paths cannot protect the cache when GIT_DIR or another

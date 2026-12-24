@@ -48,8 +48,9 @@ error classification, how command text is filled and turned into one Bash line, 
 
 - R-1N0VC: Keep the launch spec private. It holds the session token. At spawn, pass managed provider credentials only on
   stdin in `ChildSpec.env` or `AgentChildSpec.env`, never in launch specs or records, logs or host argv or environment.
-- R-N26NZ: Host agent, agent-host and tab spawns inject the GitHub token into the child spec's env after
-  `host_child_env` and before the login shell, managed clone and launch shim; Restart reuses the agent seam.
+- R-N26NZ: Host agent, agent-host and tab spawns inject the GitHub token and its Git settings (R-AJ5AV) into the child
+  spec's env after `host_child_env` and before the login shell, managed clone and launch shim; Restart reuses the agent
+  seam.
 - R-9T9EZ: Tests pass inherited browser state explicitly rather than editing or depending on their process environment.
 
 ## Rules

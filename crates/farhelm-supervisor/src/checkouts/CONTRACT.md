@@ -1,8 +1,9 @@
 +++
 summary = "Managed checkouts and spares: registry and admission (intent lock then directory), plan before mkdir, archive on Delete that never fails Delete, membership for browse, the host-local repo cache; spare recovery records, guarded background builds, publication on a promoted receipt, take by no-replace renames with fallback to clone."
-depends = ["crates/farhelm-proto","crates/farhelm-supervisor/src/checkouts/trash","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/store"]
+depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-supervisor/src/checkouts/trash","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/store"]
 exports = ["crates/farhelm-supervisor/src/checkouts/trash"]
 implements = ["checkouts","sessions-delete","checkouts-trash","host-operation-waits"]
+implements_rules = ["R-AJ5AV"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/repo_cache.rs"
@@ -145,8 +146,8 @@ checkouts, sessions-delete and checkouts-trash parts; the rules here add the sup
   the shim never recursively deletes a claimed tree.
 - R-G98RR: Background attempts are scheduled only for the supervisor's lifetime: no persisted schedule, no automatic
   retry, no startup rebuild of old Ready creates.
-- R-6VEA3: A background build uses the user's Git configuration, credential helpers and URL rewrites but can never
-  prompt for credentials.
+- R-6VEA3: A background build uses the user's Git configuration, credential helpers (except where R-AJ5AV replaces them)
+  and URL rewrites but can never prompt for credentials.
 - R-M3R89: Startup discards leftover build artifacts without adopting a job; a failed build logs bounded diagnostics and
   leaves the ordinary visible clone available.
 - R-1AJ7A: Not promised: instant exclusion across a supervisor SIGKILL, reaping every grandchild, or containing user

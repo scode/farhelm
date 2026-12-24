@@ -126,8 +126,8 @@ scheduler, the guarded build and spare publication. The code lives in `crates/fa
   for owner EOF and a ten-minute deadline.
 - R-EEYW6: Session credentials, markers and reporter authority are scrubbed before the build's login shell; an ambient
   `TMUX` and `TMUX_PANE` survive the rc files but are removed before Git.
-- R-B5V07: The guard reads the current GitHub token file into only its child command's environment, before its login
-  shell; its persisted `BuildSpec` holds no secret.
+- R-B5V07: The worker that starts the guard puts the current GitHub token and its Git settings (R-AJ5AV) into only the
+  guard's environment, before the login shell; the persisted `BuildSpec` holds no secret.
 - R-W6W7S: A background spare build fetches with foreground cleanup settings so cleanup finishes inside the cache lock;
   the clone never runs cleanup.
 - R-YP1CQ: With spares off or a spare already ready, an attempt only runs `gc --auto` on the cache; the two modes are
@@ -534,7 +534,8 @@ enforced_by: test:crates/farhelm/tests/spare_builder.rs::spare_builder_cli_real_
 
 The token file is the same current file a visible launch reads.
 
-enforced_by: review
+enforced_by: test:crates/farhelm/tests/e2e/github_checkouts.rs::a_host_checkout_clone_receives_the_managed_github_token,
+review
 
 ### R-W6W7S: Cleanup during a spare build
 

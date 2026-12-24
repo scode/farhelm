@@ -29,6 +29,10 @@ const SENTINEL_CONTENT: &str = "private checkout fixture\n";
 /// distinguishes child-spec delivery from a token supplied only to the agent.
 /// Ready-spare publication and a later inode-preserving take also exercise the
 /// separate background guard, which must read replacements without a cache.
+/// At every such step the wrapper also asks Git which login it would use for
+/// github.com, since the fixture's own transport needs none: the answer must be
+/// the token, not that of the credential helper the user configured, and the
+/// user's Git configuration must stay as it was (R-AJ5AV).
 /// No vendor authentication or public repository is involved in this proof.
 #[farhelm_testtrace::test]
 async fn a_host_checkout_clone_receives_the_managed_github_token() {
@@ -45,10 +49,42 @@ async fn a_host_checkout_clone_receives_the_managed_github_token() {
     std::fs::create_dir(&wrappers).unwrap();
     let clone_witness = stack.markers.path().join("clone-token");
     let agent_witness = stack.markers.path().join("agent-token");
+    // One file per kind of step, so that a login the background build got can't stand in for the visible one's. Only
+    // the background build runs Git with /bin/false as its askpass program.
+    let visible_login = stack.markers.path().join("login-visible");
+    let spare_login = stack.markers.path().join("login-spare");
+    let mut config = std::fs::read_to_string(&stack.git.config).unwrap();
+    config.push_str(
+        "[credential]\n\thelper = \"!printf 'username=user\\\\npassword=own-login\\\\n' #\"\n",
+    );
+    std::fs::write(&stack.git.config, &config).unwrap();
+    let request = stack.markers.path().join("login-request");
+    std::fs::write(&request, "protocol=https\nhost=github.com\n\n").unwrap();
+    let own = git_command(&stack.git.home, &stack.git.config, ["credential", "fill"])
+        .current_dir(stack.markers.path())
+        .stdin(std::fs::File::open(&request).unwrap())
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&own.stdout).contains("password=own-login\n"),
+        "premise: without the managed settings the user's helper answers: {own:?}"
+    );
     script(
         &wrappers.join("git"),
         &format!(
-            "for argument in \"$@\"; do\n  if [ \"$argument\" = clone ] || [ \"$argument\" = fetch ]; then\n    test -n \"$GH_TOKEN\" || exit 91\n    printf '%s\\n' \"$GH_TOKEN\" > {}\n    break\n  fi\ndone\nexec /usr/bin/git \"$@\"",
+            "for argument in \"$@\"; do\n  \
+               if [ \"$argument\" = clone ] || [ \"$argument\" = fetch ]; then\n    \
+                 test -n \"$GH_TOKEN\" || exit 91\n    \
+                 login={}\n    \
+                 test \"$GIT_ASKPASS\" != /bin/false || login={}\n    \
+                 printf 'protocol=https\\nhost=github.com\\n\\n' | /usr/bin/git credential fill \
+                   | grep '^password=' > \"$login.$$\" || exit 92\n    \
+                 mv \"$login.$$\" \"$login\"\n    \
+                 printf '%s\\n' \"$GH_TOKEN\" > {}\n    \
+                 break\n  \
+               fi\ndone\nexec /usr/bin/git \"$@\"",
+            shell_words::quote(&visible_login.to_string_lossy()),
+            shell_words::quote(&spare_login.to_string_lossy()),
             shell_words::quote(&clone_witness.to_string_lossy()),
         ),
     );
@@ -98,6 +134,10 @@ async fn a_host_checkout_clone_receives_the_managed_github_token() {
         wait_for_file(&agent_witness, REAL_STACK_SETTLE.as_secs()).await,
         format!("{TOKEN}\n").as_bytes()
     );
+    assert_eq!(
+        std::fs::read_to_string(&visible_login).unwrap(),
+        format!("password={TOKEN}\n")
+    );
     stack.git.assert_clone(&session.cwd);
     assert_eq!(
         std::fs::read_to_string(Path::new(&session.cwd).join(SENTINEL_NAME)).unwrap(),
@@ -129,9 +169,14 @@ async fn a_host_checkout_clone_receives_the_managed_github_token() {
         format!("{TOKEN}\n"),
         "the background clone also received the token"
     );
+    assert_eq!(
+        std::fs::read_to_string(&spare_login).unwrap(),
+        format!("password={TOKEN}\n")
+    );
     let previous = spare.metadata().unwrap();
-    std::fs::remove_file(&agent_witness).unwrap();
-    std::fs::remove_file(&clone_witness).unwrap();
+    for witness in [&agent_witness, &clone_witness, &visible_login, &spare_login] {
+        std::fs::remove_file(witness).unwrap();
+    }
     let temporary = stack.markers.path().join("replacement-token");
     std::fs::write(&temporary, REPLACED).unwrap();
     std::fs::rename(temporary, &token_path).unwrap();
@@ -157,6 +202,11 @@ async fn a_host_checkout_clone_receives_the_managed_github_token() {
         wait_for_file(&agent_witness, REAL_STACK_SETTLE.as_secs()).await,
         format!("{REPLACED}\n").as_bytes()
     );
+    assert_eq!(
+        std::fs::read_to_string(&visible_login).unwrap(),
+        format!("password={REPLACED}\n"),
+        "bringing the spare up to date signs in with the replacement"
+    );
     let taken = std::fs::metadata(Path::new(&second.cwd).join(".git")).unwrap();
     assert_eq!(
         (taken.dev(), taken.ino()),
@@ -168,6 +218,15 @@ async fn a_host_checkout_clone_receives_the_managed_github_token() {
         std::fs::read_to_string(&clone_witness).unwrap(),
         format!("{REPLACED}\n"),
         "replenishment reads the replacement rather than caching the first token"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&spare_login).unwrap(),
+        format!("password={REPLACED}\n")
+    );
+    assert_eq!(
+        std::fs::read_to_string(&stack.git.config).unwrap(),
+        config,
+        "the user's Git configuration is untouched"
     );
     let second_id = bare_session_id(&second.id);
     let second_row = store.session(&second_id).await.unwrap().unwrap();

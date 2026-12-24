@@ -598,7 +598,9 @@ test:crates/farhelm/tests/e2e/command_shell.rs::command_bash_honors_configured_s
 This holds even though the supervisor starts at boot. The test settles disputes such as login vs. non-login, or
 `.profile` vs. `.bashrc`.
 
-Deliberate exceptions: Farhelm's own directory on PATH (R-HV33S) and, on a Mac, the raised open-file limit (R-HS9EM).
+Deliberate exceptions: Farhelm's own directory on PATH (R-HV33S), the credentials chosen for the host in Farhelm
+(R-MQEMM, R-865TB) with the Git settings that go with a GitHub token (R-AJ5AV), and, on a Mac, the raised open-file
+limit (R-HS9EM).
 
 enforced_by: review
 

@@ -319,8 +319,9 @@ enum EndpointStamp {
 }
 
 /// What the GitHub token slot last delivered. On an environment host a token
-/// stamp also attests that gh's git helper was configured; a missing gh leaves
-/// the stamp unknown/previous, so the next named event retries setup while the
+/// stamp also attests that gh's git helper was configured, or that the host had
+/// no gh to configure (R-3241S). A failed setup leaves the stamp
+/// unknown/previous, so the next named event retries it while the
 /// already-installed token remains available to new children. On an ordinary
 /// SSH host a token stamp means only that the token file was installed: its
 /// Git configuration is the user's, and no helper step runs there.
@@ -2155,9 +2156,10 @@ impl CredentialDelivery {
     /// Resolve GitHub last so a stale selection here cannot withhold earlier slot deliveries or their stamps.
     ///
     /// Which hosts get gh's Git helper configured (`gh auth setup-git`) and
-    /// which get the token file alone is R-2DMB9's; the gh-missing warning
-    /// and retry are R-3241S's. Here only a provisioning target runs the gh
-    /// step, after the token file is synced.
+    /// which get the token file alone is R-2DMB9's. Here only a provisioning
+    /// target runs the gh step, after the token file is synced; one without gh
+    /// completes it like any other (R-3241S), and a failed one leaves the
+    /// slot's stamp as it was, so the next delivery runs it again.
     ///
     /// Return true only when this pass synced the file. A matching stamp
     /// avoids the work and gives the save no new receipt.
@@ -2197,15 +2199,10 @@ impl CredentialDelivery {
                     .backend
                     .as_ref()
                     .ok_or("credential delivery is unavailable")?;
-                let available = backend
+                backend
                     .setup_github_git(target)
                     .await
                     .map_err(|error| error.rendered())?;
-                if !available {
-                    return Err(
-                        "GitHub CLI (gh) is missing; private clones need gh installed".into(),
-                    );
-                }
             }
             record.github = Some(github.stamp);
             self.write_record(row, record, guard).await?;

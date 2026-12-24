@@ -1176,7 +1176,7 @@ async fn schema_109_clears_an_unrecorded_claude_login_once_lookup_recovers() {
 async fn stamped_claude_cleanup_gates_only_its_launch_environment() {
     const PENDING: &str =
         "Claude recipe credential cleanup is pending (could not install the agent settings)";
-    let both = format!("{PENDING}. GitHub CLI (gh) is missing; private clones need gh installed");
+    let both = format!("{PENDING}. planted gh setup failure");
     let f = Fixture::new(true).await;
     f.github_credential().await;
     f.select_codex(true, true).await;
@@ -1205,7 +1205,7 @@ async fn stamped_claude_cleanup_gates_only_its_launch_environment() {
     );
     let _lease = f.delivery.enter(&f.row);
     *f.backend.fail.lock().unwrap() = Some("write-legacy-claude-settings".into());
-    f.backend.github_cli.store(false, Ordering::SeqCst);
+    f.backend.github_setup_fails.store(true, Ordering::SeqCst);
     f.delivery.connect(&f.row, &f.events).await;
     assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(both.as_str()));
     let snapshot = f.snapshot().await;
@@ -1236,7 +1236,7 @@ async fn stamped_claude_cleanup_gates_only_its_launch_environment() {
     );
     assert!(!f.home.join(".codex/config.toml").exists());
 
-    f.backend.github_cli.store(true, Ordering::SeqCst);
+    f.backend.github_setup_fails.store(false, Ordering::SeqCst);
     f.replace("git-work", "fictional-github-second").await;
     assert!(
         f.delivery
@@ -1552,22 +1552,21 @@ async fn recreated_github_names_do_not_match_a_previous_delivery() {
     assert_eq!(f.operations(), before);
 }
 
-/// Reused images can lack gh. The token still reaches new children, the host
-/// stays usable with a fixed warning, and only the unsuccessful GitHub slot
-/// retries after gh is installed; successful endpoint writes remain durable.
+/// gh can refuse to configure its Git helper, for example when the host's Git
+/// configuration can't be written. The token still reaches new children, the
+/// host stays usable with a warning, and only the unsuccessful GitHub slot
+/// retries at the next connection; successful endpoint writes remain durable.
 #[farhelm_testtrace::test]
-async fn github_without_gh_keeps_the_file_and_retries_only_the_unfinished_slot() {
+async fn a_failed_gh_setup_keeps_the_file_and_retries_only_the_unfinished_slot() {
     let f = Fixture::new(false).await;
     f.github_credential().await;
     f.select_github(Some("git-work")).await;
-    f.backend.github_cli.store(false, Ordering::SeqCst);
+    f.backend.github_setup_fails.store(true, Ordering::SeqCst);
     let lease = f.delivery.enter(&f.row);
     f.delivery.connect(&f.row, &f.events).await;
-    assert!(
-        f.delivery
-            .warning(f.row.id)
-            .unwrap()
-            .contains("private clones need gh")
+    assert_eq!(
+        f.delivery.warning(f.row.id).as_deref(),
+        Some("planted gh setup failure")
     );
     assert_eq!(
         std::fs::read_to_string(f.github_path()).unwrap(),
@@ -1577,7 +1576,7 @@ async fn github_without_gh_keeps_the_file_and_retries_only_the_unfinished_slot()
     let record = f.delivery.read_record(&f.row).await.unwrap();
     assert!(record.claude_environment.is_some() && record.github.is_none());
     let endpoint = std::fs::read(f.claude_path()).unwrap();
-    f.backend.github_cli.store(true, Ordering::SeqCst);
+    f.backend.github_setup_fails.store(false, Ordering::SeqCst);
     drop(lease);
     let before = f.operations().len();
     let _lease = f.delivery.enter(&f.row);

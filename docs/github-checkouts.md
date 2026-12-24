@@ -52,9 +52,10 @@ it gets `bar-fix`. A name already starting with `bar-` keeps that prefix once. R
 its directory. An explicit name that is already occupied refuses to launch; Farhelm does not reuse it.
 
 Clone progress, Git credential prompts and the configured hook appear in the session terminal. Git uses the target
-user's credentials and ordinary configuration, including any HTTPS-to-SSH `insteadOf` rewrite. A clone or hook failure
-stops before the agent and leaves the partial checkout available for inspection. Restart after successful preparation
-reuses the checkout without repeating clone or hook. Interrupted or uncertain preparation refuses automatic repetition.
+user's ordinary configuration, including any HTTPS-to-SSH `insteadOf` rewrite. It signs in with the GitHub token chosen
+for the host in Farhelm, or with the target user's own credentials when none is chosen. A clone or hook failure stops
+before the agent and leaves the partial checkout available for inspection. Restart after successful preparation reuses
+the checkout without repeating clone or hook. Interrupted or uncertain preparation refuses automatic repetition.
 
 Suggestions come from this host installation's recent launches and immediate clones under its configured root, without
 querying GitHub. You can still enter a valid pair when discovery is incomplete. Repository input accepts `owner/repo`,
@@ -74,8 +75,9 @@ connection error or ordinary conflict alone does not authorize a second checkout
 
 Repeated managed checkouts of the same repository are faster because each host keeps a cache of its Git objects. When no
 usable prepared checkout is available, Git fetches new branches, tags and objects into that cache in the session
-terminal, then makes an independent clone with the ordinary GitHub origin. Git uses the host's own credentials for both
-commands; a private repository without a credential helper can ask for credentials twice. A cache error stops the clone
+terminal, then makes an independent clone with the ordinary GitHub origin. For both commands Git signs in with the
+GitHub token chosen for the host in Farhelm, without asking. On a host with no chosen token it uses the host's own
+credentials, and a private repository without a credential helper can ask for them twice. A cache error stops the clone
 stage and names the cache path, rather than falling back to downloading the whole repository again.
 
 Git commands that a launch waits on disable automatic cleanup. After the clone stage ends, Farhelm consolidates

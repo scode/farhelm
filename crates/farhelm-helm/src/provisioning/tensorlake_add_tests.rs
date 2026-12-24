@@ -1857,12 +1857,13 @@ async fn claude_endpoint_setup_delivers_only_to_the_host_before_attach() {
 }
 
 /// GitHub-only recipes must enter setup's credential step without an agent
-/// endpoint to trigger it. Hosts without gh still finish connecting after the
-/// token upload, keeping the unsuccessful delivery slot retryable.
+/// endpoint to trigger it. A host where gh can't configure its Git helper still
+/// finishes connecting after the token upload, with a warning, and keeps the
+/// unsuccessful delivery slot retryable.
 #[farhelm_testtrace::test]
 async fn github_only_setup_delivers_only_to_the_host_before_attach() {
     use farhelm_proto::credentials::{CreateCredential, CredentialKind};
-    for github_cli in [true, false] {
+    for gh_setup_fails in [false, true] {
         let f = fixture(false).await;
         f.harness
             .store
@@ -1886,8 +1887,10 @@ async fn github_only_setup_delivers_only_to_the_host_before_attach() {
             .unwrap();
         std::fs::write(
             f.root.path().join("backend/config.json"),
-            serde_json::to_vec(&serde_json::json!({"default": {"github_cli": github_cli}}))
-                .unwrap(),
+            serde_json::to_vec(&serde_json::json!({"default": {
+                "fail_action": gh_setup_fails.then_some("configure-github-helper"),
+            }}))
+            .unwrap(),
         )
         .unwrap();
         let accepted = f.add().await;
@@ -1900,9 +1903,9 @@ async fn github_only_setup_delivers_only_to_the_host_before_attach() {
             .expect("GitHub alone creates the credential step");
         assert_eq!(step.status, StepStatus::Completed);
         let warning = f.service.credential_delivery().warning(accepted.host_id);
-        assert_eq!(warning.is_none(), github_cli);
-        if !github_cli {
-            assert!(warning.unwrap().contains("private clones need gh"));
+        assert_eq!(warning.is_some(), gh_setup_fails);
+        if let Some(warning) = warning {
+            assert!(warning.contains("injected configure-github-helper failure"));
         }
         f.assert_host_delivery(accepted.host_id, "configure-github-helper")
             .await;
@@ -1922,8 +1925,8 @@ async fn github_only_setup_delivers_only_to_the_host_before_attach() {
             .unwrap();
         assert!(!record.contains("fictional-setup-github-token"));
         let record: serde_json::Value = serde_json::from_str(&record).unwrap();
-        assert_eq!(!record["github"].is_null(), github_cli);
-        if github_cli {
+        assert_eq!(record["github"].is_null(), gh_setup_fails);
+        if !gh_setup_fails {
             assert_eq!(record["github"]["Token"]["name"], "github");
             assert_eq!(record["github"]["Token"]["revision"], 1);
         }
