@@ -8,6 +8,7 @@ use farhelm_proto::tcp_relay::TcpRelayState;
 use std::net::IpAddr;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::sync::TryAcquireError;
 
 /// One recipe-port claim, including the interval before its reply arrives.
 /// Installing the sender first makes an accepted event racing that reply safe.
@@ -203,7 +204,8 @@ impl SupervisorClient {
             .await
     }
 
-    /// Admitted cleanup follows ordinary writer backpressure. Connection death
+    /// Relay and refusal cleanup, each holding a permit from some budget,
+    /// follows ordinary writer backpressure. Connection death
     /// still cancels a parked enqueue, including when another sender keeps the
     /// queue's channel alive after transport retirement.
     async fn send_tcp_relay_control(&self, msg: ControlMsg) -> anyhow::Result<()> {
@@ -216,27 +218,45 @@ impl SupervisorClient {
         }
     }
 
-    /// Keep demux refusals bounded even when an untrusted supervisor floods
-    /// accepts. A writer that cannot enqueue the refusal loses the connection;
-    /// spawning one blocked writer task per refusal would defeat admission.
-    fn refuse_unadmitted_tcp_tunnel(&self, accepted: u64) {
-        if self
-            .writer_tx
-            .try_send(Frame::control(&ControlMsg::RejectTcpTunnel { accepted }).into())
-            .is_err()
-        {
-            // This helper is called only by the serialized demultiplexer.
-            // Retirement publishes closed synchronously, so subsequent
-            // refusals on this connection cannot repeat the warning.
-            if !*self.closed.borrow() {
-                warn!(
-                    accepted,
-                    "an unadmitted TCP tunnel refusal could not be enqueued; \
-                     retiring the supervisor connection (logged once per connection)"
-                );
+    /// Refuse an accepted connection which has no admission permit, without
+    /// making the demultiplexer wait and without letting a full writer queue end
+    /// the host connection (R-8GDN4). The queue is legitimately full in a burst:
+    /// many relays ending together each queue a close, and the programs behind
+    /// them can reconnect while those closes still hold every admission permit.
+    ///
+    /// The refusal is an event dropped unused, so it waits in the same cleanup
+    /// task as an admitted one, holding a permit from its own pool. That pool is
+    /// what bounds the tasks an untrusted supervisor can park here. A supervisor
+    /// keeping to its own budget has no more accepted connections awaiting an
+    /// answer than the pool has permits, so one that needs more than the pool
+    /// holds has broken that budget and loses the connection.
+    fn refuse_unadmitted_tcp_tunnel(self: &Arc<Self>, accepted: u64, port: u16) {
+        let permit = match Arc::clone(&self.tcp_tunnel_refusals).try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(error) => {
+                // A closed pool only means the connection is already ending.
+                // This helper is called only by the serialized demultiplexer,
+                // and retirement publishes closed synchronously, so subsequent
+                // refusals on this connection cannot repeat the warning.
+                if error == TryAcquireError::NoPermits && !*self.closed.borrow() {
+                    warn!(
+                        accepted,
+                        host = self.agent.as_ref().map(|agent| agent.origin.host),
+                        "too many unadmitted TCP tunnel refusals are waiting to be sent; \
+                         retiring the supervisor connection (logged once per connection)"
+                    );
+                }
+                self.retire();
+                return;
             }
-            self.retire();
-        }
+        };
+        drop(TcpTunnelAccepted {
+            accepted,
+            port,
+            client: Arc::downgrade(self),
+            permit: Some(permit),
+            reject_on_drop: true,
+        });
     }
 
     /// Acquire admission before the event enters any queue. The supervisor can
@@ -249,13 +269,29 @@ impl SupervisorClient {
         {
             TunnelClaim::Receiving { sender, .. } if !sender.is_closed() => sender.clone(),
             _ => {
-                self.refuse_unadmitted_tcp_tunnel(accepted);
+                self.refuse_unadmitted_tcp_tunnel(accepted, port);
                 return;
             }
         };
-        let Ok(permit) = Arc::clone(&self.tcp_tunnel_admission).try_acquire_owned() else {
-            self.refuse_unadmitted_tcp_tunnel(accepted);
-            return;
+        let permit = match Arc::clone(&self.tcp_tunnel_admission).try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(error) => {
+                // The supervisor logs refusals at its own cap. The helm's pool
+                // can fill first, while closes it has yet to send still hold
+                // permits, and then only this line says so.
+                if error == TryAcquireError::NoPermits
+                    && !self.outbound_cap_logged.swap(true, Ordering::Relaxed)
+                {
+                    warn!(
+                        host = self.agent.as_ref().map(|agent| agent.origin.host),
+                        cap = farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS,
+                        "the host's outbound tunnels are carrying as many connections as they \
+                         may; closing new ones (logged once per connection to the host)"
+                    );
+                }
+                self.refuse_unadmitted_tcp_tunnel(accepted, port);
+                return;
+            }
         };
         let event = TcpTunnelAccepted {
             accepted,
@@ -264,15 +300,10 @@ impl SupervisorClient {
             permit: Some(permit),
             reject_on_drop: true,
         };
-        if let Err(error) = sender.try_send(event) {
-            // The receiver may disappear after the check above. An event
-            // which never entered its queue has no admitted owner: return its
-            // permit and use the same nonblocking refusal as overflow.
-            let mut event = error.into_inner();
-            event.reject_on_drop = false;
-            drop(event);
-            self.refuse_unadmitted_tcp_tunnel(accepted);
-        }
+        // The receiver may disappear after the check above. The event which
+        // comes back already holds an admission permit, so dropping it refuses
+        // the connection the way any unused event does.
+        drop(sender.try_send(event));
     }
 
     /// Start a helm-chosen channel for one event after the recipe manager has
@@ -557,13 +588,19 @@ mod tests {
     /// enqueued. Observe the resulting permit return rather than assuming the
     /// peer reading that frame also means the task has already dropped it.
     async fn wait_for_tunnel_permits(client: &SupervisorClient, expected: usize) {
+        wait_for_permits(&client.tcp_tunnel_admission, expected).await;
+    }
+
+    /// The same wait for any of the client's connection budgets. Refusals which
+    /// got no admission have a pool of their own.
+    async fn wait_for_permits(pool: &Semaphore, expected: usize) {
         timeout(Duration::from_secs(5), async {
-            while client.tcp_tunnel_admission.available_permits() != expected {
+            while pool.available_permits() != expected {
                 tokio::task::yield_now().await;
             }
         })
         .await
-        .expect("TCP tunnel cleanup did not return admission");
+        .expect("TCP tunnel cleanup did not return its permit");
     }
 
     /// The protocol reply itself is the readiness oracle for the recipe's
@@ -771,6 +808,86 @@ mod tests {
         assert!(!*client.closed.borrow());
     }
 
+    /// Why: relays which end together fill the writer queue with closes while
+    /// they still hold every admission permit, and the programs behind them may
+    /// reconnect in that moment. Losing the host, terminals included, to such a
+    /// burst was a bug.
+    ///
+    /// Spec: with no writer capacity, an acceptance past the cap leaves the
+    /// client connected, takes one refusal permit and no admission permit, and
+    /// marks the full budget as logged. Once the queue drains, the refusal is sent and its permit returns. Once an
+    /// admission permit is free, the same client admits the next connection.
+    #[farhelm_testtrace::test]
+    async fn unadmitted_refusal_waits_for_writer_capacity() {
+        let (client, mut reader, mut writer) = peer().await;
+        let mut events = claim(&client, &mut reader, &mut writer).await;
+        let admitted = Arc::clone(&client.tcp_tunnel_admission)
+            .try_acquire_many_owned(farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS as u32)
+            .unwrap();
+        let slots = client
+            .writer_tx
+            .reserve_many(SUPERVISOR_WRITER_QUEUE)
+            .await
+            .unwrap();
+        assert_eq!(client.writer_tx.capacity(), 0);
+        assert!(!client.outbound_cap_logged.load(Ordering::Relaxed));
+        client.deliver_tcp_tunnel(7, 3000);
+        assert!(client.outbound_cap_logged.load(Ordering::Relaxed));
+        assert!(!*client.closed.borrow());
+        assert_eq!(
+            client.tcp_tunnel_refusals.available_permits(),
+            farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS - 1
+        );
+        drop(slots);
+        assert_eq!(
+            control(&mut reader).await,
+            ControlMsg::RejectTcpTunnel { accepted: 7 }
+        );
+        wait_for_permits(
+            &client.tcp_tunnel_refusals,
+            farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS,
+        )
+        .await;
+        assert_eq!(client.tcp_tunnel_admission.available_permits(), 0);
+        drop(admitted);
+        client.deliver_tcp_tunnel(8, 3000);
+        assert_eq!(events.recv().await.unwrap().accepted_id(), 8);
+        assert!(!*client.closed.borrow());
+    }
+
+    /// Why: the refusals waiting on a full queue are tasks an untrusted
+    /// supervisor caused, so their number needs a limit, and only a supervisor
+    /// past its own budget can go beyond it. They must also not outlive the
+    /// connection they were meant for.
+    ///
+    /// Spec: with no writer capacity, as many refusals wait as there are
+    /// permits and the client stays connected. One more retires it, and every
+    /// waiting refusal then ends although the queue never drained.
+    #[farhelm_testtrace::test]
+    async fn exhausted_refusals_retire_the_connection() {
+        let (client, _reader, _writer) = peer().await;
+        let _slots = client
+            .writer_tx
+            .reserve_many(SUPERVISOR_WRITER_QUEUE)
+            .await
+            .unwrap();
+        // No ports are claimed, so every acceptance takes the refusal path.
+        for accepted in 1..=farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS as u64 {
+            client.deliver_tcp_tunnel(accepted, 3000);
+        }
+        assert_eq!(client.tcp_tunnel_refusals.available_permits(), 0);
+        assert!(!*client.closed.borrow());
+        client.deliver_tcp_tunnel(1000, 3000);
+        timeout(Duration::from_secs(5), client.closed())
+            .await
+            .expect("a refusal past the limit did not retire the client");
+        wait_for_permits(
+            &client.tcp_tunnel_refusals,
+            farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS,
+        )
+        .await;
+    }
+
     /// Cancelling a started desktop or recipe relay must preserve the host
     /// connection when its writer is temporarily full. A recipe retains its
     /// admission until close is enqueued, and Started removes the need for a
@@ -867,8 +984,9 @@ mod tests {
         }
     }
 
-    /// Without a receiver, an event is refused synchronously by demux. Keeping
-    /// only a receiver after dropping the client must not create a strong cycle
+    /// Without a receiver, demux refuses an event itself, from a cleanup task
+    /// which holds the client only until the refusal is queued. Keeping only a
+    /// receiver after dropping the client must not create a strong cycle
     /// through the accepted events or the sender stored in the client.
     #[farhelm_testtrace::test]
     async fn unclaimed_accepts_are_refused_and_receiver_does_not_retain_client() {

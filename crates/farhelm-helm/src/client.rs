@@ -1205,6 +1205,15 @@ pub struct SupervisorClient {
     /// Admission includes events queued for the tunnel manager and destination
     /// dials, not just channels which have already begun forwarding bytes.
     tcp_tunnel_admission: Arc<Semaphore>,
+    /// Refusals of accepted tunnel connections which got no admission permit
+    /// and are waiting for room in the writer queue (R-8GDN4). A separate pool
+    /// because the admission pool is empty exactly when most of these are
+    /// needed; bounded because each one is a parked task the supervisor caused.
+    tcp_tunnel_refusals: Arc<Semaphore>,
+    /// Whether this connection has already said that its outbound tunnels are
+    /// full. A program that keeps retrying would otherwise log a line per
+    /// attempt.
+    outbound_cap_logged: AtomicBool,
     /// The connection-wide ration of bulk frames allowed to occupy the
     /// shared writer queue at once — see [`UPLOAD_ENQUEUE_FRAMES`].
     upload_enqueue: Arc<Semaphore>,
@@ -1863,6 +1872,10 @@ impl SupervisorClient {
             tcp_tunnel_admission: Arc::new(Semaphore::new(
                 farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS,
             )),
+            tcp_tunnel_refusals: Arc::new(Semaphore::new(
+                farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS,
+            )),
+            outbound_cap_logged: AtomicBool::new(false),
             upload_enqueue: Arc::new(Semaphore::new(UPLOAD_ENQUEUE_FRAMES)),
             upload_stall,
             next_req: AtomicU64::new(1),
@@ -2067,6 +2080,7 @@ impl SupervisorClient {
             state.finish(Err(reason.to_string()));
         }
         self.tcp_tunnel_admission.close();
+        self.tcp_tunnel_refusals.close();
         *self
             .tcp_tunnel_claim
             .lock()
@@ -2944,9 +2958,11 @@ impl SupervisorClient {
     /// Retiring is chosen over the alternative of reserving refusal capacity
     /// before admitting a request because it needs no new bookkeeping to go
     /// wrong: this path is only reachable on a connection whose bounded
-    /// writer queue is already full, which is a connection failing to keep
-    /// up with its own peer, so closing it costs a reconnect that the
-    /// no-progress timeouts were heading towards anyway.
+    /// writer queue is already full. That is usually a connection failing to
+    /// keep up with its own peer, so closing it costs a reconnect that the
+    /// no-progress timeouts were heading towards anyway. A burst of tunnel
+    /// closes can fill the queue too, on a healthy connection. Tunnel refusals
+    /// wait for room in that case (R-8GDN4); this path does not.
     ///
     /// Logged once per connection, not once per failure: `retire` is
     /// idempotent and the frames behind this one produce the same ending,
