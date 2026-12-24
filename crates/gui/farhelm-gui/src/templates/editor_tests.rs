@@ -1267,10 +1267,11 @@ fn leaving_an_environment_keeps_the_host_editable(cx: &mut TestAppContext) {
 /// entering a segment starts the template somewhere it can launch rather than half placed, and a template names a
 /// recipe and place for later launches, so an unusable container host and an unbuilt sandbox recipe stay choosable
 /// while a recipe whose base the provider cannot run does not. Specified, with `tl-image` (a Tensorlake image, which a
-/// container cannot run) listed before `web` (managed Ubuntu): New container enters `web` on host1, the first container
-/// host, dropping the host identity; host2, whose Podman is not installed, is offered with that reason and taken;
-/// `tl-image` is refused there; New sandbox then enters `tl-image` at the Tensorlake account, where `web`, built
-/// nowhere, can be picked; Save stores that as the `target`, with no `host` and no `recipe`.
+/// container cannot run) listed before `web` (managed Ubuntu), and host2 the last container host launched on: New
+/// container enters `web` on host1, the first container host rather than the last one used, dropping the host identity;
+/// host2, whose Podman is not installed, is offered with that reason and taken; `tl-image` is refused there; New
+/// sandbox then enters `tl-image` at the Tensorlake account, where `web`, built nowhere, can be picked; Save stores
+/// that as the `target`, with no `host` and no `recipe`.
 #[gpui::test]
 fn entering_an_environment_chooses_its_first_recipe_and_place(cx: &mut TestAppContext) {
     let on_host = TemplateFields {
@@ -1283,6 +1284,33 @@ fn entering_an_environment_chooses_its_first_recipe_and_place(cx: &mut TestAppCo
         recipe("web", json!({"kind": "tensorlake_ubuntu"})),
     ];
     let (mut helm, cx) = open_fleet(cx, &[template("placed", on_host)], &[0, 1, 2], catalog);
+    let remembered = Preferences {
+        last_places: vec![Place::PodmanHost(2)],
+        ..Preferences::default()
+    };
+    helm.push(CollectionChanges {
+        collection: Collection::Preferences,
+        meta: meta(&[PREFERENCES_KEY]),
+        upsert: vec![KeyedEntry {
+            key: PREFERENCES_KEY.into(),
+            value: serde_json::to_value(&remembered).unwrap(),
+        }],
+        remove: Vec::new(),
+    });
+    settle(cx);
+    // Starting on host1 is also what an app that never got the preference would do.
+    cx.update(|_, cx| {
+        let store = crate::session::current_store(cx).expect("the editor has a store");
+        assert_eq!(
+            store
+                .read(cx)
+                .collections()
+                .get::<Preferences>(PREFERENCES_KEY)
+                .map(|preferences| preferences.last_places.clone()),
+            Some(vec![Place::PodmanHost(2)]),
+            "the premise: host2 is the last container host used"
+        );
+    });
     open_editor(&mut helm, "template-open-placed", cx);
     click(cx, "templates-runs-on-New container");
     let fields = draft(cx).fields;

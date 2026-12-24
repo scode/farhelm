@@ -11,12 +11,13 @@
 //! view's environment session rows, controls and suspended card take theirs from the section on a session's own
 //! environment below. The launcher's Runs on switch, its note and its refusals take their words from here (`segment`,
 //! `launch_help`, `recipe_refusal`, [`target_label`]), and so do New sandbox's account prerequisites and the Host
-//! menu's tag for them, its recipes' mark and size, the setup line's reminder and Settings button (`launch_place`,
-//! `launch_offer_tag`, `recipe_listing`, `setup_words`), the question it asks before creating a billed sandbox
-//! (`creation_question`), and the template editor's copy of the switch, with its own authoring rules (`template_place`,
-//! `base_refusal`). The launcher's wake of an existing sandbox or container before a launch takes its pill's verb and
-//! every one of its failures from here (`wake_words`). Settings takes its provider lists from here too
-//! ([`skip_session_confirmations_help`] and [`IDLE_AUTO_SUSPEND`]).
+//! menu's tag for them, its recipes' mark and size, the setup line's reminder and Settings button (`launch_offer_tag`,
+//! `recipe_listing`, `setup_words`), the question it asks before creating a billed sandbox (`creation_question`), and
+//! the only recipe refusal the template editor's copy of the switch makes (`base_refusal`). Where a new environment
+//! starts isn't a matter of words and is the same rule for every provider, so it's in
+//! `crate::launcher::destination_rows`. The launcher's wake of an existing sandbox or container before a launch takes
+//! its pill's verb and every one of its failures from here (`wake_words`). Settings takes its provider lists from here
+//! too ([`skip_session_confirmations_help`] and [`IDLE_AUTO_SUSPEND`]).
 
 use farhelm_proto::environment::{CreationOwnership, CreationProposal, CreationScope};
 use farhelm_proto::host_appearance::HostIcon;
@@ -841,25 +842,6 @@ impl ProviderUi {
         }
     }
 
-    /// Where the launcher's Runs on switch creates this provider's environment when its segment is entered, or `None`
-    /// when it has no place to offer, which hides the segment (R-W2PMD). `container_hosts` are the hosts whose Podman
-    /// is usable now, in the registry's order, and `last` the container host last launched on (the pushed preferences'
-    /// `last_container_host`). A container goes to the last container host while it is usable, else the first usable
-    /// one (the old `PlacementPicker`'s default).
-    ///
-    /// A sandbox always goes to the one Tensorlake account, whatever its setup. A user who has never set it up would
-    /// otherwise not learn that sandboxes exist. The recipe's refusal ([`ProviderUi::recipe_refusal`]) and the setup
-    /// line ([`ProviderUi::setup_words`]) then say what to fix.
-    pub(crate) fn launch_place(self, container_hosts: &[i64], last: Option<i64>) -> Option<Place> {
-        match self.0 {
-            ProviderKind::Tensorlake => Some(Place::TensorlakeAccount),
-            ProviderKind::Podman => last
-                .filter(|last| container_hosts.contains(last))
-                .or_else(|| container_hosts.first().copied())
-                .map(Place::PodmanHost),
-        }
-    }
-
     /// The words of the launcher's note on how the chosen recipe stands at the chosen place, for a provider whose
     /// places each build the recipe themselves (the old `PlacementPicker`'s status line); `None` for one whose built
     /// recipe the account holds, which the recipe's own refusal covers ("No snapshot yet").
@@ -1091,20 +1073,6 @@ impl ProviderUi {
     pub(crate) fn base_refusal(self, recipe: &RecipeView) -> Option<String> {
         (!recipe.base.supports(self.0))
             .then(|| format!("This recipe's base cannot run as a {}", self.noun()))
-    }
-
-    /// Where the template editor's Runs on switch puts this provider's environment when its segment is entered, or
-    /// `None` when there is nowhere to name one, which hides the segment. `container_hosts` are every host that can
-    /// hold containers, in the registry's order, usable now or not. The old `PlacementPicker`'s authoring mode, which
-    /// counted places by name, not by readiness ("Authoring needs names, not account readiness", its editor said): New
-    /// container shows while any container host is listed and enters the first (the editor passed no last container
-    /// host), and New sandbox always shows, entering the Tensorlake account with its prerequisites unchecked. The
-    /// launcher's own rule, which counts only usable container hosts, is [`ProviderUi::launch_place`].
-    pub(crate) fn template_place(self, container_hosts: &[i64]) -> Option<Place> {
-        match self.0 {
-            ProviderKind::Tensorlake => Some(Place::TensorlakeAccount),
-            ProviderKind::Podman => container_hosts.first().copied().map(Place::PodmanHost),
-        }
     }
 
     /// New sandbox keeps the cube on disabled rows too, but a dormant size would suggest a

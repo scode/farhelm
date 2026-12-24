@@ -32,7 +32,7 @@
 //! destination, as in the old app).
 //!
 //! An environment placement (a recipe and place, or a legacy recipe alone, which means that recipe on the Tensorlake
-//! account) is checked against the store's recipe catalog ([`Context::known_recipes`]) and the registered hosts;
+//! account) is checked against the store's recipe catalog ([`Context::known_recipes`]) and every place that exists here;
 //! R-RHA5A: "a missing recipe or removed place host makes that placement inapplicable". It is replayed through the
 //! draft's Runs on edits (`LaunchDraft::choose_runs_on`, `choose_recipe` and `choose_container_host`), the ones the
 //! launcher's Runs on switch and its Recipe and Container host selects make, folder `~` included. The snapshot reports
@@ -284,29 +284,22 @@ fn check(
         .filter_map(install_identity)
         .map(str::to_owned)
         .collect();
-    // The places the batch names that exist here: a place on a container host while the registry lists that host as
-    // one (the launcher's own test, `is_container_host`), and a place on no host at all. Whether the host can take a
-    // container right now (its Podman check) is the launcher's refusal, not this one: the old app's known places
-    // ignored transient availability too. The old app also counted a host that cannot hold containers, and its launcher
-    // then refused the launch; here the template is refused instead, since no launch could go there. The place's own
-    // methods decide which kind it is, so no provider is named.
-    let known_places: Vec<Place> = templates
+    // Every place that exists here, with the container hosts by the launcher's own test (`is_container_host`). Whether
+    // a host can take a container right now (its Podman check), or the account a sandbox, is the launcher's refusal, not
+    // this one: the old app's known places ignored transient availability too. The old app also counted a host that
+    // cannot hold containers, and its launcher then refused the launch; here the template is refused instead, since no
+    // launch could go there.
+    let container_hosts: Vec<i64> = context
+        .hosts
         .iter()
-        .filter_map(|template| template.fields.launch_target())
-        .map(|target| target.place())
-        .filter(|place| match place.container_host() {
-            Some(id) => context
-                .hosts
-                .iter()
-                .any(|host| host.id == id && is_container_host(host)),
-            None => place.host().is_none(),
-        })
+        .filter(|host| is_container_host(host))
+        .map(|host| host.id)
         .collect();
     let fold_context = TemplateContext {
         catalog: context.catalog.unwrap_or(&[]),
         known_hosts: &known_hosts,
         known_recipes: context.known_recipes,
-        known_places: &known_places,
+        known_places: &Place::all(&container_hosts),
         host_fixed: draft.holds(Field::Host),
     };
     let mut cleaned = Vec::with_capacity(templates.len());

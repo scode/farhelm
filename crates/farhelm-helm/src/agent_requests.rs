@@ -2651,11 +2651,7 @@ async fn resolve_agent_create(
             .into_iter()
             .map(|(name, ..)| name)
             .collect();
-        let places: Vec<farhelm_proto::Place> = rows
-            .iter()
-            .filter(|row| row.kind.can_host_environments())
-            .map(|row| farhelm_proto::Place::PodmanHost(row.id))
-            .collect();
+        let places = existing_places(&rows);
         let (resolution, target) = crate::agent_launch::resolve_placed(
             &templates,
             &edits.templates,
@@ -4527,6 +4523,22 @@ async fn create_environment_for_agent(
     launch_environment_for_agent(state, origin, asking_session, plan).await
 }
 
+/// Every place a new environment can be created at, for the creates that may
+/// apply a template naming one ([`farhelm_proto::Place::all`] over the hosts
+/// in `rows` that can hold containers).
+///
+/// Both kinds of non-spawn create need the whole list, the account included.
+/// Templates stack, so even a create that ends on an installed host can apply
+/// a recipe template first, and one whose place is missing here is refused.
+fn existing_places(rows: &[crate::store::HostRow]) -> Vec<farhelm_proto::Place> {
+    let container_hosts: Vec<i64> = rows
+        .iter()
+        .filter(|row| row.kind.can_host_environments())
+        .map(|row| row.id)
+        .collect();
+    farhelm_proto::Place::all(&container_hosts)
+}
+
 /// Resolve a create that may land in a new environment, `None` when its
 /// final placement is an installed host instead (a hostless create naming a
 /// recipe template that a later template overrides).
@@ -4535,7 +4547,7 @@ async fn create_environment_for_agent(
 /// as any flag wins over a template. The container host is named by display
 /// name and must be a host that can hold containers; everything else about
 /// the recipe and the place is checked by template application, which knows
-/// the installed hosts, the recipes and the container places, and then
+/// the installed hosts, the recipes and every existing place, and then
 /// again before the card and by the launch task.
 async fn plan_environment_create(
     state: &Arc<AppState>,
@@ -4591,11 +4603,7 @@ async fn plan_environment_create(
         .into_iter()
         .map(|(name, ..)| name)
         .collect();
-    let places: Vec<farhelm_proto::Place> = rows
-        .iter()
-        .filter(|row| row.kind.can_host_environments())
-        .map(|row| farhelm_proto::Place::PodmanHost(row.id))
-        .collect();
+    let places = existing_places(&rows);
     let views = crate::hosts::host_views(state).await?;
     let custom_agents = state.store.custom_agents().await?;
     let (resolution, target) = crate::agent_launch::resolve_placed(
@@ -9437,6 +9445,68 @@ mod tests {
                 }
             ))
         );
+    }
+
+    /// Spec: a create naming a sandbox template and then one that names an
+    /// installed host creates its session on that host, in the later
+    /// template's folder.
+    ///
+    /// Why: templates stack and the last placement wins (R-GGHZ4), but each
+    /// is checked as it is applied, so an ordinary create has to know the
+    /// Tensorlake account as a place too. A place list holding only container
+    /// hosts refuses the first template before the second can replace it.
+    #[farhelm_testtrace::test]
+    async fn a_host_template_replaces_a_sandbox_template_below_it() {
+        let (client_side, peer) = tokio::io::duplex(64 * 1024);
+        let seen = spawn_create_responder(peer, None);
+        let (h, local, _remote) = creating_fleet(client_side, vec![session("asker", 1)]).await;
+        put_recipe(&h, "dev").await;
+        let sandbox = farhelm_proto::LaunchTarget::Environment {
+            recipe: "dev".into(),
+            place: farhelm_proto::Place::TensorlakeAccount,
+        };
+        put_template(
+            &h,
+            "in-sandbox",
+            farhelm_proto::launcher::TemplateFields {
+                target: Some(sandbox),
+                destination: None,
+                ..command_template("sh")
+            },
+        )
+        .await;
+        put_template(
+            &h,
+            "on-builder",
+            farhelm_proto::launcher::TemplateFields {
+                host: Some("identity-builder".to_string()),
+                ..command_template("sh")
+            },
+        )
+        .await;
+        let outcome = HelmAgentRequests::for_state(&h.state)
+            .handle(
+                origin_of(&h, local),
+                "asker",
+                template_create(&["in-sandbox", "on-builder"], None),
+            )
+            .await;
+        assert!(
+            matches!(
+                outcome,
+                AgentOutcome::Ok {
+                    reply: AgentReply::Created { .. }
+                }
+            ),
+            "{outcome:?}"
+        );
+        let seen = seen.lock().expect("seen mutex");
+        assert_eq!(
+            seen.len(),
+            1,
+            "the create reached the later template's host"
+        );
+        assert_eq!(seen[0].cwd, "/srv/t");
     }
 
     /// Spec: a keyed create sends its host a digest of the request as the

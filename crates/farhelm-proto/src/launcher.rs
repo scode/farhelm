@@ -885,7 +885,12 @@ pub struct TemplateContext<'a> {
     /// Saved recipe names supplied by the GUI and non-spawn agent creates.
     /// An ordinary create can still apply a recipe template earlier in its stack.
     pub known_recipes: &'a [String],
-    /// Registered places, independent of transient provider availability.
+    /// Every place that exists ([`crate::Place::all`]), ready or not: a
+    /// template names a place, and what a launch still needs there is the
+    /// launch's own refusal. An account place is a place like any other, so
+    /// one left out is refused. Every caller but `farhelm spawn`, which keeps
+    /// its own host, owes the whole list (R-Q9RWS): even a create that ends on
+    /// an installed host can apply a recipe template earlier in its stack.
     pub known_places: &'a [crate::Place],
     /// Refuse any remaining host assignment when the caller holds it fixed.
     /// UI dialogs remove equal held assignments before calling this function;
@@ -1325,7 +1330,7 @@ pub fn apply_template(
                 "names a recipe that is unavailable here".into(),
             ));
         }
-        if target.place().host().is_some() && !context.known_places.contains(&target.place()) {
+        if !context.known_places.contains(&target.place()) {
             return Err(refuse(
                 "host",
                 "names a place that is unavailable here".into(),
@@ -1384,7 +1389,7 @@ mod tests {
             catalog: &[],
             known_hosts: &["ordinary-install".into()],
             known_recipes: &["dev".into()],
-            known_places: &[],
+            known_places: &crate::Place::all(&[]),
             host_fixed: false,
         };
         let original = LauncherState {
@@ -3504,6 +3509,58 @@ mod environment_target_tests {
         assert_eq!(original.target, None);
     }
 
+    /// An account place counts only when the caller lists it, exactly like a
+    /// host's (R-Q9RWS). It used to pass unlisted, which let a caller's list
+    /// be incomplete without anyone noticing. Specified: a template for the
+    /// Tensorlake account, spelled as a target or as an old recipe alone, is
+    /// refused at its host field while only a container host is listed, and
+    /// applied once the account is.
+    #[test]
+    fn a_template_for_the_account_needs_it_listed() {
+        let recipes = vec!["dev".to_string()];
+        let target = LaunchTarget::Environment {
+            recipe: "dev".into(),
+            place: Place::TensorlakeAccount,
+        };
+        for fields in [
+            TemplateFields {
+                target: Some(target.clone()),
+                ..Default::default()
+            },
+            TemplateFields {
+                recipe: Some("dev".into()),
+                ..Default::default()
+            },
+        ] {
+            let template = LaunchTemplate {
+                name: "sandbox".into(),
+                fields,
+            };
+            let apply = |known_places: &[Place]| {
+                apply_template(
+                    &LauncherState::default(),
+                    &template,
+                    &TemplateContext {
+                        catalog: &[],
+                        known_hosts: &[],
+                        known_recipes: &recipes,
+                        known_places,
+                        host_fixed: false,
+                    },
+                )
+            };
+            let refusal = apply(&[Place::PodmanHost(7)]).unwrap_err();
+            assert_eq!(
+                (refusal.field, refusal.reason.as_str()),
+                ("host", "names a place that is unavailable here")
+            );
+            assert_eq!(
+                apply(&Place::all(&[7])).unwrap().target,
+                Some(target.clone())
+            );
+        }
+    }
+
     /// Old stored definitions keep their cloud meaning; adding a container place
     /// cannot reinterpret a recipe-only template as a container launch.
     #[test]
@@ -3522,7 +3579,8 @@ mod environment_target_tests {
             catalog: &[],
             known_hosts: &[],
             known_recipes: &recipes,
-            known_places: &[],
+            // Listed, so that only the conflicting host can refuse it.
+            known_places: &Place::all(&[]),
             host_fixed: false,
         };
         let template = LaunchTemplate {
