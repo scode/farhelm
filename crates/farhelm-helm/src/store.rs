@@ -7074,7 +7074,16 @@ fn read_preferences(conn: &Connection) -> anyhow::Result<Preferences> {
                             sound_turn_finished: row.get(29)?,
                             sound_ssh_sign_in: row.get(31)?,
                             terminal_text_size: in_range(30, farhelm_proto::ui_channel::TERMINAL_TEXT_SIZE_RANGE)?,
-                            last_container_host: row.get(23)?,
+                            // The column is the storage of the one provider
+                            // whose environments can go to several places. A
+                            // provider with a single place has no last one to
+                            // remember, and a second provider with several
+                            // needs storage of its own beside this.
+                            last_places: row
+                                .get::<_, Option<i64>>(23)?
+                                .map(farhelm_proto::Place::PodmanHost)
+                                .into_iter()
+                                .collect(),
                             auto_update_remote_hosts: row.get(22)?,
                             codex_trust_hint_dismissed: row.get(4)?,
                             muse_trust_hint_dismissed: row.get(16)?,
@@ -12801,6 +12810,9 @@ mod tests {
     /// A raw command has a real accepted place but no structured setup.
     /// Remembering that place must not fabricate a recent setup or let a
     /// replay replace the last place chosen by a later successful create.
+    /// A later sandbox launch leaves the remembered container host alone too:
+    /// New container would otherwise forget its host every time the user tried
+    /// a sandbox.
     #[farhelm_testtrace::test]
     async fn environment_history_raw_create_remembers_place_without_a_recent_setup() {
         let (_dir, store) = fresh_store().await;
@@ -12834,34 +12846,38 @@ mod tests {
                     .unwrap()
             }
         };
-        assert!(
-            store
-                .preferences()
-                .await
-                .unwrap()
-                .last_container_host
-                .is_none()
-        );
+        assert!(store.preferences().await.unwrap().last_places.is_empty());
         assert!(record(entry.clone(), first_target.clone()).await);
         assert_eq!(
-            store.preferences().await.unwrap().last_container_host,
-            Some(91)
+            store.preferences().await.unwrap().last_places,
+            [farhelm_proto::Place::PodmanHost(91)]
         );
         assert!(store.environment_launch_history().await.unwrap().is_empty());
         assert!(record(session("raw-second", 101), second_target).await);
         assert_eq!(
-            store.preferences().await.unwrap().last_container_host,
-            Some(92)
+            store.preferences().await.unwrap().last_places,
+            [farhelm_proto::Place::PodmanHost(92)]
         );
         assert!(!record(entry, first_target).await);
         assert_eq!(
-            store.preferences().await.unwrap().last_container_host,
-            Some(92)
+            store.preferences().await.unwrap().last_places,
+            [farhelm_proto::Place::PodmanHost(92)]
+        );
+        // The account is the only place a sandbox can go, so launching one
+        // leaves nothing to remember and must not forget the container host.
+        let sandbox = farhelm_proto::LaunchTarget::Environment {
+            recipe: "dev".into(),
+            place: farhelm_proto::Place::TensorlakeAccount,
+        };
+        assert!(record(session("raw-sandbox", 102), sandbox).await);
+        assert_eq!(
+            store.preferences().await.unwrap().last_places,
+            [farhelm_proto::Place::PodmanHost(92)]
         );
         assert!(store.environment_launch_history().await.unwrap().is_empty());
         assert!(
             serde_json::from_value::<PreferencePatch>(serde_json::json!({
-                "last_container_host": 93
+                "last_places": [{"kind": "podman_host", "host": 93}]
             }))
             .is_err(),
             "only captured successful launch intent writes this default"
@@ -13038,7 +13054,10 @@ mod tests {
             "premise: the independent old source survived adoption"
         );
         let preferences = store.preferences().await.unwrap();
-        assert_eq!(preferences.last_container_host, Some(92));
+        assert_eq!(
+            preferences.last_places,
+            [farhelm_proto::Place::PodmanHost(92)]
+        );
         assert!(preferences.remembered_permissions.is_none());
         assert!(
             !store
@@ -16441,7 +16460,7 @@ mod tests {
                 antigravity_hook_hint_dismissed: None,
                 tunnel_consent: None,
                 auto_update_remote_hosts: None,
-                last_container_host: None,
+                last_places: Vec::new(),
                 appearance: None,
                 sidebar_width: None,
                 host_rail_open: None,
@@ -16497,7 +16516,7 @@ mod tests {
                 antigravity_hook_hint_dismissed: None,
                 tunnel_consent: None,
                 auto_update_remote_hosts: None,
-                last_container_host: None,
+                last_places: Vec::new(),
                 appearance: None,
                 sidebar_width: None,
                 host_rail_open: None,
@@ -16552,7 +16571,7 @@ mod tests {
                 antigravity_hook_hint_dismissed: None,
                 tunnel_consent: None,
                 auto_update_remote_hosts: None,
-                last_container_host: None,
+                last_places: Vec::new(),
                 appearance: None,
                 sidebar_width: None,
                 host_rail_open: None,
@@ -16656,7 +16675,7 @@ mod tests {
                 antigravity_hook_hint_dismissed: None,
                 tunnel_consent: None,
                 auto_update_remote_hosts: None,
-                last_container_host: None,
+                last_places: Vec::new(),
                 appearance: None,
                 sidebar_width: None,
                 host_rail_open: None,
@@ -22216,7 +22235,7 @@ mod tests {
                 antigravity_hook_hint_dismissed: None,
                 tunnel_consent: None,
                 auto_update_remote_hosts: None,
-                last_container_host: None,
+                last_places: Vec::new(),
                 appearance: None,
                 sidebar_width: None,
                 host_rail_open: None,
@@ -22322,7 +22341,7 @@ mod tests {
                 antigravity_hook_hint_dismissed: None,
                 tunnel_consent: None,
                 auto_update_remote_hosts: None,
-                last_container_host: None,
+                last_places: Vec::new(),
                 appearance: None,
                 sidebar_width: None,
                 host_rail_open: None,

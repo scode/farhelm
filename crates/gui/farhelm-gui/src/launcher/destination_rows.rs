@@ -9,8 +9,10 @@
 //! launcher's checks and notes around these rows are `crate::launcher::view::placement`'s. Here's the TLDR:
 //!
 //! - **New environment.** New container needs a usable host. New sandbox needs nothing: what its account lacks is said
-//!   once it is chosen. Taking an offer chooses the first recipe the provider can start from at its default place
-//!   ([`ProviderUi::launch_place`]: the last container host used while it is usable, else the first usable one).
+//!   once it is chosen. Taking an offer chooses the first recipe the provider can start from at its default place.
+//! - **Default place.** One rule for every provider and both callers ([`default_place`]): the last place used while it
+//!   is among the places offered, else the first offered. The callers differ only in what they pass. The launcher
+//!   offers the container hosts usable now and knows the last places; the editor offers every place and remembers none.
 //! - **Template authoring** names a recipe and place for a future launch. It starts on the first listed container host
 //!   and keeps unusable hosts selectable, each with its reason. It checks only recipe base compatibility, never what
 //!   the account lacks. Its Runs on switch keeps a chosen environment visible if its last place is gone.
@@ -18,9 +20,9 @@
 //!   one. A place's own host is found through [`farhelm_proto::Place::container_host`], the place's exhaustive method.
 //! - **Folder or Managed checkout** only reports the kind chosen; what changing it does is each caller's own.
 
-use farhelm_proto::LaunchTarget;
 use farhelm_proto::recipes::RecipeView;
 use farhelm_proto::ui_channel::HostView;
+use farhelm_proto::{LaunchTarget, Place};
 use gpui::{App, SharedString, Window};
 
 use super::draft::{DestinationKind, RunsOn};
@@ -45,8 +47,9 @@ pub(crate) enum PlacementMode<'a> {
     /// The launcher: offers only container hosts a launch can use now, and disables a recipe that can't launch, with
     /// the reason.
     Launch {
-        /// The container host the user last launched a new container on, preferred as New container's default.
-        last_container_host: Option<i64>,
+        /// Where the user last launched a new environment, for each provider with several places
+        /// (`Preferences::last_places`): the preferred default while it is still offered.
+        last_places: &'a [Place],
         /// The account as the launcher read it, which a sandbox recipe's reason depends on.
         account: Result<&'a LaunchAvailability, &'a Remedy>,
     },
@@ -75,30 +78,45 @@ pub(crate) enum PlacementEdit {
     ContainerHost(i64),
 }
 
+/// Where a new environment starts among the places `offered` for its provider: the last place used while it is still
+/// offered, else the first offered. `None` when nothing is offered, which hides the provider's choice.
+///
+/// `last` may name places of any provider, since a place carries its own. One that is not offered counts for nothing: a
+/// container host whose Podman broke, or one that was removed, falls back to the first.
+fn default_place(offered: &[Place], last: &[Place]) -> Option<Place> {
+    last.iter()
+        .find(|place| offered.contains(place))
+        .or_else(|| offered.first())
+        .copied()
+}
+
 /// A default target for each supported provider, in menu order. `None` means its place is unavailable under this
 /// caller's rules. A place with an empty recipe is still offered so the recipe control can explain what is missing.
+///
+/// The Tensorlake account is offered whatever its setup, in the launcher too. A user who has never set it up would
+/// otherwise not learn that sandboxes exist. The recipe's refusal ([`ProviderUi::recipe_refusal`]) and the setup line
+/// ([`ProviderUi::setup_words`]) then say what to fix.
 pub(crate) fn environment_choices(
     mode: PlacementMode<'_>,
     recipes: &[RecipeView],
     hosts: &[HostView],
 ) -> Vec<(ProviderUi, Option<LaunchTarget>)> {
+    let (last_places, usable_only) = match mode {
+        // A template starts on the first container host, not the last one used (R-JWW47).
+        PlacementMode::Authoring => (&[][..], false),
+        PlacementMode::Launch { last_places, .. } => (last_places, true),
+    };
     let container_ids: Vec<_> = hosts
         .iter()
         .filter(|host| is_container_host(host))
-        .filter(|host| matches!(mode, PlacementMode::Authoring) || container_reason(host).is_none())
+        .filter(|host| !usable_only || container_reason(host).is_none())
         .map(|host| host.id)
         .collect();
     RUNS_ON
         .into_iter()
         .map(|provider| {
             let words = ProviderUi(provider);
-            let place = match mode {
-                PlacementMode::Authoring => words.template_place(&container_ids),
-                PlacementMode::Launch {
-                    last_container_host,
-                    ..
-                } => words.launch_place(&container_ids, last_container_host),
-            };
+            let place = default_place(&provider.places(&container_ids), last_places);
             let target = place.map(|place| LaunchTarget::Environment {
                 recipe: recipes
                     .iter()
@@ -309,4 +327,35 @@ pub(crate) fn destination_choice(
         )
         .chosen(Some(chosen))
         .on_change(move |kind, window, cx| on_change(*kind, window, cx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// R-2D97P's default and the editor's (R-JWW47) are this one rule over different lists, so a slip here moves every
+    /// new container to a machine the user did not expect. Specified: the last place wins while it is offered, wherever
+    /// it stands in the list; one that is not offered gives way to the first offered, never to nothing; with no last
+    /// place the first offered wins; the last place of another provider changes nothing; and with nothing offered there
+    /// is no default, even with a last place.
+    #[test]
+    fn the_default_place_is_the_last_used_while_offered_else_the_first() {
+        let host = Place::PodmanHost;
+        let account = Place::TensorlakeAccount;
+        let hosts = [host(1), host(2), host(3)];
+        for (offered, last, expected) in [
+            (&hosts[..], &[host(2)][..], Some(host(2))),
+            (&hosts, &[host(9)], Some(host(1))),
+            (&hosts, &[], Some(host(1))),
+            (&hosts, &[account, host(3)], Some(host(3))),
+            (&[account], &[host(2)], Some(account)),
+            (&[], &[host(2)], None),
+        ] {
+            assert_eq!(
+                default_place(offered, last),
+                expected,
+                "offered {offered:?}, last {last:?}"
+            );
+        }
+    }
 }

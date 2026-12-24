@@ -154,7 +154,7 @@ impl Launcher {
     /// also determines the first usable recipe a new environment defaults to.
     fn placement_inputs<'a>(
         &'a self,
-        cx: &App,
+        cx: &'a App,
     ) -> (PlacementMode<'a>, Vec<RecipeView>, Vec<HostView>) {
         let collections = self.store.read(cx).collections();
         let recipes = match Recipes::of(collections) {
@@ -162,9 +162,9 @@ impl Launcher {
             Recipes::Loading | Recipes::Unreadable(_) => Vec::new(),
         };
         let mode = PlacementMode::Launch {
-            last_container_host: collections
+            last_places: collections
                 .get::<Preferences>(PREFERENCES_KEY)
-                .and_then(|preferences| preferences.last_container_host),
+                .map_or(&[], |preferences| preferences.last_places.as_slice()),
             account: self.account.settings(),
         };
         (mode, recipes, self.hosts(cx))

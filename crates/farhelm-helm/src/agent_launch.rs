@@ -150,8 +150,8 @@ pub(crate) fn resolve(
 }
 
 /// What a resolution may place a session on beyond the asking host: the
-/// install identities a template may name, and the recipes and container
-/// places a template or the flags may target.
+/// install identities a template may name, and the recipes and places a
+/// template or the flags may target.
 ///
 /// Non-spawn creates use [`resolve_placed`]. Even an ordinary create can
 /// resolve an earlier recipe template before a later one replaces its target.
@@ -159,6 +159,8 @@ pub(crate) fn resolve(
 pub(crate) struct Placement<'a> {
     pub(crate) known_hosts: &'a [String],
     pub(crate) known_recipes: &'a [String],
+    /// Every place that exists, ready or not and account places included, as
+    /// [`TemplateContext::known_places`] asks.
     pub(crate) known_places: &'a [farhelm_proto::Place],
     /// The same catalog snapshot supplies the ID and both compiled command lines.
     pub(crate) custom_agents: &'a [CustomAgent],
@@ -170,12 +172,11 @@ pub(crate) struct Placement<'a> {
 /// one.
 ///
 /// Templates apply in order with the usual rule that a later placement
-/// replaces an earlier one, so `placement` must know both the installed
-/// hosts and the recipes and container places: a stack of an ordinary-host
-/// template and a recipe template is valid, and only the final result says
-/// which kind of create it is. With a recipe target the destination is the
-/// new environment's home or a managed checkout, as template application
-/// enforces for any recipe target.
+/// replaces an earlier one, so `placement` must know the installed hosts, the
+/// recipes and every place: a stack of an ordinary-host template and a recipe
+/// template is valid, and only the final result says which kind of create it
+/// is. With a recipe target the destination is the new environment's home or a
+/// managed checkout, as template application enforces for any recipe target.
 ///
 /// `host_given` is [`resolve`]'s: an explicit `--host` drops every
 /// template's placement, recipe targets included, so it never yields one.

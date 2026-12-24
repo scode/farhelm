@@ -3575,7 +3575,7 @@ fn imported_template(
 fn write_preferences(tx: &Transaction<'_>, preferences: Preferences) -> Result<(), ApplyError> {
     let Preferences {
         // Per install: this machine keeps its own.
-        last_container_host: _,
+        last_places: _,
         last_selected: _,
         visit_history: _,
         welcome_seen: _,
@@ -4918,7 +4918,7 @@ mod tests {
         assert!(moved.applied.auto_update_remote_hosts_disabled);
         assert_eq!(preferences.last_selected.as_deref(), Some("dest-selected"));
         assert_eq!(preferences.visit_history, vec!["dest-visit".to_string()]);
-        assert_eq!(preferences.last_container_host, Some(99));
+        assert_eq!(preferences.last_places, [Place::PodmanHost(99)]);
         assert_eq!(preferences.last_whats_new_release.as_deref(), Some("1.2.3"));
         assert_eq!(preferences.welcome_seen, Some(true));
         assert_eq!(preferences.tunnel_consent, None);

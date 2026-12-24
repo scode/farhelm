@@ -191,8 +191,8 @@ mod captured_create_history {
                 .unwrap()
         );
         assert_eq!(
-            h.store.preferences().await.unwrap().last_container_host,
-            Some(host)
+            h.store.preferences().await.unwrap().last_places,
+            [farhelm_proto::Place::PodmanHost(host)]
         );
         assert!(
             h.store
@@ -303,7 +303,10 @@ mod captured_create_history {
             intent("old", host, true).environment_target
         );
         let preferences = h.store.preferences().await.unwrap();
-        assert_eq!(preferences.last_container_host, Some(host));
+        assert_eq!(
+            preferences.last_places,
+            [farhelm_proto::Place::PodmanHost(host)]
+        );
         assert_eq!(preferences.remembered_permissions.as_deref(), Some("yolo"));
         let first = snapshot(&h).await;
         accept_created_session(&h.state, &claim, reply.clone(), intent("old", host, true))
@@ -386,8 +389,8 @@ mod captured_create_history {
             .await
             .unwrap();
         assert_eq!(
-            h.store.preferences().await.unwrap().last_container_host,
-            Some(other)
+            h.store.preferences().await.unwrap().last_places,
+            [farhelm_proto::Place::PodmanHost(other)]
         );
         assert_eq!(
             h.store

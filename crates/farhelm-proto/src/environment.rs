@@ -80,6 +80,24 @@ pub enum Place {
 
 #[warn(clippy::wildcard_enum_match_arm)]
 impl Place {
+    /// Every place that exists, given the registry's hosts that can hold
+    /// containers: the list a caller checks a named place against, or offers.
+    ///
+    /// Existing says nothing about readiness. An account place is listed
+    /// before the account is set up, and a container host whatever its last
+    /// Podman check said, because what a launch still needs there is the
+    /// launch's own refusal. The caller picks the hosts, so one that only
+    /// offers usable places passes the usable hosts.
+    ///
+    /// Built from [`ProviderKind::ALL`], so a new provider's places are in it
+    /// as soon as [`ProviderKind::places`] compiles.
+    pub fn all(container_hosts: &[i64]) -> Vec<Place> {
+        ProviderKind::ALL
+            .iter()
+            .flat_map(|provider| provider.places(container_hosts))
+            .collect()
+    }
+
     /// Apply a recipe allocation only where it sizes the machine. A
     /// container ignores it even when the recipe also supports sandboxes.
     fn creation_size(
@@ -190,6 +208,20 @@ pub enum WhenStatusUnanswered {
 
 #[warn(clippy::wildcard_enum_match_arm)]
 impl ProviderKind {
+    /// Every place this provider can create an environment at, in the order of
+    /// `container_hosts`, the hosts that can hold containers. Empty when a
+    /// provider that needs a host has none. [`Place::all`] is every provider's.
+    pub fn places(self, container_hosts: &[i64]) -> Vec<Place> {
+        match self {
+            Self::Tensorlake => vec![Place::TensorlakeAccount],
+            Self::Podman => container_hosts
+                .iter()
+                .copied()
+                .map(Place::PodmanHost)
+                .collect(),
+        }
+    }
+
     /// Whether the provider charges for keeping an environment running.
     /// The same policy applies to standalone and session-owned hosts,
     /// even when there are no sessions left.
@@ -465,6 +497,24 @@ pub struct ContainerLeftoverView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A template naming a place missing from this list is refused, and the
+    /// launcher and the editor offer what is on it, so an incomplete list
+    /// takes a provider away from the user. Specified: the account is there
+    /// with no container host at all, every container host given is there in
+    /// the order given, and nothing else is.
+    #[test]
+    fn every_place_is_the_account_and_each_container_host_in_order() {
+        assert_eq!(Place::all(&[]), [Place::TensorlakeAccount]);
+        assert_eq!(
+            Place::all(&[7, 3]),
+            [
+                Place::TensorlakeAccount,
+                Place::PodmanHost(7),
+                Place::PodmanHost(3)
+            ]
+        );
+    }
 
     /// A configuration import rewrites every stored place through this method, so a container template must
     /// follow its host to the destination's ID, an account place must never gain a host, and a host the import

@@ -133,7 +133,7 @@ fn new_container_needs_a_usable_container_host(cx: &mut TestAppContext) {
     assert!(name_of(cx, "launcher-host-option-New sandbox").is_some());
 }
 
-/// R-2D97P: New container "shows Recipe and Container host, defaulting to the last usable container host used"; "Hosts
+/// R-2D97P: New container starts on the last container host used while it is usable, else on the first usable one; "Hosts
 /// with unusable Podman are disabled with their reason, and the note says whether the recipe is ready there or builds
 /// on first launch"; R-GMYWK: "folder destinations use its home without Browse or recents", and R-G5AX6: "the launch
 /// action's accessible name names the new container and its host". Specified: with host2 the last container host but
@@ -147,7 +147,7 @@ fn new_container_needs_a_usable_container_host(cx: &mut TestAppContext) {
 fn new_container_shows_its_rows_with_unusable_hosts_disabled(cx: &mut TestAppContext) {
     let preferences = Preferences {
         welcome_seen: Some(true),
-        last_container_host: Some(2),
+        last_places: vec![Place::PodmanHost(2)],
         ..Preferences::default()
     };
     let (mut helm, cx) = window_with(cx, command_draft(), fixture_hosts(&[0, 1, 2]), preferences);
@@ -233,7 +233,7 @@ fn new_container_defaults_to_the_last_container_host(cx: &mut TestAppContext) {
     }
     let preferences = Preferences {
         welcome_seen: Some(true),
-        last_container_host: Some(2),
+        last_places: vec![Place::PodmanHost(2)],
         ..Preferences::default()
     };
     let (mut helm, cx) = window_with(

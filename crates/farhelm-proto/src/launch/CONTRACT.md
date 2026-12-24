@@ -1,7 +1,7 @@
 +++
 summary = "Launch vocabulary both sides must agree on exactly: LaunchSelection and LaunchHarness capability methods, SessionLaunch as one resolved value end to end, launcher template application and catalog families, command placeholder filling, conversation selectors, YOLO classification, custom-agent catalog entries."
 implements = ["launcher-composer","launch-agent-options","templates","session-creation","sessions-restart","agent-cli-core","agent-cli-launch","agent-cli-approvals","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","templates-quick-launch","durability-and-upgrades","direct-agents","environments-containers","notifications-notices","session-view","sessions-lifecycle","agent-integration"]
-implements_rules = ["R-GTD84"]
+implements_rules = ["R-43XN2","R-GTD84","R-RHA5A","R-V8Z4G","R-VZRF9","R-9BKGJ"]
 
 [[owns]]
 path = "crates/farhelm-proto/src/command_shell.rs"
@@ -137,8 +137,9 @@ rule here names the shared type or function every side uses, so no side keeps it
   between a borrower and its lender (list in detail).
 - R-Q9RWS: The fold refuses inapplicable fields, retired agent choices or declarations (R-WQSFF and R-SN1KA), ownerless
   agent choices, model IDs the catalog reserves, unsupported effort/permission, an initial prompt while the selected
-  agent type is retired, undeclarable command agents, fixed or unknown hosts. Any refusal leaves the launcher unchanged
-  (list in detail).
+  agent type is retired, undeclarable command agents, fixed or unknown hosts, and a recipe or place the caller did not
+  list (every caller but `farhelm spawn` lists every existing place, the Tensorlake account included). Any refusal
+  leaves the launcher unchanged (list in detail).
 - R-1Z1R5: The helm's `farhelm spawn` keeps its strict host flag (no equal-value removal there).
 - R-M72RW: The protocol crate's eligibility fold judges ⚡ marking, hints, and agent writes from the active kind only,
   except any retired agent choice or declaration on either kind fails even if overridden later (R-WQSFF, R-SN1KA;
@@ -421,13 +422,19 @@ catalog, an effort or permission the agent type does not offer, an initial promp
 the template's own agent choice is retired (the launcher shows no prompt box for a retired selection, so the prompt
 would go unseen), a host the caller holds fixed, or a host no known install has (a host row in the identity-mismatch
 phase does not count, exactly as for the create default). On the Command tab it also refuses a shell or directly
-integrated agent such as Antigravity (Farhelm) as a declaration (R-YHNGN).
+integrated agent such as Antigravity (Farhelm) as a declaration (R-YHNGN). `apply_template` also refuses a new
+environment whose recipe or place the caller did not list. The Tensorlake account is a place like any other, so every
+caller but `farhelm spawn`, which keeps its own host (R-1Z1R5), lists every place that exists, ready or not. That
+includes a create that ends on an installed host, since an earlier template in its stack may name a new environment
+(R-GGHZ4).
 
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::a_field_that_does_not_apply_refuses_the_template_naming_it,
 test:crates/farhelm-proto/src/launcher.rs::a_cursor_template_requires_repair_before_save_or_application,
 test:crates/farhelm-proto/src/launcher.rs::an_old_grok_template_requires_repair_before_save_or_application,
 test:crates/farhelm-proto/src/launcher.rs::a_command_template_cannot_declare_a_direct_agent,
-test:crates/farhelm-proto/src/launcher.rs::a_template_prompt_is_refused_while_a_retired_agent_is_selected, review
+test:crates/farhelm-proto/src/launcher.rs::a_template_prompt_is_refused_while_a_retired_agent_is_selected,
+test:crates/farhelm-proto/src/launcher.rs::a_template_for_the_account_needs_it_listed,
+test:crates/farhelm-helm/src/agent_requests.rs::a_host_template_replaces_a_sandbox_template_below_it, review
 
 ### R-1Z1R5: Spawn's fixed host stays strict
 

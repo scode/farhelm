@@ -18,8 +18,9 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 - R-W2PMD: The Host picker lists ordinary hosts under Existing host and a New environment group offering New container
   (experimental) wherever it has a usable place and, once the hosts have arrived, New sandbox whatever its setup, tagged
   "needs setup" once the account has been read and has no API key or no readable SSH key.
-- R-2D97P: New container shows Recipe and Container host (default: last usable host used, else first usable);
-  unusable-Podman hosts are disabled with a reason, and a note says if the recipe builds on first launch.
+- R-2D97P: New container shows Recipe and Container host (default: the last container host used while it is usable, else
+  the first usable one); unusable-Podman hosts are disabled with a reason, and a note says if the recipe builds on first
+  launch.
 - R-B0KFE: New sandbox shows Recipe with its built-snapshot and account prerequisites below; recipes the selected
   provider cannot support are disabled with a reason. Beside a supported recipe missing its snapshot, offer a separate
   billed Build snapshot or Retry action with Settings' prerequisites, shared progress, refusal and route to Recipes.
@@ -158,13 +159,14 @@ test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::choosing_a_host_l
 
 ### R-2D97P: New container's fields
 
-New container shows Recipe and Container host, defaulting to the last usable container host used, then the first usable
-one. Hosts with unusable Podman are disabled with their reason, and the note says whether the recipe is ready there or
-builds on first launch.
+New container shows Recipe and Container host, defaulting to the last container host used while it is usable, else the
+first usable one. Hosts with unusable Podman are disabled with their reason, and the note says whether the recipe is
+ready there or builds on first launch.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::new_container_shows_its_rows_with_unusable_hosts_disabled,
 test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::new_container_defaults_to_the_last_container_host,
+test:crates/gui/farhelm-gui/src/launcher/destination_rows.rs::the_default_place_is_the_last_used_while_offered_else_the_first,
 test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::the_note_follows_the_recipe_place
 
 ### R-B0KFE: New sandbox's fields
@@ -200,7 +202,9 @@ host, not the last one used.
 
 Why: a template only names a recipe and place for later launches, which check readiness themselves.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::entering_an_environment_chooses_its_first_recipe_and_place,
+review
 
 ### R-JH3ZF: An existing directory, named absolutely
 

@@ -807,11 +807,17 @@ pub struct Preferences {
     /// Unset means 30 minutes. Zero turns it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle_auto_suspend_minutes: Option<u32>,
-    /// The place from the last admitted container create, including raw commands.
-    /// Maintained from captured launch intent. A missing host stays a stale ID
-    /// until another container launch replaces it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_container_host: Option<i64>,
+    /// Where the user last created an environment of each provider that has
+    /// several places to choose from, at most one per provider: the place the
+    /// next one starts at. A provider with a single place has no entry, as
+    /// there is nothing to remember.
+    ///
+    /// Maintained from the captured launch intent of admitted creates,
+    /// including raw commands. A place whose host is gone stays listed until
+    /// another launch replaces it, so a reader checks it against the places it
+    /// offers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub last_places: Vec<crate::Place>,
     /// Only a saved `false` prevents the helm from updating eligible remote hosts without a window.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_update_remote_hosts: Option<bool>,
