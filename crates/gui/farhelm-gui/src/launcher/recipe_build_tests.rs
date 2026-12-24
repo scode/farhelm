@@ -18,7 +18,9 @@ use super::environment_launch_tests::{answer_with, plain_preferences, window_wit
 use super::environment_tests::{account, built_json, sandbox, sandbox_place};
 use super::launch_tests::command_draft;
 use super::sandbox_view_tests::{catalog, usable};
-use super::view_tests::{draft, fixture_hosts, name_of, pick_host_menu_row};
+use super::view_tests::{
+    click_in_body, command_focused, draft, fixture_hosts, name_of, pick_host_menu_row,
+};
 use crate::operations::OpKey;
 use crate::session;
 use crate::test_support::{self, any_open, focused_id, meta, settle};
@@ -241,7 +243,8 @@ fn a_missing_snapshot_is_built_beside_its_recipe_without_touching_the_draft(
 /// Enter launches from most of the launcher's fields, so it must never reach a build, and a build's own Enter must
 /// never reach Launch (R-B0KFE). Specified: Enter in Name presses Launch, which asks its question and sends no build.
 /// With focus on Build, Enter sends the build and no launch, and focus stays on the button while the build runs, so a
-/// second Enter does nothing. When the build finishes the button goes, and another Enter still launches nothing.
+/// second Enter does nothing. When the build finishes the button goes, whose closest neighbor is Launch, so focus goes
+/// to the Settings button below instead, and another Enter still launches nothing.
 #[gpui::test]
 fn enter_builds_only_on_the_build_button(cx: &mut TestAppContext) {
     let (mut helm, cx) = in_new_sandbox(cx, &usable(), BuildView::Idle);
@@ -265,8 +268,10 @@ fn enter_builds_only_on_the_build_button(cx: &mut TestAppContext) {
     }
     assert!(reached, "Tab reaches Build");
     test_support::keys(cx, "enter");
-    the_build(billed(&mut helm, cx, &usable()));
+    let build = the_build(billed(&mut helm, cx, &usable()));
     push_build(&mut helm, cx, building());
+    helm.reply(build.id, 202, None);
+    settle(cx);
     assert_eq!(focused_id(cx).as_deref(), Some(BUILD));
     test_support::keys(cx, "enter");
     assert_eq!(billed(&mut helm, cx, &usable()), []);
@@ -274,10 +279,10 @@ fn enter_builds_only_on_the_build_button(cx: &mut TestAppContext) {
 
     push_built(&mut helm, cx);
     assert!(!drawn(cx, BUILD), "the premise: the focused button went");
-    let next = focused_id(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-open-recipes"));
     test_support::keys(cx, "enter");
-    assert_eq!(billed(&mut helm, cx, &usable()), [], "from {next:?}");
-    assert_eq!(name_of(cx, "prompt"), None, "from {next:?}");
+    assert_eq!(billed(&mut helm, cx, &usable()), []);
+    assert_eq!(name_of(cx, "prompt"), None, "Launch was not pressed");
 }
 
 /// The places and the catalog are pushed separately, so either can say "built" first. A row that outlived its reason
@@ -409,6 +414,80 @@ fn a_blocked_build_leads_to_settings_and_notices_the_fix(cx: &mut TestAppContext
         name_of(cx, "prompt").as_deref(),
         Some("Create a sandbox for this session?")
     );
+}
+
+/// R-DHHS2, R-DK175, R-KR9GC: the setup line's button is the way out of the launcher for a user who has not
+/// set up Tensorlake, and the way back must cost them nothing: not the draft, not where they were typing, and not a
+/// second visit to notice the fix. Specified, with no API key: the line stands above the snapshot builds. Pressed from
+/// the keyboard, its button opens Settings on Tensorlake; closing Settings returns focus to the button and reads the
+/// account again; and once that read shows both keys, the line goes (`ready` has a snapshot) and focus moves to the
+/// closest control left, still in the launcher. Clicked under the macOS rule, where the click leaves focus in the
+/// command field, closing Settings leaves it there too. Nothing is billed and the draft is unchanged throughout.
+#[gpui::test]
+fn the_setup_button_leads_to_settings_and_gives_focus_back(cx: &mut TestAppContext) {
+    const OPEN: &str = "launcher-open-setup";
+    let unset = account(false, SshKeyStatus::NotCreated);
+    for by_keyboard in [true, false] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = in_new_sandbox(&mut app, &unset, BuildView::Idle);
+        test_support::click(cx, "launcher-name");
+        cx.simulate_input("kept");
+        settle(cx);
+        let before = draft(cx);
+        assert_eq!(before.name.value(), "kept", "the premise");
+        assert!(
+            test_support::bounds(cx, OPEN).bottom() <= test_support::bounds(cx, BUILD).top(),
+            "the setup comes before the builds that need it"
+        );
+        if by_keyboard {
+            for _ in 0..60 {
+                if focused_id(cx).as_deref() == Some(OPEN) {
+                    break;
+                }
+                test_support::keys(cx, "tab");
+            }
+        } else {
+            click_in_body(cx, "launcher-command");
+            cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+        }
+        let at_start = |cx: &mut VisualTestContext| {
+            if by_keyboard {
+                focused_id(cx).as_deref() == Some(OPEN)
+            } else {
+                command_focused(cx)
+            }
+        };
+        assert!(at_start(cx), "the premise: {:?}", focused_id(cx));
+        if by_keyboard {
+            test_support::keys(cx, "enter");
+        } else {
+            click_in_body(cx, OPEN);
+        }
+        answer_with(&mut helm, cx, Some(&unset), |_| false);
+        assert_eq!(
+            name_of(cx, "settings-heading").as_deref(),
+            Some("Tensorlake"),
+            "Settings shows Tensorlake"
+        );
+        test_support::keys(cx, "escape");
+        assert_eq!(name_of(cx, "settings-heading"), None, "Settings closed");
+        assert!(at_start(cx), "{:?}", focused_id(cx));
+        assert!(drawn(cx, OPEN), "the account has not been read again yet");
+
+        answer_with(&mut helm, cx, Some(&usable()), |_| false);
+        assert!(!drawn(cx, "launcher-setup-line"));
+        assert!(any_open(cx), "the launcher is still open");
+        if by_keyboard {
+            assert_eq!(focused_id(cx).as_deref(), Some(BUILD));
+        } else {
+            assert!(at_start(cx), "{:?}", focused_id(cx));
+        }
+        assert_eq!(billed(&mut helm, cx, &usable()), []);
+        let after = draft(cx);
+        assert_eq!(after.target, before.target);
+        assert_eq!(after.name.value(), before.name.value());
+        assert_eq!(after.command.command, before.command.command);
+    }
 }
 
 /// Open Settings over a launcher whose account is `account`, close it, and fail the read of the account that follows.
@@ -564,6 +643,59 @@ fn closing_the_launcher_leaves_the_build_running(cx: &mut TestAppContext) {
     settle(cx);
     assert!(!working(cx));
     assert_eq!(billed(&mut helm, cx, &usable()), [], "nothing cancels it");
+}
+
+/// A build takes minutes, so a user may well be in Settings when it finishes, and the promise that a build never leads
+/// to a launch must hold there too (R-X40DV, R-RW94D). Specified: Build is pressed from the keyboard, and Settings is
+/// then opened with a click that moves no focus, as on macOS, so closing it should return focus to Build. When the
+/// build has finished by then, focus goes to the launcher's Settings button, not to Launch, the closest control left.
+/// When focus came from the command field instead, it goes back there: a finished build takes focus from nobody.
+#[gpui::test]
+fn a_build_finished_behind_settings_leaves_focus_off_launch(cx: &mut TestAppContext) {
+    for from_build in [true, false] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = in_new_sandbox(&mut app, &usable(), BuildView::Idle);
+        for _ in 0..60 {
+            if focused_id(cx).as_deref() == Some(BUILD) {
+                break;
+            }
+            test_support::keys(cx, "tab");
+        }
+        test_support::keys(cx, "enter");
+        let build = the_build(billed(&mut helm, cx, &usable()));
+        push_build(&mut helm, cx, building());
+        helm.reply(build.id, 202, None);
+        settle(cx);
+        if !from_build {
+            click_in_body(cx, "launcher-command");
+        }
+        let came_from = |cx: &mut VisualTestContext| {
+            if from_build {
+                focused_id(cx).as_deref() == Some(BUILD)
+            } else {
+                command_focused(cx)
+            }
+        };
+        cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+        assert!(came_from(cx), "the premise: {:?}", focused_id(cx));
+        click_in_body(cx, "launcher-open-recipes");
+        answer_with(&mut helm, cx, Some(&usable()), |_| false);
+        assert!(
+            name_of(cx, "settings-heading").is_some(),
+            "the premise: Settings covers the launcher"
+        );
+
+        push_built(&mut helm, cx);
+        test_support::keys(cx, "escape");
+        answer_with(&mut helm, cx, Some(&usable()), |_| false);
+        assert_eq!(name_of(cx, "settings-heading"), None, "Settings closed");
+        assert!(!drawn(cx, BUILD), "the premise: the button went");
+        if from_build {
+            assert_eq!(focused_id(cx).as_deref(), Some("launcher-open-recipes"));
+        } else {
+            assert!(came_from(cx), "{:?}", focused_id(cx));
+        }
+    }
 }
 
 /// Only a new environment that needs a snapshot has builds to offer. Specified: neither an existing host nor New

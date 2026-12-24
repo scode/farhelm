@@ -28,6 +28,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   like keys leaves every Git command failing, a startup file's own count drops Farhelm's settings, and Git before 2.31
   ignores it (compared offline with Git 2.43.0 and Codex 0.180.0; Git 2.17.1 ignores the count and accepts the settings
   Farhelm sends). Source: the planning questions page of the `git-credentials-ssh-hosts` plan.
+- 2026-12-23 (R-DHHS2): the maintainer chose to have the launcher remind the user to register Farhelm's SSH key only
+  until the first snapshot is built, and approved the rule's wording. Building a snapshot uses the key. After that, a
+  key created again or an API key from another Tensorlake account brings no reminder, and the refused launch names the
+  remedy. Keeping the Settings button after that, or the reminder as well, were the alternatives. Source: the planning
+  questions page of the `sandbox-launcher-polish` plan.
 - 2026-12-23 (R-KCWCF, R-MRGZF, R-VB8K5, R-0ZDVS): Save as template is offered for a new sandbox or container and stores
   its recipe and place, never a host. R-KCWCF had deferred it, and the 2026-12-20 confirmation cited that rule for
   grouped environment actions. The maintainer's TODO entry "Wave 3: session launcher polish" asked for it for sandboxes.

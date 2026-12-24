@@ -382,8 +382,8 @@ linux/launcher-held-host-help--dark.png 4f23ab2516cc34d504f3acce26f446353f94825b
 linux/launcher-held-host-help--light.png a66935ee201f01efc3b95ff529fc35206ce4de1e
 linux/launcher-hook-setup--dark.png 969e3228e02902a203fec4108eeb070aa18d3b44
 linux/launcher-hook-setup--light.png 98c1e1c372453a9c3c788d3eb5d28f03c61f70ca
-linux/launcher-host-menu--dark.png 3d46a49cec77d74380a5da9527ad99976c11e2f9
-linux/launcher-host-menu--light.png 0598362d4f514b28ff411793d6e6e73e7e3450f1
+linux/launcher-host-menu--dark.png 2f074e4fde4f0c17e6a8f13f08f3b2ec9aa08624
+linux/launcher-host-menu--light.png 17ee122210dd1501ea71d66b5ec7de6f4c750f6a
 linux/launcher-incomplete-custom-quick-launch--dark.png c02c8aa3fcba4de01e915b397afac806b4d469e7
 linux/launcher-incomplete-custom-quick-launch--light.png 861d8d75cb22b18ff03734f7ec063565266d673a
 linux/launcher-incomplete-template--dark.png e67c162bf04e4edb7f5cd59fba0f494eb555580e
@@ -404,8 +404,10 @@ linux/launcher-new-container--dark.png a32fd4b7cb24efde594d9818bf25e8e51e8d2676
 linux/launcher-new-container--light.png 7fdf081fcf333a60307d4ecccf766e440e4e8514
 linux/launcher-new-sandbox-builds--dark.png 8b3ad783013c3dc545860b03f6a43a5b5b0e0eb7
 linux/launcher-new-sandbox-builds--light.png 609b3f7e5756fe9be6bd0cbe19ca9d90d29b204a
-linux/launcher-new-sandbox-checkout--dark.png d3a005e30d8e0acfa47054d7e242d8618b10b517
-linux/launcher-new-sandbox-checkout--light.png 5144861455c57fe62b1692f80b95a23ac62225d0
+linux/launcher-new-sandbox-checkout--dark.png f878a5edfac8fa5914afa9fb25f7675bf9547719
+linux/launcher-new-sandbox-checkout--light.png 54abfecda7ee25e31b90108fa110a6bdd990fa5d
+linux/launcher-new-sandbox-setup--dark.png 6fcfa648ac5f6d3f0caee1a6283a5b5ea946e6c4
+linux/launcher-new-sandbox-setup--light.png d9a39a6cb41038ddad9d3e6a2c508acba96be50c
 linux/launcher-recent-custom-flags--dark.png b1b5a25c26c3238d505c942e971382618a3276cf
 linux/launcher-recent-custom-flags--light.png 0a977b8e72984e2ee951facc4e20767939395bc0
 linux/launcher-recent-custom-flags-narrow--dark.png eb789d5fcfd0cc20654286d6ceb8c41d123edf8b

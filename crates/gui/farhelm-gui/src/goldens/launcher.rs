@@ -511,6 +511,8 @@ enum LauncherScene {
     ContainerCheckoutRefusal,
     SandboxCheckout,
     SandboxBuilds,
+    /// New sandbox before any Tensorlake setup: no API key, no SSH key, and a recipe with no snapshot.
+    SandboxSetup,
     RememberedWrapper,
     CustomAgent,
     CustomEscalation,
@@ -577,9 +579,13 @@ impl LauncherScene {
         matches!(self, Self::CustomRecents | Self::NarrowCustomRecents)
     }
 
-    /// Whether the draft launches in a new sandbox, which needs a built recipe and an account ready to use it.
+    /// Whether the draft launches in a new sandbox. The recipe is built and the account ready to use it, except in
+    /// [`Self::SandboxSetup`].
     fn new_sandbox(self) -> bool {
-        matches!(self, Self::SandboxCheckout | Self::SandboxBuilds)
+        matches!(
+            self,
+            Self::SandboxCheckout | Self::SandboxBuilds | Self::SandboxSetup
+        )
     }
 }
 
@@ -686,6 +692,12 @@ pub(super) fn launch_progress(_: &SceneState, _: &mut Window, cx: &mut App) -> g
 /// with a reason long enough to wrap.
 pub(super) fn launcher_sandbox_builds_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
     setup(state, LauncherScene::SandboxBuilds, window, cx);
+}
+
+/// Show New sandbox chosen before Tensorlake is set up: the line that says what is missing, and its way to Settings,
+/// above the recipe's own build.
+pub(super) fn launcher_sandbox_setup_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
+    setup(state, LauncherScene::SandboxSetup, window, cx);
 }
 
 /// Show a wrapper brought in by the actual harness choice, without opening More options to see it.
@@ -1029,6 +1041,7 @@ fn setup(state: &SceneState, scene: LauncherScene, window: &mut Window, cx: &mut
             | LauncherScene::ContainerCheckoutRefusal
             | LauncherScene::SandboxCheckout
             | LauncherScene::SandboxBuilds
+            | LauncherScene::SandboxSetup
     ) {
         // A sandbox needs a built snapshot for its recipe to be available. The host-menu fixtures also
         // use the catalog when picking New container.
@@ -1041,8 +1054,17 @@ fn setup(state: &SceneState, scene: LauncherScene, window: &mut Window, cx: &mut
                 let keys: Vec<&str> = places.entries.iter().map(|row| row.key.as_str()).collect();
                 places.meta = meta(&keys);
             }
-            extra.push(places);
-            built_json("Development")
+            if scene == LauncherScene::SandboxSetup {
+                places.entries = vec![crate::launcher::recipe_build_tests::unbuilt_place(
+                    "Development",
+                    farhelm_proto::recipes::BuildView::Idle,
+                )];
+                extra.push(places);
+                unbuilt("Development")
+            } else {
+                extra.push(places);
+                built_json("Development")
+            }
         } else {
             unbuilt("Development")
         };
@@ -1069,6 +1091,10 @@ fn setup(state: &SceneState, scene: LauncherScene, window: &mut Window, cx: &mut
     session_list_scene_preferring(state, &rows, preferences_state(preferences), extra, cx);
     state.after.set(Some(open_new_with_claude));
 }
+
+/// The Recipe field's value for the new sandbox scenes' built recipe, once the account has been read and refuses
+/// nothing.
+const BUILT_RECIPE: &str = "Development · 2 CPUs · 4 GB memory";
 
 /// The recipes [`LauncherScene::SandboxBuilds`] offers to build, in the catalog's order.
 const UNBUILT_RECIPES: [&str; 3] = ["data-tools", "mobile", "website"];
@@ -1530,6 +1556,8 @@ fn answer_new_reads(
             Some(
                 json!([{ "id": "sonnet", "harness": "claude", "efforts": ["low", "medium", "high"] }]),
             )
+        } else if command.path == "/api/tensorlake" && scene == LauncherScene::SandboxSetup {
+            Some(json!(account(false, SshKeyStatus::NotCreated)))
         } else if command.path == "/api/tensorlake" && scene.new_sandbox() {
             Some(json!(account(
                 true,
@@ -1766,13 +1794,26 @@ fn answer_new_reads(
         assert!(click_control(window, cx, "launcher-launch"));
         state.after.set(Some(answer_new_reads));
     } else if scene.new_sandbox() {
-        // The registration note is drawn with the ready account. Wait for it so the capture
-        // includes the recipe without a loading reason and uses the settled destination layout.
-        if nodes
-            .iter()
-            .any(|node| node.element_id.as_deref() == Some("launcher-registration-words"))
-        {
-            if scene == LauncherScene::SandboxCheckout {
+        // Wait for the account, which moves the layout below it: a ready one takes the loading reason off the Recipe
+        // field's value, and one still to set up brings the setup line.
+        let account_drawn = nodes.iter().any(|node| {
+            if scene == LauncherScene::SandboxSetup {
+                node.element_id.as_deref() == Some("launcher-setup-words")
+            } else {
+                node.element_id.as_deref() == Some("launcher-recipe")
+                    && node.value.as_deref() == Some(BUILT_RECIPE)
+            }
+        });
+        if account_drawn {
+            if scene == LauncherScene::SandboxSetup {
+                assert!(
+                    nodes.iter().any(|node| {
+                        node.element_id.as_deref() == Some("launcher-open-setup")
+                            && !node.visible_bounds.is_empty()
+                    }),
+                    "the way to Settings is in view"
+                );
+            } else if scene == LauncherScene::SandboxCheckout {
                 assert_unselected_sandbox_checkout(window);
             } else {
                 for name in UNBUILT_RECIPES {
@@ -2887,10 +2928,7 @@ fn assert_unselected_sandbox_checkout(window: &Window) {
         .iter()
         .find(|node| node.element_id.as_deref() == Some("launcher-recipe"))
         .expect("a new sandbox has a Recipe field");
-    assert_eq!(
-        recipe.value.as_deref(),
-        Some("Development · 2 CPUs · 4 GB memory")
-    );
+    assert_eq!(recipe.value.as_deref(), Some(BUILT_RECIPE));
     let recipe_lines = texts_within(nodes, "launcher-recipe");
     assert!(
         recipe_lines.iter().any(|line| {

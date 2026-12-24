@@ -126,6 +126,23 @@ pub(super) fn window_with_more(
     draft: LaunchDraft,
     hosts: CollectionState,
     preferences: Preferences,
+    mut more: Vec<CollectionState>,
+) -> (FakeHelm, &mut VisualTestContext) {
+    if !more
+        .iter()
+        .any(|state| state.collection == Collection::Recipes)
+    {
+        more.push(catalog());
+    }
+    window_with_only(cx, draft, hosts, preferences, more)
+}
+
+/// [`window_with_more`] with no recipe catalog unless `more` has one, as before the helm has sent it.
+pub(super) fn window_with_only(
+    cx: &mut TestAppContext,
+    draft: LaunchDraft,
+    hosts: CollectionState,
+    preferences: Preferences,
     more: Vec<CollectionState>,
 ) -> (FakeHelm, &mut VisualTestContext) {
     let (mut helm, _connection) = started(cx);
@@ -135,12 +152,6 @@ pub(super) fn window_with_more(
         preferences_state(preferences),
         no_runs(),
     ];
-    if !more
-        .iter()
-        .any(|state| state.collection == Collection::Recipes)
-    {
-        snapshot.push(catalog());
-    }
     snapshot.extend(more);
     helm.connect(snapshot);
     cx.run_until_parked();
@@ -198,7 +209,7 @@ pub(crate) fn answer_except(
 }
 
 /// [`answer_except`], with the Tensorlake account read answered with `account`; with `None` it gets no body, so the
-/// launcher holds the account as unreadable and New sandbox stays hidden, as every container test here expects.
+/// launcher holds the account as unreadable, which no container test here depends on.
 pub(crate) fn answer_with(
     helm: &mut FakeHelm,
     cx: &mut VisualTestContext,
@@ -206,6 +217,18 @@ pub(crate) fn answer_with(
     keep: impl Fn(&FakeCommand) -> bool,
 ) -> Vec<FakeCommand> {
     answer_reads(helm, cx, account, None, keep)
+}
+
+/// [`answer_except`] until the launcher reads the Tensorlake account, then hold that read and return it, for a test
+/// that leaves it out or fails it. The fake answers in order, so every later command stays unanswered too.
+pub(super) fn hold_account_read(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> FakeCommand {
+    let held = std::cell::Cell::new(false);
+    let mut kept = answer_except(helm, cx, |command| {
+        held.set(held.get() || command.path == "/api/tensorlake");
+        held.get()
+    });
+    assert!(held.get(), "the launcher reads the account as it opens");
+    kept.remove(0)
 }
 
 /// [`answer_with`], with the helm's history of launches into new environments answered with `environments`; with

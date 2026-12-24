@@ -18,9 +18,9 @@
 //!   result yet is listed, disabled with the helm's "needs a Podman check", until the check its opening asked for
 //!   answers; one the helm cannot route a check to carries none, and says it cannot run containers.
 //! - **New sandbox and the account.** The launcher reads the Tensorlake account as it opens ([`read_account`]) and
-//!   again whenever Settings closes over it ([`reread_account`]);
-//!   New sandbox's menu row, recipe options and registration note take their rules from [`ProviderUi`]'s
-//!   `launch_place`, `recipe_pickable`, `recipe_listing`, `recipe_refusal` and `registration_note`.
+//!   again whenever Settings closes over it ([`reread_account`]). New sandbox is offered whatever the account says. Its
+//!   menu tag, recipe options and setup line take their rules from [`ProviderUi`]'s `launch_offer_tag`,
+//!   `recipe_pickable`, `recipe_listing`, `recipe_refusal` and `setup_words`.
 //! - **The wait before the environment exists.** A launch whose pushed proposal expects the recipe's snapshot to be
 //!   prepared first says so under the destination ([`ProviderUi::preparation_notice`]), with the wait and its cost. The
 //!   progress pill repeats the reasons while it runs (`crate::launcher::pill`).
@@ -33,14 +33,15 @@ use farhelm_proto::recipes::RecipeView;
 use farhelm_proto::ui_channel::{Availability, Collection, HostView, PREFERENCES_KEY, Preferences};
 use farhelm_proto::{LaunchTarget, RecipePlaceView};
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px,
 };
 use std::rc::Rc;
 
 use super::{Launcher, after_reads};
-use crate::components::{CommandWell, HoverHelp, Role};
-use crate::environment_ui::{AccountCheck, LaunchAvailability, ProviderUi};
+use crate::components::{Button, HoverHelp, Role, Tier};
+use crate::environment_ui::{AccountCheck, LaunchAvailability, ProviderUi, SetupWords};
+use crate::focus::Mark;
 use crate::host_text::{HostSentence, HostText};
 use crate::hosts::identity::display_name;
 use crate::launcher::destination_rows::{
@@ -49,7 +50,11 @@ use crate::launcher::destination_rows::{
 use crate::launcher::draft::RunsOn;
 use crate::launcher::request::{Account, Recipes, container_reason, is_container_host};
 use crate::session;
+use crate::settings;
 use crate::theme::{self, metrics};
+
+/// The gap between the setup line's words and its button.
+const SETUP_GAP: f32 = 8.;
 
 /// Ask the helm to check every host that can hold containers, in the background, as the launcher opens or a quick
 /// launch prepares one out of sight (R-CNTV1: "opening the launcher refreshes the probes in the background"). Each
@@ -63,7 +68,7 @@ pub(super) fn check_container_hosts(cx: &mut App) {
 }
 
 /// Read the Tensorlake account (`GET /api/tensorlake`) for `launcher`, as it opens or as a quick launch prepares it out
-/// of sight: whether an API key is saved, which shows New sandbox, and Farhelm's SSH key, which its recipes need. The
+/// of sight: whether an API key is saved, and Farhelm's SSH key, both of which New sandbox's recipes need. The
 /// answer, or the read's failure, becomes the launcher's one [`Account`], and a quick launch waiting for its reads goes
 /// on if the catalog has answered too ([`after_reads`]). The callback holds the launcher weakly, so a launcher dropped
 /// meanwhile (closed, or a reset) takes the answer nowhere. A read that cannot be sent leaves the account `Reading`:
@@ -329,42 +334,92 @@ impl Launcher {
         )
     }
 
-    /// The note under Folder while a new environment is chosen whose provider has an account to register Farhelm's SSH
-    /// key with, once that key exists ([`ProviderUi::registration_note`]): the old launcher's two sentences, then the
-    /// command as the helm wrote it in the shared [`CommandWell`], as Settings → Tensorlake shows it: host text shown
-    /// escaped, with a Copy (`launcher-registration-command-copy`) that copies it byte for byte. The sentences are a
-    /// labelled node, since plain text is not in the accessibility tree. Copy is an ordinary button, so it keeps the
-    /// focus rules of every button (`CONTRACT/keyboard-focus.md`), and a copy moves no focus.
+    /// What the setup line says now and in which ink, or `None` when there is nothing to say (R-DHHS2): the first of
+    /// the account's failed read, the key it lacks, and the reminder to register that key, which lasts until some
+    /// recipe has a snapshot. Building one connects with the key, so a snapshot shows that the key was registered then.
     ///
-    /// It shows with no recipe chosen too (the catalog lists none New sandbox can start from, say), as R-DHHS2 says
-    /// ("whether or not a recipe is chosen") and as the old launcher did: it drew it for any new environment, its
-    /// `recipe().is_some()` being true for the empty name its switch entered with (`create_form.rs` at the reference
-    /// commit), and the command does not depend on the recipe.
-    pub(super) fn registration_note(&self, palette: &theme::Palette) -> Option<AnyElement> {
-        let target = self.draft.target.as_ref()?;
-        let note = ProviderUi(target.provider()).registration_note(self.account.settings().ok())?;
-        let well = CommandWell::new(
-            "launcher-registration-command",
-            HostText::from_host(note.command),
-            note.copy_label,
-            HoverHelp::tooltip(note.copy_help),
-        );
+    /// `None` too while the account or the recipe catalog is being read, or if the catalog cannot be: a snapshot that
+    /// has not arrived is not a missing one, and the reminder must not come back for someone who has built one.
+    ///
+    /// It is apart from the drawing because a drawn frame does not record its text's color, so a test asks here. The
+    /// refusals take the warning ink they have beside a recipe's build button (R-QXVGM). The provider's own words come
+    /// along for the button.
+    pub(in crate::launcher) fn setup_needed(
+        &self,
+        palette: &theme::Palette,
+        cx: &App,
+    ) -> Option<(SetupWords, HostSentence, Hsla)> {
+        let setup = ProviderUi(self.draft.target.as_ref()?.provider()).setup_words()?;
+        const ID: &str = "launcher-setup-sentence";
+        match self.build_account() {
+            AccountCheck::Unread => None,
+            AccountCheck::Refused(remedy) => Some((
+                setup,
+                remedy.sentence(ID),
+                theme::color(palette.warn_bright),
+            )),
+            AccountCheck::Ready => match Recipes::of(self.store.read(cx).collections()) {
+                Recipes::Listed(recipes)
+                    if recipes.iter().all(|recipe| recipe.snapshot.is_none()) =>
+                {
+                    let words = HostSentence::new(ID).text(setup.reminder);
+                    Some((setup, words, theme::color(palette.fg_1)))
+                }
+                Recipes::Listed(_) | Recipes::Loading | Recipes::Unreadable(_) => None,
+            },
+        }
+    }
+
+    /// The setup line under Folder: what [`Self::setup_needed`] says, and the button to where the user sets it up. It
+    /// comes before the snapshot builds because a build needs this step first, and it shows with no recipe chosen too,
+    /// since a user who has not set anything up may have none. The words are a labelled node, because plain text is not
+    /// in the accessibility tree.
+    ///
+    /// The button opens Settings over the launcher, as the snapshot builds' does (`super::recipe_build`): closing it
+    /// returns focus to where it was and reads the account again ([`reread_account`]), so the line follows what the
+    /// user did there.
+    pub(super) fn setup_line(&self, palette: &theme::Palette, cx: &App) -> Option<AnyElement> {
+        let (setup, words, ink) = self.setup_needed(palette, cx)?;
+        let opener = self.open_setup.clone();
         Some(
             div()
-                .debug_selector(|| "launcher-registration-note".into())
+                .debug_selector(|| "launcher-setup-line".into())
                 .flex()
-                .flex_col()
-                .gap(px(6.))
-                .text_size(metrics::TEXT_SM)
-                .text_color(theme::color(palette.fg_1))
+                .items_center()
+                .gap(px(SETUP_GAP))
                 .child(
                     div()
-                        .id("launcher-registration-words")
+                        .id("launcher-setup-words")
                         .role(Role::Label)
-                        .aria_label(note.words)
-                        .child(note.words),
+                        .aria_label(words.accessible_name())
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(metrics::TEXT_SM)
+                        .text_color(ink)
+                        .child(words.named_by_parent()),
                 )
-                .child(well)
+                .child(
+                    div().flex_none().child(
+                        Button::new(
+                            "launcher-open-setup",
+                            setup.open_label,
+                            HoverHelp::tooltip(setup.open_help),
+                            Role::Button,
+                        )
+                        .tier(Tier::Neutral)
+                        .focus(&opener)
+                        .on_click(move |_, window, cx| {
+                            let mark = Mark::take(cx);
+                            let _ = settings::open_at(
+                                setup.section.clone(),
+                                &opener,
+                                &mark,
+                                window,
+                                cx,
+                            );
+                        }),
+                    ),
+                )
                 .into_any_element(),
         )
     }

@@ -10,12 +10,13 @@
 //! (`host_delete_label`, `delete_consequence`, `deleting_detail`, `locality_label`). The session list's and the session
 //! view's environment session rows, controls and suspended card take theirs from the section on a session's own
 //! environment below. The launcher's Runs on switch, its note and its refusals take their words from here (`segment`,
-//! `launch_help`, `recipe_refusal`, [`target_label`]), and so do New sandbox's account prerequisites, its recipes' mark
-//! and size and its SSH-key registration note (`launch_place`, `recipe_listing`, `registration_note`), the question it
-//! asks before creating a billed sandbox (`creation_question`), and the template editor's copy of the switch, with its
-//! own authoring rules (`template_place`, `base_refusal`). The launcher's wake of an existing sandbox or container
-//! before a launch takes its pill's verb and every one of its failures from here (`wake_words`). Settings takes its
-//! provider lists from here too ([`skip_session_confirmations_help`] and [`IDLE_AUTO_SUSPEND`]).
+//! `launch_help`, `recipe_refusal`, [`target_label`]), and so do New sandbox's account prerequisites and the Host
+//! menu's tag for them, its recipes' mark and size, the setup line's reminder and Settings button (`launch_place`,
+//! `launch_offer_tag`, `recipe_listing`, `setup_words`), the question it asks before creating a billed sandbox
+//! (`creation_question`), and the template editor's copy of the switch, with its own authoring rules (`template_place`,
+//! `base_refusal`). The launcher's wake of an existing sandbox or container before a launch takes its pill's verb and
+//! every one of its failures from here (`wake_words`). Settings takes its provider lists from here too
+//! ([`skip_session_confirmations_help`] and [`IDLE_AUTO_SUSPEND`]).
 
 use farhelm_proto::environment::{CreationOwnership, CreationProposal, CreationScope};
 use farhelm_proto::host_appearance::HostIcon;
@@ -31,6 +32,7 @@ use crate::components::HoverHelp;
 use crate::host_text::{HostSentence, HostText, Line};
 use crate::hosts::identity::display_name;
 use crate::local_time::{self, Zone};
+use crate::settings::Section;
 
 /// What Settings says about a recipe whose disk is smaller than its snapshot needs, one text per place that says it
 /// ([`ProviderUi::disk_shortfall_words`]).
@@ -49,30 +51,20 @@ pub(crate) struct DiskShortfallWords {
 /// this boundary so adding another place doesn't make it depend on Tensorlake.
 #[derive(Clone, Debug)]
 pub struct LaunchAvailability {
-    available: bool,
     refusal: Option<Remedy>,
-    register_command: Option<String>,
     skip_authorized: bool,
 }
 
 impl From<Settings> for LaunchAvailability {
     fn from(account: Settings) -> Self {
-        let register_command = match &account.ssh_key {
-            SshKeyStatus::Ready {
-                register_command, ..
-            } => Some(register_command.clone()),
-            SshKeyStatus::NotCreated | SshKeyStatus::Unavailable { .. } => None,
-        };
         Self {
-            available: account.api_key_set,
             refusal: tensorlake_refusal(&account),
-            register_command,
             skip_authorized: account.create_without_asking,
         }
     }
 }
 
-/// Use the same account read for the menu, registration note and opening skip decision.
+/// Use the same account read for the menu's tag, the recipes, the setup line and the opening skip decision.
 /// Recipe pushes may withdraw a skip but cannot grant one to an already open launcher.
 pub(crate) fn read_launch_availability(
     cx: &mut gpui::App,
@@ -172,7 +164,8 @@ pub(crate) const SNAPSHOT_REBUILD_HELP: &str = "Build a fresh snapshot in a temp
 pub(crate) const SNAPSHOT_RETRY_HELP: &str =
     "Start the snapshot build again in a temporary Tensorlake sandbox, which bills while it runs";
 
-/// A missing SSH key disables individual recipes while leaving the menu entry available.
+/// The first prerequisite missing from the account. It disables each recipe and tags the menu entry, which stays
+/// available so the user can find it before any setup (R-W2PMD).
 fn tensorlake_refusal(account: &Settings) -> Option<Remedy> {
     if !account.api_key_set {
         return Some(Remedy::app(
@@ -804,34 +797,33 @@ impl ProviderUi {
         }
     }
 
-    /// A short qualification beside the launcher menu's action to start a new environment.
-    pub(crate) fn launch_offer_tag(self) -> Option<&'static str> {
+    /// A short qualification beside the launcher menu's action to start a new environment. New sandbox is listed before
+    /// its account is set up, so its tag says so before the user picks it (R-W2PMD).
+    ///
+    /// `account` is what the launcher read, `None` while that read is out or after it failed. Neither says that
+    /// anything is missing, so neither gives a tag.
+    pub(crate) fn launch_offer_tag(
+        self,
+        account: Option<&LaunchAvailability>,
+    ) -> Option<&'static str> {
         match self.0 {
             ProviderKind::Podman => Some("experimental"),
-            ProviderKind::Tensorlake => None,
+            ProviderKind::Tensorlake => account?.refusal.as_ref().map(|_| "needs setup"),
         }
     }
 
     /// Where the launcher's Runs on switch creates this provider's environment when its segment is entered, or `None`
-    /// when it has no usable place, which hides the segment (R-W2PMD: environments are offered "wherever they have a
-    /// usable place"). `container_hosts` are the hosts whose Podman is usable now, in the registry's order, and `last`
-    /// the container host last launched on (the pushed preferences' `last_container_host`). A container goes to the
-    /// last container host while it is usable, else the first usable one (the old `PlacementPicker`'s default).
+    /// when it has no place to offer, which hides the segment (R-W2PMD). `container_hosts` are the hosts whose Podman
+    /// is usable now, in the registry's order, and `last` the container host last launched on (the pushed preferences'
+    /// `last_container_host`). A container goes to the last container host while it is usable, else the first usable
+    /// one (the old `PlacementPicker`'s default).
     ///
-    /// `account` is the Tensorlake account as the launcher read it (`GET /api/tensorlake`), `None` while that read is
-    /// out or after it failed. The account is a usable place once it has an API key, the old switch's whole rule for
-    /// showing New sandbox: a missing SSH key or snapshot still shows the segment, and the recipe's refusal then says
-    /// what to fix ([`ProviderUi::recipe_refusal`]). A container place needs no account.
-    pub(crate) fn launch_place(
-        self,
-        container_hosts: &[i64],
-        last: Option<i64>,
-        account: Option<&LaunchAvailability>,
-    ) -> Option<Place> {
+    /// A sandbox always goes to the one Tensorlake account, whatever its setup. A user who has never set it up would
+    /// otherwise not learn that sandboxes exist. The recipe's refusal ([`ProviderUi::recipe_refusal`]) and the setup
+    /// line ([`ProviderUi::setup_words`]) then say what to fix.
+    pub(crate) fn launch_place(self, container_hosts: &[i64], last: Option<i64>) -> Option<Place> {
         match self.0 {
-            ProviderKind::Tensorlake => account
-                .filter(|account| account.available)
-                .map(|_| Place::TensorlakeAccount),
+            ProviderKind::Tensorlake => Some(Place::TensorlakeAccount),
             ProviderKind::Podman => last
                 .filter(|last| container_hosts.contains(last))
                 .or_else(|| container_hosts.first().copied())
@@ -916,8 +908,8 @@ impl ProviderUi {
     /// `account` is the Tensorlake account as the launcher read it, or why it has none yet (its read is still out, or the
     /// read's own failure), which a provider that needs it gives as its reason. That and the key's unavailable reason can
     /// hold the helm's words, so the refusal is a [`Line`] that keeps them as host text until it is drawn or announced.
-    /// Whether the user has registered the key with the account cannot be read from here, so it never refuses (R-DHHS2:
-    /// "Farhelm cannot check registration"); the launcher's note says so instead ([`ProviderUi::registration_note`]).
+    /// Whether the user has registered the key with the account cannot be read from here, so it never refuses. The
+    /// launcher's setup line reminds the user instead (R-DHHS2, [`ProviderUi::setup_words`]).
     pub(crate) fn recipe_refusal(
         self,
         recipe: &RecipeView,
@@ -1069,7 +1061,7 @@ impl ProviderUi {
     /// counted places by name, not by readiness ("Authoring needs names, not account readiness", its editor said): New
     /// container shows while any container host is listed and enters the first (the editor passed no last container
     /// host), and New sandbox always shows, entering the Tensorlake account with its prerequisites unchecked. The
-    /// launcher's own rule, which counts only usable places, is [`ProviderUi::launch_place`].
+    /// launcher's own rule, which counts only usable container hosts, is [`ProviderUi::launch_place`].
     pub(crate) fn template_place(self, container_hosts: &[i64]) -> Option<Place> {
         match self.0 {
             ProviderKind::Tensorlake => Some(Place::TensorlakeAccount),
@@ -1091,22 +1083,18 @@ impl ProviderUi {
         }
     }
 
-    /// What the launcher says about registering Farhelm's SSH key with the provider's account, once that key exists
-    /// (`account`, as the launcher read it; `None` while it is out or failed): the old launcher's note, its command and
-    /// its copy button's words. R-DHHS2: "Once Farhelm's SSH key exists, New sandbox shows the copyable
-    /// key-registration command".
-    /// A container has no account to register with.
-    pub(crate) fn registration_note(
-        self,
-        account: Option<&LaunchAvailability>,
-    ) -> Option<RegistrationNote<'_>> {
+    /// The words of the launcher's setup line that the account itself does not supply (R-DHHS2): the reminder of the
+    /// step Farhelm cannot check, and the button that leads to the setup. What the account lacks is worded by its own
+    /// check ([`LaunchAvailability::check`]), as beside each recipe, and why it could not be read by the failed read.
+    /// `None` for a container, which has no account to set up.
+    pub(crate) fn setup_words(self) -> Option<SetupWords> {
         match self.0 {
-            ProviderKind::Tensorlake => Some(RegistrationNote {
-                words: "Register Farhelm's SSH key with Tensorlake before building a snapshot or launching. Farhelm \
-                            cannot check account registration.",
-                command: account?.register_command.as_deref()?,
-                copy_label: "Copy registration command",
-                copy_help: "Copy the command that registers Farhelm's SSH key with your Tensorlake account",
+            ProviderKind::Tensorlake => Some(SetupWords {
+                reminder: "Register Farhelm's SSH key with Tensorlake if you haven't yet. The command is in Settings, \
+                           and Farhelm can't check whether the key is registered.",
+                section: Section::Tensorlake,
+                open_label: "Open Settings → Tensorlake",
+                open_help: "Set up the API key and SSH key for Tensorlake sandboxes. Your draft stays here.",
             }),
             ProviderKind::Podman => None,
         }
@@ -1851,17 +1839,16 @@ pub(crate) struct RecipeListing {
     pub(crate) size: Option<String>,
 }
 
-/// The launcher's note on registering Farhelm's SSH key with the provider's account, as
-/// [`ProviderUi::registration_note`] words it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct RegistrationNote<'a> {
-    /// The note's sentences, the app's own.
-    pub(crate) words: &'static str,
-    /// The command that registers the key, as the helm wrote it (host text, copied byte for byte).
-    pub(crate) command: &'a str,
-    /// The copy button's label and hover help.
-    pub(crate) copy_label: &'static str,
-    pub(crate) copy_help: &'static str,
+/// The launcher's setup line for a provider whose account the user sets up in Settings, as
+/// [`ProviderUi::setup_words`] words it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SetupWords {
+    /// Said while every prerequisite Farhelm can check is there and nothing shows that the one it can't check is.
+    pub(crate) reminder: &'static str,
+    /// Where the button leads, with its label and hover help.
+    pub(crate) section: Section,
+    pub(crate) open_label: &'static str,
+    pub(crate) open_help: &'static str,
 }
 
 /// The question the launcher asks before creating a billed environment, as [`ProviderUi::creation_question`] words it

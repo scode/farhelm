@@ -40,7 +40,7 @@ use crate::assets::Icon;
 use crate::components::{
     Button, HoverHelp, OptionRow, Role, Tier, option_heading, with_hover_help,
 };
-use crate::environment_ui::ProviderUi;
+use crate::environment_ui::{LaunchAvailability, ProviderUi};
 use crate::focus::{self, Mark};
 use crate::host_text::HostSentence;
 use crate::hosts::identity::{display_name, host_mark};
@@ -119,12 +119,14 @@ impl HostChoice {
 impl Launcher {
     /// The hosts the list offers, in the registry's order: every host but those a disposable environment owns, unless
     /// that one is chosen already (the old list's rule: an environment's host is not a place to start an unrelated
-    /// session).
+    /// session), then the new environments. Nothing before the hosts arrive: New sandbox needs no host, so it would
+    /// otherwise stand alone in a menu that should say the hosts are loading (R-BN12N).
     fn host_options(&self, cx: &App) -> Vec<HostChoice> {
-        self.store
-            .read(cx)
-            .collections()
-            .ordered::<HostView>()
+        let hosts = self.store.read(cx).collections().ordered::<HostView>();
+        if hosts.is_empty() {
+            return Vec::new();
+        }
+        hosts
             .into_iter()
             .filter(|host| !host.is_session_owned || Some(host.id) == self.draft.host)
             .cloned()
@@ -572,6 +574,7 @@ impl Render for HostRows {
         let launcher_ref = launcher.read(cx);
         let choices = launcher_ref.host_options(cx);
         let active = launcher_ref.host_picker.active;
+        let account = launcher_ref.account.settings().ok();
         if choices.is_empty() {
             return list.child(
                 div()
@@ -614,7 +617,7 @@ impl Render for HostRows {
                 scroll_to = Some(rows.len());
             }
             rows.push(
-                self.choice_row(choice, selected, palette)
+                self.choice_row(choice, selected, account, palette)
                     .into_any_element(),
             );
         }
@@ -629,11 +632,13 @@ impl Render for HostRows {
 }
 
 impl HostRows {
-    /// All choices use one row role and take their target through the same live eligibility check as Enter.
+    /// All choices use one row role and take their target through the same live eligibility check as Enter. `account`
+    /// is the launcher's, once read, which decides a new environment's tag.
     fn choice_row(
         &self,
         choice: HostChoice,
         selected: bool,
+        account: Option<&LaunchAvailability>,
         palette: &theme::Palette,
     ) -> OptionRow {
         let pick = choice.id();
@@ -663,7 +668,7 @@ impl HostRows {
                 } else {
                     palette.fg_1
                 };
-                let tag = provider.launch_offer_tag();
+                let tag = provider.launch_offer_tag(account);
                 let label = tag.map_or_else(|| name.to_owned(), |tag| format!("{name} · {tag}"));
                 let content = content
                     .child(environment_mark(provider, ink))

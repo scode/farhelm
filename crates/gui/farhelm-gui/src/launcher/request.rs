@@ -78,7 +78,7 @@ pub struct Target<'a> {
 }
 
 /// Provider availability as last read, at opening or after Settings closed over the launcher, independent of the recipe
-/// catalog. This also supplies the registration note when no recipe can be chosen.
+/// catalog. The setup line reads it even when no recipe can be chosen (R-DHHS2).
 #[derive(Clone, Debug)]
 pub enum Account {
     /// The read is out.

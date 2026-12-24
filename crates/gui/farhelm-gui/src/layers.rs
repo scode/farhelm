@@ -295,6 +295,8 @@ struct Layer {
     container: FocusHandle,
     /// What held focus when the layer opened, so closing it can return focus there.
     opener: Option<WeakFocusHandle>,
+    /// Where focus goes instead should `opener` be gone when the layer closes ([`return_instead_to`]).
+    instead: Option<WeakFocusHandle>,
     /// The layer it was opened from, decided as it opened ([`parent_for_new_layer`], or cleared by its opener through
     /// [`opened_from_approval_card`]): closing that layer closes this one too ([`close`]). Always a layer that holds
     /// focus and sits below this one, since layers only ever join the top of the stack; `None` for a layer opened from
@@ -1409,6 +1411,7 @@ fn open(
             view,
             container,
             opener,
+            instead: None,
             parent,
             takes_focus: start.is_some(),
             traps_tab,
@@ -1744,6 +1747,7 @@ fn close_taking(
             focus::return_to(
                 focus::ReturnTo::Opener,
                 None,
+                None,
                 why == CloseCause::TabbedOut,
                 window,
                 cx,
@@ -1758,6 +1762,7 @@ fn close_taking(
         focus::return_to(
             returns_to,
             bottom.opener.as_ref(),
+            bottom.instead.as_ref(),
             why == CloseCause::TabbedOut,
             window,
             cx,
@@ -1853,6 +1858,38 @@ pub fn dismiss(id: LayerId, window: &mut Window, cx: &mut App) {
     if dismissal == Dismissal::Close && is_open(id, window, cx) {
         close_as(id, CloseCause::Dismissed, window, cx);
     }
+}
+
+/// A control of the open layer `id` is going while another layer covers it: should closing the covering layer find that
+/// the control focus came from is gone, focus goes to `target`, a control of `id`, rather than to the closest one left.
+///
+/// The covered counterpart of [`focus::recover_in_layer_to`], for a rule that names where focus goes when a pushed
+/// update removes a control (R-RW94D). That one speaks for the next frame, in which a covered control loses no focus:
+/// it lost it when the covering layer opened, and what is lost now is the place to return to. So this is kept with the
+/// covering layer for as long as that layer is open, and a newer call replaces it. A control that is still there gets
+/// focus back as always, so the caller need not know which control that is.
+///
+/// Does nothing when `id` is closed or no layer above it took focus.
+pub(crate) fn return_instead_to(
+    id: LayerId,
+    target: &FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(stack) = stack(window, cx) else {
+        return;
+    };
+    stack.update(cx, |stack, _| {
+        let covering = stack
+            .layers
+            .iter_mut()
+            .skip_while(|layer| layer.id != id)
+            .skip(1)
+            .find(|layer| layer.takes_focus);
+        if let Some(covering) = covering {
+            covering.instead = Some(target.downgrade());
+        }
+    });
 }
 
 /// The topmost layer the user answers in `window`, skipping popovers that let the pointer through. Escape and an

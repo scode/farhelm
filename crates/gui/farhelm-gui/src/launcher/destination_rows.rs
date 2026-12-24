@@ -8,12 +8,12 @@
 //! user's choice, and the caller applies it to its own (the launcher's draft, or the template being edited). The
 //! launcher's checks and notes around these rows are `crate::launcher::view::placement`'s. Here's the TLDR:
 //!
-//! - **New environment.** An offer needs a usable place. Taking it chooses the first recipe the provider can start
-//!   from at its default
-//!   place ([`ProviderUi::launch_place`]: the last container host used while it is usable, else the first usable one).
+//! - **New environment.** New container needs a usable host. New sandbox needs nothing: what its account lacks is said
+//!   once it is chosen. Taking an offer chooses the first recipe the provider can start from at its default place
+//!   ([`ProviderUi::launch_place`]: the last container host used while it is usable, else the first usable one).
 //! - **Template authoring** names a recipe and place for a future launch. It starts on the first listed container host
-//!   and keeps unusable hosts selectable, each with its reason. It offers New sandbox without an account and checks
-//!   only recipe base compatibility. Its Runs on switch keeps a chosen environment visible if its last place is gone.
+//!   and keeps unusable hosts selectable, each with its reason. It checks only recipe base compatibility, never what
+//!   the account lacks. Its Runs on switch keeps a chosen environment visible if its last place is gone.
 //! - **Words per provider** come from [`ProviderUi`], whose methods are exhaustive over providers; nothing here names
 //!   one. A place's own host is found through [`farhelm_proto::Place::container_host`], the place's exhaustive method.
 //! - **Folder or Managed checkout** only reports the kind chosen; what changing it does is each caller's own.
@@ -35,18 +35,19 @@ use crate::environment_ui::{
 use crate::host_text::{HostSentence, Line};
 use crate::hosts::identity::display_name;
 
-/// Whether the picker names a future template destination or must offer places ready to launch now.
+/// Whether the picker names a future template destination or chooses where a launch goes now.
 #[derive(Clone, Copy)]
 pub(crate) enum PlacementMode<'a> {
     /// The template editor: names a recipe and place for later launches. The Runs on switch is always drawn, only a
     /// recipe whose base the provider cannot run is unavailable, and an unusable container host stays choosable with
     /// its reason.
     Authoring,
-    /// The launcher: offers only places a launch can use now.
+    /// The launcher: offers only container hosts a launch can use now, and disables a recipe that can't launch, with
+    /// the reason.
     Launch {
         /// The container host the user last launched a new container on, preferred as New container's default.
         last_container_host: Option<i64>,
-        /// Opening availability applies even when the catalog has no recipe to project.
+        /// The account as the launcher read it, which a sandbox recipe's reason depends on.
         account: Result<&'a LaunchAvailability, &'a Remedy>,
     },
 }
@@ -95,8 +96,8 @@ pub(crate) fn environment_choices(
                 PlacementMode::Authoring => words.template_place(&container_ids),
                 PlacementMode::Launch {
                     last_container_host,
-                    account,
-                } => words.launch_place(&container_ids, last_container_host, account.ok()),
+                    ..
+                } => words.launch_place(&container_ids, last_container_host),
             };
             let target = place.map(|place| LaunchTarget::Environment {
                 recipe: recipes
