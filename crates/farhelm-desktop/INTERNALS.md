@@ -36,6 +36,8 @@ identity-checked stop in `crates/farhelm-supervisor/src/managed_supervisor.rs`.
   there, the app reopens itself once through a helper, marked with `FARHELM_DESKTOP_REOPENED`.
 - R-80HT9: A reopened app whose installation id differs from the marker's refuses to start, and a reopened app never
   reopens again.
+- R-5EKAR: On macOS the app raises its own soft open-file limit, best effort, before it starts the embedded helm, which
+  holds one descriptor for every tunneled connection.
 
 **Replacing the local supervisor**
 
@@ -191,6 +193,15 @@ test:src/bundle.rs::the_reopen_waits_for_this_app_and_marks_the_new_one
 Beyond R-2GE82: the id differs when another installation was put at the place meanwhile.
 
 enforced_by: test:src/bundle.rs::a_missing_own_version_reopens_only_into_the_same_installation_once, review
+
+### R-5EKAR: The app raises its open-file limit
+
+The new limit, and what happens when it cannot be raised, are those of R-HS9EM. A supervisor the app starts inherits the
+raised limit, and one it reuses keeps the limit it has.
+
+Why: macOS starts apps with a soft limit too low for the tunnel connection caps (R-8GDN4).
+
+enforced_by: test:/crates/farhelm-supervisor/src/open_files.rs::the_soft_limit_is_raised_but_never_lowered, review
 
 ### R-C6XH1: Reuse or replace
 

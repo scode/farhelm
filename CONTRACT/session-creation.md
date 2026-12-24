@@ -598,6 +598,8 @@ test:crates/farhelm/tests/e2e/command_shell.rs::command_bash_honors_configured_s
 This holds even though the supervisor starts at boot. The test settles disputes such as login vs. non-login, or
 `.profile` vs. `.bashrc`.
 
+Deliberate exceptions: Farhelm's own directory on PATH (R-HV33S) and, on a Mac, the raised open-file limit (R-HS9EM).
+
 enforced_by: review
 
 ### R-T38X6: A bare claude works
@@ -606,9 +608,9 @@ enforced_by: review
 
 ### R-HV33S: Farhelm's own directory first on PATH
 
-This is the one deliberate exception to R-06JRG. In the Mac app's side-by-side version layout that directory holds the
-app's forwarder instead, so `farhelm` reaches the version of Farhelm now running, which after an update and restart is
-the newer one.
+This is a deliberate exception to R-06JRG. In the Mac app's side-by-side version layout that directory holds the app's
+forwarder instead, so `farhelm` reaches the version of Farhelm now running, which after an update and restart is the
+newer one.
 
 Accepted gap: other programs in the same directory take precedence over the user's own PATH order.
 
