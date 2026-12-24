@@ -3314,6 +3314,55 @@ fn a_recovery_preference_speaks_only_for_the_next_frame(cx: &mut TestAppContext)
     );
 }
 
+/// The same rule for a control that goes while a dialog covers it (R-RW94D). A snapshot build that finishes behind
+/// Settings is why this exists: recovery to the closest control would put focus on Launch, which starts billing.
+/// Specified: a dialog opens over one whose near control holds focus, and the far target is named to take that
+/// control's place ([`layers::return_instead_to`]). Closing the upper dialog focuses the target when the near control
+/// went in an earlier frame, and also when it goes in the same update as the close, so the frame on screen still shows
+/// it. When the near control stays, it gets focus back, and going in a later frame it recovers to the closest control.
+#[gpui::test]
+fn closing_a_dialog_goes_to_the_control_named_for_one_that_went_under_it(cx: &mut TestAppContext) {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Goes {
+        BeforeTheClose,
+        WithTheClose,
+        Later,
+    }
+    for goes in [Goes::BeforeTheClose, Goes::WithTheClose, Goes::Later] {
+        let mut app = cx.new_app();
+        let (cx, dialog) = open_layer_dialog_with(&mut app, true);
+        let mark = cx.update(|_, cx| Mark::take(cx));
+        move_in_layer(cx, &dialog.near, mark);
+        let above = handle(cx);
+        let (covering, _, _) = open_dialog(cx, vec![("above", above.clone())], &above);
+        assert!(
+            focused(cx, &above),
+            "the premise: the upper dialog holds focus"
+        );
+        let (covered, target) = (dialog.id, dialog.target.clone());
+        cx.update(move |window, cx| layers::return_instead_to(covered, &target, window, cx));
+        if goes == Goes::BeforeTheClose {
+            dialog.near_shown.set(false);
+            redraw(cx);
+        }
+        let near_shown = dialog.near_shown.clone();
+        // In one update, so no frame is drawn between the control going and the close.
+        cx.update(move |window, cx| {
+            near_shown.set(goes == Goes::Later);
+            layers::close(covering, window, cx);
+        });
+        settle(cx);
+        if goes == Goes::Later {
+            assert!(focused(cx, &dialog.near), "a control still there");
+            dialog.near_shown.set(false);
+            redraw(cx);
+            assert!(focused(cx, &dialog.start), "{goes:?}");
+        } else {
+            assert!(focused(cx, &dialog.target), "{goes:?}");
+        }
+    }
+}
+
 /// R-8E0C9: a key or click after the action and before the frame that shows its result means the user moved on, and
 /// focus is then where the general rule puts it, as for any late move ([`focus::focus_in_layer`] refuses the same
 /// way). Specified: with recovery preferring the far target, a key press dispatched before the next frame, and that

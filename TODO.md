@@ -39,12 +39,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan follow-ups
 
-- **Wave 3: session launcher polish.** Remove the permanent `tl sbx ssh keys add` registration command block from the
-  session launcher in favor of a Settings/setup link (preserving the registration-failure remedy), restore
-  `Save as template` in the launcher footer for sandbox launches saving `(recipe, place)`, and surface Tensorlake
-  sandboxes in the session launcher before setup is complete. From plan `recipe-maintenance`. Effort:
-  `efforts/disposable-environments-and-tensorlake-v1.md`. Plan: `plans/queue/sandbox-launcher-polish.md`.
-
 - **Wave 3: provider-neutral template placement, CLI defaults, and latent launch cleanup.** Replace binary
   `container_hosts` vs. `TensorlakeAccount` placement in templates (`apply_template`),
   `Preferences::last_container_host`, and the agent CLI's `--container-host` default (coordinating with v2

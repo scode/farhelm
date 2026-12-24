@@ -16,7 +16,8 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 **Placement**
 
 - R-W2PMD: The Host picker lists ordinary hosts under Existing host and a New environment group offering New container
-  (experimental) and New sandbox wherever they have a usable place.
+  (experimental) wherever it has a usable place and, once the hosts have arrived, New sandbox whatever its setup, tagged
+  "needs setup" once the account has been read and has no API key or no readable SSH key.
 - R-2D97P: New container shows Recipe and Container host (default: last usable host used, else first usable);
   unusable-Podman hosts are disabled with a reason, and a note says if the recipe builds on first launch.
 - R-B0KFE: New sandbox shows Recipe with its built-snapshot and account prerequisites below; recipes the selected
@@ -142,11 +143,17 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 ### R-W2PMD: The Host picker's groups
 
 **Host** lists ordinary hosts under **Existing host**. Its **New environment** group offers **New container**
-(experimental) and **New sandbox** wherever they have a usable place. Choosing an environment puts its name in the same
+(experimental) wherever it has a usable place. It always offers **New sandbox**, so that a user can find it before
+setting up Tensorlake. The row is tagged **needs setup** once the account has been read and has no API key or no
+readable SSH key (R-DHHS2 says what the launcher then shows). A failed read and a missing snapshot give no tag. Before
+the hosts arrive the menu only says that they are loading (R-BN12N). Choosing an environment puts its name in the same
 picker; choosing an existing host there leaves the new environment.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::new_environments_without_a_usable_place_are_hidden,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::new_sandbox_is_offered_whatever_its_setup,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::new_container_needs_a_usable_container_host,
+test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::only_an_account_read_and_incomplete_tags_new_sandbox,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::new_sandbox_before_setup_keeps_the_draft_and_sends_nothing,
 test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::choosing_a_host_leaves_the_environment, review
 
 ### R-2D97P: New container's fields

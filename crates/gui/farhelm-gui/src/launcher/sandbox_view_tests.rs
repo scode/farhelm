@@ -1,6 +1,6 @@
 //! Tests of New sandbox in the real main view over the helm client's fake: the Tensorlake account the launcher reads as
 //! it opens, the segment it shows, the recipe its segment enters on, its recipes listed with their mark, size and
-//! refusals, the registration note, the footer's words when no recipe can be chosen (New container's too, from the
+//! refusals, the setup line, the footer's words when no recipe can be chosen (New container's too, from the
 //! same window), and "Create a sandbox for this session?": a press asking it, its answers, the setting that skips it,
 //! an edit retiring it, and a quick launch prepared out of sight waiting for the account and coming back to ask it.
 //! R-W2PMD, `CONTRACT/environments-sandbox-sessions.md` and `CONTRACT/keyboard-focus.md`.
@@ -20,24 +20,23 @@ use serde_json::{Value, json};
 
 use super::draft::{LaunchDraft, RunsOn};
 use super::environment_launch_tests::{
-    NEW_HOST, RUN, answer_with, plain_preferences, push_run, window_with_more,
+    NEW_HOST, RUN, answer_with, hold_account_read, plain_preferences, push_run, window_with_more,
+    window_with_only,
 };
 use super::environment_tests::{
     account, built_json, ready_key, recipe_json, sandbox, sandbox_place,
 };
 use super::launch_tests::{command_draft, is_status};
-use super::view_tests::{
-    click_in_body, draft, fixture_hosts, name_of, pick_host_menu_row, shown_refusal,
-};
+use super::view_tests::{self, draft, fixture_hosts, name_of, pick_host_menu_row, shown_refusal};
 use crate::focus::Mark;
 use crate::host_text::tests::{painted_words, paints_isolated};
 use crate::session_list::host_rail::tests::hover_help;
 use crate::session_list::tests::painted;
 use crate::test_support::{self, any_open, focused_id, meta, settle};
+use crate::theme;
 
-/// The registration command the ready key in these tests carries. Its key name holds a zero-width space, which the note
-/// shows escaped and the copy keeps.
-const COMMAND: &str = "tl sbx ssh keys add --name fix\u{200b}ture 'ssh-ed25519 AAAA fixture'";
+/// The registration command the ready key in these tests carries. Settings shows it and the launcher never does.
+const COMMAND: &str = "tl sbx ssh keys add --name fixture 'ssh-ed25519 AAAA fixture'";
 
 /// The pushed catalog: `plain` with no snapshot, then `ready` with one.
 pub(super) fn catalog() -> CollectionState {
@@ -83,25 +82,45 @@ pub(super) fn usable() -> Settings {
     account(true, ready_key(COMMAND))
 }
 
-/// Without an API key none of the account's recipes can launch. The host menu still offers any usable container
-/// host's New container row, while New sandbox is absent.
+/// R-W2PMD, R-X40DV: New sandbox can be chosen before any setup, so that choice must be safe: it loses nothing the user
+/// typed, says why nothing can launch yet, and never starts work that bills. Specified: with no API key, picking the
+/// tagged row chooses `ready`, the built recipe, and keeps the command and the session name; the open Recipe list
+/// disables it for the missing key; and a press is refused with the same words and sends nothing.
 #[gpui::test]
-fn new_sandbox_is_hidden_without_an_api_key(cx: &mut TestAppContext) {
-    let (_helm, cx) = opened(cx, &account(false, ready_key(COMMAND)));
-    click_in_body(cx, "launcher-host");
-    assert!(
-        name_of(cx, "launcher-host-option-New container").is_some(),
-        "the premise: the New environment group is drawn"
-    );
-    assert_eq!(name_of(cx, "launcher-host-option-New sandbox"), None);
+fn new_sandbox_before_setup_keeps_the_draft_and_sends_nothing(cx: &mut TestAppContext) {
+    const KEY: &str = "Save a Tensorlake API key in Settings → Tensorlake";
+    let unset = account(false, SshKeyStatus::NotCreated);
+    let (mut helm, cx) = opened(cx, &unset);
+    test_support::click(cx, "launcher-name");
+    cx.simulate_input("kept");
+    settle(cx);
+    let before = draft(cx);
+    assert_eq!(before.name.value(), "kept", "the premise");
+    pick_host_menu_row(cx, "launcher-host-option-New sandbox");
+    let entered = draft(cx);
+    assert_eq!(entered.target, Some(sandbox("ready")));
+    assert_eq!(entered.name.value(), before.name.value());
+    assert_eq!(entered.command.command, before.command.command);
+    test_support::click(cx, "launcher-recipe");
+    // The row's painted words are cut short, so the whole reason is in its help.
+    let ready = hover_help(cx, "launcher-recipe-option-ready").unwrap_or_default();
+    assert!(ready.contains(KEY), "{ready}");
+    test_support::keys(cx, "escape");
+    test_support::click(cx, "launcher-launch");
+    let sent = answer_with(&mut helm, cx, Some(&unset), |command| {
+        command.method != farhelm_helm_client::Method::Get
+            && !command.path.ends_with("/podman-probe")
+    });
+    assert_eq!(sent, [], "nothing that bills or creates is sent");
+    assert_eq!(shown_refusal(cx), Some(format!("Not launched. {KEY}")));
 }
 
 /// R-X40DV: "an absent or unreadable local Farhelm SSH key, also disables" a recipe; the old switch still entered
 /// New sandbox on the first recipe with a snapshot, so the user sees which key to create rather than an empty choice
 /// (kept by the launcher area on 2026-11-16). Specified: with an API key and no SSH key, New sandbox shows; entering it
 /// chooses `ready`, the first built recipe, over the unbuilt `plain`; Folder is the sandbox's home; a press sends
-/// nothing and says "Create Farhelm's SSH key in Settings → Tensorlake" after "Not launched."; and with no key there is
-/// no registration note.
+/// nothing and says "Create Farhelm's SSH key in Settings → Tensorlake" after "Not launched."; and the setup line says
+/// the same.
 #[gpui::test]
 fn entering_new_sandbox_chooses_the_first_built_recipe_and_names_the_missing_key(
     cx: &mut TestAppContext,
@@ -121,7 +140,10 @@ fn entering_new_sandbox_chooses_the_first_built_recipe_and_names_the_missing_key
         shown_refusal(cx).as_deref(),
         Some("Not launched. Create Farhelm's SSH key in Settings → Tensorlake")
     );
-    assert_eq!(cx.debug_bounds("launcher-registration-note"), None);
+    assert_eq!(
+        name_of(cx, "launcher-setup-words").as_deref(),
+        Some("Create Farhelm's SSH key in Settings → Tensorlake")
+    );
 }
 
 /// The Host picker must show both idle timers and the closing deletion warning even when the user skips the
@@ -248,59 +270,148 @@ fn labeled_recipes_are_chosen_by_name(cx: &mut TestAppContext) {
     assert_eq!(draft(cx).target, Some(sandbox("spare")));
 }
 
-/// R-DHHS2: "Once Farhelm's SSH key exists, New sandbox shows the copyable key-registration command and says Farhelm
-/// cannot check registration." A key that exists but was never registered fails only at launch, minutes later, so the
-/// note is the one place the user learns the step. Specified: in New sandbox with the key made, the note says the old
-/// sentences and names the helm's command shown escaped (it holds a zero-width space) in its command well, and the
-/// well's "Copy registration command" puts the raw command on the clipboard byte for byte; back on Existing host the
-/// note is gone.
+/// How the account read of [`the_setup_line_names_the_first_missing_step`] is answered.
+#[derive(Clone, Debug)]
+enum Read {
+    Out,
+    Fails,
+    Answers(Settings),
+}
+
+/// R-DHHS2: one line leads the user through a sandbox's setup, a step at a time, and goes away once there is nothing
+/// left to say. A key made but never registered fails only at launch, minutes later, and Farhelm cannot check it, so
+/// the reminder is the one place the user learns of that step. It must also not come back for someone who has built a
+/// snapshot, which a catalog that has not arrived would otherwise look like. Specified, in New sandbox: a failed
+/// account read gives its reason, even with no recipes; a missing API key comes before anything about the SSH key; then
+/// a missing or unreadable SSH key, the helm's reason escaped; then, while the catalog lists no snapshot (or no
+/// recipe), the reminder; and nothing with a snapshot, or while the account or the catalog is out or the catalog is
+/// unreadable. What is wrong is in the warning color (R-QXVGM), and the reminder is not. The button is there exactly
+/// with the words, and the registration command never is.
 #[gpui::test]
-fn the_registration_note_shows_and_copies_the_command(cx: &mut TestAppContext) {
-    let (_helm, cx) = opened(cx, &usable());
-    pick_host_menu_row(cx, "launcher-host-option-New sandbox");
-    // The note is the last thing in the body, below the preparation notice, and the body scrolls to it.
-    super::browse_tests::scroll_body(cx, -2_000.);
-    assert_eq!(
-        name_of(cx, "launcher-registration-words").as_deref(),
-        Some(
-            "Register Farhelm's SSH key with Tensorlake before building a snapshot or launching. Farhelm cannot \
-             check account registration."
-        )
-    );
-    let escaped = farhelm_proto::text::escaped(COMMAND);
-    assert_ne!(
-        escaped, COMMAND,
-        "the premise: the command holds a character shown escaped"
-    );
-    assert_eq!(
-        name_of(cx, "launcher-registration-command"),
-        Some(escaped),
-        "shown escaped"
-    );
-    assert_eq!(
-        name_of(cx, "launcher-registration-command-copy").as_deref(),
-        Some("Copy registration command")
-    );
-    test_support::click(cx, "launcher-registration-command-copy");
-    assert_eq!(
-        cx.read_from_clipboard()
-            .and_then(|item| item.text())
-            .as_deref(),
-        Some(COMMAND)
-    );
-    assert!(
-        cx.debug_bounds("launcher-registration-note").is_some(),
-        "the premise: the note is drawn"
-    );
-    pick_host_menu_row(cx, "launcher-host-option-1");
-    assert_eq!(cx.debug_bounds("launcher-registration-note"), None);
+fn the_setup_line_names_the_first_missing_step(cx: &mut TestAppContext) {
+    const REMINDER: &str = "Register Farhelm's SSH key with Tensorlake if you haven't yet. The command is in Settings, \
+                            and Farhelm can't check whether the key is registered.";
+    const API_KEY: &str = "Save a Tensorlake API key in Settings → Tensorlake";
+    const SSH_KEY: &str = "Create Farhelm's SSH key in Settings → Tensorlake";
+    let recipes = |names: &[&str]| {
+        let mut state = catalog();
+        state.meta = meta(names);
+        state
+            .entries
+            .retain(|entry| names.contains(&entry.key.as_str()));
+        Some(state)
+    };
+    let mut unreadable = catalog();
+    unreadable.meta.availability = Availability::Unavailable {
+        error: "the recipes are locked".into(),
+    };
+    let unusable = SshKeyStatus::Unavailable {
+        reason: "disk \u{202e}full".into(),
+    };
+    let (warning, reminder) = (true, false);
+    let refused = |words| Some((words, warning));
+    let cases = [
+        (Read::Out, recipes(&["plain"]), None),
+        (
+            Read::Fails,
+            recipes(&[]),
+            refused("the settings are locked"),
+        ),
+        (
+            Read::Answers(account(false, SshKeyStatus::NotCreated)),
+            recipes(&[]),
+            refused(API_KEY),
+        ),
+        (
+            Read::Answers(account(false, ready_key(COMMAND))),
+            recipes(&["plain", "ready"]),
+            refused(API_KEY),
+        ),
+        (
+            Read::Answers(account(true, SshKeyStatus::NotCreated)),
+            recipes(&["plain", "ready"]),
+            refused(SSH_KEY),
+        ),
+        (
+            Read::Answers(account(true, unusable)),
+            recipes(&["plain"]),
+            refused("Farhelm's local SSH key is unavailable: disk <U+202E>full"),
+        ),
+        (
+            Read::Answers(usable()),
+            recipes(&["plain"]),
+            Some((REMINDER, reminder)),
+        ),
+        (
+            Read::Answers(usable()),
+            recipes(&[]),
+            Some((REMINDER, reminder)),
+        ),
+        (Read::Answers(usable()), recipes(&["plain", "ready"]), None),
+        (Read::Answers(usable()), None, None),
+        (Read::Answers(usable()), Some(unreadable), None),
+    ];
+    for (read, recipes, expected) in cases {
+        let case = format!(
+            "{read:?} with {:?}",
+            recipes.as_ref().map(|state| &state.meta)
+        );
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window_with_only(
+            &mut app,
+            command_draft(),
+            fixture_hosts(&[0, 1, 2]),
+            plain_preferences(),
+            recipes.into_iter().collect(),
+        );
+        match &read {
+            Read::Answers(settings) => {
+                answer_with(&mut helm, cx, Some(settings), |_| false);
+            }
+            Read::Out => {
+                hold_account_read(&mut helm, cx);
+            }
+            Read::Fails => {
+                let read = hold_account_read(&mut helm, cx);
+                helm.reply(read.id, 500, Some(json!("the settings are locked")));
+                settle(cx);
+            }
+        }
+        pick_host_menu_row(cx, "launcher-host-option-New sandbox");
+        assert_eq!(
+            name_of(cx, "launcher-setup-words").as_deref(),
+            expected.map(|(words, _)| words),
+            "{case}"
+        );
+        assert_eq!(
+            name_of(cx, "launcher-open-setup").as_deref(),
+            expected.map(|_| "Open Settings → Tensorlake"),
+            "{case}"
+        );
+        let ink = view_tests::read(cx, |launcher, _, cx| {
+            let palette = theme::palette(cx);
+            launcher.setup_needed(palette, cx).map(|(_, _, ink)| {
+                (
+                    ink == theme::color(palette.warn_bright),
+                    ink == theme::color(palette.fg_1),
+                )
+            })
+        });
+        assert_eq!(
+            ink,
+            expected.map(|(_, warning)| (warning, !warning)),
+            "{case}: the ink"
+        );
+        let shown = painted(&test_support::frame(cx)).join(" ");
+        assert!(!shown.contains("tl sbx"), "{case}: {shown}");
+    }
 }
 
 /// With no recipe in the catalog, entering New sandbox or New container chooses none (an empty name), and the footer
 /// and Launch's name used to say "new  sandbox", with two spaces around the missing recipe, as the old footer did too.
 /// R-84YN8 and R-HD03Q: Launch's accessible name describes the target. With no recipe chosen it names only the
 /// environment, its host when known, and the path.
-/// New sandbox also shows the SSH-key registration note with no recipe chosen, as the old launcher did.
+/// New sandbox also shows its setup line with no recipe chosen (R-DHHS2), and New container has none.
 #[gpui::test]
 fn a_new_environment_without_a_recipe_is_named_without_one(cx: &mut TestAppContext) {
     let empty = CollectionState {
@@ -331,13 +442,13 @@ fn a_new_environment_without_a_recipe_is_named_without_one(cx: &mut TestAppConte
             name_of(cx, "launcher-launch"),
             Some(format!("Launch {words}"))
         );
-        // The old launcher showed the registration note with no recipe chosen too (its check passed for the empty
-        // name), so New sandbox keeps it here; a container has no account to register with.
-        let note = cx.debug_bounds("launcher-registration-note").is_some();
+        // A user who has set nothing up may have no recipe either, so the line can't wait for one. A container has no
+        // account to set up.
+        let line = cx.debug_bounds("launcher-setup-line").is_some();
         assert_eq!(
-            note,
+            line,
             segment == "launcher-host-option-New sandbox",
-            "{segment}: the registration note"
+            "{segment}: the setup line"
         );
     }
 }

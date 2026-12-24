@@ -57,7 +57,8 @@
 //!   harmlessly: its target belonged to that dialog and is never drawn elsewhere, so the later judgement refuses it.
 //! - **Where recovery goes for one frame.** An action that may remove the control holding focus, in a dialog whose rule
 //!   sends focus somewhere other than the closest remaining control, states that from the action with
-//!   [`recover_in_layer_to`]: the launcher's template shortcuts send it to the search box (R-RW94D). Whether the
+//!   [`recover_in_layer_to`]: the launcher's template shortcuts send it to the search box (R-RW94D). So does code
+//!   applying a pushed update that takes such a control away (a finished snapshot build's button). Whether the
 //!   control survived is known only once the next frame is drawn, so the coordinator keeps the preference for that one
 //!   frame: the root view's element arms it while the frame is prepared and queues its end with `window.defer`
 //!   ([`arm_preferred`]), and the recovery GPUI runs in that frame's focus phase, when the frame no longer draws the
@@ -505,7 +506,8 @@ struct Preferred {
     target: WeakFocusHandle,
     /// The topmost layer's container when the preference was asked for: a recovery in any other layer ignores it.
     layer: WeakFocusHandle,
-    /// The mark of the user's action that asked for it: a key or click since leaves recovery its own choice (R-8E0C9).
+    /// The mark of the user's action that asked for it, or one taken as a pushed update was applied: a key or click
+    /// since leaves recovery its own choice (R-8E0C9).
     chosen: Mark,
     /// Whether the frame it speaks for is being drawn: set while that frame is prepared, which also queues the
     /// preference's end once that frame is done ([`arm_preferred`]).
@@ -724,12 +726,13 @@ pub fn focus_in_layer(target: &FocusHandle, chosen: &Mark, window: &mut Window, 
     }
 }
 
-/// Should the user's action just handled remove the control holding focus inside the topmost layer, focus goes to
-/// `target` rather than to the closest remaining control (R-KR9GC's general recovery): the launcher's template shortcut
-/// whose edits retire the focused control sends focus to the launcher's search box this way.
+/// Should the user's action just handled, or the pushed update just applied, remove the control holding focus inside the
+/// topmost layer, focus goes to `target` rather than to the closest remaining control (R-KR9GC's general recovery): the
+/// launcher's template shortcut whose edits retire the focused control sends focus to the launcher's search box this
+/// way. For an update there is no action to answer, so `chosen` is a mark taken as the update is applied (R-RW94D).
 ///
-/// Whether the focused control survives the action is known only once the next frame has drawn its result, and waiting
-/// for a frame is the coordinator's job (R-RW94D), so the caller only states the preference from its action. The
+/// Whether the focused control survives is known only once the next frame has drawn the result, and waiting for a frame
+/// is the coordinator's job (R-RW94D), so the caller only states the preference, from its action or its update. The
 /// coordinator applies it in its own recovery, in the focus phase of the next frame, when that frame no longer draws
 /// the focused control, if the topmost layer is still the one asked in, `target` is drawn inside it, and the user has
 /// not moved on since `chosen` (R-8E0C9: a key or click before that frame leaves recovery's choice). A focused control
@@ -1982,11 +1985,14 @@ pub enum ReturnTo {
 }
 
 /// Return focus where `target` says because a layer closed, `opener` being what held focus when it opened, or recover
-/// if that is gone (the layer manager calls this). [`Closing`] guards the key that closed it. `held_only` limits
-/// suppression to held repeats for a handoff inside the layers, such as Tab out of a caret menu.
+/// if that is gone (the layer manager calls this). `instead` is the control to prefer over recovery's closest one when
+/// the opener is gone, if the layer below named one ([`layers::return_instead_to`]). [`Closing`] guards the key that
+/// closed it. `held_only` limits suppression to held repeats for a handoff inside the layers, such as Tab out of a
+/// caret menu.
 pub(crate) fn return_to(
     target: ReturnTo,
     opener: Option<&WeakFocusHandle>,
+    instead: Option<&WeakFocusHandle>,
     held_only: bool,
     window: &mut Window,
     cx: &mut App,
@@ -2041,10 +2047,20 @@ pub(crate) fn return_to(
     // drawing the focused element to not drawing it, and the frame on screen at the close may already lack it (a row's
     // removal closes its menu after the frame that drew neither), so nothing would report it.
     let opener = opener.filter(|opener| undrawn.as_ref() != Some(opener));
-    match named.or(opener) {
+    let instead = instead
+        .and_then(WeakFocusHandle::upgrade)
+        .filter(|instead| {
+            layers::top_container(window, cx).is_some_and(|top| top.contains(instead, window))
+        });
+    // An opener that is alive but no longer drawn is passed over only when a control was named to take its place. An
+    // ordinary close leaves it to recovery: the frame on screen drew focus in the closing layer, so the next frame
+    // reports the loss, and recovery takes the closest control. Drawn anywhere counts, not only in the topmost layer:
+    // the opener can be a control of an approval card, which is in no layer.
+    let opener = opener.filter(|opener| instead.is_none() || is_drawn(opener, window, cx));
+    match named.or(opener).or_else(|| instead.clone()) {
         // If it is no longer drawn but the frame on screen drew it, GPUI reports the focus as lost on the next frame and
-        // [`recover`] runs then; a control the frame on screen already lacks is never reported, which is why the named
-        // control above must not come back as the opener.
+        // [`recover`] runs then; a control the frame on screen already lacks is not reported when that frame drew no
+        // focus either, which is why the named control above must not come back as the opener.
         Some(place) => {
             // Noted for [`press_was_taken`]: a press that closed the layer did not give focus to `place`.
             if let Some(state) = state(window, cx) {
@@ -2054,6 +2070,11 @@ pub(crate) fn return_to(
                 });
             }
             apply(Move::To(&place), window, cx);
+            // The update that takes `place` away may be applied but not drawn yet when a click closes the layer. The
+            // next frame then loses `place`, and recovery must still go to the control named for that.
+            if let Some(instead) = instead {
+                recover_in_layer_to(&instead, &Mark::take(cx), window, cx);
+            }
         }
         None => recover(window, cx),
     }

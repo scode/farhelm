@@ -138,6 +138,17 @@ pub(crate) fn read<T>(
     })
 }
 
+/// Whether the open launcher's Command tab field holds focus, for tests outside this module. The text inputs share one
+/// focus id, so `focused_id` cannot tell it from the others.
+pub(super) fn command_focused(cx: &mut VisualTestContext) -> bool {
+    read(cx, |launcher, window, cx| {
+        launcher
+            .command
+            .focus_handle(cx)
+            .contains_focused(window, cx)
+    })
+}
+
 /// Whether the open launcher's search box holds focus, for tests outside this module, which cannot reach the box.
 pub(crate) fn search_focused(cx: &mut VisualTestContext) -> bool {
     read(cx, |launcher, window, cx| {
@@ -4069,9 +4080,9 @@ fn home_end_up_and_space_in_the_host_list(cx: &mut TestAppContext) {
     assert!(host_focused(cx), "the premise: the button has focus");
     keys(cx, "end");
     assert_eq!(
-        selected_state(cx, "launcher-host-option-New container"),
+        selected_state(cx, "launcher-host-option-New sandbox"),
         Some(true),
-        "End: the last available environment"
+        "End: the last environment on offer"
     );
     keys(cx, "home");
     assert_eq!(

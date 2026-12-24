@@ -33,7 +33,7 @@
 //! - **Reads.** The model catalog is read when the launcher opens (`GET /api/launch-catalog`), including a quick
 //!   launch's prepared out of sight ([`prepare_unseen`]), and again on Retry after a failed read. A template batch that
 //!   arrives while the read is out waits for it ([`Launcher::apply_batch`]). The Tensorlake account is read beside it
-//!   (`GET /api/tensorlake`, `placement`), for New sandbox's menu row and prerequisites, and a quick launch waits for
+//!   (`GET /api/tensorlake`, `placement`), for New sandbox's menu tag and prerequisites, and a quick launch waits for
 //!   both reads before it applies its templates. The account is read again whenever Settings closes over the launcher
 //!   ([`placement::reread_account`]). Hosts, sessions and the remembered permission are read from the store while
 //!   drawing, and the remembered wrapper prefixes when an agent type is chosen.
@@ -671,6 +671,8 @@ pub(crate) struct Launcher {
     account: Account,
     /// Snapshot builds offered in New sandbox (`recipe_build`).
     recipe_builds: recipe_build::RecipeBuilds,
+    /// The setup line's button (`placement`), where closing Settings returns if it held focus.
+    open_setup: gpui::FocusHandle,
     /// What the last agent-choice edit cleared or refused, said under the agent choices until the next one.
     notice: Option<String>,
     /// Whether the main action was pressed since the draft last changed, which shows the launcher's live refusal
@@ -1071,7 +1073,8 @@ impl Launcher {
             waiting_batches: Vec::new(),
             after_reads: None,
             account: Account::Reading,
-            recipe_builds: recipe_build::RecipeBuilds::new(cx),
+            recipe_builds: recipe_build::RecipeBuilds::new(window, cx),
+            open_setup: cx.focus_handle().tab_stop(true),
             save_panel: None,
             save_refusal: None,
             _fields: fields,
@@ -3017,8 +3020,8 @@ impl Render for Launcher {
                 )
             }))
             .children(self.preparation_note(palette, cx))
+            .children(self.setup_line(palette, cx))
             .children(recipe_builds)
-            .children(self.registration_note(palette))
             .children(self.folder_problem_line(palette, cx));
         let (on_tab, on_tab_enter) = (weak.clone(), weak.clone());
         let tabs = (!self.draft.holds(Field::LaunchKind)).then(|| {

@@ -729,12 +729,12 @@ Tests: 16. Covers: recipe placement explains prerequisites and requires billing 
 
 partly: six of the 16 cases are this area's, and the other ten are the session view's and Hosts'; the session view's are
 recorded in [Sidebar and session view](sidebar-and-session-view.md), under its cases of specs listed in other areas'
-files. Of "recipe placement explains prerequisites and requires billing consent", New sandbox showing once the account
-has an API key, the first recipe with a snapshot chosen on entering it, an unbuilt recipe listed unavailable with "No
-snapshot yet" (and the account's prerequisites before it, in the old order), in
-`launcher::sandbox_view_tests::{new_sandbox_is_hidden_without_an_api_key, entering_new_sandbox_chooses_the_first_built_recipe_and_names_the_missing_key, sandbox_recipes_are_listed_with_their_mark_size_and_refusal, the_registration_note_shows_and_copies_the_command}`
+files. Of "recipe placement explains prerequisites and requires billing consent", New sandbox showing (always, where the
+old launcher waited for an API key: R-W2PMD), the first recipe with a snapshot chosen on entering it, an unbuilt recipe
+listed unavailable with "No snapshot yet" (and the account's prerequisites before it, in the old order), in
+`launcher::sandbox_view_tests::{new_sandbox_before_setup_keeps_the_draft_and_sends_nothing, entering_new_sandbox_chooses_the_first_built_recipe_and_names_the_missing_key, sandbox_recipes_are_listed_with_their_mark_size_and_refusal, the_setup_line_names_the_first_missing_step}`
 and
-`launcher::environment_tests::{a_new_sandbox_is_refused_for_each_missing_prerequisite_in_the_old_order, the_registration_note_needs_a_readable_key}`;
+`launcher::environment_tests::{a_new_sandbox_is_refused_for_each_missing_prerequisite_in_the_old_order, only_an_account_read_and_incomplete_tags_new_sandbox}`;
 its billing question ("Create a sandbox for this session?" with the recipe, its size, the billing words and the
 "Tensorlake pricing" link, focus on Cancel; Cancel sending nothing and keeping the draft; "Create and launch" sending
 one confirmed create with the displayed size on its own route to the Tensorlake account, whose refusal comes back with
@@ -751,8 +751,8 @@ unanswered, as the test below shows. A launch elsewhere can also proceed without
 `hosts::environment_tests::a_launch_elsewhere_does_not_hold_resume`. Deferred: resume before create is a near-term TODO
 item. This covers "an existing-host launch stays nonmodal while its Resume is held" and "Hosts refuses a host's Resume
 and Settings while a launch is waking that host". "Template placement keeps Host editable after leaving an environment"
-is the templates and quick launch area's. The registration note shows with no recipe chosen too, as the old launcher's
-did and R-DHHS2 says ("whether or not a recipe is chosen")
+is the templates and quick launch area's. The setup line, which replaced the old launcher's registration note, shows
+with no recipe chosen too, as the note did (R-DHHS2)
 (`launcher::sandbox_view_tests::a_new_environment_without_a_recipe_is_named_without_one`).
 
 - The create sent to the connected local host with the sandbox Suspend still unanswered:
@@ -1387,9 +1387,10 @@ had a connected host.
 - A new environment with no recipe chosen is named "new sandbox" or "new container on <host>" in the footer and in
   Launch's name; the old launcher named it with a double space where the recipe would be (`new  sandbox`)
   (`launcher::sandbox_view_tests::a_new_environment_without_a_recipe_is_named_without_one`).
-- The sandbox registration note's command sits in the shared command well, boxed with its Copy beside it, as Settings →
-  Tensorlake shows it; the old launcher showed it as inline code with a button beside it
-  (`launcher::sandbox_view_tests::the_registration_note_shows_and_copies_the_command`).
+- New sandbox has one line naming the Tensorlake setup still missing and a button to Settings → Tensorlake (R-DHHS2);
+  the old launcher showed the SSH key's registration command and its Copy there for as long as the key existed
+  (`launcher::sandbox_view_tests::the_setup_line_names_the_first_missing_step`,
+  `launcher::recipe_build_tests::the_setup_button_leads_to_settings_and_gives_focus_back`).
 - A host removed from the registry while New has it chosen stays chosen, and Launch is refused with "Choose a connected
   host before launching", the words any unconnected host gets. The old launcher said the host was no longer registered,
   in a note under its host field, which then stopped showing the removed host.

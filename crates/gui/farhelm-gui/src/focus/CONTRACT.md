@@ -57,7 +57,9 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
 - R-895Y0: Both do nothing once the user has moved on; `focus_in_layer` also refuses once focus left the dialog.
 - R-FZ5CF: A move to a control not drawn yet waits as the window's one pending move until a frame draws it.
 - R-RW94D: Any other focus move drops the pending move, and area code never schedules a focus move on a frame itself
-  (exception in detail); an action may name where recovery goes for one frame, via `focus::recover_in_layer_to`.
+  (exception in detail); an action, or a pushed update that takes a control away, may name where recovery goes for one
+  frame, via `focus::recover_in_layer_to`. For a control under another layer, the update instead uses
+  `layers::return_instead_to`, which holds until that layer closes.
 - R-MGT79: Area code never defers a focus move with `window.defer`; it calls `focus::focus_in_layer` from the action,
   which waits for the frame.
 - R-60DWB: A dialog or menu opened from a button does not focus that button first; closing returns focus to where it was
@@ -187,9 +189,19 @@ with the coordinator's `focus::recover_in_layer_to`; the coordinator, not area c
 recovery in that frame goes to the named control unless the user has moved on since the action (R-8E0C9). The preference
 ends with that frame, and the moves that drop the pending move drop it too.
 
+A pushed update can take a control away with no action of the user's at that moment (a finished snapshot build's button,
+R-X40DV). The code that applies the update then names the target, with a mark taken as it does so: presses made before
+the update don't count as moving on, and a press after it does. If a dialog or menu covers the layer the control was in,
+nothing loses focus yet, so the target is kept with the covering layer instead (`layers::return_instead_to`): closing
+that layer moves focus to the target when the control it would return focus to (R-DK175) is gone, and otherwise returns
+focus as usual.
+
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::a_newer_focus_move_replaces_a_waiting_one,
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::enter_builds_only_on_the_build_button,
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_build_finished_behind_settings_leaves_focus_off_launch,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_waiting_focus_in_layer_survives_recovery_from_a_control_that_vanished,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::recovery_in_the_next_frame_goes_to_the_preferred_control,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::closing_a_dialog_goes_to_the_control_named_for_one_that_went_under_it,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_recovery_preference_speaks_only_for_the_next_frame,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_recovery_preference_is_refused_once_the_user_moved_on,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_recovery_preference_is_dropped_by_a_newer_focus_move,

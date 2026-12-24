@@ -572,8 +572,8 @@ enforced_by: test:crates/farhelm-proto/src/lib.rs::create_environment_has_its_ow
 
 ### R-428V4: Sandbox launch prerequisites
 
-Beyond R-DHHS2 (once Farhelm's SSH key exists, New sandbox shows the copyable registration command and says Farhelm
-cannot check registration): a present local key does not prove that the Tensorlake account registered it.
+Beyond R-DHHS2 (New sandbox links to Settings for registering Farhelm's SSH key, which Farhelm cannot check): a present
+local key does not prove that the Tensorlake account registered it.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_fresh_checkpoint_refuses_missing_or_unreadable_key_before_billing,
@@ -581,8 +581,8 @@ review
 
 ### R-HMWNP: The key-registration remedy
 
-Beyond R-DHHS2 (New sandbox shows the copyable key-registration command): the same remedy answers a public-key refusal
-during the launch itself.
+Beyond R-DHHS2 (New sandbox links to Settings, which holds the key-registration command): the same remedy answers a
+public-key refusal during the launch itself.
 
 enforced_by: review
 

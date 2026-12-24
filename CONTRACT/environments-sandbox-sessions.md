@@ -31,11 +31,14 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   container-only recipe stays unavailable with its reason and no size. For a missing snapshot, a separate Build snapshot
   or Retry action warns about billing, requires the saved API key and readable SSH key, and starts or joins the Settings
   operation only on explicit activation. Show the same progress, failure and Retry, with a path to Recipes when blocked.
-  Never build on implicit submission, change the target or launch on completion. Recipe choices show the optional
-  display label alongside the immutable name. Before new creation, flag a disk smaller than the snapshot and point to
-  Rebuild snapshot.
-- R-DHHS2: Once Farhelm's SSH key exists, New sandbox shows the copyable key-registration command and says Farhelm
-  cannot check registration.
+  Never build on implicit submission, change the target or launch on completion. When a finished build takes its button
+  away, focus goes to the launcher's button to Settings → Recipes, never to Launch, if it was on the build's button or
+  would return there when a dialog or menu over the launcher closes. Recipe choices show the optional display label
+  alongside the immutable name. Before new creation, flag a disk smaller than the snapshot and point to Rebuild
+  snapshot.
+- R-DHHS2: New sandbox says in one line which Tensorlake setup is missing and links to Settings → Tensorlake, which
+  holds the key-registration command. Farhelm cannot check registration, so once the API key and Farhelm's SSH key are
+  there, the line says to register the SSH key until a recipe has a built snapshot.
 - R-8N38Y: A sandbox session launch never starts a missing software snapshot build; Add host keeps its build-if-missing
   behavior.
 - R-HD03Q: The sandbox launch action's accessible name includes "new <recipe> sandbox".
@@ -266,25 +269,38 @@ launcher's own Build snapshot is not offered then, since it only builds a missin
 Leaving the dialog keeps the work running. Refresh readiness without replacing the draft. If another build finished
 first, refresh instead of rebuilding. Check this at admission (R-327ED).
 
+A finished build takes its button away. If the button had focus, focus goes to the launcher's **Open Settings →
+Recipes** button, which stays, so that pressing Enter once more cannot start a sandbox. The same holds when the build
+finishes behind Settings, or behind another dialog or menu over the launcher, and closing that would have returned focus
+to the button.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::sandbox_recipes_are_listed_with_their_mark_size_and_refusal,
 test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::a_container_base_never_lists_sandbox_resources,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::entering_new_sandbox_chooses_the_first_built_recipe_and_names_the_missing_key,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::new_sandbox_before_setup_keeps_the_draft_and_sends_nothing,
 test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::a_new_sandbox_is_refused_for_each_missing_prerequisite_in_the_old_order,
 test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::a_snapshot_too_large_for_the_disk_refuses_a_new_sandbox,
 test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_missing_snapshot_is_built_beside_its_recipe_without_touching_the_draft,
 test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::enter_builds_only_on_the_build_button,
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_build_finished_behind_settings_leaves_focus_off_launch,
 test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_failed_build_offers_retry_and_a_refusal_says_why,
 test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_blocked_build_leads_to_settings_and_notices_the_fix,
 test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::closing_the_launcher_leaves_the_build_running,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_build_of_only_a_missing_snapshot_never_replaces_one
 
-### R-DHHS2: The key registration note
+### R-DHHS2: The Tensorlake setup line
 
-The note shows whether or not a recipe is chosen.
+The line shows whether or not a recipe is chosen. When the account could not be read, it gives that reason. Otherwise it
+names the first thing missing: the API key, then a readable SSH key, then registration. Nothing is called missing before
+the account has been read, and the registration reminder waits for the recipe catalog. A snapshot build connects with
+the key, so a built snapshot shows that the key was registered at that time, not that a key created since is, or that
+another Tensorlake account has it. A launch that Tensorlake refuses for its key names the remedy itself (R-HMWNP).
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_registration_note_shows_and_copies_the_command,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_setup_line_names_the_first_missing_step,
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::the_setup_button_leads_to_settings_and_gives_focus_back,
+test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::only_an_account_read_and_incomplete_tags_new_sandbox,
 review
 
 ### R-8N38Y: Launch never builds

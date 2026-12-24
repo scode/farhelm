@@ -1,7 +1,7 @@
 //! Tests of a launch into a new environment on the draft and its request, with no window: the Runs on edits and their
 //! effects, the folder rules a recipe target skips, the reasons a new container or sandbox cannot launch, the body it
-//! sends, New sandbox's registration note, and when "Create a sandbox for this session?" is asked and in what words.
-//! New sandbox's segment, recipe listing, press and question in the launcher are `sandbox_view_tests`'.
+//! sends, New sandbox's setup words and menu tag, and when "Create a sandbox for this session?" is asked and in what
+//! words. New sandbox's segment, recipe listing, press and question in the launcher are `sandbox_view_tests`'.
 //!
 //! R-W2PMD, `CONTRACT/environments-containers.md` and `CONTRACT/environments-sandbox-sessions.md`; the old app's
 //! `create_form/draft.rs` (`select_target`, `choose_target`), `sandbox_reason` in `create_form.rs` and
@@ -24,7 +24,7 @@ use super::request::{
     Account, CHOOSE_RECIPE, CONTAINER_HOST_UNAVAILABLE, LOADING_ACCOUNT, LOADING_RECIPES, Preview,
     Recipes, SELECT_REPOSITORY, Target,
 };
-use crate::environment_ui::ProviderUi;
+use crate::environment_ui::{LaunchAvailability, ProviderUi};
 use crate::host_text::{HostText, Line};
 
 /// The helm's pinned host-list fixture's first three hosts (`view_tests::fixture_hosts`): host1 (connected, Podman
@@ -869,26 +869,35 @@ fn a_new_sandbox_is_refused_for_each_missing_prerequisite_in_the_old_order() {
     assert_eq!(check(&ready, usable()), None);
 }
 
-/// R-DHHS2: the registration note shows "the copyable key-registration command", so
-/// it needs a key to register; a note naming a command that does not exist would send the user to a dead end. The note
-/// with a made key, and none before the key is created, are `sandbox_view_tests`'. Specified: with Farhelm's key
-/// unreadable, or no account read, there is no note, and a container has none even with a made key.
+/// R-W2PMD, R-DHHS2: New sandbox is listed before its account is set up, so its tag must warn of that, but only once
+/// the account was read. A tag while the read is out, or after it failed, would send a user whose setup is fine to
+/// Settings. A container has no account, so nothing about one may reach it. What the setup line shows is
+/// `sandbox_view_tests`'. Specified: with no API key, no SSH key or an unreadable one, New sandbox is tagged "needs
+/// setup"; with both keys, or with no account to go by, it has no tag; and New container is always tagged
+/// "experimental" and has no setup words.
 #[test]
-fn the_registration_note_needs_a_readable_key() {
-    let tensorlake = ProviderUi(ProviderKind::Tensorlake);
-    let unreadable = account(
-        true,
-        SshKeyStatus::Unavailable {
-            reason: "unreadable".into(),
-        },
-    );
-    assert_eq!(tensorlake.registration_note(Some(&unreadable.into())), None);
-    assert_eq!(tensorlake.registration_note(None), None);
-    let made = account(true, ready_key("tl sbx ssh keys add"));
-    assert_eq!(
-        ProviderUi(ProviderKind::Podman).registration_note(Some(&made.into())),
-        None
-    );
+fn only_an_account_read_and_incomplete_tags_new_sandbox() {
+    let unreadable = SshKeyStatus::Unavailable {
+        reason: "unreadable".into(),
+    };
+    let ready = || ready_key("tl sbx ssh keys add");
+    for (account, tag) in [
+        (None, None),
+        (Some(account(true, ready())), None),
+        (Some(account(false, ready())), Some("needs setup")),
+        (
+            Some(account(true, SshKeyStatus::NotCreated)),
+            Some("needs setup"),
+        ),
+        (Some(account(true, unreadable)), Some("needs setup")),
+    ] {
+        let read = account.clone().map(LaunchAvailability::from);
+        let tag_of = |provider| ProviderUi(provider).launch_offer_tag(read.as_ref());
+        assert_eq!(tag_of(ProviderKind::Tensorlake), tag, "{account:?}");
+        assert_eq!(tag_of(ProviderKind::Podman), Some("experimental"));
+    }
+    assert!(ProviderUi(ProviderKind::Tensorlake).setup_words().is_some());
+    assert_eq!(ProviderUi(ProviderKind::Podman).setup_words(), None);
 }
 
 /// New sandbox still lists a container-only base with its mark and reason. Even a saved

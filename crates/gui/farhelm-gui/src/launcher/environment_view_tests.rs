@@ -8,15 +8,18 @@
 //! and its answering helper are the launch tests' (`environment_launch_tests`).
 
 use farhelm_helm_client::fake::FakeHelm;
+use farhelm_proto::tensorlake::SshKeyStatus;
 use farhelm_proto::ui_channel::{
     Availability, Collection, CollectionChanges, CollectionState, HostView, KeyedEntry, Preferences,
 };
 use farhelm_proto::{LaunchHarness, LaunchTarget, Place, RecipePlaceView};
 use gpui::TestAppContext;
+use serde_json::json;
 
 use super::environment_launch_tests::{
-    answer_except, plain_preferences, window_with, window_with_more,
+    answer_except, answer_with, hold_account_read, plain_preferences, window_with, window_with_more,
 };
+use super::environment_tests::{account, ready_key};
 use super::folder_default_tests::edit_draft;
 use super::launch_tests::command_draft;
 use super::recents_view_tests::{answer_history, chosen, history, launched};
@@ -40,44 +43,94 @@ fn window(
     )
 }
 
-/// A new-environment offer needs a usable place. With host1's Podman usable, the picker shows New container after
-/// existing hosts, and omits New sandbox while the account read is still out.
+/// R-W2PMD: New sandbox is always in the menu once the hosts are, because a user who has never set up Tensorlake would
+/// not learn from a missing row that the launcher can start a sandbox. The tag warns before the pick, and only of what
+/// a read showed. Specified: the row is there and untagged while the account is being read, after that read failed, and
+/// with both keys though no recipe has a snapshot; it reads "New sandbox · needs setup" with no API key or no SSH key;
+/// and an empty catalog changes nothing.
 #[gpui::test]
-fn new_environments_without_a_usable_place_are_hidden(cx: &mut TestAppContext) {
-    let (_helm, cx) = window(cx);
-    click_in_body(cx, "launcher-host");
+fn new_sandbox_is_offered_whatever_its_setup(cx: &mut TestAppContext) {
+    const OUT: &str = "the read is out";
+    const FAILED: &str = "the read failed";
+    let keyless = account(false, SshKeyStatus::NotCreated);
+    let no_ssh_key = account(true, SshKeyStatus::NotCreated);
+    let ready = account(true, ready_key("tl sbx ssh keys add"));
+    let no_recipes = CollectionState {
+        collection: Collection::Recipes,
+        meta: crate::test_support::meta(&[]),
+        entries: Vec::new(),
+    };
+    for (answer, tagged) in [
+        (Err(OUT), false),
+        (Err(FAILED), false),
+        (Ok(&ready), false),
+        (Ok(&keyless), true),
+        (Ok(&no_ssh_key), true),
+    ] {
+        for recipes in [Vec::new(), vec![no_recipes.clone()]] {
+            let mut app = cx.new_app();
+            let hosts = fixture_hosts(&[0, 1, 2]);
+            let (mut helm, cx) = window_with_more(
+                &mut app,
+                command_draft(),
+                hosts,
+                plain_preferences(),
+                recipes,
+            );
+            if answer.is_ok() {
+                answer_with(&mut helm, cx, answer.ok(), |_| false);
+            } else {
+                let read = hold_account_read(&mut helm, cx);
+                if answer == Err(FAILED) {
+                    helm.reply(read.id, 500, Some(json!("the settings are locked")));
+                    test_support::settle(cx);
+                }
+            }
+            click_in_body(cx, "launcher-host");
+            assert_eq!(
+                name_of(cx, "launcher-host-new").as_deref(),
+                Some("New environment")
+            );
+            let expected = if tagged {
+                "New sandbox · needs setup"
+            } else {
+                "New sandbox"
+            };
+            assert_eq!(
+                name_of(cx, "launcher-host-option-New sandbox").as_deref(),
+                Some(expected),
+                "{answer:?}"
+            );
+        }
+    }
+}
+
+/// R-W2PMD: New container needs a host whose Podman is usable, since without one there is nowhere to make a container.
+/// It keeps that rule although New sandbox is always listed. Specified: with host1's Podman usable, the menu lists the
+/// existing hosts and then "New container · experimental" under New environment; on a fleet with no usable container
+/// host, New environment has New sandbox alone.
+#[gpui::test]
+fn new_container_needs_a_usable_container_host(cx: &mut TestAppContext) {
+    let mut app = cx.new_app();
+    let (_helm, usable) = window(&mut app);
+    click_in_body(usable, "launcher-host");
     assert_eq!(
-        name_of(cx, "launcher-host-existing").as_deref(),
+        name_of(usable, "launcher-host-existing").as_deref(),
         Some("Existing host")
     );
     assert_eq!(
-        name_of(cx, "launcher-host-new").as_deref(),
-        Some("New environment")
-    );
-    assert_eq!(
-        name_of(cx, "launcher-host-option-New container").as_deref(),
+        name_of(usable, "launcher-host-option-New container").as_deref(),
         Some("New container · experimental")
     );
-    assert_eq!(name_of(cx, "launcher-host-option-New sandbox"), None);
-}
-
-/// A fleet without a usable container host or account offers only its existing hosts. An empty New environment group
-/// would misleadingly suggest that a launch could provision something there.
-#[gpui::test]
-fn the_environment_group_is_hidden_when_only_existing_hosts_remain(cx: &mut TestAppContext) {
     let hosts = fixture_hosts(&[1]);
     let (_helm, cx) = window_with(cx, command_draft(), hosts, plain_preferences());
-    assert!(
-        name_of(cx, "launcher-destination-Folder").is_some(),
-        "the premise: the launcher is drawn"
-    );
     click_in_body(cx, "launcher-host");
     assert!(
         name_of(cx, "launcher-host-option-2").is_some(),
         "existing hosts are offered"
     );
-    assert_eq!(name_of(cx, "launcher-host-new"), None);
     assert_eq!(name_of(cx, "launcher-host-option-New container"), None);
+    assert!(name_of(cx, "launcher-host-option-New sandbox").is_some());
 }
 
 /// R-2D97P: New container "shows Recipe and Container host, defaulting to the last usable container host used"; "Hosts

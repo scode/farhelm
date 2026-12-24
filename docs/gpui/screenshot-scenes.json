@@ -3706,6 +3706,11 @@
       "reference": null
     },
     {
+      "golden": "launcher-new-sandbox-setup",
+      "title": "New sandbox before Tensorlake is set up, saying which setup is missing with a button to Settings",
+      "reference": null
+    },
+    {
       "golden": "launcher-checkout-on-unverified-host",
       "title": "Managed checkout on a suspended sandbox whose identity is missing, explaining why it cannot allocate a checkout",
       "reference": null
