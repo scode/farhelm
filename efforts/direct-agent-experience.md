@@ -1105,6 +1105,180 @@ Rendering a single conversation should not consume that much CPU. Keep this insi
 architectural fix for direct-agent conversation redraws (covering both long plain transcripts and large tables, while
 preserving screen-reader accessibility rather than dropping it behind a naive cache wrapper).
 
+#### Render only the rows in reach
+
+**Decision for planning, 2026-12-24.** A spinner tick above the editor shouldn't build thousands of rows of old output.
+Scrolling into the middle of a table should cost about the same whether the table has 200 rows or 2,000. Keep every
+retained row available for reading, selection, copying, keyboard navigation and assistive technology. No change to what
+fits in history, what counts as a new line, the 4 Hz pulse, the transcript's appearance or the harness. Leave the
+separate desktop idle CPU and fleet work alone.
+
+Plan this in the same sitting as [adaptive sizing](#adaptive-table-widths). Give rendering its own plan after sizing and
+[the compact prompt](#bottom-aligned-conversation-and-compact-prompt)
+([#6101](https://github.com/scode/farhelm/pull/6101/changes)) where still outstanding. All three touch the geometry used
+to hold the reader in place. Take the leading gap from the actual layout once. Keep the offset recorder after GPUI's
+clamp and the half-pixel jitter guard. Keep one TODO through the last comparison. Split the work into the reviewable
+changes below. Each must leave a working pane.
+
+**Evidence and limits.** The second Linux experiment on b91e3dd7 used a GPUI test window, real text, a 320 px pane
+height and four columns at 168 cells. For 9, 40, 200 and 2,000 rows the median warm redraw took about 5, 20, 76 and 997
+ms. Forcing different widths took 11, 42, 171 and 1,991 ms. The latter ran the table layout twice while the former ran
+it once. The cached sizing step took 0.06 to 0.07 ms per pass. Appending one row to tables starting at 9, 40 and 200
+rows took about 8, 23 and 86 ms with stable widths and 17, 43 and 175 ms with changed widths. These include settling the
+test window and checking it. The GUI crate was unoptimized and the dependencies at opt-level 1. Don't compare those
+numbers to a release or infer GPU time from them.
+
+A separate geometry prototype compared a prefix sum index against a full walk for 5,000 seeded fractional viewport
+queries with height changes, appends, front trims and a changing pinned inset. Also check exact edges, an empty document
+and a row taller than the viewport. With a 720 px viewport and one viewport of extra rows on either side, 1,001
+positions in each of 200, 2,000 and 8,000 rows needed at most 41 body rows (repeat five at 24.5 px then four at 98.5
+px). At 18.5 px per plain line the peak was 118. These are counts with known heights. They say nothing about shaping
+cost, GPUI rounding or the accessibility tree. A jump to the opposite end can miss the entire previous range even with
+that much extra room.
+
+##### 1. Establish the comparison and separate the work
+
+Use a fake session and the existing real-text GUI harness in `direct_agent/tests`. Keep the current full walk available
+to tests as a reference. Compare identical events, window sizes, font, scale, build, accessibility state and initial
+scroll positions. Capture a reference trace before changing behavior. Add test-only counters to the paths below. Count
+per presented update as well as per pass, including any follow-up frames. A test that only reads a driver frame can
+itself cause a redraw. Sample counters before inspection.
+
+- On a generation change `DirectAgentView::refresh_rows` calls `Transcript::layout`, compares the old rows and reuses
+  sentences at unchanged indices. Count source items visited, reply bytes parsed, rows compared, new sentences and table
+  measurements. A long streaming reply can be one item. Test it separately from many small replies. A closed group must
+  continue to cost just its heading in row layout.
+- Even on an unchanged generation `render` walks the cache for times, elements and link probes. `table_grids` visits
+  tables, `table` constructs the entire body, `TableBlock` lays out, prepaints and paints every child, and
+  `RowPlaces::read` rebuilds every interval from frame-local layout IDs. Count each stage, text shaping, cells, probes,
+  semantic nodes, focus handles, retained bytes and invalidations. Include `Links` scans, `SinceDraw` survival and the
+  work to update scroll bounds. Check both pulse-only and sidebar-driven frames.
+- Run real pulse, age rollover, typing, pointer hover, scrolling, steady-width append and width-change traces. Don't
+  rely on forced refresh alone. Hiding the dots leaves sidebar redraw, scrolling and appends. Splitting out a spinner
+  entity alone won't fix those. Don't introduce a new timer or use GPUI view replay. See `src/cache.rs`, R-KDK16 and
+  R-SQRTQ. Replay can lose roles, focus and actions, stale ages and help bounds.
+
+##### 2. Make geometry independent of mounted elements
+
+Start in shadow mode with all rows still present. Keep `RowCache` as the complete logical document. Track exact vertical
+extents separately, including gaps, the distance to the next row, table tools, heading, body, rail, notices, local lines
+and any top space in a short conversation. Account for each once. Keep offsets relative to the unscrolled origin.
+Determine the first row whose bottom is strictly below the query and stop before a row starting at the bottom edge.
+Check the result against today's `RowPlaces` on the same frame.
+
+- Use compact runs of prose and one block per table with its own body index. Start with vectors of cumulative heights
+  and binary search. Append incrementally, replace a changed suffix, rebuild on rare structural edits. If frequent edits
+  above the viewport make suffix repair dominant, use a prefix sum tree with point updates as in the prototype. Keep row
+  lookup by logical index. Never retain a GPUI layout ID between frames. Keep fractional positions, avoid per-row
+  rounding and compare at fractional display scales.
+- Seed exact advances from actual laid-out rows. For cold open, unknown room, global font or width change, or invalid
+  geometry, allow the existing full measurement path. Scope a column change to the affected table. Measure new or
+  changed rows in flow, recording explicit logical indices and spans of omitted rows. Reuse old heights only for
+  matching content, occurrence, layout inputs and widths. Keep previous and next geometry distinct until the frame
+  commits. Discard abandoned layouts. Never show a blank placeholder while measuring.
+- Include effective text width, font metrics, scale, wrap style, folds, open destinations, quote indentation, timing
+  gutter width and row spacing in invalidation. A clock can change the number of digits and cause a wrap. Index the rows
+  with changing clocks and their next transitions when building the document. Preserve the shared clock subscription and
+  visible ages even when most of those rows are absent. A pan, highlight or pulse alone changes no height. Retire
+  per-occurrence state on trim, replacement, snapshot, clear and teardown. Reused indices, equal lengths and identical
+  table text are insufficient evidence of identity.
+- Keep `follow_tail`, `SinceDraw::survivor` and the prepaint correction before the scroller as the owners of following
+  and anchoring (R-Q76YA). Preserve the old readable row and pixel inset below the pinned heading, substituting the
+  surviving heading on collapse. Apply the heading delta once. Don't mistake correction for user scrolling. Preserve the
+  inspection exception, trim marker, snapshot rebase and pending delimiter rules. Compare exact offsets, maximum and
+  pill count through short-to-overflow transitions in both directions.
+
+##### 3. Limit table body work, then apply the same rule to prose
+
+Keep the single tracked vertical scroller, keyboard region and definite height chain (R-5BHQ2). A GPUI list with each
+table as one item would still construct a whole tall table when only its middle is visible. A second vertical scroller
+inside a table breaks wheel and page behavior. Use the same row constructors for the full and reduced paths.
+
+1. First keep the real table shell, tools, focus handles, heading and rail at their full logical positions. Represent
+   contiguous offscreen body spans by their exact combined height with no hitbox, semantics or focus. Build actual rows
+   for the viewport plus at most one viewport above and below to start. Keep sparse data sparse. Preserve row indices,
+   striping and one heading. Reuse the existing push-off, quarter-height cutoff, masking and scrollbar calculations
+   against the entire block. A table wholly above the pane needs no body elements. Keep its widths and pan offset. No
+   horizontal virtualization in this change.
+2. Choose the range for the current scroll target including tail jumps, focus reveal and anchor correction. Probe Home,
+   End, thumb jumps and large wheel deltas first. If the target cannot be known before layout, use full traversal on
+   uncertain frames. For large jumps that escape during prepaint, use a body element of known height that realizes the
+   intersecting rows at their final absolute positions in that same pass. See GPUI's `list.rs` use of `layout_as_root`
+   and `prepaint_at`. Verify inherited style, IDs, mask and offsets. Don't depend on yesterday's viewport plus overscan
+   or schedule a second frame to fill a hole. Prove same-frame coverage before enabling omission. If the late path
+   cannot safely construct the controls, retain full layout for that operation and record its frequency.
+3. Extend the verified mechanism to runs of ordinary rows, including open drawers, long replies and code. Keep actual
+   Tab stops mounted in order, including Copy table before its pan stop and Transcript after the controls (R-7Q1B1).
+   Keep the focused element and outstanding reveals reachable. Measure many small tables separately since retaining one
+   shell per table still costs work. Never drop the editor, new-lines pill, question, approval, queued prompt or voice
+   controls into the row window.
+4. Decouple iteration from `row_links.len()`. Replace dense frame probes with a sparse index keyed by current logical
+   row and occurrence. Audit `Links::drawn`, `row_drawn`, hover scans, press/release, deferred file checks and
+   disclosure placement. Keep complete targets in the model. Publish only current, clipped hit geometry. A stale
+   callback must match both the drawn occurrence and the current target. Withdraw a lost hover or press, block clicks
+   through the pinned heading and require pointer motion after reflow. No file check because a row merely entered
+   overscan. Select and copy by logical range through unmounted rows, preserving the existing invalidation rules,
+   metadata and hidden destinations (R-NZ6AQ, R-NFHM0, R-Z6HX9).
+
+##### 4. Preserve offscreen reading from the first change
+
+Test this before step 3 ships. R-PW8TS requires every value in reading order, even outside the view. GPUI rebuilds the
+accessibility tree each active frame. `A11ySubtreeBuilder::push_child` adds leaves. It doesn't supply an arbitrary
+nested table with actions. The screen reader must never have to scroll to discover a row.
+
+- Keep full rendering whenever `Window::is_a11y_active()` is true initially or becomes true. Check it each frame,
+  including the activation redraw. Don't substitute `is_a11y_enabled()`. Force and exercise both paths in the harness,
+  including a late activation with the middle of a table visible. Compare the first delivered active tree with full
+  rendering, then again after pulse, pan, focus, reflow and hiding the view. Verify reading order, role, row and column
+  indices, empty values, titled cells, one header, names, actions and focus. Include an open destination and an inert
+  surface. Check actual platform activation on Linux and macOS. Don't disable accessibility in production or rely solely
+  on a driver that always activates it.
+- Check the agent bridge independently. `test_support::frame` turns on `Window::driver_enabled()` for the rest of that
+  window and requests another draw. Preserve full driver inspection where needed. Use separate windows and counters to
+  prove the ordinary path ran, and exercise the reduced path with driver capture under a test-only override for visible
+  output comparisons. Check late accessibility with `simulate_accessibility_activation` and the actual tree, not just
+  driver labels.
+- Measure active cost separately. Try lightweight offscreen rows at their measured bounds using the same stable element
+  IDs, roles and names, omitting probes and visual text layout only where action and focus behavior are proven
+  equivalent. Keep real controls where needed. Reject duplicate trees, identity changes when scrolled into view or any
+  missing action. If parity isn't demonstrated, retain the full active path and report its cost. An upstream
+  accessibility change or a weaker reading contract needs a separate decision.
+
+##### 5. Check streaming and decide what remains
+
+Keep the stable-generation path free of full row walks, including allocation of empty probes and positions. Measure the
+changed-generation path separately. If unchanged history still dominates typical appends, reuse sealed reply fragments
+and their positions, retaining the open Markdown block and its parsing context. Reparse from the earliest affected
+boundary, including the line before a possible delimiter and any open fence, quote or regrouped work. Leave the full
+rebuild for ambiguous edits, trim, loss and snapshots. Compare every prefix against full `Transcript::layout` before
+enabling incremental reuse. Never change grouping or selection semantics to make reuse easier. Keep a larger incremental
+Markdown rewrite conditional on measured need.
+
+**Acceptance and handoff.** Use reference and candidate on the same build settings and fixtures. Keep only the reference
+needed by tests and safe fallback. No production switch. Report median and p95 update time, main-thread CPU, peak memory
+and counts by phase. Separate first attach, warm changes, resize, final table settlement and reconnect. Repeat after
+scrolling the large table entirely away. Record active accessibility separately.
+
+- Cover 400 and 8,000 plain entries, a single long reply, 40, 200 and 2,000 four-column rows, 512 headings over 2,000
+  one-cell rows, many small tables, two tall tables separated by prose, and one enormous wrapped cell. Include the
+  adaptive sizing example, a late wide glyph, folds, trims, repeated snapshots and a hidden session receiving events. A
+  giant cell can still dominate one frame. Don't silently clip it or allocate missing cells.
+- With stable metrics and inactive accessibility, require warm pulse and ordinary scroll to build at most the viewport,
+  bounded overscan and enumerated controls or dirty rows. Assert this with counters, including zero body builds for a
+  distant table. No unchanged source parsing on a pulse. Appending a fitting row must not rebuild all prior visual rows.
+  Verify bounded retained state after repeated traversal and trim. Aim for at least a fivefold reduction on the
+  2,000-row warm case and no material regression on short replies. Investigate misses before expanding scope. Keep
+  wall-clock targets out of CI.
+- Run the existing direct-agent table, work, link, selection, keyboard, timing and follow tests. Compare randomized
+  traces to the full path, including jumps during a width change, reverse page travel, fractional scales, rapid typing,
+  opening a group while following, disclosure under a resting pointer and loss during selection. Require identical
+  visible content, copy bytes, logical counts, hit targets, tab sequence and focus. Check anchor drift within one
+  physical pixel without accumulation. Record continuous scrolling through both tables and compare frames at the
+  boundaries. Preserve the current test oracles for offscreen semantics.
+- If cold remeasurement, active accessibility, many shells or very large single rows still dominate, report each
+  separately with evidence and propose the next increment here. Don't quietly trade them for approximate scroll extent,
+  shorter retention or reduced functionality. Update the owning specs and evidence with each step.
+
 ### How to judge the result
 
 For the original layout, save fixed reference frames from Prompt, Thinking, Approval, Voice + approval, Failure, Edit

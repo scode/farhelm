@@ -50,6 +50,11 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   streaming while typing, reading earlier work and returning from a question. Effort:
   `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-compact-prompt.md`.
 
+- **Keep long conversations and tables responsive in the Farhelm interface.** Follow the
+  [rendering brief](efforts/direct-agent-experience.md#render-only-the-rows-in-reach). Limit repeated layout and drawing
+  to the rows in reach. Preserve offscreen reading, keyboard access, selection, copying and scroll position. Measure
+  streaming separately from redraws. Effort: `efforts/direct-agent-experience.md`.
+
 ## Plan follow-ups
 
 - **Migrate Antigravity (ACP) system instructions to standard ACP `systemPrompt` once Antigravity supports it.** Gated
