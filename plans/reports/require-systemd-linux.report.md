@@ -133,3 +133,121 @@ Whatever those edits touched was tested again, as noted.
   instead of "there", the one for a damaged session ID no longer mentions scopes, and the host setup refusal reads more
   naturally. Their tests passed again (217, runs `4be9be11-74e4-4fda-8453-ccaa3a3bc57d` and
   `4099ef1e-345f-449c-bbda-60545ff02279`).
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. While it was being built and waiting to land, main gained the finished work of two
+other plans, some newly written plans, and some changes to the agents' own tooling. One plan adds buttons that take you
+from a message to the setting it is about (#6089, #6093, #6094, #6095). The other changes which host a recipe is started
+on, and what Farhelm says when it can't be (#6091, #6092). It also touches the code that sets up hosts, near the message
+this plan rewords. The two don't get in each other's way: the reworded message appears exactly as this plan wrote it,
+and the tests of host setup pass with both in.
+
+The test results in the report are from before those changes came in. The ones under Checks below are from after.
+
+#### The landing's review
+
+Three reviewers shared the written rules between them, checked the rebased plan and read its code and tests for bugs.
+They found no bug, and nothing in the rules that needs you. The rules that you approved on 2026-12-23 landed with the
+wording you approved. The reviewers worked by reading and ran no tests.
+
+They looked specifically for a way that Delete could report success while a process in a recorded scope is still
+running, that a retried request could start a second agent, or that a Restart could stop the agent and then be refused.
+The only one they found is the one you accepted: the manager dies in the moments after Restart's check.
+
+The landing fixed four small texts and no code. I checked them myself and didn't have them reviewed again:
+
+- One line in the list of checks for agents was too long for the formatter, so the report's statement that the
+  formatting checks pass was not quite right.
+- Three entries in the review feedback queue described the old behavior. The one about sessions from before a reboot now
+  covers only deleting and stopping them, because this plan refuses their Restart on purpose. The one about a failed
+  start of a direct agent now names only Macs, not Linux machines without scopes. The one about cleanup tests that would
+  pass even if only the agent were ended no longer says that one of them runs with scopes on. It is a separate entry
+  from the executor's one on two weak cleanup tests, below.
+
+#### Things to know
+
+- **On a host whose manager stays silent, a session can't be deleted at all until the manager answers**, not even one
+  that never had a scope. The report says that Delete can be tried again a minute later, but each try is refused again
+  while the silence lasts. This follows from your decision of 2026-12-23. Before, a session without a scope could still
+  be deleted there.
+- **Other requests can wait on a silent manager too.** While a new session waits up to 15 seconds for the manager, some
+  other requests on the same host, such as deleting or restarting another session, can queue behind it. Several new
+  sessions at once wait one after the other. Terminals, statuses and the session list don't wait. The plan accepted that
+  new sessions wait for each other. It didn't mention the other requests. A reviewer pointed them out, and I landed the
+  plan as it is because each check ends after at most 15 seconds.
+
+#### Leftovers
+
+- **A session from before a reboot that has a scope on record can't be deleted while the manager is broken**, although
+  the reboot has certainly ended its processes. This is an older problem in the review feedback queue. I left it because
+  the plan doesn't set out to fix it, and nobody has shown a real setup that gets there.
+- **Only reading the code, and the executor's one search of a release-profile build of the first PR (#6096), show that
+  shipped programs don't contain the switch that turns scopes off.** No automatic test checks it. A reviewer suggested
+  adding one to the release script's checks. I left that out because it changes how releases are checked, which this
+  plan doesn't cover.
+
+The executor's leftovers still stand:
+
+- What the process scan still has to do on Linux is an open entry in `TODO.md`. It needs a product decision.
+- Two weak cleanup tests stay in the review feedback queue, because fixing them is outside the plan.
+- Two pages of the user docs are out of date until the next docs refresh, because code changes may not edit them. A note
+  lists both.
+- Nothing was tried on a Mac, because none was available, or in a Tensorlake sandbox, because a launch there costs money
+  and the plan left that to you. The landing tried neither.
+
+#### Checks
+
+Checks run now, on Linux, on the rebased plan (commit b9a3895e). The landing's fixes came after them and changed only
+documents. The tests ran on two machines: the test worker (Linux on arm64) and an x86_64 cloud machine with a working
+systemd user manager.
+
+On the test worker:
+
+- All unit tests of the messages between the helm and a host, the helm, the supervisor, the `farhelm` command and the
+  test stand-ins,
+  `cargo nextest run --locked -p farhelm-proto -p farhelm-helm -p farhelm-helm-client -p farhelm-supervisor -p farhelm-fixtures -p farhelm --lib --bins`;
+  5367 passed, and the 15 others are ignored by design (run 8f2c7c40-91b4-4825-8b10-95ac0b6a7e8c). Three of the 5367
+  found no built `farhelm` program there and checked nothing. They ran on the cloud machine instead.
+- The tests of the `farhelm spawn` and `farhelm agent` commands,
+  `cargo nextest run --locked -p farhelm --test spawn_cli --test agent_cli`; 70 passed (run
+  474cf3c7-5f91-422c-a419-1ee5b06c338b).
+- All unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`; 5205 passed, and the 4 others
+  are ignored by design (run 49093385-86c2-4269-9cfe-ed61ecc3ab3f). The tests of the app's package,
+  `cargo nextest run --locked -p farhelm-desktop`; 189 passed (run a5dc5022-6f9b-4f20-951a-9e387050ca39).
+- The desktop app's end-to-end tests, `scripts/test-worker/test-worker.sh gui smoke lifecycle`. The smoke test passed,
+  with one step skipped because the worker has no clipboard (run b2ff8387-65c1-49ef-b74c-6343c6293bea). Every step of
+  the lifecycle test passed (run 047527ca-28da-472f-863b-edb59b17d250).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+
+On the cloud machine:
+
+- The whole end-to-end suite, `cargo nextest run --locked -p farhelm --test e2e`; 654 passed, and the 113 others are
+  ignored by design (run 3acd00f4-c7f8-44fc-bd02-9d3585cbb5f8). That includes the test with real containers. One test
+  skipped its zsh part, because zsh isn't installed there. The report's total of 973 is higher because that run also
+  included the other tests of the `farhelm` package, which are listed separately here.
+- The ignored test of real Podman containers inside scopes,
+  `cargo nextest run --locked -p farhelm --test e2e --run-ignored only -E 'test(/^scoped_podman_real::/)'`; it passed
+  (run 10f84d57-68f7-44e1-971e-db651d7cd9f3).
+- The other 14 test programs of the `farhelm` package; 91 passed (run 8eb898c0-a6a5-4931-bacc-5b5c7b4839a2).
+- The three tests that checked nothing on the worker: uninstalling while a terminal is running (run
+  c46e0b97-3924-417d-bf37-9a459f4d11bf), and installing and updating Farhelm on a host over SSH and on the same machine
+  (run 06d83bd2-2c4d-4308-b425-9a0b35c5f7af). All passed.
+
+On the development machine, these passed: `cargo fmt --all --check`, `python3 -B scripts/spec-for check`,
+`python -B scripts/check-test-sleeps.py` with the isolated interpreter, `python3 releasing/check-changelog.py format`,
+`python3 -B scripts/todo-picker.py check`, `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`
+and `python3 -B scripts/test-gui-agent.py`. Three of them ran again after the landing's fixes: the checks of the rules,
+of `TODO.md` and of the agents' instructions. `dprint check` (Markdown formatting) passes on the documents the plan
+changes, except for `.agents/validation.md`, where it still reports lines that main already had.
+
+Skipped:
+
+- The desktop app's reference pictures. The plan doesn't change how the app draws anything.
+- Anything on a Mac, because none was available, or in a Tensorlake sandbox, because a launch there costs money and the
+  plan left that to you.
+- A real CentOS host. The plan doesn't change the installer.
+- On-demand CI. Landing does not require it.
