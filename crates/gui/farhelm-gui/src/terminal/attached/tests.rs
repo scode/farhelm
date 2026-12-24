@@ -4839,7 +4839,35 @@ fn an_address_inside_a_forbidden_scheme_opens_only_the_address(cx: &mut TestAppC
 
 // ---- A program's hyperlinks ----------------------------------------------------------------------------------------
 
+/// The refusal of a click on a link whose panel is too large for the window. Written out here, like [`NOT_SHOWN`], so a
+/// change to what the user is told to do has to be made on purpose (R-7RPY1).
+const TOO_LARGE: &str =
+    "Can't open link: the full link preview isn't visible. Enlarge the window and hover again.";
+
+/// The refusal of a click made before the link's panel had been on screen in full, or with no panel open.
+const NOT_SHOWN: &str = "Can't open link: the link preview wasn't fully shown when you clicked. Move the pointer away and hover again.";
+
 impl Harness<'_> {
+    /// Click at `on`, where a click was just refused, without moving the pointer: the press puts the earlier explanation
+    /// away, and the click opens nothing and is refused with `words`.
+    fn assert_repeat_click_refused(&mut self, on: Point<Pixels>, words: &str) {
+        let opened = self.cx.opened_url();
+        let shown = |h: &mut Self| test_support::label(h.cx, "terminal-link-refusal");
+        assert!(shown(self).is_some(), "the premise: a click was refused");
+        self.cx
+            .simulate_mouse_down(on, MouseButton::Left, Modifiers::none());
+        assert_eq!(shown(self), None, "the press clears the explanation");
+        self.cx
+            .simulate_mouse_up(on, MouseButton::Left, Modifiers::none());
+        settle(self.cx);
+        assert_eq!(shown(self).as_deref(), Some(words));
+        assert_eq!(
+            self.cx.opened_url(),
+            opened,
+            "the repeat click opens nothing"
+        );
+    }
+
     /// Attach a screen whose first row is `text`, all of it a program's hyperlink (OSC 8) to `uri`.
     fn attach_hyperlink(&mut self, text: &str, uri: &str) {
         self.attach_rows(
@@ -5160,8 +5188,9 @@ fn adjacent_and_pass_through_popovers_do_not_refuse_a_link(cx: &mut TestAppConte
 ///
 /// Specified: with every row a hyperlink to one long address and a sequence armed, its pill overlapping the display of
 /// the lowest row above the pill, a click on that row ends the sequence, opens nothing and is refused with the
-/// "covered" explanation. Moving to another cell of the link opens its display again with no pill over it, and a click
-/// there opens the address.
+/// "covered" explanation. The link is then held back with no display open and no pill, so a second click without moving
+/// says to hover again, not to enlarge a window the display fits (R-7RPY1). Moving to another cell of the link opens its
+/// display again with no pill over it, and a click there opens the address.
 #[gpui::test]
 fn a_sequence_pill_over_a_link_display_refuses_the_click(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -5201,6 +5230,7 @@ fn a_sequence_pill_over_a_link_display_refuses_the_click(cx: &mut TestAppContext
         Some(Hidden::Covered.link_words()),
         "and says why"
     );
+    h.assert_repeat_click_refused(on, NOT_SHOWN);
 
     // The control: the same link's display with no pill over it lets the click through, so the refusal came from the
     // pill.
@@ -5738,7 +5768,8 @@ fn a_long_destination_is_shown_in_full_and_a_click_opens_it(cx: &mut TestAppCont
 /// 520 by 300 pixels, a hyperlink labelled `click here` to a short destination, rested on, shows its display, and a
 /// click opens it (the control: the window itself does not refuse). The same hyperlink, now to a 2,000-character
 /// destination, rested on at the same cell, is still the hovered link, but its display is held back rather than
-/// flickering; a click opens nothing and says, in the old app's words, that the full link details are not visible.
+/// flickering; a click opens nothing and says that the full preview isn't visible and to enlarge the window, and so
+/// does a second click without moving, which finds the link still held back (R-7RPY1).
 #[gpui::test]
 fn a_window_too_small_for_the_whole_destination_refuses_the_click(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -5783,10 +5814,70 @@ fn a_window_too_small_for_the_whole_destination_refuses_the_click(cx: &mut TestA
     );
     assert_eq!(
         test_support::label(h.cx, "terminal-link-refusal").as_deref(),
-        Some(
-            "Can't open link: the full link preview isn't visible. Enlarge the window and hover again."
-        )
+        Some(TOO_LARGE)
     );
+    h.assert_repeat_click_refused(on, TOO_LARGE);
+}
+
+/// Why: only a link's own panel being too large makes "enlarge the window" useful advice (R-7RPY1), and in a terminal
+/// output can put another link under a resting pointer while the first one's hold lasts (R-8CCXS). Advice kept for the
+/// first link would send the user to enlarge a window the second one's panel fits.
+///
+/// Spec: in a window 520 by 300 pixels, a hyperlink to a 2,000-character destination is held back under the pointer.
+/// Output that rewrites only its text leaves a click there refused for the panel's size, which has not changed. Output
+/// then gives the same cells a short destination, without the pointer moving. The hold stays, so no panel opens, and a
+/// click opens nothing and says to hover again rather than to enlarge the window. The control is another cell of the new
+/// link: its panel shows there, and a click opens it.
+#[gpui::test]
+fn a_link_that_replaces_an_oversized_one_is_not_blamed_on_the_window(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.cx.simulate_resize(gpui::size(px(520.), px(300.)));
+    let long = format!("https://example.com/{}", "a".repeat(1980));
+    h.attach_hyperlink("click here", &long);
+    h.choose(&h.owner.clone());
+    let on = h.at_cell(2, 0);
+    h.rest_on(on);
+    assert_eq!(
+        h.disclosure_shown(),
+        (false, false),
+        "the premise: the oversized panel is held back"
+    );
+    assert_eq!(h.link_visibility(on), Err(Hidden::NotVisible));
+
+    h.relabel_hyperlink("click now!", &long, 2);
+    redraw(h.cx);
+    assert_eq!(
+        h.link_visibility(on),
+        Err(Hidden::NotVisible),
+        "the same destination, so still too large"
+    );
+
+    let short = "https://example.com/page";
+    h.relabel_hyperlink("click now!", short, 3);
+    redraw(h.cx);
+    test_support::show_next_frame(h.cx);
+    assert_eq!(
+        h.hovered().as_deref(),
+        Some(short),
+        "the premise: the pointer is on the new link"
+    );
+    assert_eq!(
+        h.disclosure_shown(),
+        (false, false),
+        "the premise: the hold outlasts the link it began on"
+    );
+    h.click_at(on);
+    assert_eq!(h.cx.opened_url(), None, "nothing opens");
+    assert_eq!(
+        test_support::label(h.cx, "terminal-link-refusal").as_deref(),
+        Some(NOT_SHOWN)
+    );
+
+    let beside = h.at_cell(3, 0);
+    h.rest_on(beside);
+    assert_eq!(h.disclosure_shown(), (true, false), "the control: it fits");
+    h.click_at(beside);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(short));
 }
 
 /// The warning's mark makes the panel no larger than the window allows, and marking the target does not stop it from
@@ -5834,8 +5925,9 @@ fn a_mismatch_warning_with_its_mark_fits_and_its_click_opens(cx: &mut TestAppCon
 }
 
 /// The display is the whole safeguard: a click on a program's hyperlink whose display was not fully visible when last
-/// drawn is refused, opens nothing, and says why at the top of the terminal until the next press there (the old app's
-/// refusal). A program with mouse reporting on hears nothing of a press on the link Farhelm keeps for itself.
+/// drawn is refused, opens nothing, and says why at the top of the terminal until the next press there. This panel ran
+/// past the window's edge, so the advice is to enlarge the window, also on a second click without moving, when no panel
+/// is open (R-7RPY1). A program with mouse reporting on hears nothing of a press on the link Farhelm keeps for itself.
 #[gpui::test]
 fn a_click_whose_destination_is_not_fully_visible_is_refused(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -5862,8 +5954,9 @@ fn a_click_whose_destination_is_not_fully_visible_is_refused(cx: &mut TestAppCon
     h.cx.simulate_mouse_up(on, MouseButton::Left, Modifiers::none());
     settle(h.cx);
     assert_eq!(h.cx.opened_url(), None, "nothing opens");
-    assert!(
-        h.cx.debug_bounds("terminal-link-refusal").is_some(),
+    assert_eq!(
+        test_support::label(h.cx, "terminal-link-refusal").as_deref(),
+        Some(TOO_LARGE),
         "the refusal says why"
     );
     assert_eq!(
@@ -5871,7 +5964,8 @@ fn a_click_whose_destination_is_not_fully_visible_is_refused(cx: &mut TestAppCon
         (false, false),
         "and is not covered by the display"
     );
-    assert_eq!(h.sent(), [], "the program heard nothing of the press");
+    h.assert_repeat_click_refused(on, TOO_LARGE);
+    assert_eq!(h.sent(), [], "the program heard nothing of the presses");
     let off = h.at_cell(15, 0);
     h.cx.simulate_mouse_down(off, MouseButton::Left, Modifiers::alt());
     h.cx.simulate_mouse_up(off, MouseButton::Left, Modifiers::alt());
@@ -6173,6 +6267,45 @@ fn a_display_closed_without_a_press_stays_closed_until_the_pointer_moves(cx: &mu
         (true, false),
         "hovering again shows it"
     );
+}
+
+/// Why: a hyperlink's text need not match where it goes, so a click with its display put away must still open nothing
+/// (R-7RPY1). The display fitted the window, so telling the user to enlarge it, as Farhelm once did, helps nobody.
+///
+/// Spec: a hyperlink's display is shown in full and then put away by the layer manager's Escape dismissal. A click
+/// without moving the pointer opens nothing and says to hover again, and so does a second one.
+#[gpui::test]
+fn a_click_after_escape_put_the_display_away_says_to_hover_again(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_hyperlink("click here", "https://example.com/page");
+    h.choose(&h.owner.clone());
+    let on = h.at_cell(2, 0);
+    h.rest_on(on);
+    assert_eq!(
+        h.link_visibility(on),
+        Ok(()),
+        "the premise: a click would count"
+    );
+    h.cx.update(|window, cx| {
+        assert!(
+            layers::dismiss_top(window, cx),
+            "the premise: Escape put a layer away"
+        );
+    });
+    settle(h.cx);
+    redraw(h.cx);
+    assert_eq!(
+        h.disclosure_shown(),
+        (false, false),
+        "the premise: the display is gone"
+    );
+    h.click_at(on);
+    assert_eq!(h.cx.opened_url(), None, "nothing opens");
+    assert_eq!(
+        test_support::label(h.cx, "terminal-link-refusal").as_deref(),
+        Some(NOT_SHOWN)
+    );
+    h.assert_repeat_click_refused(on, NOT_SHOWN);
 }
 
 impl Harness<'_> {
@@ -6824,7 +6957,7 @@ impl Harness<'_> {
         settle(self.cx);
         assert_eq!(
             test_support::label(self.cx, "terminal-link-refusal").as_deref(),
-            Some(Hidden::NotVisible.link_words())
+            Some(NOT_SHOWN)
         );
         assert!(self.cx.debug_bounds("prompt").is_none());
         assert_eq!(self.helm.commands(), []);
@@ -7385,7 +7518,7 @@ fn a_tunnel_offer_needs_its_hint_in_the_painted_osc_panel(cx: &mut TestAppContex
     settle(h.cx);
     assert_eq!(
         test_support::label(h.cx, "terminal-link-refusal").as_deref(),
-        Some(Hidden::NotVisible.link_words())
+        Some(NOT_SHOWN)
     );
     assert!(h.cx.debug_bounds("prompt").is_none());
     assert_eq!(h.helm.commands(), []);

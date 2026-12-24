@@ -481,10 +481,19 @@ pub struct AttachedTerminal {
     /// Suppress the destination panel until the pointer reaches a new cell, so the hover does not immediately
     /// reopen over the refusal. An adjacent cell of the same link is enough to hover again. Also set when the panel
     /// opened over the resting pointer itself ([`AttachedTerminal::display_covers_pointer`]), so it does not close and
-    /// reopen forever; with no panel shown, a click there gets the "not visible" refusal, unless the panel was a file
-    /// over the download limit's ([`HeldBackFile::refusable`]). For a held-back file panel, output that puts another
-    /// link under the resting pointer also ends the wait ([`AttachedTerminal::held_back_file`]).
+    /// reopen forever; with no panel shown, a click on its link is refused, unless the panel was a file over the
+    /// download limit's ([`HeldBackFile::refusable`]). For a held-back file panel, output that puts another link under
+    /// the resting pointer also ends the wait ([`AttachedTerminal::held_back_file`]). Set only by
+    /// [`AttachedTerminal::hold_back`].
     refusal_waits_for_hover: bool,
+    /// Where the link goes whose panel was too large for the window when this hold began, or `None` for a hold with
+    /// another cause. No panel is open during a hold, so this is what lets a click on that link still advise a larger
+    /// window ([`AttachedTerminal::click_visibility`]). It names the destination because output can put another link
+    /// under the resting pointer while the hold lasts. The destination alone, since that is most of what makes a panel
+    /// large. A program that rewrites only the link's text can take away a warning that added to the height, so the
+    /// advice can outlast a panel that would now fit. Rewritten as each hold begins and read only during one, so nothing
+    /// clears it.
+    held_back_too_large: Option<String>,
     /// The file disclosure held back because it painted over its own pointer, whether for a downloadable file or one
     /// over the download limit. Retain its identity after the layer and host check are dropped, for two jobs that
     /// differ by file: for any held-back file, `render` ends the hold when output replaces the path under the resting
@@ -702,6 +711,7 @@ impl AttachedTerminal {
             press_visibility: None,
             refusal: None,
             refusal_waits_for_hover: false,
+            held_back_too_large: None,
             held_back_file: None,
             refusal_target: None,
             refusal_line: super::disclosure::RefusalLine::default(),
@@ -2544,7 +2554,13 @@ impl Render for AttachedTerminal {
                             refusable: owner.file_hover_ready(&shown.link, cx),
                             link: shown.link.clone(),
                         });
-                    owner.refusal_waits_for_hover = true;
+                    // Not every panel found here was too large: see the note on `display_covers_pointer`.
+                    let too_large = owner
+                        .disclosure
+                        .as_ref()
+                        .filter(|shown| disclosure::too_tall_beside(&shown.drawn, shown.at))
+                        .map(|shown| shown.link.uri.clone());
+                    owner.hold_back(too_large);
                     cx.notify();
                     return;
                 }
@@ -2919,10 +2935,7 @@ impl AttachedTerminal {
                 })
             };
             if let Some(refusal) = refusal {
-                self.refusal = Some(refusal.into());
-                self.refusal_waits_for_hover = true;
-                self.refusal_target = Some(RefusalTarget::Link(press.link));
-                cx.notify();
+                self.refuse(refusal, press.link, press.visibility, cx);
             }
             return;
         }
@@ -2949,14 +2962,34 @@ impl AttachedTerminal {
             }
             Ok(tunnels::Route::Browser) => cx.open_url(&target),
             Err(reason) => {
-                self.refusal = Some(reason.into());
-                self.refusal_waits_for_hover = true;
-                self.refusal_target = Some(RefusalTarget::Link(press.link));
+                self.refuse(reason, press.link, press.visibility, cx);
                 // The refusal takes the file status line's place, as it took the old app's one message's.
                 self.files.update(cx, |files, cx| files.clear_status(cx));
-                cx.notify();
             }
         }
+    }
+
+    /// Refuse the click on `link` with `words`: show them, raised above the approval cards while the pointer is still on
+    /// the link, and hold its panel back until the pointer reaches another cell. `visibility` is what the press saw.
+    fn refuse(
+        &mut self,
+        words: &'static str,
+        link: TerminalLink,
+        visibility: Result<(), Hidden>,
+        cx: &mut Context<Self>,
+    ) {
+        self.refusal = Some(words.into());
+        // A repeat click on a link already held back for its size sees `NotVisible` too, so the reason carries over.
+        self.hold_back((visibility == Err(Hidden::NotVisible)).then(|| link.uri.clone()));
+        self.refusal_target = Some(RefusalTarget::Link(link));
+        cx.notify();
+    }
+
+    /// Hold the link panel back until the pointer reaches another cell. `too_large` is where the link goes whose panel
+    /// didn't fit the window, when that is why ([`AttachedTerminal::held_back_too_large`]).
+    fn hold_back(&mut self, too_large: Option<String>) {
+        self.refusal_waits_for_hover = true;
+        self.held_back_too_large = too_large;
     }
 
     /// Where the session's tunnels say `link` leads ([`Tunnels::destination`]), whatever the link choice.
@@ -2966,14 +2999,6 @@ impl AttachedTerminal {
             .destination(&link.uri, is_printed(link), self.platform, cx)
     }
 }
-
-/// Where the destination display's anchor sits against the pointer: its left edge 12 pixels right of it, spanning from
-/// 4 pixels above to 12 below. The layer manager puts a popover 4 pixels past its anchor, so the display's top lands 16
-/// pixels below the pointer, or its bottom 8 pixels above it when there is no room below: the old `showLinkTarget`'s
-/// offsets.
-const DISCLOSURE_OFFSET_X: f32 = 12.;
-const DISCLOSURE_ABOVE: f32 = 4.;
-const DISCLOSURE_BELOW: f32 = 12.;
 
 /// The destination display of the link the pointer rests on: a program's hyperlink, a printed address with a tunnel
 /// hint, or a file link whose host check found a downloadable file or one over the download limit
@@ -3207,7 +3232,7 @@ impl AttachedTerminal {
     #[cfg(test)]
     pub(crate) fn stage_covered_refusal(&mut self) {
         self.refusal = Some(Hidden::Covered.link_words().into());
-        self.refusal_waits_for_hover = true;
+        self.hold_back(None);
         self.refusal_target = Some(RefusalTarget::Golden);
     }
 
@@ -3324,10 +3349,14 @@ impl AttachedTerminal {
     /// panel back is a refusal condition of its own (R-5V0FF: a hover the window could only show over the link itself),
     /// not a restatement of the fit check: the panel may fit the content area and be uncovered, yet it hides the link
     /// it describes and takes the hover from it. A click on the link then finds no panel and gets the ordinary "not
-    /// visible" refusal, whose advice (enlarge the window) is what helps. On each new cell of the link the panel opens
-    /// again and is drawn for one frame before this takes it back; so does the frame after a download's status clears
-    /// the shared hold-back flag ([`AttachedTerminal::file_status_shown`]). A pointer that moved onto the panel is not
-    /// this case: the terminal saw no move there, so the positions differ.
+    /// visible" refusal, whose advice (enlarge the window) is what helps ([`AttachedTerminal::held_back_too_large`]). On
+    /// each new cell of the link the panel opens again and is drawn for one frame before this takes it back; so does the
+    /// frame after a download's status clears the shared hold-back flag ([`AttachedTerminal::file_status_shown`]). A
+    /// pointer that moved onto the panel is not this case: the terminal saw no move there, so the positions differ.
+    ///
+    /// NOTE: This doesn't check that the panel is still open. The bounds of one put away with Escape stay behind, so
+    /// something else drawn over the pointer there is taken for the panel. That panel fitted, so the caller asks
+    /// [`disclosure::too_tall_beside`] before it blames the window's size.
     fn display_covers_pointer(&self, window: &Window) -> bool {
         let pointer = window.mouse_position();
         self.hover_point == Some(pointer)
@@ -3355,10 +3384,10 @@ impl AttachedTerminal {
         Some(
             div()
                 .absolute()
-                .left(shown.at.x - origin.x + px(DISCLOSURE_OFFSET_X))
-                .top(shown.at.y - origin.y - px(DISCLOSURE_ABOVE))
+                .left(shown.at.x - origin.x + px(disclosure::OFFSET_X))
+                .top(shown.at.y - origin.y - px(disclosure::ABOVE))
                 .w(px(0.))
-                .h(px(DISCLOSURE_ABOVE + DISCLOSURE_BELOW))
+                .h(px(disclosure::ABOVE + disclosure::BELOW))
                 .child(anchor.track())
                 .into_any_element(),
         )
@@ -3437,7 +3466,8 @@ impl AttachedTerminal {
     }
 
     /// Check the panel before the press closes popovers. An ordinary printed address needs none. A loopback link
-    /// still needs a known destination at the press, which [`Self::link_released`] checks separately.
+    /// still needs a known destination at the press, which [`Self::link_released`] checks separately. A link held back
+    /// because its panel was too large has no panel open either, but still counts as not visible (R-7RPY1).
     fn click_visibility(
         &self,
         link: &TerminalLink,
@@ -3458,7 +3488,15 @@ impl AttachedTerminal {
                         .layer
                         .is_some_and(|layer| layers::is_open(layer, window, cx))
             })
-            .ok_or(Hidden::NotVisible)?;
+            .ok_or_else(|| {
+                if self.refusal_waits_for_hover
+                    && self.held_back_too_large.as_ref() == Some(&link.uri)
+                {
+                    Hidden::NotVisible
+                } else {
+                    Hidden::Absent
+                }
+            })?;
         disclosure::visibility(&panel.drawn, window, cx)
     }
 
@@ -4147,10 +4185,7 @@ impl AttachedTerminal {
         } else {
             None
         };
-        let visibility = self
-            .press_visibility
-            .take()
-            .unwrap_or(Err(Hidden::NotVisible));
+        let visibility = self.press_visibility.take().unwrap_or(Err(Hidden::Absent));
         // Output may have moved a new address under the pointer before paint. Mouse reporting follows its own
         // setting, but Farhelm cannot open that address until the terminal has drawn it at the press position.
         let admitted = link.clone().filter(|link| {

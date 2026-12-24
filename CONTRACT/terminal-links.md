@@ -72,7 +72,8 @@ open-url-and-tunnels part.
 - R-EFMN6: Hovering an OSC 8 hyperlink first shows its exact target in full, wrapped not shortened, with its host
   emphasized.
 - R-7RPY1: The hover discloses the target only once presented on screen, fully visible and uncovered (re-arming if
-  clipped or covered); a click (or a Cmd-click tunnel open) without that is refused with an explanation.
+  clipped or covered); a click (or a Cmd-click tunnel open) without that is refused with an explanation, which advises
+  enlarging the window only when the hover did not fit inside it or could only be shown over the link (R-5V0FF).
 - R-5V0FF: A hover too large to show beside the pointer is held back until the pointer moves to another cell, so a click
   on the link is refused.
 - R-2VP7A: Plain printed URLs need no hover disclosure, because what is shown is what opens (apart from the Mac
@@ -306,6 +307,10 @@ approval card or a tunnel-error notice. The hover must have been presented like 
 starts the wait again, so once it is back in full view a click counts only after a frame showing it whole has been
 presented. All of it is judged at the press.
 
+The explanation advises enlarging the window only when the hover did not fit inside it or could only be shown over the
+link itself (R-5V0FF), a repeat click while the link is held back for that included. Otherwise, a click on a hover that
+was covered, had yet to be presented or was not open gets an explanation that says to move the pointer and hover again.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_program_hyperlink_needs_its_panel_shown_before_the_press,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_click_whose_destination_is_not_fully_visible_is_refused,
@@ -314,6 +319,15 @@ test:crates/gui/farhelm-gui/src/terminal/disclosure/tests.rs::a_display_reaching
 test:crates/gui/farhelm-gui/src/terminal/disclosure/tests.rs::a_panel_first_shown_hidden_waits_for_a_clear_frame,
 test:crates/gui/farhelm-gui/src/terminal/disclosure/tests.rs::a_panel_hidden_for_one_frame_waits_again,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_panel_shown_only_under_an_approval_card_admits_no_click_until_it_is_shown_clear,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_window_too_small_for_the_whole_destination_refuses_the_click,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_link_that_replaces_an_oversized_one_is_not_blamed_on_the_window,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_click_after_escape_put_the_display_away_says_to_hover_again,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_sequence_pill_over_a_link_display_refuses_the_click,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_tunnel_at_the_printed_byte_limit_needs_the_whole_encoded_display,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_click_after_escape_put_the_display_away_says_to_hover_again,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_hold_begun_by_a_card_over_a_dismissed_display_does_not_blame_the_window,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_display_that_opened_late_over_the_pointer_does_not_blame_the_window,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_sequence_pill_over_a_remote_loopback_display_refuses_the_click,
 review
 
 ### R-5V0FF: An oversized hover is held back

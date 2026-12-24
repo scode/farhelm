@@ -351,7 +351,9 @@ impl FileLinks {
             // A second click can find the panel's layer already closed while the panel is still whole in the last
             // frame, shown or not. Nothing about the panel needs explaining then.
             (Err(Hidden::Unpresented), _)
-            | (Err(Hidden::NotVisible), Ok(()) | Err(Hidden::Unpresented)) => return None,
+            | (Err(Hidden::NotVisible | Hidden::Absent), Ok(()) | Err(Hidden::Unpresented)) => {
+                return None;
+            }
             (Err(hidden), Err(_)) => hidden,
             (Ok(()), _) => {
                 if let Some((path, size, can_open)) = file {
