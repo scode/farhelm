@@ -130,3 +130,76 @@ changed.
   first", since "approval dialog" is the usual term in the app. I kept your confirmed words. I recommend leaving them:
   the dialog is in view just above, and the shorter text leaves more room in a narrow pane. There is nothing for you to
   do unless you prefer the longer text.
+
+### Landing
+
+#### What else landed
+
+This plan landed in the same round as the one that corrects the advice after a refused link click (#6071) and the one
+that stops a Guarded `/clear` when output is lost (#6072). The first changes other parts of the same conversation view,
+and the second only the supervisor. Neither affects this plan. The only conflict was in `TODO.md`, where each plan
+removed its own finished entry.
+
+After the version this plan was built on, main gained the fix for permission requests that could show an outdated
+command (#6068), the new wording for agent names (#6069) and the refusals of work overtaken by a configuration import
+(#6070). None of them changes how the bar looks or when it takes an answer.
+
+#### The landing's review
+
+One reviewer checked the rebased plan against the specs, read its code and tests for bugs, and looked for clashes with
+what else had landed. It found nothing to fix. It followed every way the pause can start, end or be cut short, and found
+none where the pause leaves the buttons dimmed for good or makes them look ready too early. One older problem can still
+leave them dimmed: if the host refuses your answer, the request can't be answered until you, for example, switch to
+another session and back. With this plan the line of keys is blank then as well. That problem is already in the review
+feedback queue, and I left it there because it is outside this plan. It worked by reading and ran no tests. The landing
+changed no code and no wording.
+
+#### Leftovers
+
+The reviewer noticed two things that I left:
+
+- **A question form still looks ready when it isn't.** During its own first 0.4 seconds, and while an approval dialog is
+  open, the Submit button of an open form looks usable but does nothing. This is the same confusion that this plan
+  removes for permission requests. The forms had it before. I left it because the plan covers permission requests only,
+  and what a form should say is a wording choice. No TODO entry records it. I recommend a small follow-up.
+- **The text can name only one of two reasons.** If the connection is lost, or your answer is already on its way, while
+  an approval dialog is open, the line still says "Answer the approval above first", although answering it isn't enough
+  then. You asked for the text whenever a dialog is open, so I left it.
+
+The executor's follow-up still stands: notice whether a new request feels sluggish the next time one comes up. The
+executor left it because pictures can't show it and a real request costs vendor usage. None of these needs a decision
+before you approve.
+
+#### Checks
+
+Checks run now, on Linux, on commit 52cd1431, which holds all three of this round's plans, rebased. The code that landed
+is the same, though its commits on main have other ids.
+
+- The supervisor's whole library suite, `cargo nextest run -p farhelm-supervisor --lib`; 2269 passed, and the 12 others
+  are ignored by design (run 8c015574-b1a7-408e-b534-59fa6f502321).
+- The end-to-end tests of Farhelm's own sessions,
+  `cargo nextest run -p farhelm --test e2e -E 'test(/^(direct_agents|direct_viewer)::/)'`; 34 reported as passed (run
+  7a62a117-d05f-4140-a9a4-4e473b9cc541). One of them, about zsh as the login shell, did nothing, because this machine
+  has no zsh.
+- The desktop app's whole library suite, `cargo nextest run -p farhelm-gui --lib`; 5170 passed, and the 4 others are
+  ignored by design (run 64153694-cf42-4a3c-a501-1abd8f2cb95d).
+- The reference pictures, `python3 scripts/check-gui-goldens.py`; all matched (run
+  707ca675-62c7-4547-b25d-d2142afeeda2).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- These passed too: `cargo fmt --all --check`, `python3 -B scripts/spec-for check`,
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check`, `python3 -B scripts/check-gui-lints.py`,
+  `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py` and `dprint check` (Markdown formatting)
+  on the documents that the plans change.
+
+Reused: the executors' runs with the code broken on purpose, and the reviews of the on-screen wording for the permission
+request and link preview plans. The `/clear` plan changes no wording in the app, so it had none. The rebase left the
+code and the words of all three plans unchanged. The `/clear` plan's broken-code runs were made without #6068.
+
+Skipped:
+
+- The helm's tests. No plan in this round changes the helm or the messages it exchanges.
+- The real Antigravity. A real turn costs vendor usage, and it can't be made to lose output on demand.
+- A Mac. The remote `localhost` links that only a Mac previews were tested with the app told it is on one.
+- On-demand CI. Landing does not require it.
