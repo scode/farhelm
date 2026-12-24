@@ -43,6 +43,9 @@ gpui-agent = { workspace = true, optional = true }
 gpui-base.workspace = true
 gpui-component.workspace = true
 gpui_platform.workspace = true
+# Where a line can break, for estimating how a table cell wraps at widths it isn't drawn at. The same crate, version and
+# features as GPUI's own wrapping, which doesn't expose it, so naming it adds no crate.
+icu_segmenter = { version = "2.3.0", default-features = false, features = ["compiled_data"] }
 # For `DeserializeOwned` only: the operation store's `read` decodes a helm reply into the type its caller names. Already
 # built for `serde_json`, so naming it adds no crate.
 serde.workspace = true

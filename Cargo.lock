@@ -1976,6 +1976,7 @@ dependencies = [
  "gpui_platform",
  "gpui_platform_apple",
  "gpui_renderer_wgpu",
+ "icu_segmenter",
  "image",
  "serde",
  "serde_json",
