@@ -117,7 +117,6 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 - R-SQ92G: If the replacement is admitted first, Delete removes only the source and Replace succeeds even if it finds
   the source already gone. If Delete seals the sandbox first, creation fails and Replace reports the sandbox is being
   deleted.
-- R-KCWCF: Save as template from an environment launch is deferred.
 
 **Delete and the seal**
 
@@ -611,12 +610,6 @@ enforced_by: review
 If a Replace's new session is admitted before a user Delete of its source, that Delete is not the sandbox's last and
 removes only the source, and Replace's own removal of the source finding it already gone counts as success. In the other
 order the sealed sandbox refuses Replace's create, and Replace reports that the sandbox is being deleted.
-
-enforced_by: review
-
-### R-KCWCF: Deferred conveniences
-
-Accepted gap: Save as template from an environment launch is not offered.
 
 enforced_by: review
 

@@ -11,8 +11,8 @@
 //!
 //! - **What it shows.** The [`Candidate`] fixed when the panel opened: each offered field as a checkbox with its value,
 //!   which is host-supplied text and so drawn through the host-text element; the session name's Base name | Fixed name
-//!   choice with its help; and a line when the launcher's host has no usable install identity, which is then not
-//!   offered.
+//!   choice with its help; and a line saying why, when the launcher's host or new environment can't be saved
+//!   ([`Candidate::host_omitted`]) and so is not offered.
 //! - **Saving.** The name is checked first (the new-name rules, then the helm's shape check), then the checked fields
 //!   by the editor's rules, then against the names the store holds, which already holds every template this window
 //!   saved (the helm pushes a command's changes before its reply). A refusal is said in the panel. The save is
@@ -43,6 +43,7 @@ use crate::components::{
     Button, Checkbox, HoverHelp, Role, TextInput, TextInputEvent, TextInputState, Tier,
     capitalize_validation,
 };
+use crate::environment_ui::ProviderUi;
 use crate::host_text::{HostSentence, HostText};
 use crate::operations::{NotStarted, OpKey, Outcome};
 use crate::session;
@@ -64,8 +65,8 @@ pub(crate) type OnSaved = Rc<dyn Fn(String, bool, &mut Window, &mut App)>;
 /// The open panel. See the module docs.
 pub(crate) struct SavePanel {
     candidate: Candidate,
-    /// The launcher's label for its host when the panel opened, shown as the Host field's value: the template stores the
-    /// install identity, but the label is what the user recognizes.
+    /// The launcher's label for its host or new environment when the panel opened, shown as the Host field's value: the
+    /// template stores the install identity, or the recipe and place, but the label is what the user recognizes.
     host_label: Option<HostText>,
     /// The launcher's model catalog when the panel opened, which judges a checked effort as the editor does.
     catalog: Option<Vec<LaunchCatalogModel>>,
@@ -267,13 +268,19 @@ impl SavePanel {
         let palette = theme::palette(cx);
         let label = field.label();
         let weak = cx.weak_entity();
+        // The Host row stands for a new environment too, and what is kept then is its recipe and place, never a host
+        // (R-0ZDVS). A container's row names a host, so "this host" would promise the wrong thing. "New" because each
+        // launch from the template makes one: nothing keeps an existing sandbox or container.
+        let kept = match &self.candidate.fields.target {
+            Some(target) if field == Field::Host => {
+                format!("new {}", ProviderUi(target.provider()).noun())
+            }
+            _ => label.to_ascii_lowercase(),
+        };
         let checkbox = Checkbox::new(
             SharedString::from(format!("save-template-field-{}", field.key())),
             format!("{label}:"),
-            HoverHelp::tooltip(format!(
-                "Keep this {} in the template",
-                label.to_ascii_lowercase()
-            )),
+            HoverHelp::tooltip(format!("Keep this {kept} in the template")),
             Role::CheckBox,
         )
         .checked(self.checked.contains(&field))
@@ -346,12 +353,12 @@ impl SavePanel {
 
 /// A quiet 12-pixel line in the panel (`.save-template-panel > p`), named by its words for assistive technology. A
 /// label rather than a live status: its words are fixed while the panel is open, so there is nothing to announce.
-fn small_line(id: &'static str, text: &'static str, palette: &theme::Palette) -> impl IntoElement {
+fn small_line(id: &'static str, text: SharedString, palette: &theme::Palette) -> impl IntoElement {
     div()
         .id(id)
         .debug_selector(move || id.into())
         .role(Role::Label)
-        .aria_label(text)
+        .aria_label(text.clone())
         .text_size(metrics::TEXT_SM)
         .line_height(px(SMALL_LINE_HEIGHT))
         .text_color(theme::color(palette.fg_1))
@@ -371,8 +378,12 @@ impl Render for SavePanel {
                 let mut elements = vec![self.choice(field, cx)];
                 if field == Field::Name {
                     elements.push(
-                        small_line("save-template-name-kind-hint", NAME_KIND_HELP, palette)
-                            .into_any_element(),
+                        small_line(
+                            "save-template-name-kind-hint",
+                            NAME_KIND_HELP.into(),
+                            palette,
+                        )
+                        .into_any_element(),
                     );
                 }
                 elements
@@ -435,13 +446,12 @@ impl Render for SavePanel {
                     ),
             )
             .children(choices)
-            .children(self.candidate.fields.host.is_none().then(|| {
-                small_line(
-                    "save-template-host-unidentified",
-                    "This host isn't set up or verified yet, so it can't be saved in a template.",
-                    palette,
-                )
-            }))
+            .children(
+                self.candidate
+                    .host_omitted
+                    .clone()
+                    .map(|reason| small_line("save-template-host-omitted", reason.into(), palette)),
+            )
             .children(self.error.clone().map(|error| {
                 div()
                     .id("save-template-error")

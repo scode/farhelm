@@ -15,6 +15,7 @@ use gpui::{
 
 use super::{Launcher, host_name_with_phase, on_launcher};
 use crate::components::{Button, HoverHelp, Role};
+use crate::environment_ui::launch_target_label;
 use crate::focus::Mark;
 use crate::launcher::draft::{Mode, Tab};
 use crate::launcher::request::capitalized;
@@ -59,7 +60,10 @@ impl Launcher {
         }
         let hosts = self.hosts(cx);
         let candidate = Candidate::from_draft(&self.draft, &hosts);
-        let host_label = self.chosen_host(cx).map(host_name_with_phase);
+        let host_label = match &self.draft.target {
+            Some(target) => Some(launch_target_label(target, &hosts)),
+            None => self.chosen_host(cx).map(host_name_with_phase),
+        };
         let (cancel, saved) = (cx.weak_entity(), cx.weak_entity());
         let panel = cx.new(|cx| {
             SavePanel::new(
@@ -156,11 +160,10 @@ impl Launcher {
 
     /// The footer's Save as template button, after Reset choices and before the main action (R-A646P: "Cancel comes
     /// first, then quiet Reset choices and Save as template where offered", and the main action last). Replace with
-    /// does not offer it, and neither does a launch on a host a disposable environment owns, as the old footer left it
-    /// out there: that host's identity names the environment, not a place a template can send a later launch. Nor does
-    /// a new environment: Save as template from an environment launch is deferred (R-KCWCF). Busy
-    /// while its panel is open, as the old button was disabled then, and while the YOLO question's host write is out
-    /// (`holding`).
+    /// does not offer it, and neither does a launch on a host a disposable environment owns (R-MRGZF): that host's
+    /// identity names the environment, not a place a template can send a later launch. A new environment does offer it,
+    /// since a template can make another one from the same recipe and place. Busy while its panel is open, as the old
+    /// button was disabled then, and while the YOLO question's host write is out (`holding`).
     pub(super) fn save_template_button(
         &self,
         holding: bool,
@@ -169,10 +172,7 @@ impl Launcher {
         let environment_host = self
             .chosen_host(cx)
             .is_some_and(|host| host.is_session_owned);
-        if matches!(self.draft.mode, Mode::ReplaceWith { .. })
-            || environment_host
-            || self.draft.target.is_some()
-        {
+        if matches!(self.draft.mode, Mode::ReplaceWith { .. }) || environment_host {
             return None;
         }
         Some(

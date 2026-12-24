@@ -66,4 +66,5 @@ in the tests: `a_command_template_refuses_an_agent_no_command_may_declare` (`tem
 such a template "saved and then failed on every application (R-BKGDB, R-MDN9D)", and that was fixed by refusing the
 save. This is the same pattern on another field.
 
-Reach: the editor only. Save as template is not offered for a new environment (`launcher/view/save.rs:164-178`).
+Reach: the editor only. Save as template never stores a folder beside a new environment (`from_draft` in
+`templates/save.rs`, `R-VB8K5`).

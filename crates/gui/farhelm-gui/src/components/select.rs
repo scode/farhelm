@@ -36,7 +36,8 @@
 //! - **No state of its own** but whether its list is open: its owner says which value is chosen and hears each choice
 //!   ([`Select::on_choose`]), as with the checkbox, so a refused change can put the old value back by drawing it. A
 //!   choice of the option already chosen closes the list and tells the owner nothing, as a native select fired no
-//!   change for it. A control that treats a repeat choice as an explicit retry uses [`Select::on_pick`].
+//!   change for it. A control for which a repeat choice means something, such as a retry or a confirmation, uses
+//!   [`Select::on_pick`].
 //!
 //! An option can be unavailable ([`SelectOption::unavailable`]): drawn dimmed with its reason after its label (" · " and
 //! the reason, the old options' wording), which is also its accessible description, and impossible to choose; the arrow

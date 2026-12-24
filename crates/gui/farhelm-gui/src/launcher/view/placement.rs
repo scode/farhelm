@@ -191,12 +191,13 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) {
         let choice = RunsOn::New(target.provider());
-        if RunsOn::of(self.draft.target.as_ref()) == choice {
-            // The retained choice can carry a missing place or an explicit recipe. Taking it again keeps both
-            // the draft and any launch refusal explaining what is missing.
+        let shown = RunsOn::of(self.draft.target.as_ref()) == choice;
+        self.draft.choose_runs_on(choice, Some(target));
+        if shown {
+            // The retained choice can carry a missing place or an explicit recipe. Taking it again keeps both, and any
+            // launch refusal explaining what is missing. It only makes the environment the user's own choice.
             return;
         }
-        self.draft.choose_runs_on(choice, Some(target));
         self.sync_fields(window, cx);
         self.changed(cx);
     }
@@ -219,6 +220,7 @@ impl Launcher {
             })),
             move |edit, _, cx| {
                 let _ = on_edit.update(cx, |launcher, cx| {
+                    let before = launcher.draft.target.clone();
                     match edit {
                         PlacementEdit::RunsOn(_) => unreachable!("only templates draw Runs on"),
                         PlacementEdit::Recipe(recipe) => launcher.draft.choose_recipe(recipe),
@@ -226,7 +228,11 @@ impl Launcher {
                             launcher.draft.choose_container_host(host)
                         }
                     }
-                    launcher.changed(cx);
+                    // Picking the option already shown only makes the environment the user's own choice. As in
+                    // `pick_environment`, a refusal on show still holds.
+                    if launcher.draft.target != before {
+                        launcher.changed(cx);
+                    }
                 });
             },
         )

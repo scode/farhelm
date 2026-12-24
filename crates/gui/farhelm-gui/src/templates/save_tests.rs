@@ -10,9 +10,10 @@ use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::launcher::{
     LaunchTemplate, LauncherKind, TemplateDestination, TemplateFields, TemplateNameKind,
 };
-use farhelm_proto::ui_channel::{Availability, HostView, SessionRow};
+use farhelm_proto::ui_channel::{Availability, HostView, Preferences, SessionRow};
 use farhelm_proto::{
-    LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch,
+    LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelection, LaunchTarget, Place,
+    SessionLaunch,
 };
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::json;
@@ -24,7 +25,7 @@ use crate::approvals::answers::ARM_DELAY;
 use crate::approvals::region_tests as approvals;
 use crate::components::EditCommand;
 use crate::focus::Mark;
-use crate::launcher::draft::{LaunchDraft, Tab};
+use crate::launcher::draft::{LaunchDraft, RunsOn, Tab};
 use crate::launcher::environment_launch_tests::container_draft;
 use crate::launcher::view_tests::search_focused;
 use crate::layers;
@@ -182,9 +183,9 @@ fn one(helm: &mut FakeHelm) -> (u64, Method, String, serde_json::Value) {
 
 // ---- What is offered and checked ----------------------------------------------------------------------------------
 
-/// R-VB8K5: agent type, model and effort are checked whenever set, while "Remembered defaults ... are offered
-/// unchecked" and the host, folder and name only after the user's own choice. A passive value that started checked
-/// would quietly become a template edit. Specified: New with Codex, a model and an effort chosen offers its passive
+/// R-VB8K5: agent type, model and effort are checked whenever set, while remembered defaults are offered unchecked and
+/// the host, folder and name are checked only after the user's own choice. A passive value that started checked would
+/// quietly become a template edit. Specified: New with Codex, a model and an effort chosen offers its passive
 /// permission, its prefilled host and folder and the empty wrapper prefix unchecked, and checks only agent type, model
 /// and effort.
 #[test]
@@ -209,10 +210,10 @@ fn new_checks_its_choices_and_offers_passive_values_unchecked() {
     assert_eq!(choice_text(Field::Wrapper, fields).as_deref(), Some("None"));
 }
 
-/// R-VB8K5: permissions and a wrapper prefix are checked "only after an explicit choice; host only after a hand pick; a
-/// folder only after typing or picking it; session name after typing it". These read the draft's own marks, set by its
-/// hand-edit methods. Specified: after each of those edits every one of them is checked; a typed name is a base name;
-/// a hand-cleared wrapper prefix is saved as a reset.
+/// R-VB8K5: permissions and a wrapper prefix are checked only after an explicit choice, the host only after a hand
+/// pick, a folder only after typing or picking it, and the session name after typing it. These read the draft's own
+/// marks, set by its hand-edit methods. Specified: after each of those edits every one of them is checked; a typed name
+/// is a base name; a hand-cleared wrapper prefix is saved as a reset.
 #[test]
 fn hand_edits_check_permissions_wrapper_host_folder_and_name() {
     let mut draft = codex_draft();
@@ -259,7 +260,7 @@ fn a_remembered_wrapper_prefix_is_offered_unchecked_until_edited() {
     );
 }
 
-/// R-VB8K5: Clone's launch choices are checked, while "Clone's inherited host and folder are offered unchecked". The
+/// R-VB8K5: Clone's launch choices are checked, and the host and folder it inherited are offered unchecked. The
 /// old launcher counted a restored launch as the user's own choices and Clone's placement as inherited. Specified: a
 /// Clone checks agent type, model, effort, permissions and wrapper prefix, and offers host, folder and name unchecked.
 #[test]
@@ -396,9 +397,9 @@ fn a_clone_into_a_checkout_offers_no_copied_title() {
 }
 
 /// R-XHRZ4, R-0ZDVS: the session-name row defaults "to base for a typed name and retain[s] a template-supplied kind",
-/// and "A host without a usable recorded install identity is omitted". Specified: a name a template set as Fixed is
-/// checked and offered as Fixed, and unchecking the name drops its kind; a host with no recorded identity is not
-/// offered.
+/// and a host without a usable install identity is omitted with an explanation. Specified: a name a template set as
+/// Fixed is checked and offered as Fixed, and unchecking the name drops its kind; a host with no recorded identity is
+/// not offered, and the panel is told why.
 #[test]
 fn a_template_name_keeps_its_kind_and_an_unidentified_host_is_omitted() {
     let mut draft = new_draft();
@@ -415,6 +416,210 @@ fn a_template_name_keeps_its_kind_and_an_unidentified_host_is_omitted() {
         None
     );
     assert_eq!(candidate.fields.host, None);
+    assert_eq!(
+        candidate.host_omitted.as_deref(),
+        Some("This host isn't set up or verified yet, so it can't be saved in a template.")
+    );
+}
+
+// ---- New environments ---------------------------------------------------------------------------------------------
+
+/// The recipe `recipe` in a new container on host 1.
+fn container(recipe: &str) -> LaunchTarget {
+    LaunchTarget::Environment {
+        recipe: recipe.into(),
+        place: Place::PodmanHost(1),
+    }
+}
+
+/// The recipe `recipe` in a new sandbox.
+fn sandbox(recipe: &str) -> LaunchTarget {
+    LaunchTarget::Environment {
+        recipe: recipe.into(),
+        place: Place::TensorlakeAccount,
+    }
+}
+
+/// Pick the new environment `target` for `draft` as the Host menu does.
+fn pick(draft: &mut LaunchDraft, target: LaunchTarget) {
+    draft.choose_runs_on(RunsOn::of(Some(&target)), Some(target));
+}
+
+/// Apply `template` to `draft` as the launcher does, with `web` in the recipe catalog and [`hosts`] registered.
+fn apply_template(draft: &mut LaunchDraft, template: LaunchTemplate) {
+    super::apply::apply(
+        draft,
+        &[template],
+        &super::apply::Context {
+            hosts: &hosts(),
+            catalog: Some(&[]),
+            remembered: &Preferences::default(),
+            default_folder: &|_| "~".into(),
+            known_recipes: &["web".into()],
+        },
+    )
+    .expect("the template applies");
+}
+
+/// Whether Save as template would open on `draft` with the Host row offered, and whether it would be checked.
+fn host_row(draft: &LaunchDraft) -> (bool, bool) {
+    let candidate = Candidate::from_draft(draft, &hosts());
+    (
+        Field::Host.is_set(&candidate.fields),
+        candidate.checked.contains(&Field::Host),
+    )
+}
+
+/// R-0ZDVS: a new environment is saved as the recipe and place that make another one, never as a host, and applying the
+/// saved template must choose the same one again. Its folder is always its home, so it is not offered (R-VB8K5).
+/// Specified, for a sandbox and a container picked by hand: the template holds the target, no host and no destination,
+/// and applied to a fresh New it leaves that environment chosen. With a repository chosen, the repository is saved and
+/// comes back too. With the Host row unchecked, neither the recipe nor the place is saved.
+#[test]
+fn a_new_environment_is_saved_as_its_recipe_and_place_and_applies_again() {
+    for target in [sandbox("web"), container("web")] {
+        let mut draft = codex_draft();
+        draft.edit_folder("/typed".into());
+        pick(&mut draft, target.clone());
+        let candidate = Candidate::from_draft(&draft, &hosts());
+        assert_eq!(candidate.host_omitted, None);
+        let saved = candidate.selected(&candidate.checked, None);
+        assert_eq!(
+            (&saved.target, &saved.host, &saved.destination),
+            (&Some(target.clone()), &None, &None)
+        );
+        let mut opened = new_draft();
+        apply_template(&mut opened, template_of("box", saved));
+        assert_eq!(opened.target, Some(target.clone()));
+
+        let unchecked: Vec<Field> = candidate
+            .checked
+            .iter()
+            .copied()
+            .filter(|field| *field != Field::Host)
+            .collect();
+        let saved = candidate.selected(&unchecked, None);
+        assert_eq!((saved.launch_target(), saved.host), (None, None));
+
+        let repository = farhelm_proto::parse_github_repo("example/project").unwrap();
+        draft.choose_repository(repository.clone());
+        let candidate = Candidate::from_draft(&draft, &hosts());
+        assert!(candidate.checked.contains(&Field::Destination));
+        let saved = candidate.selected(&candidate.checked, None);
+        assert_eq!(
+            saved.destination,
+            Some(TemplateDestination::Github("example/project".into()))
+        );
+        let mut opened = new_draft();
+        apply_template(&mut opened, template_of("box", saved));
+        assert_eq!(
+            (
+                opened.target,
+                opened.checkout.and_then(|chosen| chosen.repo)
+            ),
+            (Some(target), Some(repository))
+        );
+    }
+}
+
+/// A template named `name` holding `fields`.
+fn template_of(name: &str, fields: TemplateFields) -> LaunchTemplate {
+    LaunchTemplate {
+        name: name.into(),
+        fields,
+    }
+}
+
+/// R-VB8K5: a new environment starts checked once it is the user's choice. The marks are set by the draft's edits, some
+/// of which change nothing when they repeat what is there, so a repeat could easily leave an environment that Clone or
+/// New filled in looking like nobody chose it. Specified: checked after picking the environment, or taking a recent
+/// setup or a template that sets it; unchecked when Clone or New beside an environment session filled it in; and
+/// checked after all once that same environment, its recipe or its container host is picked, or an equal recent setup
+/// or template is taken.
+#[test]
+fn a_new_environment_is_checked_once_it_is_the_users_choice() {
+    let template = || {
+        template_of(
+            "box",
+            TemplateFields {
+                target: Some(container("web")),
+                ..TemplateFields::default()
+            },
+        )
+    };
+    type Choice<'a> = (&'a str, &'a dyn Fn(&mut LaunchDraft));
+    let whole: [Choice; 3] = [
+        ("the Host menu", &|draft| pick(draft, container("web"))),
+        ("a recent setup", &|draft| {
+            draft.choose_placement(Some(container("web")))
+        }),
+        ("a template", &|draft| apply_template(draft, template())),
+    ];
+    let part: [Choice; 2] = [
+        ("the recipe", &|draft| draft.choose_recipe("web".into())),
+        ("the container host", &|draft| {
+            draft.choose_container_host(1)
+        }),
+    ];
+    for (choice, take) in whole {
+        let mut draft = new_draft();
+        take(&mut draft);
+        assert_eq!(draft.target, Some(container("web")), "{choice}");
+        assert_eq!(host_row(&draft), (true, true), "{choice}");
+    }
+    for (source, opened) in [("Clone", clone_draft()), ("New", new_draft())] {
+        let mut seeded = opened;
+        seeded.seed_target(container("web"));
+        assert_eq!(host_row(&seeded), (true, false), "{source}");
+        for (choice, take) in whole.into_iter().chain(part) {
+            let mut draft = seeded.clone();
+            take(&mut draft);
+            assert_eq!(draft.target, seeded.target, "{source}, then {choice}");
+            assert_eq!(host_row(&draft), (true, true), "{source}, then {choice}");
+        }
+    }
+}
+
+/// R-VB8K5 checks an ordinary host only after a hand pick, and an ordinary recent setup leaves an environment without
+/// one. If choosing an environment counted as choosing the host, that would check a host the user never picked; if
+/// leaving it cleared the host's mark, a host they did pick would be forgotten. Specified: with an environment picked
+/// or filled in, an ordinary recent setup leaves the prefilled host unchecked, and leaves a host picked beforehand
+/// checked.
+#[test]
+fn leaving_an_environment_keeps_what_was_said_about_the_host() {
+    let mut picked = new_draft();
+    pick(&mut picked, container("web"));
+    let mut seeded = new_draft();
+    seeded.seed_target(container("web"));
+    let mut host_first = new_draft();
+    host_first.choose_host(1, "~".into());
+    pick(&mut host_first, container("web"));
+    for (case, mut draft, checked) in [
+        ("picked", picked, false),
+        ("seeded", seeded, false),
+        ("a host picked first", host_first, true),
+    ] {
+        assert!(draft.target.is_some(), "the premise: in an environment");
+        draft.choose_placement(None);
+        assert_eq!(draft.target, None, "{case}");
+        assert_eq!(host_row(&draft), (true, checked), "{case}");
+    }
+}
+
+/// R-0ZDVS: an environment with no recipe chosen is left out, with an explanation. A stored empty recipe would name an
+/// environment no launch could make. Specified: New sandbox entered with an empty catalog offers no Host row and says
+/// to choose a recipe, not that the host isn't set up.
+#[test]
+fn an_environment_without_a_recipe_is_left_out_with_its_own_reason() {
+    let mut draft = codex_draft();
+    pick(&mut draft, sandbox(""));
+    let candidate = Candidate::from_draft(&draft, &hosts());
+    assert_eq!(candidate.fields.launch_target(), None);
+    assert!(!candidate.checked.contains(&Field::Host));
+    assert_eq!(
+        candidate.host_omitted.as_deref(),
+        Some("Choose a recipe to save the new sandbox in the template.")
+    );
 }
 
 // ---- The panel in the launcher -------------------------------------------------------------------------------------
@@ -900,19 +1105,84 @@ fn an_environments_host_offers_no_save_as_template(cx: &mut TestAppContext) {
     assert!(!drawn(window, "launcher-save-template"));
 }
 
-/// R-KCWCF keeps Save as template from an environment launch deferred, and the old footer hid the
-/// action while a recipe was chosen; offered, it would say the host cannot be identified and save no placement.
-/// Specified: a launcher on host1 whose draft is in a new container of `web` there has no Save as template.
+/// The words the open panel draws in its Host row, without the marks that isolate host text; empty when it has none.
+fn host_row_words(cx: &mut VisualTestContext) -> String {
+    texts_within(&test_support::frame(cx), "save-template-value-host")
+        .iter()
+        .flat_map(|line| line.text.chars())
+        .filter(|c| !matches!(c, '\u{2066}'..='\u{2069}'))
+        .collect()
+}
+
+/// R-MRGZF, R-0ZDVS: a launch into a new environment offers Save as template like any other, so a sandbox or container
+/// set up once in the launcher does not have to be built again in the Templates dialog. The old footer hid it there.
+/// Specified: a launcher on host1 whose draft is in a new container of `web` there offers it; the panel names the
+/// environment as the footer does and offers no folder; saving stores the recipe and place and no host.
 #[gpui::test]
-fn a_launch_into_a_new_environment_offers_no_save_as_template(cx: &mut TestAppContext) {
-    let (_helm, window) = launcher_on(cx, container_draft(), &[]);
-    assert!(
-        crate::launcher::view_tests::shown_draft(window)
-            .target
-            .is_some(),
+fn a_new_environments_launch_saves_its_recipe_and_place(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_on(cx, container_draft(), &[]);
+    assert_eq!(
+        crate::launcher::view_tests::shown_draft(cx).target,
+        Some(container("web")),
         "the premise: the launcher's draft is in a new container"
     );
-    assert!(!drawn(window, "launcher-save-template"));
+    click(cx, "launcher-save-template");
+    assert_eq!(host_row_words(cx), "web container on host1");
+    assert!(!drawn(cx, "save-template-choice-destination"));
+    let checkbox = test_support::center(cx, "save-template-field-host");
+    cx.simulate_mouse_move(checkbox, None, gpui::Modifiers::none());
+    test_support::advance(cx, crate::layers::HOVER_DELAY);
+    let help = cx.update(|window, cx| crate::layers::shown_tooltip(window, cx));
+    assert_eq!(
+        help.map(|shown| shown.text.to_string()).as_deref(),
+        Some("Keep this new container in the template"),
+        "a host is never what is kept (R-0ZDVS)"
+    );
+    let (_, body) = save_as(&mut helm, "web-box", cx);
+    assert_eq!(
+        body["target"],
+        serde_json::to_value(container("web")).unwrap()
+    );
+    assert_eq!((body.get("host"), body.get("destination")), (None, None));
+}
+
+/// R-0ZDVS: a place that can't be saved is left out with an explanation, or the user would save a template that goes
+/// nowhere in particular and learn of it only when using it. Specified: with New sandbox chosen and no recipe, the
+/// panel has no Host row and says to choose one; on a host whose identity no longer matches it has no Host row either, says
+/// that the host isn't set up or verified, and saves a template without a host.
+#[gpui::test]
+fn the_panel_says_why_a_place_is_left_out(cx: &mut TestAppContext) {
+    const UNVERIFIED: &str =
+        "This host isn't set up or verified yet, so it can't be saved in a template.";
+    let mut app = cx.new_app();
+    let mut draft = codex_draft();
+    pick(&mut draft, sandbox(""));
+    let (_helm, no_recipe) = launcher_on(&mut app, draft, &[]);
+    click(no_recipe, "launcher-save-template");
+    assert!(
+        drawn(no_recipe, "save-template-panel"),
+        "the premise: the panel is open"
+    );
+    assert!(!drawn(no_recipe, "save-template-choice-host"));
+    assert!(drawn(no_recipe, "save-template-host-omitted"));
+    let shown = painted(no_recipe);
+    assert!(shown.contains("Choose a recipe to save the new sandbox in the template."));
+
+    // The host fixture's fifth host, host5, reported another identity than the one recorded for it.
+    let mut draft = codex_draft();
+    draft.choose_host(5, "~".into());
+    let (mut helm, cx) = launcher_with_hosts(cx, draft, &[], &[0, 4]);
+    assert_eq!(
+        crate::launcher::view_tests::shown_draft(cx).host,
+        Some(5),
+        "the premise: the launcher is on the host that can't be saved"
+    );
+    click(cx, "launcher-save-template");
+    assert!(!drawn(cx, "save-template-choice-host"));
+    assert!(drawn(cx, "save-template-host-omitted"));
+    assert!(painted(cx).contains(UNVERIFIED));
+    let (_, body) = save_as(&mut helm, "kept", cx);
+    assert_eq!((body.get("host"), body.get("target")), (None, None));
 }
 
 /// The panel's own controls decide what is saved: R-0ZDVS, "A saved template contains exactly the checked fields",

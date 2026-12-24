@@ -28,6 +28,14 @@ where a later entry describes one of those decisions at more length, it repeats 
   like keys leaves every Git command failing, a startup file's own count drops Farhelm's settings, and Git before 2.31
   ignores it (compared offline with Git 2.43.0 and Codex 0.180.0; Git 2.17.1 ignores the count and accepts the settings
   Farhelm sends). Source: the planning questions page of the `git-credentials-ssh-hosts` plan.
+- 2026-12-23 (R-KCWCF, R-MRGZF, R-VB8K5, R-0ZDVS): Save as template is offered for a new sandbox or container and stores
+  its recipe and place, never a host. R-KCWCF had deferred it, and the 2026-12-20 confirmation cited that rule for
+  grouped environment actions. The maintainer's TODO entry "Wave 3: session launcher polish" asked for it for sandboxes.
+  Planning extended it to containers, which follow the sandbox contract (R-ADKGZ). Source: planning of
+  `sandbox-launcher-polish`.
+
+retired: R-KCWCF
+
 - 2026-12-23 (R-YC4WY, R-N40W8, R-K1HWE, R-WSGMQ): the maintainer confirmed the contract for a form a directly
   integrated agent asks the user to fill in: it stands in the prompt editor's place, never in a dialog, gives way to
   permission requests, and shares their 400 ms guard for Submit, Decline and Cancel question, which an open agent

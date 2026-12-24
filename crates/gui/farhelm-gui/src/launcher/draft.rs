@@ -395,10 +395,20 @@ pub struct LaunchDraft {
     pub clone_source: Option<GithubRepo>,
     pub name: Draft<String>,
     /// Whether the host is a hand pick ([`Self::choose_host`], which a launch template's host goes through too), rather
-    /// than New's prefill or the source session's host a Clone inherited. Save as template checks the host only after
-    /// one (R-VB8K5: "host only after a hand pick"; "Clone's inherited host and folder are offered
-    /// unchecked"). The folder's and the name's equivalents are their drafts' touched marks.
+    /// than New's prefill or the source session's host a Clone inherited. Save as template checks an ordinary host only
+    /// after one (R-VB8K5). The folder's and the name's equivalents are their drafts' touched marks, and a new
+    /// environment's is [`Self::environment_chosen`].
     pub host_chosen: bool,
+    /// Whether the new environment in [`Self::target`] is the user's own choice: picked, or set by a recent setup or a
+    /// launch template they took. An environment that opening Clone or New filled in ([`Self::seed_target`]) is not
+    /// one until the user picks it, or its recipe or container host, even if that changes nothing on screen. Save as
+    /// template checks the environment only after such a choice (R-VB8K5).
+    ///
+    /// Means nothing while no environment is chosen, and is not cleared then: only opening a draft seeds one, so every
+    /// later way into an environment is a choice. It is apart from [`Self::host_chosen`] because a recent setup on an
+    /// ordinary host leaves the environment without picking a host. With one mark for both, that would check a
+    /// prefilled host nobody picked, or clearing it would forget a host the user picked before.
+    pub environment_chosen: bool,
     /// How a launch template set the session name: a base name a managed checkout numbers when taken, or a fixed one
     /// that keeps its spelling (R-YT3JS). `None` for a name the user typed, or no name at all. Only
     /// template application sets it ([`Self::set_template_name_kind`]), and [`Self::edit_name`] clears it, because
@@ -536,6 +546,7 @@ impl LaunchDraft {
             clone_source: None,
             name: Draft::load(String::new()),
             host_chosen: false,
+            environment_chosen: false,
             name_kind: None,
             // Settled: the caller's folder is the one it means. New's own opening, which seeds `~` until the host's
             // history says otherwise, marks it pending (`entry::new_draft`).
@@ -641,6 +652,7 @@ impl LaunchDraft {
             clone_source: None,
             name: Draft::load(session.title.clone()),
             host_chosen: false,
+            environment_chosen: false,
             name_kind: None,
             folder_default: FolderDefault::Settled,
             folder_install: None,
@@ -1450,8 +1462,8 @@ pub const ENVIRONMENT_HOME: &str = "~";
 impl LaunchDraft {
     /// The Runs on switch's segment `segment`, with `entering` the target the view chose for it from what the store
     /// offers: the first recipe the provider can run, at the last container host used, or the first usable one. The
-    /// segment already chosen changes nothing, so it keeps the user's explicit recipe and place; so does a provider
-    /// `entering` is not for, or none to enter with.
+    /// segment already chosen keeps the recipe and place it has, and only makes a seeded environment the user's own
+    /// choice ([`Self::environment_chosen`]). A provider `entering` is not for, or none to enter with, changes nothing.
     ///
     /// Entering an environment sets the folder to the environment's home ([`ENVIRONMENT_HOME`]), untouched, and the
     /// host's folder default and installation stop applying. A managed checkout stays chosen, and so does its
@@ -1460,7 +1472,7 @@ impl LaunchDraft {
     /// the Host row back on the host the draft still holds, with the folder left at `~`. Refused, changing nothing,
     /// where the mode holds the host (Restart with and Replace with keep the existing environment).
     pub fn choose_runs_on(&mut self, segment: RunsOn, entering: Option<LaunchTarget>) {
-        if self.holds(Field::Host) || segment == RunsOn::of(self.target.as_ref()) {
+        if self.holds(Field::Host) {
             return;
         }
         let target = match segment {
@@ -1469,10 +1481,13 @@ impl LaunchDraft {
                 let Some(target) = entering.filter(|target| target.provider() == provider) else {
                     return;
                 };
+                self.environment_chosen = true;
                 Some(target)
             }
         };
-        self.place_on(target);
+        if segment != RunsOn::of(self.target.as_ref()) {
+            self.place_on(target);
+        }
     }
 
     /// Open the draft on a new environment made from `target`, the recipe and place of the environment a source
@@ -1495,16 +1510,22 @@ impl LaunchDraft {
     }
 
     /// Choose the whole placement `target` at once (`None` is Existing host), as taking a recent setup does: it
-    /// restores the recipe and place the setup ran with together (R-RHA5A), even inside the segment already
-    /// chosen, with the effects entering or leaving the segment by hand has ([`Self::choose_runs_on`]). The placement
-    /// already chosen changes nothing, as with the hand edit, so a managed checkout's numbered name keeps its place in
-    /// the series (an ordinary setup taken on Existing host would otherwise start Clone's `-clone-2` over). Refused,
-    /// changing nothing, where the mode holds the host (Restart with and Replace with keep the existing environment).
+    /// restores the recipe and place the setup ran with together (R-RHA5A), even inside the segment already chosen,
+    /// with the effects entering or leaving the segment by hand has ([`Self::choose_runs_on`]). The placement already
+    /// chosen keeps everything else as it is, as with the hand edit, so a managed checkout's numbered name keeps its
+    /// place in the series (an ordinary setup taken on Existing host would otherwise start Clone's `-clone-2` over).
+    /// Refused, changing nothing, where the mode holds the host (Restart with and Replace with keep the existing
+    /// environment).
     pub fn choose_placement(&mut self, target: Option<LaunchTarget>) {
-        if self.holds(Field::Host) || self.target == target {
+        if self.holds(Field::Host) {
             return;
         }
-        self.place_on(target);
+        if target.is_some() {
+            self.environment_chosen = true;
+        }
+        if self.target != target {
+            self.place_on(target);
+        }
     }
 
     /// Move the launch onto `target` (`None` is Existing host) with every effect a change of placement carries: the one
@@ -1533,6 +1554,7 @@ impl LaunchDraft {
         if let Some(LaunchTarget::Environment { place, .. }) = &self.target {
             let place = *place;
             self.target = Some(LaunchTarget::Environment { recipe, place });
+            self.environment_chosen = true;
         }
     }
 
@@ -1548,6 +1570,7 @@ impl LaunchDraft {
         {
             let recipe = recipe.clone();
             self.target = Some(LaunchTarget::Environment { recipe, place });
+            self.environment_chosen = true;
         }
     }
 }

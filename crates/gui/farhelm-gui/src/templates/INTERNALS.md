@@ -523,12 +523,13 @@ enforced_by: review
 Beyond R-VB8K5: A pure mapping offers only the active tab's values and marks explicit choices separately from remembered
 defaults and Clone's inherited placement. The marks are the launcher draft's own, set by its hand-edit methods (which
 applying a template goes through too): the folder's and the name's touched marks (typing a folder and picking one both
-touch it), whether the host was picked by hand, and whether the permission and the wrapper prefix were chosen rather
-than remembered.
+touch it), whether the host was picked by hand, whether the new environment was, and whether the permission and the
+wrapper prefix were chosen rather than remembered.
 
 enforced_by: test:save_tests.rs::hand_edits_check_permissions_wrapper_host_folder_and_name,
 test:save_tests.rs::clone_checks_its_launch_choices_and_offers_its_placement_unchecked,
-test:save_tests.rs::a_remembered_wrapper_prefix_is_offered_unchecked_until_edited
+test:save_tests.rs::a_remembered_wrapper_prefix_is_offered_unchecked_until_edited,
+test:save_tests.rs::a_new_environment_is_checked_once_it_is_the_users_choice
 
 ### R-DRAAD: The launcher holds still around a template save
 

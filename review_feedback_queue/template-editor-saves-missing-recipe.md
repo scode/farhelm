@@ -55,5 +55,5 @@ in the tests: `a_command_template_refuses_an_agent_no_command_may_declare` (`tem
 such a template "saved and then failed on every application (R-BKGDB, R-MDN9D)", and that was fixed by refusing the
 save. This is the same pattern on another field.
 
-Reach: the editor only. Save as template is not offered while a new environment is chosen
-(`launcher/view/save.rs:164-178`, `R-KCWCF`).
+Reach: the editor only. Save as template leaves out an environment with no recipe chosen and says so (`from_draft` in
+`templates/save.rs`, `R-0ZDVS`).
