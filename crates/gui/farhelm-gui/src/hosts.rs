@@ -130,6 +130,7 @@ pub(crate) mod update;
 pub use menu::open_menu;
 pub use progress::card::{ProgressCard, progress_card};
 pub use settings::open_settings;
+pub(crate) use settings::{busy as settings_busy, settings_button};
 // The launcher's YOLO question sends exactly what the host settings' "Start YOLO sessions without asking" switch
 // sends.
 pub(crate) use settings::start_yolo_without_asking_command;
@@ -505,6 +506,9 @@ struct RowInput<'a> {
     lifecycle: Option<(offers::Lifecycle, bool)>,
     /// Why a launch holds this host's lifecycle controls, independent of registry changes.
     lifecycle_refusal: Option<&'static str>,
+    /// Whether the host's settings can be opened now ([`offers::Offers::settings_enabled`]), which the button under a
+    /// remedy that is fixed there needs.
+    settings_enabled: bool,
     /// The viewer's time zone for this frame, for the times the row's details give.
     zone: Zone,
     /// How long ago Farhelm asked the provider to change the host's machine, which its status gives after the changing
@@ -587,8 +591,7 @@ impl Render for HostsPanel {
                             operations.and_then(|operations| operations.in_flight(&op_key));
                         let status = progress::status(progress, seen, in_flight, now);
                         let available = update::available(host, progress, in_flight.is_some());
-                        let lifecycle =
-                            offers::offers(host, progress, in_flight.is_some()).lifecycle;
+                        let offered = offers::offers(host, progress, in_flight.is_some());
                         any_updatable |= available;
                         let asked_ago = phase::asked_ago(host, now);
                         // A changing machine's dot is its spinner, for as long as the pushed phase says it changes.
@@ -605,7 +608,8 @@ impl Render for HostsPanel {
                             status,
                             sign_in: crate::sign_in::status(host, cx),
                             updatable: available,
-                            lifecycle,
+                            lifecycle: offered.lifecycle,
+                            settings_enabled: offered.settings_enabled,
                             lifecycle_refusal: crate::launcher::launch::host_lifecycle_refusal(
                                 host.id, cx,
                             ),
@@ -1008,6 +1012,31 @@ impl HostsPanel {
         } else {
             Vec::new()
         };
+        // The remedy is the last detail line, so its button follows it.
+        if open
+            && phase::fixed_in_settings(host)
+            && let Some((_, opener)) = self.toggles.get(&id)
+        {
+            let button = settings_button(
+                format!("host-open-settings-{id}"),
+                id,
+                opener,
+                !input.settings_enabled,
+            )
+            .accessible_name(
+                identity::row_name(host)
+                    .prepend_text("Open Host settings for ")
+                    .accessible_name(),
+            );
+            lines.push(
+                div()
+                    .pt(px(DETAIL_PAD_TOP))
+                    .px(px(DETAIL_PAD_X))
+                    .flex()
+                    .child(button)
+                    .into_any_element(),
+            );
+        }
         // The expanded step already carries this explanation.
         if !open && let Some(wait) = progress::folded_wait(id, input.progress) {
             lines.push(detail_line(Kind::Evidence, wait, palette));

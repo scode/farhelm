@@ -666,6 +666,16 @@ pub(crate) fn evidence(
     }
 }
 
+/// Whether what [`remedy`] says to do about `host` is done in Host settings, at its SSH destination, so the remedy gets
+/// a button that opens it there (R-9BKQW). Only a changed identity on an ordinary SSH host: a sandbox can show the same
+/// remedy, but its address is Farhelm's to manage, and a button would lead to a dialog with nothing to fix it with.
+/// A duplicate's and an unverified identity's remedies mention the SSH destination too, but R-9BKQW does not list them,
+/// so they get no button.
+pub(crate) fn fixed_in_settings(host: &HostView) -> bool {
+    matches!(host.state, HostStateView::IdentityMismatch { .. })
+        && HostKind::of(host).edits_destination()
+}
+
 /// What to do about the phase, where waiting will not help (the old `state_remedy`). Connecting and unreachable hosts
 /// get none: one is still trying and the other is re-probed forever, so telling the user to act would invent work. The
 /// one exception is the helm's own machine with no supervisor, whose remedy is the app's sentence alone, "Quit Farhelm

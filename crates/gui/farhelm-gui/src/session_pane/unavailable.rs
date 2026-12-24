@@ -44,6 +44,9 @@
 //!   is suspended or stopped and not waiting for its place. It sends the same Resume as the row's and the header's,
 //!   with no question, on the session's key; a refusal shows on the card under the explanation rather than above it. A 504 at the helm's bound is not one: the card then follows the
 //!   pushed phase ("is resuming").
+//! - **A changed identity on an SSH host leads to Host settings.** The remedy names its SSH destination, so "Open Host
+//!   settings" stands under it and opens that host's settings there ([`phase::fixed_in_settings`], R-9BKQW). While the
+//!   host asks an SSH question the card shows that question's words and button instead.
 //! - **A suspended environment says so in its own words.** Its heading is "Session suspended" with the pause glyph in
 //!   place of the spinner, its explanation the provider's (what is preserved and what still bills), and its
 //!   diagnostics the recorded cause and time, with a failed resume's reason first ([`ProviderUi::suspended_detail`]). An
@@ -67,7 +70,10 @@ use crate::assets::Icon;
 use crate::components::{self, Button, HoverHelp, Ring, Tier, spinner_icon};
 use crate::environment_ui::ProviderUi;
 use crate::host_text::{HostSentence, HostText};
-use crate::hosts::identity::{self, phase};
+use crate::hosts::{
+    self,
+    identity::{self, phase},
+};
 use crate::local_time::Zone;
 use crate::operations::Work;
 use crate::prompt::ActionFrame;
@@ -146,6 +152,8 @@ pub(crate) struct Notice {
     pub(crate) suspended: bool,
     /// The Resume the card offers, if any (see the module docs).
     pub(crate) resume: Option<Offer>,
+    /// The host whose settings fix the cause, when the card offers to open them (see the module docs).
+    pub(crate) host_settings: Option<i64>,
 }
 
 /// A card's Resume: the host it resumes, and the provider's words when that host is the session's own environment
@@ -157,6 +165,9 @@ pub(crate) struct Offer {
     /// Stopped rather than suspended, so the environment's Resume starts it again ([`ProviderUi::resume_help`]).
     pub(crate) stopped: bool,
 }
+
+/// The id of the card's Open Host settings button.
+pub(crate) const HOST_SETTINGS_ID: &str = "session-unavailable-host-settings";
 
 /// The id of the card's Resume button.
 pub(crate) const RESUME_ID: &str = "session-unavailable-resume";
@@ -307,6 +318,13 @@ pub(crate) fn notice(
         detail,
         suspended: false,
         resume: None,
+        host_settings: match lookup {
+            HostLookup::Known(host) if phase::fixed_in_settings(host) => Some(host.id),
+            HostLookup::Known(_)
+            | HostLookup::Pending
+            | HostLookup::Failed
+            | HostLookup::Absent => None,
+        },
     };
     match lookup {
         HostLookup::Known(host) => environment_notice(notice, host),
@@ -392,6 +410,7 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
             // The live question is actionable even while a previous ownership refusal remains the host's phase.
             notice.explanation = HostSentence::new(EXPLANATION_ID)
                 .text("Answer the host’s SSH question to reconnect to this session.");
+            notice.host_settings = None;
         }
         Some(crate::sign_in::action(
             host,
@@ -417,6 +436,17 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
     let resume = notice
         .resume
         .and_then(|offer| resume_button(key, offer, window, cx));
+    let host_settings = notice.host_settings.map(|host| {
+        let opener = focus::control_handle(format!("{HOST_SETTINGS_ID}-focus"), window, cx);
+        hosts::settings_button(
+            HOST_SETTINGS_ID,
+            host,
+            &opener,
+            hosts::settings_busy(host, cx),
+        )
+        .help_below()
+        .focus(&opener)
+    });
     // A refused Resume shows here, the card being where it was pressed; the header leaves it out meanwhile.
     let refused = outcome::current_line(key, cx)
         .filter(|failure| failure.work == Work::Resume && notice.resume.is_some())
@@ -468,6 +498,7 @@ pub(crate) fn draw(drawn: Drawn, window: &mut Window, cx: &mut App) -> AnyElemen
                 .child(notice.explanation),
         )
         .children(resume.map(|button| div().mt(px(EXPLANATION_GAP)).flex().child(button)))
+        .children(host_settings.map(|button| div().mt(px(EXPLANATION_GAP)).flex().child(button)))
         .children(sign_in.map(|button| div().mt(px(EXPLANATION_GAP)).flex().child(button)))
         .children(refused)
         .children(notice.detail.map(|detail| {

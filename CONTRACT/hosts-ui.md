@@ -407,11 +407,13 @@ review
 
 Every expanded host row shows its phase words, including Connected. Host actions open on demand from the row menu or the
 same menu on its rail avatar, with the older-host update button (R-B6TC1) also available inline. The details switch
-reveals, under every row, the version, identity, session count, remedies, diagnostics and provisioning progress. Hosts
-offers Copy for the connection failure as displayed, including when opened from the attention list.
+reveals, under every row, the version, identity, session count, remedies, diagnostics and provisioning progress. On an
+ordinary SSH host, a changed identity's remedy is followed by a button that opens Host settings. Hosts offers Copy for
+the connection failure as displayed, including when opened from the attention list.
 
 enforced_by: test:crates/gui/farhelm-gui/src/hosts/tests.rs::every_row_shows_its_name_mark_and_phase_words,
 test:crates/gui/farhelm-gui/src/hosts/tests.rs::details_open_and_close_every_row,
+test:crates/gui/farhelm-gui/src/hosts/remedies/tests.rs::a_changed_identitys_remedy_opens_host_settings,
 test:crates/gui/farhelm-gui/src/session_list/host_rail/avatar_menu_tests.rs::a_secondary_click_on_an_avatar_opens_its_hosts_menu_beside_it
 
 ### R-3YMM2: Session-owned environment names

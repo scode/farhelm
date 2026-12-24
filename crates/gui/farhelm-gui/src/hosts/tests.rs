@@ -298,7 +298,8 @@ pub(super) fn assert_key_disclosure(words: &str) {
     }
 }
 
-/// A root view holding one panel, wired as every root view is, filling the window as the sidebar's column would.
+/// A root view holding one panel, wired as every root view is, filling the window as the sidebar's column would. With a
+/// column's width it also has the sidebar's help edge, without which no help can show beside the panel.
 struct Harness {
     panel: Entity<HostsPanel>,
     root: root::Attachment,
@@ -309,7 +310,16 @@ struct Harness {
 impl Render for Harness {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = match self.column {
-            Some(width) => div().w(width).h_full().child(self.panel.clone()),
+            Some(width) => div()
+                .relative()
+                .w(width)
+                .h_full()
+                .child(self.panel.clone())
+                .child(crate::layers::beside_edge(
+                    "test-hosts-help-edge",
+                    window,
+                    cx,
+                )),
             None => div().size_full().child(self.panel.clone()),
         };
         root::wrap(panel, &self.root, window, cx)

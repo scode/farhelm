@@ -655,9 +655,10 @@ fn session_recovery_cards(
 }
 
 /// The unavailable card the session pane draws while the open session's host cannot be reached, with the stale band
-/// above it, for a running session on a host that does not answer (the transport's error as its diagnostics) and for an
-/// exited one on a host that needs an update (the helm's remedy as its explanation), each over a box the size of a
-/// narrow window's terminal area, as the old `.session-unavailable-overlay` covered it. No terminal under either, as
+/// above it, for a running session on a host that does not answer (the transport's error as its diagnostics), for an
+/// exited one on a host that needs an update (the helm's remedy as its explanation), and for a running one on a host
+/// that reports another identity (its remedy with the button to Host settings), each over a box the size of a
+/// narrow window's terminal area, as the old `.session-unavailable-overlay` covered it. No terminal under any, as
 /// for a session opened that way, so each draws the terminal's ground and veil itself. Each card has a focus handle of
 /// its own, made for the frame (nothing focuses it), so no two elements track one handle.
 pub(super) fn session_unavailable_cards(
@@ -690,6 +691,15 @@ pub(super) fn session_unavailable_cards(
                 our_protocol: 8,
                 our_build: "0.40.0".into(),
                 remediation: "Update the host so it runs this helm's Farhelm 0.40.0".into(),
+            },
+        ),
+        (
+            session("c")
+                .title("Triage the import failures")
+                .activity(TEST_NOW - 40 * 60),
+            HostStateView::IdentityMismatch {
+                recorded: "c1182bd3-a604-4d1e-855d-ccbf6c992b0b".into(),
+                reported: "c0ffee00-0000-4000-8000-000000000002".into(),
             },
         ),
     ];

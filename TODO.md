@@ -436,11 +436,6 @@ are not.
   numbers is worth it, and whether the short process-number reuse races R-AZJV7 accepted on 2026-10-05 as an interim
   measure should stay accepted for good.
 
-- Reconsider the first-use configuration experience for `gh:` launches when no working-copy root is configured. The
-  first version refuses the launch and points to the CLI command; consider an inline GUI flow on initial use or another
-  improvement that makes setup easier. Keep the general preference for CLI configuration of rarely changed settings.
-  Plan: `plans/queue/settings-links-at-control.md`.
-
 - Close the read side of what attached hosts can learn about the fleet. Acting across hosts already needs the user's
   approval (or the requesting host's "run farhelm commands without asking" setting), but any attached host can still
   read the fleet-wide session and host listings and, through an approved spawn that applies a template, any template's

@@ -30,14 +30,17 @@ use super::SessionPane;
 use super::details::{AGE_ID, BAR_ID, DIRECTORY_ID, STATUS_ID, Status};
 use super::unavailable::{
     BAND_AGE_ID, BAND_ID, BAND_STATUS_ID, Band, CARD_ID, DETAIL_ID, EXPLANATION_ID, HEADING_ID,
-    Notice, notice as notice_in,
+    HOST_SETTINGS_ID, Notice, notice as notice_in,
 };
 use crate::actions::{DELETE_SESSION_CHORD, FocusPreviousControl};
 use crate::host_text::HostText;
-use crate::hosts::tests::LOCAL_DIAL_FAILURE;
+use crate::hosts::tests::{LOCAL_DIAL_FAILURE, start_work};
+use crate::layers;
 use crate::local_time::{self, Zone};
 use crate::main_view::MainView;
+use crate::operations::{OpKey, Work};
 use crate::render_count;
+use crate::session_list::host_rail::tests::hover_help;
 use crate::session_list::menu_tests::{drawn, label_of, push, snapshot};
 use crate::session_list::status::HostLookup;
 use crate::session_list::tests::{Fixture, TEST_NOW, change, listing_meta, painted, session};
@@ -744,6 +747,90 @@ fn the_card_is_a_scroll_stop_that_tab_reaches(cx: &mut TestAppContext) {
     assert_eq!(scroll.offset().y, -scroll.max_offset().y);
     test_support::keys(main.cx, "home");
     assert_eq!(scroll.offset().y, px(0.));
+}
+
+// ---- The way to Host settings --------------------------------------------------------------------------------------
+
+/// The fixture's host as the helm reports it while another installation answers in its place.
+fn changed_identity() -> HostStateView {
+    HostStateView::IdentityMismatch {
+        recorded: "install-1".into(),
+        reported: "install-2".into(),
+    }
+}
+
+/// R-9BKQW: a session behind a host with a changed identity stays out of reach until the user acts, and one of the two
+/// remedies its card names is in Host settings, so the card leads there. Specified: the card has "Open Host settings"
+/// under its explanation, with its help below it so that the explanation stays readable (R-RKT1Z); pressing it opens the
+/// host's settings with focus on the SSH destination's Edit; Escape gives focus back to the button and leaves the card.
+/// A card for a host that merely does not answer has no such button.
+#[gpui::test]
+fn a_changed_identitys_card_opens_host_settings(cx: &mut TestAppContext) {
+    let (mut main, _) = open(cx, fleet(&[a(true), session("b")], changed_identity()));
+    assert_eq!(
+        label_of(main.cx, HOST_SETTINGS_ID).as_deref(),
+        Some("Open Host settings")
+    );
+    let nodes = frame(main.cx);
+    // A line of host text can be found by its element's id only, not by `bounds`.
+    let drawn_at = |id: &str| {
+        let node = nodes
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(id));
+        node.expect(id).bounds
+    };
+    assert!(drawn_at(HOST_SETTINGS_ID).top() >= drawn_at(EXPLANATION_ID).bottom());
+    assert_eq!(
+        hover_help(main.cx, HOST_SETTINGS_ID).as_deref(),
+        Some("Fix this host's SSH destination")
+    );
+    let help = main
+        .cx
+        .update(|window, cx| layers::shown_tooltip(window, cx));
+    assert_eq!(help.unwrap().side(), layers::TooltipSide::Below);
+    test_support::click(main.cx, HOST_SETTINGS_ID);
+    assert_eq!(
+        focused_id(main.cx).as_deref(),
+        Some("host-settings-edit-destination")
+    );
+    test_support::keys(main.cx, "escape");
+    assert_eq!(focused_id(main.cx).as_deref(), Some(HOST_SETTINGS_ID));
+    push_a(&mut main, a(true), unreachable());
+    assert!(!drawn(main.cx, HOST_SETTINGS_ID));
+    assert!(drawn(main.cx, CARD_ID));
+}
+
+/// R-KJ5VF: the card finds out for itself whether the host is busy, apart from the Hosts panel, and a live button here
+/// would let the host's settings change under its own setup. Specified: while a Retry of the host is in flight a press of
+/// the card's button opens nothing, and once the helm answers it opens Host settings.
+#[gpui::test]
+fn the_cards_host_settings_button_waits_while_the_host_is_busy(cx: &mut TestAppContext) {
+    let (mut main, _) = open(cx, fleet(&[a(true), session("b")], changed_identity()));
+    main.helm.commands();
+    let sent = start_work(&mut main.helm, main.cx, Work::RetryHost, OpKey::host("2"));
+    test_support::click(main.cx, HOST_SETTINGS_ID);
+    assert!(!test_support::any_open(main.cx), "greyed meanwhile");
+    main.helm.reply(sent, 200, Some(json!({})));
+    test_support::settle(main.cx);
+    test_support::click(main.cx, HOST_SETTINGS_ID);
+    assert_eq!(
+        focused_id(main.cx).as_deref(),
+        Some("host-settings-edit-destination")
+    );
+}
+
+/// R-1DB87: while the host asks an SSH question, answering it is what the card asks for, and a second button would
+/// compete with it. Specified: a card for a changed identity whose host has a question waiting draws the sign-in action
+/// and not "Open Host settings".
+#[gpui::test]
+fn a_waiting_ssh_question_takes_the_host_settings_buttons_place(cx: &mut TestAppContext) {
+    let mut snapshot = fleet(&[a(true), session("b")], changed_identity());
+    snapshot.push(crate::sign_in::tests::questions(&[
+        crate::sign_in::tests::question("q1", 2, "Password:", false),
+    ]));
+    let (main, _) = open(cx, snapshot);
+    assert!(drawn(main.cx, "session-unavailable-sign-in"));
+    assert!(!drawn(main.cx, HOST_SETTINGS_ID));
 }
 
 // ---- What the card says --------------------------------------------------------------------------------------------

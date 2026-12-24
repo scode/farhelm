@@ -13,12 +13,16 @@ use farhelm_proto::ui_channel::{
 use gpui::{TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
+use crate::focus;
 use crate::hosts::LAUNCH_IN_FLIGHT;
+use crate::hosts::identity::phase;
 use crate::hosts::tests::{
-    details_switch, hosts, open_panel_in_column, reference_hosts, start_work,
+    connected, details_switch, host, hosts, open_panel_in_column, reference_hosts, start_work,
 };
+use crate::layers;
 use crate::operations::{OpKey, Work};
 use crate::session;
+use crate::session_list::host_rail::tests::hover_help;
 use crate::test_support::{
     any_open, click, focused_id, frame, keys, label, meta, one_command, settle,
 };
@@ -324,6 +328,132 @@ fn fixing_the_destination_instead_is_the_host_settings_dialog(cx: &mut TestAppCo
     assert!(
         label(cx, "host-settings-edit-destination").is_some(),
         "the destination field and its Edit show"
+    );
+}
+
+/// R-9BKQW, R-NBDPZ: a changed identity's remedy can be to fix the SSH destination in Host settings, and a button under
+/// it leads there, so the user need not find the host's menu. Its help must stay off the host below (R-WN3S5).
+/// Specified: with Details on, a mismatched `build-box` has "Open Host settings" below its remedy, whose spoken name adds
+/// the host's, since several rows can have one, and whose help shows beside the sidebar. Pressing it opens that host's
+/// settings with focus on the SSH destination's Edit and changes nothing: the helm gets only the dialog's own reads.
+/// Escape gives focus back to the button. On macOS a click leaves focus where it was, so there Escape returns it to the
+/// control that held it before.
+#[gpui::test]
+fn a_changed_identitys_remedy_opens_host_settings(cx: &mut TestAppContext) {
+    let (mut helm, panel, cx) =
+        open_panel_in_column(cx, vec![hosts(&listed_with(mismatch(REPORTED)))]);
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.update(|_, cx| panel.update(cx, |panel, cx| panel.show_details(true, cx)));
+    settle(cx);
+    assert_eq!(
+        label(cx, "host-open-settings-2").as_deref(),
+        Some("Open Host settings for build-box")
+    );
+    let nodes = frame(cx);
+    // A line of host text can be found by its element's id only, not by `bounds`.
+    let drawn_at = |id: &str| {
+        let node = nodes
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(id));
+        node.expect(id).bounds
+    };
+    assert!(drawn_at("host-open-settings-2").top() >= drawn_at("host-detail-2-2").bottom());
+    assert_eq!(
+        hover_help(cx, "host-open-settings-2").as_deref(),
+        Some("Fix this host's SSH destination")
+    );
+    let help = cx.update(|window, cx| layers::shown_tooltip(window, cx));
+    assert_eq!(help.unwrap().side(), layers::TooltipSide::Beside);
+    click(cx, "host-open-settings-2");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("host-settings-edit-destination")
+    );
+    let sent = helm.commands();
+    assert!(
+        sent.iter().all(|command| command.method == Method::Get),
+        "it only opens the dialog, which reads: {sent:?}"
+    );
+    keys(cx, "escape");
+    assert!(!any_open(cx));
+    assert_eq!(focused_id(cx).as_deref(), Some("host-open-settings-2"));
+
+    cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
+    keys(cx, "shift-tab");
+    let held = focused_id(cx);
+    assert!(
+        held.is_some() && held.as_deref() != Some("host-open-settings-2"),
+        "the premise: focus is on another control"
+    );
+    click(cx, "host-open-settings-2");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("host-settings-edit-destination")
+    );
+    keys(cx, "escape");
+    assert_eq!(focused_id(cx), held);
+}
+
+/// The button promises that Host settings can fix the cause, so it must not show for a sandbox, whose address is
+/// Farhelm's own. The other phases whose remedies mention a destination are not on R-9BKQW's list.
+/// Specified: only an ordinary SSH host whose identity changed is fixed in its settings; one that is a duplicate, that
+/// proved no identity, that does not answer or that is connected is not, and neither is a sandbox or the local host with
+/// a changed identity.
+#[test]
+fn only_a_changed_identity_on_an_ssh_host_is_fixed_in_its_settings() {
+    let fixed = |kind, state| phase::fixed_in_settings(&host(2, kind, state));
+    assert!(fixed("ssh", mismatch(REPORTED)));
+    for kind in ["local", "tensorlake", "podman"] {
+        assert!(!fixed(kind, mismatch(REPORTED)), "{kind}");
+    }
+    for state in [
+        HostStateView::Duplicate {
+            twin: 3,
+            identity: REPORTED.into(),
+        },
+        HostStateView::IdentityUnverified {
+            recorded: REPORTED.into(),
+        },
+        HostStateView::Unreachable {
+            cause: "transport-failure".into(),
+            last_error: "no answer".into(),
+        },
+        connected(),
+    ] {
+        assert!(!fixed("ssh", state.clone()), "{state:?}");
+    }
+}
+
+/// R-KJ5VF: the row's button and its menu's Settings are two controls for one action, so they are available together.
+/// Specified: while a Retry of the mismatched host is in flight, "Open Host settings" stays and says to wait, and a press
+/// of it or of the menu's Settings opens nothing; once the helm answers, the button opens Host settings.
+#[gpui::test]
+fn the_host_settings_button_waits_with_the_menus_settings(cx: &mut TestAppContext) {
+    let (mut helm, panel, cx) =
+        open_panel_in_column(cx, vec![hosts(&listed_with(mismatch(REPORTED)))]);
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    cx.update(|_, cx| panel.update(cx, |panel, cx| panel.show_details(true, cx)));
+    let sent = start_work(&mut helm, cx, Work::RetryHost, OpKey::host("2"));
+    click(cx, "host-open-settings-2");
+    assert!(!any_open(cx), "greyed while the host is busy");
+    assert_eq!(
+        hover_help(cx, "host-open-settings-2").as_deref(),
+        Some("Wait for the current work on this host to finish")
+    );
+    click(cx, "host-menu-toggle-2");
+    click(cx, "host-menu-settings");
+    assert!(
+        label(cx, "host-settings-edit-destination").is_none(),
+        "the menu's Settings waits as well"
+    );
+    keys(cx, "escape");
+    assert!(!any_open(cx), "the premise: the menu is closed again");
+    helm.reply(sent, 200, Some(json!({})));
+    settle(cx);
+    click(cx, "host-open-settings-2");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("host-settings-edit-destination")
     );
 }
 
