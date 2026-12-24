@@ -428,7 +428,7 @@ fn toggle(t: &mut Transcript, id: &str) {
 }
 
 /// One letter for each item, so a whole conversation's order reads in one line: `P`rompt, `S`tart, `T`hought, `R`eply,
-/// `A`nswered request, `N`otice, `E`nd, and `r`ead, `x` for a command or `o`ther call.
+/// `A`nswered request, `Q`uestion settled, `N`otice, `E`nd, and `r`ead, `x` for a command or `o`ther call.
 fn shape(t: &Transcript) -> String {
     t.items()
         .iter()
@@ -438,6 +438,7 @@ fn shape(t: &Transcript) -> String {
             Item::Thought { .. } => 'T',
             Item::Reply { .. } => 'R',
             Item::Permission { .. } => 'A',
+            Item::Question { .. } => 'Q',
             Item::Notice { .. } => 'N',
             Item::TurnFinished { .. } => 'E',
             Item::Gap { .. } => 'G',
@@ -545,7 +546,7 @@ fn work_keeps_its_place_between_messages_requests_and_errors() {
 }
 
 /// The rows as they read, with a mark for a closed or an open disclosure.
-fn drawn(t: &Transcript) -> Vec<String> {
+pub(super) fn drawn(t: &Transcript) -> Vec<String> {
     let rows = t.rows();
     let read = rows.iter().map(|row| {
         let mark = match &row.drawer {
@@ -558,7 +559,11 @@ fn drawn(t: &Transcript) -> Vec<String> {
             RowText::Work(summary) => summary.text(),
             other => format!("{other:?}"),
         };
-        format!("{mark}{words}")
+        let after = match &row.suffix {
+            Some((words, host)) => format!("{words}{}", host.as_deref().unwrap_or_default()),
+            None => String::new(),
+        };
+        format!("{mark}{words}{after}")
     });
     read.collect()
 }

@@ -56,6 +56,7 @@ use crate::test_support::{self, advance, click, keys, settle};
 use crate::{focus, root};
 
 mod pinned_time;
+pub(crate) mod questions;
 mod tables;
 pub(crate) mod work;
 
@@ -5903,8 +5904,11 @@ fn ask_options_past_the_ninth_show_no_key_hint(cx: &mut TestAppContext) {
 /// its XKB name on Linux, its virtual keycode on macOS. Only the few keys the fresh-press tests send are known.
 fn native_key(key: &str) -> gpui::NativeKey {
     // (key, XKB name, macOS virtual keycode)
-    const KEYS: [(&str, &str, u16); 6] = [
+    const KEYS: [(&str, &str, u16); 9] = [
         ("a", "AC01", 0x00),
+        ("space", "SPCE", 0x31),
+        ("1", "AE01", 0x12),
+        ("3", "AE03", 0x14),
         ("y", "AD06", 0x10),
         ("2", "AE02", 0x13),
         ("n", "AB06", 0x2D),
@@ -30299,6 +30303,14 @@ pub(crate) fn open_tool(view: &Entity<DirectAgentView>, id: &str, cx: &mut gpui:
 pub(crate) fn open_recording(view: &Entity<DirectAgentView>, path: &str, cx: &mut gpui::App) {
     let recording = super::transcript::FoldKey::Recording(path.into());
     open_drawer(view, |key| *key == recording, cx);
+}
+
+/// Stage a settled form's row opened. The first one is meant, since a screenshot has only one.
+pub(crate) fn open_question(view: &Entity<DirectAgentView>, cx: &mut gpui::App) {
+    let question = |key: &super::transcript::FoldKey| {
+        matches!(key, super::transcript::FoldKey::Question { .. })
+    };
+    open_drawer(view, question, cx);
 }
 
 /// Open the first drawer whose key is `wanted`. Missing it or changing its default would invalidate the screenshot comparison.

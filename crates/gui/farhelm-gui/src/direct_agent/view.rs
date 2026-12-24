@@ -214,6 +214,13 @@
 //! body. When even the answers need to scroll, a press can reveal a clipped answer, but only another press after
 //! presentation can send it.
 //!
+//! ## A form the agent waits on
+//!
+//! A form takes the prompt editor's place while it is open and is a line above the editor while it isn't. When it opens
+//! by itself, what the user has to do before a key is the form's, and how an answer is sent and settled are in
+//! `question_dock`. This module only gives way: it draws no editor while the user is in a form, holds Enter's prompt
+//! back while one waits, and keeps Escape and Ctrl+C from stopping the turn under it (R-ATSYP).
+//!
 //! ## Attachments
 //!
 //! Files and images pasted into the editor, files dropped on the surface and anything pasted via file upload (its
@@ -388,6 +395,8 @@
 //! inert terminal holds none. The handle is no tab stop: it is only ever focused by code, and as a stop drawn before
 //! the editor it would take Shift+Tab from the editor and hand it straight back, trapping the user there.
 
+pub(crate) mod question_dock;
+
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
@@ -471,9 +480,9 @@ pub(crate) const ENDED_TEXT: &str = "The agent exited. You can still read the tr
 pub(crate) const FAILED_TEXT: &str =
     "The agent couldn't start taking prompts. The transcript above is still available.";
 
-/// The calm line in the editor's place once the agent's protocol stream ended while its process still ran
-/// (`DirectAgentPhase::SessionLost`). It says what Farhelm knows, not why: an agent that hangs with its stream open
-/// stays ready, so this is never "stopped responding" (R-0HQSX).
+/// The calm line in the editor's place once the agent's protocol session was lost while its process still ran
+/// (`DirectAgentPhase::SessionLost`; the supervisor's R-ZE9PQ says when). It says what Farhelm knows, not why: an agent
+/// that hangs with its stream open stays ready, so this is never "stopped responding" (R-0HQSX).
 pub(crate) const LOST_TEXT: &str =
     "Lost connection to the agent. The transcript above is still available.";
 
@@ -551,8 +560,12 @@ enum ActivityStatus {
     /// The words of an [`ActivityState`], which never has a time beside it.
     State(&'static str),
     Working,
-    /// A permission request is waiting, inside a turn or between turns (R-S4ME6).
+    /// A permission request is waiting, inside a turn or between turns (R-S4ME6), or a form nobody has open.
     Waiting,
+    /// An open form that is one screen, one with several steps, and its review before it goes out.
+    Question,
+    Questions,
+    Review,
 }
 
 impl ActivityStatus {
@@ -562,6 +575,9 @@ impl ActivityStatus {
             Self::State(words) => words,
             Self::Working => "Working",
             Self::Waiting => "Waiting for your answer",
+            Self::Question => "Question",
+            Self::Questions => "Questions",
+            Self::Review => "Review answers",
         }
     }
 
@@ -572,6 +588,9 @@ impl ActivityStatus {
             Self::State(words) => words,
             Self::Working => "",
             Self::Waiting => "Waiting",
+            Self::Question => "Question",
+            Self::Questions => "Questions",
+            Self::Review => "Review",
         }
     }
 }
@@ -587,6 +606,8 @@ struct ActivityLine {
     /// agent needs them.
     moves: bool,
     status: ActivityStatus,
+    /// The agent's product name, beside a question's status: a question is read as somebody's.
+    who: Option<&'static str>,
     /// The running turn keeps its number even when its start is unknown or a gap cost us the clock.
     /// Only the accessible name includes the number. `None` without a turn, a request waiting between turns included.
     turn: Option<u64>,
@@ -611,6 +632,7 @@ impl ActivityLine {
             glyph: state.glyph,
             moves: false,
             status: ActivityStatus::State(state.words),
+            who: None,
             turn: None,
             turn_duration: None,
             action: None,
@@ -636,6 +658,9 @@ const TOOL_TIME_AFTER_SECS: u64 = 5;
 /// else. `Thinking` fits whole.
 const ACTIVITY_ACTION_CHARS: f32 = 8.;
 
+/// What a waiting form's buttons leave of the activity line, in pixels, before they go on a row of their own.
+const ACTIVITY_LEAST_WIDTH: f32 = 180.;
+
 /// One live time on the activity line, with the text that ties it to what it measures.
 #[derive(Clone, Copy)]
 struct PinnedTime {
@@ -645,11 +670,14 @@ struct PinnedTime {
 }
 
 impl PinnedTime {
-    /// A turn's time beside `status`. Next to a request it needs its label, or it would read as how long the request
-    /// has waited, which the ask bar shows.
+    /// A turn's time beside `status`. Next to a request or a question it needs its label, or it would read as how long
+    /// that has waited. The ask bar shows that for a request.
     fn turn(status: ActivityStatus, span: Duration) -> Self {
         match status {
-            ActivityStatus::Waiting => Self {
+            ActivityStatus::Waiting
+            | ActivityStatus::Question
+            | ActivityStatus::Questions
+            | ActivityStatus::Review => Self {
                 before: " · turn ",
                 span,
                 after: "",
@@ -704,10 +732,12 @@ impl PinnedTime {
 struct ActivityParts {
     glyph: Option<&'static str>,
     status: ActivityStatus,
+    /// The agent's name with its separator, or nothing.
+    who: String,
     turn: Option<PinnedTime>,
     action: Option<HostSentence>,
     tool: Option<PinnedTime>,
-    /// The other calls' count and the plan's progress. They stay whole at every width.
+    /// The other calls' count, the plan's progress and how many answers wait. They stay whole at every width.
     tail: String,
     tone: Tone,
 }
@@ -717,6 +747,8 @@ struct ActivityParts {
 struct ActivityForm {
     /// Draw [`ActivityStatus::short_words`].
     short: bool,
+    /// Draw the agent's name.
+    who: bool,
     /// Draw the tool call's time.
     tool: bool,
 }
@@ -742,6 +774,9 @@ impl ActivityParts {
         let strong = gpui::FontWeight::SEMIBOLD;
         let quiet = gpui::FontWeight::NORMAL;
         let mut width = measure(self.status_text(form.short), strong);
+        if form.who && !self.who.is_empty() {
+            width += measure(self.who.clone(), quiet);
+        }
         if let Some(time) = &self.turn {
             width += time.width(size, window);
         }
@@ -759,22 +794,27 @@ impl ActivityParts {
         width
     }
 
-    /// The fullest form that fits `room`, giving up the status words first and then the tool call's time. Only if even
-    /// that is too wide does the text get smaller, down to [`TextSize::MIN`].
+    /// The fullest form that fits `room`, giving up the agent's name first, then the status words and then the tool
+    /// call's time. Only if even that is too wide does the text get smaller, down to [`TextSize::MIN`].
     ///
     /// The status words stay when the turn's time is unknown: `⠹ · run …` would lead with a stray separator, and
     /// the tool call's time would seem to be the turn's.
     fn fit(&self, room: Pixels, size: Pixels, window: &Window) -> (ActivityForm, Pixels) {
         let short = self.turn.is_some();
-        let forms = [(false, true), (short, true), (short, false)]
-            .map(|(short, tool)| ActivityForm { short, tool });
+        let forms = [
+            (false, true, true),
+            (false, false, true),
+            (short, false, true),
+            (short, false, false),
+        ]
+        .map(|(short, who, tool)| ActivityForm { short, who, tool });
         if let Some(form) = forms
             .into_iter()
             .find(|&form| self.least_width(form, size, window) <= room)
         {
             return (form, size);
         }
-        let [_, _, form] = forms;
+        let [.., form] = forms;
         let least = px(f32::from(TextSize::MIN));
         let scale = f32::from(room) / f32::from(self.least_width(form, size, window));
         // Resizing through fractional sizes would keep a glyph atlas entry for each one (R-WNZFC).
@@ -806,6 +846,9 @@ impl ActivityParts {
                     .whitespace_nowrap()
                     .child(self.status_text(form.short)),
             )
+            .when(form.who && !self.who.is_empty(), |line| {
+                line.child(quiet(self.who.clone().into()))
+            })
             .children(self.turn.map(|time| time.draw(TURN_TIME_ID, "Turn")))
             .when_some(self.action, |line, action| {
                 line.child(quiet(ACTIVITY_DOT.into())).child(
@@ -1167,7 +1210,7 @@ pub(super) fn control_id(
         FoldKey::WorkGroup(_) => "work-group",
         FoldKey::Line(_) => "line",
         FoldKey::Full(_) => "body",
-        FoldKey::Tool(_) | FoldKey::Thought { .. } => "head",
+        FoldKey::Tool(_) | FoldKey::Thought { .. } | FoldKey::Question { .. } => "head",
     };
     match drawer.attachment {
         Some(slot) => format!("{component}-{kind}-{}-{slot}", drawer.occurrence).into(),
@@ -1487,7 +1530,7 @@ pub(crate) enum Closed {
     Ended,
     /// The run failed: its start, or a `/clear` it could not set up (`DirectAgentPhase::Failed`).
     Failed,
-    /// The protocol stream ended while the process still ran (`DirectAgentPhase::SessionLost`).
+    /// The protocol session was lost while the process still ran (`DirectAgentPhase::SessionLost`).
     Lost,
 }
 
@@ -2168,6 +2211,18 @@ pub struct DirectAgentView {
     /// request's resolution as it is applied, so a new request under the same ID in the same delivery starts
     /// answerable, and at the end of each delivery when the request waiting first has another ID.
     answering: Option<String>,
+    /// The form the agent waits on, as this view shows it (`question_dock`).
+    dock: Option<question_dock::Dock>,
+    /// How many forms this view has shown. The count tells the controls of one from those of the next.
+    docks: u64,
+    /// The frame of a form that has just gone. If focus was in it, the next form counts as arriving where the user
+    /// already was.
+    left_dock: Option<FocusHandle>,
+    /// When the user last did anything in the editor, which holds a form back that would take its place
+    /// ([`question_dock::IDLE_AFTER`]).
+    last_editor_activity: Option<Instant>,
+    /// The pane's height without any voice status, as last laid out. It caps an open form.
+    pane_height: Pixels,
     /// Made at the first draw, which has the window a text input needs.
     composer: Option<Composer>,
     scroll: ScrollHandle,
@@ -2322,6 +2377,11 @@ impl DirectAgentView {
             attachment_refusal: None,
             slash: Slash::default(),
             answering: None,
+            dock: None,
+            docks: 0,
+            left_dock: None,
+            last_editor_activity: None,
+            pane_height: px(0.),
             composer: None,
             scroll: ScrollHandle::new(),
             following: true,
@@ -2364,14 +2424,14 @@ impl DirectAgentView {
     }
 
     /// The prompt editor's state while the surface draws the editor: once the first draw made it, and only while the
-    /// surface is neither inert nor closed ([`Self::composer`]). `None` otherwise, though the state itself lives on,
-    /// keeping the draft (and anything Kit left in it, such as a selection or an input method's marked text) for the
-    /// next time the editor is drawn. So nothing read through here can let a hidden editor's leftovers act: the session
-    /// shortcuts ask it whether an input method is composing (R-VDCN9), and the copy keys whether its selection comes
-    /// first (R-NZ6AQ). Reading marked text takes the window mutably, so the shortcuts take the state rather than a
-    /// borrow of this view.
+    /// surface is neither inert nor closed and no form has its place ([`Self::composer`]). `None` otherwise, though the
+    /// state itself lives on, keeping the draft (and anything Kit left in it, such as a selection or an input method's
+    /// marked text) for the next time the editor is drawn. So nothing read through here can let a hidden editor's
+    /// leftovers act: the session shortcuts ask it whether an input method is composing (R-VDCN9), and the copy keys
+    /// whether its selection comes first (R-NZ6AQ). Reading marked text takes the window mutably, so the shortcuts take
+    /// the state rather than a borrow of this view.
     pub(crate) fn composer_state(&self) -> Option<TextInputState> {
-        if self.inert || self.closed().is_some() {
+        if self.inert || self.closed().is_some() || self.dock_engaged() {
             return None;
         }
         self.composer
@@ -2409,7 +2469,9 @@ impl DirectAgentView {
     /// Forget what Escape was shown too. The returning frame usually has the same newest prompt, or none, and would
     /// reuse that record as already on screen, so a press could act before the frame is shown (R-DBDAA, R-TS3VJ).
     pub(crate) fn tab_hidden(&mut self, cx: &mut Context<Self>) {
-        self.disarm_ask();
+        self.disarm_guards();
+        // Coming back to the tab is not typing in it, so a form found waiting then may open at once.
+        self.last_editor_activity = None;
         self.escape_frame.clear();
         self.cancel_voice(cx);
         self.cancel_gesture(cx);
@@ -2440,7 +2502,7 @@ impl DirectAgentView {
         self.inert = inert;
         // Both ways: the veil ends a press under way before the next draw, and lifting it must not leave a guard that
         // ran out underneath, or the first key would answer before the uncovered bar is shown (R-K1HWE).
-        self.disarm_ask();
+        self.disarm_guards();
         if inert {
             self.cancel_voice(cx);
             self.cancel_on_start = false;
@@ -2506,8 +2568,8 @@ impl DirectAgentView {
     }
 
     /// Whether the user handed this surface work it has not settled yet: a prompt went out and the supervisor's answer
-    /// has not come back, a retraction waits for its confirmation, or a prompt (cut off by a reattach, or taken back)
-    /// waits to be put back in the editor.
+    /// has not come back, a retraction waits for its confirmation, the answer to a question is on its way, or a prompt
+    /// (cut off by a reattach, or taken back) waits to be put back in the editor.
     ///
     /// The session pane asks when the user selects another session. While this holds, it keeps the surface, its set
     /// and their attachment instead of dropping them with the pane, so that answer still settles the prompt, and a
@@ -2515,7 +2577,10 @@ impl DirectAgentView {
     /// holds do not count: they are the supervisor's, whether or not a surface is open (R-ATSYP). A draft does not
     /// count either: it outlives the surface on its own (R-F8PMQ).
     pub(crate) fn holds_submitted_work(&self) -> bool {
-        !self.in_flight.is_empty() || self.retracting.is_some() || self.restore.is_some()
+        !self.in_flight.is_empty()
+            || self.retracting.is_some()
+            || self.restore.is_some()
+            || self.answer_on_its_way()
     }
 
     /// Whether a note beside the editor names a prompt whose only copy is this surface: one it dropped instead of
@@ -2993,6 +3058,11 @@ impl DirectAgentView {
                 self.turn_pending = false;
             }
             DirectAgentOutput::PromptRefused { prompt_id, .. } => self.refused(prompt_id),
+            DirectAgentOutput::QuestionResponseRefused {
+                request_id,
+                submission_id,
+                text,
+            } => self.question_refused(request_id, submission_id, text, cx),
             // After a gap in the agent's output the line claims only what new evidence shows (R-F20D9). A prompt
             // already echoed is not in `in_flight`, and nothing comes between its echo and its turn (R-6A50T), so
             // `turn_pending` stays. No other notice is about a prompt.
@@ -3082,6 +3152,8 @@ impl DirectAgentView {
                 self.went_live(cx);
             }
         }
+        // Once the output is applied, so the form is judged against what waits now.
+        self.follow_questions(snapshot, cx);
     }
 
     /// Settle our prompt `id`: the supervisor echoed or queued it, so it arrived. Any other ID settles nothing: it is
@@ -3439,7 +3511,7 @@ impl DirectAgentView {
         self.live = true;
         // The catch-up can draw this connection's request behind the reconnect card. Its guard starts once the card is
         // off it (R-K1HWE).
-        self.disarm_ask();
+        self.disarm_guards();
         self.bind_run();
         self.settle_stale();
         self.recovery = None;
@@ -3755,7 +3827,13 @@ impl DirectAgentView {
     /// that frame is refused with the choose-again note, one merely out of view is scrolled back without one. With no
     /// draft ([`Self::has_draft`]: neither text nor chips) Enter answers a waiting request with the option Up and Down
     /// picked. Chips alone are a prompt, sent like any other (R-P8XKC).
+    ///
+    /// While a form that opened by itself stands in the editor's place, Enter is the form's
+    /// (`DirectAgentView::dock_enter`).
     pub(crate) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dock_enter(window, cx) {
+            return;
+        }
         let Some(composer) = &self.composer else {
             return;
         };
@@ -3877,8 +3955,8 @@ impl DirectAgentView {
     /// (R-ATSYP), and keep it as on its way until the supervisor's answer settles it ([`InFlight`]). Unfinished uploads
     /// still count towards the next draft in `offer`. Enter with only whitespace and no chips does nothing. A prompt
     /// that cannot go now stays in the editor, chips included, with the reason: one for an agent that ended, one while
-    /// the surface is not connected (nothing here holds it to go later), one the stream or the supervisor's queue would
-    /// refuse.
+    /// the surface is not connected (nothing here holds it to go later), one while the agent waits for the answer to a
+    /// question, one the stream or the supervisor's queue would refuse.
     ///
     /// `command` is the raw agent command name the prompt goes out under (a row clicked or run, Tab's completion, a
     /// recalled prompt read back to the raw name), `None` for text sent as typed. A prompt that goes is recorded with
@@ -3914,6 +3992,12 @@ impl DirectAgentView {
             cx.notify();
             return;
         };
+        // The user may think they are answering. A prompt behind a permission is held as ever (R-ATSYP).
+        if self.question_waits() {
+            self.refusal = Some(ViewRefusal::Static(question_dock::QUESTION_FIRST_TEXT));
+            cx.notify();
+            return;
+        }
         // A kept draft from before the check in `offer` may already have too many chips. Refuse it intact before
         // encoding, or the codec's failure would tell the user the prompt was too long. A refusal on that draft
         // already says to remove files. Keep its count of the files that never uploaded too.
@@ -4010,7 +4094,13 @@ impl DirectAgentView {
     /// unknown, is the editor's even when it does nothing (that is what keeps a stale press from becoming anything
     /// else), and so is an interrupt sent or armed. Only an idle press is not: nothing queued shown or waiting, and no
     /// turn to interrupt ([`Self::cancel_turn`]).
+    ///
+    /// While the agent waits on a form, Escape shrinks one that is open over the editor and never stops the turn: the
+    /// user is more likely putting the question aside, and stopping would withdraw it (R-ATSYP).
     fn escape(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.dock_dismissed(cx) {
+            return true;
+        }
         let drawn = self.escape_frame.current();
         let taken = match drawn.as_ref().and_then(ShownAction::shown) {
             // The newest prompt on screen: still the newest, so it is what the press takes back.
@@ -4027,7 +4117,9 @@ impl DirectAgentView {
                 true
             }
             // No queue on screen, and none waiting unseen: the press is an interrupt, if there is a turn to stop.
-            Some(None) if self.waiting_target().is_none() => self.cancel_turn(),
+            Some(None) if self.waiting_target().is_none() => {
+                !self.question_waits() && self.cancel_turn()
+            }
             // Nothing drawn yet or since the surface was hidden, the latest frame is not on screen, the newest prompt
             // shown is still on its way to the queue, or a prompt was queued since: what the user saw is unknown, gone
             // or not the supervisor's to take back yet.
@@ -4080,7 +4172,8 @@ impl DirectAgentView {
     }
 
     /// With nothing selected Ctrl+C clears the draft. In an empty editor it asks [`Self::cancel_turn`] to interrupt
-    /// even before the turn shows up, leaving the queue alone (R-DBDAA).
+    /// even before the turn shows up, leaving the queue alone (R-DBDAA). It doesn't while the agent waits on a form,
+    /// for the reason Escape doesn't.
     fn interrupt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let draft = self
             .composer
@@ -4098,6 +4191,7 @@ impl DirectAgentView {
             }
             // The field takes Ctrl+C with nothing selected either way (`TextInput::on_interrupt`), so whether a turn
             // was there to stop changes nothing here, unlike Escape's answer.
+            None if self.question_waits() => {}
             None => {
                 self.cancel_turn();
             }
@@ -4313,6 +4407,13 @@ impl DirectAgentView {
             && ticker::is_active(window, cx)
     }
 
+    /// Something covered the surface or took it away, so whatever waits for an answer has to be seen again first: the
+    /// permission request and the form alike. Every such event goes through here, so that neither can miss one.
+    fn disarm_guards(&mut self) {
+        self.disarm_ask();
+        self.disarm_dock();
+    }
+
     /// Make the waiting request, if one is drawn, wait for a new presentation and guard ([`RenderedAsk::disarm`]).
     fn disarm_ask(&mut self) {
         if let Some(ask) = &mut self.rendered_ask {
@@ -4399,6 +4500,13 @@ impl DirectAgentView {
             self.copy_selection(cx);
             return;
         }
+        if self.dock_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if !self.dock_open() && self.editor_has_focus(window, cx) {
+            self.editor_used(cx);
+        }
         // A repeat never answers. The guard and the empty-editor rule both pass for a key held since before something
         // else emptied the editor (a click on a slash-menu choice clears it and leaves focus there), so neither stops
         // the next repeat; only the platform's held flag tells it from a new press.
@@ -4469,9 +4577,9 @@ impl DirectAgentView {
         }
     }
 
-    /// The editor offered Up or Down: move the open slash-command menu's highlight, pick among a waiting request's
-    /// options with no draft ([`Self::has_draft`]), or walk the prompt history from the first or last line. `true` takes
-    /// the arrow; `false` leaves it to move the caret.
+    /// The editor offered Up or Down: take up a form that opened over it, move the open slash-command menu's highlight,
+    /// pick among a waiting request's options with no draft ([`Self::has_draft`]), or walk the prompt history from the
+    /// first or last line. `true` takes the arrow; `false` leaves it to move the caret.
     ///
     /// Only a fresh press moves the pick (R-N40W8, R-K1HWE): a held arrow's repeat is taken and does nothing, so the
     /// answer a fresh Enter sends is never one a held key walked to. The hazard is the same as for the answer keys: an
@@ -4484,6 +4592,9 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.dock_arrow(vertical, window, cx) {
+            return true;
+        }
         let Some(state) = self
             .composer
             .as_ref()
@@ -4725,6 +4836,7 @@ impl DirectAgentView {
     /// user's edit reaches here (`set_text` reports none), so a draft restored on remount or shown by a history walk
     /// never opens the menu (R-51AQN).
     fn composer_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor_used(cx);
         self.slash.dismissed = false;
         self.slash.lost = None;
         self.clear_refusal = None;
@@ -5361,9 +5473,12 @@ impl DirectAgentView {
     }
 
     /// Only the editor takes the trigger. The session pane checks composition before routing it here.
+    /// A form open over the editor takes no dictation, and a recording begun there would be hidden under it.
     pub(crate) fn voice_focused(&self, window: &Window, cx: &App) -> bool {
-        self.composer_state()
-            .is_some_and(|state| state.focus_handle(cx).is_focused(window))
+        !self.dock_open()
+            && self
+                .composer_state()
+                .is_some_and(|state| state.focus_handle(cx).is_focused(window))
     }
 
     /// Check before opening the mic so the user doesn't dictate a prompt we already know won't fit.
@@ -5515,7 +5630,8 @@ impl DirectAgentView {
             && empty
             && self.chips.len() == 1
             && self.attachments.read(cx).outstanding() == 0
-            && self.transcript.ask().is_none();
+            && self.transcript.ask().is_none()
+            && !self.question_waits();
         state.set_text_at_end(draft, window, cx);
         self.follow_slash(false, window, cx);
         if send {
@@ -5539,6 +5655,7 @@ impl DirectAgentView {
             return;
         }
         self.attachment_refusal = None;
+        self.editor_used(cx);
         if !self.is_live() || self.inert {
             // The strip clears this refusal when the surface can send again (R-ZQQ17).
             self.attachments.update(cx, |attachments, cx| {
@@ -5589,6 +5706,7 @@ impl DirectAgentView {
         if self.retired || self.inert {
             return;
         }
+        self.editor_used(cx);
         let read = cx.read_from_clipboard_payload_async();
         let earlier = self.paste.take();
         self.paste = Some(cx.spawn_in(window, async move |view, cx| {
@@ -5829,10 +5947,13 @@ impl DirectAgentView {
     /// drawing ([`Self::composer_state`]), so a selection left in an editor the user has tabbed away from, or one that
     /// a failed setup or ended run took off the screen, would otherwise keep the copy keys from copying the rows the
     /// user selected after it (R-NZ6AQ).
+    ///
+    /// The text box of a waiting form counts the same way.
     fn editor_selects(&self, window: &Window, cx: &App) -> bool {
-        self.composer_state().is_some_and(|state| {
-            state.focus_handle(cx).is_focused(window) && !state.selection_empty(cx)
-        })
+        [self.composer_state(), self.question_input_state()]
+            .into_iter()
+            .flatten()
+            .any(|state| state.focus_handle(cx).is_focused(window) && !state.selection_empty(cx))
     }
 
     /// The rows a finished drag selected, if any.
@@ -5950,13 +6071,17 @@ impl DirectAgentView {
     // ---- Focus and the pushed state --------------------------------------------------------------------------------
 
     /// Focus landed on the view's own handle: hand it on, through the coordinator, which leaves it where it is while a
-    /// dialog holds focus. To the editor while one is drawn; once the agent takes no more prompts, to the transcript's
-    /// scroll stop, so the scroll keys read the transcript at once (the draft's chips, drawn beside the closed line,
-    /// are Tab stops after it, [`Self::closed_chips`]). An inert surface keeps none.
+    /// dialog holds focus. To the editor while one is drawn, or to the form in use in its place; once the agent takes no
+    /// more prompts, to the transcript's scroll stop, so the scroll keys read the transcript at once (the draft's chips,
+    /// drawn beside the closed line, are Tab stops after it, [`Self::closed_chips`]). An inert surface keeps none.
     fn forward_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Focus must never go to an element that is not drawn (R-8GH0R): an inert surface draws neither the editor nor
         // the stop, and a closed one no editor (`composer`).
         if self.inert {
+            return;
+        }
+        if self.dock_engaged() {
+            self.focus_dock(window, cx);
             return;
         }
         let target = if self.closed().is_some() {
@@ -6001,10 +6126,13 @@ impl DirectAgentView {
             self.approvals_open = approvals_open;
             // Don't leave this to the next draw. A card can come and go before one, and that draw would find the bar
             // uncovered with its old guard spent. A press begun before the card must not answer after it either.
-            self.disarm_ask();
+            self.disarm_guards();
             // Only a draw starts the guard again (R-K1HWE). GPUI redraws a window whose last frame read the store, as
             // the ask bar does, but the guard shouldn't depend on what that frame happened to read.
-            if self.rendered_ask.is_some() || self.transcript.ask().is_some() {
+            if self.rendered_ask.is_some()
+                || self.transcript.ask().is_some()
+                || self.question_waits()
+            {
                 cx.notify();
             }
         }
@@ -6129,8 +6257,10 @@ impl Timing {
         use crate::components::elapsed_clock as clock;
         // Unix milliseconds divided by 1000 fit in i64 even for u64::MAX.
         Some(match self {
-            Self::Reply(ms) if ms < 1000 => return None,
-            Self::Reply(ms) => age::relative(age::seconds(now)? - (ms / 1000) as i64),
+            Self::Reply(ms) | Self::Settled(ms) if ms < 1000 => return None,
+            Self::Reply(ms) | Self::Settled(ms) => {
+                age::relative(age::seconds(now)? - (ms / 1000) as i64)
+            }
             Self::ToolStarted(ms) => return elapsed(ms, now),
             Self::Tool(span) | Self::Turn(span) => clock(span),
             Self::Waited(span) => format!("waited {}", clock(span)),
@@ -6156,14 +6286,18 @@ impl Timing {
                 label.whitespace_nowrap()
             });
         let name = match self {
-            Self::Reply(ms) => {
+            Self::Reply(ms) | Self::Settled(ms) => {
                 let stamp = local_time::stamp((ms / 1000) as i64, zone);
+                let (what, over) = match self {
+                    Self::Settled(_) => ("Question", "Question closed"),
+                    _ => ("Reply", "Replied"),
+                };
                 return with_hover_help(
                     label
-                        .aria_label(format!("Reply age {text} · {stamp}"))
+                        .aria_label(format!("{what} age {text} · {stamp}"))
                         .child(text),
                     &id,
-                    &HoverHelp::tooltip(format!("Replied {stamp}")),
+                    &HoverHelp::tooltip(format!("{over} {stamp}")),
                     false,
                     None,
                     window,
@@ -6957,6 +7091,7 @@ impl DirectAgentView {
                                     super::transcript::FoldKey::Tool(_)
                                         | super::transcript::FoldKey::Group(_)
                                         | super::transcript::FoldKey::WorkGroup(_)
+                                        | super::transcript::FoldKey::Question { .. }
                                 ) {
                                     view.links.line_toggled(event.position(), cx);
                                 }
@@ -7742,11 +7877,15 @@ impl DirectAgentView {
     /// with a stable accessible name across ticks, with the full words however little a narrow pane draws of them. Each
     /// time is a separate label for reading the current count on demand (R-R6TZG). The closed line announces the end of
     /// the run.
-    fn activity_line(&self, activity: ActivityLine, cx: &App) -> AnyElement {
+    ///
+    /// While a form waits its buttons end the line ([`DirectAgentView::dock_controls`]), on a row of their own where a
+    /// narrow pane has no room beside the words. They stay outside the label, whose name would swallow them.
+    fn activity_line(&self, activity: ActivityLine, cx: &mut Context<Self>) -> AnyElement {
         let ActivityLine {
             glyph,
             moves,
             status,
+            who,
             turn,
             turn_duration,
             action,
@@ -7758,16 +7897,24 @@ impl DirectAgentView {
         let prefix = turn
             .map(|turn| format!("Turn {turn} · "))
             .unwrap_or_default();
-        let tail = format!("{more}{plan}");
+        let waiting = match self.transcript.waiting() {
+            0 | 1 => String::new(),
+            several => format!(" · {several} waiting"),
+        };
+        let tail = format!("{more}{plan}{waiting}");
+        let who = who.map(|who| format!(" · {who}")).unwrap_or_default();
         let name = action
             .clone()
-            .unwrap_or_else(|| HostSentence::new(ACTIVITY_WORDS_ID).text(status.words()))
+            .unwrap_or_else(|| {
+                HostSentence::new(ACTIVITY_WORDS_ID).text(format!("{}{who}", status.words()))
+            })
             .prepend_text(prefix)
             .text(tail.clone())
             .accessible_name();
         let parts = ActivityParts {
             glyph: moves.then(|| self.moving_glyph(cx)).flatten().or(glyph),
             status,
+            who,
             turn: turn_duration.map(|span| PinnedTime::turn(status, span)),
             action,
             tool: tool_duration
@@ -7801,18 +7948,32 @@ impl DirectAgentView {
         )
         .w_full()
         .h(metrics.line_height());
-        div()
+        let label = div()
             .id(ACTIVITY_LINE_ID)
             .debug_selector(|| ACTIVITY_LINE_ID.into())
             .role(Role::Label)
             .aria_label(name)
-            .flex_none()
-            .px(px(PANE_PADDING))
-            .when(self.use_padding(), |line| line.py(px(6.)))
-            .border_t_1()
-            .border_color(tone_color(Tone::Dim).opacity(0.3))
-            .child(fitted)
-            .into_any_element()
+            .child(fitted);
+        let padded = self.use_padding();
+        let framed = |line: gpui::Stateful<gpui::Div>| {
+            line.flex_none()
+                .px(px(PANE_PADDING))
+                .when(padded, |line| line.py(px(6.)))
+                .border_t_1()
+                .border_color(tone_color(Tone::Dim).opacity(0.3))
+        };
+        match self.dock_controls(cx) {
+            Some(controls) => framed(div().id("direct-agent-activity-row"))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                // The least width keeps the status and the turn's time readable, and the row wraps before it.
+                .child(label.flex_1().min_w(px(ACTIVITY_LEAST_WIDTH)))
+                .child(controls)
+                .into_any_element(),
+            None => framed(label).into_any_element(),
+        }
     }
 
     /// The spinner's dots at this frame, for an activity line that moves. `None` under reduced motion, when the line's
@@ -7872,9 +8033,17 @@ impl DirectAgentView {
         }
         let words = || HostSentence::new(ACTIVITY_WORDS_ID);
         let mut status = ActivityStatus::Working;
+        let mut who = None;
         let mut tool_duration = None;
         let mut more = String::new();
+        // A permission comes first here as it does under the line, since it can be holding up a command (R-N40W8).
+        let question = self.transcript.ask().is_none() && self.question_waits();
         let action = match self.transcript.operation() {
+            _ if question => {
+                status = self.question_status();
+                who = Some(self.agent.name(slash::Origin::Agent));
+                None
+            }
             Operation::Waiting => {
                 status = ActivityStatus::Waiting;
                 None
@@ -7902,12 +8071,13 @@ impl DirectAgentView {
             Operation::Thinking => Some(words().text("Thinking")),
             Operation::Working => None,
         };
-        let waiting = status == ActivityStatus::Waiting;
+        let waiting = status != ActivityStatus::Working;
         ActivityLine {
             glyph: Some(if waiting { "◆" } else { STILL_MARK }),
             // A view retired mid-turn keeps the turn's words but will never hear how it ended.
             moves: !waiting && self.is_live(),
             status,
+            who,
             turn: turn.map(|turn| turn.turn),
             turn_duration: turn
                 .filter(|turn| !turn.uncertain)
@@ -7942,9 +8112,11 @@ impl DirectAgentView {
     fn time_shown(&self, time: Timing) -> Option<String> {
         match time {
             Timing::ToolStarted(ms) => self.running_for(ms),
-            Timing::Reply(_) | Timing::Tool(_) | Timing::Turn(_) | Timing::Waited(_) => {
-                time.shown(self.drawn_at)
-            }
+            Timing::Reply(_)
+            | Timing::Settled(_)
+            | Timing::Tool(_)
+            | Timing::Turn(_)
+            | Timing::Waited(_) => time.shown(self.drawn_at),
         }
     }
 
@@ -8245,11 +8417,8 @@ impl DirectAgentView {
         )
     }
 
-    /// The prompt editor, made at the first draw, or `None` where none is drawn: once the agent takes no more prompts
-    /// (ended, failed or lost: [`DirectAgentView::closed`]), or while inert. Its `›` gutter is dim until the agent is
-    /// ready and takes the prompt tone then, the editor's own part of the startup cue (see "Startup" in the module
-    /// docs).
-    fn composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Make the prompt editor's state at the first draw, before anything asks what the user has in it.
+    fn ensure_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.composer.is_none() {
             let state = TextInputState::new_composer(1, window, cx);
             let events = state.subscribe(window, cx, |view: &mut Self, event, window, cx| {
@@ -8291,9 +8460,17 @@ impl DirectAgentView {
                 cx.defer_in(window, Self::forward_focus);
             }
         }
+    }
+
+    /// The prompt editor, or `None` where none is drawn: once the agent takes no more prompts (ended, failed or lost:
+    /// [`DirectAgentView::closed`]), while inert, or while the user is in a form that has its place. Its `›` gutter is
+    /// dim until the agent is ready and takes the prompt tone then, the editor's own part of the startup cue (see
+    /// "Startup" in the module docs).
+    fn composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         // No editor is drawn while the surface is inert or the agent takes no prompts, so nothing is put back into it
-        // then: an inert surface keeps the prompt for its next draw, and a closed one drops it (`drop_unsendable`).
-        if self.inert || self.closed().is_some() {
+        // then: an inert surface keeps the prompt for its next draw, and a closed one drops it (`drop_unsendable`). One
+        // that comes back while a form is in use waits for the editor too.
+        if self.inert || self.closed().is_some() || self.dock_engaged() {
             return None;
         }
         let state = self.composer.as_ref()?.state.clone();
@@ -8333,15 +8510,18 @@ impl DirectAgentView {
         .on_paste(move |target, window, cx| {
             let _ = paste.update(cx, |view, cx| view.composer_paste(target, window, cx));
         });
+        // Under a form that opened by itself the editor takes no room but goes on taking what is typed, so that a prompt
+        // begun as the form came up loses nothing (`question_dock`).
+        let hidden = self.dock_open();
         Some(
             div()
                 .flex_none()
                 .flex()
                 .flex_col()
+                .when(hidden, |editor| editor.h(px(0.)).overflow_hidden())
                 .px(px(PANE_PADDING))
-                .when(self.use_padding(), |editor| editor.py(px(8.)))
-                .border_t_1()
-                .border_b_1()
+                .when(self.use_padding() && !hidden, |editor| editor.py(px(8.)))
+                .when(!hidden, |editor| editor.border_t_1().border_b_1())
                 .border_color(tone_color(Tone::Dim).opacity(0.3))
                 .children(self.chip_list(window, cx))
                 .child(
@@ -8372,6 +8552,12 @@ impl DirectAgentView {
     /// height would make it depend on the editor's own height. Changing it when a warning arrives could grow
     /// the transcript and clamp a scrolled-up reader to the bottom (R-Q76YA).
     fn fit_composer(&mut self, height: Pixels, cx: &mut Context<Self>) {
+        if self.pane_height != height {
+            self.pane_height = height;
+            if self.dock_open() {
+                cx.notify();
+            }
+        }
         let Some(composer) = &mut self.composer else {
             return;
         };
@@ -8502,7 +8688,8 @@ impl DirectAgentView {
     /// line cut at the edge, and `· exp` on the right for an experimental integration (R-X7A0R, R-QHC43). Every
     /// advertised name is the agent's text, drawn escaped (R-67S0N). With none of those to show it gives the editor's
     /// key hints instead, which follow the slash-command menu: while it is open and drawn, Enter, Tab and Escape are
-    /// the menu's, so the hint names those rather than promising a send or a cancelled turn (R-P8XKC).
+    /// the menu's, so the hint names those rather than promising a send or a cancelled turn (R-P8XKC). While a form
+    /// waits neither happens, and the open form names its own keys.
     fn status_line_element(&self, window: &Window, cx: &App) -> AnyElement {
         let mut sentence = HostSentence::new(STATUS_ID);
         let mut said = false;
@@ -8543,6 +8730,8 @@ impl DirectAgentView {
             // The hint offers Escape only for a turn the transcript shows. The key can interrupt earlier (R-DBDAA).
             sentence = sentence.text(if menu {
                 SLASH_KEYS_TEXT
+            } else if self.question_waits() {
+                ""
             } else if self.transcript.turn().is_some() {
                 "Enter sends · Shift+Enter new line · Esc cancels the turn"
             } else {
@@ -9016,7 +9205,7 @@ impl Render for DirectAgentView {
             // draw nothing until it is back, and that draw would find the bar uncovered and its old guard spent.
             self.activation = Some(cx.observe_window_activation(window, |view, window, cx| {
                 if !ticker::is_active(window, cx) {
-                    view.disarm_ask();
+                    view.disarm_guards();
                 }
                 cx.notify();
             }));
@@ -9029,6 +9218,9 @@ impl Render for DirectAgentView {
         } else {
             ticker::wall_now(cx)
         };
+        self.ensure_composer(window, cx);
+        // Whether a form has the editor's place decides what the rest of this frame draws.
+        self.follow_dock(window, cx);
         let composer = self.composer(window, cx);
         let held = self.held(cx);
         let status = self.status_line();
@@ -9118,7 +9310,7 @@ impl Render for DirectAgentView {
                 let timing = row.timing.and_then(|time| {
                     let text = self.time_shown(time)?;
                     match time {
-                        Timing::Reply(_) => {
+                        Timing::Reply(_) | Timing::Settled(_) => {
                             cadence.get_or_insert(Cadence::Ages);
                         }
                         Timing::ToolStarted(_) => cadence = Some(Cadence::Seconds),
@@ -9560,6 +9752,10 @@ impl Render for DirectAgentView {
             crate::voice::overlay::composer_room(status, asking)
         });
         let prompt_area = div()
+            // The same id with and without an editor. A click on an open question form can be what takes the editor
+            // away, and GPUI pairs a press with its release by the ids above the control: if one of them came or went
+            // in between, the click that took up the form would be lost.
+            .id(slash::ANCHOR_ID)
             .flex()
             .flex_col()
             .min_h_0()
@@ -9584,11 +9780,11 @@ impl Render for DirectAgentView {
                 .line_height(px(17.))
             }))
             .children(self.ask_bar(wait, window, cx))
+            .children(self.question_dock(window, cx))
             .children(warnings)
             .children(self.clear_notes());
         let prompt_area = if let Some(composer) = composer {
             prompt_area
-                .id(slash::ANCHOR_ID)
                 .debug_selector(|| slash::ANCHOR_ID.into())
                 .relative()
                 .child(self.slash.track_anchor(window, cx))
@@ -9649,7 +9845,13 @@ impl Render for DirectAgentView {
                     // Shift+Tab is another action and goes on untouched, so the transcript stays reachable backwards
                     // (R-7Q1B1).
                     .capture_action(cx.listener(|view, _: &actions::FocusNext, window, cx| {
-                        if view.complete_slash(window, cx) {
+                        if view.complete_slash(window, cx) || view.dock_tab(window, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    // Escape in a form is the form's, before the window's own uses of it.
+                    .capture_action(cx.listener(|view, _: &actions::Dismiss, window, cx| {
+                        if view.dock_escape(window, cx) {
                             cx.stop_propagation();
                         }
                     }))

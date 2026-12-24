@@ -698,6 +698,7 @@ impl SessionPane {
         if !view.read(cx).parks_on_switch() {
             return;
         }
+        view.update(cx, |view, cx| view.left_for_another_session(cx));
         set.update(cx, |set, cx| set.set_inert(false, cx));
         let watched = key.clone();
         let settled = cx.observe(&view, move |pane, view, cx| {
@@ -756,7 +757,8 @@ impl SessionPane {
     }
 
     /// Whether an input method is composing in the shown surface: the shown terminal holds focus and has marked text,
-    /// or the shown directly integrated agent's prompt editor is drawn, holds focus and has marked text. The session
+    /// or the shown directly integrated agent's prompt editor, or the text box of the form it waits on, is drawn, holds
+    /// focus and has marked text. The session
     /// shortcuts can reach the main view before the surface sees their keys, so they ask the surface directly
     /// (R-VDCN9). Marked text left in an editor that lost focus, or that an inert or closed surface no longer draws, is
     /// no composition: no key can be part of it, and counting it would hold the shortcuts back for as long as the
@@ -782,12 +784,20 @@ impl SessionPane {
         if let Some(terminal) = set.shown() {
             return terminal.read(cx).is_composing(window);
         }
-        let editor = set
+        // The prompt editor, and the text box of a form the agent waits on, which can be drawn in its place.
+        let editors = set
             .shows_main()
             .then(|| set.main().direct_agent())
             .flatten()
-            .and_then(|view| view.read(cx).composer_state());
-        editor.is_some_and(|editor| editor.is_composing(window, cx))
+            .map(|view| {
+                let view = view.read(cx);
+                [view.composer_state(), view.question_input_state()]
+            });
+        editors
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|editor| editor.is_composing(window, cx))
     }
 
     /// Forward a tab shortcut only to the terminal set mounted under the current UI session. Cards without

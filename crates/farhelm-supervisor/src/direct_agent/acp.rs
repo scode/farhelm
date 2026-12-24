@@ -5006,6 +5006,11 @@ impl DirectAgentDriver for AcpDriver {
             return;
         }
         self.state.phase = Phase::Initializing;
+        // Saved because the agent is told once: whichever supervisor adopts
+        // this connection later has to answer forms just as it was promised,
+        // and one that adopts a connection opened before Farhelm offered
+        // them must not (R-FW5K0).
+        self.state.forms_offered = true;
         let id = self.request(Call::Initialize);
         out.send(
             OutboundKind::Protocol,
@@ -5018,6 +5023,9 @@ impl DirectAgentDriver for AcpDriver {
                     "clientCapabilities": {
                         "fs": { "readTextFile": false, "writeTextFile": false },
                         "terminal": false,
+                        // Only what is named here is offered. Farhelm opens
+                        // no page for an agent, so `url` stays out.
+                        "elicitation": { "form": {} },
                     },
                     "clientInfo": { "name": self.adapter.client_name(), "version": env!("CARGO_PKG_VERSION") },
                 },

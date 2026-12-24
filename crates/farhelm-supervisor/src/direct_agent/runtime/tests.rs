@@ -3555,10 +3555,6 @@ fn a_discard_refreshes_the_queue_and_keeps_the_question() {
 fn a_waiting_form_reads_as_waiting_until_it_is_settled() {
     let mut core = ready_core();
     all_written(&mut core);
-    // No launch offers forms, so the checkpoint is what says this one did.
-    let mut body = core.checkpoint_body();
-    body.driver["forms_offered"] = serde_json::json!(true);
-    let mut core = from_checkpoint(body, core.offset());
     let send = |core: &mut Core, text: &str| {
         core.on_input(
             DirectAgentInput::SendPrompt {

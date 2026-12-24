@@ -97,8 +97,8 @@ inside a sandbox or container in agent-cli-environments.
   reach.
 - R-AVDHZ: When session chrome leaves too little room, the region uses the whole viewport; when even that is too short,
   the region scrolls as a whole.
-- R-WSGMQ: At ordinary sizes the rest of the app stays usable while cards wait (except that a direct agent's ask bar is
-  treated as covered while a card waits, R-N40W8), and cards stay answerable over open dialogs.
+- R-WSGMQ: At ordinary sizes the rest of the app stays usable while cards wait (except that a direct agent's ask bar or
+  form is treated as covered while a card waits, R-N40W8, R-YC4WY), and cards stay answerable over open dialogs.
 - R-6DGH0: The answer buttons pause for 700 ms whenever the waiting list or the expanded request changes.
 
 **What a card shows**
@@ -507,11 +507,14 @@ test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::in_a_tiny_window_the_
 ### R-WSGMQ: The app stays usable
 
 While any approval card waits, a direct agent's permission ask bar is treated as covered and accepts no answers until
-all waiting cards clear, even when the card does not overlap the bar (R-N40W8).
+all waiting cards clear, even when the card does not overlap the bar (R-N40W8). A form the agent asks the user to fill
+in (R-YC4WY) is covered the same way: it takes no Submit, Decline or Cancel question and doesn't open by itself until
+then. Filling in one that is already in use still works.
 
 enforced_by: test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_is_answerable_over_an_open_dialog,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::an_arriving_request_takes_no_focus_and_enter_answers_nothing,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_guard_starts_over_when_an_approval_card_goes
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_guard_starts_over_when_an_approval_card_goes,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_cover_restarts_the_forms_guard
 
 ### R-6DGH0: The answer pause
 

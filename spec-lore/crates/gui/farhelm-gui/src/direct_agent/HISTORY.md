@@ -526,6 +526,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   moved and moved back or a menu hidden and back also wait, are executor decisions within that scope. Comparing only the
   last shown frame with the last drawn one was rejected, because the frame held as shown can be older than the one on
   screen.
+- 2026-12-23 (R-2TX7X, R-W4Y0S): a form's fields are never paired by their names. Antigravity follows each choice with a
+  text field for "something else", and only its prose says so. Both are shown, and when both hold an answer both go out,
+  with a line that says so. A settled form's row folds by its request ID and the time it was settled, where the plan had
+  only the ID; source: the `direct-agent-antigravity-questions` plan.
 - 2026-12-23 (R-51AQN): a click on a slash-menu row after a reconnect waits until the new attachment's transcript is on
   screen, where since 2026-12-14 it had only to be drawn. The window can draw it for a key first, and a `/clear` clicked
   then discarded the reconnected session's queued prompts unseen. That had been left as early input R-5NHH8 accepts; the

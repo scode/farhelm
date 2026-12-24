@@ -2066,7 +2066,8 @@ crate::enum_with_all! {
 /// Settings uses [`AgentKind::waiting_alert_support`] to group agents by prompt coverage (R-GY219).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaitingAlertSupport {
-    /// In-conversation questions or approval requests, including permission requests over a direct agent's protocol.
+    /// In-conversation questions or approval requests, including permission requests and forms over a direct agent's
+    /// protocol.
     QuestionsAndApprovals,
     /// Only the agent's startup workspace-trust question.
     WorkspaceTrustOnly,
@@ -2144,8 +2145,8 @@ impl AgentKind {
     #[warn(clippy::wildcard_enum_match_arm)]
     pub const fn waiting_alert_support(self) -> WaitingAlertSupport {
         match self {
-            // Antigravity (Farhelm)'s waits are the protocol's own permission requests, read exactly rather than from
-            // its screen.
+            // Antigravity (Farhelm)'s waits are the protocol's own permission requests and forms, read exactly rather
+            // than from its screen.
             Self::Claude | Self::Codex | Self::Muse | Self::AntigravityAcp => {
                 WaitingAlertSupport::QuestionsAndApprovals
             }

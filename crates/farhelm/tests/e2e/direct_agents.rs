@@ -10,7 +10,7 @@
 //! survives the launch chain (hold, login shell, shim), the session's
 //! lifecycle verbs (Stop, Restart, Delete, a supervisor restart) do what
 //! they promise to a direct agent, and the agent's state (its transcript,
-//! a pending permission request) is the host's, not the viewer's or the
+//! a pending permission request, a form) is the host's, not the viewer's or the
 //! supervisor's.
 //!
 //! Every test scripts the fake agent through the prompts it sends: each
@@ -27,7 +27,9 @@
 //!   conversation on the running agent (`/clear`), the supervisor's prompt
 //!   queue (across viewers and a supervisor restart, taking a prompt back,
 //!   and `/clear`'s discard), permission
-//!   requests across a viewer and a supervisor going away, the launch chain's
+//!   requests across a viewer and a supervisor going away, the agent's forms
+//!   (each answer, a stopped turn, and the same two departures), the launch
+//!   chain's
 //!   isolation of the protocol (under bash, zsh where it is installed, and
 //!   the launch scope wrapper where a user manager runs),
 //!   output lost while no supervisor reads, Restart (a viewer attached
@@ -39,7 +41,8 @@ use crate::harness::*;
 use farhelm_helm::CreateExtras;
 use farhelm_proto::direct_agent::{
     DirectAgentInput, DirectAgentOutput, NoticeKind, PermissionOutcome, PromptRecording,
-    QueuedPrompt, StopReason, ToolKind, ToolOutcome,
+    QuestionAction, QuestionAnswer, QuestionFieldKind, QuestionOutcome, QuestionRequest,
+    QuestionValue, QueuedPrompt, StopReason, ToolKind, ToolOutcome,
 };
 use farhelm_proto::{
     AgentKind, FailedRun, LaunchHarness, LaunchPermission, LaunchSelection, RestartOffer,
@@ -312,6 +315,14 @@ impl DirectViewer {
     ) -> Vec<farhelm_proto::direct_agent::PermissionRequest> {
         match self.on(channel).first() {
             Some(DirectAgentOutput::Snapshot(snapshot)) => snapshot.pending_permissions.clone(),
+            other => panic!("an attach starts with a snapshot, not {other:?}"),
+        }
+    }
+
+    /// The forms waiting in `channel`'s catch-up snapshot.
+    fn forms_at_attach(&self, channel: u32) -> Vec<QuestionRequest> {
+        match self.on(channel).first() {
+            Some(DirectAgentOutput::Snapshot(snapshot)) => snapshot.pending_questions.clone(),
             other => panic!("an attach starts with a snapshot, not {other:?}"),
         }
     }
@@ -2177,6 +2188,357 @@ async fn a_pending_permission_survives_a_supervisor_restart() {
         "the agent was never started again: {}",
         fake.received()
     );
+}
+
+// ---- Forms -----------------------------------------------------------------------
+
+/// A directive that has the agent ask which drink to bring: a required
+/// choice between two, and a free text field that may be left alone. The
+/// agent's names (`drink`, `note`) and values (`c`, `t`) appear nowhere in
+/// what a viewer is shown, so an answer that carries them went through the
+/// supervisor's own mapping.
+const DRINK_FORM: &str = concat!(
+    r#"form {"message":"What should I bring?","requestedSchema":{"type":"object","#,
+    r#""required":["drink"],"properties":{"#,
+    r#""drink":{"type":"string","title":"Drink","oneOf":["#,
+    r#"{"const":"c","title":"Coffee"},{"const":"t","title":"Tea"}]},"#,
+    r#""note":{"type":"string","title":"Anything else?"}}}}"#,
+);
+
+/// The newest form `events` asked for (a snapshot's waiting ones included).
+fn asked(events: &[DirectAgentOutput]) -> Option<&QuestionRequest> {
+    events.iter().rev().find_map(|event| match event {
+        DirectAgentOutput::Snapshot(snapshot) => snapshot.pending_questions.last(),
+        DirectAgentOutput::QuestionRequested(request) => Some(request),
+        _ => None,
+    })
+}
+
+/// Where form `request_id` stood last in `events`, once it is settled.
+fn settled<'a>(events: &'a [DirectAgentOutput], request_id: &str) -> Option<&'a QuestionOutcome> {
+    events.iter().rev().find_map(|event| match event {
+        DirectAgentOutput::QuestionResolved {
+            request_id: named,
+            outcome,
+            ..
+        } if named == request_id => Some(outcome),
+        _ => None,
+    })
+}
+
+/// A submission of [`DRINK_FORM`] that picks `drink` by its label and, with
+/// a `note`, fills in the text too. The handles come from `form`, since the
+/// supervisor names fields and options itself.
+fn drink_answer(
+    form: &QuestionRequest,
+    submission_id: &str,
+    drink: &str,
+    note: Option<&str>,
+) -> DirectAgentInput {
+    let [choice, text] = form.fields.as_slice() else {
+        panic!("the drink form has two fields: {form:?}");
+    };
+    let QuestionFieldKind::Choice { options, .. } = &choice.kind else {
+        panic!("the drink is a choice: {form:?}");
+    };
+    let option = options
+        .iter()
+        .find(|option| option.label == drink)
+        .unwrap_or_else(|| panic!("no {drink:?} in {options:?}"));
+    let mut content = vec![QuestionAnswer {
+        field: choice.id.clone(),
+        value: QuestionValue::Choice {
+            option: option.id.clone(),
+        },
+    }];
+    content.extend(note.map(|note| QuestionAnswer {
+        field: text.id.clone(),
+        value: QuestionValue::Text {
+            text: note.to_string(),
+        },
+    }));
+    DirectAgentInput::RespondQuestion {
+        request_id: form.request_id.clone(),
+        submission_id: submission_id.to_string(),
+        action: QuestionAction::Submit,
+        content,
+    }
+}
+
+/// `action` for form `request_id`, with no contents.
+fn dismiss(request_id: &str, action: QuestionAction) -> DirectAgentInput {
+    DirectAgentInput::RespondQuestion {
+        request_id: request_id.to_string(),
+        submission_id: "dismissal".to_string(),
+        action,
+        content: Vec::new(),
+    }
+}
+
+/// Spec (R-FW5K0, R-2FVZK): an agent launched by this build is offered
+/// forms. Each one it asks for reaches viewers in its own order and leaves
+/// the session Waiting, and each of the user's three answers reaches the
+/// agent, which goes on with the turn: a submission as the agent's own names
+/// and values with a skipped field left out, a decline and a cancel as
+/// themselves with no contents. The session is Idle after the turn.
+///
+/// Why: the unit tests hand the driver a form. Only here does an agent
+/// decide to ask because of what the launch told it, and read the answer
+/// off its own stdin.
+#[farhelm_testtrace::test]
+async fn an_agents_forms_take_an_answer_a_decline_and_a_cancel() {
+    let h = direct_harness().await;
+    let fake = FakeAcp::new();
+    let script = format!("{DRINK_FORM}\n{DRINK_FORM}\n{DRINK_FORM}\n{DRINK_FORM}\ntext served");
+    let session = create(&h, &fake, fake.launch(&[]), &script).await;
+    let row = wait_for_status(&h, &session.id, SessionStatus::Waiting).await;
+    assert!(!row.terminal_missing, "{row:?}");
+
+    let mut viewer = DirectViewer::connect(&h.sup).await;
+    viewer.attach(&session.id, 2).await;
+    let shown = viewer.forms_at_attach(2);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(shown[0].message, "What should I bring?");
+    let titles: Vec<_> = shown[0].fields.iter().map(|f| f.title.as_str()).collect();
+    assert_eq!(titles, ["Drink", "Anything else?"]);
+
+    // The agent asks the same form each time, under a new request ID, and
+    // says the last line of its script once the fourth is answered.
+    type Answer = fn(&QuestionRequest) -> DirectAgentInput;
+    type Settled = fn(&QuestionOutcome) -> bool;
+    let steps: [(Answer, &str, Settled); 4] = [
+        (
+            |form| drink_answer(form, "a", "Tea", Some("oat milk")),
+            r#"form accept {"drink":"t","note":"oat milk"}"#,
+            |outcome| matches!(outcome, QuestionOutcome::Answered { .. }),
+        ),
+        (
+            |form| drink_answer(form, "b", "Coffee", None),
+            r#"form accept {"drink":"c"}"#,
+            |outcome| matches!(outcome, QuestionOutcome::Answered { .. }),
+        ),
+        (
+            |form| dismiss(&form.request_id, QuestionAction::Decline),
+            "form decline",
+            |outcome| *outcome == QuestionOutcome::Declined,
+        ),
+        (
+            |form| dismiss(&form.request_id, QuestionAction::Cancel),
+            "form cancel",
+            |outcome| *outcome == QuestionOutcome::Cancelled,
+        ),
+    ];
+    let mut form = Some(shown[0].clone());
+    for (answer, said_back, expected) in steps {
+        let current = form.take().expect("the agent asked again");
+        let before = viewer.on(2).len();
+        viewer.input(2, &answer(&current)).await;
+        viewer
+            .until(said_back, |viewer| {
+                let live = &viewer.on(2)[before..];
+                let heard = said(live);
+                heard.contains(said_back) && (asked(live).is_some() || heard.contains("served"))
+            })
+            .await;
+        let live = &viewer.on(2)[before..];
+        let outcome = settled(live, &current.request_id).expect("the answered form is settled");
+        assert!(expected(outcome), "{said_back}: {outcome:?}");
+        form = asked(live).cloned();
+        assert_ne!(
+            form.as_ref().map(|next| &next.request_id),
+            Some(&current.request_id)
+        );
+    }
+    assert_eq!(form, None, "the agent asked four times");
+    wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+    assert_eq!(fake.calls("session/cancel"), 0, "{}", fake.received());
+}
+
+/// Spec (R-FW5K0, R-HCKBW): stopping the turn takes its form back. Viewers
+/// see it withdrawn, the turn ends as cancelled, the agent gets the cancel
+/// and one answer to the form, `cancel`, and the session is Idle and takes
+/// the next prompt.
+///
+/// Why: an agent whose form is never answered may wait for it forever, and
+/// the next prompt would then go to one that is still blocked.
+#[farhelm_testtrace::test]
+async fn stopping_a_turn_withdraws_its_form() {
+    let h = direct_harness().await;
+    let fake = FakeAcp::new();
+    let session = create(&h, &fake, fake.launch(&[]), DRINK_FORM).await;
+    wait_for_status(&h, &session.id, SessionStatus::Waiting).await;
+    let mut viewer = DirectViewer::connect(&h.sup).await;
+    viewer.attach(&session.id, 2).await;
+    let form = viewer.forms_at_attach(2).remove(0);
+
+    viewer.input(2, &DirectAgentInput::CancelTurn).await;
+    viewer
+        .until("the stopped turn's end", |viewer| {
+            viewer.on(2).iter().any(|event| {
+                matches!(
+                    event,
+                    DirectAgentOutput::TurnFinished {
+                        stop_reason: StopReason::Cancelled,
+                        ..
+                    }
+                )
+            })
+        })
+        .await;
+    assert_eq!(
+        settled(viewer.on(2), &form.request_id),
+        Some(&QuestionOutcome::Withdrawn)
+    );
+    wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+
+    // Asked of the agent after the stop, so by the time it answers it has
+    // read everything the stop sent it.
+    viewer.input(2, &prompt_input("text still-here", &[])).await;
+    viewer
+        .until("the next turn's answer", |viewer| {
+            said(viewer.on(2)).contains("still-here")
+        })
+        .await;
+    let answers: Vec<serde_json::Value> = fake
+        .received()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|message| message["id"] == "form-1")
+        .map(|message| message["result"].clone())
+        .collect();
+    assert_eq!(answers, [serde_json::json!({ "action": "cancel" })]);
+    assert_eq!(fake.calls("session/cancel"), 1, "{}", fake.received());
+}
+
+/// Spec (R-FW5K0, R-HCKBW): a form is the session's, not a viewer's. One
+/// that attaches after another went away, or that takes the session over
+/// from one, is shown the same form. What the displaced viewer still sends
+/// answers nothing. The first answer after that settles it, and a later one
+/// is refused, naming the attempt, while the agent gets only the first.
+///
+/// Why: a laptop closing while the agent waits must not lose the question,
+/// and two apps on one session must not leave the user guessing which of
+/// several answers counted.
+#[farhelm_testtrace::test]
+async fn a_form_survives_a_viewer_disconnect_and_takes_one_answer() {
+    let h = direct_harness().await;
+    let fake = FakeAcp::new();
+    let session = create(&h, &fake, fake.launch(&[]), DRINK_FORM).await;
+    wait_for_status(&h, &session.id, SessionStatus::Waiting).await;
+    let mut first = DirectViewer::connect(&h.sup).await;
+    first.attach(&session.id, 2).await;
+    let form = first.forms_at_attach(2);
+    assert_eq!(form.len(), 1, "{form:?}");
+    drop(first);
+
+    let mut second = DirectViewer::connect(&h.sup).await;
+    second.attach(&session.id, 3).await;
+    assert_eq!(second.forms_at_attach(3), form);
+    let mut third = DirectViewer::connect(&h.sup).await;
+    third.attach(&session.id, 4).await;
+    assert_eq!(third.forms_at_attach(4), form);
+
+    let form = &form[0];
+    second
+        .until("the takeover to end the second viewer", |viewer| {
+            viewer.detached.contains_key(&3)
+        })
+        .await;
+    second
+        .input(3, &drink_answer(form, "displaced", "Coffee", None))
+        .await;
+    third
+        .input(4, &drink_answer(form, "first", "Tea", None))
+        .await;
+    third
+        .until("the answer to settle the form", |viewer| {
+            settled(viewer.on(4), &form.request_id).is_some()
+        })
+        .await;
+    third
+        .input(4, &drink_answer(form, "late", "Coffee", None))
+        .await;
+    third
+        .until("the refusal of the late answer", |viewer| {
+            viewer.on(4).iter().any(|event| {
+                matches!(
+                    event,
+                    DirectAgentOutput::QuestionResponseRefused { request_id, submission_id, .. }
+                        if *request_id == form.request_id && submission_id == "late"
+                )
+            })
+        })
+        .await;
+    wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+    third
+        .until("the agent's answer to the submission", |viewer| {
+            said(viewer.on(4)).contains(r#"form accept {"drink":"t"}"#)
+        })
+        .await;
+    assert_eq!(
+        fake.received().matches(r#""action":"accept""#).count(),
+        1,
+        "{}",
+        fake.received()
+    );
+}
+
+/// Spec (R-FW5K0, R-RRTQ6, R-2FVZK): a form waiting when the supervisor
+/// goes away still waits after the next one adopts the agent host. The
+/// session lists as Waiting again, a viewer is shown the same form under the
+/// same IDs (when it was asked can be lost, R-6A50T), and its answer reaches
+/// the agent that asked, which was never started again. A form that agent asks for after the adoption is shown
+/// too.
+///
+/// Why: an update of Farhelm restarts the supervisor under every running
+/// agent. The agent was told once, by the old one, that it may ask, so the
+/// new one has to keep both the waiting form and the promise.
+#[farhelm_testtrace::test]
+async fn a_form_survives_a_supervisor_restart() {
+    let h = direct_harness().await;
+    let fake = FakeAcp::new();
+    let script = format!("{DRINK_FORM}\n{DRINK_FORM}");
+    let session = create(&h, &fake, fake.launch(&[]), &script).await;
+    wait_for_status(&h, &session.id, SessionStatus::Waiting).await;
+    let agent = processes_naming(&fake.marker);
+    assert_eq!(agent.len(), 1, "{agent:?}");
+    let mut viewer = DirectViewer::connect(&h.sup).await;
+    viewer.attach(&session.id, 2).await;
+    let mut before = viewer.forms_at_attach(2);
+    assert_eq!(before.len(), 1, "{before:?}");
+    before[0].requested_at_ms = None;
+    drop(viewer);
+
+    let h = restart(h).await;
+    wait_for_status(&h, &session.id, SessionStatus::Waiting).await;
+    let mut viewer = DirectViewer::connect(&h.sup).await;
+    viewer.attach(&session.id, 2).await;
+    let mut after = viewer.forms_at_attach(2);
+    after
+        .iter_mut()
+        .for_each(|form| form.requested_at_ms = None);
+    assert_eq!(after, before);
+    viewer
+        .input(2, &drink_answer(&before[0], "a", "Tea", None))
+        .await;
+    viewer
+        .until("the agent's next form", |viewer| {
+            asked(viewer.on(2)).is_some_and(|form| form.request_id != before[0].request_id)
+        })
+        .await;
+    assert!(said(viewer.on(2)).contains(r#"form accept {"drink":"t"}"#));
+    let next = asked(viewer.on(2)).expect("waited for above").clone();
+    viewer
+        .input(2, &dismiss(&next.request_id, QuestionAction::Decline))
+        .await;
+    viewer
+        .until("the agent's reaction to the decline", |viewer| {
+            said(viewer.on(2)).contains("form decline")
+        })
+        .await;
+    wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+    assert_eq!(processes_naming(&fake.marker), agent, "the same agent");
+    assert_eq!(fake.calls("initialize"), 1, "{}", fake.received());
 }
 
 // ---- The launch chain ------------------------------------------------------------

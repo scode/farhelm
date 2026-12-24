@@ -556,8 +556,8 @@ fn question_id(number: u64) -> String {
     format!("q{:016x}-{number}", crate::direct_agent::TEST_RUN_TAG)
 }
 
-/// [`turn_core`]'s turn as a checkpoint body, on a connection that was
-/// offered forms and has shown `asked` of them, with every message written.
+/// [`turn_core`]'s turn as a checkpoint body, on a connection that has shown
+/// `asked` forms, with every message written.
 fn asking_body(asked: u64) -> serde_json::Value {
     let mut core = turn_core();
     // As in `clearing_core`, the version-dependent initialize message must
@@ -567,7 +567,6 @@ fn asking_body(asked: u64) -> serde_json::Value {
         core.acknowledged(start + bytes.len() as u64, InputOutcome::Written);
     }
     let mut body = body_of(&encode(core.checkpoint_body()));
-    body["driver"]["forms_offered"] = json!(true);
     body["driver"]["next_question"] = json!(asked);
     body
 }
@@ -578,10 +577,10 @@ fn asking_body(asked: u64) -> serde_json::Value {
 /// `t1` and has a string ID; the second is the least a form can be and has a
 /// number for an ID.
 ///
-/// The forms are put into the state by hand, since this build's driver
-/// offers no connection forms and so no scripted agent can make it hold one.
-/// The driver adopts that state and writes the fixture from it, so the
-/// encoding is still its own.
+/// The forms are put into the state by hand: the fixture is about what a
+/// saved form looks like, and how one is read from the agent has its own
+/// tests. The driver adopts that state and writes the fixture from it, so
+/// the encoding is still its own.
 fn questions_fixture() -> Vec<u8> {
     let mut core = adopted(&blob_of(&asking_body(3)));
     stdout(
@@ -1414,13 +1413,26 @@ fn remove_waiting_ids(driver: &mut serde_json::Value) {
     }
 }
 
+/// Take the forms offer off a driver state, as every state written before
+/// format 8 holds it: no older build offered forms, and an older header
+/// over the mark is refused.
+fn remove_forms_offer(driver: &mut serde_json::Value) {
+    driver
+        .as_object_mut()
+        .expect("a driver object")
+        .remove("forms_offered")
+        .expect("premise: this build offers forms");
+}
+
 /// `body` (as this build writes it) with its ACP driver state in the shape
 /// formats 1 and 2 wrote: its running calls listed in `open_tools` by
-/// stream ID, no permission details or times, and neither recordings nor
-/// IDs on waiting prompts. Leave transcript fields for the reader to judge.
+/// stream ID, no permission details or times, neither recordings nor IDs on
+/// waiting prompts, and no forms offer (a body read from an older golden
+/// has none to take off). Leave transcript fields for the reader to judge.
 fn with_older_driver(mut body: serde_json::Value) -> serde_json::Value {
     remove_waiting_ids(&mut body["driver"]);
     let driver = body["driver"].as_object_mut().expect("a driver object");
+    driver.remove("forms_offered");
     for prompt in driver
         .get_mut("queued")
         .and_then(Value::as_array_mut)
@@ -1823,6 +1835,7 @@ fn a_lost_tool_state_record_requires_format_seven() {
         body["driver"].get("tool_state_lost").is_none(),
         "premise: nothing lost"
     );
+    remove_forms_offer(&mut body["driver"]);
     for cause in ["gap", "dropped_notification", "evicted_running"] {
         body["driver"]["tool_state_lost"] = json!(cause);
         let mut core = adopted(&blob_in(FORMAT_V7, &body));
@@ -2332,11 +2345,14 @@ fn a_failed_load_restores_only_known_finish_times() {
     // stays observable even when both timestamps disappear.
     body["runtime"]["transcript"] = json!([finish(2, Some(61))]);
     for format in FORMAT_V1..=FORMAT_V8 {
-        let blob = if format < FORMAT_V3 {
-            blob_in(format, &with_older_driver(body.clone()))
-        } else {
-            blob_in(format, &body)
-        };
+        let mut body = body.clone();
+        if format < FORMAT_V8 {
+            remove_forms_offer(&mut body["driver"]);
+        }
+        if format < FORMAT_V3 {
+            body = with_older_driver(body);
+        }
+        let blob = blob_in(format, &body);
         let mut restored = adopted(&blob);
         let observed = format >= FORMAT_V5;
         assert_eq!(

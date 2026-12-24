@@ -21,6 +21,7 @@
 //! | `run <command>` | an `execute` tool call left running until the turn ends: completed then, or failed when a cancel ended the turn |
 //! | `plan <a>;<b>;...` | a plan with those entries, the first in progress |
 //! | `ask <title>` | asks permission (`allow`, `always`, `reject`), waits for the answer, then says `chose <optionId>` or `cancelled` |
+//! | `form <json>` | asks the user to fill in a form, waits for the answer, then says `form <action> <content>` (see "Asking with a form") |
 //! | `slow <ms>` | works for `<ms>` milliseconds, sending a `.` every 100 ms; a cancel ends the turn as cancelled |
 //! | `mode <id>` | reports a switch to mode `<id>` |
 //! | `unknown` | sends an update kind no client knows |
@@ -42,10 +43,26 @@
 //! `--hold-start-while <path>` holds the answer to `initialize` while
 //! `<path>` exists, so a test can act while the runtime is still starting.
 //!
+//! ## Asking with a form
+//!
+//! `form` takes the parameters of ACP's `elicitation/create` as one line of
+//! JSON, without the `sessionId` and `mode`, which the agent adds: the
+//! `message`, the `requestedSchema`, and a `toolCallId` if the form belongs
+//! to a call. It is sent as the test wrote it, never parsed and written
+//! again, because a form's fields are shown in the order the agent sent and
+//! `serde_json` would sort them.
+//!
+//! What the agent then says is the answer as it read it: the action, and
+//! after an `accept` its `content` as JSON with sorted keys. An answer
+//! without either shows as `form null`. The turn goes on after all three
+//! actions, as ACP leaves it to the agent; only `session/cancel` ends it. A
+//! client that offered no form mode when the connection opened is not asked,
+//! and the agent says `form not offered`.
+//!
 //! ## A prompt during a turn
 //!
 //! A `session/prompt` that arrives while a turn waits (`await`, `slow`,
-//! `ask`) runs as its own turn inside the open one. By default the open
+//! `ask`, `form`) runs as its own turn inside the open one. By default the open
 //! turn then carries on and is answered after it, with its own `run`
 //! commands completed at its own end. With `--prompt-mid-turn` the agent
 //! does what Antigravity (`agy` 1.5.28) does instead: it answers the open
@@ -133,6 +150,7 @@ const DIRECTIVES: &[&str] = &[
     "run",
     "plan",
     "ask",
+    "form",
     "slow",
     "mode",
     "unknown",
@@ -166,6 +184,8 @@ struct Agent {
     /// also marks `--session-id` itself, which an earlier process opened.
     known_sessions: HashSet<String>,
     next_request: u64,
+    /// The client offered form elicitation when the connection opened.
+    forms_offered: bool,
     /// The client's stdin ended.
     ended: bool,
     /// Turns started so far, which numbers each turn for `superseded_through`.
@@ -238,6 +258,7 @@ pub fn run(options: Options) -> anyhow::Result<()> {
         sessions_opened: 0,
         known_sessions: HashSet::new(),
         next_request: 0,
+        forms_offered: false,
         ended: false,
         turns: 0,
         open_prompts: Vec::new(),
@@ -357,6 +378,8 @@ impl Agent {
         let params = message.get("params").cloned().unwrap_or(Value::Null);
         match method {
             "initialize" => {
+                self.forms_offered =
+                    params["clientCapabilities"]["elicitation"]["form"].is_object();
                 if let Some(gate) = &self.options.hold_start_while {
                     while gate.exists() {
                         std::thread::sleep(Duration::from_millis(50));
@@ -545,6 +568,15 @@ impl Agent {
                         break;
                     }
                 },
+                "form" if !self.forms_offered => self.say("form not offered")?,
+                "form" => match self.form(rest)? {
+                    Wait::Done => {}
+                    Wait::Cancelled => {
+                        stop = "cancelled";
+                        break;
+                    }
+                    Wait::Superseded => return Ok(()),
+                },
                 "slow" => {
                     let millis = rest.trim().parse().unwrap_or(1000);
                     match self.work(Duration::from_millis(millis))? {
@@ -669,6 +701,47 @@ impl Agent {
             self.handle(message)?;
             if self.superseded(this_turn) {
                 return Ok(None);
+            }
+        }
+    }
+
+    /// Ask the user to fill in the form `params` describes (module docs,
+    /// "Asking with a form"), wait for the answer and say what it was.
+    ///
+    /// A cancelled turn ends the wait at once. The client also answers the
+    /// form then, as ACP requires, and that answer is read later as one to a
+    /// request nothing waits for; a test checks for it in `--log`.
+    fn form(&mut self, params: &str) -> anyhow::Result<Wait> {
+        let this_turn = self.current_turn();
+        self.next_request += 1;
+        let request = format!("form-{}", self.next_request);
+        let members = params
+            .trim()
+            .strip_prefix('{')
+            .with_context(|| format!("a form's parameters are a JSON object, not {params}"))?;
+        write_raw(&format!(
+            r#"{{"jsonrpc":"2.0","id":"{request}","method":"elicitation/create","params":{{"sessionId":{},"mode":"form",{members}}}"#,
+            json!(self.session)
+        ))?;
+        loop {
+            let Some(message) = self.receive(None)? else {
+                return Ok(Wait::Cancelled);
+            };
+            if message["method"] == "session/cancel" {
+                return Ok(Wait::Cancelled);
+            }
+            if message["id"] == request.as_str() && message.get("method").is_none() {
+                let answer = &message["result"];
+                let mut said = format!("form {}", answer["action"].as_str().unwrap_or("null"));
+                if let Some(content) = answer.get("content") {
+                    said.push_str(&format!(" {content}"));
+                }
+                self.say(&said)?;
+                return Ok(Wait::Done);
+            }
+            self.handle(message)?;
+            if self.superseded(this_turn) {
+                return Ok(Wait::Superseded);
             }
         }
     }

@@ -31,15 +31,15 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   one line while folded, and one activity line pinned above the prompt editor showing the agent's state with the open
   turn's elapsed time beside it (labeled `turn` while waiting), the current operation, the selected unfinished tool
   call's elapsed time beside its title after five seconds, and plan progress (`plan n/m`). Its spinner moves while the
-  agent works or a prompt is on its way to an idle agent, and a steady mark stands in while a request waits (when
-  nothing moves is in detail). Each uninterrupted stretch of thoughts and tool calls in a turn folds into one initially
-  closed work-group row; inside an open work group, consecutive successful reads and searches fold together. Manual
-  folds stay put for retained thoughts, calls, outer and inner groups, and recordings, even after a group loses its
-  first members. A turn starts without a divider. On a normal end, when the turn duration is known, a single uncut work
-  group settles to `Worked for <compact duration>` and split or cut-start work shows `Turn <compact duration>` on the
-  last group (otherwise counts or `Thinking details` remain); a plain reply with no work leaves no completion row, and a
-  normal stop known to have had neither work nor reply leaves a quiet `Turn complete` row (with compact duration when
-  known, e.g. `Turn complete · 4s`). Other endings and a lost connection say what happened.
+  agent works or a prompt is on its way to an idle agent, and a steady mark stands in while a request or a form waits
+  (when nothing moves is in detail). Each uninterrupted stretch of thoughts and tool calls in a turn folds into one
+  initially closed work-group row; inside an open work group, consecutive successful reads and searches fold together.
+  Manual folds stay put for retained thoughts, calls, outer and inner groups, and recordings, even after a group loses
+  its first members. A turn starts without a divider. On a normal end, when the turn duration is known, a single uncut
+  work group settles to `Worked for <compact duration>` and split or cut-start work shows `Turn <compact duration>` on
+  the last group (otherwise counts or `Thinking details` remain); a plain reply with no work leaves no completion row,
+  and a normal stop known to have had neither work nor reply leaves a quiet `Turn complete` row (with compact duration
+  when known, e.g. `Turn complete · 4s`). Other endings and a lost connection say what happened.
 - R-MQKCY: A recording dictated into a prompt shows in the transcript as one line,
   `Voice prompt · <file name> · <m:ss>`. Opening it shows the instruction Farhelm inserted and the file's full path.
   Fold only an instruction Farhelm recorded inserting and the user left unedited. Everything else in the prompt stays
@@ -48,24 +48,33 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   viewer's local time on hover. Later work never makes an earlier reply younger. Show elapsed turn, tool and pending
   approval time separately, freezing each known span when it ends. Turn time includes waits and counts overlapping work
   once. Keep times the host retained on reattachment (checkpoint limits in detail), omit unknown times and never date
-  old output by replay, recovery or display time. Use the session age buckets for replies, compact spans (zero-padded
-  seconds under 1 hour and seconds omitted at 1 hour and above: `0s`, `48s`, `1m 00s`, `1m 03s`, `1h 02m`) for frozen
-  turn durations on settled work-group headers (`Worked for …`, `Turn …`) and quiet empty-turn completion rows
-  (`Turn complete · …`), whole seconds rounded down in unpadded units with none dropped (`0s`, `59s`, `1m 5s`,
-  `1h 0m 0s`, `25h 0m 0s`) for the pinned activity line's turn time and its tool call time, which shows from 6 seconds,
-  and `m:ss` or `h:mm:ss` for tool drawers, approval waits, and abnormal stop rows. Outer work groups carry the turn's
-  frozen elapsed time (never summed tool time); inner exploration groups have no group timer and expanded drawers show
-  each tool's own time. Expose current values and exact reply times on demand to assistive technology without announcing
-  each tick. Omit spans with lost continuity, unavailable starts, inverted completion times or tools first seen
-  complete. Trimming a row alone never invalidates a retained start. Clock skew and unusable clocks are covered in
-  detail.
+  old output by replay, recovery or display time. Use the session age buckets for replies and for the row a settled form
+  leaves, compact spans (zero-padded seconds under 1 hour and seconds omitted at 1 hour and above: `0s`, `48s`,
+  `1m 00s`, `1m 03s`, `1h 02m`) for frozen turn durations on settled work-group headers (`Worked for …`, `Turn …`) and
+  quiet empty-turn completion rows (`Turn complete · …`), whole seconds rounded down in unpadded units with none dropped
+  (`0s`, `59s`, `1m 5s`, `1h 0m 0s`, `25h 0m 0s`) for the pinned activity line's turn time and its tool call time, which
+  shows from 6 seconds, and `m:ss` or `h:mm:ss` for tool drawers, approval waits, and abnormal stop rows. Outer work
+  groups carry the turn's frozen elapsed time (never summed tool time); inner exploration groups have no group timer and
+  expanded drawers show each tool's own time. Expose current values and exact reply times on demand to assistive
+  technology without announcing each tick. Omit spans with lost continuity, unavailable starts, inverted completion
+  times or tools first seen complete. Trimming a row alone never invalidates a retained start. Clock skew and unusable
+  clocks are covered in detail.
 - R-0STE1: The surface shows connecting, starting, ready, or failed-to-start status with a distinct ready transition
   (`/clear` and lost connection in detail).
 - R-N40W8: A pending permission request pins above the editor showing the exact untruncated action and options; keys and
   clicks act only on the shown request and option on the current connection after a 400 ms guard measured from an
   uncovered, visible presentation in an active window, requiring fresh keypresses (`Alt+1/2/3` with a draft; guard
   reset, visibility and empty-editor rules in detail). An answer key consumed by dictation (R-6VHWT) neither answers nor
-  selects an option.
+  selects an option. A permission request comes before any form that waits, and submitting, declining or cancelling a
+  form waits for the same guard (R-YC4WY).
+- R-YC4WY: An agent can ask the user to fill in a form. The form takes the prompt editor's place, as escaped plain text
+  without links, warns against secrets where it takes text, and gets the user's answer, a decline or a cancel. It opens
+  by itself only the first time it is in view, uncovered, while focus is in an empty editor that has been left alone for
+  400 ms, or at once when the user switches to a session whose form already waits and whose editor is empty, and what
+  the user types before taking it up stays their prompt. Otherwise the activity line says it waits and opens it. A
+  choice with an optional text shares one screen, other forms go a question at a time to a review, and nothing is sent
+  without an explicit Submit, Decline or Cancel question after R-N40W8's guard. One row that opens keeps what was asked
+  and answered. Chat stays chat (detail).
 - R-ATSYP: Prompts typed in a connected session go straight to the host's single prompt queue and are sent in order once
   the agent is ready or the turn ends (surviving session switches, app restarts, disconnects, and supervisor restarts),
   except that an agent that takes a prompt mid-turn (its harness part says which) gets each one typed while ready and
@@ -73,7 +82,8 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   newest queued prompt back into the editor (ignoring a stale press if it already started) or cancels the running turn
   when nothing is queued, one action per fresh press (`Ctrl+C` and edge cases in detail). The built-in `/clear` discards
   waiting prompts atomically on the host as described in R-QHC43. These key actions apply only to presses and repeats
-  that dictation has not consumed under R-6VHWT.
+  that dictation has not consumed under R-6VHWT. While a form waits (R-YC4WY), Enter keeps the draft and says why, and
+  neither Escape nor Ctrl+C stops the turn.
 - R-Z6HX9: Replies render as styled monospace markdown with clickable web links and file paths (never touching a visible
   escape, R-TVR0D), subject to hover disclosure (R-99F5K) and Mac Cmd-click tunneling (R-EAST9), whatever the terminals'
   web link choice. A shortened path or differing label only toggles the full line (the drawer for a tool title). Name
@@ -172,9 +182,9 @@ Rendering, scrolling, selection, copying, folding and prompt editing happen in t
 the host. What the agent does between two things worth reading takes one row: every uninterrupted stretch of thoughts
 and tool calls folds into a work group that starts closed, so the prompt and the answer stay close together. Anything
 else ends the stretch and stays where it happened: a prompt, a reply (including a short one in the middle of a turn,
-since nothing marks it as progress), an answered permission request, a notice, lost output, a Restart, and a turn's
-start or end. A request that still waits is never inside a group. A failure shows on the closed row as an amber count.
-It neither opens the group nor turns the row red.
+since nothing marks it as progress), an answered permission request, a settled form (R-YC4WY), a notice, lost output, a
+Restart, and a turn's start or end. A request that still waits is never inside a group. A failure shows on the closed
+row as an amber count. It neither opens the group nor turns the row red.
 
 Opening a work group shows its thoughts and calls in the order they happened, on the transcript's own scrollbar. Only
 there do consecutive successful reads and searches within one turn fold together. Opening that inner group shows each
@@ -192,25 +202,28 @@ connection each say so in their own words.
 
 The activity line sits outside the transcript, directly above the recording status, permission request, warnings and
 editor, and stays in place between turns. The pane has no other status header or turn clock. For a ready agent a pending
-permission request comes first, whether or not a turn is open. With an open turn the line then shows what the harness
-reports: the latest known unfinished tool action, then thinking if that is the current activity, and otherwise `Working`
-alone.
+permission request comes first, whether or not a turn is open, and then a waiting form (R-YC4WY). With an open turn the
+line then shows what the harness reports: the latest known unfinished tool action, then thinking if that is the current
+activity, and otherwise `Working` alone.
 
 The turn's elapsed time comes right after the status, where the user already looks for the spinner: `Working (1m 5s)`,
 then `Working (1m 5s) · run cargo test` or `Working (1m 5s) · Thinking`. When it is unknown the action follows `Working`
 directly. A waiting request says what the time is of, `Waiting for your answer · turn 1m 42s`, since the ask bar shows
-how long the request itself has waited. Without a known time, or between turns, `turn` goes too. No second turn clock
-stands at the right edge. A tool call that has been open for six seconds or more shows its own time after its title,
-`run cargo test (38s)`, so a slow command stands out. In a pane too narrow for all of it the line shortens, and can
-leave the tool time out (R-F20D9). The line never times sending, thinking, working or silence. The last three have no
-reliable start to measure from. While a request waits, the tool action and its time make way for it.
+how long the request itself has waited. An open form is named instead, `Question`, `Questions` when it has several
+screens, or `Review answers`, each with the agent's name and the turn's time. One that is put away reads
+`Waiting for your answer` too, and with several requests and forms waiting the line says how many. Without a known time,
+or between turns, `turn` goes too. No second turn clock stands at the right edge. A tool call that has been open for six
+seconds or more shows its own time after its title, `run cargo test (38s)`, so a slow command stands out. In a pane too
+narrow for all of it the line shortens, and can leave the tool time out (R-F20D9). The line never times sending,
+thinking, working or silence. The last three have no reliable start to measure from. While a request or a form waits,
+the tool action and its time make way for it.
 
 A prompt submitted to an idle agent shows `Sending`, with no elapsed time, from the next frame until its turn starts, a
 permission request arrives, the host queues or refuses it, or the agent or the connection stops (lost agent output can
-end it early, R-F20D9). The spinner keeps moving through quiet stretches. A steady mark replaces it while a request
-waits. The spinner stands still under reduced motion (R-XNP4W) and while the window is unfocused or hidden (R-4WW0S),
-and goes when the turn ends or the connection drops. Farhelm generates no summaries and carries no claim of current
-activity across missing output (R-F20D9).
+end it early, R-F20D9). The spinner keeps moving through quiet stretches. A steady mark replaces it while a request or a
+form waits. The spinner stands still under reduced motion (R-XNP4W) and while the window is unfocused or hidden
+(R-4WW0S), and goes when the turn ends or the connection drops. Farhelm generates no summaries and carries no claim of
+current activity across missing output (R-F20D9).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::the_approved_examples_get_the_headings_they_were_approved_with,
@@ -268,8 +281,9 @@ when the same turn has several replies with tool calls in between. While text is
 chunk in the block determines both the age and the exact local time on hover (R-SAQ39). If that chunk is undated, omit
 both even if the preceding chunk had a time.
 
-Use the session list's age buckets (R-ECEWD) only for replies. Under ten seconds reads `now`, ten through 59 seconds
-reads `<1m`, then whole minutes, hours or days rounded down. A future reply reads `now` and keeps its instant on hover.
+Use the session list's age buckets (R-ECEWD) only for replies and for the row of a settled form (R-YC4WY), which ages
+from the time it was settled, with that time on hover. Under ten seconds reads `now`, ten through 59 seconds reads
+`<1m`, then whole minutes, hours or days rounded down. A future reply reads `now` and keeps its instant on hover.
 
 Measure a turn from its start to its end, including time waiting for an answer. Two tools running for the same ten
 seconds add ten seconds to the turn. Measure each tool from its first start to its first finish. A repeated report of a
@@ -279,7 +293,8 @@ its real age, not the turn's, and calls that run at the same time are never summ
 call on the line, the time changes with it. Expanding a group shows each call's own time so a pause between reads
 doesn't count as time spent reading. The header of a finished turn's work says how long the turn took, waits included,
 and never how long the agent thought or its tools ran. Measure a permission wait from the request to its resolution. A
-gap can cause Farhelm to withdraw a request without the user answering it. Show that as a withdrawal.
+gap can cause Farhelm to withdraw a request without the user answering it. Show that as a withdrawal. A waiting form
+shows no wait of its own, only the turn's time.
 
 Use live supervisor observations (R-MG4R6). On reattach, including after a supervisor restart, keep the times the host
 retained. Observations outside the last checkpoint can be lost. Neither loading history nor catching up on old output
@@ -364,7 +379,17 @@ selects an option.
 
 Answering by keyboard requires a fresh keypress, including for Alt plus a digit. Holding a key never selects an answer.
 
+A permission request comes before any form (R-YC4WY). An open form gives way to it, and the activity line counts both,
+so a form never hides one. Only one of the two is on screen at a time, so no key can mean an answer to either.
+
+Submitting, declining or cancelling a form can't be taken back, so each waits for this guard and needs a fresh press or
+a whole click after it. For a form the guard also starts again when its review comes up. An app clock's tick leaves both
+alone.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_permission_request_takes_the_place_of_an_open_form,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_cover_restarts_the_forms_guard,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::what_ends_the_wait_needs_a_whole_click_after_the_guard,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ask_keys_wait_out_the_guard_and_a_draft_takes_only_alt_digits,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_guard_starts_over_when_the_reconnect_card_goes,
@@ -401,22 +426,115 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_waiting_request_keeps_i
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_request_resolved_and_asked_again_in_one_delivery_is_a_new_request,
 review
 
+### R-YC4WY: Forms the agent asks the user to fill in
+
+Some agents can ask a structured question: a message with a list of fields, each with a title and a kind of answer
+(`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-FW5K0). Only such a request makes a form. A question in a
+reply is chat, and the user answers it with a prompt. Farhelm adds nothing the request doesn't say: two fields are never
+paired by their names, and no choice is marked as recommended because its label says so. A form never grants a command,
+opens a page or fetches anything. Everything in it is the agent's untrusted text, shown whole and escaped (R-TVR0D), and
+none of it is a link.
+
+A form that recognizably asks for a credential is declined before anyone sees it. That check can miss one, so a form
+with a text field also says not to enter passwords or other secrets.
+
+The form stands where the prompt editor is, never in a window over the session. The transcript above it scrolls on its
+own and part of it stays in view. In the smallest window and at the largest text size only the form's own text scrolls,
+and its buttons stay in reach. The form that has waited longest comes first, and any permission request comes before it
+(R-N40W8). The activity line names the wait, the turn's time and how many requests and forms wait when there are
+several.
+
+Whether a form opens by itself is decided once, the first time its pane shows it in the open in an active window, and
+again when the user comes back to the session, unless they took the form up or put it away with Escape or Minimize
+before leaving. It opens if focus is in the prompt editor, the editor holds nothing, and the user has left it alone for
+400 ms. A session the user switches to while its form already waits opens it at once if its editor is empty.
+Attachments, uploads, a voice recording, marked text, a history walk and an open command menu all count as the editor
+holding something. In every other case the form waits on the activity line with an Answer button, and nothing the user
+clears or finishes while they stay in the session opens it.
+
+Opening takes no focus. Until the user acts on the form, with an arrow, Tab, a click, or Enter, Space or a number once
+the guard is over, what they type, paste or drop goes to the editor and puts the form away. Digits typed within the
+guard do too. So a prompt begun just as a form arrives stays that prompt, whole. Minimize and Escape put the form away
+and keep what was entered. The draft comes back with its attachments, cursor and place in the history.
+
+Up and Down move the highlight. Space, a number from 1 to 9 or a click picks, and picking sends nothing. Enter goes on
+to the next question, or submits a form that is one screen. In a text field, digits and letters are text. Escape leaves
+the text field first and puts the form away next, and never stops the turn.
+
+One field, or one choice and one optional text, make a single screen with one Submit. When both hold an answer, it says
+`Both answers will be sent`. Any other form shows one field at a time, with named steps, Back and Next, Skip for an
+optional field, and Review now once every required field is answered. The review lists each field with exactly what will
+be sent for it, or that it is skipped, and only its Submit answers sends the form. What is wrong with an answer is said
+above the buttons, which stay in view, and its field is marked. A form with nothing filled in is not submitted: the user
+can decline or cancel it instead.
+
+Decline tells the agent that the user won't answer. Cancel question dismisses the question without saying so. What the
+agent makes of either is its own business, and the turn goes on. Stop turn ends the turn, which withdraws its forms.
+
+An answer on its way locks the form until the host settles it. If the host refuses it, the form unlocks with the reason
+and everything entered, also when the user learns of it only on coming back to the session. If the connection drops
+first, the form says that the answer may not have arrived. The next snapshot settles that: the form is gone, or it still
+waits and can be sent again. What the user entered and didn't send is kept while that same form waits, also across a
+switch to another session, and is gone when the app quits or its connection to its helm resets (R-KD04V).
+
+A settled form leaves one row outside the work groups: the question and its answer, or the answers alone when there are
+several, with its age (R-3WY57). Opened, it shows all that was asked and offered, and what was sent or skipped. A form
+that was declined, cancelled or withdrawn says so with its message, and shows nothing of what had been entered, since
+the agent never got it. The agent's own tool call for the question has no row of its own if the host matched the two
+(R-5B6V2) and the call completed with nothing to say. With output, a failure or a cancellation it keeps its row. Nothing
+is ever left out for looking alike. Going back over history never brings a form back.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_question_is_answered_in_the_editors_place,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_form_that_would_interrupt_stays_a_strip_until_it_is_opened,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_prompt_begun_as_a_form_arrives_stays_that_prompt,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::whatever_fills_the_editor_puts_the_form_away,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_form_found_on_coming_back_opens_at_once,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::another_tab_does_not_open_a_form_that_stayed_a_strip,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_form_taken_up_by_a_click_is_still_in_use_on_coming_back,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_decides_again_whether_its_form_opens,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_form_put_away_before_parking_stays_put_away,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_form_taken_up_by_a_click_is_open_after_parking,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_form_taken_up_by_a_refused_submit_is_open_after_parking,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_batch_is_answered_by_keyboard_and_reviewed_before_it_goes,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::both_answers_are_announced_before_both_go,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_form_shows_the_agents_words_escaped_and_whole,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::the_first_click_on_a_form_counts,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::the_buttons_stay_in_view_whatever_the_form_holds,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::the_current_step_is_in_view_in_a_narrow_pane,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::the_next_form_follows_the_one_just_answered,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::turning_one_form_down_leaves_the_next_alone,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_refused_answer_can_be_corrected_and_sent_again,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_dropped_connection_is_settled_by_the_next_snapshot,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::what_became_of_an_answer_outlives_the_view,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_reopened_session_keeps_the_answers_of_the_same_form_only,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_form_goes_with_its_agent,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_settled_form_leaves_one_row_that_says_what_came_of_it,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::an_opened_row_shows_all_that_was_asked_and_sent,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::only_the_empty_call_that_asked_is_left_out,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::history_never_brings_a_form_back,
+test:crates/farhelm/tests/e2e/direct_agents.rs::an_agents_forms_take_an_answer_a_decline_and_a_cancel,
+test:crates/farhelm/tests/e2e/direct_agents.rs::stopping_a_turn_withdraws_its_form,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_form_survives_a_viewer_disconnect_and_takes_one_answer,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_form_survives_a_supervisor_restart, review
+
 ### R-ATSYP: The prompt queue
 
 These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
 
 A directly integrated session has one prompt queue, and it is on the session's host
 (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR); the desktop app keeps none. Enter sends a prompt to
-the host at once, whatever the agent is doing, and the host gives it to the agent or holds it. The queue keeps the order
-prompts came in and holds at most 16 prompts and 128 KiB; a prompt past either bound is refused, and the app, which
-checks the same bounds first, keeps the draft and its attachments and says why. While the app is not connected to the
-host, Enter refuses the prompt the same way. A prompt on its way to the host shows as `sending…` and one the host holds
-as queued. Since the queue lives on the host, it outlives the desktop app, disconnects and supervisor restarts, and
-every viewer of the session sees the same one. Restart starts the new run with an empty queue and names each prompt the
-old run still held in a warning (one a reboot ended goes unnamed, R-8D35C). A prompt still on its way from the app when
-another run replaces the old one never goes to the new run; the app drops it with a note (R-A70GF). Which agents take a
-prompt mid-turn, and when such a prompt still waits, is their harness part's to say (Antigravity (Farhelm): R-7SXR6); a
-prompt waits while the agent starts and while a question is waiting, whatever its harness part says.
+the host at once, whatever the agent is doing short of waiting on a form (below), and the host gives it to the agent or
+holds it. The queue keeps the order prompts came in and holds at most 16 prompts and 128 KiB; a prompt past either bound
+is refused, and the app, which checks the same bounds first, keeps the draft and its attachments and says why. While the
+app is not connected to the host, Enter refuses the prompt the same way. A prompt on its way to the host shows as
+`sending…` and one the host holds as queued. Since the queue lives on the host, it outlives the desktop app, disconnects
+and supervisor restarts, and every viewer of the session sees the same one. Restart starts the new run with an empty
+queue and names each prompt the old run still held in a warning (one a reboot ended goes unnamed, R-8D35C). A prompt
+still on its way from the app when another run replaces the old one never goes to the new run; the app drops it with a
+note (R-A70GF). Which agents take a prompt mid-turn, and when such a prompt still waits, is their harness part's to say
+(Antigravity (Farhelm): R-7SXR6); a prompt waits while the agent starts and while a question is waiting, whatever its
+harness part says.
 
 With the editor empty (no text, no attachments and no upload under way), Escape retracts the newest queued prompt shown,
 if it is still the newest shown when pressed and still queued when the host gets the request; its text and attachments
@@ -435,7 +553,15 @@ The built-in `/clear` discards on the host alone (R-QHC43). It never recalls a p
 later prompts follow whichever conversation it leaves. If a send predating the command appears neither sent nor held on
 reattach, the app names it as uncertain without putting it back in the editor.
 
+While a form waits (R-YC4WY), open or put away, Enter keeps the draft and says to answer the question first. `/clear`
+still goes out (R-QHC43). Prompts the host already holds stay held, and Escape in an empty editor takes back the newest
+of them as usual. With none to take back it does nothing, and Ctrl+C only clears the draft's text. Stopping the turn
+would withdraw the question, so while a form waits only the Stop turn button does it. A permission request that waits
+alone changes none of this.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::escape_and_ctrl_c_never_stop_a_turn_that_waits_on_a_form,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::clear_goes_out_past_a_waiting_form_and_a_prompt_does_not,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_during_a_turn_goes_at_once_to_an_agent_that_takes_one,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::enter_sends_at_once_while_starting_working_or_waiting_on_a_question,
@@ -502,10 +628,10 @@ A long path in a reply, attachment row or folded tool title keeps its start and 
 middle. Resizing the pane leaves that spelling alone. Clicking it with or without modifiers reveals the full line just
 as clicking a label does. In a tool title it opens the drawer. Assistive technology gets the full path even when the
 path is shortened. Leave paths intact everywhere else, including fenced code, open tool output, prompts, the path inside
-an opened recording (R-MQKCY), thoughts, notices, permission requests (R-N40W8) and the line an answered request leaves.
-Never shorten a path that contains or touches a visible escape. Use the same printed paths the terminal recognizes,
-including within a label. An attachment is one path even when it contains spaces. A line past the terminal's length
-limit (R-1A6GH) gets neither links nor shortening.
+an opened recording (R-MQKCY), thoughts, notices, permission requests (R-N40W8), the line an answered request leaves,
+and forms with the rows they leave (R-YC4WY). Never shorten a path that contains or touches a visible escape. Use the
+same printed paths the terminal recognizes, including within a label. An attachment is one path even when it contains
+spaces. A line past the terminal's length limit (R-1A6GH) gets neither links nor shortening.
 
 Links are found by the terminal's own rules for printed web addresses and paths (`CONTRACT/terminal-links.md`,
 `CONTRACT/file-links.md`). A web address opens on this machine on a plain click with no confirmation, subject to hover
@@ -608,11 +734,14 @@ test:crates/gui/farhelm-gui/src/direct_agent/pan.rs::momentum_stays_with_its_tab
 
 ### R-TVR0D: Escaping
 
-This covers permission prompts and their options, tool headers, slash commands, plan entries, notices and accessible
-names, and the transcript's prose and diffs. The activity line's current operation and its accessible name use the same
-escaped host sentence, taking only the first layout line of a tool title (R-67S0N).
+This covers permission prompts and their options, forms (R-YC4WY: message, titles, descriptions, choices, the answers
+shown back and the row they leave), tool headers, slash commands, plan entries, notices and accessible names, and the
+transcript's prose and diffs. The activity line's current operation and its accessible name use the same escaped host
+sentence, taking only the first layout line of a tool title (R-67S0N).
 
-enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::prompts_prose_and_diffs_are_drawn_escaped,
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_form_shows_the_agents_words_escaped_and_whole,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::prompts_prose_and_diffs_are_drawn_escaped,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_names_the_latest_action_across_prompts,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::markdown_spans_are_drawn_without_markers_and_still_escaped,
 review

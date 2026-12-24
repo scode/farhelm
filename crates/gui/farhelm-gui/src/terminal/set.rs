@@ -964,7 +964,7 @@ impl MainSurface {
     }
 
     /// The direct-agent surface, when the main surface is one. The session shortcuts' composition check reads its
-    /// prompt editor through this (`SessionPane::surface_is_composing`, R-VDCN9).
+    /// prompt editor and its form's text field through this (`SessionPane::surface_is_composing`, R-VDCN9).
     pub fn direct_agent(&self) -> Option<&Entity<DirectAgentView>> {
         match self {
             MainSurface::Terminal(_) => None,

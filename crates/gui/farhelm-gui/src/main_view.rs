@@ -175,9 +175,10 @@ impl MainView {
 
     /// Whether a session shortcut must leave the key alone: a dialog, menu or question holds the keyboard (R-QZBPF: "a
     /// visible modal keeps keyboard ownership"), or the shown surface is composing (a focused terminal, or a drawn and
-    /// focused direct-agent prompt editor, with marked text from an input method: R-VDCN9), which GPUI's key-down does
-    /// not flag (`actions.rs`, "Shortcuts that act once per press"). The overlay is drawn inside
-    /// the ground, so a key pressed in a layer reaches these handlers too, and this is what refuses it there.
+    /// focused text field of a direct agent, its prompt editor or its form's, with marked text from an input method:
+    /// R-VDCN9), which GPUI's key-down does not flag (`actions.rs`, "Shortcuts that act once per press"). The overlay is
+    /// drawn inside the ground, so a key pressed in a layer reaches these handlers too, and this is what refuses it
+    /// there.
     fn keyboard_held_elsewhere(&self, window: &mut Window, cx: &mut App) -> bool {
         layers::focus_layer_open(window, cx)
             || SessionPane::surface_is_composing(&self.session_pane, window, cx)

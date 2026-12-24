@@ -228,14 +228,19 @@ pub enum TextInputEvent {
     },
 }
 
-/// An invisible element that makes Kit paint `field`'s caret in `ink`. It goes beside the field, in the same frame.
+/// An invisible element that makes Kit paint `field`'s caret in `ink`, and its placeholder in the dimmed color of dark
+/// chrome. It goes before the field, in the same frame.
 ///
 /// Kit's elements have no setting for the caret of one field: each render writes the theme's caret color into the
 /// field's state (`Input::render` in gpui-component 1.1.0), so a color set on the state ahead of time never lasts to
-/// the paint. The state's own setter is public, though, and Kit reads the color only when it paints. The field and
-/// this element have one parent, so GPUI always lays both out, which is when Kit writes its colors, before it prepares
-/// either for painting. This sets the color in that second phase, whenever the field is drawn anew, and it takes effect
-/// wherever it stands among the field's siblings.
+/// the paint. The state's own setter is public, though, and Kit reads the caret's color only when it paints. The field
+/// and this element have one parent, so GPUI always lays both out, which is when Kit writes its colors, before it
+/// prepares either for painting. This sets the colors in that second phase, whenever the field is drawn anew. It has to
+/// stand before the field among their parent's children, because Kit reads the placeholder's color while it prepares the
+/// field.
+///
+/// The placeholder is [`theme::DARK`]'s in either appearance, since a field is given an ink for a ground that stays dark
+/// ([`TextInput::ink`]).
 ///
 /// The setter replaces the whole style, so the colors a plain text field shows are given again as Kit gives them. What
 /// only a code editor shows is left at Kit's defaults, and so are the diagnostic colors: a spelling underline would come
@@ -246,7 +251,7 @@ fn ink_caret(field: Field, ink: Hsla) -> impl IntoElement {
             let theme = gpui_component::Theme::global(cx);
             let style = gpui_base::input::InputEditorStyle {
                 foreground: theme.foreground,
-                muted_foreground: theme.muted_foreground,
+                muted_foreground: theme::color(theme::DARK.fg_1),
                 background: theme.background,
                 border: theme.border,
                 selection: theme.selection,
@@ -1095,8 +1100,9 @@ impl TextInput {
     /// theme's foreground is close to unreadable. It has to be said here because a field does not take the color of the
     /// text around it. Kit sets the foreground on every field itself.
     ///
-    /// The caret takes the same color ([`ink_caret`]). The selection keeps the theme's, a wash that reads on either
-    /// ground.
+    /// The caret takes the same color, and a placeholder the dimmed one of dark chrome ([`ink_caret`]). A single-line
+    /// field, which has a fill of its own, takes the dark one. The selection keeps the theme's, a wash that reads on
+    /// either ground.
     pub(crate) fn ink(mut self, ink: Hsla) -> Self {
         self.ink = Some(ink);
         self
@@ -1480,7 +1486,12 @@ impl RenderOnce for TextInput {
                     })
                     .readonly(self.state.2.get())
                     .aria_label(self.label)
-                    .bg(theme::color(palette.well))
+                    // An ink is for a ground that stays dark, and Kit applies this fill even to an embedded field.
+                    .bg(theme::color(if self.ink.is_some() {
+                        theme::DARK.well
+                    } else {
+                        palette.well
+                    }))
                     .rounded(metrics::RADIUS_SM)
                     .text_size(self.line_text_size.unwrap_or(metrics::TEXT_MD))
                     .when_some(self.ink, Styled::text_color)

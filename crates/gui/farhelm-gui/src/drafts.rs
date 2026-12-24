@@ -43,6 +43,12 @@
 //! they are used only where the API already supports them or where R-P63VN's "a GUI write does not undo an agent's or
 //! the command line's change" needs them, and the first editor with such a route adds them here.
 //!
+//! ## Answers not sent yet
+//!
+//! What the user has filled into a form an agent waits on lives and dies the same way ([`QuestionDraft`]). There is one
+//! per session, since a session shows one form at a time, and it holds the whole form it belongs to. The view uses it
+//! only for that very form: a request ID can come back for another question.
+//!
 //! ## Prompt drafts
 //!
 //! A directly integrated agent's prompt editor is not over a pushed value: nothing the helm pushes is ever its text.
@@ -432,6 +438,16 @@ pub(crate) struct PromptDrafts {
     /// Per session, the prompts the editor sent, oldest first, each with the raw agent command name it went out under
     /// (`None`: sent as typed); at most [`SENT_KEPT`] each, one entry per text.
     sent: HashMap<String, VecDeque<(String, Option<String>)>>,
+    /// Per session, the form its agent waits on with what the user has filled in.
+    questions: HashMap<String, QuestionDraft>,
+}
+
+/// A form an agent waits on as the user left it, whether it was open, and what became of the last answer to it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct QuestionDraft {
+    pub(crate) form: crate::direct_agent::question::Form,
+    pub(crate) open: bool,
+    pub(crate) said: Option<crate::direct_agent::question::Said>,
 }
 
 impl Global for PromptDrafts {}
@@ -453,8 +469,36 @@ fn current(cx: &mut App) -> &mut PromptDrafts {
         drafts.ui = ui;
         drafts.drafts.clear();
         drafts.sent.clear();
+        drafts.questions.clear();
     }
     drafts
+}
+
+/// Keep `draft` as what the user has filled into the form session `session`'s agent waits on.
+pub(crate) fn keep_question(session: &str, draft: QuestionDraft, cx: &mut App) {
+    current(cx).questions.insert(session.to_owned(), draft);
+}
+
+/// The kept answers for the form session `session`'s agent waits on, if the current UI session kept any. The caller
+/// checks that they are for the form that waits now.
+pub(crate) fn question(session: &str, cx: &App) -> Option<QuestionDraft> {
+    let drafts = cx.try_global::<PromptDrafts>()?;
+    (drafts.ui == session::current_ui_session(cx))
+        .then(|| drafts.questions.get(session).cloned())
+        .flatten()
+}
+
+/// Forget session `session`'s answers: the question was settled, whoever settled it.
+pub(crate) fn forget_question(session: &str, cx: &mut App) {
+    // Most agents never ask, so don't touch the store for every message they send.
+    if question_kept(session, cx) {
+        current(cx).questions.remove(session);
+    }
+}
+
+fn question_kept(session: &str, cx: &App) -> bool {
+    cx.try_global::<PromptDrafts>()
+        .is_some_and(|drafts| drafts.questions.contains_key(session))
 }
 
 /// Keep `draft` as session `session`'s prompt draft for the current UI session, or forget it when it is empty.

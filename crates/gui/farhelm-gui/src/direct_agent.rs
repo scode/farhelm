@@ -22,11 +22,14 @@
 //! - **The slash-command menu** (`slash`): what typing `/` in the prompt editor offers (Farhelm's own `/clear`,
 //!   `/model` and `/effort`, then the agent's advertised commands), read from the draft's text alone, and what each
 //!   command sends.
+//! - **A form the agent waits on** (`question`): what the user has filled in so far and what would go out, with no
+//!   drawing in it. The view's question dock (`view/question_dock.rs`) shows it.
 
 mod columns;
 mod grid;
 mod links;
 mod pan;
+pub(crate) mod question;
 mod slash;
 mod table;
 mod transcript;

@@ -41,7 +41,7 @@ part's; how the surface keeps them is in `INTERNALS.md`.
 
 - R-CZFGC: The surface opens one direct-agent stream through the terminal set, driven like an attached terminal, parking
   the set while submitted work or a note naming prompts only it holds remains (a closed run's note until the user
-  returns).
+  returns). An answer to a form (R-YC4WY) counts as submitted work until its outcome is known.
 - R-A70GF: Beyond R-PXT0D, nothing is resent: each prompt carries an ID, and only an answer or row naming it shows that
   it arrived. It returns refused when the supervisor refuses it, or once it echoes or queues a later one of ours. On
   reattach the snapshot settles it: put back (a cut-off retraction only if it never went), named beside a draft, or
@@ -62,7 +62,8 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   (R-51AQN exceptions in detail, such as a hidden pick or unseen default; a pick lost when the editor goes, an outside
   press closes the menu, the view is remade or a history walk closes a hidden menu never authorizes `/clear` in its
   place), or answers a waiting request when empty; Shift+Enter breaks the line unless dictation takes it (R-6VHWT). The
-  key hint names the menu's keys while it is drawn.
+  key hint names the menu's keys while it is drawn. While a form waits (R-YC4WY) it sends no prompt and that hint is
+  left out, and with the form open Enter is the form's.
 - R-F20D9: Fold each uninterrupted stretch of thoughts and tool calls in a turn into one initially closed work-group row
   showing live counts (or `Thinking` / `Tool details`) and an inline amber failure count, settling on a matching normal
   turn end with a known duration to `Worked for <compact>` for a single uncut group or `Turn <compact>` on the last
@@ -83,7 +84,8 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   prompt on its way to an idle agent, on one line, else `● Ready`, with the open turn's time beside its status and a
   selected tool call's time after five seconds (detail). Shrink permission details before scrolling options to keep the
   draft visible. For R-3WY57's reply ages and live and frozen turn, tool and approval times, use one shared clock at a
-  time and expose values on demand (detail).
+  time and expose values on demand (detail). A waiting form (R-YC4WY) comes right after a waiting request, on the
+  activity line and above the draft.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
@@ -104,20 +106,22 @@ so hidden shell tabs fit, and shares the session's tunnels with the tabs.
 
 The surface uses one stream, opened at once; nothing else opens a stream for it. Changing selection keeps its owner
 available to settle submitted work for that session and run even after the pane unmounts it: the session pane parks the
-set, attached and not inert, while the surface holds a prompt on its way, a retraction not yet answered, a prompt
-waiting to be put back, or a note naming a prompt whose only copy it holds: one it dropped, could not vouch for, or
-handed back to its own prompt history rather than the editor (R-A70GF, R-ATSYP). It drops the set once they settle and
-no such note is left. A note on a run that can take prompts stays until the user's next send, and parks the set on every
-switch until then. One on a run that takes none (ended, failed to set up, or lost its protocol session) cannot be
-cleared, since that run refuses every send: it keeps a set already parked until the user comes back, and does not park
-it on a later switch (`session_pane.rs`, "Except while a directly integrated agent holds submitted work"). Reopening
-reuses that owner, on the same attachment. A UI-session reset or displacement still retires it, as does the store
-showing the session gone, retired or in its recovery card (nothing attaches behind that card, R-S4T8H). A surface held
-out of view takes no keys and marks nothing read. The pane holds the whole set, so whatever else the user started in it
-carries on out of view as it would on screen: its shell tabs stay attached, and a download, a Cmd-click save that then
-opens the file, or a contents copy that then writes the clipboard finishes rather than being cut off by the switch.
+set, attached and not inert, while the surface holds a prompt on its way, a retraction not yet answered, an answer to a
+form on its way (R-YC4WY), a prompt waiting to be put back, or a note naming a prompt whose only copy it holds: one it
+dropped, could not vouch for, or handed back to its own prompt history rather than the editor (R-A70GF, R-ATSYP). It
+drops the set once they settle and no such note is left. A note on a run that can take prompts stays until the user's
+next send, and parks the set on every switch until then. One on a run that takes none (ended, failed to set up, or lost
+its protocol session) cannot be cleared, since that run refuses every send: it keeps a set already parked until the user
+comes back, and does not park it on a later switch (`session_pane.rs`, "Except while a directly integrated agent holds
+submitted work"). Reopening reuses that owner, on the same attachment. A UI-session reset or displacement still retires
+it, as does the store showing the session gone, retired or in its recovery card (nothing attaches behind that card,
+R-S4T8H). A surface held out of view takes no keys and marks nothing read. The pane holds the whole set, so whatever
+else the user started in it carries on out of view as it would on screen: its shell tabs stay attached, and a download,
+a Cmd-click save that then opens the file, or a contents copy that then writes the clipboard finishes rather than being
+cut off by the switch.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_answer_on_its_way_settles_while_another_session_is_open,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agents_main_surface_is_its_transcript_and_its_tabs_stay_terminals,
 test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
 test:tests.rs::a_cmd_press_pending_when_the_view_goes_inert_opens_nothing,
@@ -307,27 +311,33 @@ test:tests.rs::undecodable_first_messages_end_in_the_red_band, review
 
 ### R-67S0N: Agent text goes through host text
 
-Beyond R-TVR0D and R-07RYQ: transcript rows, the ask bar's title and option labels, mode names, the queued and
-`sending…` rows, the unsent-prompt notes, the slash-command menu's rows (the agent's command names and descriptions, its
-configuration choices' names and IDs) and their accessible names, the status line's mode, model and effort, and a
-command's refusal that quotes a typed value are drawn as host sentences, and Tab puts a command or choice in the editor
-in its escaped spelling, never raw, so the agent's text is escaped and direction-isolated and the app's own words around
-it stay plain. A prompt the editor gets back (a history walk, a put-back after a reattach, a retraction) shows the
-entire leading command name, including words after spaces, with invisible or direction-changing characters in that
-spelling too, a name's literal escape notation escaped as Tab escapes it, so a command name Farhelm places there by its
-record of the send or by an advertised command never reads as the escaped spelling of another command's name, whether or
-not the agent still advertises the command (R-3K9DF's editor exception), while one that went out as the user typed it
-holds no name Farhelm wrote and comes back exactly as it went; where Farhelm has no record of where an older prompt's
-name ends, it shows in that spelling every such character the name could hold, the user's own included (R-51AQN); an
-older prompt whose name nothing proves and in which nothing is hidden is read by its first word and shown as it went,
-literal notation included. Split agent text at layout line breaks. Expand layout tabs outside tables. In table content,
-including literal surplus lines, show tabs as visible escapes.
+Beyond R-TVR0D and R-07RYQ: transcript rows, the ask bar's title and option labels, a form's words, its host's refusal
+and its settled row (R-YC4WY), mode names, the queued and `sending…` rows, the unsent-prompt notes, the slash-command
+menu's rows (the agent's command names and descriptions, its configuration choices' names and IDs) and their accessible
+names, the status line's mode, model and effort, and a command's refusal that quotes a typed value are drawn as host
+sentences, and Tab puts a command or choice in the editor in its escaped spelling, never raw, so the agent's text is
+escaped and direction-isolated and the app's own words around it stay plain. A prompt the editor gets back (a history
+walk, a put-back after a reattach, a retraction) shows the entire leading command name, including words after spaces,
+with invisible or direction-changing characters in that spelling too, a name's literal escape notation escaped as Tab
+escapes it, so a command name Farhelm places there by its record of the send or by an advertised command never reads as
+the escaped spelling of another command's name, whether or not the agent still advertises the command (R-3K9DF's editor
+exception), while one that went out as the user typed it holds no name Farhelm wrote and comes back exactly as it went;
+where Farhelm has no record of where an older prompt's name ends, it shows in that spelling every such character the
+name could hold, the user's own included (R-51AQN); an older prompt whose name nothing proves and in which nothing is
+hidden is read by its first word and shown as it went, literal notation included. Split agent text at layout line
+breaks. Expand layout tabs outside tables. In table content, including literal surplus lines, show tabs as visible
+escapes.
 
 Use a `HostSentence` for the activity line's operation too. Take only the tool title's first layout line. Use the
 sentence's `accessible_name()` for the operation and leave the ticking seconds and the state glyph out of the line's
 accessible name.
 
-enforced_by: test:tests.rs::prompts_prose_and_diffs_are_drawn_escaped,
+In a form (R-YC4WY) every line of the agent's text is a host sentence of its own, and so are the accessible names of its
+steps, options, text field and `Edit` buttons. None goes through link detection. The user's own text goes back into the
+form's field as it was typed. The settled row's lines are ordinary transcript rows, links included.
+
+enforced_by: test:tests/questions.rs::a_form_shows_the_agents_words_escaped_and_whole,
+test:tests.rs::prompts_prose_and_diffs_are_drawn_escaped,
 test:tests.rs::the_activity_line_names_the_latest_action_across_prompts,
 test:tests.rs::the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed,
 test:tests.rs::the_menu_and_the_status_line_draw_the_agents_names_escaped,
@@ -389,7 +399,18 @@ request with the option Up and Down picked (R-N40W8). A completed attachment alo
 Farhelm inserts a voice preamble as literal prompt text (R-27FD6). Its unchanged leading name has the same protection as
 a put-back prompt. Automatic submission bypasses the command menu entirely, even for `/clear`.
 
-enforced_by: test:tests.rs::enter_sends_and_shift_enter_breaks_the_line, test:tests.rs::voice_sends_clear_as_a_prompt,
+While a form waits (R-YC4WY), Enter with a draft, an attachment or a chosen agent command keeps everything and says to
+answer the question first. Farhelm's own commands still run. Over a form that opened by itself, Enter in the empty
+editor does nothing until the guard is over (R-K1HWE). Then it takes the form up and goes on with a choice as it stands,
+or only moves into a form that has none, since nothing on that screen shows what Enter would agree to. In the form it
+goes to the next step, or submits where the screen has a Submit. Shift+Enter breaks a line in a text field without a
+format. The fallback hint promises a send and a cancelled turn, so it is left out for as long as a form waits, unless
+the slash-command menu is drawn.
+
+enforced_by: test:tests/questions.rs::clear_goes_out_past_a_waiting_form_and_a_prompt_does_not,
+test:tests/questions.rs::a_batch_is_answered_by_keyboard_and_reviewed_before_it_goes,
+test:tests/questions.rs::the_key_hint_goes_while_a_form_waits,
+test:tests.rs::enter_sends_and_shift_enter_breaks_the_line, test:tests.rs::voice_sends_clear_as_a_prompt,
 test:tests.rs::a_press_that_switches_away_keeps_the_menus_pick,
 test:tests.rs::a_hidden_agent_clear_never_runs_the_builtin, test:tests.rs::hidden_clear_history_returns_to_the_draft,
 test:tests.rs::a_pick_withdrawn_before_it_was_shown_is_refused,
@@ -478,9 +499,10 @@ test:tests.rs::off_a_mac_a_remote_snapshot_still_offers_no_tunnel
 
 A work group is a maximal run of adjacent thoughts and tool calls, even a single one, whatever their kind and whether or
 not they finished. Every other item ends it and stays outside: a prompt (steering and recordings included), a reply
-block, an answered request, a notice (a hidden one too), a gap, a Restart separator, a turn's start or finish and an
-exit. A request that still waits is no item at all (R-N40W8). An update or a finish amends the drawer where the call
-started and never moves work past an answer or a later prompt. A queued or sent prompt makes no group.
+block, an answered request, a settled form, a notice (a hidden one too), a gap, a Restart separator, a turn's start or
+finish and an exit. A request or a form that still waits is no item at all (R-N40W8, R-YC4WY). A call that a settled
+form's row stands for is not work, so it neither counts nor makes a group. An update or a finish amends the drawer where
+the call started and never moves work past an answer or a later prompt. A queued or sent prompt makes no group.
 
 While it works, the header counts the distinct calls the segment retains, in this order and without zeroes: reads,
 searches, commands, and everything else as tool calls (`13 reads · 2 commands`). With only thoughts it says `Thinking`
@@ -559,6 +581,8 @@ For a ready agent, show the operation on one line in this order (R-P2FZ3). Every
 running turn.
 
 - A pending permission request takes precedence (`Waiting for your answer`).
+- A waiting form comes next (R-YC4WY): `Question`, `Questions` or `Review answers` while it is open,
+  `Waiting for your answer` while it is put away, each with the agent's name.
 - Show the most recently reported unfinished tool's action and first title line. Consider the whole current run,
   including calls carried across a prompt (R-7SXR6). Take the latest report per stream ID before excluding finished
   calls, so a repeated start neither counts twice nor resurfaces after a finish. An output gap or other lost-continuity
@@ -572,13 +596,15 @@ running turn.
 
 Draw a running turn's line from the left edge as status, turn time, action, tool time, `(+N more)` and `· plan n/m`,
 with `Working` before every action: `⠴ Working (1m 38s) · run cargo test (38s) (+2 more) · plan 3/7`. While a request
-waits it reads `◆ Waiting for your answer · turn 1m 42s · plan 3/7`. Leave out what isn't known, with its parentheses or
-`· turn`, so an unlabeled tool time never takes the turn time's place (`Working · run cargo test (6s)`). The tool time
-is that of the call the line names (R-3WY57), from 6,000 ms on.
+waits it reads `◆ Waiting for your answer · turn 1m 42s · plan 3/7`, with ` · 2 waiting` at the end when several
+requests and forms do, and a form's line has the agent's name after the status:
+`◆ Question · Antigravity (Farhelm) · turn 1m 42s`. Leave out what isn't known, with its parentheses or `· turn`, so an
+unlabeled tool time never takes the turn time's place (`Working · run cargo test (6s)`). The tool time is that of the
+call the line names (R-3WY57), from 6,000 ms on.
 
 The line keeps one fixed height and everything on it stays readable down to the pane's 320 px floor and up to the
-largest text size. First end a long action with `…`, keeping its first few letters. If that isn't enough, give up in
-this order:
+largest text size. First end a long action with `…`, keeping its first few letters, and leave out the agent's name. If
+that isn't enough, give up in this order:
 
 1. Shorten the status beside the turn's time: drop `Working` (`⠹ (1m 5s) · run …`), or shorten the request to
    `◆ Waiting · turn 1m 42s`. Keep the words when the turn's time is unknown, or the line would start with a stray
@@ -622,8 +648,9 @@ a reply age. On the activity line those are `Turn elapsed 1m 5s` and `Current to
 own name. Keep ticks out of live announcements (R-R6TZG).
 
 The activity line's dots step with the shared running pulse, four a second. Hold its handle only while the line of a
-live, drawn and not inert surface is working with no request waiting or shows `Sending`. The reconnect card holds its
-spinner instead, never both at once. Drop either while the window is inactive. Under reduced motion draw a static `●`.
+live, drawn and not inert surface is working with no request or form waiting or shows `Sending`. The reconnect card
+holds its spinner instead, never both at once. Drop either while the window is inactive. Under reduced motion draw a
+static `●`.
 
 Why four: each step redraws the whole pane, whose transcript is not virtualized. Ten a second took another tenth of a
 CPU core even over a short transcript, and four took nothing measurable beyond the redraws of the sidebar's pulse.
@@ -631,7 +658,20 @@ CPU core even over a short transcript, and four took nothing measurable beyond t
 Closing (R-0HQSX): once the agent has ended, could not be set up to take prompts or lost its connection, a calm line
 replaces the prompt editor and says which of the three happened, without blame and without promising a way back.
 
-enforced_by: test:transcript/work.rs::the_approved_examples_get_the_headings_they_were_approved_with,
+While a form waits, `Stop turn` and `Answer →` or `Minimize` end the activity line, on a row of their own when the line
+would keep less than 180 px. Down to a 720×560 window and at every text size, an open form keeps its buttons and what is
+wrong in view and scrolls the rest, with part of the transcript above it.
+
+A settled form (R-YC4WY) starts folded to one line with its age: the question and its answer when there is one answer,
+the answers joined with `·` for several, or `Question declined`, `Question dismissed` or
+`Question withdrawn, no answer sent` with the question. Opened, it lists every field with all of its options, what was
+sent and what was skipped, and for a form nobody answered only its message.
+
+enforced_by: test:tests/questions.rs::a_settled_form_leaves_one_row_that_says_what_came_of_it,
+test:tests/questions.rs::an_opened_row_shows_all_that_was_asked_and_sent,
+test:tests/questions.rs::the_buttons_stay_in_view_whatever_the_form_holds,
+test:tests/questions.rs::only_the_empty_call_that_asked_is_left_out,
+test:transcript/work.rs::the_approved_examples_get_the_headings_they_were_approved_with,
 test:transcript/work.rs::a_heading_counts_by_kind_and_names_what_failed,
 test:transcript/work.rs::everything_but_work_divides_it,
 test:transcript/work.rs::a_cut_turn_keeps_its_counts_and_only_a_time_it_can_prove,

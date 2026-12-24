@@ -31,8 +31,8 @@
 //! pictures; only the scene's ground around it differs.)
 //!
 //! The direct-agent pane shows typed and voice prompts, listening, upload, a prompt on its way and a turn from thinking
-//! through approval, failure, edit, reply and reattachment, and a turn of long commands with one failure, at normal and
-//! minimum sizes.
+//! through approval, failure, edit, reply and reattachment, a turn of long commands with one failure, and a form the agent
+//! waits on from its first frame to the row it leaves, at normal and minimum sizes.
 //!
 //! The agent approval card has its own two scenes, wide and narrow, and the Add host dialog as an agent's host add
 //! request opens it one more, in both appearances. A dialog's notices made a stop of their own have one too, focused
@@ -985,6 +985,118 @@ static SCENES: &[Scene] = &[
         size: direct_agent::COMPACT,
         draw: direct_agent::draw,
         setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::WorkChat, cx),
+    },
+    Scene {
+        name: "direct-agent-question",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Question, cx),
+    },
+    Scene {
+        name: "direct-agent-question-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::Question, cx),
+    },
+    Scene {
+        name: "direct-agent-question-both",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::QuestionBoth, cx),
+    },
+    Scene {
+        name: "direct-agent-question-both-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::QuestionBoth, cx),
+    },
+    Scene {
+        name: "direct-agent-question-draft",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::QuestionDraft, cx),
+    },
+    Scene {
+        name: "direct-agent-question-draft-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::QuestionDraft, cx),
+    },
+    Scene {
+        name: "direct-agent-question-batch",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::QuestionBatch, cx),
+    },
+    Scene {
+        name: "direct-agent-question-batch-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::QuestionBatch, cx),
+    },
+    Scene {
+        name: "direct-agent-question-review",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::QuestionReview, cx),
+    },
+    Scene {
+        name: "direct-agent-question-review-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::QuestionReview, cx),
+    },
+    Scene {
+        name: "direct-agent-question-answered",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::QuestionAnswered, cx),
+    },
+    Scene {
+        name: "direct-agent-question-answered-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::QuestionAnswered, cx),
+    },
+    Scene {
+        name: "direct-agent-question-opened",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::QuestionOpened, cx),
+    },
+    Scene {
+        name: "direct-agent-question-opened-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::QuestionOpened, cx),
+    },
+    Scene {
+        name: "direct-agent-question-withdrawn",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| {
+            direct_agent::setup(state, direct_agent::Frame::QuestionWithdrawn, cx)
+        },
+    },
+    Scene {
+        name: "direct-agent-question-withdrawn-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| {
+            direct_agent::setup(state, direct_agent::Frame::QuestionWithdrawn, cx)
+        },
+    },
+    Scene {
+        name: "direct-agent-question-large",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::QuestionLarge, cx),
+    },
+    Scene {
+        name: "direct-agent-question-large-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::QuestionLarge, cx),
     },
     Scene {
         name: "buttons",

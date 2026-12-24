@@ -88,7 +88,7 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
   instead.
 - R-R94TA: A repeat-ignoring action's handler takes every key that reaches it.
 - R-VDCN9: Session Delete and Rename check whether the shown surface holds focus with marked text (a terminal, or a
-  directly integrated agent's drawn prompt editor) before acting.
+  directly integrated agent's drawn prompt editor or the text field of its open form, R-YC4WY) before acting.
 - R-XQ00Q: Shortcuts matched by key position are rows of one physical-key table.
 - R-54985: A mode that takes every key without taking focus arms the one key capture slot. Changing sections or closing
   Settings disarms its recorder. Active dictation leaves the slot free and takes only its own keys (R-Y35VV).
@@ -330,7 +330,8 @@ test:crates/gui/farhelm-gui/src/actions_tests.rs::the_keymap_takes_no_key_from_a
 
 Why: bound keys never reach the input method. A directly integrated agent's permission request answers to `y`, `a`, `n`
 and digits typed into its empty prompt editor (R-N40W8); those keys are the surface's own key listener's, which asks the
-editor whether an input method is composing first, never keymap bindings.
+editor whether an input method is composing first, never keymap bindings. The same listener reads Space and the digits
+for the options of a direct agent's form (R-YC4WY), and never while its text field has focus.
 
 enforced_by: review
 
@@ -360,12 +361,13 @@ test:crates/gui/farhelm-gui/src/actions_tests.rs::a_held_session_shortcut_in_a_t
 Beyond R-SSWX3 (the session shortcuts ignore composition): GPUI's key events do not say whether an input method is
 composing, so the session Delete and Rename handlers ask the shown surface whether it is composing, and do not act while
 it is: a terminal when it holds focus and has marked text, or a directly integrated agent's surface when its prompt
-editor is drawn, holds focus, and has marked text. The editor's marked text is read with the window and app taken
-mutably, which the handlers have.
+editor, or the text field of its open form (R-YC4WY), is drawn, holds focus, and has marked text. That marked text is
+read with the window and app taken mutably, which the handlers have.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::session_shortcuts_ignore_a_focused_terminal_composition,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::session_shortcuts_ignore_a_composing_direct_agent_editor,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::shortcuts_ignore_a_composing_form,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_or_hiding_a_composing_direct_agent_editor_commits_the_text_and_blocks_no_shortcut
 
 ### R-XQ00Q: One physical-key table
