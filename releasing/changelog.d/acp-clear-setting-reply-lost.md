@@ -6,7 +6,7 @@ When some of the agent's output is lost while a `/model`, `/effort` or mode chan
 `/clear` no longer stays refused for the rest of the session. Before, the lost answer left the change waiting for good,
 and every later `/clear` was refused as "the agent has not answered earlier changes yet" (while still discarding the
 queued prompts) until a Restart. Now the change is given up with a warning naming it and saying whether the agent made
-it is unknown, and a later `/clear` goes ahead; the session's status line keeps showing what the agent last reported,
+it is unknown, and a later `/clear` goes ahead; the settings at the prompt keep showing what the agent last reported,
 except that a switch to a mode that does not ask (a bypass mode) is shown as made, to be safe, and the session's shield
 shows YOLO for the rest of the run even if the agent in fact refused the switch.
 

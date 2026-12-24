@@ -15,18 +15,23 @@
 //! differ from it on purpose. A text field stands beside a choice instead of a last "Something else" option, and no
 //! option is tagged as recommended, since a form says neither. The batch is six fields, as Antigravity sends three
 //! questions. [`Frame::QuestionLarge`] is the largest text size.
+//!
+//! The `Prompt` scenes stand for the Opening, Multiline and Finished frames of the approved prompt reference, linked in
+//! the same brief, with its words and its settings (R-P2FZ3, R-QHC43). They are the only ones whose agent reports
+//! settings and whose editor has focus, so they are what shows the strip's settings and the block caret.
 
 use super::{SceneState, once_ui_session};
 use crate::direct_agent::question::tests::chose;
 use crate::direct_agent::tests::questions::{
     Staged, answered_with, drink, export_batch, export_format, settled, stage_form,
 };
+use crate::direct_agent::tests::strip::reported;
 use crate::direct_agent::tests::work::Trace;
 use crate::direct_agent::view::ASK_GUARD;
 use crate::direct_agent::{DirectAgentTarget, DirectAgentView, tests::*};
 use crate::terminal::{CellMetrics, TextSize, text_size};
 use crate::voice::{self, controller};
-use crate::{session, ticker};
+use crate::{focus, session, ticker};
 use farhelm_helm_client::fake::{FakeHelm, transfers::FakeTransfers};
 use farhelm_helm_client::terminal::AttachmentLease;
 use farhelm_proto::direct_agent::{
@@ -113,6 +118,12 @@ pub(super) enum Frame {
     QuestionWithdrawn,
     /// [`Self::QuestionBatch`] at the largest text size.
     QuestionLarge,
+    /// Nothing said yet, and the caret in the empty editor of an idle agent.
+    PromptOpening,
+    /// A follow-up of two lines being written while the agent works.
+    PromptWorking,
+    /// The turn is over and its answer is longer than the pane. The follow-up is still there.
+    PromptFinished,
 }
 
 impl Frame {
@@ -140,6 +151,17 @@ impl Frame {
             self,
             Self::Approval | Self::VoiceApproval | Self::VoiceQueued
         )
+    }
+
+    /// The draft of a `Prompt` scene. `None` for every scene whose editor isn't focused.
+    fn draft(self) -> Option<&'static str> {
+        match self {
+            Self::PromptOpening => Some(""),
+            Self::PromptWorking | Self::PromptFinished => Some(
+                "Rerun the export check with a smaller sample.\nKeep the refunded order in the fixture.",
+            ),
+            _ => None,
+        }
     }
 
     /// Where a `Question` scene has the user in the form. `None` for every scene without an open form.
@@ -359,6 +381,14 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
     if let Some(at) = frame.form() {
         stage_form(&view, at, window, cx);
     }
+    if let Some(draft) = frame.draft() {
+        editor.set_text_at_end(draft, window, cx);
+        // There is a caret only in the focused editor of a window in use.
+        window.activate_window();
+        let handle = view.read(cx).focus_handle().clone();
+        let chosen = focus::Mark::take(cx);
+        focus::choose_terminal(&handle, &chosen, window, cx);
+    }
     true
 }
 
@@ -405,6 +435,7 @@ fn conversation(frame: Frame, cx: &App) -> Event {
         | Frame::QuestionOpened
         | Frame::QuestionWithdrawn
         | Frame::QuestionLarge => asked(frame, now),
+        Frame::PromptOpening | Frame::PromptWorking | Frame::PromptFinished => checks(frame, now),
         _ => quota(frame, now),
     }
 }
@@ -824,6 +855,68 @@ fn asked(frame: Frame, now: u64) -> Event {
     ));
     events.push(done(2, now));
     snapshot(events, None, vec![])
+}
+
+/// The prompt reference's conversation at 14 and 30 seconds of its clock, and before its first prompt. The turn's and
+/// the command's times are the ones the reference shows, which it reaches by a jump of its clock.
+fn checks(frame: Frame, now: u64) -> Event {
+    let mut events = Vec::new();
+    let mut turn = None;
+    if frame != Frame::PromptOpening {
+        let began = now - 107_000;
+        events.extend([
+            prompt("Which release checks are still open?"),
+            Event::TurnStarted {
+                turn: 1,
+                started_at_ms: began,
+            },
+        ]);
+        for (id, kind, title) in [
+            ("release", ToolKind::Read, "release.md"),
+            ("fixtures", ToolKind::Read, "fixtures.csv"),
+        ] {
+            events.push(start(id, kind, title, began + 3_000, vec![]));
+            events.push(finish(id, began + 4_000, ToolOutcome::Completed, None));
+        }
+        const COMMAND: &str = "check-release --summary";
+        events.push(start(
+            "check",
+            ToolKind::Execute,
+            COMMAND,
+            now - 90_000,
+            vec![],
+        ));
+        let finished = frame == Frame::PromptFinished;
+        if finished {
+            events.push(finish("check", now - 20_000, ToolOutcome::Completed, None));
+        }
+        events.push(reply(
+            "Checking the release queue and the latest test results…\n\nTwo checks are still open. The export test \
+             needs a sample file. The installer is running on a clean machine.",
+            now,
+        ));
+        if !finished {
+            turn = turn_one();
+            turn.as_mut().unwrap().started_at_ms = began;
+        } else {
+            events.push(reply(
+                "\n\n**Passed**\n\n- Build desktop app\n- Validate package metadata\n- Open a clean workspace\n\
+                 - Load example orders\n- Compare column names\n- Check refund sign\n- Verify the final total\n\
+                 - Reopen the saved report\n- Launch the installed app\n- Import existing settings\n\
+                 - Restart with saved settings\n- Verify the settings survived\n- Remove the test installation\n\
+                 - Check for leftover files\n- Collect the results\n- Attach the build log\n\
+                 - Verify the release archive\n\n**Pending**\n\n- Export sample orders\n\
+                 - Install on a clean machine\n\nI can rerun the export check as soon as we have the fixture.",
+                now,
+            ));
+            events.push(done(1, now));
+        }
+    }
+    let Event::Snapshot(mut snapshot) = snapshot(events, turn, vec![]) else {
+        unreachable!()
+    };
+    snapshot.meta = reported([Some("Gemini Neon"), Some("High"), Some("Default")]);
+    Event::Snapshot(snapshot)
 }
 
 /// Seconds on the mock's clock. A replayed exchange precedes this run's first turn. The snapshot carries the

@@ -1636,7 +1636,7 @@ impl Transcript {
         })
     }
 
-    /// The session's advertised modes, configuration options and commands: the status line's mode.
+    /// The session's advertised modes, configuration options and commands: the prompt strip's settings.
     pub(crate) fn meta(&self) -> &SessionMeta {
         &self.meta
     }

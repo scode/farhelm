@@ -1099,6 +1099,42 @@ static SCENES: &[Scene] = &[
         setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::QuestionLarge, cx),
     },
     Scene {
+        name: "direct-agent-prompt-opening",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::PromptOpening, cx),
+    },
+    Scene {
+        name: "direct-agent-prompt-opening-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::PromptOpening, cx),
+    },
+    Scene {
+        name: "direct-agent-prompt-working",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::PromptWorking, cx),
+    },
+    Scene {
+        name: "direct-agent-prompt-working-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::PromptWorking, cx),
+    },
+    Scene {
+        name: "direct-agent-prompt-finished",
+        size: direct_agent::NORMAL,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::PromptFinished, cx),
+    },
+    Scene {
+        name: "direct-agent-prompt-finished-compact",
+        size: direct_agent::COMPACT,
+        draw: direct_agent::draw,
+        setup: |state, _, cx| direct_agent::setup(state, direct_agent::Frame::PromptFinished, cx),
+    },
+    Scene {
         name: "buttons",
         size: (560., 152.),
         draw: buttons,

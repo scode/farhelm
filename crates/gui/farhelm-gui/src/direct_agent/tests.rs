@@ -38,7 +38,8 @@ use gpui::{
     px,
 };
 
-use super::transcript::{DrawerHead, FoldKey, Tone};
+use super::transcript::{DrawerHead, FoldKey};
+use super::view::prompt_strip::HINT_ID;
 use super::view::{
     ACTIVITY_CONNECTING, ACTIVITY_ENDED, ACTIVITY_FAILED, ACTIVITY_LINE_ID, ACTIVITY_LOST,
     ACTIVITY_NOT_CONNECTED, ACTIVITY_READY, ACTIVITY_STARTING, ASK_BAR_ID, ASK_BLOCKED_ID,
@@ -58,6 +59,7 @@ use crate::{focus, root};
 mod bottom;
 mod pinned_time;
 pub(crate) mod questions;
+pub(crate) mod strip;
 mod tables;
 pub(crate) mod work;
 
@@ -2189,7 +2191,7 @@ fn a_refused_prompt_comes_back_at_once(cx: &mut TestAppContext) {
     h.submit("mine");
     assert_eq!(h.activity_painted(), moving("Sending"), "the premise");
     h.refuse("mine");
-    assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
+    assert!(h.idles());
     assert!(!h.animates());
 }
 
@@ -5005,13 +5007,13 @@ fn a_restart_names_an_attachment_only_prompt_rather_than_taking_it_for_an_earlie
 
 /// Why: a prompt that reaches the supervisor while the agent is busy is held there, and the snapshot lists it among its
 /// queued prompts; it was delivered as far as this view can know, so putting it back in the editor would invite the
-/// user to send it twice. It must read as waiting in the host's queue, counted in the status line, and a prompt typed
+/// user to send it twice. It must read as waiting in the host's queue, counted on the prompt strip, and a prompt typed
 /// now joins that queue rather than waiting in the app.
 ///
 /// Spec: a prompt sent while idle, then a reattach whose snapshot has another viewer's turn running and holds the
 /// prompt, clears the `sending…` row, leaves the editor empty with no note, draws the prompt as `deploy it  queued` and
-/// says `1 queued` in the status line. A prompt typed now goes out at once, and once the host's update lists it the
-/// status line says `2 queued`. The host then sending the held prompt on (the shortened queue, turn 1's end, the echo,
+/// says `1 queued` on the prompt strip. A prompt typed now goes out at once, and once the host's update lists it the
+/// strip says `2 queued`. The host then sending the held prompt on (the shortened queue, turn 1's end, the echo,
 /// turn 2's start) sends nothing more from the app.
 #[gpui::test]
 fn a_prompt_the_supervisor_holds_shows_as_queued(cx: &mut TestAppContext) {
@@ -5272,13 +5274,14 @@ fn enter_sends_and_shift_enter_breaks_the_line(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), [send_prompt("one\ntwo")]);
 }
 
-/// Why: the editor and mark shared a row even when the editor's padding put the caret a line below the mark.
+/// Why: the elbow points at the draft, so it means nothing if the editor's padding puts the caret on another line, or
+/// if a later row starts in the elbow's own column.
 ///
-/// Spec: the empty caret and the first word line up with the mark after the two-cell gutter (R-P2FZ3).
-/// Shift+Enter and wrapping in a narrower pane with larger text (R-Q52B9) keep that column, the mark beside
+/// Spec: the empty caret and the first word start where the two-cell gutter ends, on the line the elbow points at
+/// (R-P2FZ3). Shift+Enter and wrapping in a narrower pane with larger text (R-Q52B9) keep that column, the elbow beside
 /// the first row and the caret at the end of the last.
 #[test]
-fn the_prompt_caret_and_text_start_two_cells_after_the_mark() {
+fn the_prompt_caret_and_text_start_two_cells_in_beside_the_elbow() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
         h.attach(snapshot(Vec::new(), None, Vec::new()));
@@ -5307,19 +5310,20 @@ fn the_prompt_caret_and_text_start_two_cells_after_the_mark() {
 }
 
 /// Why: the prompt stands on the terminal's ground, which is dark in both appearances, while GPUI Kit paints a caret in
-/// the theme's text color. In Light that is near-black on dark, so the user could not see where they were typing.
+/// the theme's text color. In Light that is near-black on dark, so the user could not see where they were typing. This
+/// thin caret is under the prompt's block, and is all there is where the block isn't drawn.
 ///
-/// Spec: in Dark and in Light, the focused prompt's caret is drawn in the prompt text's own color, on an empty prompt
-/// and after typing.
+/// Spec: in Dark and in Light, the focused prompt's own caret is drawn in the prompt's green, on an empty prompt and
+/// after typing.
 #[test]
-fn the_prompt_caret_draws_in_the_prompt_texts_color_in_either_appearance() {
+fn the_prompts_thin_caret_is_the_blocks_green_in_either_appearance() {
     use crate::theme;
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
         h.attach(snapshot(Vec::new(), None, Vec::new()));
         h.choose();
         assert!(h.editor_focused());
-        let ink = theme::color(theme::TERMINAL.ansi[14]);
+        let ink = theme::color(theme::PROMPT_ACCENT);
         for (preference, palette) in [
             (theme::Preference::Dark, &theme::DARK),
             (theme::Preference::Light, &theme::LIGHT),
@@ -5367,14 +5371,12 @@ fn the_prompt_caret_draws_in_the_prompt_texts_color_in_either_appearance() {
 fn check_prompt_rows(h: &mut Harness<'_>, rows: usize) {
     assert!(h.editor_focused());
     let nodes = test_support::frame(h.cx);
-    let mark = nodes
-        .iter()
-        .flat_map(|node| &node.texts)
-        .find(|line| line.text.as_ref() == "›")
-        .expect("prompt mark")
-        .bounds;
+    let elbow = test_support::bounds(h.cx, super::view::prompt_strip::ELBOW_ID);
     let metrics = h.read(|view, cx| CellMetrics::measure(view.text_size(), cx).unwrap());
-    let column = mark.left() + metrics.char_width() * 2.;
+    // The elbow takes the middle of the two-cell gutter, from 0.26 to 0.74 of it, and its 2 px stroke ends across the
+    // middle of the line it points at.
+    let column = elbow.right() + metrics.char_width() * 2. * 0.26;
+    let first = elbow.bottom() - px(1.);
     let lines = crate::session_list::tests::texts_within(&nodes, COMPOSER_ID);
     let field = nodes
         .iter()
@@ -5403,11 +5405,11 @@ fn check_prompt_rows(h: &mut Harness<'_>, rows: usize) {
     // GPUI rounds the line height before stepping to the next row. Rounding after multiplying
     // would accumulate half a pixel per row at some text sizes.
     for (i, line) in lines.iter().enumerate() {
-        let y = mark.center().y + metrics.line_height().round() * i as f32;
+        let y = first + metrics.line_height().round() * i as f32;
         assert!(
             (line.bounds.left() - column).abs() <= px(1.)
                 && (line.bounds.center().y - y).abs() <= px(1.),
-            "row {i} should start at {column:?} beside {mark:?}, got {line:?}"
+            "row {i} should start at {column:?} beside {elbow:?}, got {line:?}"
         );
     }
 }
@@ -5454,7 +5456,7 @@ fn a_drawer_the_user_folded_stays_folded_when_its_call_finishes(cx: &mut TestApp
 /// an editor whose prompts nothing could take.
 ///
 /// Spec: after `Exited`, the ended line is drawn, the editor is not, the activity line reads `Ended`, and the
-/// experimental session's `· exp` mark stays on the status line.
+/// experimental session's `· exp` mark stays on the prompt strip.
 #[gpui::test]
 fn an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -9727,15 +9729,15 @@ impl Harness<'_> {
     }
 }
 
-/// Why: R-P2FZ3. The line has one place, right above everything the user might type into or answer. A turn that moved
-/// it, or moved anything else by starting or ending, would shift the text under a reader and the editor under a hand
-/// already typing.
+/// Why: R-P2FZ3. The line has one place, right above everything the user might type into or answer. It comes with a
+/// turn and goes with it, and if that moved the draft, the text would jump under a hand already typing.
 ///
 /// Spec: from top to bottom the pane draws the transcript, the upload strip while one shows, the activity line, the
-/// recording bar, the ask bar, a warning, the draft's chips, the editor and the status line, each directly below the
-/// one before. The state's words are drawn once. Between `● Ready`, a running turn and `● Ready` again, the
-/// transcript, the line and the editor keep their exact bounds. Once the agent ends, the line sits between the
-/// transcript and the closed line. Real text, since line heights decide what fits.
+/// recording bar, the ask bar, a warning, the draft's chips, the prompt strip and the editor, each directly below the
+/// one before. The state's words are drawn once. An idle agent has no line and no gap where it would be. When a turn
+/// starts, the transcript gives up exactly the line's height at its lower end, and gets it back as the turn ends. The
+/// strip and the editor keep their exact bounds throughout. Once the agent ends, the line sits between the transcript
+/// and the closed line. Real text, since line heights decide what fits.
 #[test]
 fn the_activity_line_stays_directly_above_the_prompt_controls() {
     use super::view::{ATTACHMENT_NOTE_ROW_ID, CHIPS_ID};
@@ -9745,16 +9747,17 @@ fn the_activity_line_stays_directly_above_the_prompt_controls() {
         h.choose();
         let steady = |h: &mut Harness<'_>| {
             let frame = test_support::frame(h.cx);
-            [TRANSCRIPT_STOP_ID, ACTIVITY_LINE_ID, COMPOSER_ID].map(|id| node_bounds(&frame, id))
+            [TRANSCRIPT_STOP_ID, ACTIVITY_LINE_ID, STATUS_ID, COMPOSER_ID]
+                .map(|id| node_bounds(&frame, id))
         };
         let times_drawn = |h: &mut Harness<'_>, words: &str| {
             let (texts, _) = h.painted();
             texts.iter().filter(|text| text.contains(words)).count()
         };
         let idle = steady(&mut h);
-        assert_eq!(h.activity_painted(), ACTIVITY_READY.shown(), "the premise");
-        assert_eq!(times_drawn(&mut h, ACTIVITY_READY.words), 1);
-        // The editor's own rule and padding lie between it and the row above, and nothing else fits there.
+        assert!(h.idles(), "the premise");
+        assert_eq!(times_drawn(&mut h, ACTIVITY_READY.words), 0);
+        // The editor's own padding lies between it and the row above, and nothing else fits there.
         let line_height = h.read(|view, cx| {
             CellMetrics::measure(view.text_size(), cx)
                 .unwrap()
@@ -9764,11 +9767,16 @@ fn the_activity_line_stays_directly_above_the_prompt_controls() {
             let gap = below.top() - above.bottom();
             gap >= px(0.) && gap < line_height
         };
-        assert!(next(idle[0], idle[1]) && next(idle[1], idle[2]), "{idle:?}");
+        assert_eq!(idle[0].bottom(), idle[2].top(), "no gap: {idle:?}");
+        assert!(next(idle[2], idle[3]), "{idle:?}");
         h.send(turn_one_started());
-        assert_ne!(h.activity_painted(), ACTIVITY_READY.shown(), "the premise");
         assert_eq!(times_drawn(&mut h, "Working"), 1);
-        assert_eq!(steady(&mut h), idle, "a turn that starts moves nothing");
+        let working = steady(&mut h);
+        assert!(working[1].size.height >= line_height, "{working:?}");
+        assert_eq!(working[1].bottom(), working[2].top(), "{working:?}");
+        assert_eq!(working[0].bottom(), working[1].top(), "{working:?}");
+        assert_eq!(working[0].top(), idle[0].top());
+        assert_eq!(working[2..], idle[2..], "a turn that starts moves no draft");
         h.send(turn_one_done());
         assert_eq!(steady(&mut h), idle, "nor does one that ends");
 
@@ -9795,8 +9803,8 @@ fn the_activity_line_stays_directly_above_the_prompt_controls() {
             ASK_BAR_ID,
             ATTACHMENT_NOTE_ROW_ID,
             CHIPS_ID,
-            COMPOSER_ID,
             STATUS_ID,
+            COMPOSER_ID,
         ];
         for pair in order.windows(2) {
             let (above, below) = (node_bounds(&frame, pair[0]), node_bounds(&frame, pair[1]));
@@ -12783,7 +12791,7 @@ fn the_ask_bar_names_only_the_keys_that_answer(cx: &mut TestAppContext) {
 /// The hint adds `Esc cancels the turn` once the transcript shows a running turn. Escape can interrupt a
 /// prompt earlier, but offering it on an idle session would promise a turn to cancel where there is none.
 #[gpui::test]
-fn the_status_line_offers_escape_only_while_a_turn_runs(cx: &mut TestAppContext) {
+fn the_key_hint_offers_escape_only_while_a_turn_runs(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     let (_, labels) = h.painted();
@@ -12803,21 +12811,21 @@ fn the_status_line_offers_escape_only_while_a_turn_runs(cx: &mut TestAppContext)
     );
 }
 
-/// Why: the triage of `trailing-slash-key-hints`. With nothing advertised for the status line to show, it hints the
+/// Why: the triage of `trailing-slash-key-hints`. With nothing advertised for the prompt strip to show, it hints the
 /// editor's keys, and it kept saying "Enter sends" (and, during a turn, "Esc cancels the turn") while the slash-command
 /// menu was open, where Enter runs the highlighted row and Escape only closes the menu (R-P8XKC).
 ///
 /// Spec: for an agent that advertises no mode or setting, idle and then with a turn running, `/` opens the menu and
-/// the status line names the menu's keys and neither the send nor the cancel; Escape closes the menu and the editor's
+/// the strip names the menu's keys and neither the send nor the cancel; Escape closes the menu and the editor's
 /// hint for that state is back. A menu that is open with no room to draw a row leaves Enter and Tab to the editor, so
 /// with the pane cut to 20 px above the editor the editor's hint stands while the menu stays open.
 #[gpui::test]
-fn the_status_line_names_the_menus_keys_while_the_menu_is_open(cx: &mut TestAppContext) {
+fn the_key_hint_names_the_menus_keys_while_the_menu_is_open(cx: &mut TestAppContext) {
     use super::view::SLASH_KEYS_TEXT;
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
-    let status = |h: &mut Harness| test_support::label(h.cx, super::view::STATUS_ID);
+    let status = |h: &mut Harness| test_support::label(h.cx, HINT_ID);
     for (turn, editor_hint) in [
         (false, "Enter sends · Shift+Enter new line"),
         (
@@ -17598,16 +17606,27 @@ fn a_startup_ask_fits_beside_both_draft_warnings_during_a_voice_hold() {
 /// Request permission after both refusals so the new layout has to make room for the answers.
 /// At maximum zoom a pinned refusal must keep its height as the request arrives.
 /// Only the visual state is injected. Keys still go to the editor and permission controls.
+///
+/// The prompt strip differs in height with what the agent reports, and this pane has nothing to spare, so it goes
+/// through both: without settings the strip is a line of the large text, with them it is labels over smaller values.
 fn startup_ask(mode: Option<Recording>) {
+    for settings in [false, true] {
+        startup_ask_with(mode, settings);
+    }
+}
+
+fn startup_ask_with(mode: Option<Recording>, with_settings: bool) {
     let recording = mode.is_some();
     use super::view::{ATTACHMENT_NOTE_ROW_ID, CHIPS_ID, STATUS_ID};
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
         let chips = if recording { 31 } else { 32 };
         h.remount_with_chips("/clear", chips);
+        let settings =
+            strip::reported(["Neon", "Low", "Auto"].map(|name| with_settings.then_some(name)));
         h.attach(in_phase(
             DirectAgentPhase::Starting,
-            snapshot(Vec::new(), None, Vec::new()),
+            advertising(snapshot(Vec::new(), None, Vec::new()), settings),
         ));
         h.choose();
         h.minimum_pane();
@@ -17648,6 +17667,16 @@ fn startup_ask(mode: Option<Recording>) {
         let line = node_bounds(&nodes, ACTIVITY_LINE_ID);
         assert!(!line.is_empty() && line.intersect(&pane) == line);
         let mut edge = line.bottom();
+        // The labels are over the values in the lower form for a pane this short. Two lines at this text size would not
+        // leave room for everything below.
+        let text_line = h.read(|view, cx| {
+            let metrics = CellMetrics::measure(view.text_size(), cx);
+            metrics.expect("the font is bundled").line_height()
+        });
+        let strip = if with_settings { px(31.) } else { text_line };
+        // Laid out on whole device pixels.
+        let height = node_bounds(&nodes, STATUS_ID).size.height;
+        assert!((height - strip).abs() < px(1.), "{height} for {strip}");
         if recording {
             let strip = node_bounds(&nodes, STRIP_ID);
             let bar = node_bounds(&nodes, "voice-status");
@@ -17664,8 +17693,8 @@ fn startup_ask(mode: Option<Recording>) {
             ATTACHMENT_NOTE_ROW_ID,
             CLEAR_REFUSAL_ID,
             CHIPS_ID,
-            COMPOSER_ID,
             STATUS_ID,
+            COMPOSER_ID,
         ] {
             let row = node_bounds(&nodes, id);
             assert!(
@@ -17916,26 +17945,21 @@ impl Harness<'_> {
         settle(self.cx);
     }
 
-    /// Check that the prompt area got the height it asked for while the strip shows, and return the strip's bounds:
-    /// every one of `rows` (the editor, and the request's parts when one is up) lies wholly inside the prompt area,
-    /// the prompt area ends above the status line, and the status line is inside the surface. The prompt area may
-    /// shrink (it sets `min_h_0`), so a strip that takes more than its slot shows here as rows spilling out of the
-    /// prompt area, not as the prompt area leaving the pane. The caller checks the strip against its slot afterwards
-    /// ([`assert_strip_in_its_slot`]), so a squeeze is reported first.
+    /// Check that the prompt area got the height it asked for while the upload strip shows, and return that strip's
+    /// bounds: every one of `rows` (the editor, and the request's parts when one is up) and the prompt strip lie wholly
+    /// inside the prompt area, which is inside the surface. The prompt area may shrink (it sets `min_h_0`), so an
+    /// upload strip that takes more than its slot shows here as rows spilling out of the prompt area, not as the prompt
+    /// area leaving the pane. The caller checks the strip against its slot afterwards ([`assert_strip_in_its_slot`]),
+    /// so a squeeze is reported first.
     fn assert_prompt_area_fits(&mut self, rows: &[&str]) -> gpui::Bounds<gpui::Pixels> {
         let nodes = test_support::frame(self.cx);
         let pane = node_bounds(&nodes, VIEW_ID);
         let strip = node_bounds(&nodes, STRIP_ID);
         let area = node_bounds(&nodes, super::slash::ANCHOR_ID);
-        let status = node_bounds(&nodes, super::view::STATUS_ID);
-        let geometry =
-            format!("pane {pane:?}, strip {strip:?}, prompt area {area:?}, status {status:?}");
-        assert!(
-            strip.bottom() <= area.top() && area.bottom() <= status.top(),
-            "{geometry}"
-        );
-        assert!(status.intersect(&pane) == status, "{geometry}");
-        for id in rows {
+        let geometry = format!("pane {pane:?}, strip {strip:?}, prompt area {area:?}");
+        assert!(strip.bottom() <= area.top(), "{geometry}");
+        assert!(area.intersect(&pane) == area, "{geometry}");
+        for id in rows.iter().chain([&STATUS_ID]) {
             let row = node_bounds(&nodes, id);
             assert!(
                 !row.is_empty() && row.intersect(&area) == row,
@@ -17957,10 +17981,10 @@ fn assert_strip_in_its_slot(strip: gpui::Bounds<gpui::Pixels>) {
 
 /// Why: an offer of many files that all fail leaves one failure line per file in the strip (up to the 32 a draft
 /// takes), and every one must stay readable (R-EDBS2). As a row of the surface's own layout, a strip that tall would
-/// push the editor and the status line out of the pane, so it keeps to its slot and scrolls.
+/// push the editor and the prompt strip out of the pane, so it keeps to its slot and scrolls.
 ///
 /// Spec: after 32 failed uploads from one drop, the strip names all 32 failures, is no taller than its slot, and the
-/// editor and the status line stay wholly inside the surface below it. Real text, since line heights decide what fits.
+/// editor and the prompt strip stay wholly inside the surface below it. Real text, since line heights decide what fits.
 #[test]
 fn a_batch_of_failed_uploads_never_pushes_the_editor_out() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -17983,10 +18007,10 @@ fn a_batch_of_failed_uploads_never_pushes_the_editor_out() {
 /// Why: the editor's height cap (`fit_composer`) and the room a permission request's buttons need (`ASK_CONTROLS`)
 /// are budgets of the whole pane that keep one slot for the upload strip and the slash menu together. A strip that
 /// took more than that slot would take the difference from the prompt area, which then squeezes: the editor or the
-/// request's buttons spill over the status line or are clipped.
+/// request's buttons spill over each other or are clipped.
 ///
 /// Spec: with 29 failures standing, three chips, the attachment limit's warning and a 20-line draft in a 560 px pane,
-/// the editor stays inside the prompt area above the status line; with a permission request up in a 420 px pane, so
+/// the editor stays inside the prompt area with its strip; with a permission request up in a 420 px pane, so
 /// do the request's details, answers and key hint. The strip keeps to its slot in both. Real text, since line heights
 /// decide what fits.
 #[test]
@@ -18391,7 +18415,7 @@ fn model_and_effort_drill_down_in_place_and_set_the_advertised_option(cx: &mut T
 }
 
 /// Why: the triage of `trailing-slash-old-setting-note`. A `/effort` refused because the agent offered no effort setting
-/// yet kept its note after the agent advertised one, so the note said there was no effort setting beside a status line
+/// yet kept its note after the agent advertised one, so the note said there was no effort setting beside a prompt strip
 /// naming the agent's effort (R-0GZCQ). Retiring it must not take the other notes beside the editor with it (R-1S9PD).
 ///
 /// Spec: with 32 chips kept, a refused drop's limit note up and no setting advertised, `/effort` and Enter note that the
@@ -18587,7 +18611,7 @@ fn a_setting_with_no_choices_refuses_from_its_row_and_when_typed() {
 }
 
 /// Why: the triage of `trailing-slash-old-setting-note`. A value command's refusal must go once what the agent
-/// advertises answers it, or its note contradicts the status line beside it (R-0GZCQ); one the agent's settings do not
+/// advertises answers it, or its note contradicts the prompt strip beside it (R-0GZCQ); one the agent's settings do not
 /// answer must stay.
 ///
 /// Spec: for `/model` and `/effort`, the missing-setting refusal is settled once the agent advertises that setting, with
@@ -18997,12 +19021,12 @@ fn a_reconnect_retires_the_not_connected_refusal(cx: &mut TestAppContext) {
 
 /// Why: `/clear` has a refusal row of its own, apart from the editor's other refusal, and going live used to retire
 /// neither (#5360 made it retire both), so a `/clear` refused while the view was still connecting kept saying the agent
-/// was not connected beside the activity line's `● Ready` until the user edited the draft. The other row's reconnect
+/// was not connected beside a ready prompt until the user edited the draft. The other row's reconnect
 /// case has its own test (`a_reconnect_retires_the_not_connected_refusal`); this one pins `/clear`'s row on the first
 /// attach.
 ///
 /// Spec: on the view's first attach, before the first snapshot, `/clear` and Enter send nothing and say the agent is
-/// not connected; once the Ready snapshot arrives and the catch-up ends, the activity line reads `● Ready`, the refusal
+/// not connected; once the Ready snapshot arrives and the catch-up ends, the agent is shown as ready, the refusal
 /// is gone, nothing has been sent, and the draft stays for the user to send.
 #[gpui::test]
 fn going_live_retires_a_clear_refused_during_the_first_catch_up(cx: &mut TestAppContext) {
@@ -19034,11 +19058,7 @@ fn going_live_retires_a_clear_refused_during_the_first_catch_up(cx: &mut TestApp
         h.read(|view, _| view.is_live()),
         "the premise: the catch-up ended"
     );
-    assert_eq!(
-        h.activity_painted(),
-        ACTIVITY_READY.shown(),
-        "the premise: the agent is ready"
-    );
+    assert!(h.idles(), "the premise: the agent is ready");
     assert!(
         !h.has_element(CLEAR_REFUSAL_ID),
         "going live answered the refusal"
@@ -19074,71 +19094,18 @@ fn an_unknown_slash_command_and_an_agent_command_go_out_as_prompts(cx: &mut Test
     assert_eq!(h.sent(), [send_prompt("/compact")]);
 }
 
-/// Why: R-QHC43 and R-X7A0R: the status line is where the user sees what the agent runs with, so it shows the model and
-/// effort in force beside the mode, and it stays one line however long the agent's names are, with `· exp` still at its
-/// right. Whether a long name is cut or wraps is a matter of text layout, so the test draws with the real text system
-/// (R-VE9DD); under the test text system's made-up glyph widths it could pass with a layout that wraps for real.
-///
-/// Spec: with Guarded, `Gemini 4 Neon` and `Low` advertised, the status line reads `mode Guarded · model Gemini 4 Neon ·
-/// effort Low`; with a 300-character model name its words are cut with an ellipsis that ends before `· exp`, it is
-/// still one line (no taller than `· exp`), and `· exp` stays inside the pane.
-#[test]
-fn the_status_line_shows_the_model_and_effort_beside_the_mode() {
-    crate::launcher::view_tests::with_real_text_system(|cx| {
-        let mut h = harness(cx);
-        h.attach(advertising(
-            snapshot(Vec::new(), None, Vec::new()),
-            settings(),
-        ));
-        assert_eq!(
-            test_support::label(h.cx, super::view::STATUS_ID).as_deref(),
-            Some("mode Guarded · model Gemini 4 Neon · effort Low")
-        );
-        let mut long = settings();
-        long.config_options[0].choices[0].name = "very long model ".repeat(20);
-        h.send(DirectAgentOutput::SessionMetaUpdated(long));
-        let nodes = test_support::frame(h.cx);
-        // The cut is what keeps the line to one line: without it a name this long wraps, and with real glyph widths
-        // a name that merely fit would make the one-line check pass without testing anything.
-        let lines = crate::session_list::tests::texts_within(&nodes, super::view::STATUS_ID);
-        let cut = lines
-            .iter()
-            .find(|line| line.text.ends_with('…'))
-            .unwrap_or_else(|| panic!("the status line's words are cut: {lines:?}"));
-        let status = nodes
-            .into_iter()
-            .find(|node| node.element_id.as_deref() == Some(super::view::STATUS_ID))
-            .expect("the status line is drawn");
-        let exp = test_support::bounds(h.cx, EXP_ID);
-        let pane = test_support::bounds(h.cx, VIEW_ID);
-        assert!(
-            status.bounds.size.height <= exp.size.height,
-            "the status line {:?} stays one line, as `· exp` {exp:?} is",
-            status.bounds
-        );
-        assert!(
-            exp.right() <= pane.right(),
-            "`· exp` stays inside the pane {pane:?}: {exp:?}"
-        );
-        assert!(
-            cut.visible_bounds.right() <= exp.left(),
-            "the cut words {cut:?} end before `· exp` {exp:?}"
-        );
-    });
-}
-
 /// Why: the triage of `trailing-slash-empty-name`. The protocol bounds a choice's name by length only, so an agent can
-/// name its active model `""` or `"   "`; the status line then read `model ` with nothing after it, on screen and to a
+/// name its active model `""` or `"   "`; the settings then read `model ` with nothing after it, on screen and to a
 /// screen reader, while the slash menu still showed the choice's ID (R-QHC43). The fallback must test the escaped
 /// spelling, not the raw text, so a name of escaped characters (whitespace among them) still shows as its escapes
 /// (R-67S0N).
 ///
 /// Spec: with the mode named `""`, the active model `m1` named `""` and the active effort `low` named `"   "`, the
-/// status line's painted words and its accessible name both read `mode auto · model m1 · effort low`. With the model
-/// renamed to a line separator (U+2028, whitespace that is escaped), both read `model <U+2028>` instead of the ID: a
-/// test on the raw text would have taken it for blank.
+/// prompt strip draws and names the model `m1`, the effort `low` and the permissions `auto`. With the model renamed to
+/// a line separator (U+2028, whitespace that is escaped), it is `<U+2028>` instead of the ID: a test on the raw text
+/// would have taken it for blank.
 #[gpui::test]
-fn the_status_line_names_a_setting_by_its_id_when_its_name_is_blank(cx: &mut TestAppContext) {
+fn the_strip_names_a_setting_by_its_id_when_its_name_is_blank(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let mut meta = models_with("m1", &[("m1", ""), ("m2", "Model 2")]);
     meta.modes[0].name = String::new();
@@ -19152,34 +19119,25 @@ fn the_status_line_names_a_setting_by_its_id_when_its_name_is_blank(cx: &mut Tes
         snapshot(Vec::new(), None, Vec::new()),
         meta.clone(),
     ));
-    // The words the status line paints, joined, beside the name it gives assistive technology. The painted text
-    // carries the host-text element's direction isolates around each agent value (R-V21EK), which draw as nothing.
-    let status = |h: &mut Harness| {
-        let nodes = test_support::frame(h.cx);
-        let painted: String =
-            crate::session_list::tests::texts_within(&nodes, super::view::STATUS_ID)
-                .iter()
-                .map(|text| text.text.replace(['\u{2066}', '\u{2069}'], ""))
-                .collect();
-        (painted, test_support::label(h.cx, super::view::STATUS_ID))
+    let named = |model: &str| {
+        [("Model", model), ("Effort", "low"), ("Permissions", "auto")]
+            .map(|(label, value)| strip::pair(label, value))
     };
-    let shown = "mode auto · model m1 · effort low";
-    assert_eq!(status(&mut h), (shown.to_owned(), Some(shown.to_owned())));
+    assert_eq!(h.settings_shown(), named("m1"));
     meta.config_options[0].choices[0].name = "\u{2028}".into();
     h.send(DirectAgentOutput::SessionMetaUpdated(meta));
-    let shown = "mode auto · model <U+2028> · effort low";
-    assert_eq!(status(&mut h), (shown.to_owned(), Some(shown.to_owned())));
+    assert_eq!(h.settings_shown(), named("<U+2028>"));
 }
 
 /// Why: R-67S0N and R-07RYQ: command names and descriptions and the configuration's names and IDs are the agent's
-/// text, so in the menu, in its accessible names and in the status line a direction override or a zero-width character
+/// text, so in the menu, in its accessible names and on the prompt strip a direction override or a zero-width character
 /// must show as an escape, or a command could pass for another.
 ///
 /// Spec: with an agent command `evil<U+202E>cmd` described as `zero<U+200B>width`, a model choice named `Neo<U+202E>n`
-/// with ID `n<U+200B>eon` (the current one), the menu row, the choice row and the status line are named with the
+/// with ID `n<U+200B>eon` (the current one), the menu row, the choice row and the prompt strip are named with the
 /// escaped spellings, and no painted or named string holds either character.
 #[gpui::test]
-fn the_menu_and_the_status_line_draw_the_agents_names_escaped(cx: &mut TestAppContext) {
+fn the_menu_and_the_strip_draw_the_agents_names_escaped(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let meta = SessionMeta {
         config_options: vec![option(
@@ -19211,10 +19169,7 @@ fn the_menu_and_the_status_line_draw_the_agents_names_escaped(cx: &mut TestAppCo
     keys(h.cx, "backspace");
     h.type_in("model ");
     assert_eq!(h.menu_rows(), ["Neo<U+202E>n (n<U+200B>eon) · current"]);
-    assert_eq!(
-        test_support::label(h.cx, super::view::STATUS_ID).as_deref(),
-        Some("model Neo<U+202E>n")
-    );
+    assert_eq!(h.settings_shown(), [strip::pair("Model", "Neo<U+202E>n")]);
     let (texts, labels) = h.painted();
     assert!(hidden(&texts) && hidden(&labels), "{texts:?} {labels:?}");
 }
@@ -23141,6 +23096,8 @@ fn a_refused_click_after_a_withdrawn_pick_retires_the_note_and_never_highlights_
         "the premise: the withdrawn-pick note is up"
     );
 
+    // The note moved the menu.
+    h.menu_stands_still();
     h.click_row(&super::slash::row_id(&Entry::Builtin(Builtin::Model)));
     assert_eq!(
         test_support::label(h.cx, REFUSAL_ID).as_deref(),
@@ -25667,8 +25624,9 @@ impl Harness<'_> {
     }
 
     /// The refused click left everything as it was: nothing sent, `/` in the editor, the menu open. Then, once a frame
-    /// shows the menu over the new transcript, an ordinary click on Farhelm's `/clear` row asks for a new conversation
-    /// and empties the editor, so the check refuses only clicks on rows drawn over another transcript.
+    /// shows the menu over the new transcript and [`ASK_GUARD`] has passed since the `Connecting…` line went and moved
+    /// it, an ordinary click on Farhelm's `/clear` row asks for a new conversation and empties the editor, so the check
+    /// refuses only clicks on rows drawn over another transcript.
     fn assert_refused_then_clear_runs(&mut self) {
         assert!(
             self.sent().is_empty(),
@@ -25679,6 +25637,7 @@ impl Harness<'_> {
             self.menu_open(),
             "the refused click leaves the menu as it was"
         );
+        self.menu_stands_still();
         self.click_row("direct-agent-slash-clear");
         assert_eq!(self.sent(), [(DirectAgentInput::NewConversation, true)]);
         assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
@@ -25704,7 +25663,8 @@ fn a_click_on_a_row_drawn_before_a_reattach_runs_nothing(cx: &mut TestAppContext
     h.type_in("/");
     assert!(h.menu_open(), "the premise: the menu opened");
     h.fake().drop_proven_link();
-    test_support::show_next_frame(h.cx);
+    // The `Connecting…` line moves the menu. Wait that out, or the wait would refuse the click and not the connection.
+    h.menu_stands_still();
     // Measured on the frame the click lands on, so a row the dropped link moved or hid fails here, not silently.
     let at = h.row_center("direct-agent-slash-clear");
     let (clicked, watch) = h.click_once_live(at);
@@ -25741,7 +25701,8 @@ fn a_click_on_a_row_drawn_before_the_new_snapshot_runs_nothing(cx: &mut TestAppC
     settle(h.cx);
     h.fake().attach();
     h.fake().announce();
-    test_support::show_next_frame(h.cx);
+    // The `Connecting…` line moves the menu. Wait that out, or the wait would refuse the click and not the connection.
+    h.menu_stands_still();
     // This frame was drawn after the view learned of the new attachment and before its snapshot.
     assert!(
         h.read(|view, _| view.awaiting_snapshot()),
@@ -25830,6 +25791,9 @@ fn a_click_on_a_row_drawn_before_a_fault_restart_runs_nothing(cx: &mut TestAppCo
     test_support::show_next_frame(h.cx);
     let at = h.row_center("direct-agent-slash-clear");
     let (clicked, watch) = h.click_once_live(at);
+    // The `Connecting…` line moved the menu. The first rung is longer than the wait that starts, so what refuses the
+    // click is the connection.
+    assert!(ASK_GUARD < Duration::from_millis(RUNGS[0]));
     h.restart_after(1, RUNGS[0]);
     h.fake().attach();
     h.fake().output(idle());
@@ -25853,7 +25817,17 @@ impl Harness<'_> {
     /// replaced, `at` is on Farhelm's `/clear` as drawn. The screen has something else there, or `/clear` over the old
     /// transcript. A click there runs nothing and leaves the draft and the menu alone. Once that frame is up the same
     /// click asks for a new conversation, so only an unshown frame is refused.
+    #[track_caller]
     fn assert_clear_waits_to_be_shown(&mut self, at: gpui::Point<gpui::Pixels>, draft: &str) {
+        self.assert_clear_refused(at, draft);
+        test_support::show_next_frame(self.cx);
+        self.assert_clear_runs(at);
+    }
+
+    /// A click at `at`, where the frame drawn has Farhelm's `/clear`, runs nothing and leaves the draft and the menu
+    /// alone.
+    #[track_caller]
+    fn assert_clear_refused(&mut self, at: gpui::Point<gpui::Pixels>, draft: &str) {
         let drawn = test_support::bounds(self.cx, "direct-agent-slash-clear");
         assert!(
             drawn.contains(&at),
@@ -25864,10 +25838,35 @@ impl Harness<'_> {
         assert!(self.sent().is_empty(), "no new conversation");
         assert_eq!(self.read(|view, cx| view.draft(cx)).as_deref(), Some(draft));
         assert!(self.menu_open(), "the refused click leaves the menu open");
-        test_support::show_next_frame(self.cx);
+    }
+
+    /// A click at `at` asks for a new conversation.
+    #[track_caller]
+    fn assert_clear_runs(&mut self, at: gpui::Point<gpui::Pixels>) {
         self.cx.simulate_click(at, Modifiers::none());
         settle(self.cx);
         assert_eq!(self.sent(), [(DirectAgentInput::NewConversation, true)]);
+    }
+
+    /// Show the menu where it is now and leave it there for [`ASK_GUARD`], after which a click on it counts again
+    /// however it got there (R-51AQN).
+    fn menu_stands_still(&mut self) {
+        test_support::show_next_frame(self.cx);
+        advance(self.cx, ASK_GUARD);
+    }
+
+    /// The open menu has moved in a frame drawn but not shown, with the user's hands off it. A click on its `/clear` runs
+    /// nothing before that frame is shown, and nothing until [`ASK_GUARD`] has passed after. Then it runs.
+    #[track_caller]
+    fn assert_moved_menu_waits(&mut self, draft: &str) {
+        let at = self.row_center("direct-agent-slash-clear");
+        self.assert_clear_refused(at, draft);
+        test_support::show_next_frame(self.cx);
+        self.assert_clear_refused(at, draft);
+        advance(self.cx, ASK_GUARD - Duration::from_millis(1));
+        self.assert_clear_refused(at, draft);
+        advance(self.cx, Duration::from_millis(1));
+        self.assert_clear_runs(at);
     }
 }
 
@@ -25917,7 +25916,8 @@ fn a_click_on_a_row_scrolled_in_an_unshown_frame_runs_nothing() {
 /// scroll unchanged, and `/clear` can come to stand where the screen still shows the transcript (R-51AQN, R-TS3VJ).
 ///
 /// Spec: with `/` typed and the menu shown, a permission request raises the menu in a frame drawn, not shown. A click
-/// where that frame has `/clear` sends nothing, and once the frame is shown asks for a new conversation.
+/// where that frame has `/clear` sends nothing, and still nothing in the 400 ms after the frame is shown. Then it asks
+/// for a new conversation.
 #[gpui::test]
 fn a_click_on_a_menu_raised_in_an_unshown_frame_runs_nothing(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -25931,7 +25931,42 @@ fn a_click_on_a_menu_raised_in_an_unshown_frame_runs_nothing(cx: &mut TestAppCon
     )));
     let at = h.row_center("direct-agent-slash-clear");
     assert!(at.y < shown.y, "the premise: the ask bar raised the menu");
-    h.assert_clear_waits_to_be_shown(at, "/");
+    h.assert_moved_menu_waits("/");
+}
+
+/// Why: the code review of the compact prompt. The activity line above the draft goes when a turn ends, which lets an
+/// open menu down by about a row. A user about to click `/model` then had `/clear` under the pointer, on screen and
+/// ready to run, and lost every queued prompt to it. A turn ends at any moment, so this has to be safe, not just rare
+/// (R-51AQN).
+///
+/// Spec: with `/` typed and the menu shown, a turn that ends lets the menu down, and one that starts raises it. After
+/// either, a click on `/clear` sends nothing and keeps the draft and the menu until the menu has been shown in its new
+/// place for 400 ms.
+#[test]
+fn a_click_on_a_menu_a_turn_just_moved_runs_nothing() {
+    for ends in [true, false] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            let turn = if ends { turn_one() } else { None };
+            h.attach(snapshot(Vec::new(), turn, Vec::new()));
+            h.choose();
+            h.type_in("/");
+            test_support::show_next_frame(h.cx);
+            let before = h.row_center("direct-agent-slash-clear");
+            h.send(if ends {
+                turn_one_done()
+            } else {
+                turn_one_started()
+            });
+            let after = h.row_center("direct-agent-slash-clear");
+            assert_eq!(
+                (after.y > before.y, after.y < before.y),
+                (ends, !ends),
+                "the premise: the turn moved the menu: {before:?} to {after:?}"
+            );
+            h.assert_moved_menu_waits("/");
+        });
+    }
 }
 
 /// Why: the spec review of this change. A frame can go up and still not be admitted as shown, when the agent changes
@@ -26001,21 +26036,22 @@ fn a_click_on_a_menu_back_from_hidden_in_an_unshown_frame_runs_nothing() {
 /// menu over the new transcript with every row where it was, and a click on `/clear` then discarded the reconnected
 /// session's queued prompts while the screen still showed the old transcript (R-51AQN, R-TS3VJ, R-G9KB0).
 ///
-/// Spec: idle and attached, with `/` typed and the menu shown, the link drops and a new attachment goes live, drawn for
-/// a key but not shown, with the menu's rows unmoved. A click on `/clear` sends nothing and keeps the draft and the
-/// menu. Once that frame is shown, the same click asks for a new conversation.
+/// Spec: attached with a turn running, so that the activity line above the draft is there before and after, with `/`
+/// typed and the menu shown, the link drops and a new attachment goes live, drawn for a key but not shown, with the
+/// menu's rows unmoved. A click on `/clear` sends nothing and keeps the draft and the menu. Once that frame is shown,
+/// the same click asks for a new conversation.
 #[gpui::test]
 fn a_click_over_a_reconnect_in_an_unshown_frame_runs_nothing(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    let idle = || snapshot(Vec::new(), None, Vec::new());
-    h.attach(idle());
+    let working = || snapshot(Vec::new(), turn_one(), Vec::new());
+    h.attach(working());
     h.choose();
     h.type_in("/");
     h.fake().drop_proven_link();
     test_support::show_next_frame(h.cx);
     let before = h.read(|view, _| view.connection());
     h.fake().attach();
-    h.fake().output(idle());
+    h.fake().output(working());
     h.fake().replay_complete();
     settle(h.cx);
     // The harness has drawn by now; the key is what makes GPUI draw early in the app.
@@ -26041,8 +26077,9 @@ fn a_click_over_a_reconnect_in_an_unshown_frame_runs_nothing(cx: &mut TestAppCon
 ///
 /// Spec: with the link down and a new attachment announced, the menu over `/` is drawn over the old transcript and never
 /// shown. The new snapshot arrives, and only then does the frame request run that frame's callback, which admits
-/// nothing. A click on `/clear`, now drawn over the new transcript, sends nothing and keeps the draft and the menu. Once
-/// that frame is shown, the same click asks for a new conversation.
+/// nothing. A click on `/clear`, now drawn over the new transcript, sends nothing and keeps the draft and the menu. The
+/// menu has also moved, since the `Connecting…` line went. Once that frame has been shown for [`ASK_GUARD`], the same
+/// click asks for a new conversation.
 #[gpui::test]
 fn a_click_after_a_reconnect_replaced_an_unshown_frame_runs_nothing(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -26090,8 +26127,7 @@ fn a_click_after_a_reconnect_replaced_an_unshown_frame_runs_nothing(cx: &mut Tes
         h.read(|view, _| view.is_live()),
         "the premise: live on the new connection"
     );
-    let at = h.row_center("direct-agent-slash-clear");
-    h.assert_clear_waits_to_be_shown(at, "/");
+    h.assert_moved_menu_waits("/");
 }
 
 /// Why: the triage decision binds a click to the row it was pressed on, not to the spot under the pointer. The agent can
@@ -27110,6 +27146,20 @@ impl Harness<'_> {
             .collect()
     }
 
+    /// Whether a fresh frame shows an idle agent that takes prompts: the elbow is lit, and the activity line is only
+    /// there for assistive technology, which hears `Ready`, with nothing drawn and no room taken (R-0STE1).
+    fn idles(&mut self) -> bool {
+        let line = node_bounds(&test_support::frame(self.cx), ACTIVITY_LINE_ID);
+        self.activity_painted().is_empty()
+            && line.size.height == px(0.)
+            && self.exposed(ACTIVITY_LINE_ID)
+                == Some((
+                    Some(gpui::Role::Label),
+                    Some(ACTIVITY_READY.words.to_owned()),
+                ))
+            && self.elbow_lit() == Some(true)
+    }
+
     /// The first reply row (`line N`) a fresh frame draws wholly inside the transcript, by its name, and its top.
     fn first_line_seen(&mut self) -> (String, gpui::Pixels) {
         let nodes = test_support::frame(self.cx);
@@ -27128,14 +27178,15 @@ impl Harness<'_> {
 }
 
 /// Why: R-0STE1. Before this, nothing told a user whether an agent had started: the transcript showed only dim
-/// notices, and a prompt typed too early went nowhere visible. The activity line and the editor's `›` are where the
-/// user's eyes already are, so they carry the startup phase, and the move to ready has to be a change the user can see.
+/// notices, and a prompt typed too early went nowhere visible. The activity line and the elbow at the draft are where
+/// the user's eyes already are, so they carry the startup phase, and the move to ready has to be a change the user can
+/// see.
 ///
-/// Spec: before any snapshot the activity line reads `Connecting…` and the `›` is dim; a snapshot taken while the agent
-/// starts makes it `◐ Starting…`, the `›` still dim; the agent becoming ready makes it `● Ready` and the `›` takes the
-/// prompt tone.
+/// Spec: before any snapshot the activity line reads `Connecting…` and the elbow is dim; a snapshot taken while the
+/// agent starts makes it `◐ Starting…`, the elbow still dim; the agent becoming ready takes the line away and lights
+/// the elbow.
 #[gpui::test]
-fn the_activity_line_and_gutter_show_the_agent_starting_then_ready(cx: &mut TestAppContext) {
+fn the_activity_line_and_elbow_show_the_agent_starting_then_ready(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     settle(h.cx);
     assert!(
@@ -27143,22 +27194,21 @@ fn the_activity_line_and_gutter_show_the_agent_starting_then_ready(cx: &mut Test
         "{:?}",
         h.painted().0
     );
-    assert_eq!(h.read(|view, _| view.prompt_gutter_tone()), Tone::Dim);
+    assert_eq!(h.elbow_lit(), Some(false));
     h.attach(in_phase(
         DirectAgentPhase::Starting,
         snapshot(Vec::new(), None, Vec::new()),
     ));
     assert!(h.paints(&ACTIVITY_STARTING.shown()), "{:?}", h.painted().0);
     assert!(!h.paints(&ACTIVITY_CONNECTING.shown()));
-    assert_eq!(h.read(|view, _| view.prompt_gutter_tone()), Tone::Dim);
+    assert_eq!(h.elbow_lit(), Some(false));
     assert!(
         h.has_element(COMPOSER_ID),
         "the editor takes a draft already"
     );
     h.send(phase_changed(DirectAgentPhase::Ready));
-    assert!(h.paints(&ACTIVITY_READY.shown()), "{:?}", h.painted().0);
+    assert!(h.idles(), "{:?}", h.painted().0);
     assert!(!h.paints(&ACTIVITY_STARTING.shown()));
-    assert_eq!(h.read(|view, _| view.prompt_gutter_tone()), Tone::Prompt);
 }
 
 /// Why: R-R6TZG. The activity line was drawn as bare strings, which GPUI gives no accessibility node, so a screen
@@ -27516,17 +27566,17 @@ fn a_closed_surface_names_its_state_and_announces_why_the_editor_went(cx: &mut T
     }
 }
 
-/// Why: R-0STE1. The activity line is the only place that says the agent takes prompts, so it has to say so before the
-/// first turn and again after it, and never while a turn runs.
+/// Why: R-0STE1. That the agent takes prompts has to look the same before the first turn and after it, and never while
+/// a turn runs.
 ///
-/// Spec: with a ready agent and an empty transcript the activity line reads `● Ready`; the prompt's `UserPrompt` and
-/// turn 1's start make it read turn 1's work, and turn 1's end makes it `● Ready` again.
+/// Spec: with a ready agent and an empty transcript there is no activity line and the elbow is lit; the prompt's
+/// `UserPrompt` and turn 1's start bring a line that reads turn 1's work, and turn 1's end takes it away again.
 #[gpui::test]
-fn the_activity_line_reads_ready_before_and_after_a_turn(cx: &mut TestAppContext) {
+fn the_activity_line_is_gone_before_and_after_a_turn(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
-    assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
+    assert!(h.idles());
     h.submit("hello");
     assert_eq!(h.sent(), [send_prompt("hello")]);
     h.send_ours(user_prompt("hello"));
@@ -27534,7 +27584,7 @@ fn the_activity_line_reads_ready_before_and_after_a_turn(cx: &mut TestAppContext
     let activity = h.activity_painted();
     assert!(activity.starts_with(&moving("Working")), "{activity:?}");
     h.send(turn_one_done());
-    assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
+    assert!(h.idles());
 }
 
 // ---- The activity line's motion --------------------------------------------------------------------------------------
@@ -27562,12 +27612,12 @@ impl Harness<'_> {
 }
 
 /// Why: R-P2FZ3 and R-F20D9. Between Enter and the agent's first sign of life the pane looked idle, so the user could
-/// not tell whether the prompt had gone. The hand-off to the turn must not flash `● Ready` either.
+/// not tell whether the prompt had gone. The hand-off to the turn must not lose the line for a frame either.
 ///
 /// Spec: with an idle ready agent, the frame after Enter reads `Sending` beside the moving dots, named `Sending`, with
 /// no clock running. The prompt's echo changes nothing. The turn's start makes it the turn's own work, still moving. A
 /// second prompt sent while the turn runs, which the host then queues, changes neither the words nor the clock, and
-/// the turn's end reads `● Ready` and drops the animation. (An agent that takes prompts mid-turn is
+/// the turn's end takes the line away and drops the animation. (An agent that takes prompts mid-turn is
 /// `a_prompt_sent_mid_turn_hands_over_without_standing_still`.)
 #[gpui::test]
 fn a_prompt_to_an_idle_agent_reads_sending_until_its_turn_starts(cx: &mut TestAppContext) {
@@ -27603,7 +27653,7 @@ fn a_prompt_to_an_idle_agent_reads_sending_until_its_turn_starts(cx: &mut TestAp
     assert_eq!(h.activity_painted(), working);
     h.send(queue_updated(&[], 2));
     h.send(turn_one_done());
-    assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
+    assert!(h.idles());
     assert!(!h.animates());
 }
 
@@ -27677,7 +27727,7 @@ fn another_viewers_prompt_reads_sending_from_its_echo(cx: &mut TestAppContext) {
 /// lost output the line claims only what new evidence shows. The loss proves nothing about the prompt, though, so
 /// everything else that waits for its fate has to stay as it was.
 ///
-/// Spec: with a prompt on its way to an idle agent, a lost-output notice makes the line `● Ready` with no animation
+/// Spec: with a prompt on its way to an idle agent, a lost-output notice takes the line away with no animation
 /// held, and every other kind leaves it saying `Sending`. The `sending…` row stays either way, and Escape and Ctrl+C
 /// each still interrupt the turn the prompt may be about to start, as they do before the notice.
 #[gpui::test]
@@ -27698,12 +27748,11 @@ fn only_lost_output_ends_sending_for_an_unsettled_prompt(cx: &mut TestAppContext
         assert_eq!(h.sent(), [send_prompt("work")]);
         assert_eq!(h.activity_painted(), moving("Sending"), "the premise");
         h.notice(kind);
-        let expected = if ended {
-            ACTIVITY_READY.shown()
+        if ended {
+            assert!(h.idles(), "{kind:?}");
         } else {
-            moving("Sending")
-        };
-        assert_eq!(h.activity_painted(), expected, "{kind:?}");
+            assert_eq!(h.activity_painted(), moving("Sending"), "{kind:?}");
+        }
         assert_eq!(h.animates(), !ended, "{kind:?}");
         assert_eq!(h.in_flight(), ["work"], "{kind:?}");
         assert!(
@@ -27744,7 +27793,7 @@ fn motion_returns_after_lost_output(cx: &mut TestAppContext) {
         h.choose();
         h.submit("first");
         h.notice(NoticeKind::OutputLost);
-        assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
+        assert!(h.idles());
         h.submit("second");
         assert_eq!(
             h.read(|view, _| view.bound_for_queue()),
@@ -27754,7 +27803,7 @@ fn motion_returns_after_lost_output(cx: &mut TestAppContext) {
         assert_eq!(h.activity_painted(), moving("Sending"), "{mid_turn}");
         assert!(h.animates(), "{mid_turn}");
         h.notice(NoticeKind::OutputLost);
-        assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
+        assert!(h.idles());
         assert_eq!(h.in_flight(), ["first", "second"]);
 
         h.send_ours(user_prompt("first"));
@@ -27770,7 +27819,7 @@ fn motion_returns_after_lost_output(cx: &mut TestAppContext) {
 /// `/clear` the agent still reads as idle here while the host is already opening the new conversation.
 ///
 /// Spec: with an idle agent, `/clear` and then a prompt go out, the prompt guessed bound for the agent, so the line
-/// reads `Sending`. The host's update listing the prompt as queued makes it `● Ready` with no animation held.
+/// reads `Sending`. The host's update listing the prompt as queued takes it away with no animation held.
 #[gpui::test]
 fn a_prompt_the_host_queues_after_clear_stops_reading_sending(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -27784,7 +27833,7 @@ fn a_prompt_the_host_queues_after_clear_stops_reading_sending(cx: &mut TestAppCo
     assert_eq!(h.activity_painted(), moving("Sending"));
     h.send_ours(queue_updated(&["next"], 1));
     assert!(h.in_flight().is_empty(), "the premise: the host queued it");
-    assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
+    assert!(h.idles());
     assert!(!h.animates());
 }
 
@@ -27792,7 +27841,7 @@ fn a_prompt_the_host_queues_after_clear_stops_reading_sending(cx: &mut TestAppCo
 /// claim the app cannot back. A reconnect must not carry the old attachment's activity over either.
 ///
 /// Spec: a detach that stops the stream, while a prompt is on its way and while a turn runs, reads `Not connected` with
-/// no animation held. After Reconnect the new snapshot alone decides: one with neither turn nor prompt reads `● Ready`,
+/// no animation held. After Reconnect the new snapshot alone decides: one with neither turn nor prompt has no line,
 /// standing still.
 #[gpui::test]
 fn motion_stops_with_the_stream_and_a_reconnect_does_not_bring_it_back(cx: &mut TestAppContext) {
@@ -27818,7 +27867,7 @@ fn motion_stops_with_the_stream_and_a_reconnect_does_not_bring_it_back(cx: &mut 
         h.cx.update(|_, cx| view.update(cx, |view, cx| view.reconnect(cx)));
         settle(h.cx);
         h.attach(snapshot(Vec::new(), None, Vec::new()));
-        assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
+        assert!(h.idles());
         assert!(!h.animates());
         app.quit();
     }
@@ -27954,11 +28003,11 @@ fn reduced_motion_and_an_inactive_window_stand_still_while_the_clock_counts(
 }
 
 /// Why: R-0STE1 and R-P2FZ3. An agent can ask between turns (R-S4ME6), or a restored request can wait with no turn
-/// open. A review found the activity line saying a green `● Ready` then, though the host holds every prompt until the
+/// open. A review found the activity line saying `Ready` then, though the host holds every prompt until the
 /// request is answered and the sidebar reads Waiting.
 ///
 /// Spec: a ready snapshot with a waiting request and no turn makes the line `◆ Waiting for your answer`, with no turn
-/// number, clock or plan though the snapshot has a plan; the answer makes it `● Ready`; a request that arrives after a
+/// number, clock or plan though the snapshot has a plan; the answer takes it away; a request that arrives after a
 /// turn ended shows the same way.
 #[gpui::test]
 fn a_request_waiting_between_turns_shows_on_the_activity_line(cx: &mut TestAppContext) {
@@ -27983,7 +28032,7 @@ fn a_request_waiting_between_turns_shows_on_the_activity_line(cx: &mut TestAppCo
         ))
     );
     h.send(resolved("r1", "o-no"));
-    assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
+    assert!(h.idles());
     h.send(turn_one_started());
     h.send(turn_one_done());
     h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
@@ -27993,7 +28042,7 @@ fn a_request_waiting_between_turns_shows_on_the_activity_line(cx: &mut TestAppCo
 }
 
 /// Why: R-0STE1. A stream that stopped on the red band has nothing current to show. The activity line used to go on
-/// naming the last action, or a green `● Ready`, over a connection that was gone. A refusal can also come before any
+/// naming the last action, or saying `Ready`, over a connection that was gone. A refusal can also come before any
 /// snapshot, where it read `Connecting…` though nothing was connecting any more.
 ///
 /// Spec: after a detach during a turn, a detach between turns, a refusal before any snapshot, and a stream error past
@@ -28036,7 +28085,7 @@ fn a_stopped_stream_reads_not_connected_until_the_user_reconnects(cx: &mut TestA
             "detached between turns",
             Box::new(move |h| {
                 h.attach(snapshot(Vec::new(), None, Vec::new()));
-                assert_eq!(h.activity_painted(), ACTIVITY_READY.shown(), "the premise");
+                assert!(h.idles(), "the premise");
                 stalled(h);
             }),
         ),
@@ -28212,7 +28261,7 @@ fn a_built_in_command_waits_for_a_ready_agent_with_a_note(cx: &mut TestAppContex
 }
 
 /// Why: a review found a failed setup leaving the not-ready note ("still starting", "try again once it is ready") up
-/// beside the failure line, and the status line still offering "Enter sends" once the editor was gone. Both describe a
+/// beside the failure line, and the key hint still offering "Enter sends" once the editor was gone. Both describe a
 /// start that is over and an editor the closed pane no longer draws.
 ///
 /// Spec: with the agent starting and no queued prompt, `/clear` and Enter show the not-ready note; the setup failing
@@ -28320,8 +28369,8 @@ fn the_not_ready_note_shows_beside_a_dropped_prompt_after_a_restart(cx: &mut Tes
 ///
 /// Spec: a starting snapshot holding run 1's checkout notice, its prompt, turns 1 and 8, its exit, the Restart
 /// separator and run 2's checkout notice paints run 2's notice and the separator but not run 1's notice, with the
-/// activity line `◐ Starting…`; the agent becoming ready hides run 2's notice too, reads `● Ready` and draws the
-/// editor; a prompt submitted then is sent, and once run 2's turn 1 ends the activity line reads `● Ready`.
+/// activity line `◐ Starting…`; the agent becoming ready hides run 2's notice too, takes the line away and draws the
+/// editor; a prompt submitted then is sent, and once run 2's turn 1 ends the activity line is gone again.
 #[gpui::test]
 fn a_restart_starts_again_without_the_earlier_runs_startup_notices(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -28370,7 +28419,7 @@ fn a_restart_starts_again_without_the_earlier_runs_startup_notices(cx: &mut Test
             .any(|text| text.contains("Updating an earlier")),
         "{texts:?}"
     );
-    assert!(h.paints(&ACTIVITY_READY.shown()), "{texts:?}");
+    assert!(h.idles(), "{texts:?}");
     assert!(
         h.has_element(COMPOSER_ID),
         "the earlier run's exit does not close this run's editor"
@@ -28381,7 +28430,7 @@ fn a_restart_starts_again_without_the_earlier_runs_startup_notices(cx: &mut Test
     h.send_ours(user_prompt("again"));
     h.send(turn_one_started());
     h.send(turn_one_done());
-    assert_eq!(h.activity_painted(), "● Ready");
+    assert!(h.idles());
 }
 
 /// Why: R-0HQSX and R-A70GF. An agent whose protocol session could not be set up takes no prompts. Before this, a
@@ -28965,7 +29014,7 @@ fn a_connection_lost_before_the_next_draw_drops_the_prompt_waiting_to_be_put_bac
 /// agent starts. They are history, not work this run is doing, so the activity line must not take them for a turn.
 ///
 /// Spec: a starting snapshot whose transcript holds a replayed prompt and reply (no turn events), then the agent
-/// becoming ready, reads `● Ready`.
+/// becoming ready, takes the line away.
 #[gpui::test]
 fn a_loads_replay_leaves_the_activity_line_ready(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -28985,7 +29034,7 @@ fn a_loads_replay_leaves_the_activity_line_ready(cx: &mut TestAppContext) {
     ));
     assert_eq!(h.activity_painted(), ACTIVITY_STARTING.shown());
     h.send(phase_changed(DirectAgentPhase::Ready));
-    assert_eq!(h.activity_painted(), ACTIVITY_READY.shown());
+    assert!(h.idles());
 }
 
 /// Why: R-6A50T and R-A70GF. While the agent starts, a `UserPrompt` is either a `session/load` replaying history or a

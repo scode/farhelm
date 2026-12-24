@@ -1,0 +1,756 @@
+//! The prompt strip: the agent's settings on the prompt editor's top edge, and the elbow that ties them to the draft.
+//!
+//! The strip takes the place of both the editor's own rule and the line of settings that used to be under it
+//! (R-QHC43). It shows, in this order, the model, the effort and the permission mode as the agent reports them, and at
+//! its far end how many prompts are queued and whether the integration is experimental. A thin rule runs through what
+//! is left between the two, so the strip is the editor's edge at any width.
+//!
+//! There is one strip. It is attached to the editor while the editor is in view. Where there is none to attach it to,
+//! under an open form or once the agent takes no more prompts, the same strip stands alone at the bottom of the pane.
+//!
+//! ## Two shapes
+//!
+//! With room, each label stands before its value on one row. In a pane of [`STACK_AT`] or less, or where the row
+//! doesn't fit, each label goes above its value. The labels are never cut: "Default" alone doesn't say which setting
+//! is at its default. What gives way instead is, in order, the spacing, the line the far end takes, and then the
+//! values, the longest first ([`Strip::fit`]).
+//!
+//! The choice is made from the pane's width, never from the transcript's, which narrows when its scrollbar comes and
+//! would make the strip's height and the scrollbar chase each other. Rows are made before the pane is laid out, so the
+//! width is the last frame's. When it has changed enough to matter, the view draws again
+//! ([`DirectAgentView::fit_composer`]). A view that has never been laid out has no width and takes one row. That is
+//! seldom seen: until the agent's first snapshot there are no settings, and without settings the strip is one row at
+//! any width.
+//!
+//! The strip's height is part of the editor's and the form's budgets, so [`StripFit`] is the one place that knows it.
+
+use gpui::{Bounds, PathBuilder};
+
+use super::*;
+use crate::assets::UI_FONT;
+
+/// The queued prompts' count on the strip.
+pub(crate) const QUEUED_ID: &str = "direct-agent-queued";
+/// The editor's key hint, on a strip with nothing else to say.
+pub(crate) const HINT_ID: &str = "direct-agent-hint";
+/// The elbow from the strip to the draft's first line.
+pub(crate) const ELBOW_ID: &str = "direct-agent-elbow";
+/// The part of the strip that holds the settings.
+pub(crate) const RIBBON_ID: &str = "direct-agent-ribbon";
+
+/// The pane width, in pixels, at which every label stands above its value even if the row would fit.
+const STACK_AT: f32 = 430.;
+
+/// The least height of a strip of one row, spacing included.
+const ROW_HEIGHT: f32 = 24.;
+
+/// The room above and below the words of a strip of one row, and of one with stacked labels. A short pane takes it
+/// back.
+const ROW_PADDING: f32 = 2.;
+const STACK_PADDING: f32 = 6.;
+
+/// The size of the labels beside their values, and of everything small in a stacked strip. They are the app's own
+/// words and keep the size of its controls, so large terminal text doesn't crowd out the values (R-Q52B9).
+const LABEL_SIZE: Pixels = theme::metrics::TEXT_SM;
+const SMALL_SIZE: Pixels = px(11.);
+
+/// A line of [`SMALL_SIZE`] text.
+const SMALL_LINE: f32 = 14.;
+
+/// The largest size of a stacked strip's values in a pane too short for the usual spacing, and the line they are on.
+/// That is the size of the compact controls, which the pinned warnings beside the strip have at every text size too.
+/// Two lines at the largest text size would take the room of an answer or of the slash menu in the smallest pane.
+const SHORT_SIZE: Pixels = theme::metrics::TEXT_MD;
+const SHORT_LINE: f32 = 17.;
+
+/// How many bytes of a value are measured. That is wider than any pane, so a value with more is cut either way.
+const VALUE_MEASURED: usize = 4_096;
+
+/// Between a label and its value on one row.
+const LABEL_GAP: f32 = 6.;
+
+/// The least of the rule that shows between the settings and the far end, and the space the far end keeps from it.
+const RULE_LEAST: f32 = 6.;
+const END_GAP: f32 = 6.;
+
+/// The editor's spacing from the strip above it and the pane's edge below it.
+pub(super) const EDITOR_PADDING: (f32, f32) = (3., 9.);
+
+/// Above and below a strip that stands alone.
+pub(super) const STANDALONE_PADDING: f32 = 3.;
+
+/// The elbow's stroke.
+const ELBOW_STROKE: f32 = 2.;
+
+/// The spacing of the settings in pixels, and the size of what is drawn in it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Spacing {
+    /// Before the first label.
+    first: f32,
+    /// Before every other label.
+    before: f32,
+    /// After a value. The next setting's chevron is drawn here.
+    after: f32,
+    /// From the last value's spacing to the ribbon's tip.
+    tail: f32,
+    /// How far the ribbon's right end tapers.
+    tip: f32,
+    /// How far a chevron reaches left, up and down from its point.
+    chevron: f32,
+}
+
+/// The spacing of the approved design, on one row, in a narrower pane, and with the ornament cut down to make room for
+/// the values.
+const FULL: Spacing = Spacing {
+    first: 12.,
+    before: 10.,
+    after: 14.,
+    tail: 9.,
+    tip: 11.,
+    chevron: 10.6,
+};
+const SNUG: Spacing = Spacing {
+    first: 12.,
+    before: 8.,
+    after: 12.,
+    ..FULL
+};
+const TIGHT: Spacing = Spacing {
+    first: 6.,
+    before: 4.,
+    after: 6.,
+    tail: 4.,
+    tip: 6.,
+    chevron: 5.,
+};
+
+/// One setting the agent reports: Farhelm's word for it and the agent's own name for its value.
+struct Setting {
+    label: &'static str,
+    value: HostText,
+}
+
+impl Setting {
+    /// The value's id. The pair is named under [`Setting::pair_id`].
+    fn value_id(&self) -> ElementId {
+        ElementId::Name(format!("direct-agent-value-{}", self.label).into())
+    }
+
+    fn pair_id(&self) -> SharedString {
+        setting_id(self.label)
+    }
+
+    /// The model is what the eye looks for, so it alone takes the prompt's color.
+    fn leads(&self) -> bool {
+        self.label == MODEL
+    }
+
+    fn weight(&self) -> gpui::FontWeight {
+        if self.leads() {
+            gpui::FontWeight::BOLD
+        } else {
+            gpui::FontWeight::NORMAL
+        }
+    }
+
+    fn sentence(&self) -> HostSentence {
+        HostSentence::new(self.value_id()).host(&self.value)
+    }
+
+    /// The room the value takes when it is drawn whole, in whole pixels.
+    ///
+    /// This measures the very text that is drawn, direction isolates included (R-V21EK). GPUI puts an ellipsis on text
+    /// that is wider than its box, so a box measured without them would cut a value that fits, wherever they take room.
+    fn value_width(&self, size: Pixels, window: &Window) -> Pixels {
+        let face = gpui::TextStyle {
+            font_family: TERMINAL_FONT.into(),
+            font_weight: self.weight(),
+            ..Default::default()
+        };
+        self.sentence()
+            .shaped(&face, size, VALUE_MEASURED, window)
+            .width
+            .ceil()
+    }
+
+    /// What assistive technology hears for the pair, with the whole value however little of it is drawn.
+    fn accessible_name(&self) -> SharedString {
+        HostSentence::new(self.pair_id())
+            .text(format!("{}: ", self.label))
+            .host(&self.value)
+            .accessible_name()
+    }
+}
+
+const MODEL: &str = "Model";
+const EFFORT: &str = "Effort";
+/// The agent's mode. Every agent this surface draws today uses its modes for permissions alone. One whose modes mean
+/// something else has to say so in its adapter before its mode may stand under this word (R-QHC43).
+const PERMISSIONS: &str = "Permissions";
+
+/// The id of the pair labeled `label`.
+pub(crate) fn setting_id(label: &str) -> SharedString {
+    format!("direct-agent-setting-{label}").into()
+}
+
+/// What the strip says in this frame.
+pub(super) struct Strip {
+    settings: Vec<Setting>,
+    /// `2 queued`, or nothing.
+    queued: Option<String>,
+    experimental: bool,
+    /// The editor's keys, only where there is neither a setting nor a queue to show.
+    hint: Option<&'static str>,
+}
+
+/// How a [`Strip`] is laid out at one width and text size.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct StripFit {
+    /// Each label is above its value.
+    stacked: bool,
+    /// The queue's count and the experimental mark are in small text, one above the other if both show.
+    ends_stacked: bool,
+    spacing: Option<Spacing>,
+    /// The width of each value, and of the label over it in a stacked strip.
+    cells: Vec<Pixels>,
+    /// The size of the values and of a far end on one line.
+    text: Pixels,
+    /// The height of the strip's words alone and with its spacing.
+    height: (Pixels, Pixels),
+}
+
+impl StripFit {
+    /// The strip's height, with its spacing or, in a short pane, without.
+    pub(super) fn height(&self, padded: bool) -> Pixels {
+        if padded { self.height.1 } else { self.height.0 }
+    }
+}
+
+/// The widths of a strip's words at one text size, without any spacing.
+struct Measured {
+    /// Each setting's label beside its value, the same label above it, and the value.
+    settings: Vec<(Pixels, Pixels, Pixels)>,
+    /// The far end on one line and with its two parts above each other.
+    ends: (Pixels, Pixels),
+}
+
+/// The line of a stacked value of this size. It has the spacing of the design at the default size, and at the largest
+/// still enough for a letter's descender. No text as small as [`SHORT_SIZE`] needs more than [`SHORT_LINE`].
+fn value_line(text: Pixels) -> Pixels {
+    let line = (text * 1.4).ceil();
+    if text > SHORT_SIZE {
+        line
+    } else {
+        line.min(px(SHORT_LINE))
+    }
+}
+
+/// Divide `room` among values that want `wanted[i].1` but may not go below their label's `wanted[i].0`, cutting the
+/// longest first: every value keeps what it wants up to one common width. Where not even the labels fit, they keep
+/// their widths, since a cut label no longer says what its value is.
+fn share(room: Pixels, wanted: &[(Pixels, Pixels)]) -> Vec<Pixels> {
+    let at = |most: Pixels| {
+        wanted
+            .iter()
+            .map(move |(label, value)| (*value).min(most).max(*label))
+    };
+    let total = |most: Pixels| at(most).fold(px(0.), |sum, width| sum + width);
+    let (mut low, mut high) = (px(0.), room.max(px(0.)));
+    if total(high) <= room {
+        return at(high).collect();
+    }
+    // The total grows with the common width, so halve the range. Ten halvings of a pane's width leave less than a pixel
+    // or two, and the ones after that cost nothing.
+    for _ in 0..16 {
+        let middle = (low + high) / 2.;
+        if total(middle) <= room {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    at(low.floor()).collect()
+}
+
+impl Strip {
+    /// Whether anything stands in the ribbon. Without it the elbow comes from the rule.
+    pub(super) fn has_settings(&self) -> bool {
+        !self.settings.is_empty()
+    }
+
+    fn measure(&self, secondary: Pixels, window: &Window) -> Measured {
+        let small = |text: &str| {
+            text_width(
+                window,
+                UI_FONT,
+                text.to_owned().into(),
+                SMALL_SIZE,
+                gpui::FontWeight::MEDIUM,
+            )
+        };
+        let mono = |text: String, weight| terminal_width(window, text.into(), secondary, weight);
+        let end = |queued: Option<Pixels>, exp: Option<Pixels>| match (queued, exp) {
+            (Some(queued), Some(exp)) => (queued + px(END_GAP) + exp, queued.max(exp)),
+            (one, other) => {
+                let width = one.or(other).unwrap_or(px(0.));
+                (width, width)
+            }
+        };
+        let exp = self.experimental.then_some(EXP_TEXT);
+        let quiet = gpui::FontWeight::NORMAL;
+        Measured {
+            settings: self
+                .settings
+                .iter()
+                .map(|setting| {
+                    (
+                        text_width(
+                            window,
+                            UI_FONT,
+                            setting.label.into(),
+                            LABEL_SIZE,
+                            gpui::FontWeight::MEDIUM,
+                        ),
+                        small(setting.label),
+                        setting.value_width(secondary, window),
+                    )
+                })
+                .collect(),
+            ends: (
+                end(
+                    self.queued.clone().map(|text| mono(text, quiet)),
+                    exp.map(|text| mono(text.into(), quiet)),
+                )
+                .0,
+                end(self.queued.as_deref().map(small), exp.map(small)).1,
+            ),
+        }
+    }
+
+    /// Lay the strip out for a pane `width` wide. The far end's room is set aside first, so a long value never pushes
+    /// the queue's count out of the pane. `padded` says whether the pane has room for the usual spacing. It decides
+    /// neither the shape nor the two heights, so that the answer can depend on both.
+    pub(super) fn fit(
+        &self,
+        width: Pixels,
+        metrics: CellMetrics,
+        padded: bool,
+        window: &Window,
+    ) -> StripFit {
+        let secondary = secondary_size(metrics);
+        let row = (
+            metrics.line_height().max(px(17.)),
+            (metrics.line_height() + px(ROW_PADDING)).max(px(ROW_HEIGHT)),
+        );
+        let short = secondary.min(SHORT_SIZE);
+        let stack = (
+            px(SMALL_LINE) + value_line(short),
+            px(SMALL_LINE) + value_line(secondary) + px(STACK_PADDING),
+        );
+        if self.settings.is_empty() {
+            return StripFit {
+                height: row,
+                text: secondary,
+                ..StripFit::default()
+            };
+        }
+        let measured = self.measure(secondary, window);
+        // Before the first layout there is no width yet. The row is what most panes end up with.
+        let room = if width > px(0.) {
+            width - px(2. * PANE_PADDING)
+        } else {
+            px(f32::MAX)
+        };
+        let end = |width: Pixels| {
+            px(RULE_LEAST)
+                + if width > px(0.) {
+                    width + px(END_GAP)
+                } else {
+                    px(0.)
+                }
+        };
+        let around =
+            |spacing: Spacing| {
+                let count = self.settings.len() as f32;
+                px(spacing.first
+                    + (count - 1.) * spacing.before
+                    + count * spacing.after
+                    + spacing.tail)
+            };
+        let sum = |widths: &[Pixels]| widths.iter().fold(px(0.), |sum, width| sum + *width);
+
+        if width > px(STACK_AT) || width == px(0.) {
+            let cells: Vec<Pixels> = measured
+                .settings
+                .iter()
+                .map(|(_, _, value)| *value)
+                .collect();
+            let labels = measured
+                .settings
+                .iter()
+                .fold(px(0.), |sum, (label, _, _)| sum + *label + px(LABEL_GAP));
+            let words = labels + sum(&cells) + end(measured.ends.0);
+            for spacing in [FULL, SNUG] {
+                if words + around(spacing) <= room {
+                    return StripFit {
+                        stacked: false,
+                        ends_stacked: false,
+                        spacing: Some(spacing),
+                        cells,
+                        text: secondary,
+                        height: row,
+                    };
+                }
+            }
+        }
+
+        let text = if padded { secondary } else { short };
+        let measured = if text == secondary {
+            measured
+        } else {
+            self.measure(text, window)
+        };
+        let wanted: Vec<(Pixels, Pixels)> = measured
+            .settings
+            .iter()
+            .map(|(_, label, value)| (*label, *value))
+            .collect();
+        let whole: Vec<Pixels> = wanted
+            .iter()
+            .map(|(label, value)| (*label).max(*value))
+            .collect();
+        for (spacing, ends_stacked, ends) in [
+            (SNUG, false, measured.ends.0),
+            (TIGHT, false, measured.ends.0),
+            (TIGHT, true, measured.ends.1),
+        ] {
+            if sum(&whole) + around(spacing) + end(ends) <= room {
+                return StripFit {
+                    stacked: true,
+                    ends_stacked,
+                    spacing: Some(spacing),
+                    cells: whole,
+                    text,
+                    height: stack,
+                };
+            }
+        }
+        StripFit {
+            stacked: true,
+            ends_stacked: true,
+            spacing: Some(TIGHT),
+            cells: share(room - around(TIGHT) - end(measured.ends.1), &wanted),
+            text,
+            height: stack,
+        }
+    }
+
+    /// Draw the strip, `height` tall, across the pane. `gutter` is the draft's, which the rule crosses before a key
+    /// hint so that the elbow has something to come from.
+    pub(super) fn draw(self, fit: &StripFit, height: Pixels, gutter: Pixels) -> AnyElement {
+        let rule = || div().h(px(1.)).bg(theme::color(theme::DARK.border));
+        let ribbon = fit
+            .spacing
+            .filter(|_| self.has_settings())
+            .map(|spacing| ribbon(&self.settings, fit, spacing, height));
+        let small = fit.ends_stacked;
+        let quiet = move |end: gpui::Stateful<gpui::Div>| {
+            end.whitespace_nowrap().when(small, |end| {
+                end.font_family(UI_FONT)
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_size(SMALL_SIZE)
+                    .line_height(px(SMALL_LINE))
+            })
+        };
+        let queued = self.queued.map(|words| {
+            quiet(
+                div()
+                    .id(QUEUED_ID)
+                    .debug_selector(|| QUEUED_ID.into())
+                    .role(Role::Label)
+                    .aria_label(words.clone()),
+            )
+            .child(words)
+        });
+        let exp = self
+            .experimental
+            .then(|| quiet(div().id(EXP_ID).debug_selector(|| EXP_ID.into())).child(EXP_TEXT));
+        let ends = (queued.is_some() || exp.is_some()).then(|| {
+            div()
+                .flex_none()
+                .pl(px(END_GAP))
+                .flex()
+                .map(|ends| {
+                    if small {
+                        ends.flex_col().items_end()
+                    } else {
+                        ends.flex_row().gap(px(END_GAP))
+                    }
+                })
+                .children(queued)
+                .children(exp)
+        });
+        div()
+            .id(STATUS_ID)
+            .debug_selector(|| STATUS_ID.into())
+            .flex_none()
+            .w_full()
+            .h(height)
+            .px(px(PANE_PADDING))
+            .flex()
+            .flex_row()
+            .items_center()
+            .overflow_hidden()
+            .text_size(fit.text)
+            .text_color(tone_color(Tone::Dim))
+            .children(ribbon)
+            .when_some(self.hint, |strip, hint| {
+                strip.child(rule().flex_none().w(gutter)).child(
+                    div()
+                        .min_w_0()
+                        .px(px(4.))
+                        .truncate()
+                        .child(HostSentence::new(HINT_ID).text(hint)),
+                )
+            })
+            .child(rule().flex_1().min_w(px(RULE_LEAST)))
+            .children(ends)
+            .into_any_element()
+    }
+}
+
+/// The dark, pointed ground of the settings, with a chevron between each two.
+fn ribbon(settings: &[Setting], fit: &StripFit, spacing: Spacing, height: Pixels) -> gpui::Div {
+    let last = settings.len().saturating_sub(1);
+    let pairs = settings.iter().enumerate().map(|(index, setting)| {
+        let label = div()
+            .flex_none()
+            .whitespace_nowrap()
+            .font_family(UI_FONT)
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(theme::color(theme::DARK.fg_dim))
+            .child(setting.label);
+        let value = div()
+            .w(fit.cells.get(index).copied().unwrap_or_default())
+            .whitespace_nowrap()
+            .truncate()
+            .font_weight(setting.weight())
+            .text_color(if setting.leads() {
+                theme::color(theme::PROMPT_ACCENT)
+            } else {
+                tone_color(Tone::Plain)
+            })
+            .child(setting.sentence().named_by_parent());
+        let id = setting.pair_id();
+        div()
+            .id(ElementId::Name(id.clone()))
+            .debug_selector(move || id.to_string())
+            .role(Role::Label)
+            .aria_label(setting.accessible_name())
+            .relative()
+            .flex_none()
+            .h_full()
+            .flex()
+            .pl(px(if index == 0 {
+                spacing.first
+            } else {
+                spacing.before
+            }))
+            .pr(px(
+                spacing.after + if index == last { spacing.tail } else { 0. }
+            ))
+            .map(|pair| {
+                if fit.stacked {
+                    pair.flex_col()
+                        .justify_center()
+                        .child(label.text_size(SMALL_SIZE).line_height(px(SMALL_LINE)))
+                        .child(value.line_height(value_line(fit.text)))
+                } else {
+                    pair.flex_row()
+                        .items_center()
+                        .gap(px(LABEL_GAP))
+                        .child(label.text_size(LABEL_SIZE))
+                        .child(value)
+                }
+            })
+            .when(index > 0, |pair| pair.child(chevron(spacing.chevron)))
+    });
+    div()
+        .debug_selector(|| RIBBON_ID.into())
+        .relative()
+        .flex_none()
+        .h(height)
+        .flex()
+        .flex_row()
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| paint_ground(bounds, spacing.tip, window),
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+        .children(pairs)
+}
+
+/// Fill the ribbon's shape: round at the left, tapering to a point at the right.
+fn paint_ground(bounds: Bounds<Pixels>, tip: f32, window: &mut Window) {
+    let round = theme::metrics::RADIUS_SM;
+    let (left, top, right, bottom) = (bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
+    let shoulder = right - px(tip);
+    let mut path = PathBuilder::fill();
+    path.move_to(point(left + round, top));
+    path.line_to(point(shoulder, top));
+    path.line_to(point(right, bounds.center().y));
+    path.line_to(point(shoulder, bottom));
+    path.line_to(point(left + round, bottom));
+    path.curve_to(point(left, bottom - round), point(left, bottom));
+    path.line_to(point(left, top + round));
+    path.curve_to(point(left + round, top), point(left, top));
+    path.close();
+    if let Ok(path) = path.build() {
+        window.paint_path(path, theme::color(theme::DARK.bg_0));
+    }
+}
+
+/// The mark between two settings. It is drawn from the second one's left edge back into the first one's spacing.
+fn chevron(reach: f32) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            // The point stands a little inside the setting it leads to, which centers the mark between the two words.
+            let tip = point(bounds.left() + px(2.), bounds.center().y);
+            let reach = px(reach).min(bounds.size.height / 2.);
+            let mut path = PathBuilder::stroke(px(1.5));
+            path.move_to(tip - point(reach, reach));
+            path.line_to(tip);
+            path.line_to(tip - point(reach, -reach));
+            if let Ok(path) = path.build() {
+                window.paint_path(path, theme::color(theme::DARK.border_sidebar_edge));
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+impl DirectAgentView {
+    /// What the strip says now (R-QHC43, R-X7A0R). The settings are the ones the agent reports, never what the launch
+    /// asked for. The key hint speaks for the editor, so a closed or inert surface has none. It follows the
+    /// slash-command menu: while that is open and drawn, Enter, Tab and Escape are the menu's (R-P8XKC). While a form
+    /// waits neither is true, and the open form names its own keys.
+    pub(super) fn prompt_strip(&self, window: &Window, cx: &App) -> Strip {
+        let settings: Vec<Setting> = [
+            (MODEL, self.current_setting(ConfigCategory::Model)),
+            (EFFORT, self.current_setting(ConfigCategory::Effort)),
+            (PERMISSIONS, self.current_mode()),
+        ]
+        .into_iter()
+        .filter_map(|(label, value)| {
+            Some(Setting {
+                label,
+                value: value?,
+            })
+        })
+        .collect();
+        let held = self.transcript.held().len();
+        let queued = (held > 0).then(|| format!("{held} queued"));
+        let editable = !self.inert && self.closed().is_none();
+        let hint = (settings.is_empty() && queued.is_none() && editable)
+            .then(|| {
+                // The menu's own test of "open": a menu with no room to draw a row leaves Enter and Tab to the editor,
+                // so the editor's hint stands then (`slash_shown_open`). The room is the one the last frame measured,
+                // so when it crosses the menu's least height with nothing else changing, the hint follows on the next
+                // frame drawn, as the "Choose again" note does.
+                if self.slash_shown_open(window, cx).is_some() {
+                    Some(SLASH_KEYS_TEXT)
+                } else if self.question_waits() {
+                    None
+                } else if self.transcript.turn().is_some() {
+                    // Escape is offered only for a turn the transcript shows. The key can interrupt earlier (R-DBDAA).
+                    Some("Enter sends · Shift+Enter new line · Esc cancels the turn")
+                } else {
+                    Some("Enter sends · Shift+Enter new line")
+                }
+            })
+            .flatten();
+        Strip {
+            settings,
+            queued,
+            experimental: self.experimental,
+            hint,
+        }
+    }
+
+    /// The rounded line from the strip down into the draft's gutter and across to its first line. It says that the
+    /// settings belong to the draft, and it is lit once the agent takes prompts (R-0STE1). It is no part of what the
+    /// editor scrolls, so it stays at the top of a long draft.
+    ///
+    /// `strip` is the strip's height and `from_rule` whether there is no ribbon for the elbow to come out of.
+    pub(super) fn elbow(&self, strip: Pixels, from_rule: bool, padded: bool) -> AnyElement {
+        let gutter = self.gutter();
+        let top = if from_rule {
+            strip / 2.
+        } else {
+            strip - px(1.)
+        };
+        let above = if padded { EDITOR_PADDING.0 } else { 0. };
+        // Across the middle of the line, where the letters are.
+        let bottom = strip + px(above + ELBOW_STROKE / 2.) + self.metrics.line_height() / 2.;
+        div()
+            .debug_selector(|| ELBOW_ID.into())
+            .absolute()
+            .top(top)
+            .h(bottom - top)
+            .left(px(PANE_PADDING) + gutter * 0.26)
+            .w(gutter * 0.48)
+            .border_color(if self.ready() {
+                theme::color(theme::PROMPT_ACCENT)
+            } else {
+                tone_color(Tone::Dim)
+            })
+            .border_l(px(ELBOW_STROKE))
+            .border_b(px(ELBOW_STROKE))
+            .rounded_bl(px(6.).min(gutter * 0.4))
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Why: a value cut before it has to be, or a label cut at all, is what the strip exists to avoid (R-QHC43).
+    ///
+    /// Spec: with room for everything each value keeps its width, or its label's if that is wider. Short of room the
+    /// longest value alone gives way, then the longest two evenly. A value never goes below its label, and labels that
+    /// don't fit keep their widths.
+    #[test]
+    fn the_longest_value_gives_way_first() {
+        let share = |room: f32, wanted: &[(f32, f32)]| -> Vec<f32> {
+            let wanted: Vec<_> = wanted.iter().map(|(l, v)| (px(*l), px(*v))).collect();
+            super::share(px(room), &wanted)
+                .into_iter()
+                .map(f32::from)
+                .collect()
+        };
+        let wanted = [(30., 200.), (30., 20.), (60., 100.)];
+        assert_eq!(share(330., &wanted), [200., 30., 100.]);
+        for (room, exact) in [
+            (280., [150., 30., 100.]),
+            (190., [80., 30., 80.]),
+            (100., [30., 30., 60.]),
+        ] {
+            let given = share(room, &wanted);
+            let total: f32 = given.iter().sum();
+            for (given, exact) in given.iter().zip(exact) {
+                assert!((given - exact).abs() <= 1., "{room}: {given} for {exact}");
+            }
+            assert!(total <= room.max(120.), "{room}: {total}");
+        }
+    }
+}

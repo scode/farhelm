@@ -603,5 +603,18 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   with that. Opening any drawer now holds a link back, where thoughts, recordings and `… N more lines` didn't. In a
   short transcript a thought's heading always moves up and leaves the last line of what it shows under the pointer. In a
   full one that happened only while the transcript followed its newest rows. Source: the same plan.
+- 2026-12-24 (R-F20D9): a ready, idle agent has no activity line, and the settings stand on the editor's top edge
+  instead of under it. The accessible `Ready` stays in the tree with no height, since taking it out with the line would
+  leave assistive technology with no status at all. The strip's shape follows the pane's width. The transcript's was
+  ruled out, because it changes with the scrollbar, which the strip's height can bring or take away. The labels survive
+  every width by the maintainer's decision, so ornament and spacing are given up first and values cut last. In a pane
+  too short for the spacing beside a permission request, stacked values take the compact controls' size: at the largest
+  text size two full lines pushed the smallest pane's warnings and answers over each other. Source: the same plan.
+- 2026-12-24 (R-51AQN): a click on the slash-command menu waits 400 ms after the menu has moved as a whole. Until the
+  activity line went away between turns, a turn that started or ended moved nothing, and only rarer things such as a
+  permission request did. Now the end of a turn lets an open menu down by about a row, which can put `/clear` where
+  `/model` was. Two ways to keep the menu still were rejected: holding the line's room while the menu is open leaves the
+  empty slot that the design rules out, and hanging the menu from the strip covers the line while the agent works.
+  Source: the same plan.
 
 retired: R-89Q4W

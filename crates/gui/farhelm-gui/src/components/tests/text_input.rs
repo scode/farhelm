@@ -2,7 +2,7 @@
 //! none), the growing box, the field that keeps line breaks, whether an Enter was a held repeat, the Up and Down keys it
 //! hands to the owner of the list beside it, the Edit menu's Copy, Paste and Select All reaching each kind of field, a
 //! field's Copy and Cut counted as the app's clipboard writes, and the sequence prefix a launcher field takes with
-//! nothing selected, by each platform's rule.
+//! nothing selected, by each platform's rule, and where a prompt composer's block caret is drawn.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -1374,5 +1374,323 @@ fn a_second_subscriber_after_replacements_still_fails_and_names_its_caller(
                 .clone()
                 .subscribe(window, cx, |_: &mut Field, _, _, _| {})
         })
+    });
+}
+
+/// Open a window on a field that asks for the block caret, on 22-pixel lines: a composer or a single-line field, as
+/// `make` makes it. Gives back the field's state, and its width for the next frame.
+fn open_prompt(
+    cx: &mut TestAppContext,
+    make: MakeState,
+) -> (
+    TextInputState,
+    Rc<std::cell::Cell<gpui::Pixels>>,
+    &mut VisualTestContext,
+) {
+    use crate::theme;
+    let made: Rc<RefCell<Option<TextInputState>>> = Rc::default();
+    let width = Rc::new(std::cell::Cell::new(px(200.)));
+    let (kept, wide) = (made.clone(), width.clone());
+    let cx = open(cx, move |window, cx| {
+        let state = kept
+            .borrow_mut()
+            .get_or_insert_with(|| make(window, cx))
+            .clone();
+        div()
+            .debug_selector(|| "prompt-box".into())
+            .w(wide.get())
+            .line_height(px(22.))
+            .child(
+                TextInput::new("prompt", &state, "Prompt", HoverHelp::tooltip("Say it"))
+                    .monospace()
+                    .line_text_size(px(13.))
+                    .ink(theme::color(theme::TERMINAL.foreground))
+                    .block_caret(theme::color(theme::PROMPT_ACCENT)),
+            )
+            .into_any_element()
+    });
+    let state = made.borrow().clone().expect("the field was drawn");
+    (state, width, cx)
+}
+
+/// The green boxes of a fresh frame with the opacity of each: Kit's own thin stroke, then the blocks. A block's box
+/// comes with what clips it. A thin box painted over a block is that block's edge.
+#[derive(Debug)]
+struct Carets {
+    strokes: Vec<gpui::Bounds<gpui::ScaledPixels>>,
+    edges: Vec<gpui::Bounds<gpui::ScaledPixels>>,
+    blocks: Vec<(
+        gpui::Bounds<gpui::ScaledPixels>,
+        gpui::Bounds<gpui::ScaledPixels>,
+        f32,
+    )>,
+}
+
+fn carets(cx: &mut VisualTestContext) -> Carets {
+    redraw(cx);
+    cx.update(|window, _| {
+        let thin = px(3.).scale(window.scale_factor());
+        let green = crate::theme::color(crate::theme::PROMPT_ACCENT);
+        let mut found = Carets {
+            strokes: Vec::new(),
+            edges: Vec::new(),
+            blocks: Vec::new(),
+        };
+        for quad in window.painted_quads() {
+            let Some(fill) = quad.background.as_solid() else {
+                continue;
+            };
+            if fill.alpha(1.) != green || fill.a == 0. {
+                continue;
+            }
+            if quad.bounds.size.width <= thin {
+                let thin = if found.blocks.is_empty() {
+                    &mut found.strokes
+                } else {
+                    &mut found.edges
+                };
+                thin.push(quad.bounds);
+            } else {
+                found
+                    .blocks
+                    .push((quad.bounds, quad.content_mask.bounds, fill.a));
+            }
+        }
+        found
+    })
+}
+
+/// The one caret of a fresh frame, once it is certain that the block stands on Kit's own stroke.
+struct OneCaret {
+    stroke: gpui::Bounds<gpui::ScaledPixels>,
+    block: gpui::Bounds<gpui::ScaledPixels>,
+    clip: gpui::Bounds<gpui::ScaledPixels>,
+    edges: Vec<gpui::Bounds<gpui::ScaledPixels>>,
+    /// The block lets a character through.
+    over_text: bool,
+}
+
+/// Require one stroke and one block in a fresh frame, at the same left edge, on the same row, and in view.
+fn one_caret(cx: &mut VisualTestContext, step: &str) -> OneCaret {
+    let found = carets(cx);
+    let ([stroke], [(block, clip, opacity)]) = (&found.strokes[..], &found.blocks[..]) else {
+        panic!("{step}: one of each: {found:?}");
+    };
+    let near = cx.update(|window, _| px(1.).scale(window.scale_factor()));
+    assert_eq!(block.left(), stroke.left(), "{step}: {found:?}");
+    assert!(
+        (block.center().y - stroke.center().y).as_f32().abs() <= near.as_f32(),
+        "{step}: {found:?}"
+    );
+    assert!(clip.contains(&block.center()), "{step}: {found:?}");
+    OneCaret {
+        stroke: *stroke,
+        block: *block,
+        clip: *clip,
+        over_text: *opacity < 1.,
+        edges: found.edges,
+    }
+}
+
+/// Why this matters: Kit draws only a thin caret, so the prompt's block is painted over it from the same layout. If the
+/// block lagged a frame behind, or counted a scrolled editor's offset twice, there would be two cursors on screen and
+/// the wrong one would be the bright one (R-P2FZ3).
+///
+/// Specification: with real fonts, the block starts at Kit's own stroke, on the same row, in the shape of the
+/// wordmark's (17.4 by 42.3) and clipped to the field, after each of these in one and the same frame: first focus on an
+/// empty field, typing, moving by arrow, Home and End, wrapping, a new line, scrolling inside an editor of two rows, a
+/// narrower field, a wide character and a combining mark. It is solid where nothing follows on the line and lets the
+/// character through where one does, except at its left edge, so that Kit's blinking stroke under it can't be seen.
+#[test]
+fn the_block_caret_stands_on_kits_own() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let make: MakeState = |window, cx| TextInputState::new_composer(1, window, cx);
+        let (state, width, cx) = open_prompt(cx, make);
+        assert!(carets(cx).blocks.is_empty(), "the premise: no focus yet");
+        let check = |cx: &mut VisualTestContext, step: &str, over_text: bool| {
+            let field = bounds(cx, "prompt-box");
+            let OneCaret {
+                stroke,
+                block,
+                clip,
+                edges,
+                over_text: see_through,
+            } = one_caret(cx, step);
+            let shape = block.size.height.as_f32() / block.size.width.as_f32();
+            assert!((shape - 42.3 / 17.4).abs() <= 0.1, "{step}: {block:?}");
+            let field = field.scale(cx.update(|window, _| window.scale_factor()));
+            assert_eq!(clip.intersect(&field), clip, "{step}");
+            assert_eq!(see_through, over_text, "{step}");
+            // Kit's stroke blinks, so where the block lets it through, a solid edge has to cover it.
+            assert_eq!(edges.len(), usize::from(over_text), "{step}");
+            for edge in edges {
+                assert_eq!(edge.origin, block.origin, "{step}");
+                assert_eq!(edge.size.height, block.size.height, "{step}");
+                assert!(edge.size.width >= stroke.size.width, "{step}");
+            }
+        };
+        let press = |cx: &mut VisualTestContext, key| crate::test_support::press(cx, key, false);
+
+        click(cx, "prompt-box");
+        check(cx, "first focus", false);
+        cx.simulate_input("hello");
+        check(cx, "typed", false);
+        for (key, over_text) in [("left", true), ("home", true), ("end", false)] {
+            press(cx, key);
+            check(cx, key, over_text);
+        }
+        let one_row = bounds(cx, "prompt-box").size.height;
+        cx.simulate_input(" world and then more words");
+        check(cx, "wrapped", false);
+        assert!(bounds(cx, "prompt-box").size.height > one_row);
+        press(cx, "up");
+        check(cx, "the row above", true);
+        press(cx, "down");
+        press(cx, "end");
+        press(cx, "shift-enter");
+        check(cx, "a new line", false);
+        cx.update(|_, cx| state.set_composer_max_rows(2, cx));
+        check(cx, "scrolled", false);
+        cx.simulate_input("x");
+        check(cx, "typed while scrolled", false);
+        width.set(px(150.));
+        check(cx, "narrower", false);
+        cx.simulate_input("漢e\u{301}");
+        check(cx, "wide and combining", false);
+        press(cx, "left");
+        check(cx, "on the combined letter", true);
+        press(cx, "left");
+        check(cx, "on the wide one", true);
+    });
+}
+
+/// Why this matters: the one offset where a long line wraps has two places, the end of the upper row and the start of the
+/// lower one. A block at the wrong one would be a second cursor, brighter than the real one (R-P2FZ3). Farhelm reads the
+/// right place from a function that Kit hides from its documentation, so this test is also what tells whoever updates
+/// Kit that the function answers differently (`BlockCaret::row_at_wrap`).
+///
+/// Specification: with real fonts, in an editor as tall as its text and in one of two rows that scrolls, the block
+/// stands on Kit's own stroke at every step of the left and right arrow keys through a text of several wrapped rows.
+/// Arrow keys reach the start of each lower row, where the block lets the first character through. A click past the end
+/// of a row that wraps puts it at the end of that row, solid, since nothing follows there. From each of those ends Up
+/// and Down keep the block on the stroke.
+#[test]
+fn the_block_caret_follows_kits_own_over_every_wrap() {
+    /// Words that wrap at spaces, then one that has to break in the middle.
+    const DRAFT: &str = "the quick brown fox jumps over the lazy dog and goes on ";
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let make: MakeState = |window, cx| TextInputState::new_composer(1, window, cx);
+        let (state, _, cx) = open_prompt(cx, make);
+        let press = |cx: &mut VisualTestContext, key| crate::test_support::press(cx, key, false);
+        let draft = format!("{DRAFT}{}", "w".repeat(50));
+        click(cx, "prompt-box");
+        let column = one_caret(cx, "empty").stroke.left();
+        cx.simulate_input(&draft);
+        let line = px(22.);
+        let shown = |cx: &mut VisualTestContext| {
+            (bounds(cx, "prompt-box").size.height / line).floor() as usize
+        };
+        let rows = shown(cx);
+        assert!(
+            (4..12).contains(&rows),
+            "the premise: {rows} rows, all shown"
+        );
+
+        for cap in [12, 2] {
+            cx.update(|_, cx| state.set_composer_max_rows(cap, cx));
+            redraw(cx);
+            assert_eq!(shown(cx), rows.min(cap), "the premise");
+            // From the end to the start and back. Every row but the first starts at a wrap.
+            for key in ["left", "right"] {
+                let mut starts = 0;
+                for at in 0..draft.len() {
+                    press(cx, key);
+                    let step = format!("{cap} rows, {key} {at}");
+                    let caret = one_caret(cx, &step);
+                    if caret.stroke.left() == column {
+                        assert!(caret.over_text, "{step}: a character follows");
+                        starts += 1;
+                    }
+                }
+                // Going left ends on the first row's start. Going right leaves it with the first key press.
+                let expected = if key == "left" { rows } else { rows - 1 };
+                assert_eq!(starts, expected, "{cap} rows, {key}");
+            }
+            // Off the last row, so that every row a click below reaches is one that wraps.
+            press(cx, "up");
+            if cap < rows {
+                press(cx, "up");
+            }
+            let wrapping = if cap < rows { cap } else { rows - 1 };
+            for row in 0..wrapping {
+                for then in ["up", "down"] {
+                    let step = format!("{cap} rows, past the end of row {row}");
+                    // Left of the scrollbar a full field shows, where a click would leave the caret alone. On a full
+                    // row that is the right half of the last character, which counts as past it.
+                    let field = bounds(cx, "prompt-box");
+                    let place = gpui::point(
+                        field.right() - px(22.),
+                        field.top() + line * (row as f32 + 0.5),
+                    );
+                    cx.simulate_click(place, gpui::Modifiers::none());
+                    let caret = one_caret(cx, &step);
+                    let scale = cx.update(|window, _| window.scale_factor());
+                    assert!(caret.stroke.left() > column, "{step}");
+                    let place = place.y.scale(scale);
+                    assert!(
+                        caret.stroke.top() < place && place < caret.stroke.bottom(),
+                        "{step}: on the row clicked"
+                    );
+                    assert!(!caret.over_text, "{step}: nothing follows on the row");
+                    press(cx, then);
+                    one_caret(cx, &format!("{step}, then {then}"));
+                }
+            }
+            // Back to the end of the text for the next walk.
+            for _ in 0..rows {
+                press(cx, "down");
+            }
+            press(cx, "end");
+        }
+    });
+}
+
+/// Why this matters: the block says "typing goes here". Where Kit shows something else, a selection, several carets or
+/// text an input method is still composing, a block on top would contradict it, and one left behind in a window that
+/// keys no longer go to would be wrong as well (R-P2FZ3).
+///
+/// Specification: no block is drawn over a selection, with a second caret, while composing or in an inactive window. A
+/// single-line field that asks for a block never gets one.
+#[test]
+fn the_block_caret_leaves_kits_other_feedback_alone() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        {
+            let mut app = cx.new_app();
+            let make: MakeState = |window, cx| TextInputState::new(window, cx);
+            let (_, _, cx) = open_prompt(&mut app, make);
+            click(cx, "prompt-box");
+            keys(cx, "a b");
+            assert!(carets(cx).blocks.is_empty(), "a single-line field");
+        }
+        let make: MakeState = |window, cx| TextInputState::new_composer(1, window, cx);
+        let (state, _, cx) = open_prompt(cx, make);
+        click(cx, "prompt-box");
+        cx.simulate_input("hello");
+        assert_eq!(carets(cx).blocks.len(), 1, "the premise");
+        keys(cx, "shift-left");
+        assert!(carets(cx).blocks.is_empty(), "a selection");
+        keys(cx, "right");
+        assert_eq!(carets(cx).blocks.len(), 1);
+        cx.update(|window, cx| state.compose_for_test(Some("ka"), window, cx));
+        assert!(carets(cx).blocks.is_empty(), "composing");
+        cx.update(|window, cx| state.compose_for_test(None, window, cx));
+        assert_eq!(carets(cx).blocks.len(), 1);
+
+        cx.update(|_, cx| state.add_cursor_for_test(0, cx));
+        assert!(carets(cx).blocks.is_empty(), "two carets");
+        keys(cx, "escape");
+        assert_eq!(carets(cx).blocks.len(), 1);
+        cx.deactivate_window();
+        assert!(carets(cx).blocks.is_empty(), "an inactive window");
     });
 }

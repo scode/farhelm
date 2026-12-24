@@ -113,10 +113,10 @@ impl Harness<'_> {
         })
     }
 
-    /// The line paints `words` after the dots, or as they are when they bring a glyph of their own, and each time in it
-    /// can be read by itself. The line's own name stays `name`, without a glyph or a time.
+    /// The line paints `words` after the dots, or as they are when they bring a glyph of their own or there are none,
+    /// and each time in it can be read by itself. The line's own name stays `name`, without a glyph or a time.
     fn reads(&mut self, words: &str, times: [Option<&str>; 2], name: &str) {
-        let expected = if words.starts_with(['◆', '●']) {
+        let expected = if words.is_empty() || words.starts_with('◆') {
             words.to_owned()
         } else {
             moving(words)
@@ -227,7 +227,7 @@ fn one_turn_reads_as_the_approved_frames(cx: &mut TestAppContext) {
         "Turn 1 · Working · plan 3/7",
     );
     h.send(turn_one_done());
-    h.reads("● Ready", [None, None], "Ready");
+    h.reads("", [None, None], "Ready");
 }
 
 /// Why: R-3WY57. The pinned line has its own spelling. A user compares it with the seconds they've been waiting, so it
@@ -546,7 +546,7 @@ fn a_waiting_request_labels_the_turns_time(cx: &mut TestAppContext) {
     h.present();
     assert_eq!(h.clock_handles(), (1, 0), "the ask bar counts");
     h.send(withdrawn("r4"));
-    h.reads("● Ready", [None, None], "Ready");
+    h.reads("", [None, None], "Ready");
 }
 
 /// Why: R-0STE1 and R-F20D9. A time left behind by a turn that is over, or by a stream that stopped, would keep saying

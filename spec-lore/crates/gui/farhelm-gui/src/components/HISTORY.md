@@ -19,6 +19,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-21 (R-3K9DF): in `direct-agent-readable-replies` the accessible name gives the full escaped path so a screen
   reader can distinguish files whose shortened paths look alike (R-Z6HX9). The shortened spelling is for display and
   transcript copy only.
+- 2026-12-24 (R-P2FZ3, R-N5DRS): the prompt's block caret reads which side of a soft wrap it is on from Kit's
+  `cursor_layout`, a public function hidden from Kit's documentation. Decided on the maintainer's behalf by the landing
+  monitor, for this function and this purpose only. The alternatives were the thin stroke at that position, waiting for
+  Kit, and a fork of it. The exact pin and `the_block_caret_follows_kits_own_over_every_wrap` are what make it
+  acceptable. Source: the answered block in plan `direct-agent-compact-prompt`.
 
 ## How the port compared with the old app
 

@@ -33,7 +33,7 @@ use crate::theme::{Palette, Token};
 ///
 /// These are the launch's stored requests, not what the agent ended up using: an unavailable model or effort leaves
 /// the agent on its own model or effort, with a warning (R-A6JEC, R-ZE9PQ), and a later `/model` or `/effort` shows
-/// only in the session's status line. So both surfaces word them as requested, never as set or applied.
+/// only on the session's prompt strip (R-QHC43). So both surfaces word them as requested, never as set or applied.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ProtocolSettings {
     /// The model as the launch chose it, host text (a custom model is whatever the user typed); `None` for the agent's

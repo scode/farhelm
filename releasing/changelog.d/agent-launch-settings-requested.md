@@ -8,4 +8,4 @@ When the agent does not offer the model or effort you picked, it keeps its own a
 hover could name a model the agent never used.
 
 Shipped in v0.47.0 as "Set through the agent's protocol"; only the wording changes. The model and effort in use are
-still in the line under the prompt editor.
+shown at the prompt.

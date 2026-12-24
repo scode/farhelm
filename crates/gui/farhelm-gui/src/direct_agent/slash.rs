@@ -99,6 +99,7 @@ use farhelm_proto::direct_agent::{
 use farhelm_proto::text::{escaped, is_presentation_unsafe};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, FontWeight, InteractiveElement as _,
@@ -106,7 +107,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 
-use super::view::DirectAgentView;
+use super::view::{ASK_GUARD, DirectAgentView};
 use crate::assets::Icon;
 use crate::components::{HoverHelp, OptionRow, Role, Vertical, command_glyph, option_heading};
 use crate::focus::Mark;
@@ -1261,6 +1262,14 @@ pub(crate) struct Slash {
     /// every frame drawn between them, which is what a press needs to know ([`Slash::press`]). A new cell for every menu
     /// opened, like [`Slash::refusals`], and shared with the menu's view.
     placement: Rc<Cell<u64>>,
+    /// When a shown frame last had the open menu's lower edge somewhere else than the shown frame before it: the
+    /// start of [`Slash::press`]'s wait. A new cell for every menu opened, empty until its menu moves, since the user
+    /// opened it where it stands.
+    ///
+    /// The lower edge follows what is above the editor and the editor's own height, and nothing in the menu itself. An
+    /// activity line that comes with a turn or goes with it, a permission request, a warning: each moves the menu while
+    /// the user may be aiming at a row. The wheel, and typing that doesn't wrap the draft, move only the rows.
+    moved: Rc<Cell<Option<Instant>>>,
     /// Whether a frame has drawn the open menu's rows since the view last drew itself: set by the menu's view with every
     /// frame it records, taken by [`Slash::note_undrawn`]. A new cell for every menu opened.
     recorded: Rc<Cell<bool>>,
@@ -1393,6 +1402,7 @@ impl Slash {
         self.presented = Frames::default();
         self.refusals = Rc::default();
         self.placement = Rc::default();
+        self.moved = Rc::default();
         self.recorded = Rc::default();
         self.drawn = Frames::default();
         self.scroll = ScrollHandle::new();
@@ -1400,6 +1410,7 @@ impl Slash {
             presented: self.presented.clone(),
             refusals: self.refusals.clone(),
             placement: self.placement.clone(),
+            moved: self.moved.clone(),
             recorded: self.recorded.clone(),
             drawn: self.drawn.clone(),
             scroll: self.scroll.clone(),
@@ -1696,6 +1707,11 @@ impl Slash {
     /// with every row left in place, and `/clear` would then discard the prompts of a conversation still to be shown, so
     /// the frame on screen must have been drawn over this connection too ([`Slash::shown_over`]). Without either, the
     /// press records nothing (R-51AQN).
+    ///
+    /// Nor is it enough that the rows are on screen where they are pressed, if the menu has only just moved there. A
+    /// turn that ends takes the activity line away and lets the menu down by about a row, which can bring `/clear`
+    /// under a pointer that was on the row below it. The press the user was about to make then has to wait for
+    /// [`ASK_GUARD`], as it does for a permission request that has only just appeared.
     pub(crate) fn press(
         &mut self,
         drawn_in: &DrawnIn,
@@ -1707,6 +1723,7 @@ impl Slash {
         self.pressed = (self.is_open(window, cx)
             && drawn_in.is_over(draft, connection)
             && self.drawn_rows_shown()
+            && self.settled(cx)
             && self.shown_over(connection))
         .then(|| drawn_in.clone());
     }
@@ -1723,6 +1740,15 @@ impl Slash {
             .as_ref()
             .zip(presented.as_ref())
             .is_some_and(|(drawn, presented)| drawn.placement == presented.placement)
+    }
+
+    /// Whether the open menu has stood where it stands for long enough that the user can have seen it there
+    /// ([`Slash::moved`]).
+    fn settled(&self, cx: &App) -> bool {
+        self.moved.get().is_none_or(|moved| {
+            let now = cx.background_executor().now();
+            now.saturating_duration_since(moved) >= ASK_GUARD
+        })
     }
 
     /// Whether the open menu's latest shown frame was drawn over the transcript of connection `connection`, so that the
@@ -1886,6 +1912,11 @@ impl Frame {
         }
     }
 
+    /// Whether the menu's lower edge is where it is in `other` ([`Slash::moved`]).
+    fn stands_like(&self, other: &Frame) -> bool {
+        (self.viewport.bottom() - other.viewport.bottom()).abs() <= px(IN_VIEW_SLACK)
+    }
+
     /// Whether this frame and `other` draw the same rows for the same draft in the same places in the window, so that a
     /// point hits the same row in both. The highlight is left out: an arrow moves it without moving a row. So is the
     /// connection, which a press checks on its own ([`Slash::shown_over`]).
@@ -1943,12 +1974,13 @@ impl Frame {
 struct Frames(Rc<RefCell<Option<Frame>>>);
 
 /// The cells a menu's view shares with [`Slash`]: the frames it records, the counts it stamps them with
-/// ([`Slash::refusals`], [`Slash::placement`]), the mark that it recorded one ([`Slash::recorded`]), and the list's
-/// scroll.
+/// ([`Slash::refusals`], [`Slash::placement`]), when the menu last moved ([`Slash::moved`]), the mark that it recorded
+/// a frame ([`Slash::recorded`]), and the list's scroll.
 struct MenuFrames {
     presented: Frames,
     refusals: Rc<Cell<u64>>,
     placement: Rc<Cell<u64>>,
+    moved: Rc<Cell<Option<Instant>>>,
     recorded: Rc<Cell<bool>>,
     drawn: Frames,
     scroll: ScrollHandle,
@@ -2056,14 +2088,16 @@ impl SlashMenu {
             presented,
             refusals,
             placement,
+            moved,
             recorded,
             drawn,
             scroll,
         } = &self.frames;
-        let (presented, refusals, placement, recorded, drawn, scroll) = (
+        let (presented, refusals, placement, moved, recorded, drawn, scroll) = (
             presented.clone(),
             refusals.clone(),
             placement.clone(),
+            moved.clone(),
             recorded.clone(),
             drawn.clone(),
             scroll.clone(),
@@ -2104,7 +2138,12 @@ impl SlashMenu {
                 return;
             }
             *drawn.0.borrow_mut() = Some(frame.clone());
-            let (presented, scroll, view) = (presented.clone(), scroll.clone(), view.clone());
+            let (presented, moved, scroll, view) = (
+                presented.clone(),
+                moved.clone(),
+                scroll.clone(),
+                view.clone(),
+            );
             prompt::when_shown(window, move |_, cx| {
                 // GPUI runs this at the start of a frame request and only then redraws a dirty window, so this frame
                 // can still be replaced before it goes up: one drawn early for a key, with the agent changing its rows,
@@ -2147,6 +2186,12 @@ impl SlashMenu {
                     };
                     Frame { in_view, ..frame }
                 };
+                if shown
+                    .as_ref()
+                    .is_some_and(|old| !old.stands_like(&admitted))
+                {
+                    moved.set(Some(cx.background_executor().now()));
+                }
                 *shown = Some(admitted);
                 drop(shown);
                 // GPUI draws only a window something changed, and nothing else changes when a frame goes up: without

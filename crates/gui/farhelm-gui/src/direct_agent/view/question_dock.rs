@@ -62,9 +62,10 @@ pub(crate) const STOP_TURN_ID: &str = "direct-agent-stop-turn";
 /// still typing.
 pub(crate) const IDLE_AFTER: Duration = Duration::from_millis(400);
 
-/// The share of the pane an open form may take. The rest keeps the newest of the transcript in view, which is often
-/// what the question is about.
-const DOCK_SHARE: f32 = 0.8;
+/// The share an open form may take of what the prompt strip below it leaves of the pane. The rest keeps the newest of
+/// the transcript in view, which is often what the question is about. The strip is counted apart because it can have
+/// one line or two, and the transcript is not where the second should come from.
+const DOCK_SHARE: f32 = 0.84;
 
 /// The room the footer keeps for its key hint, in pixels: enough for the longest. The hint changes when the text box
 /// gains or loses focus, which a press on a button can do, and the buttons must not wrap differently under that press.
@@ -1208,7 +1209,7 @@ impl DirectAgentView {
             window,
             cx,
         );
-        let height = self.pane_height;
+        let height = self.pane_height - self.strip_fit.height(self.use_padding());
         let frame = div()
             .id(DOCK_ID)
             .debug_selector(|| DOCK_ID.into())

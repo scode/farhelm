@@ -1533,7 +1533,7 @@ As a maintainer-confirmed exception to R-K9N6P, count a listed mode as unrestric
 The observed YOLO mark is best effort and for display only (R-SGT28, R-9K96Q). If the user requests a switch to such a
 mode and the agent answers successfully with just `{}` or with `configOptions` listing `mode` without a current value,
 count the switch as made and record its ID as current unless a later pending change supersedes it (R-A6JEC). A
-replacement `configOptions` list that drops `mode` gives no such evidence. The status line shows the current mode only
+replacement `configOptions` list that drops `mode` gives no such evidence. The prompt strip shows the current mode only
 while the agent lists it (R-QHC43).
 
 The latch fires whether the agent or the user changed the mode (R-X3YRS), or lost output left a switch the user asked
