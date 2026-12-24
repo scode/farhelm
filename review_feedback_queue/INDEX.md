@@ -53,8 +53,8 @@ consequences.
   transcript and queued prompts, and the next Restart ends the host that still holds them, without a word.
 
 - [`trailing-closed-run-discards-later-in-flight-prompts.md`](trailing-closed-run-discards-later-in-flight-prompts.md) —
-  `DirectAgentView::drop_unsendable` names only the first unanswered prompt when a direct agent ends; the others are
-  neither counted nor kept in the prompt history (`direct_agent/view.rs:3092`).
+  When a direct agent ends with prompts unanswered, `DirectAgentView::drop_unsendable` names the first and counts the
+  others, but keeps the text of none of them (`direct_agent/view.rs:3092`).
 
 - [`trailing-reattach-snapshot-before-old-link-removed.md`](trailing-reattach-snapshot-before-old-link-removed.md) —
   After a helm restart or a redialed host link, input on the old connection is accepted after the new snapshot is taken
@@ -1306,9 +1306,9 @@ consequences.
 
 - [`trailing-closed-run-cutoff-retraction-maybe-sent.md`](trailing-closed-run-cutoff-retraction-maybe-sent.md) —
   `DirectAgentView::settle_stale` names a take-back it can't settle by ID (earlier rows trimmed, or a prompt saved
-  without an ID) in the open-run note even on a closed run, asking to attach files again with no editor, and
-  `drop_unsendable` overwrites that note when another prompt was cut off. With an earlier note up, the prompt is only
-  counted and its text never shown.
+  without an ID) in the open-run note even on a closed run, rather than as dropped, and `drop_unsendable` overwrites
+  that note when another prompt was cut off. With an earlier note up, the prompt is only counted and its text never
+  shown.
 
 - [`trailing-escape-retracts-during-empty-history-walk.md`](trailing-escape-retracts-during-empty-history-walk.md) —
   `DirectAgentView::escape` omits `self.history.is_none()`, so pressing Escape on an empty attachment-only history entry
@@ -1512,10 +1512,6 @@ consequences.
 - [`trailing-cleanup-temporary-failure-drops-safe-refusal.md`](trailing-cleanup-temporary-failure-drops-safe-refusal.md)
   — `cleanup_temporary_failure` (`provisioning/backend.rs:1756-1769`) constructs `BackendFailure::new` with
   `safe_refusal: None`, dropping `SessionLimitRefusal` when temp cleanup also fails on a full SSH master.
-
-- [`trailing-closed-direct-agent-named-unsent-up-hint.md`](trailing-closed-direct-agent-named-unsent-up-hint.md) —
-  `named_text` in `direct_agent/view.rs` still says `Up` in `Unsent::Named` notes about refused and taken-back prompts
-  after the editor closes.
 
 - [`trailing-hosts-panel-failure-target-stays-armed.md`](trailing-hosts-panel-failure-target-stays-armed.md) —
   `HostsPanel::follow_runs` (`hosts.rs:316-330`) keeps `failure_target` armed after a host settles into non-Connected
@@ -2516,10 +2512,6 @@ consequences.
 - [`table-pan-wiring-untested.md`](table-pan-wiring-untested.md) — Test gap: no view-level test sends Shift, a touch
   phase or a pointer move to table panning (`direct_agent/view.rs:7677`, `:9244`), so that wiring could break unnoticed
   (`R-PW8TS`).
-
-- [`returned-prompt-count-clipped.md`](returned-prompt-count-clipped.md) — The returned-prompt notes
-  (`direct_agent/view.rs:8801`) put the count of other prompts after a quote and clip to two lines, so a long first line
-  hides the count (also in `TODO.md`, "Plan follow-ups").
 
 - [`key-press-helper-self-test-cannot-fail.md`](key-press-helper-self-test-cannot-fail.md) — Test gap:
   `self_tests::keys_checks` (`test_support.rs:1722`) panics in the check that `show_next_frame` makes before any key is

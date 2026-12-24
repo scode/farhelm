@@ -5,9 +5,9 @@ Reviewed commit: e763e73314dfed3b34be1545661db6afd67e1127
 ## TLDR
 
 If you press Escape to take back a queued prompt, the connection drops, and on reconnect the agent has already exited
-with a truncated transcript, or the prompt was saved before prompts had IDs, Farhelm shows an open-session note telling
-you to "attach its N files again" on a closed surface that has no editor — or silently overwrites the note if another
-prompt was also in flight.
+with a truncated transcript, or the prompt was saved before prompts had IDs, Farhelm names the prompt in the note for an
+open session ("Connection dropped before confirmation") rather than as dropped by the ended one — or silently overwrites
+that note if another prompt was also in flight.
 
 ## Details
 
@@ -18,6 +18,10 @@ Bucket: `other`. From the trailing review of
 
 Narrowed 2026-12-23: the app now looks a prompt up by its ID, so an earlier prompt with the same text no longer leads
 here. What remains is a snapshot with earlier rows trimmed, and a prompt saved without an ID.
+
+Narrowed again 2026-12-23: a note no longer asks to attach files again while no editor is drawn, so the attachment half
+of point 1 below is gone. What remains: a closed run names such a prompt as unconfirmed rather than as dropped, a second
+cut-off prompt overwrites that note, and with an earlier note up the prompt is only counted.
 
 ### DirectAgentView::settle_stale falls through to open-run Unsent::Named on closed maybe_sent retractions
 

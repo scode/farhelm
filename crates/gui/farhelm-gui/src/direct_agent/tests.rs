@@ -139,27 +139,12 @@ pub(crate) fn opener(slot: Opened) -> OpenDirectAgent {
 /// The words a note adds for `count` more prompts that came back for `why` and carried no files, after a note that says
 /// the prompt back in the editor came back for `lead`.
 fn more_text(lead: HandedBack, count: usize, why: HandedBack) -> String {
-    more_words(lead, count, why, true)
-}
-
-/// [`more_text`] after a note that quotes the prompt it names: a dot sets the count off from the user's own words.
-fn more_after_prompt(lead: HandedBack, count: usize, why: HandedBack) -> String {
-    more_words(lead, count, why, false)
-}
-
-/// The shared half of [`more_text`] and [`more_after_prompt`]. `files` is `false` for a note that quotes a prompt, since
-/// that note counts the files itself.
-fn more_words(lead: HandedBack, count: usize, why: HandedBack, files: bool) -> String {
-    super::view::more_unsent_text(
-        Some(lead),
-        More {
-            count,
-            why: Some(why),
-            files: 0,
-        },
-        files,
-        false,
-    )
+    let more = More {
+        count,
+        why: Some(why),
+        files: 0,
+    };
+    super::view::more_unsent_text(lead, more, false)
 }
 
 /// Session `s1` as the helm lists a directly integrated, experimental agent's session: the pinned session fixture with
@@ -1762,7 +1747,7 @@ fn a_retraction_meets_a_draft_typed_meanwhile(cx: &mut TestAppContext) {
     );
     assert_eq!(
         test_support::label(h.cx, NOTE_ID),
-        Some(format!("{RETRACTED_NAMED_TEXT}queued"))
+        Some(format!("{RETRACTED_NAMED_TEXT} (Up recalls it): queued"))
     );
     keys(h.cx, "up");
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("queued"));
@@ -1795,7 +1780,7 @@ fn holding_screenshots(snapshot: DirectAgentOutput) -> DirectAgentOutput {
 /// `review these` that says to attach its 3 files again; Up brings back its text alone.
 #[gpui::test]
 fn a_retraction_with_files_meeting_a_draft_says_to_attach_them_again(cx: &mut TestAppContext) {
-    use super::view::{HandedBack, named_text};
+    use super::view::{Lead, before_quote};
     let mut h = harness(cx);
     h.attach(holding_screenshots(snapshot(
         Vec::new(),
@@ -1813,7 +1798,7 @@ fn a_retraction_with_files_meeting_a_draft_says_to_attach_them_again(cx: &mut Te
         Some("new draft")
     );
     assert!(h.read(|view, _| view.chips().is_empty()));
-    let note = named_text(HandedBack::Retracted, 0, 3);
+    let note = before_quote(Lead::HandedBack(HandedBack::Retracted), 0, 3, false);
     assert!(note.contains("re-attach its 3 files"), "{note}");
     assert_eq!(
         test_support::label(h.cx, NOTE_ID),
@@ -1838,7 +1823,7 @@ fn a_retraction_with_files_meeting_a_draft_says_to_attach_them_again(cx: &mut Te
 /// stays under way leaves the editor empty with no chips and a note that says to attach its 3 files again.
 #[gpui::test]
 fn files_added_meanwhile_keep_a_retraction_out_of_the_editor(cx: &mut TestAppContext) {
-    use super::view::{HandedBack, RETRACTED_NAMED_TEXT, named_text};
+    use super::view::{Lead, RETRACTED_NAMED_TEXT, before_quote};
     {
         let mut h = harness(cx);
         h.attach(holding(
@@ -1860,7 +1845,7 @@ fn files_added_meanwhile_keep_a_retraction_out_of_the_editor(cx: &mut TestAppCon
         assert_eq!(h.read(|view, _| view.chips()), ["/srv/keep"]);
         assert_eq!(
             test_support::label(h.cx, NOTE_ID),
-            Some(format!("{RETRACTED_NAMED_TEXT}queued"))
+            Some(format!("{RETRACTED_NAMED_TEXT} (Up recalls it): queued"))
         );
         keys(h.cx, "up");
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("queued"));
@@ -1890,7 +1875,7 @@ fn files_added_meanwhile_keep_a_retraction_out_of_the_editor(cx: &mut TestAppCon
         test_support::label(h.cx, NOTE_ID),
         Some(format!(
             "{}review these",
-            named_text(HandedBack::Retracted, 0, 3)
+            before_quote(Lead::HandedBack(HandedBack::Retracted), 0, 3, false)
         ))
     );
     app.quit();
@@ -1998,7 +1983,7 @@ fn a_cut_off_retraction_that_may_have_gone_is_named_not_put_back(cx: &mut TestAp
     for (transcript, note, exited) in [
         (
             vec![user_prompt("b")],
-            format!("{UNSENT_NAMED_TEXT}a"),
+            format!("{UNSENT_NAMED_TEXT}: a"),
             false,
         ),
         (
@@ -2183,7 +2168,7 @@ fn a_refused_prompt_comes_back_at_once(cx: &mut TestAppContext) {
         let (editor, note) = if draft.is_empty() {
             ("mine", REFUSED_TEXT.to_owned())
         } else {
-            (draft, format!("{REFUSED_NAMED_TEXT}mine"))
+            (draft, format!("{REFUSED_NAMED_TEXT} (Up recalls it): mine"))
         };
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(editor));
         assert_eq!(test_support::label(h.cx, NOTE_ID), Some(note));
@@ -2216,15 +2201,14 @@ fn a_refused_prompt_comes_back_at_once(cx: &mut TestAppContext) {
 /// - `a` and `b`, which carries a file, refused beside `draft`: the note names `a`, counts 1 more and asks for the 1
 ///   file again. With the draft cleared, `c` refused goes into the editor, and its note counts both and that 1 file.
 /// - `a` refused beside `draft`, the draft cleared, `b` refused: `b` is in the editor, and its note counts `a`.
-/// - `a` refused beside `draft`, then `b` cut off by a reattach: the note names `a` and counts `b` as unconfirmed. With
-///   the draft cleared, the held prompt taken back goes into the editor under a note that counts both.
+/// - `a` refused beside `draft`, then `b` cut off by a reattach: the note names `a` and says that 1 more came back, not
+///   why, since the host rejected only `a`. With the draft cleared, the held prompt taken back goes into the editor
+///   under a note that counts both.
 ///
 /// The prompt history has every one that is not in the editor.
 #[gpui::test]
 fn refusals_arriving_one_by_one_are_all_accounted_for(cx: &mut TestAppContext) {
-    use super::view::{
-        REFUSED_NAMED_TEXT, REFUSED_TEXT, RETRACTED_TEXT, more_unsent_text, named_text,
-    };
+    use super::view::{REFUSED_NAMED_TEXT, REFUSED_TEXT, RETRACTED_TEXT, more_unsent_text};
     let during_a_turn = || holding(snapshot(Vec::new(), turn_one(), Vec::new()), &["held"]);
     let refused = HandedBack::Refused;
     {
@@ -2268,11 +2252,10 @@ fn refusals_arriving_one_by_one_are_all_accounted_for(cx: &mut TestAppContext) {
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("draft"));
         assert_eq!(
             test_support::label(h.cx, NOTE_ID),
-            Some(format!(
-                "{}a{}",
-                named_text(refused, 1, 1),
-                more_after_prompt(refused, 1, refused)
-            ))
+            Some(
+                "Rejected by the host, and 1 other prompt came back (press Up to recall, then re-attach 1 file): a"
+                    .to_owned()
+            )
         );
         keys(h.cx, "ctrl-c");
         h.present();
@@ -2287,7 +2270,7 @@ fn refusals_arriving_one_by_one_are_all_accounted_for(cx: &mut TestAppContext) {
             test_support::label(h.cx, NOTE_ID),
             Some(format!(
                 "{REFUSED_TEXT}{}",
-                more_unsent_text(Some(refused), both, true, false)
+                more_unsent_text(refused, both, false)
             ))
         );
         let history = h.history();
@@ -2313,7 +2296,7 @@ fn refusals_arriving_one_by_one_are_all_accounted_for(cx: &mut TestAppContext) {
         h.present();
         assert_eq!(
             test_support::label(h.cx, NOTE_ID),
-            Some(format!("{REFUSED_NAMED_TEXT}a")),
+            Some(format!("{REFUSED_NAMED_TEXT} (Up recalls it): a")),
             "the premise: the note outlives the draft"
         );
         h.refuse("b");
@@ -2338,10 +2321,7 @@ fn refusals_arriving_one_by_one_are_all_accounted_for(cx: &mut TestAppContext) {
     h.attach(during_a_turn());
     assert_eq!(
         test_support::label(h.cx, NOTE_ID),
-        Some(format!(
-            "{REFUSED_NAMED_TEXT}a{}",
-            more_after_prompt(refused, 1, HandedBack::CutOff)
-        ))
+        Some("Rejected by the host, and 1 other prompt came back (Up recalls them): a".to_owned())
     );
     h.sent();
     keys(h.cx, "ctrl-c");
@@ -2360,7 +2340,7 @@ fn refusals_arriving_one_by_one_are_all_accounted_for(cx: &mut TestAppContext) {
         test_support::label(h.cx, NOTE_ID),
         Some(format!(
             "{RETRACTED_TEXT}{}",
-            more_unsent_text(Some(HandedBack::Retracted), both, true, false)
+            more_unsent_text(HandedBack::Retracted, both, false)
         ))
     );
     let history = h.history();
@@ -2593,7 +2573,7 @@ fn a_cut_off_retraction_settles_by_id(cx: &mut TestAppContext) {
         let (in_editor, words) = match left {
             Left::Nothing => ("", None),
             Left::InTheEditor => ("a", Some(UNSENT_TEXT.to_owned())),
-            Left::Named => ("", Some(format!("{UNSENT_NAMED_TEXT}a"))),
+            Left::Named => ("", Some(format!("{UNSENT_NAMED_TEXT}: a"))),
         };
         assert_eq!(
             (draft.as_str(), note),
@@ -2628,7 +2608,7 @@ fn a_cut_off_retraction_settles_by_id(cx: &mut TestAppContext) {
 /// Nothing the old run left goes into the editor, and nothing is resent.
 #[gpui::test]
 fn a_replacement_run_accounts_for_each_cut_off_prompt_by_id(cx: &mut TestAppContext) {
-    use super::view::{RETRACTED_TEXT, more_unsent_text, replaced_text};
+    use super::view::{RETRACTED_TEXT, more_unsent_text};
     let replaced = |transcript| {
         of_run(
             FailedRun::Id([8; 16]),
@@ -2667,7 +2647,7 @@ fn a_replacement_run_accounts_for_each_cut_off_prompt_by_id(cx: &mut TestAppCont
         h.attach_ours(replaced(vec![user_prompt("first")]));
         assert_eq!(
             test_support::label(h.cx, NOTE_ID),
-            Some(format!("{REPLACED_UNCONFIRMED_TEXT}second"))
+            Some(format!("{REPLACED_UNCONFIRMED_TEXT}: second"))
         );
         has(&mut h, &["second"]);
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
@@ -2689,10 +2669,10 @@ fn a_replacement_run_accounts_for_each_cut_off_prompt_by_id(cx: &mut TestAppCont
         h.attach(replaced(transcript));
         assert_eq!(
             test_support::label(h.cx, NOTE_ID),
-            Some(format!(
-                "{REPLACED_UNCONFIRMED_TEXT}first{}",
-                more_after_prompt(HandedBack::CutOff, 2, HandedBack::CutOff)
-            )),
+            Some(
+                "The agent restarted before confirming this prompt, and 2 more came back (Up recalls them): first"
+                    .to_owned()
+            ),
             "{replayed} replayed"
         );
         has(&mut h, &["first", "second", "third"]);
@@ -2727,17 +2707,12 @@ fn a_replacement_run_accounts_for_each_cut_off_prompt_by_id(cx: &mut TestAppCont
         settle(h.cx);
         h.show(true);
         h.present();
-        let both = More {
-            count: 2,
-            why: None,
-            files: 0,
-        };
         assert_eq!(
             test_support::label(h.cx, NOTE_ID),
-            Some(format!(
-                "{REPLACED_UNSENT_TEXT}first{}",
-                more_unsent_text(None, both, false, false)
-            ))
+            Some(
+                "The agent restarted, so this prompt wasn't sent, and 2 more came back (Up recalls them): first"
+                    .to_owned()
+            )
         );
         has(&mut h, &["first", "behind it", "second"]);
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
@@ -2768,11 +2743,11 @@ fn a_replacement_run_accounts_for_each_cut_off_prompt_by_id(cx: &mut TestAppCont
         h.present();
         assert_eq!(
             test_support::label(h.cx, NOTE_ID),
-            Some(format!(
-                "{}third{}",
-                replaced_text(false, 1, 2),
-                more_after_prompt(HandedBack::CutOff, 1, HandedBack::Refused)
-            ))
+            Some(
+                "The agent restarted before confirming this prompt, and 1 more came back \
+                 (press Up to recall, then re-attach 2 files): third"
+                    .to_owned()
+            )
         );
         h.sent();
         keys(h.cx, "ctrl-c");
@@ -2784,18 +2759,13 @@ fn a_replacement_run_accounts_for_each_cut_off_prompt_by_id(cx: &mut TestAppCont
         h.send(retracted(&["held one"], 1, 2));
         h.present();
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("draft"));
-        let mixed = |count| More {
-            count,
-            why: None,
-            files: 2,
-        };
         assert_eq!(
             test_support::label(h.cx, NOTE_ID),
-            Some(format!(
-                "{}third{}",
-                replaced_text(false, 2, 2),
-                more_unsent_text(Some(HandedBack::CutOff), mixed(2), false, false)
-            ))
+            Some(
+                "The agent restarted before confirming this prompt, and 2 more came back \
+                 (press Up to recall, then re-attach 2 files): third"
+                    .to_owned()
+            )
         );
         keys(h.cx, "ctrl-c");
         h.present();
@@ -2807,11 +2777,16 @@ fn a_replacement_run_accounts_for_each_cut_off_prompt_by_id(cx: &mut TestAppCont
             h.read(|view, cx| view.draft(cx)).as_deref(),
             Some("held one")
         );
+        let all = More {
+            count: 3,
+            why: None,
+            files: 2,
+        };
         assert_eq!(
             test_support::label(h.cx, NOTE_ID),
             Some(format!(
                 "{RETRACTED_TEXT}{}",
-                more_unsent_text(Some(HandedBack::Retracted), mixed(3), true, false)
+                more_unsent_text(HandedBack::Retracted, all, false)
             ))
         );
         has(&mut h, &["second", "third", "held two"]);
@@ -2831,10 +2806,10 @@ fn a_replacement_run_accounts_for_each_cut_off_prompt_by_id(cx: &mut TestAppCont
     h.attach(replaced(Vec::new()));
     assert_eq!(
         test_support::label(h.cx, NOTE_ID),
-        Some(format!(
-            "{REPLACED_UNCONFIRMED_TEXT}second{}",
-            more_after_prompt(HandedBack::CutOff, 1, HandedBack::Refused)
-        ))
+        Some(
+            "The agent restarted before confirming this prompt, and 1 more came back (Up recalls them): second"
+                .to_owned()
+        )
     );
     has(&mut h, &["first", "second"]);
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("draft"));
@@ -2865,7 +2840,7 @@ fn a_refused_prompt_meeting_a_draft_is_named_not_put_back(cx: &mut TestAppContex
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("draft"));
     assert_eq!(
         test_support::label(h.cx, NOTE_ID),
-        Some(format!("{REFUSED_NAMED_TEXT}first"))
+        Some(format!("{REFUSED_NAMED_TEXT} (Up recalls it): first"))
     );
     // The prompt history walks back from the newest prompt sent, so the handed-back one is reached a few presses in.
     let mut walked = Vec::new();
@@ -2943,13 +2918,12 @@ fn several_refused_prompts_with_files_say_which_files_to_attach_again(cx: &mut T
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("a"));
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/a"]);
     let more = super::view::more_unsent_text(
-        Some(HandedBack::Refused),
+        HandedBack::Refused,
         More {
             count: 1,
             why: Some(HandedBack::Refused),
             files: 1,
         },
-        true,
         false,
     );
     assert!(more.contains("without its 1 file"), "the premise: {more}");
@@ -4131,7 +4105,7 @@ fn clearing_the_editor_leaves_the_notes_naming_prompts_never_put_back(cx: &mut T
     settle(h.cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     let uncertain = "Not sure if this prompt went through before /clear: same";
-    let named = format!("{UNSENT_NAMED_TEXT}check");
+    let named = format!("{UNSENT_NAMED_TEXT}: check");
     let notes = |h: &mut Harness<'_>| {
         (
             test_support::label(h.cx, UNCERTAIN_ID),
@@ -4991,7 +4965,6 @@ fn an_attachment_only_prompt_cut_off_is_never_taken_for_a_held_one(cx: &mut Test
 fn a_restart_names_an_attachment_only_prompt_rather_than_taking_it_for_an_earlier_one(
     cx: &mut TestAppContext,
 ) {
-    use super::view::replaced_text;
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
@@ -5019,7 +4992,10 @@ fn a_restart_names_an_attachment_only_prompt_rather_than_taking_it_for_an_earlie
 
     assert_eq!(
         test_support::label(h.cx, NOTE_ID),
-        Some(format!("{}Cargo.toml", replaced_text(false, 0, 1))),
+        Some(
+            "The agent restarted before confirming this prompt (re-attach its 1 file): Cargo.toml"
+                .to_owned()
+        ),
         "the note names the cut-off prompt by its file"
     );
     assert!(h.read(|view, _| view.chips().is_empty()));
@@ -5129,38 +5105,150 @@ fn a_delivered_prompt_is_not_named_unsent_when_the_catch_up_ends_late(cx: &mut T
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
 }
 
-/// Why: once the agent has exited nothing can reach it, so prompts still on their way would show `sending…` forever.
-/// They go, and the user is told which of their prompts never reached the agent; the host names those it held itself.
+/// Why: R-A70GF. Once an agent has ended, or can take no more prompts, nothing can reach it, so prompts still on their
+/// way would show `sending…` forever. They go, and no copy of their text is kept, so the note is all that is left of
+/// them. Naming only the first let the user believe that it was the only one lost. The host names those it held itself.
 ///
-/// Spec: with `first` and `second` sent during a turn and unanswered, `Exited` drops both, sends nothing more, and the
-/// note names `first`, the first unsent prompt.
+/// Spec: with `first` and `second` sent during a turn and unanswered, the agent's exit, its failure and the loss of its
+/// session each drop both and send nothing more. The note says, in the words for its cause, that one more was lost with
+/// `first`, before it names `first`. Neither prompt is in the prompt history.
 #[gpui::test]
-fn the_agent_ending_drops_the_queue_and_names_the_first_unsent_prompt(cx: &mut TestAppContext) {
+fn the_agent_ending_drops_the_queue_and_counts_the_lost_prompts(cx: &mut TestAppContext) {
+    let exited = DirectAgentOutput::Exited {
+        code: Some(0),
+        signal: None,
+    };
+    let ended = "The agent ended, so this prompt and 1 more were lost: first";
+    let closed = "The agent cannot take prompts, so this one and 1 more were lost: first";
+    for (cause, words) in [
+        (exited, ended),
+        (phase_changed(DirectAgentPhase::Failed), closed),
+        (phase_changed(DirectAgentPhase::SessionLost), closed),
+    ] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        h.choose();
+        h.submit("first");
+        h.submit("second");
+        assert_eq!(h.sent(), [send_prompt("first"), send_prompt("second")]);
+        assert_eq!(h.in_flight(), ["first", "second"]);
+        h.send(cause);
+        assert!(h.in_flight().is_empty());
+        assert!(h.sent().is_empty());
+        let (_, labels) = h.painted();
+        assert!(labels.iter().any(|label| label == words), "{labels:?}");
+        // The other tests' "no unsent note" checks look for the note's element; this is where that check is seen to
+        // find a note that is drawn, so a renamed id cannot leave them passing while they test nothing.
+        assert!(
+            h.has_element(NOTE_ID),
+            "the note is found by its element id"
+        );
+        assert_eq!(h.history(), Vec::<String>::new());
+        app.quit();
+    }
+}
+
+/// Why: R-A70GF. The count says how many prompts are gone for good. One that came back earlier is in the prompt
+/// history, so counting it as lost would tell the user to write again what they still have.
+///
+/// Spec: with the pane hidden, so that nothing can go back in the editor, `first` and `second` are refused while
+/// `third` is on its way, and the agent then exits. The note names `first`, which was waiting to go back in the editor,
+/// and counts one lost, not two. The prompt history has `second` alone.
+#[gpui::test]
+fn the_count_of_lost_prompts_leaves_out_one_in_the_prompt_history(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
     h.choose();
-    h.submit("first");
-    h.submit("second");
-    assert_eq!(h.sent(), [send_prompt("first"), send_prompt("second")]);
-    assert_eq!(h.in_flight(), ["first", "second"]);
+    for text in ["first", "second", "third"] {
+        h.submit(text);
+    }
+    h.sent();
+    h.show(false);
+    for refused in ["first", "second"] {
+        let id = h.id_of(refused);
+        h.send(prompt_refused(&id));
+    }
+    assert_eq!(h.in_flight(), ["third"], "the premise: still on its way");
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some(""),
+        "the premise: no draw has put `first` back"
+    );
     h.send(DirectAgentOutput::Exited {
         code: Some(0),
         signal: None,
     });
-    assert!(h.in_flight().is_empty());
-    assert!(h.sent().is_empty());
-    let (_, labels) = h.painted();
-    assert!(
-        labels
-            .iter()
-            .any(|label| label == &format!("{}first", super::view::ENDED_UNSENT_TEXT)),
-        "{labels:?}"
+    h.show(true);
+    h.present();
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some("The agent ended, so this prompt and 1 more were lost: first")
     );
-    // The other tests' "no unsent note" checks look for the note's element; this is where that check is seen to find
-    // a note that is drawn, so a renamed id cannot leave them passing while they test nothing.
-    assert!(
-        h.has_element(NOTE_ID),
-        "the note is found by its element id"
+    assert_eq!(h.history(), ["second"]);
+    assert!(h.sent().is_empty(), "nothing is resent");
+}
+
+/// Why: R-A70GF, R-0HQSX. Once the agent takes no prompts there is no editor, so Up does nothing and no file can be
+/// attached. A note that quotes a returned prompt used to offer both all the same. The note outlives a Restart, which
+/// brings the editor back, and the offer is true again then.
+///
+/// Spec: `review these`, sent with a file, is refused beside the draft `draft`; the note offers Up and asks for the
+/// file again. The agent's exit leaves the note with neither. A Restart that draws the editor again brings both back.
+/// Separately, `first` with a file and `second` are cut off by a Restart whose own session is lost: the note names
+/// `first` and counts one more, with neither offer.
+#[gpui::test]
+fn a_note_quoting_a_prompt_offers_up_only_while_there_is_an_editor(cx: &mut TestAppContext) {
+    let another_run = |phase| {
+        of_run(
+            FailedRun::Id([8; 16]),
+            in_phase(phase, snapshot(Vec::new(), None, Vec::new())),
+        )
+    };
+    {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        h.choose();
+        h.attach_file(real_file(), "/srv/up/a");
+        h.submit("review these");
+        h.type_in("draft");
+        h.refuse("review these");
+        let open =
+            "Rejected by the host (press Up to recall, then re-attach its 1 file): review these";
+        assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(open));
+        h.send(DirectAgentOutput::Exited {
+            code: Some(0),
+            signal: None,
+        });
+        assert!(!h.has_element(COMPOSER_ID), "the premise: no editor");
+        assert_eq!(
+            test_support::label(h.cx, NOTE_ID).as_deref(),
+            Some("Rejected by the host: review these")
+        );
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.attach(another_run(DirectAgentPhase::Ready));
+        assert!(
+            h.has_element(COMPOSER_ID),
+            "the premise: the editor is back"
+        );
+        assert_eq!(test_support::label(h.cx, NOTE_ID).as_deref(), Some(open));
+        app.quit();
+    }
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.attach_file(real_file(), "/srv/up/a");
+    h.submit("first");
+    h.submit("second");
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(another_run(DirectAgentPhase::SessionLost));
+    assert!(!h.has_element(COMPOSER_ID), "the premise: no editor");
+    assert_eq!(
+        test_support::label(h.cx, NOTE_ID).as_deref(),
+        Some("The agent restarted before confirming this prompt, and 1 more came back: first")
     );
 }
 
@@ -9127,7 +9215,7 @@ fn an_edit_after_a_fill_during_a_walk_is_the_new_draft(cx: &mut TestAppContext) 
 /// no chip.
 #[gpui::test]
 fn a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft(cx: &mut TestAppContext) {
-    use super::view::{HandedBack, named_text};
+    use super::view::{Lead, before_quote};
     let mut h = harness(cx);
     h.attach(holding_prompts(
         snapshot(Vec::new(), turn_one(), Vec::new()),
@@ -9165,7 +9253,10 @@ fn a_prompt_handed_back_during_a_walk_never_joins_the_set_aside_draft(cx: &mut T
     );
     assert_eq!(
         test_support::label(h.cx, NOTE_ID),
-        Some(format!("{}f.txt", named_text(HandedBack::Retracted, 0, 1))),
+        Some(format!(
+            "{}f.txt",
+            before_quote(Lead::HandedBack(HandedBack::Retracted), 0, 1, false)
+        )),
         "the note names the prompt and says to attach its file again"
     );
     keys(h.cx, "down");
@@ -18609,7 +18700,7 @@ fn a_refused_setting_leaves_the_note_about_a_prompt_that_may_not_have_gone(
         snapshot(Vec::new(), turn_one(), Vec::new()),
         settings(),
     ));
-    let named = format!("{UNSENT_NAMED_TEXT}check the release notes");
+    let named = format!("{UNSENT_NAMED_TEXT}: check the release notes");
     assert_eq!(
         test_support::label(h.cx, NOTE_ID).as_deref(),
         Some(named.as_str()),
@@ -18697,7 +18788,7 @@ fn the_note_and_a_long_refusal_both_fit_beside_the_editor_and_outlast_a_setting_
             snapshot(Vec::new(), turn_one(), Vec::new()),
             settings(),
         ));
-        let named = format!("{UNSENT_NAMED_TEXT}{prompt}");
+        let named = format!("{UNSENT_NAMED_TEXT}: {prompt}");
         assert_eq!(
             test_support::label(h.cx, NOTE_ID).as_deref(),
             Some(named.as_str()),
@@ -18732,7 +18823,7 @@ fn the_note_and_a_long_refusal_both_fit_beside_the_editor_and_outlast_a_setting_
             NOTE_ROW_ID,
             NOTE_ID,
             &named,
-            &format!("{UNSENT_NAMED_TEXT}check"),
+            &format!("{UNSENT_NAMED_TEXT}: check"),
         );
         let refused = check_warning(
             &nodes,
@@ -28263,15 +28354,15 @@ fn a_restart_starts_again_without_the_earlier_runs_startup_notices(cx: &mut Test
 
 /// Why: R-0HQSX and R-A70GF. An agent whose protocol session could not be set up takes no prompts. Before this, a
 /// prompt typed then went to the supervisor, came back as a warning and stayed `sending…` for good. The editor gives
-/// way to a calm line, prompts still on their way are dropped and the first is named (the host names those it held),
-/// and focus, which was in the editor, must not stay on an editor that is no longer drawn (R-8GH0R; the harness checks
-/// that after every step). It goes to the transcript's scroll stop, the one stop left (R-A06TZ), so the scroll keys
-/// read the transcript at once rather than reaching nothing.
+/// way to a calm line, prompts still on their way are dropped, the first named and the rest counted (the host names
+/// those it held), and focus, which was in the editor, must not stay on an editor that is no longer drawn (R-8GH0R; the
+/// harness checks that after every step). It goes to the transcript's scroll stop, the one stop left (R-A06TZ), so the
+/// scroll keys read the transcript at once rather than reaching nothing.
 ///
 /// Spec: with the agent starting, the editor focused and `first` and `second` sent and unanswered, the agent failing
-/// draws the failed line where the editor was, the activity line `✕ Setup failed`, drops both, sends nothing more and
-/// names `first` in the note; focus is then on the transcript's stop, and stays there when the session is chosen again;
-/// with a 100-line transcript, Home there scrolls it to the top.
+/// draws the failed line where the editor was, the activity line `✕ Setup failed`, drops both, sends nothing more, and
+/// the note names `first` and counts one more; focus is then on the transcript's stop, and stays there when the session
+/// is chosen again; with a 100-line transcript, Home there scrolls it to the top.
 #[gpui::test]
 fn a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -28298,9 +28389,8 @@ fn a_failed_setup_replaces_the_editor_and_drops_the_waiting_prompts(cx: &mut Tes
         "{texts:?}"
     );
     assert!(
-        labels
-            .iter()
-            .any(|label| label == &format!("{CLOSED_UNSENT_TEXT}first")),
+        labels.iter().any(|label| label
+            == "The agent cannot take prompts, so this one and 1 more were lost: first"),
         "{labels:?}"
     );
     assert!(h.read(|view, _| view.in_flight().is_empty()));
@@ -28546,7 +28636,7 @@ fn a_replacement_run_drops_prompts_on_their_way_with_a_note_even_without_a_separ
     assert!(
         labels.iter().any(|label| label
             == &format!(
-                "{REPLACED_UNCONFIRMED_TEXT}first · 1 more is in the prompt history (Up)."
+                "{REPLACED_UNCONFIRMED_TEXT}, and 1 more came back (Up recalls them): first"
             )),
         "{labels:?}"
     );
@@ -28591,8 +28681,7 @@ fn a_replacement_run_drops_a_cut_off_prompt_rather_than_putting_it_back(cx: &mut
     assert!(
         labels.iter().any(|label| label
             == &format!(
-                "{REPLACED_UNCONFIRMED_TEXT}deploy it{}",
-                more_after_prompt(HandedBack::CutOff, 1, HandedBack::CutOff)
+                "{REPLACED_UNCONFIRMED_TEXT}, and 1 more came back (Up recalls them): deploy it"
             )),
         "{labels:?}"
     );
@@ -28653,7 +28742,7 @@ fn a_replacement_run_drops_a_prompt_still_waiting_to_be_put_back(cx: &mut TestAp
     assert!(
         labels
             .iter()
-            .any(|label| label == &format!("{REPLACED_UNSENT_TEXT}deploy it")),
+            .any(|label| label == &format!("{REPLACED_UNSENT_TEXT}: deploy it")),
         "{labels:?}"
     );
     assert!(
@@ -28699,7 +28788,7 @@ fn a_closed_replacement_names_the_prompt_the_restart_left_unsent(cx: &mut TestAp
     assert!(
         labels
             .iter()
-            .any(|label| label == &format!("{REPLACED_UNCONFIRMED_TEXT}first")),
+            .any(|label| label == &format!("{REPLACED_UNCONFIRMED_TEXT}: first")),
         "{labels:?}"
     );
 }
@@ -28736,7 +28825,7 @@ fn an_unknown_run_is_never_taken_for_the_queues_run(cx: &mut TestAppContext) {
     assert!(
         labels
             .iter()
-            .any(|label| label == &format!("{REPLACED_UNCONFIRMED_TEXT}first")),
+            .any(|label| label == &format!("{REPLACED_UNCONFIRMED_TEXT}: first")),
         "{labels:?}"
     );
 }
@@ -29886,7 +29975,7 @@ fn a_refused_drop_and_an_unsent_prompt_stay_visible_as_the_last_upload_finishes(
             settings(),
         ));
         assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("/m"));
-        let prefix = format!("{UNSENT_NAMED_TEXT}<U+202E>check");
+        let prefix = format!("{UNSENT_NAMED_TEXT}: <U+202E>check");
         let label = format!("{prefix}{tail}");
         assert_eq!(
             test_support::label(h.cx, NOTE_ID).as_deref(),
@@ -30162,6 +30251,179 @@ fn a_closed_surface_shows_both_the_dropped_prompt_and_the_file_refusal() {
                 .any(|line| line.text.as_ref() == LOST_TEXT)
         );
     });
+}
+
+/// How [`every_note_shows_its_count_however_long_the_quoted_prompt_is`] gets several prompts back, or loses them.
+#[derive(Clone, Copy, Debug)]
+enum Unsettled {
+    /// The host refuses each of them while the user has started another draft.
+    Refused,
+    /// The user takes the first back beside another draft, and the host refuses the others.
+    TakenBack,
+    /// A reconnect to the same run finds none of them, beside another draft.
+    CutOff,
+    /// The first is refused but not back in the editor yet when a Restart cuts the others off.
+    RestartedWaiting,
+    /// A Restart cuts all of them off.
+    Restarted,
+    /// The agent exits.
+    Ended,
+    /// The agent's setup fails. A lost session has the same words.
+    Failed,
+}
+
+impl Unsettled {
+    /// Bring `h`, a view with nothing attached, to the note about `long` with two more prompts beside it. `long`
+    /// carries a file.
+    fn stage(self, h: &mut Harness<'_>, long: &str) {
+        let others = ["b", "c"];
+        if matches!(self, Self::TakenBack) {
+            h.attach(holding_prompts(
+                snapshot(Vec::new(), turn_one(), Vec::new()),
+                vec![farhelm_proto::direct_agent::QueuedPrompt {
+                    id: 1,
+                    text: long.into(),
+                    attachments: vec!["/srv/up/a".into()],
+                    recordings: Vec::new(),
+                    prompt_id: None,
+                }],
+            ));
+            h.choose();
+            keys(h.cx, "escape");
+            assert_eq!(h.sent(), [retract(1)], "the premise: asked for it back");
+        } else {
+            h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+            h.choose();
+            h.attach_file(real_file(), "/srv/up/a");
+            h.submit(long);
+        }
+        for text in others {
+            h.submit(text);
+        }
+        if matches!(self, Self::Refused | Self::TakenBack | Self::CutOff) {
+            h.type_in("draft");
+        }
+        match self {
+            Self::Refused => h.refuse(long),
+            Self::TakenBack => h.send(retracted(&[], 1, 1)),
+            Self::RestartedWaiting => {
+                h.show(false);
+                let id = h.id_of(long);
+                h.send(prompt_refused(&id));
+            }
+            Self::Ended => h.send(DirectAgentOutput::Exited {
+                code: Some(0),
+                signal: None,
+            }),
+            Self::Failed => h.send(phase_changed(DirectAgentPhase::Failed)),
+            Self::CutOff | Self::Restarted => {}
+        }
+        let next = snapshot(Vec::new(), turn_one(), Vec::new());
+        match self {
+            Self::Refused | Self::TakenBack => {
+                for text in others {
+                    h.refuse(text);
+                }
+            }
+            Self::CutOff => {
+                h.fake().drop_proven_link();
+                settle(h.cx);
+                h.attach(next);
+            }
+            Self::RestartedWaiting | Self::Restarted => {
+                h.fake().drop_proven_link();
+                settle(h.cx);
+                h.fake().attach();
+                h.fake().output(of_run(FailedRun::Id([8; 16]), next));
+                h.fake().replay_complete();
+                settle(h.cx);
+                h.show(true);
+            }
+            Self::Ended | Self::Failed => {}
+        }
+        h.present();
+    }
+}
+
+/// Why: R-A70GF, R-3WZ1J, R-VE9DD. A note that quotes a prompt is cut to two lines, and the count after a long quote
+/// used to be cut off with it, so the user never learned that other prompts had come back or were lost. The room before
+/// the cut depends on where each note's own words break, so every one of them is laid out with the real fonts.
+///
+/// Spec: in each case a prompt far longer than two lines, sent with a file, and two short ones come back or are lost.
+/// In a pane 320 px wide, at the default and the largest terminal text size, the two lines show the note's words up to
+/// and including the number, unclipped, and end before the quote does. The accessible name is the whole note, quote
+/// included.
+#[test]
+fn every_note_shows_its_count_however_long_the_quoted_prompt_is() {
+    use super::view::NOTE_ROW_ID;
+
+    // Every key typed is a step with a frame of its own, so this is no longer than it has to be.
+    let long = format!("check{}", " review this change".repeat(8));
+    let more = "more came back (press Up to recall, then re-attach 1 file): ";
+    let prompts = "other prompts came back (press Up to recall, then re-attach 1 file): ";
+    let lost = "more were lost: ";
+    // Each case: how the prompts are settled, the words that must show, and the rest of the words before the quote. The
+    // first end after the number and its space: the longest lead leaves no room for all of "more" at the largest size.
+    for (how, shown, rest) in [
+        (Unsettled::Refused, "Rejected by the host, and 2 ", prompts),
+        (
+            Unsettled::TakenBack,
+            "Taken back from the queue, and 2 ",
+            prompts,
+        ),
+        (
+            Unsettled::CutOff,
+            "Connection dropped before confirmation, and 2 ",
+            prompts,
+        ),
+        (
+            Unsettled::RestartedWaiting,
+            "The agent restarted, so this prompt wasn't sent, and 2 ",
+            more,
+        ),
+        (
+            Unsettled::Restarted,
+            "The agent restarted before confirming this prompt, and 2 ",
+            more,
+        ),
+        (
+            Unsettled::Ended,
+            "The agent ended, so this prompt and 2 ",
+            lost,
+        ),
+        (
+            Unsettled::Failed,
+            "The agent cannot take prompts, so this one and 2 ",
+            lost,
+        ),
+    ] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut h = harness(cx);
+            how.stage(&mut h, &long);
+            let label = format!("{shown}{rest}{long}");
+            for step in [0, 30] {
+                h.cx.update(|_, cx| {
+                    h.pane.update(cx, |pane, cx| {
+                        pane.width = px(320.);
+                        cx.notify();
+                    });
+                    text_size::step(step, cx);
+                });
+                settle(h.cx);
+                let nodes = test_support::frame(h.cx);
+                check_warning(&nodes, NOTE_ROW_ID, NOTE_ID, &label, shown);
+                let drawn = crate::session_list::tests::texts_within(&nodes, NOTE_ID);
+                assert!(
+                    drawn[0].text.chars().count() < label.chars().count(),
+                    "the premise: {how:?} is cut at step {step}"
+                );
+            }
+            assert_eq!(
+                h.read(|view, _| view.text_size()).points(),
+                crate::terminal::TextSize::MAX
+            );
+        });
+    }
 }
 
 // ---- Reply ages and elapsed work -----------------------------------------------------------------------------------
