@@ -807,7 +807,7 @@ fn check_permanent_deletion(cx: &mut TestAppContext, retired: farhelm_proto::Lau
     let (mut helm, cx) = open_header(cx, &[saved], None);
     open_editor(&mut helm, "template-open-old", cx);
     assert!(drawn(cx, "templates-agent-refusal"));
-    assert!(painted(cx).contains(&format!("{} (not supported)", retired.display_name())));
+    assert!(painted(cx).contains(&format!("{} · not supported", retired.display_name())));
     click(cx, "templates-remove-agent");
     assert_eq!(draft(cx).fields.agent, None);
     assert_eq!(draft(cx).fields.command.as_deref(), Some(command));

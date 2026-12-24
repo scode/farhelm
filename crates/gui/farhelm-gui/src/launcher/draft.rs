@@ -356,10 +356,12 @@ pub struct Escalation {
 }
 
 impl Escalation {
-    /// The banner's sentence, as the old app worded it (`create_form.rs` at the reference commit).
+    /// The banner's sentence: both modes, then why the switch changed them (R-2456G). The reason follows a hyphen
+    /// rather than sitting in parentheses, since the agent's own name can end with one ("Antigravity (Farhelm)"). The
+    /// maintainer chose a plain hyphen here over an em dash.
     pub fn message(&self) -> String {
         format!(
-            "Permissions changed: {} → {} ({} doesn't support {}).",
+            "Permissions changed: {} → {} - {} doesn't support {}.",
             permission_name(self.before),
             permission_name(self.after),
             harness_label(self.harness),

@@ -145,11 +145,11 @@ fn a_past_model_from_environment_history_survives_host_retargeting(cx: &mut Test
     type_in(cx, "model:env-model");
     let default = search_option(cx, 0);
     let row = search_option(cx, 1);
-    let text = Some("Model: env-model-earlier (Codex, past launch)");
+    let text = Some("Model: env-model-earlier · Codex · past launch");
     // The nondefault row distinguishes retaining the explicit choice from silently restoring the default.
     assert_eq!(
         name_of(cx, default).as_deref(),
-        Some("Model: env-model-newer (Codex, past launch)")
+        Some("Model: env-model-newer · Codex · past launch")
     );
     assert_eq!(selected_state(cx, default), Some(true));
     assert_eq!(name_of(cx, row).as_deref(), text);

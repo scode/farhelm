@@ -195,7 +195,7 @@ fn same_agent_choices_keep(cx: &mut TestAppContext, typed: &str, words: Option<&
         ),
     }
     for (query, row) in [
-        ("model:sonnet", "Model: sonnet (Claude)"),
+        ("model:sonnet", "Model: sonnet · Claude"),
         ("harness:claude", "Harness: Claude"),
     ] {
         assert!(search_focused(cx), "the premise: the search box has focus");

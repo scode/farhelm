@@ -323,10 +323,11 @@ impl Row {
         }
     }
 
-    /// The row's visible words, which are also its accessible name (the old app's row text): "Set session name: " and
-    /// the name, "Host: " and the host as the host list names it, "Model: " and the id with its agent type. A past
-    /// launch is labelled so it is distinct from the same model in the catalog. Host-supplied values are parts of
-    /// the sentence, so they are drawn and named escaped.
+    /// The row's visible words, which are also its accessible name: "Set session name: " and the name, "Host: " and
+    /// the host as the host list names it, "Model: " and the id, then " · " and its agent type. A model known only from
+    /// a past launch also ends with " · past launch", so it is distinct from the same model in the catalog. The agent's
+    /// name never goes in parentheses, because some agents' names end with one ("Antigravity (Farhelm)"). Host-supplied
+    /// values are parts of the sentence, so they are drawn and named escaped.
     pub fn words(&self, id: impl Into<ElementId>, collections: &Collections) -> HostSentence {
         let sentence = HostSentence::new(id);
         match self {
@@ -351,14 +352,14 @@ impl Row {
                 .host(&HostText::from_host(name.as_str())),
             Row::Model { id, harness, .. } | Row::HistoryModel { id, harness } => {
                 let suffix = if matches!(self, Row::HistoryModel { .. }) {
-                    ", past launch"
+                    " · past launch"
                 } else {
                     ""
                 };
                 sentence
                     .text("Model: ")
                     .host(&HostText::from_host(id.as_str()))
-                    .text(format!(" ({}{suffix})", harness_label(*harness)))
+                    .text(format!(" · {}{suffix}", harness_label(*harness)))
             }
             Row::Effort(effort) => sentence.text(format!("Effort: {}", effort_label(*effort))),
             Row::Permission(permission) => {

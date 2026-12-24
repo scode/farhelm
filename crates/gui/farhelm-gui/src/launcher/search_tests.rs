@@ -1381,7 +1381,7 @@ fn history_row_words() {
             .words("w", &collections)
             .accessible_name()
             .as_ref(),
-        "Model: custom (Claude, past launch)"
+        "Model: custom · Claude · past launch"
     );
 }
 
@@ -1408,7 +1408,7 @@ fn row_words_and_help_escape_host_values() {
             .words("w", &collections)
             .accessible_name()
             .as_ref(),
-        "Model: m (Codex)"
+        "Model: m · Codex"
     );
     assert_eq!(
         Row::Permission(SearchPermission::Guarded)
@@ -1522,8 +1522,9 @@ fn unavailable_templates_are_the_reason_under_tl() {
 /// Specified: the Antigravity (Farhelm) agent type, a catalog model of it and a past launch's model of it are
 /// experimental, and so is a recent setup that ran it; the terminal Antigravity's rows are not, and neither is a recent
 /// setup of a registered custom agent, whatever agent type its selection carries. An experimental non-recent row's
-/// name ends with " · Experimental" after its words; a recent setup's name is its words unchanged. The Antigravity
-/// (Farhelm) row's hover help ends with the sentence that explains the badge.
+/// name ends with " · Experimental" after its words, which separate the agent's name with " · " because that name ends
+/// with a parenthesis itself; a recent setup's name is its words unchanged. The Antigravity (Farhelm) row's hover help
+/// ends with the sentence that explains the badge.
 #[test]
 fn experimental_rows_are_flagged_named_and_explained() {
     use super::words::{EXPERIMENTAL_BADGE, EXPERIMENTAL_HINT};
@@ -1536,13 +1537,17 @@ fn experimental_rows_are_flagged_named_and_explained() {
         harness,
         latest: true,
     };
-    for row in [
-        Row::Harness(acp),
-        model(acp),
-        history_model("gemini-3-pro", acp),
+    for (row, named) in [
+        (Row::Harness(acp), "Harness: Antigravity (Farhelm)"),
+        (model(acp), "Model: gemini-4-neon · Antigravity (Farhelm)"),
+        (
+            history_model("gemini-3-pro", acp),
+            "Model: gemini-3-pro · Antigravity (Farhelm) · past launch",
+        ),
     ] {
         assert!(row.experimental(&collections), "{row:?}");
         let words = row.words("row", &collections);
+        assert_eq!(words.accessible_name().as_ref(), named, "{row:?}");
         assert_eq!(
             row.label(&words, &collections),
             format!("{} · {EXPERIMENTAL_BADGE}", words.accessible_name()),

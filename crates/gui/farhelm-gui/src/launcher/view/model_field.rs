@@ -490,7 +490,7 @@ fn row_words(
         ModelOption::Model { id, harness, .. } => {
             let words = words.host(&HostText::from_host(id.as_str()));
             if names_harness(show_all, chosen) {
-                words.text(format!(" ({})", harness_label(*harness)))
+                words.text(format!(" · {}", harness_label(*harness)))
             } else {
                 words
             }

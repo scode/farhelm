@@ -2004,7 +2004,7 @@ fn check_retired_command(cx: &mut TestAppContext, retired: LaunchHarness, comman
         }));
     let (mut helm, cx) = launcher_on(cx, LaunchDraft::clone_of(&source, Some(1)));
     assert_eq!(draft(cx).command.agent, Some(retired));
-    assert!(painted(cx, &format!("{label} (not offered)")));
+    assert!(painted(cx, &format!("{label} · not offered")));
     test_support::click(cx, "launcher-launch");
     assert!(shown_refusal(cx).unwrap().contains(label));
     assert!(super::launch_tests::creates(&mut helm, cx).is_empty());
@@ -2971,7 +2971,7 @@ fn show_all_lists_every_agents_models_and_picking_one_switches_the_agent(cx: &mu
     );
     assert_eq!(
         name_of(cx, "launcher-model-option-Claude-sonnet").as_deref(),
-        Some("sonnet (Claude)")
+        Some("sonnet · Claude")
     );
     test_support::click(cx, "launcher-model-option-Claude-sonnet");
     assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Claude));
@@ -4528,7 +4528,9 @@ pub(super) fn texts_under(cx: &mut VisualTestContext, id: &str) -> Vec<gpui::Dri
 /// badge's word, while the Antigravity chip is named and painted plainly; no callout is drawn before an agent is
 /// chosen. After a click on the Antigravity (Farhelm) chip, `launcher-experimental-note` is drawn as a note (never an
 /// alert), named by the callout's words, which name no agent; it is not focusable; it sits below the chip and above the
-/// model field and the prompt row. Choosing Antigravity takes the callout away, and the Antigravity (Farhelm) chip's
+/// model field and the prompt row. The note beside the prompt's label says that the prompt is sent once as the first
+/// message to Antigravity (Farhelm), on screen and in its accessible name (R-W7G0Z), without putting "'s" after a name
+/// that ends with a parenthesis. Choosing Antigravity takes the callout away, and the Antigravity (Farhelm) chip's
 /// hover help ends with the sentence that explains its badge.
 #[gpui::test]
 fn an_experimental_agent_is_badged_and_warned_right_under_the_agent_choices(
@@ -4595,6 +4597,16 @@ fn an_experimental_agent_is_badged_and_warned_right_under_the_agent_choices(
         "the callout is above the model and the prompt: {:?} {model:?} {prompt:?}",
         callout.bounds
     );
+    // The note's element id is its own words, so finding the node by them also proves which words it carries.
+    let prompt_note = "sent once as the first message to Antigravity (Farhelm)";
+    assert_eq!(name_of(cx, prompt_note).as_deref(), Some(prompt_note));
+    assert!(
+        painted_under(cx, prompt_note)
+            .iter()
+            .any(|text| text.contains(prompt_note)),
+        "the note is painted: {:?}",
+        painted_under(cx, prompt_note)
+    );
 
     test_support::click(cx, "launcher-harness-Antigravity");
     assert!(
@@ -4619,8 +4631,9 @@ fn an_experimental_agent_is_badged_and_warned_right_under_the_agent_choices(
 ///
 /// Specified: with Antigravity (Farhelm) chosen and a catalog offering the Antigravity model `gemini-4-neon`, opening
 /// the model list and choosing "Show every harness's models" draws the row
-/// `launcher-model-option-Antigravity (Farhelm)-gemini-4-neon`, named with " · Experimental" at the end, painting the
-/// whole badge, and with hover help that ends with the sentence explaining it.
+/// `launcher-model-option-Antigravity (Farhelm)-gemini-4-neon`, named "gemini-4-neon · Antigravity (Farhelm) ·
+/// Experimental" (the agent's name, which ends with a parenthesis, is not put inside another pair), painting the whole
+/// badge, and with hover help that ends with the sentence explaining it.
 #[gpui::test]
 fn an_experimental_agents_model_list_rows_are_badged(cx: &mut TestAppContext) {
     let mut launch = LaunchDraft::new(Some(1), "~".into(), None);
@@ -4636,12 +4649,10 @@ fn an_experimental_agents_model_list_rows_are_badged(cx: &mut TestAppContext) {
     click_in_body(cx, "launcher-model");
     test_support::click(cx, "launcher-model-show-all");
     let row = "launcher-model-option-Antigravity (Farhelm)-gemini-4-neon";
-    let name = name_of(cx, row);
-    assert!(
-        name.as_deref().is_some_and(
-            |name| name.contains("Antigravity (Farhelm)") && name.ends_with(" · Experimental")
-        ),
-        "the row names its agent and the badge: {name:?}"
+    assert_eq!(
+        name_of(cx, row).as_deref(),
+        Some("gemini-4-neon · Antigravity (Farhelm) · Experimental"),
+        "the row names its agent and the badge"
     );
     assert!(
         shows_badge(cx, row),

@@ -195,7 +195,7 @@ fn model_search_draws_the_older_group_and_selects_with_enter(cx: &mut TestAppCon
     assert!(results_shown(cx));
     assert_eq!(
         option_name(cx, 0).as_deref(),
-        Some("Model: sol-current (Codex)")
+        Some("Model: sol-current · Codex")
     );
     assert_eq!(
         name_of(cx, "launcher-search-group-Older models").as_deref(),
@@ -203,7 +203,7 @@ fn model_search_draws_the_older_group_and_selects_with_enter(cx: &mut TestAppCon
     );
     assert_eq!(
         option_name(cx, 1).as_deref(),
-        Some("Model: sol-old (Codex)")
+        Some("Model: sol-old · Codex")
     );
 
     keys(cx, "down enter");
@@ -1756,7 +1756,7 @@ fn a_tl_row_that_escalates_raises_the_banner(cx: &mut TestAppContext) {
     );
     assert_eq!(
         super::escalation_tests::banner(cx).as_deref(),
-        Some("Permissions changed: Guarded → YOLO (OpenCode doesn't support Guarded).")
+        Some("Permissions changed: Guarded → YOLO - OpenCode doesn't support Guarded.")
     );
     assert_eq!(
         name_of(cx, "launcher-provenance-label").as_deref(),
@@ -2673,8 +2673,8 @@ fn an_experimental_agents_models_are_badged_wide_and_narrow(cx: &mut TestAppCont
 /// Antigravity models whose IDs share a prefix of more than a hundred characters and end in `alpha` and `beta`, and a
 /// past Antigravity (Farhelm) launch with the same prefix ending in `gamma`: typing `gemini` lists the two catalog
 /// models, and typing on to the past launch's whole ID lists it; each result's words run past one line (the premise:
-/// otherwise a tail cut would not show), and each paints a text line holding its whole ID and one holding its agent
-/// suffix ("Antigravity (Farhelm)", plus "past launch" for `gamma`), both unclipped, along with the whole badge.
+/// otherwise a tail cut would not show), and each paints a text line holding its whole ID and one holding
+/// "Antigravity (Farhelm)", plus one holding "past launch" for `gamma`, all unclipped, along with the whole badge.
 #[test]
 fn long_experimental_model_ids_stay_whole_in_the_narrow_results() {
     use super::recents_view_tests::{chosen, history, launched};
@@ -2713,20 +2713,22 @@ fn long_experimental_model_ids_stay_whole_in_the_narrow_results() {
             "the premise: the command field has focus"
         );
         // Three results this tall overflow the popover's height, so the past launch is checked on a query of its own:
-        // extending `gemini` to its whole ID lists it alone, instead of scrolled partly out of view.
+        // extending `gemini` to its whole ID lists it alone, instead of scrolled partly out of view. Its suffix is
+        // checked part by part, since a line may wrap between the agent and "past launch".
+        let agent = "Antigravity (Farhelm)";
         let passes = [
             (
                 "gemini",
-                vec![
-                    (&ids[0], "Antigravity (Farhelm)"),
-                    (&ids[1], "Antigravity (Farhelm)"),
-                ],
+                vec![(&ids[0], vec![agent]), (&ids[1], vec![agent])],
             ),
-            (&past["gemini".len()..], vec![(&past, "past launch")]),
+            (
+                &past["gemini".len()..],
+                vec![(&past, vec![agent, "past launch"])],
+            ),
         ];
         for (typed, cases) in passes {
             type_in(cx, typed);
-            for (id, suffix) in cases {
+            for (id, suffixes) in cases {
                 let (row, _) = result_starting(cx, &format!("Model: {id}"))
                     .unwrap_or_else(|| panic!("{id} is listed"));
                 assert!(
@@ -2736,9 +2738,11 @@ fn long_experimental_model_ids_stay_whole_in_the_narrow_results() {
                 );
                 assert!(
                     paints_words_whole(cx, &row, id)
-                        && paints_words_whole(cx, &row, suffix)
+                        && suffixes
+                            .iter()
+                            .all(|suffix| paints_words_whole(cx, &row, suffix))
                         && shows_badge(cx, &row),
-                    "{id} paints its whole ID, {suffix} and badge: {:?}",
+                    "{id} paints its whole ID, {suffixes:?} and badge: {:?}",
                     super::view_tests::painted_under(cx, &row)
                 );
             }

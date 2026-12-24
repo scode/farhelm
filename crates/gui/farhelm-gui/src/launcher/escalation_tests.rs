@@ -18,7 +18,7 @@ use crate::test_support::{self, keys, settle};
 
 /// The banner's words for an explicit Guarded moved to OpenCode, which runs only in YOLO.
 const OPENCODE_FROM_GUARDED: &str =
-    "Permissions changed: Guarded → YOLO (OpenCode doesn't support Guarded).";
+    "Permissions changed: Guarded → YOLO - OpenCode doesn't support Guarded.";
 
 /// Type `text` into the focused field as one input, and let it settle.
 fn type_in(cx: &mut VisualTestContext, text: &str) {
@@ -210,7 +210,7 @@ fn a_cross_agent_model_pick_shows_the_escalation_banner(cx: &mut TestAppContext)
     assert_eq!(draft(cx).agent.model.as_deref(), Some("pi-warning-model"));
     assert_eq!(
         banner(cx).as_deref(),
-        Some("Permissions changed: Guarded → YOLO (Pi doesn't support Guarded).")
+        Some("Permissions changed: Guarded → YOLO - Pi doesn't support Guarded.")
     );
     test_support::click(cx, "launcher-escalation-undo");
     assert_eq!(draft(cx), before);
