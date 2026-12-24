@@ -52,7 +52,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   Keep an old conversation that is replayed on resume exempt. Leave updates about tools Farhelm never saw start, and
   updates sent in the form of a request, as they are. The go-ahead assumes that the fix is as small as the product
   council judged it to be, so come back if it isn't. It doesn't wait for the redesign in
-  `efforts/direct-agent-slash-and-clear.md`. From plan `lost-tool-details`.
+  `efforts/direct-agent-slash-and-clear.md`. From plan `lost-tool-details`. Plan:
+  `plans/queue/clear-start-lost-details.md`.
 
 - **Explain why a permission request can't be answered yet.** While a Farhelm approval dialog is open, an Antigravity
   (Farhelm) permission request takes no answer, but nothing says why, and `y` types into the prompt. Where the line of
@@ -61,15 +62,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   keeping each option's own name. Also keep the buttons dimmed and the answer keys hidden until the 0.4-second pause is
   over, whenever a request appears or can be answered again, as Farhelm's own approval dialogs already do for their
   pause. Look at the result to make sure that new requests don't feel sluggish. From plan
-  `approval-cards-cover-ask-bar`.
-
-- **Always warn when a message from the agent was lost.** Farhelm warns about the first three lines it can't use from an
-  Antigravity (Farhelm) agent and then stays silent for as long as the agent runs. Harmless stray text counts toward the
-  three, so part of an answer can later go missing without a word. Show the warning at least once in every turn that
-  lost a line that may have been a message, however many came before. Keep the limit of three for stray text, and leave
-  the work row, the tool calls and the status line as they are. Do it together with
-  `review_feedback_queue/trailing-broken-line-permission-request-unanswered.md` (a damaged permission request leaves the
-  agent waiting until the user cancels), which changes the same code. From plan `direct-agent-compact-work-groups`.
+  `approval-cards-cover-ask-bar`. Plan: `plans/queue/permission-request-blocked-reason.md`.
 
 ## Plan follow-ups
 
@@ -80,7 +73,8 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   launcher search model rows, multi-agent launcher model rows, the permission-change notice when switching agents, the
   template editor's unsupported mark, and the launcher prompt note). Reword all five cleanly across every agent—for
   example using `·` separators (`"Model: gemini-… · Antigravity (Farhelm) · past launch"`), a dash in the permissions
-  notice, and `"sent once as the first message to Antigravity (Farhelm)"`. From plan `rename-antigravity-farhelm`.
+  notice, and `"sent once as the first message to Antigravity (Farhelm)"`. From plan `rename-antigravity-farhelm`. Plan:
+  `plans/queue/agent-name-parentheses.md`.
 
 - **Close remaining configuration-import generation-guard gaps on Add sandbox offers, recipe Delete, and custom-agent
   launches.** Three small gaps remain outside the recipe-build import counter: an Add host sandbox offer can outlive a
@@ -89,7 +83,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   passed its initial check right before an import commits can delete an imported recipe of the same name, and launching
   a custom agent in a new sandbox or container reads the custom agent definition just before recording the import
   counter. Close these together (settling whether open Add sandbox offers should be discarded on import). From plan
-  `config-import-recipe-build-generation`.
+  `config-import-recipe-build-generation`. Plan: `plans/queue/config-import-remaining-guards.md`.
 
 - **Adjust the refusal message when a link click arrives before its preview was shown whole.** Clicking a link whose
   destination preview was covered by an approval card or clicked a frame too early currently shows
@@ -97,14 +91,14 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   does not help when an overlay covered the preview or the click was simply too early; hovering again is enough. Give
   the covered or too-early case wording that does not tell the user to enlarge the window, while keeping the
   enlarge-window advice when the window really is too small to fit the preview. From plan
-  `tunnel-hint-covered-presentation-wait`.
+  `tunnel-hint-covered-presentation-wait`. Plan: `plans/queue/link-preview-refusal-advice.md`.
 
 - **Put the additional-prompt count before the quoted prompt in two-line returned-prompt notes.** In the direct-agent
   Restart note and the notes for prompts that could not return to the editor because the user was already typing, the
   quoted first line currently precedes the count of additional prompts saved to prompt history, and two-line truncation
   can hide the count completely when the first line is long. Reorder those notes so the count appears before the quoted
   prompt (and consider counting all dropped in-flight prompts when a direct agent exits, matching the Restart note).
-  From plan `direct-agent-prompt-ids`.
+  From plan `direct-agent-prompt-ids`. Plan: `plans/queue/returned-prompt-count-first.md`.
 
 - **Fail a guarded `/clear` on lost output even before the model/effort request is sent.** After a guarded direct-agent
   `/clear` opens a new conversation and confirms guarded mode, losing agent output in the split second before Farhelm
@@ -112,13 +106,13 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   because `R-BWGME` exempts an unsent setup request. An unsolicited notice in the lost output that the agent left
   guarded mode would then be missed. Fail the session unconditionally on any lost output after the new conversation
   opens in a guarded `/clear` (dropping waiting prompts with a warning, matching the rest of `/clear`) and update
-  `R-BWGME` and `R-3CZP5`. From plan `guarded-clear-gap-fail-closed`.
+  `R-BWGME` and `R-3CZP5`. From plan `guarded-clear-gap-fail-closed`. Plan: `plans/queue/guarded-clear-any-loss.md`.
 
 - **Wave 3: session launcher polish.** Remove the permanent `tl sbx ssh keys add` registration command block from the
   session launcher in favor of a Settings/setup link (preserving the registration-failure remedy), restore
   `Save as template` in the launcher footer for sandbox launches saving `(recipe, place)`, and surface Tensorlake
   sandboxes in the session launcher before setup is complete. From plan `recipe-maintenance`. Effort:
-  `efforts/disposable-environments-and-tensorlake-v1.md`.
+  `efforts/disposable-environments-and-tensorlake-v1.md`. Plan: `plans/queue/sandbox-launcher-polish.md`.
 
 - **Wave 3: provider-neutral template placement, CLI defaults, and latent launch cleanup.** Replace binary
   `container_hosts` vs. `TensorlakeAccount` placement in templates (`apply_template`),
@@ -126,6 +120,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   agent-requested hosts so the CLI changes once), and clean up the remaining latent admission/launch leaks
   (`ProviderHandle::preflight_agent_launch`, `remove_host_for_agent` wording, and `probe_owned`'s synthetic-destination
   / copied-state guard). From plan `recipe-maintenance`. Effort: `efforts/disposable-environments-and-tensorlake-v1.md`.
+  Plan: `plans/queue/sandbox-template-places.md`.
 
 - **Migrate Antigravity (ACP) system instructions to standard ACP `systemPrompt` once Antigravity supports it.** Gated
   on Antigravity advertising standard `sessionCapabilities.systemPrompt` append support. Keep sending
@@ -163,6 +158,17 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     Antigravity's private on-disk session files/inbox to confirm no pending tools or unread wake messages, detaching
     background commands while pinning the `agy` process, and four overlapping watchdogs (3 s / 10 s / 2 min / 15 min /
     30 min) — and still has residual parallel-wake races, private disk-format fragility, and stuck-running bugs.
+
+- **Keep prompts an Antigravity (Farhelm) agent never got, on the host.** When the agent ends, fails or loses its
+  session, the prompts it had not received are lost: those waiting in the host's queue get a warning that quotes only
+  their start, and those the app was still sending are at most counted. Have the host keep the full text with the
+  session, so that Up brings all of them back after a Restart, also after switching sessions or closing the app. Never
+  resend them on their own, don't bring back prompts that were delivered, taken back or discarded by `/clear`, and say
+  how many files to attach again. Don't keep the text in the chat view instead: the maintainer rejected that on
+  2026-12-23 (`product-council/decisions/2026-12-23-unsent-messages-when-agent-exits.md`). Settle in planning what
+  happens to a prompt that never reached the host because the connection was down. Also queued in
+  `review_feedback_queue/trailing-closed-run-discards-later-in-flight-prompts.md`. From plan
+  `returned-prompt-count-first`.
 
 ## Near term
 
