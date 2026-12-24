@@ -7,7 +7,8 @@ machine, one tooling run per checkout) are in the root `INTERNALS.md` (R-JZ3D1, 
 
 - R-Z9TZJ: The agent-screen capture tool skips author-name parts shorter than three characters, with a manual read of
   the diff as backstop.
-- R-ZF3K2: The README and docs media stacks run the bare `farhelm supervisor run`, so they test what ships.
+- R-ZF3K2: The README and docs media stacks run the bare `farhelm supervisor run`, so they test what ships, except that
+  headless Linux runs turn systemd scopes off.
 - R-MCPW6: Desktop smoke stops terminal and agent hosts via `farhelm internal stop-terminal-hosts` on state dirs with
   `hosts`/`agents` and keeps the run dir on timeout or nonzero exit (remote waits for supervisor exit; local runs even
   if supervisor survived; detail).
@@ -28,7 +29,8 @@ enforced_by: review
 
 The README and docs media stacks (screenshot and video capture: `scripts/readme-screenshot.sh`,
 `scripts/docs-screenshots.sh`, `scripts/readme-video.sh`) start their supervisors as the bare `farhelm supervisor run`,
-so they exercise what ships.
+so they exercise what ships. A headless Linux run has a private session bus with no user manager, so it uses the scope
+opt-out (R-S4XJZ).
 
 enforced_by: review
 

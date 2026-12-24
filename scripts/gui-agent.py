@@ -2276,10 +2276,9 @@ def start_mutter(
 
     `dbus-run-session` gives Mutter a bus no desktop shares, and the bus address is read from Mutter's own environment
     because dbus-run-session does not print it. Under that bus the supervisor cannot reach the user's systemd manager,
-    so its sessions start without a transient scope (the supervisor's ordinary fallback). Mutter keeps this bus also
-    in a user-session run, where only the app gets the caller's: Mutter registers its service names
-    (`org.gnome.Mutter.DisplayConfig` and others) on the bus it runs on, and on the caller's it would compete with a
-    desktop session's own compositor for them.
+    so `run_env` turns its scopes off (NO_SCOPES_ENV). Mutter keeps this bus also in a user-session run, where only
+    the app gets the caller's: Mutter registers its service names (`org.gnome.Mutter.DisplayConfig` and others) on the
+    bus it runs on, and on the caller's it would compete with a desktop session's own compositor for them.
 
     Mutter takes its integer output scale from org.gnome.desktop.interface. Give only this process tree a private
     GSettings keyfile and config directory, so the scale and monitor layout cannot come from the user's desktop.
@@ -2446,6 +2445,12 @@ def wait_for_statuses(
     poll("every seeded session to reach its status", settled, timeout, interval)
 
 
+# Makes a debug-build supervisor run its sessions without systemd scopes (`scopes_turned_off_for_tests` in
+# crates/farhelm/src/main.rs), which an ordinary Linux run needs: on its private session bus no supervisor can reach a
+# user manager.
+NO_SCOPES_ENV = "FARHELM_TEST_NO_SCOPES"
+
+
 def run_env(
     run: Path, record: dict, base: dict[str, str] | None = None, platform: str = sys.platform
 ) -> dict[str, str]:
@@ -2454,11 +2459,17 @@ def run_env(
 
     That is `bridge_env` over the caller's environment (`base`, `os.environ` by default), and in a staged run (the
     record holds `staging`) over `staged_env` of it, so the private HOME and PATH reach all of them. The runtime
-    directory, display and bus are the run's own, or the caller's in a user-session run (`session_vars`)."""
+    directory, display and bus are the run's own, or the caller's in a user-session run (`session_vars`).
+
+    On Linux every run but a user-session one also gets NO_SCOPES_ENV. A user-session run reaches the caller's user
+    manager, so its supervisor behaves as a shipped one, and a Mac has no scopes to turn off."""
     base = dict(os.environ) if base is None else base
     if record.get("staging"):
         base = staged_env(base, record["staging"])
-    return bridge_env(base, run, *session_vars(record), platform=platform)
+    env = bridge_env(base, run, *session_vars(record), platform=platform)
+    if platform.startswith("linux") and not record.get("user_session"):
+        env[NO_SCOPES_ENV] = "1"
+    return env
 
 
 def cli(run: Path, record: dict, args: list[str], capture: bool = False) -> subprocess.CompletedProcess:

@@ -47,6 +47,8 @@ helm and the supervisor run are all subcommands of it. The agent CLI's promises 
 - R-AT403: `farhelm internal build-info` exits 0 and writes exactly two `key=value` lines with no spaces
   (`version=<version>` matching `farhelm --version`, then `release-build=yes` for a build carrying the release mark
   (R-DT3KE), else `release-build=no`), compared byte for byte by release validation before signing (R-Q0D7T).
+- R-S4XJZ: `farhelm supervisor run` can be told to run Linux sessions without systemd scopes only in a build with debug
+  assertions; release, `dist` and devbuild binaries do not contain the switch.
 
 **The stdio proxy**
 
@@ -92,6 +94,14 @@ those bytes exactly (R-Q0D7T), so a change to the format updates that check in t
 
 enforced_by: test:crates/farhelm/src/main.rs::build_info_renders_a_marked_build_exactly,
 test:crates/farhelm/tests/build_info_cli.rs::build_info_reports_an_unmarked_test_build, review
+
+### R-S4XJZ: The scope opt-out never ships
+
+It exists for test harnesses whose supervisor cannot reach a user manager, such as the headless GUI runs on a private
+session bus. A supervisor using it behaves as on a platform without scopes and says so in its log.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_startup_scope_opt_out_turns_scopes_off,
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::the_scope_opt_out_reaches_a_real_supervisor_process, review
 
 ### R-H2BKR: The connected marker
 

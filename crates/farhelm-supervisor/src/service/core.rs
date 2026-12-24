@@ -5988,6 +5988,16 @@ pub struct SupervisorStartup {
     /// variable would also be one more thing a systemd unit could inherit
     /// by accident.
     pub boot_id_file: Option<PathBuf>,
+    /// Run sessions the way a platform without systemd scopes does, for a
+    /// test harness whose supervisor cannot reach a user manager (a headless
+    /// GUI run on a private session bus) or whose tests say nothing about
+    /// scopes.
+    ///
+    /// `farhelm supervisor run` can only set it in a build with debug
+    /// assertions, from `FARHELM_TEST_NO_SCOPES` (R-S4XJZ). This crate must
+    /// never read that variable itself: its own unit tests build supervisors
+    /// too, and a shell inside a headless GUI run has the variable set.
+    pub without_scopes: bool,
 }
 
 /// Remove a socket left by a supervisor that no longer holds the state-dir
@@ -6557,6 +6567,7 @@ impl Supervisor {
                 agent_instructions: crate::agent_kind::AgentInstructions::default(),
                 session_start_path: None,
                 boot_id_file: None,
+                without_scopes: false,
             },
         )
         .await
@@ -6588,6 +6599,7 @@ impl Supervisor {
             agent_instructions,
             session_start_path,
             boot_id_file,
+            without_scopes,
         } = startup;
         let exe = std::env::current_exe().context("resolving own binary path")?;
         let defaults = SupervisorSeams::default();
@@ -6600,6 +6612,18 @@ impl Supervisor {
             Some(path) => Arc::new(move || read_boot_id_from(&path)),
             None => defaults.boot_id.clone(),
         };
+        let scopes = if without_scopes {
+            // A warning because this supervisor's cleanup is weaker than a
+            // shipped one's, which whoever reads its log has to know. It does
+            // not name the variable, so that a shipped binary, which holds
+            // this text too, can be searched for the name (R-S4XJZ).
+            tracing::warn!(
+                "running sessions without systemd scopes, as asked; this is for test harnesses only"
+            );
+            Arc::new(crate::scope::ScopeManager::disabled())
+        } else {
+            defaults.scopes.clone()
+        };
         Self::new_claiming(
             state_dir,
             exe,
@@ -6609,6 +6633,7 @@ impl Supervisor {
                 agent_instructions,
                 session_start_path,
                 boot_id,
+                scopes,
                 state_dir_claim_wait: STATE_DIR_CLAIM_WAIT,
                 ..defaults
             },
@@ -28899,6 +28924,7 @@ exit 1
                 agent_instructions: crate::agent_kind::AgentInstructions::default(),
                 boot_id_file: None,
                 session_start_path: None,
+                without_scopes: false,
             },
         )
         .await
@@ -35949,6 +35975,7 @@ exit 1
             agent_instructions: crate::agent_kind::AgentInstructions::default(),
             boot_id_file: None,
             session_start_path: None,
+            without_scopes: false,
         };
         let argv = vec!["claude".to_string()];
 
@@ -36007,6 +36034,7 @@ exit 1
             agent_instructions,
             boot_id_file: None,
             session_start_path: None,
+            without_scopes: false,
         };
         let argv = vec!["claude".to_string()];
 
@@ -36045,6 +36073,41 @@ exit 1
         );
     }
 
+    /// A supervisor started with the test harnesses' scope opt-out behaves
+    /// as on a platform without scopes, and one started without it keeps the
+    /// platform's own scope manager (R-S4XJZ).
+    ///
+    /// Why: the headless GUI runs rely on the opt-out, since their
+    /// supervisor cannot reach a user manager. The second half matters as
+    /// much: a constructor that turned scopes off for everyone would leave an
+    /// installed supervisor with the weaker cleanup and nothing to show it.
+    /// The value is set on the startup struct, never through this process's
+    /// environment.
+    #[farhelm_testtrace::test]
+    async fn a_startup_scope_opt_out_turns_scopes_off() {
+        let state = StateDir::new();
+        let startup = |without_scopes| SupervisorStartup {
+            agent_hooks: crate::agent_kind::AgentHooks::default(),
+            agent_instructions: crate::agent_kind::AgentInstructions::default(),
+            boot_id_file: None,
+            session_start_path: None,
+            without_scopes,
+        };
+        let opted_out = Supervisor::new_for_startup(state.path(), startup(true))
+            .await
+            .expect("supervisor");
+        assert!(opted_out.seams.scopes.is_disabled());
+        drop(opted_out);
+
+        let shipped = Supervisor::new_for_startup(state.path(), startup(false))
+            .await
+            .expect("supervisor");
+        // Only Linux has scopes to keep.
+        if cfg!(target_os = "linux") {
+            assert!(!shipped.seams.scopes.is_disabled());
+        }
+    }
+
     /// The test-only boot-id file a supervisor was STARTED with is what its
     /// reboot classifier reads — and it is re-read at every construction.
     ///
@@ -36069,6 +36132,7 @@ exit 1
             agent_instructions: crate::agent_kind::AgentInstructions::default(),
             boot_id_file: Some(boot_file.clone()),
             session_start_path: None,
+            without_scopes: false,
         };
 
         std::fs::write(&boot_file, "boot-first\n").expect("write boot id");

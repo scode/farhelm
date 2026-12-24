@@ -5287,6 +5287,62 @@ async fn without_a_user_manager_a_launch_records_the_fallback_and_stops_like_m2(
     wait_until_pid_gone(daemon_pid, 15).await;
 }
 
+/// `FARHELM_TEST_NO_SCOPES=1` on a real `farhelm supervisor run` makes it
+/// launch without a scope where the same launch otherwise gets one, and only
+/// in a build with debug assertions (R-S4XJZ).
+///
+/// Why: the variable is read in the command line's own arm, which every test
+/// that builds a `SupervisorStartup` in Rust skips. If the read or its
+/// hand-over broke, a harness on a private session bus would go back to
+/// asking for a user manager it cannot reach. Specified, on a host with a
+/// usable manager only (elsewhere both launches are unscoped and the test
+/// proves nothing): the launch by a debug supervisor given the variable
+/// records no scope, and the launch by one without it does. An optimized
+/// run of this test starts an optimized supervisor, which must give both
+/// launches a scope.
+///
+/// Each supervisor asks the manager for itself, so one that goes silent
+/// after this test's own check also leaves a launch without a scope.
+#[farhelm_testtrace::test]
+async fn the_scope_opt_out_reaches_a_real_supervisor_process() {
+    let _slot = SLOTS.acquire().await.expect("semaphore is never closed");
+    if probed_scope_manager("the_scope_opt_out_reaches_a_real_supervisor_process")
+        .await
+        .is_none()
+    {
+        return;
+    }
+    for (value, scoped) in [("1", !cfg!(debug_assertions)), ("0", true)] {
+        let supervisor =
+            supervisor_process_with_env([("FARHELM_TEST_NO_SCOPES", value.into())]).await;
+        wait_for_supervisor_ready(supervisor.state.path()).await;
+        let stream = farhelm_supervisor::service::connect(supervisor.state.path())
+            .await
+            .expect("dial the real supervisor's socket");
+        let (r, w) = tokio::io::split(stream);
+        let client = SupervisorClient::start(r, w).await.expect("handshake");
+        let work = farhelm_teststate::tempdir().unwrap();
+        let session = client
+            .create_session(
+                &work.path().to_string_lossy(),
+                &fixture_cmd("fake-agent"),
+                None,
+                80,
+                24,
+            )
+            .await
+            .expect("create");
+        let scope = stored_launch_scope(supervisor.state.path(), &session.id).await;
+        assert_eq!(
+            scope.is_some(),
+            scoped,
+            "FARHELM_TEST_NO_SCOPES={value}: the launch recorded {scope:?}. If a scope is \
+             missing, the supervisor's own check of the user manager may have failed"
+        );
+        client.delete_session(&session.id).await.expect("delete");
+    }
+}
+
 /// Read one session's recorded cgroup SELECTION straight out of SQLite,
 /// together with the unit name that selection derives.
 ///

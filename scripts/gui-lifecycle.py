@@ -291,7 +291,7 @@ def launch_aside(state_dir: Path, drop: tuple[str, ...] = (), extra: dict | None
     run's environment without the variables in `drop`, plus `extra`. The environment is built for the child alone;
     this process's own is never changed."""
     run = record()
-    env = gui_agent.bridge_env(dict(os.environ), RUN, run["runtime"], run["display"], run["dbus"])
+    env = gui_agent.run_env(RUN, run)
     for name in drop:
         env.pop(name, None)
     env.update({"FARHELM_DESKTOP_STATE_DIR": str(state_dir), "FARHELM_DESKTOP_FARHELM": run["binaries"]["farhelm"]})

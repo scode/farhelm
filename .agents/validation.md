@@ -844,31 +844,32 @@ systemd or SSH substrate ran.
   and lavapipe; the run's state directory and supervisor program, the window size, appearance and payload directory a
   run asks for, and the start dialogs off unless it asks for them), a `--user-session` run (the caller's runtime
   directory and bus reaching the app and nothing else of the caller's, refused on a Mac, without them or in a staged
-  run, and `stop` recording only the local host's sessions and containers from the run's helm and removing only those
-  and their exact units, against stand-in `podman` and `systemctl`), the payload directory's checks (absolute, and an
-  existing directory), the seeding requests (a `--fleet` kind's replay shape, its transcript fitting a narrow terminal,
-  and only the waiting kind declaring an agent type; the `spawner` kind's spawn script by its bare name, and the local
-  host's YOLO setting it turns on), a `--scenario` run (the scenario's checks and refusals, its pins file with each
-  host's staged history, folders, trash and file checks, the `~` directories it creates in the staged home, the create
-  requests and replay scripts it makes, and against a stand-in helm the open session created first and the status and
-  shield checks), a scenario `capture` (the transcript's readiness line, the pointer parked only clear of hover and
-  tooltip reactions, the leak check refusing machine paths anywhere and the account's ssh spelling and the hostname only
-  where drawn, the size check quoting the window's points and scale, and against a stand-in bridge the order of park,
-  focus click, park and shot, refusing failed checks, and `--keep-focus` retaining the parks and leak probes without a
-  click or transcript wait, and `--park` hovering its named id without searching and naming a refused target, and a
-  failed automatic park naming the reacting elements and hover refusals with bounded output), a capture's settling,
-  which leaves the terminal's contents out of what must stop changing, the wait for a fleet's statuses,
-  `terminal-text --wait` asking again until its text shows, a helm reply without a body read as none, that a recorded
-  pid whose start time no longer matches is never signalled (from /proc on Linux, `ps` on macOS, in the C locale and
-  UTC), and the `--lock` rules: held until the holder is stopped, kept by `stop` while part of the run may still be
-  running, given up by a holder whose `start` was killed while it waited, and a lock path that cannot be opened failing
-  at once), and on Linux the private scaling keyfile and cleanup of a compositor that fails to start. Seconds; builds
-  nothing and starts no app (the sshd tests start a private sshd on 127.0.0.1); runs on Linux and macOS. The harness
-  itself is a tool, not a gate: an end-to-end run (`start`, then `stop`) builds the app and needs `mutter`,
-  `dbus-run-session` and lavapipe on Linux, or a logged-in GUI session of the same user on a Mac. Run the tests when the
-  script changes, and an end-to-end run when the script, the bridge's wiring in `farhelm-gui` or `farhelm-desktop`, or
-  the app's startup changes. Rejected images stay in the run directory under unique names that later captures cannot
-  overwrite. The scenario tests check that staged history accepts Grok Build and refuses Cursor and old Grok.
+  run, the supervisor's systemd scopes turned off in every other Linux run and only there, and `stop` recording only the
+  local host's sessions and containers from the run's helm and removing only those and their exact units, against
+  stand-in `podman` and `systemctl`), the payload directory's checks (absolute, and an existing directory), the seeding
+  requests (a `--fleet` kind's replay shape, its transcript fitting a narrow terminal, and only the waiting kind
+  declaring an agent type; the `spawner` kind's spawn script by its bare name, and the local host's YOLO setting it
+  turns on), a `--scenario` run (the scenario's checks and refusals, its pins file with each host's staged history,
+  folders, trash and file checks, the `~` directories it creates in the staged home, the create requests and replay
+  scripts it makes, and against a stand-in helm the open session created first and the status and shield checks), a
+  scenario `capture` (the transcript's readiness line, the pointer parked only clear of hover and tooltip reactions, the
+  leak check refusing machine paths anywhere and the account's ssh spelling and the hostname only where drawn, the size
+  check quoting the window's points and scale, and against a stand-in bridge the order of park, focus click, park and
+  shot, refusing failed checks, and `--keep-focus` retaining the parks and leak probes without a click or transcript
+  wait, and `--park` hovering its named id without searching and naming a refused target, and a failed automatic park
+  naming the reacting elements and hover refusals with bounded output), a capture's settling, which leaves the
+  terminal's contents out of what must stop changing, the wait for a fleet's statuses, `terminal-text --wait` asking
+  again until its text shows, a helm reply without a body read as none, that a recorded pid whose start time no longer
+  matches is never signalled (from /proc on Linux, `ps` on macOS, in the C locale and UTC), and the `--lock` rules: held
+  until the holder is stopped, kept by `stop` while part of the run may still be running, given up by a holder whose
+  `start` was killed while it waited, and a lock path that cannot be opened failing at once), and on Linux the private
+  scaling keyfile and cleanup of a compositor that fails to start. Seconds; builds nothing and starts no app (the sshd
+  tests start a private sshd on 127.0.0.1); runs on Linux and macOS. The harness itself is a tool, not a gate: an
+  end-to-end run (`start`, then `stop`) builds the app and needs `mutter`, `dbus-run-session` and lavapipe on Linux, or
+  a logged-in GUI session of the same user on a Mac. Run the tests when the script changes, and an end-to-end run when
+  the script, the bridge's wiring in `farhelm-gui` or `farhelm-desktop`, or the app's startup changes. Rejected images
+  stay in the run directory under unique names that later captures cannot overwrite. The scenario tests check that
+  staged history accepts Grok Build and refuses Cursor and old Grok.
 - `python3 -B scripts/test-gui-screenshot-batch.py` — the page `scripts/gui-screenshot-batch.py` builds to compare the
   GPUI app with the old app's reference pictures (`docs/gpui/screenshot-batch.md`): unported reference scenes say "not
   yet ported" and pictures the batch did not take say "not captured in this batch", mockups are labelled, a capture sits
