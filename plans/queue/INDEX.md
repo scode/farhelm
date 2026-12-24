@@ -2,7 +2,7 @@
 
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
-- [complete] `clear-start-lost-details.md` — Cancel permission requests with possibly outdated details during `/clear`, start and resume too, not only in a ready session.
+- [landing 06cc53] `clear-start-lost-details.md` — Cancel permission requests with possibly outdated details during `/clear`, start and resume too, not only in a ready session.
 - [in-flight 9432de] `permission-request-blocked-reason.md` — Say why a permission request can't be answered yet, and dim its answers until they work. (after `direct-agent-antigravity-questions.md`)
 - [complete] `agent-name-parentheses.md` — Reword the six launcher and template-editor messages that wrap an agent's name in parentheses or add `'s` to it.
 - [complete] `config-import-remaining-guards.md` — Refuse an Add sandbox answer, recipe Delete or custom-agent environment launch that began before a configuration import committed.
