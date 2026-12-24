@@ -18,7 +18,7 @@
 #   gui --out DIR [SUITE...]   sync, build the GPUI app there, and run `smoke` and/or `lifecycle` (both by default)
 #   run --out DIR -- CMD...    sync, then run CMD from the synced tree (a clippy, a narrow nextest selection)
 #   collect --out DIR ID       retrieve one finished run's evidence
-#   status                     show the checkout's lock holder and recent run summaries
+#   status                     show who is running (this checkout, or another one) and recent run summaries
 #   stop                       end the run holding the lock (interrupting this script does not end the remote run)
 #
 # Each run prints an invocation id. The driver stamps `<out>/invocation.txt` and clears the harness's old artifacts
@@ -27,7 +27,9 @@
 #
 # The worker keeps one tree per checkout name under `~/farhelm-test-worker/<checkout>/` with its own `target/`, so
 # builds stay incremental. An invocation stages its own tools and source and only installs the source under the tree
-# lock. Bootstrap has exclusive use of the worker while it changes prerequisites shared by every checkout.
+# lock. The worker takes one run at a time, whichever checkout it is for, and refuses another with status 75 and a
+# `the worker is busy` line. When disk is short, a run may remove idle checkouts' build output. Bootstrap has exclusive
+# use of the worker while it changes prerequisites shared by every checkout.
 set -uo pipefail
 
 die() {

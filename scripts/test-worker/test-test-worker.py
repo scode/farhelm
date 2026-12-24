@@ -77,6 +77,10 @@ printf '%s\\n' "${stage##*/}" >>"$HOME/bootstrap-entered"
 while [ -f "$HOME/hold-bootstrap" ] && [ ! -f "$HOME/release-bootstrap" ]; do
   sleep 0.02
 done
+if [ -f "$HOME/leave-child" ]; then
+  sleep 60 </dev/null >/dev/null 2>&1 &
+  echo "$!" >"$HOME/bootstrap-child"
+fi
 sha256sum "$0" | cut -d' ' -f1 >"$HOME/farhelm-test-worker/bootstrapped"
 """
 BLOCKING_RUN = """
@@ -117,6 +121,7 @@ DISK_STUBS = {
     # print nothing.
     "own": """#!/bin/bash
 own=0
+[ "${PWD##*/}" = src ] || { echo "size stub run outside a tree: $PWD" >&2; exit 1; }
 [ -d target ] && own=$FIXTURE_REST_GB
 [ -d target/debug/incremental ] && own=$((own + FIXTURE_INCREMENTAL_GB))
 [ -d vendor/crate/target ] && own=$((own + FIXTURE_VENDOR_GB))
@@ -126,6 +131,9 @@ echo "$own"
     "df": """#!/bin/bash
 [ -n "${FIXTURE_DF_BROKEN:-}" ] && exit 1
 own=$(own)
+for sibling in ../../*/src/target; do
+  [ -d "$sibling" ] && [ ! "$sibling" -ef target ] && own=$((own + FIXTURE_SIBLING_GB))
+done
 case "$*" in
 *avail*) printf "Avail\\n %sG\\n" "$((FIXTURE_DISK_GB - FIXTURE_OTHERS_GB - own))" ;;
 *used*) printf "Used\\n %sG\\n" "$((FIXTURE_OTHERS_GB + own))" ;;
@@ -145,20 +153,38 @@ class DiskGuardTest(unittest.TestCase):
     only when the room is still missing with this checkout's build output gone.
     """
 
-    def guard(self, *, incremental, rest, others, vendor=0, disk=135, df_broken=False):
+    def guard(self, *, incremental, rest, others, vendor=0, disk=135, df_broken=False, siblings=(), locked=(), stop=False):
         """Run keep_disk_free in a tree whose build output measures `incremental` + `rest` GB under target/ and `vendor`
         GB under a vendored crate's target/, on a `disk` GB file system that other workloads fill with `others` GB.
 
         Returns its output (with a final `status=N` line), the cargo commands it ran, and the paths left of the build
         output, relative to the tree (an empty list once it is all gone). A file outside the build output is placed in
-        the tree too, and every test checks that it survives."""
+        the tree too, and every test checks that it survives.
+
+        `siblings` names other checkouts on the worker, least recently used first, each with 40 GB of build output; the
+        guard is then told where the trees are, as the worker's runners do. Those in `locked` are held by a run. The
+        names of the siblings that kept their output are left in `self.kept`. With `stop`, the first `rm` of a
+        whole build output gets Stop's
+        TERM in the shell that runs it, and the caller ignores it, as the runners' trap has the same effect."""
         root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="fh-disk-guard.")))
         stubs = root / "bin"
         stubs.mkdir()
         for name, content in DISK_STUBS.items():
             (stubs / name).write_text(content)
             (stubs / name).chmod(0o700)
-        tree = root / "src"
+        tree = root / "worker/mine/src"
+        for age, name in enumerate(reversed(siblings), start=1):
+            other = root / "worker" / name
+            (other / "src/target/debug").mkdir(parents=True)
+            (other / "src/lib.rs").write_text("// source, never build output\n")
+            (other / "lock").touch()
+            (other / "out").mkdir()
+            os.utime(other / "out", (1_700_000_000 - age, 1_700_000_000 - age))
+            # The tree's own time runs the other way: only the evidence directory says when a checkout last ran.
+            os.utime(other, (1_600_000_000 + age, 1_600_000_000 + age))
+            if name in locked:
+                holder = self.enterContext((other / "lock").open())
+                fcntl.flock(holder, fcntl.LOCK_EX)
         (tree / "target/debug/incremental/crate-1").mkdir(parents=True)
         (tree / "target/debug/deps").mkdir(parents=True)
         (tree / "vendor/crate/target/debug").mkdir(parents=True)
@@ -175,14 +201,26 @@ class DiskGuardTest(unittest.TestCase):
             "FIXTURE_OTHERS_GB": str(others),
             "FIXTURE_DISK_GB": str(disk),
             "FIXTURE_LOG": str(log),
+            "FIXTURE_SIBLING_GB": "40",
         }
         if df_broken:
             env["FIXTURE_DF_BROKEN"] = "1"
-        script = f'. "{HARNESS / "remote" / "env.sh"}"; keep_disk_free; echo "status=$?"'
+        if stop:
+            (stubs / "rm").write_text(
+                '#!/bin/bash\n[[ -e "$HOME/stopped" || "$*" = *incremental* ]] || { : >"$HOME/stopped"; kill -TERM "$PPID"; exit 1; }\n'
+                'exec /bin/rm "$@"\n'
+            )
+            (stubs / "rm").chmod(0o700)
+        # A trap that runs a command, unlike an empty one, is not inherited by subshells: the runners' has that shape.
+        script = f'trap : TERM; . "{HARNESS / "remote" / "env.sh"}"; keep_disk_free {root / "worker" if siblings else ""}; echo "status=$?"'
         result = subprocess.run(
             ["bash", "-c", script], cwd=tree, env=env, capture_output=True, text=True, timeout=WAIT_SECONDS
         )
+        self.assertEqual((root / "stopped").exists(), stop, "premise: Stop arrives during a cleanup")
         self.assertTrue((tree / "vendor/crate/src/lib.rs").exists(), "only build output may ever be removed")
+        for name in siblings:
+            self.assertTrue((root / "worker" / name / "src/lib.rs").exists(), "only build output may ever be removed")
+        self.kept = [name for name in siblings if (root / "worker" / name / "src/target").exists()]
         left = sorted(
             str(p.relative_to(tree))
             for top in (tree / "target", tree / "vendor/crate/target")
@@ -247,6 +285,44 @@ class DiskGuardTest(unittest.TestCase):
         self.assertIn("status=1", out)
         self.assertEqual(left, [])
 
+    def test_idle_checkouts_give_up_their_output_before_this_one(self):
+        """Spec: a 30 GB tree beside two idle checkouts of 40 GB each leaves 25 GB free. Dropping the incremental caches
+        makes it 35; removing the least recently used checkout's output makes it 75, so the other checkout and this
+        tree's compiled dependencies stay. Why: with several checkouts taking turns, a run that only ever cleaned itself
+        would build cold every time, and with enough of them none could run at all."""
+        out, _, left = self.guard(incremental=10, rest=20, others=0, siblings=("z-old", "a-recent"))
+        self.assertEqual(self.kept, ["a-recent"])
+        self.assertIn("removed the build output of idle checkouts: z-old\n", out)
+        self.assertNotIn("in use", out)
+        self.assertIn("disk: 75 GB free; this checkout's build output is 20 GB", out)
+        self.assertIn("status=0", out)
+        self.assertIn("target/debug/deps", left)
+
+    def test_a_checkout_with_a_run_keeps_its_output(self):
+        """Spec: the same disk with the least recently used checkout locked by a run: it is passed over and the other one
+        is cleaned. Why: a checkout with an older version of the harness can still be building there, and removing a
+        running build's output would fail it."""
+        out, _, _ = self.guard(incremental=10, rest=20, others=0, siblings=("z-old", "a-recent"), locked=("z-old",))
+        self.assertEqual(self.kept, ["z-old"])
+        self.assertIn("idle checkouts: a-recent\n", out)
+        self.assertIn("left the build output of checkouts in use: z-old\n", out)
+        self.assertIn("status=0", out)
+
+    def test_stop_ends_the_reclaiming_of_other_checkouts(self):
+        """Spec: Stop's signal arrives while the first of three idle checkouts is being cleaned; the others keep their
+        output. Why: the signal ends only the subshell that cleans, and a loop that carried on would cost every other
+        checkout a cold build for a run nobody wants any more."""
+        out, _, _ = self.guard(incremental=0, rest=0, others=10, disk=135, siblings=("a", "b", "c"), stop=True)
+        self.assertEqual(self.kept, ["a", "b", "c"], out)
+
+    def test_a_tree_over_its_budget_cleans_only_itself(self):
+        """Spec: a tree over its own budget beside an idle one, on a disk short of room, removes its own output, which
+        frees enough by itself, and leaves the other alone. Why: cleaning both would turn one cold build into two."""
+        out, _, left = self.guard(incremental=5, rest=70, others=10, siblings=("old",))
+        self.assertEqual(self.kept, ["old"])
+        self.assertNotIn("idle checkouts", out)
+        self.assertEqual(left, [])
+
     def test_a_disk_reading_that_fails_removes_nothing(self):
         """Spec: when df prints nothing, the guard says the free space is unknown, removes nothing and lets the run
         proceed. Why: reading a failed df as zero free would wipe a healthy tree and blame other workloads."""
@@ -275,7 +351,12 @@ class WorkerTest(unittest.TestCase):
             self.executable(fake_bin / name, '#!/bin/bash\nprintf "%s\\n" "$0" >>"$FIXTURE_WORKER_HOME/unsafe"\nexit 99\n')
         # Every run checks the disk first (`keep_disk_free`); report ample room so these tests never depend on how full
         # the machine running them is, and so its cleanup (which would call the refused cargo above) never starts.
-        self.executable(fake_bin / "df", '#!/bin/bash\nprintf "Avail\\n 500G\\n"\n')
+        # A test that sets `short-disk` gets a disk that is short of room for as long as that directory exists.
+        self.executable(fake_bin / "df", """#!/bin/bash
+free=500
+[ -f "$HOME/short-disk" ] && [ -d "$(cat "$HOME/short-disk")" ] && free=10
+printf "Avail\\n %sG\\n" "$free"
+""")
         self.config = self.root / "test-worker.conf"
         self.config.write_text("destination=fixture-worker\n")
         self.env = {
@@ -424,6 +505,7 @@ class WorkerTest(unittest.TestCase):
         busy = self.run_to_exit(second, "run", "--out", out, "--", "false", expected=75)
         refused = self.invocation(busy)
         self.assertIn(active, busy)
+        self.assertIn("is in use by", busy, "this checkout's own run, not another's")
         self.assertNotEqual(active, refused)
         self.assertEqual(digest(*paths), before)
         self.assertFalse((tree / "stage" / refused).exists())
@@ -550,7 +632,8 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual({path.name for path in (tree / "out").iterdir()}, prior)
 
     def test_a_descendant_cannot_keep_a_worker_lease_after_its_run(self):
-        """A child that inherits descriptors must not keep setup locked after the command exits."""
+        """A child that inherits descriptors must not keep setup, or the next checkout's run, locked out after the
+        command exits."""
         first = self.fixture("first", "tree-a", "one")
         second = self.fixture("second", "tree-b", "two")
         pid_file = self.root / "descendant"
@@ -567,6 +650,7 @@ class WorkerTest(unittest.TestCase):
         os.kill(pid, 0)
         self.join(job, 0)
         self.run_to_exit(second, "bootstrap")
+        self.run_to_exit(second, "run", "--out", self.root / "next", "--", "true")
         os.kill(pid, 0)
 
     def test_copy_failure_preserves_worker_exit_and_allows_collection(self):
@@ -588,18 +672,109 @@ class WorkerTest(unittest.TestCase):
         self.assertIn("collected (exit 7)", (out / "invocation.txt").read_text())
         self.assertEqual((out / "console.log").read_text(), "retained\n")
 
-    def test_stop_releases_only_the_requested_checkout(self):
-        """Two checkouts can run together, and Stop targets the process group recorded for its checkout."""
+    def wait_for_free_worker(self):
+        def free():
+            with (self.worker / "run.lock").open("a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return False
+                return True
+
+        self.wait_for(free, "the run lock to be released")
+
+    def test_a_run_reclaims_an_idle_checkouts_build_output(self):
+        """The runner has to tell the disk guard where the other checkouts are, or a full disk stops every run. End to
+        end: with the disk short until an idle checkout's `target/` is gone, another checkout's run removes it, names it
+        in its summary and goes ahead. The idle checkout's sources stay."""
+        idle = self.fixture("first", "tree-a", "one")
+        self.run_to_exit(idle, "run", "--out", self.root / "warm", "--", "mkdir", "target")
+        output = self.worker / "tree-a/src/target"
+        self.assertTrue(output.is_dir(), "premise: the idle checkout has build output")
+        (self.home / "short-disk").write_text(str(output))
+        second = self.fixture("second", "tree-b", "two")
+        result = self.run_to_exit(second, "run", "--out", self.root / "short", "--", "cat", "payload")
+        self.assertIn("removed the build output of idle checkouts: tree-a", result)
+        self.assertIn("two", result)
+        self.assertFalse(output.exists())
+        self.assertTrue((self.worker / "tree-a/src/payload").is_file())
+
+    def test_a_checkout_being_reclaimed_is_told_the_worker_is_busy(self):
+        """While a run reclaims this checkout's output it holds this checkout's lock too. That is ordinary contention, so
+        both a new run and `status` must name the run that has the worker, not an unknown holder of this checkout, which
+        agents report to the maintainer as a fault."""
         first = self.fixture("first", "tree-a", "one")
         second = self.fixture("second", "tree-b", "two")
-        stopped, _, _ = self.blocked_run(first, "to-stop")
-        surviving, survivor, release = self.blocked_run(second, "to-keep")
-        self.assertIn("ended", self.run_to_exit(first, "stop"))
-        self.join(stopped, 143)
-        self.assertIn(survivor, self.run_to_exit(second, "status"))
-        self.assertIsNone(surviving[0].poll())
+        running, active, release = self.blocked_run(first, "running")
+        (self.worker / "tree-b").mkdir()
+        with (self.worker / "tree-b/lock").open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            refused = self.run_to_exit(second, "run", "--out", self.root / "refused", "--", "false", expected=75)
+            self.assertIn("the worker is busy with another checkout's run", refused)
+            self.assertIn(f"tree-a run {active}", refused)
+            self.assertIn(f"tree-a run {active}", self.run_to_exit(second, "status"))
         release.touch()
-        self.join(surviving, 0)
+        self.join(running, 0)
+
+    def test_a_killed_controller_does_not_free_the_worker_under_its_workload(self):
+        """The workload survives its controller, so the locks must too: another checkout let in would build beside it and
+        could remove its output."""
+        first = self.fixture("first", "tree-a", "one")
+        second = self.fixture("second", "tree-b", "two")
+        job, _, release = self.blocked_run(first, "orphan")
+        workload = int((self.root / "orphan.ready").read_text())
+        pid = workload
+        while b"--detached" not in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0"):
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rpartition(") ")[2].split()[1])
+            self.assertGreater(pid, 1, "premise: the workload descends from its controller")
+        os.kill(pid, signal.SIGKILL)
+        self.join(job, 137)
+        # A killed controller cannot clear its receipt, which this fixture's teardown waits for.
+        (self.worker / "tree-a/lock.id").unlink()
+        os.kill(workload, 0)
+        # The checkout's own lock matters too: it is the only one a run of an older version of the harness looks at.
+        with (self.worker / "tree-a/lock").open("a") as lock, self.assertRaises(BlockingIOError):
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        refused = self.run_to_exit(second, "run", "--out", self.root / "refused", "--", "false", expected=75)
+        self.assertIn("the worker is busy", refused)
+        release.touch()
+        self.wait_for_free_worker()
+        self.assertIn("two", self.run_to_exit(second, "run", "--out", self.root / "after", "--", "cat", "payload"))
+
+    def test_a_child_bootstrap_leaves_behind_does_not_keep_the_worker(self):
+        """Setup is started by the controller itself, with every lock open in it. A daemon a package install starts must
+        not keep the worker locked after the run."""
+        first = self.fixture("first", "tree-a", "one")
+        second = self.fixture("second", "tree-b", "two")
+        (self.home / "leave-child").touch()
+        self.run_to_exit(first, "run", "--out", self.root / "fresh", "--", "true")
+        pid = int((self.home / "bootstrap-child").read_text())
+        self.addCleanup(os.kill, pid, signal.SIGTERM)
+        (self.home / "leave-child").unlink()
+        self.run_to_exit(second, "run", "--out", self.root / "next", "--", "true")
+        self.run_to_exit(first, "bootstrap")
+        self.run_to_exit(first, "run", "--out", self.root / "again", "--", "true")
+        os.kill(pid, 0)
+
+    def test_only_one_checkout_runs_at_a_time(self):
+        """The worker suits one build, so while one checkout runs, another's run is refused at once with the holder's
+        name (its caller then tests elsewhere) and installs nothing. The refused checkout can see who is running, its
+        Stop does not reach the other's run, and it is admitted once that run ends."""
+        first = self.fixture("first", "tree-a", "one")
+        second = self.fixture("second", "tree-b", "two")
+        running, active, release = self.blocked_run(first, "running")
+        refused = self.run_to_exit(second, "run", "--out", self.root / "refused", "--", "false", expected=75)
+        self.assertIn("the worker is busy with another checkout's run", refused)
+        self.assertIn(f"tree-a run {active}", refused)
+        self.assertFalse((self.worker / "tree-b/src").exists())
+        self.assertFalse((self.worker / "tree-b/lock.id").exists())
+        self.assertIn(f"tree-a run {active}", self.run_to_exit(second, "status"))
+        self.run_to_exit(second, "stop")
+        os.kill(int((self.root / "running.ready").read_text()), 0)
+        release.touch()
+        self.join(running, 0)
+        self.assertIn("two", self.run_to_exit(second, "run", "--out", self.root / "admitted", "--", "cat", "payload"))
+        self.assertFalse((self.worker / "run.holder").exists())
 
     def test_stop_keeps_both_leases_through_recorder_teardown(self):
         """A stopped recorder can still use the checkout until it has written its final evidence."""

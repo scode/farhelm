@@ -2,8 +2,11 @@
 # Run through SSH stdin so status never stages or changes a tool the current run might use.
 set -u
 base=$1
-if [ -f "$base/lock" ] && ! flock -n "$base/lock" true; then
-  cat "$base/lock.holder" 2>/dev/null
+# A locked checkout without a holder is having its build output reclaimed by the run the second case names.
+if [ -f "$base/lock" ] && ! flock -n "$base/lock" true && [ -s "$base/lock.holder" ]; then
+  cat "$base/lock.holder"
+elif [ -f "$(dirname "$base")/run.lock" ] && ! flock -n "$(dirname "$base")/run.lock" true; then
+  echo "worker busy with another checkout: $(cat "$(dirname "$base")/run.holder" 2>/dev/null || echo unknown)"
 fi
 [ -d "$base/out" ] || exit 0
 while IFS= read -r path; do

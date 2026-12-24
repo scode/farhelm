@@ -16,7 +16,7 @@ shift 2
 cd "$base/src" || exit 1
 use_pinned_toolchain
 # Most commands run here build (clippy, a narrow test selection), so they hold the checkout to its disk share too.
-if ! disk=$(keep_disk_free); then
+if ! disk=$(keep_disk_free "$(dirname "$base")"); then
   { echo "command: $*"; echo "$disk"; echo "exit: $DISK_FULL_STATUS"; } >"$out/summary.txt"
   cat "$out/summary.txt"
   exit "$DISK_FULL_STATUS"

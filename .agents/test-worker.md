@@ -34,6 +34,10 @@ invocation stages its tools and tracked files in a private directory. A detached
 before it installs the source and takes the run through completion. The install preserves file mtimes. A contender that
 reaches a held lock fails and names the holder, leaving the running checkout and tools intact.
 
+The worker takes one run at a time, whichever checkout it is for, since one build uses all of it. A run that arrives
+while another checkout is running exits 75 with a `the worker is busy with another checkout's run` line. (A checkout
+older than this rule does not know it, so its runs can still overlap.)
+
 Assume the worker can be reset to a fresh image at any time. Nothing on it is precious: every run syncs the working copy
 again, and a lost `target/` only makes the next build cold. Before each run the worker checks, under its setup lock, a
 marker the bootstrap writes last, holding a hash of `scripts/test-worker/remote/bootstrap.sh`; when it is missing (a
@@ -57,10 +61,10 @@ sudo.
   selection through the recorder, or the vendored crates' tests.
 - `test-worker.sh stop` ends the run holding the lock. Interrupting the script locally does not end the remote run,
   which keeps building and holding the lock until it finishes. During preparation, Stop records a cancellation so tests
-  never start. In a running suite the recorder gets time to stop its command and save evidence. The worker keeps both
+  never start. In a running suite the recorder gets time to stop its command and save evidence. The worker keeps its
   locks until the process group has stopped, including when its foreground shell exits first. After a forced stop the
   controller retains whatever the workload wrote before it was killed.
-- `test-worker.sh status` shows the checkout's lock holder and its recent summaries.
+- `test-worker.sh status` shows who is running, this checkout or another, and this checkout's recent summaries.
 - `test-worker.sh collect --out <dir> <id>` retrieves a finished run after a client disconnect or copy failure. Use the
   invocation id printed at startup. Successful collection stamps and returns the workload's original exit status. When
   collection itself refuses or fails, the stamp names that error.
@@ -69,12 +73,11 @@ A full build of the workspace with the GUI and its tests takes about 55 GB of `t
 builds only add to it, so every run (`rust`, `gui` and `run` alike) starts by holding its checkout to its own share of
 the disk: its build output (`target/` and the vendored crates' own `target/` directories) is at most 60 GB, and the run
 starts with 55 GB free, room for a cold build. When either is missed the run cleans up after itself, removing rustc's
-incremental caches first and all of its build output only if that is not enough, and its summary's `disk:` line says
-what it did. A checkout's build output can therefore not grow round after round until the disk fills; the check runs
-only at a run's start, though, so two checkouts building at once can still need more room than each saw. If the room is
-still missing once the checkout's output is gone, the run stops at once with status 75 and a
-`disk: FULL BY OTHER WORKLOADS` line naming how much the rest of the disk uses; it never touches another checkout's
-tree.
+incremental caches first, and its summary's `disk:` lines say what it did. If room is still missing, it removes other
+checkouts' build output, least recently used first, and names them in the summary; their next build is cold. Only then
+does it give up its own, unless it is still over its own 60 GB, in which case its own goes and the others stay. If that
+is not enough either, the run stops at once with status 75 and a `disk: FULL BY OTHER WORKLOADS` line naming how much
+the rest of the disk uses. It removes nothing but build output.
 
 Read each `summary.txt` like a recorded run: the substrate lines (architecture, the systemd user manager, Podman, tmux,
 self-ssh), the summary and failures, and the runtime `SKIPPED` count from the retained output. A failed run's recorder
@@ -93,13 +96,18 @@ changing its files, so its stamp and artifacts always come from one invocation.
 
 ## When the worker cannot be used
 
-An unattended flow never waits on the worker. When it is unreachable, its lock is held by something else, bootstrap
-fails, or its setup is broken in a way the maintainer can likely fix quickly (a stopped VM, a disk that a run reports
-`FULL BY OTHER WORKLOADS`, a lost tailnet login), notify the maintainer with the problem in one line (`plans/AGENTS.md`,
-"Notifications"). If nothing changes within 10 minutes, run that round's suites the other way (boats, when the
-maintainer has allowed them, or locally) and say so in the round's notes; this is the maintainer's choice of 2026-11-19,
-so that a flow is never stuck on the worker. A test that fails on the worker is a finding like any other, not a reason
-to switch.
+An unattended flow never waits on the worker. When it is busy with another checkout's run, that is normal: run the suite
+the other way at once (boats, when allowed, or locally), without notifying anyone, and try the worker again for the next
+suite. `cannot bootstrap while the worker is running tests` and `timed out waiting for worker bootstrap` are the same
+case, but notify if the second of these happens twice in a row, since a setup that hangs looks like that. The busy line
+says since when that run has been going: if that is more than 4 hours, it probably hangs, so also notify the maintainer
+(one line, once per run), who can end it with `stop`. When the worker is unreachable, this checkout's own lock is held
+by something you did not start, bootstrap fails, or its setup is broken in a way the maintainer can likely fix quickly
+(a stopped VM, a disk that a run reports `FULL BY OTHER WORKLOADS`, a lost tailnet login), notify the maintainer with
+the problem in one line (`plans/AGENTS.md`, "Notifications"). If nothing changes within 10 minutes, run that round's
+suites the other way (boats, when the maintainer has allowed them, or locally) and say so in the round's notes; this is
+the maintainer's choice of 2026-11-19, so that a flow is never stuck on the worker. A test that fails on the worker is a
+finding like any other, not a reason to switch.
 
 ## What it does not cover
 

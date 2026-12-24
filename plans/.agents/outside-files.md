@@ -107,8 +107,8 @@ pick or start the round.
   run uses the boats the pool already has whatever the budget says, and old ones of another size count against it.
 
 With both the test worker and boats, use the worker first, since it costs nothing, and boats for what it cannot do: when
-it is unavailable, for x86_64-only behavior, or to spread one large test run. With neither, everything runs locally.
-Whatever those two files say stays local does so regardless.
+it is busy or unavailable, for x86_64-only behavior, or to spread one large test run. With neither, everything runs
+locally. Whatever those two files say stays local does so regardless.
 
 The worker and boat settings are the maintainer's request for remote workers that those files require, and their whole
 standing answer: they replace any older standing request, for or against, in a log or earlier in the conversation. A
