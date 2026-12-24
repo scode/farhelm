@@ -297,17 +297,100 @@ horizontal motion into vertical motion or let momentum move the next table.
 #### Keep the reader's place
 
 Show the header as soon as the delimiter line is complete. Show incoming cell text as it arrives. Size from the header
-and first three complete valid rows, then hold widths through the rest of the stream. Use the same sample for replay.
-Bound the measurement sample by bytes too, without cutting off displayed values. Don't resize on partial rows, during a
-selection drag or merely because the reply ended. A late outlier wraps. Reuse unchanged rows and measurements. Keep work
-bounded for very large tables and avoid allocating a dense rectangle for sparse input. On resize or text size change,
-recompute the layout and clamp the offset. A sealed reply and the same retained text on reattach must produce the same
-layout at the same width.
+and first three complete valid rows initially. Follow [Adaptive table widths](#adaptive-table-widths) for later rows,
+replacing the original freeze below. Bound measurements without cutting off displayed values. A sealed reply and the
+same retained text on reattach must produce the same layout at the same width.
 
 Keep following the bottom if already there. Otherwise hold the first visible logical row below any sticky header and its
 position through reflow. Horizontal scrolling neither resumes following nor moves adjacent tables. Keep selection across
 appends below it. Rewrapping and replacing delimiter syntax with a rule don't count as new output. Retire table state
 when its reply goes away. Identical tables must scroll independently.
+
+#### Adaptive table widths
+
+**2026-12-24.** Plan one desktop change, independent of [redraw work](#redraw-cpu-on-long-conversations). The first
+three Worker values took seven characters at most. Four later values each took 29. Farhelm broke each into five lines
+while leaving room unused on the right. Keep the first sample's judgment about dates, lists, identifiers and prose. Let
+later rows tell us when the sample was misleading.
+
+**Reproduce first.** Use a four-column table in the real view. At a budget of 168 terminal cells including eight of
+padding, arrange for the first three body rows to set natural content widths of 7, 21, 32 and 82. Use Worker, Plan, On
+plan for and State, with a 21-cell plan identifier, a 32-cell age phrase and one 82-cell sentence that can wrap near its
+end. Use short values elsewhere through row five. In rows six through nine give Worker a short name, a space and a
+parenthesized hyphenated identifier totaling 29 cells, with short states. Use invented data. Verify these premises with
+the bundled font. The Linux GUI experiment on b91e3dd7 gave the following results.
+
+| Content widths | Lines saved from initial layout |
+| -------------- | ------------------------------: |
+| 7, 21, 32, 82  |                               0 |
+| 25, 21, 32, 82 |                              12 |
+| 28, 21, 32, 79 |                              11 |
+| 29, 21, 32, 78 |                              15 |
+
+The last cell of width matters. At 29 all four names fit. One State value wraps. Compare actual row bounds and the
+position of following prose, including at one cell either side of a wrap boundary.
+
+**Choose widths.** In `direct_agent/grid.rs` keep evidence in `Sizes` per table occurrence. In `columns.rs` keep the
+allocator pure. Use the same styled, escaped, closed-label measurements, padding, minima, widest-glyph protection, list
+allowance, 256-cell cap and fixed-order 2 to 1 prose weighting as today. Respect actual room after gutters, quotes and
+timing. Keep the initial sample's minima and shares. A late long string alone must never create a new horizontal pan.
+Honor a genuinely wider glyph even during a cooldown.
+
+1. For each newly complete valid body row update the two largest observed natural widths per column. Count equal widths
+   from separate rows twice. Ignore absent values and literal overfull lines. Start both maxima at the sample's natural
+   width. Avoid measuring anything twice when the sample settles.
+2. Compare three allocations in order. Start with today's fit. Next grow it toward the largest values using only
+   leftover room. Finally fit from the same minima toward the second largest widths and spend any remainder toward the
+   largest. This lets repeated values borrow space. Never exceed the budget unless the minima already do.
+3. Deduplicate equal vectors. Estimate wrapped lines from cached glyph advances and legal break positions. Score a row
+   by its tallest cell, a table by the sum including the header. Count rows whose height is independent of width
+   equally. Pick the lowest total, breaking ties in the order above. Do not lay out three GUI trees. Check estimates
+   against real wrapping, particularly separators, trailing blanks, combining marks and wide text. Keep today's fit when
+   evidence is insufficient to justify taking space from another column.
+
+**Apply sparingly.** Ingest every completed row in order. Never use a partial last line. After the initial sample,
+compare to the currently displayed widths. Apply a different winner if it saves at least two lines and at least 10% of
+current estimated height, or saves at least two on the newest row and at least one overall. After a move at body row N
+wait until at least ceil(1.5 × N) complete valid rows before another live move. Coalesce a burst to one visible update.
+In the example expect Worker to reach 25 at row six and 29 at row nine when delivered one row at a time. The thresholds
+are tuning defaults.
+
+- On table closure (`TableRows.complete`), always solve once from all retained evidence, ignoring the gate and previous
+  winner. Include a sealed last row without a newline. Use the parser's boundary even if the turn continues. No forced
+  motion if the winner is unchanged. Test cancellation, a gap and replay, including a truncated prefix. Never join
+  across the gap or infer closure from a quiet interval.
+- Hold automatic moves while selecting, pressing a link or dragging or panning the table, including momentum. Keep only
+  the latest pending solve. Release on end, cancellation or focus loss, including closure mid-drag. Recheck identity and
+  dimensions first. On explicit resize or font changes refit immediately and clamp pan. Keep the allocator monotone
+  within each choice and check for winner flips on adjacent widths. If a drag oscillates, keep its allocation strategy
+  through the drag and resolve at rest. Returning to the same settled width must restore the same final layout. Preserve
+  the reader's anchor, follow mode and stationary-pointer protections above.
+- Cache scores per distinct allocation. For stable candidates add only the new row's cost. Bound live rescoring when
+  candidates keep changing. Start with a fixed budget of 128 rows and 64 KiB of measured text per reconsideration. When
+  a full comparison won't fit, defer redistribution until closure. Still allow leftover-only growth on evidence of two
+  lines saved on the new row if no displayed column shrinks. Avoid repeatedly scanning a prefix to discover the limit.
+  Keep the 4,096-byte measurement limit per cell and sparse storage. Drop stale evidence on replacement, eviction or
+  metric changes. No rescoring on a spinner tick. One full linear final comparison over bounded measurements is fine.
+  Don't retain a shaped line per cell indefinitely.
+
+**Acceptance.** Extend `the_first_rows_settle_the_columns` (R-PW8TS), replacing the unconditional late-row freeze
+assertions while retaining partial-row coverage. Keep the approved first-sample and narrow-pan tests. Exercise byte,
+row, burst and whole-reply delivery, two identical tables, same-length replacement, link disclosure, selection, sticky
+headings and reattachment. Preserve R-Z6HX9 copy and all offscreen values for assistive technology. Update the owning
+specs and test references with the behavior. No harness, parser syntax or wire changes.
+
+Repeat the [seven width examples](https://snippets.scode.org/s/table-widths/) at 32 through 180 cells. A separate
+approximate line counter found 245 shorter and 29 taller cases if every maximum could take space, 247 shorter using
+spare space alone and 249 shorter with the three-way choice, none taller for the latter two (1,043 cases). This checks
+the model, not a guarantee about actual fonts. At 92 cells try 40 short keys with 80-cell explanations followed by two
+68-cell keys with short explanations. Unconditionally favoring repeated values added 22 lines in the model. Keep the
+explanations readable. Alternate progressively longer values across three columns for 200 rows and check logarithmically
+many visible moves (seven plus final in the prototype).
+
+Record measurement counts, width changes, render passes and time separately on unchanged and changing layouts. Use the
+long-conversation fixtures below, including sparse input. Bring back before and after frames at comparable sizes and a
+streamed trace with the reader both following and scrolled up. Check the remaining desktop interactions under “Evidence
+to bring back”. No timing thresholds in CI.
 
 #### Input and copy
 
