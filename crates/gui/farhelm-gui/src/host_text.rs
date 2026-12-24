@@ -961,17 +961,7 @@ impl HostSentence {
             mono.iter_mut().for_each(moved);
             emphasized.iter_mut().for_each(|(range, _)| moved(range));
             links.iter_mut().for_each(moved);
-            // Built in one pass. A huge value can need a mark every other character, and inserting each on its own would
-            // move the rest of the text every time.
-            let mut marked = String::with_capacity(text.len() + marks.len() * MARK_BYTES);
-            let mut from = 0;
-            for &(at, mark) in &marks {
-                marked.push_str(&text[from..at]);
-                marked.push(mark);
-                from = at;
-            }
-            marked.push_str(&text[from..]);
-            text = marked;
+            text = with_marks(&text, &marks);
         }
         (text.into(), mono, emphasized, links)
     }
@@ -1311,6 +1301,100 @@ fn column_breaks(text: &str, cells: usize) -> Vec<(usize, char)> {
         at += word.len() + 1;
     }
     marks
+}
+
+/// `text` with the `marks` of [`column_breaks`] in it.
+///
+/// Built in one pass. A huge value can need a mark every other character, and inserting each on its own would move the
+/// rest of the text every time.
+fn with_marks(text: &str, marks: &[(usize, char)]) -> String {
+    let mut marked = String::with_capacity(text.len() + marks.len() * MARK_BYTES);
+    let mut from = 0;
+    for &(at, mark) in marks {
+        marked.push_str(&text[from..at]);
+        marked.push(mark);
+        from = at;
+    }
+    marked.push_str(&text[from..]);
+    marked
+}
+
+/// A stretch of a column's text that stays on one line, unless it is longer than a line. The blanks after a word belong
+/// to it, since the wrapping counts them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ColumnSegment {
+    /// Its bytes in the drawn text of a sentence that isn't in a column yet, as [`HostSentence::shaped`] returns it.
+    pub(crate) range: Range<usize>,
+    /// How many characters may fit on a line for a line to break before this stretch. In a column with more or less
+    /// room it goes on the line of the stretch before it.
+    pub(crate) breaks: Range<usize>,
+}
+
+/// Where the lines of `text` can break, for every width of a column at once. With each segment's drawn width this says
+/// how many lines [`HostSentence::in_column`] would wrap the text to, without laying it out at each width.
+///
+/// What a line can break after depends on the width in one way only: a word gets breaks of its own as soon as it is
+/// longer than a line ([`column_breaks`]). So the text is segmented twice, as if every word fitted and as if none did.
+/// Both go through `column_breaks` and through the segmenter that GPUI's wrapping uses, so this can't drift from what
+/// is drawn while the two crates agree on the segmenter's version.
+pub(crate) fn column_segments(text: &str) -> Vec<ColumnSegment> {
+    let breaks = |marks: &[(usize, char)]| -> Vec<usize> {
+        let marked = with_marks(text, marks);
+        let mut passed = 0;
+        icu_segmenter::LineSegmenter::new_for_non_complex_scripts(Default::default())
+            .segment_str(&marked)
+            .map(|at| {
+                // A line never breaks before a mark, only after it, so each break is a place in `text` too.
+                while marks
+                    .get(passed)
+                    .is_some_and(|&(mark, _)| mark + passed * MARK_BYTES < at)
+                {
+                    passed += 1;
+                }
+                at - passed * MARK_BYTES
+            })
+            .filter(|&at| 0 < at && at < text.len())
+            .collect()
+    };
+    let whole = breaks(&column_breaks(text, usize::MAX));
+    let split = breaks(&column_breaks(text, 0));
+    let mut all = [whole.as_slice(), split.as_slice()].concat();
+    all.sort_unstable();
+    all.dedup();
+    // The word that `at` is in and how many characters it has on screen, as `column_breaks` counts them.
+    let mut words = text.split(' ').scan(0, |start, word| {
+        *start += word.len() + 1;
+        let shown = word.chars().filter(|c| !matches!(*c, LRI | PDI)).count();
+        Some((*start, shown))
+    });
+    let mut word = words.next().unwrap_or_default();
+    let mut segments = Vec::with_capacity(all.len() + 1);
+    let mut next = (0, 0..usize::MAX);
+    for at in all {
+        while word.0 <= at {
+            let Some(following) = words.next() else {
+                break;
+            };
+            word = following;
+        }
+        let fits = whole.binary_search(&at).is_ok();
+        let too_long = split.binary_search(&at).is_ok();
+        let breaks = match (fits, too_long) {
+            (true, false) => word.1..usize::MAX,
+            (false, true) => 0..word.1,
+            _ => 0..usize::MAX,
+        };
+        let (start, before) = std::mem::replace(&mut next, (at, breaks));
+        segments.push(ColumnSegment {
+            range: start..at,
+            breaks: before,
+        });
+    }
+    segments.push(ColumnSegment {
+        range: next.0..text.len(),
+        breaks: next.1,
+    });
+    segments
 }
 
 /// Styled byte ranges in a host value's presentation, shifted into drawn text by [`HostSentence::drawn_with_links`].

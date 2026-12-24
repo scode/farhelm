@@ -26,15 +26,12 @@ use gpui::{
     px, relative, size,
 };
 
-use super::columns::{Column, Measured, PADDING, fit};
+use super::columns::{Column, Measured, PADDING, SAMPLED, Value, fit};
 use super::pan::{Pans, TableId};
 use super::table::Align;
 use super::transcript::{Row, RowText, TableRows};
 use super::view::row_sentence;
 use crate::terminal::CellMetrics;
-
-/// How many body rows decide the widths of a table's columns.
-const SAMPLED: usize = 3;
 
 /// At most this many bytes of a cell are shaped to size its column. A column is never made as wide as that.
 const MEASURED: usize = 4096;
@@ -212,7 +209,7 @@ impl Sizes {
         }
         let rows = &rows[table.rows.clone()];
         let rows = &rows[..rows.len() - usize::from(table.arriving)];
-        let measure = |row: &Row| -> Vec<Measured> {
+        let measure = |row: &Row| -> Vec<Value> {
             let mut row = row.clone();
             if let Some((_, open)) = &mut row.line {
                 *open = false;
@@ -222,7 +219,7 @@ impl Sizes {
                 .iter()
                 .map(|(cell, _)| {
                     let line = cell.shaped(face.style, size, MEASURED, window);
-                    Measured::new(&line, face.metrics.char_width())
+                    Value::new(&Measured::new(&line, face.metrics.char_width()))
                 })
                 .collect()
         };
@@ -234,7 +231,7 @@ impl Sizes {
             .collect();
         if self.columns.is_empty() || (sample.len() != self.sampled && !frozen) {
             let titles = rows.first().map(measure).unwrap_or_default();
-            let mut values: Vec<Vec<Measured>> = titles.iter().map(|_| Vec::new()).collect();
+            let mut values: Vec<Vec<Value>> = titles.iter().map(|_| Vec::new()).collect();
             for row in &sample {
                 for (column, value) in values.iter_mut().zip(measure(row)) {
                     if !value.is_empty() {
@@ -245,7 +242,7 @@ impl Sizes {
             self.columns = titles
                 .iter()
                 .zip(&values)
-                .map(|(title, values)| Column::new(title, values))
+                .map(|(title, values)| Column::new(title, &values.iter().collect::<Vec<_>>()))
                 .collect();
             self.sampled = sample.len();
         }

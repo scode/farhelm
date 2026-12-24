@@ -445,7 +445,7 @@ use gpui::{
     canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 
-use super::columns::PADDING;
+use super::columns::{PADDING, SLACK};
 use super::grid::{Face, Grid, PINNED, RAIL, TableBlock, Tables};
 use super::links::{self, LinkTarget, RowLinks, TranscriptLinks};
 use super::pan::{TableId, Wheel};
@@ -7658,9 +7658,6 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, RowLinks) {
-        /// Every cell's text gets this much of a character more than its column has, so that rounding can't wrap a
-        /// value that fits exactly.
-        const SLACK: f32 = 0.1;
         let row = &cache.rows[index];
         let RowSentence { texts, targets } = &cache.sentences[index];
         let id = row_id("direct-agent-table-row", row);
