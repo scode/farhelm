@@ -2,3 +2,4 @@
 
 One line per landed plan whose report the maintainer has not reviewed yet, oldest first. `plans/AGENTS.md` describes the review; only `scripts/plans-queue.py` changes this file. It is excluded from dprint so a line is never rewrapped.
 
+- [`direct-agent-antigravity-questions`](reports/direct-agent-antigravity-questions.report.md) landed 2026-12-24 in #6059, #6060, #6061, #6065: Answer Antigravity structured ACP form questions in the Farhelm interface.

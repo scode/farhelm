@@ -213,3 +213,116 @@ than it needs to be. I had missed it and ran it late, on the finished stack. It 
 and three places where the form's code did the same thing twice. I simplified those before the last two reviewers of the
 written rules read the stack, and the app's tests under Checks ran on the result. There was no separate code review of
 the simplification. It also suggested sharing one piece with the approval code, which is under the follow-ups above.
+
+### Landing
+
+#### What else landed
+
+This plan landed alone, but main had moved a lot since the version it was built on. The change that matters here is the
+move to a new version of the toolkit that draws the desktop app (#6052). With it came a fix for the prompt's text cursor
+in light mode (#6053), the end of a patch for typing speed on the Mac (#6054) and a new Rust version (#6051). The other
+changes don't touch the app: the login shell a host needs (#6063), new entries in `TODO.md` (#6055), a review of an
+effort (#6056), records of the product council (#6058) and a skip choice for the council's opinions when you review
+plans (#6057). While I was testing, main also gained new plans and review findings (#6062, #6064, #6066, #6067), which
+don't change the app either.
+
+No code conflicted. Two text conflicts came up. In `TODO.md` I removed this plan's own entry and kept main's new ones,
+and in a specs file I kept the test names from both sides.
+
+#### What the landing fixed
+
+- **The text field of a form in light mode.** A form stands on a dark background in light mode too. With the new
+  toolkit, what you type there and the text cursor would have been almost black on it. They are white now, as in the
+  prompt.
+- **The hint in that field in light mode.** "Your answer (optional)" was already hard to read in the version the
+  executor delivered. It is as light as in dark mode now. No other field in the app changes.
+- **Fields that take one line,** such as a number, a date or an email address. My first fix left them with a light
+  background in light mode, so white text was on near-white. Two of the reviewers found that. They have the dark
+  background now.
+
+A new test covers the cursor and the background of both kinds of field, in dark and in light. I ran it without each of
+the two fixes, and it failed both times. One of the 36 pictures of forms changed, the one in light mode that shows the
+hint. I looked at it and published it again. I also corrected two comments in the code that described the old toolkit,
+and one line of the specs' index that named only approval requests.
+
+#### The landing's review
+
+Four reviewers checked the rebased plan against the specs, each for a part of the rules, and none found anything to fix
+there. Two more read the code for bugs and for clashes with what had reached main, one for the app and one for
+everything else. The only bug that any of the six found is the one-line field above. They worked by reading and ran no
+tests. They read the version before the fix for one-line fields. I made that fix as they proposed it and didn't have it
+reviewed again, since it changes no rule.
+
+The landing changed no wording in the app, so no wording review was needed.
+
+#### Leftovers
+
+None of these needs a decision before you approve.
+
+- **Undo in a form's text field can be lost.** If the connection drops, or Farhelm's service on the host refuses an
+  answer, the field can't be edited for a moment. The new toolkit forgets a field's undo history when that happens. The
+  text stays, but Cmd+Z or Ctrl+Z no longer goes back to what you had before. I left it because it is how the toolkit
+  works, and the specs already accept the same for text fields that save what you type, such as a session's name.
+- **A form is declined when it suggests an answer with a line break in it.** The approved rule refuses hidden characters
+  in a suggested answer, and a line break counts as one. The conversation then says that the form was declined because
+  of hidden characters, and the agent goes on without your answer. I left it because it is what the rule says, and
+  because I don't know whether the real Antigravity ever sends such a form.
+- **Three tests that set up or remove Farhelm on a host no longer do anything.** This has nothing to do with forms. They
+  look for the Farhelm program next to the test program, and the new Rust version on main (#6051) puts test programs in
+  another folder. So they skip themselves and count as passed, in every run since that change that doesn't name the
+  program for them. I left it because it's outside this plan. It needs a small fix of its own, so that adding and
+  uninstalling a host are tested again.
+
+The executor's open points still stand: the docs pages, the short try with the real Antigravity on a Mac, and the safety
+delay that is in the code twice. I left them for the executor's reasons. The try on a Mac matters more now, because the
+toolkit there is new as well.
+
+#### Checks
+
+Checks run now, on Linux, on commit ae7b8539, which is the rebased plan with the fixes above. I then rebased it once
+more, onto a main that had gained only new plans, review findings, entries in `TODO.md` and one Markdown file about
+bundled code. That left the plan's change identical. After it I repeated only the checks of the specs, the changelog,
+`TODO.md` and its formatting, and the agent instructions, which passed again.
+
+- The desktop app's whole library suite, `cargo nextest run -p farhelm-gui --lib`; 5160 passed, and the 4 others are
+  ignored by design (run f90c3a53-61cb-42f7-a156-8ddba30ba03f).
+- The reference pictures, `python3 scripts/check-gui-goldens.py`; all matched (run
+  a9bdaadb-8984-4049-92ea-01bd4074a77e).
+- The library tests of the helm, the supervisor, the command line, the messages between them and the app's connection to
+  the helm,
+  `cargo nextest run -p farhelm-supervisor -p farhelm-proto -p farhelm-helm -p farhelm-helm-client -p farhelm --lib --bins`;
+  5291 passed, 15 are ignored by design, and 1 failed (run 95aa2315-1c1c-48b1-81c3-5a61aa6875ae). The failure isn't
+  about forms. The test asks for a session six times, five of them with a name that must be refused, and waits up to ten
+  seconds for each reply. One reply didn't come in time, and the machine was very busy at that moment. Most likely it
+  was just late, which has happened to other tests with the same message. The plan changes only a comment in that file.
+  I ran the test five more times on its own, and it passed each time, in 0.2 to 12.6 seconds depending on how busy the
+  machine was (runs 5df4b2e3-6a1c-4c67-8330-f28f506d2ed5, d804982a-9018-418b-9164-fb05990ae2ca,
+  fe57321a-1871-4c3c-ac7a-673ccf83117d, f2727733-ffb9-48e0-9eda-23c5fa12eba4 and a8a3c932-dd1c-4fff-94df-008c5e8db39f).
+  Of the 5291, three did nothing, which the leftovers above explain.
+- The scripted agent's own tests, `cargo nextest run -p farhelm-fixtures --test fake_acp`; 11 passed (run
+  1a85479c-5e18-4728-80be-f523273f02e1).
+- The end-to-end tests of Farhelm's own sessions and of how agents are started,
+  `cargo nextest run -p farhelm --test e2e -E 'test(/^(structured_launches|direct_agents|direct_viewer)::/)'`; 59
+  reported as passed (run 27f8b7d5-5467-4821-afc7-b4c88903a6f4). One of them, about zsh as the login shell, did nothing,
+  because this machine has no zsh.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- `cargo fmt --all --check`, `python3 -B scripts/spec-for check`, `python -B scripts/check-test-sleeps.py` with the
+  isolated interpreter, `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py`
+  and `dprint check` (Markdown formatting) on the documents this plan changes passed.
+
+Runs meant to fail: the new test for the text field, once without the fix for the text cursor (run
+7466b795-d4ad-466f-a439-410203dea911) and once without the fix for one-line fields (run
+d034883e-ba5e-4950-b0e6-608dde5f62b3). It failed both times, as it should.
+
+Reused: the executor's review of the wording, since the landing changed none, and its comparison with the mockup. That
+comparison was made with the old toolkit. Of the 36 pictures of forms only the one named above looks different with the
+new one, so it still applies.
+
+Skipped:
+
+- The real Antigravity. A real turn costs vendor usage and is only done when you ask for it.
+- A Mac. The try by hand that the executor recommends would cover it.
+- The tests that install Farhelm on a host. The plan changes nothing there.
+- On-demand CI. Landing does not require it.
