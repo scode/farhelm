@@ -8,7 +8,8 @@
 //!   template's switch or agent type keeps its controls and says why under them, with the warning edge at its left
 //!   (`.templates-incompatible`); a field whose stored text the editor shows escaped says how to replace it.
 //! - **A choice** (the old `Choice`) is a segmented group for two to five options and a select for more, counted after
-//!   a stored value no option offers is added as "<value> (not offered)", so such a value is shown rather than lost.
+//!   a stored value no option offers is added as "<value> (not supported)", so such a value is shown rather than lost.
+//!   A stored built-in agent is marked "<agent> · not supported" instead, since its name can end in a parenthesis.
 //! - **The host** uses the shared [`build_placement_controls`] in authoring mode. Existing host shows the editor's Host
 //!   select, whose choices are recorded install identities. New sandbox shows Recipe. New container shows Recipe and
 //!   Container host. The editor keeps a stored install identity visible as "Unavailable host (retained)" if no listed
@@ -299,7 +300,7 @@ impl Rows<'_> {
                 let mut options = LaunchHarness::BUILT_INS
                     .iter()
                     // A command template offers only the types a command may declare (R-GFBK1); a stored one
-                    // that is not shows as the "not offered" entry below, its row refuses saving, and applying the
+                    // that is not shows as the "not supported" entry below, its row refuses saving, and applying the
                     // template refuses it.
                     .filter(|agent| fields.kind != Some(LauncherKind::Command) || agent.declarable_by_command())
                     .map(|&agent| ((agent, None), harness_label(agent).to_owned()))
@@ -318,7 +319,7 @@ impl Rows<'_> {
                 if !options.iter().any(|(key, _)| key == &chosen) {
                     let label = match &chosen.1 {
                         Some(id) => format!("{id} (not registered)"),
-                        None => format!("{} (not supported)", harness_label(chosen.0)),
+                        None => format!("{} · not supported", harness_label(chosen.0)),
                     };
                     options.push((chosen.clone(), label));
                 }
@@ -453,7 +454,7 @@ impl Rows<'_> {
     }
 
     /// A choice among `options` for `field` (the old `Choice`): segments for two to five options, a select for more,
-    /// with a stored value no option offers kept as "<value> (not offered)". An absent choice opens a replacement
+    /// with a stored value no option offers kept as "<value> (not supported)". An absent choice opens a replacement
     /// selector when a field displays its stored value separately. `set` makes the user's choice.
     fn choice<V: Clone + PartialEq + Serialize + 'static>(
         &self,
@@ -894,7 +895,7 @@ fn model_suggestions(
     (current, older)
 }
 
-/// A stored choice's own word ("xhigh", "smart_approve"), for the "(not offered)" entry that keeps it visible, as the
+/// A stored choice's own word ("xhigh", "smart_approve"), for the "(not supported)" entry that keeps it visible, as the
 /// old editor wrote the stored value there.
 fn word<V: Serialize>(value: &V) -> String {
     match serde_json::to_value(value) {

@@ -220,9 +220,28 @@ fn switching_to_an_agent_without_the_shown_mode_raises_the_banner() {
     assert_eq!(escalation.after, Some(LaunchPermission::Yolo));
     assert_eq!(
         escalation.message(),
-        "Permissions changed: Guarded → YOLO (Pi doesn't support Guarded)."
+        "Permissions changed: Guarded → YOLO - Pi doesn't support Guarded."
     );
     assert_eq!(*escalation.undo, before);
+}
+
+/// The banner reads the same way for an agent whose own name ends with a parenthesis. Why this matters: the reason used
+/// to sit in parentheses, so for such a name the sentence nested one pair inside another. Specified: OMP's explicit
+/// Approve, which Antigravity (Farhelm) does not offer, becomes its default Guarded, and the sentence gives the reason
+/// after a plain hyphen with no parentheses of its own.
+#[test]
+fn the_banner_nests_no_parentheses_around_an_agents_name() {
+    let mut draft = new_draft();
+    draft.choose_harness(LaunchHarness::Omp, None, None);
+    draft.choose_permissions(Some(LaunchPermission::Approve));
+    let edit = draft.choose_harness(LaunchHarness::AntigravityAcp, None, None);
+    let escalation = edit
+        .escalation
+        .expect("Approve to Guarded is an escalation");
+    assert_eq!(
+        escalation.message(),
+        "Permissions changed: Approve → Guarded - Antigravity (Farhelm) doesn't support Approve."
+    );
 }
 
 /// Only a move to a later safety group raises the banner: between two agents that both default to Guarded nothing

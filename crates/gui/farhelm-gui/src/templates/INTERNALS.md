@@ -562,7 +562,7 @@ test:editor_tests.rs::a_direct_agent_switched_to_command_refuses_saving_until_re
 ### R-GFBK1: A Command template offers only declarable types
 
 For the built-in types, the list asks `LaunchHarness::declarable_by_command`. A stored template that already declares
-another type keeps it as the "not offered" entry, so the editor shows what the template holds (R-72V1B).
+another type keeps it as the "not supported" entry, so the editor shows what the template holds (R-72V1B).
 
 Why: applying a command template that declares such a type is refused, so the editor must not offer to write one.
 

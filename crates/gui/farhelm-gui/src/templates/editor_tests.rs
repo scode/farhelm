@@ -552,16 +552,16 @@ fn a_generic_custom_command_template_cannot_be_saved_on_the_agent_tab(cx: &mut T
     click(cx, "templates-switch-Agent");
     assert_eq!(draft(cx).fields.agent, Some(LaunchHarness::Custom));
     assert!(drawn(cx, "templates-agent-refusal"));
-    assert!(painted(cx).contains("Custom (not supported)"));
+    assert!(painted(cx).contains("Custom · not supported"));
     click(cx, "templates-save");
     assert!(painted(cx).contains("Agent type: Plain \"Custom\" is only for Command templates"));
     assert!(saves(&mut helm).is_empty());
 }
 
-/// Why: switching an Antigravity (Farhelm) Agent template to Command used to show the agent as "not offered" yet save
-/// it, storing a template application always refuses (R-BKGDB, R-MDN9D). Specified: after the switch the agent stays
-/// visible with its refusal, Save is refused with application's reason and nothing is written; choosing an agent a
-/// command may declare clears the refusal and saves.
+/// Why: switching an Antigravity (Farhelm) Agent template to Command used to keep the agent visible yet save it, storing
+/// a template application always refuses (R-BKGDB, R-MDN9D). Specified: after the switch the agent stays visible with
+/// its refusal, Save is refused with application's reason and nothing is written; choosing an agent a command may
+/// declare clears the refusal and saves.
 #[gpui::test]
 fn a_direct_agent_switched_to_command_refuses_saving_until_replaced(cx: &mut TestAppContext) {
     let acp = template(
@@ -578,7 +578,7 @@ fn a_direct_agent_switched_to_command_refuses_saving_until_replaced(cx: &mut Tes
     click(cx, "templates-switch-Command");
     assert_eq!(draft(cx).fields.agent, Some(LaunchHarness::AntigravityAcp));
     assert!(drawn(cx, "templates-agent-refusal"));
-    assert!(painted(cx).contains("Antigravity (Farhelm) (not supported)"));
+    assert!(painted(cx).contains("Antigravity (Farhelm) · not supported"));
     click(cx, "templates-save");
     let painted_text = painted(cx);
     assert!(
@@ -694,7 +694,7 @@ fn a_saved_cursor_template_stays_visible_until_repaired(cx: &mut TestAppContext)
     open_editor(&mut helm, "template-open-old", cx);
     assert_eq!(draft(cx).fields.agent, Some(LaunchHarness::Cursor));
     assert!(drawn(cx, "templates-agent-refusal"));
-    assert!(painted(cx).contains("Cursor (not supported)"));
+    assert!(painted(cx).contains("Cursor · not supported"));
     assert!(painted(cx).contains("Marked for quick launch, but it needs fixing"));
     click(cx, "templates-remove-model");
     assert_eq!(draft(cx).fields.model, None);
@@ -734,7 +734,7 @@ fn an_old_grok_declaration_needs_explicit_repair(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &[saved], Some("old"));
     open_editor(&mut helm, "template-open-old", cx);
     assert_eq!(draft(cx).fields.agent, Some(LaunchHarness::Grok));
-    assert!(painted(cx).contains("Grok (old) (not supported)"));
+    assert!(painted(cx).contains("Grok (old) · not supported"));
     assert!(drawn(cx, "templates-agent-refusal"));
     assert!(painted(cx).contains("Marked for quick launch, but it needs fixing"));
     click(cx, "templates-remove-yolo");

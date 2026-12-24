@@ -2246,7 +2246,7 @@ impl Launcher {
                     label_with_note(
                         "Initial prompt",
                         labelled_note(format!(
-                            "sent once, as {}'s first message",
+                            "sent once as the first message to {}",
                             harness_label(harness)
                         )),
                         palette,
@@ -2500,7 +2500,7 @@ impl Launcher {
                     let remedy = "Choose another agent, or pick None.";
                     agent_select.options([SelectOption::new(
                         label,
-                        format!("{label} (not offered)"),
+                        format!("{label} · not offered"),
                         HoverHelp::tooltip(remedy),
                     )
                     .unavailable(remedy)])
