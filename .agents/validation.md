@@ -1389,14 +1389,16 @@ systemd or SSH substrate ran.
   prune). Run them when the harness changes. Seconds, no worker. Run
   `python3 -B scripts/test-worker/test-test-worker.py` through the recorder on Linux to drive the real driver against
   the local SSH stand-in. It checks that a busy tree keeps the admitted run's bytes, the run survives a client
-  disconnect, incremental mtimes survive, bootstrap and execution exclude each other, evidence belongs to one invocation
-  even through Stop, delayed collection returns the workload's exit status, and pruning spares staging under an active
-  lease. Its disk guard tests run the runners' `keep_disk_free` against stand-in `df`, `du` and `cargo`: a checkout
-  within its budget and with room is left alone; one over budget or short of room loses its incremental caches before
-  anything else and all of its build output (the vendored crates' included) only when that is not enough, never sources
-  and without cargo; a disk others fill stops the run only after this checkout's own output is gone; and a failed `df`
-  removes nothing. The fixture allows the full Stop grace period, so it takes about a minute. Using the harness is
-  described in `.agents/test-worker.md`.
+  disconnect, incremental mtimes survive, bootstrap and execution exclude each other, a second checkout's run is refused
+  while one is running (even when its controller was killed), a run reclaims an idle checkout's build output when the
+  disk is short, evidence belongs to one invocation even through Stop, delayed collection returns the workload's exit
+  status, and pruning spares staging under an active lease. Its disk guard tests run the runners' `keep_disk_free`
+  against stand-in `df`, `du` and `cargo`: a checkout within its budget and with room is left alone; one over budget or
+  short of room loses its incremental caches before anything else and all of its build output (the vendored crates'
+  included) only when that is not enough, never sources and without cargo; idle checkouts' output goes before this
+  checkout's own, least recently used first and only as much as needed, never a locked checkout's; a disk others fill
+  stops the run only after that; and a failed `df` removes nothing. The fixture allows the full Stop grace period, so it
+  takes about a minute. Using the harness is described in `.agents/test-worker.md`.
 - `python3 scripts/record-test-run.py --kind development --selection 'portable brick-test harness' --concurrency 'one unittest process' -- python3 -B -m unittest discover -s releasing/mac-vm-test -p 'test_*.py' -v`
   — validates owned Tart lifecycle, parallel boot and shutdown,
   per-guest inference forwarding, signed-out Codex configuration and relay teardown,

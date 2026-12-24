@@ -2,7 +2,8 @@
 
 Like the test recorder, keep the direct group leader waitable through all
 signals. Bash wait or Popen.poll would reap it early and leave a numeric group
-ID that could refer to a different run. This watcher holds no worker leases.
+ID that could refer to a different run. This watcher inherits the run and checkout
+locks, so that they outlast a killed controller, and Popen keeps them from the workload.
 """
 
 import os

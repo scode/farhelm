@@ -20,7 +20,7 @@ use_pinned_toolchain
 disk_full=
 {
   substrate
-  keep_disk_free || disk_full=1
+  keep_disk_free "$(dirname "$base")" || disk_full=1
   echo "mutter: $(mutter --version 2>&1 | head -1)"
   echo "mesa: $(dpkg-query -W -f='${Version}' mesa-vulkan-drivers 2>&1)"
 } >"$out/summary.txt"

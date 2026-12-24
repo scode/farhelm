@@ -1,5 +1,5 @@
 #!/bin/bash
-# The controller owns both locks until the detached run finishes. The SSH-side process only waits and reads the
+# The controller owns its locks until the detached run finishes. The SSH-side process only waits and reads the
 # report. Losing the connection cannot end the controller or leave the workload holding a shared lock descriptor.
 #
 # Usage: with-lock.sh <tree> <id> <bootstrap|rust|gui|run> <source> [arg...], from the worker's home directory.
@@ -27,12 +27,13 @@ stage=$base/stage/$id
 tools=$stage/tools
 holder=$worker/holders/$id
 tree_held=
+run_held=
 worker_shared=
 
 # The detached shell, rather than the workload or its descendants, owns the stage (7), bootstrap (8),
-# checkout (9) and worker (6) leases. Descendants may deliberately outlive a test.
+# checkout (9), run (5) and worker (6) leases. Descendants may deliberately outlive a test.
 run_without_locks() {
-  "$@" 6>&- 7>&- 8>&- 9>&-
+  "$@" 5>&- 6>&- 7>&- 8>&- 9>&-
 }
 
 # shellcheck disable=SC2317 # Invoked by the EXIT trap.
@@ -42,6 +43,7 @@ finish() {
     flock -u 6
     flock -u 8
   fi
+  [ -z "$run_held" ] || rm -f -- "$worker/run.holder"
   if [ -n "$tree_held" ]; then
     rm -f -- "$base/lock.holder" "$base/lock.id"
   fi
@@ -51,16 +53,43 @@ finish() {
 exec 7>"$stage/.lock" && flock 7 || exit 1
 trap finish EXIT
 
+# One run at a time on the whole worker, whichever checkout it is for: its cores and memory suit one build, and the
+# disk guard may only reclaim other checkouts' build output while none of them is building. A second run is refused
+# rather than queued, so its caller can test elsewhere instead of waiting out a suite of unknown length.
+#
+# This is a lock of its own, not an exclusive hold of active.lock (6). Checkouts bring their own version of this
+# script, and an older one waits for a shared hold of active.lock while holding bootstrap.lock (8), which the run it
+# waits for needs in order to finish. An older version does not know this lock, so its runs can still overlap.
+#
+# It is taken before the checkout's own lock (9), which a run elsewhere holds for a moment while it reclaims this
+# checkout's build output: that is the worker being busy, not trouble with this checkout. The short wait rides out a
+# `status`, which finds out whether the lock is held by trying it.
+admit_run() {
+  local other
+  exec 5>"$worker/run.lock" || return 1
+  if ! flock -w 2 -x 5; then
+    other=$(cat "$worker/run.holder" 2>/dev/null)
+    if [ "${other%% *}" = "${base##*/}" ]; then
+      echo "test-worker: $base is in use by: $other" >&2
+    else
+      echo "test-worker: the worker is busy with another checkout's run: ${other:-unknown}" >&2
+    fi
+    return 75
+  fi
+  run_held=1
+  printf '%s\n' "$receipt" >"$worker/run.holder"
+}
+
 name_holder() {
-  local receipt tree running
-  for receipt in "$worker/holders/"*; do
-    [ -f "$receipt" ] || continue
-    IFS= read -r tree <"$receipt" || continue
+  local entry tree running
+  for entry in "$worker/holders/"*; do
+    [ -f "$entry" ] || continue
+    IFS= read -r tree <"$entry" || continue
     running=$(cat "$tree/lock.id" 2>/dev/null) || continue
-    if [ "$running" = "${receipt##*/}" ] && ! flock -n "$tree/lock" true; then
+    if [ "$running" = "${entry##*/}" ] && ! flock -n "$tree/lock" true; then
       cat "$tree/lock.holder"
     else
-      rm -f -- "$receipt"
+      rm -f -- "$entry"
     fi
   done
 }
@@ -123,6 +152,8 @@ if [ "$cmd" = bootstrap ]; then
   exit "$?"
 fi
 
+receipt="${base##*/} $cmd $id (since $(date -u +%Y-%m-%dT%H:%M:%SZ))"
+admit_run || exit "$?"
 exec 9>"$base/lock" || exit 1
 if ! flock -n 9; then
   echo "test-worker: $base is in use by: $(cat "$base/lock.holder" 2>/dev/null || echo unknown)" >&2
@@ -130,7 +161,7 @@ if ! flock -n 9; then
 fi
 tree_held=1
 printf '%s\n' "$id" >"$base/lock.id" \
-  && printf '%s\n' "${base##*/} $cmd $id (since $(date -u +%Y-%m-%dT%H:%M:%SZ))" >"$base/lock.holder" || exit 1
+  && printf '%s\n' "$receipt" >"$base/lock.holder" || exit 1
 admit_worker || exit "$?"
 [ ! -e "$stage/stop" ] || exit 143
 sweep_stale_stages
@@ -148,9 +179,11 @@ rm -rf -- "$stage/src"
 out=$base/out/$id
 mkdir -p "$base/out" && mkdir "$out" && printf '%s\n' "$source_commit" >"$out/source" || exit 1
 # The workload watcher keeps its group's leader waitable through Stop, even if a shell exits early.
-# The checkout and worker leases stay here, outside both the watcher and the group it can signal.
+# It also holds the run (5) and checkout (9) locks along with this shell, and never passes them on: if this shell is
+# killed, the workload carries on, and the locks have to outlast it so that no other run builds beside it or reclaims
+# its output.
 code=0
-run_without_locks python3 "$tools/run-workload.py" "$stage" bash "$tools/run-$cmd.sh" "$base" "$out" "$@" || code=$?
+python3 "$tools/run-workload.py" "$stage" bash "$tools/run-$cmd.sh" "$base" "$out" "$@" 6>&- 7>&- 8>&- || code=$?
 if [ -e "$stage/running" ]; then
   prune_evidence
 elif [ "$code" -eq 143 ]; then
