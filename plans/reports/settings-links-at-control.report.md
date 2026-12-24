@@ -160,3 +160,106 @@ Skipped:
   written out. The hover help on the launcher's button now reads "Open Settings to fix this. Your draft stays here."
   instead of "Open this setting. …", because adding an agent or creating a key isn't a setting. The second line of the
   Restart menu's entry now reads "Turn on session resumption for this agent", with the checkbox's own name.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. While it was being built and waiting to land, main gained one other change: a
+session whose start failed now stays in the list when Farhelm can't confirm that its cleanup worked (#6090). It also
+changed what the app says about any session whose launch failed, in the questions before Delete and Replace and in
+Restart's help: "launch failed" instead of "never started". The two changes meet only in the Restart button's menu,
+where #6090 reworded the help of the ordinary Restart entry and this plan adds an entry. They don't affect each other.
+
+#### What the landing fixed
+
+Neither fix changes Farhelm itself.
+
+- The comment on one new test quoted the hover help of the Restart menu's new entry without the word "session". It now
+  quotes the words that the app shows.
+- An entry in the review feedback queue listed parts of the app whose spec files don't name another part that they use.
+  Its effect is on reviews: whoever changes such a part isn't told to read all the rules that apply. This plan corrected
+  one of them, custom agents, but left it listed. Earlier changes had corrected all the others except one, the Settings
+  page for containers. The entry now lists only that one.
+
+#### The landing's review
+
+Two reviewers shared the written rules between them, checked the rebased plan and read its code and tests for bugs. They
+found no bug in the app, and nothing in the rules that needs you. They worked by reading and ran no tests. I made the
+two fixes above after their review, and they needed no second one because they change only a comment and that entry.
+
+#### Leftovers
+
+Three are from the landing's review, and I left them:
+
+- **After you close Settings with the keyboard, Enter can press Launch.** This concerns only the message about
+  unavailable setup details. If you open Settings from its button with the keyboard, the message and the button are gone
+  when you close Settings, whether or not you changed anything. Keyboard focus then moves to the closest control, which
+  can be **Launch**, so pressing Enter again would press it. Usually Farhelm then asks before it creates a billed
+  sandbox, or repeats the message if the details are still unavailable. It creates one without asking only if you had
+  turned that question off before you opened the launcher and the details have arrived meanwhile. The focus ring shows
+  where you are, and holding Enter down never launches. I left it because focus moves this way in the whole app when a
+  control goes away, so another place for it here would be a decision about how the launcher should behave. A reviewer
+  found this by reading the code; nobody has tried it.
+- **A folder that you typed in the launcher but didn't save is lost** if you then save a checkout folder in Settings
+  instead. The launcher's field goes away when Settings closes, as the plan wants, and your text goes with it. Before
+  this plan, the field stayed until you reopened the launcher. I left it because the folder saved in Settings is the one
+  that Farhelm uses from then on.
+- **On a Mac, Add host can still ask for a Tensorlake API key that you just saved.** If you click its button, save the
+  key and close Settings, the message stays until you switch the host kind to SSH and back or reopen Add host. The
+  launcher doesn't have this problem. I left it because it is older than this plan and already in the review feedback
+  queue. It was found by reading the code; nobody has tried it on a Mac.
+
+The executor's leftovers still stand:
+
+- Nobody has clicked the new buttons on a real Mac and closed the dialog with Escape. The executor left it because the
+  plan ran on Linux. The landing had no Mac either.
+- Registering a deleted custom agent again is still easy to get wrong, because nothing says that it needs the same ID
+  and session resumption turned on. The executor left it because the plan ruled out filling in the ID, and recommends a
+  small follow-up that names the needed ID in the message.
+- The message about a changed identity suggests either **Adopt** in the host's menu or correcting the SSH destination.
+  For a sandbox or container, the destination can't be edited. The executor left it because the plan kept that message's
+  words, and recommends naming only Adopt there.
+- Messages worded by the helm or a host have no button. The plan left them out, and the executor sees no need for them
+  now.
+- The hover help of **Sign in** can cover the next host in the Hosts panel. It is older than this plan, which doesn't
+  touch signing in.
+- One test of the screenshot tooling still fails, as it did before this plan. The executor recommends a separate
+  cleanup.
+- The docs pages don't mention the new buttons. Code plans don't edit them, so they wait for the next docs refresh.
+
+#### Checks
+
+Checks run now, on Linux, on the rebased plan. The tests and `cargo clippy` ran on the test worker (Linux on arm64),
+everything else on the development machine. The tests, `cargo clippy`, the pictures and `check-gui-lints.py` ran on
+commit d6df82be, before the two fixes, which change no code that runs. The checks of formatting, rules and documents ran
+again on the final commit d4094b70.
+
+- All unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`; 5204 passed, and the 4 others
+  are ignored by design (run c3bf38bb-9aaa-4289-b7dd-0289982f7559). The report's runs covered only the parts of the app
+  that the plan touches.
+- The tests of the desktop app's package, `cargo nextest run --locked -p farhelm-desktop`; 189 passed (run
+  6c01109d-38e4-4b99-a6b9-35612ce1ac8d).
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`; all matched, the five that this plan adds or
+  changes included (run a36707f7-b284-4022-ba15-69a6ef8e667c).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- These passed too: `cargo fmt --all --check`, `python3 -B scripts/spec-for check`,
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check`, `python3 -B scripts/check-gui-lints.py`,
+  `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py` and `dprint check` (Markdown formatting)
+  on the documents that the plan changes.
+- `python3 -B scripts/test-gui-screenshot-batch.py` still fails in one of its 47 tests, with the same 93 problems as in
+  the report. They are older than this plan.
+
+Reused: the executor's review of the on-screen wording and its look at the changed screens, both of the plan before the
+rebase (delivered as a65ca53f). They still apply because the rebase left the plan's code and words unchanged.
+
+Skipped:
+
+- A Mac. None was available. See Leftovers.
+- The tests of the helm, the supervisor and the command line, and the end-to-end tests. The plan changes only the
+  desktop app and text files.
+- The desktop app's end-to-end smoke test, which doesn't press these buttons.
+- The installer's tests. Nothing in it changed.
+- On-demand CI. Landing does not require it.
