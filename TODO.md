@@ -37,6 +37,14 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Bottom-align short conversations and compact the Farhelm prompt.** Follow the
+  [approved prompt](https://snippets.scode.org/s/farhelm-prompt/) and
+  [implementation brief](efforts/direct-agent-experience.md#bottom-aligned-conversation-and-compact-prompt). Keep the
+  editor at the bottom. Put Model, Effort and Permissions in its top rule, connect it to the draft with a green elbow
+  and use the wordmark's green block as the caret. Check the actual pane against the animation, including narrow widths,
+  streaming while typing, reading earlier work and returning from a question. Effort:
+  `efforts/direct-agent-experience.md`.
+
 ## Plan follow-ups
 
 - **Migrate Antigravity (ACP) system instructions to standard ACP `systemPrompt` once Antigravity supports it.** Gated

@@ -16,6 +16,7 @@ Apply the later [pinned timing decision](#elapsed-time-beside-the-spinner) to th
 walkthrough before Codex. This step can proceed now.
 
 Use the [approved question design](#answer-questions-in-the-farhelm-interface) for structured questions before Codex.
+Use the [approved prompt](#bottom-aligned-conversation-and-compact-prompt) for transcript placement and editor chrome.
 For the rest of the pane use [the animated turn](https://snippets.scode.org/s/agent-turn/) as the visual target. The
 decisions here take precedence over the demo. Keep pinned children deferred on Antigravity and omit child history. The
 recording, example agents and timings are illustrative.
@@ -46,6 +47,141 @@ today's prompts don't retain, while reply formatting can proceed without it. Giv
 follow-ups depend on the layout with `(after …)`. Carry the visual target and comparison below into each goal. The
 maintainer wants the whole phase to run without intermediate visual sign-off. Don't hold a plan for a layout review.
 Have the reviewers compare the rendered result with the mock and correct discrepancies as the work lands.
+
+### Bottom-aligned conversation and compact prompt
+
+**Decision, 2026-12-24.** [Farhelm prompt](https://snippets.scode.org/s/farhelm-prompt/) is the single visual and motion
+reference for planning, implementation and review of this change. Pin `scode/snippets` at
+`0c6b02246c46fcc2d84399b575f65bc571be6c14`, `snippets/farhelm-prompt/{index.html,demo.js}`. Use the pane inside the
+player. The earlier four-way comparison is retired. B won because the first answer, current work and draft stay together
+even in a tall window, and incoming output never moves the insertion point down the screen. The tradeoff is that earlier
+text moves up from the first wrap. The labels matter. “Default” on its own doesn't tell me which setting is at its
+default.
+
+This supersedes the earlier top alignment, plain editor rules, live `›` and separate settings footer, including older
+examples below. Keep the existing sent-prompt mark. The player's clock jump, Enter to try a multiline draft, fake
+workspace bar, sample strings, counts and abbreviated states are demo conveniences. Keep real keys, session chrome,
+activity precedence, timers, question flow, work groups, notices and the counted new-lines pill. No layout switch, new
+settings controls, extra inference, protocol or harness changes. This applies to every Farhelm interface. Leave terminal
+sessions and shell tabs alone.
+
+**One planning sitting, one plan.** The question dock and returned-prompt notes are already present on main. Use their
+actual layout. No dependency on a new harness or another design pass. Start by checking the two geometry risks below in
+the real GPUI test window. Then land two reviewable changes in order, each with its own specs and tests. The second
+takes the first's viewport as given. Keep the TODO through the second. Recheck overlapping changes to
+`crates/gui/farhelm-gui/src/direct_agent/view.rs` at scheduling and rebase. No intermediate visual sign-off.
+
+#### 1. Put spare space above the conversation
+
+- In `DirectAgentView::render`, keep the full-height tracked transcript scroller, focus stop and scrollbar. Lay out the
+  experimental notice, connecting text, retained rows (including whole table elements) and local sending rows in their
+  existing order as one column. Give it at least the usable viewport height with a single flexible leading gap and
+  nonshrinking content. Check GPUI's min-height resolution in the actual parent. An equivalent full-height flex column
+  with a zero-basis growing spacer and natural-height, nonshrinking children is fine. Never use end alignment that puts
+  overflowing rows above scroll offset zero. Leave overlays, host frame, pinned controls and upload strip outside that
+  column. A click in the gap selects no row.
+- For viewport height V and natural content height H including ordinary padding, the extra gap is max(0, V − H). At
+  equality it vanishes. Overflow must still scroll from the very first pixel to the last. No synthetic rows, reversed
+  list, second vertical scroller, animation of the gap or one-frame jump on attach. Wrapped text, a fold, changed zoom,
+  dock height or a new snapshot affect the same layout pass. A short closed transcript still ends above its status. An
+  empty transcript consumes no invented rows.
+- Measure the result through `RowPlaces::read` from the same viewport origin before the scroller prepaints. Include the
+  gap exactly once in row positions. Keep the offset recorder after the clamp. Check row selection, drag, links, table
+  hit tests and sticky headings against painted bounds. Invalidate stale link presses when geometry moves a target.
+  Don't translate only the ink, rebuild transcript content on every tick or count the gap as output.
+- Preserve `follow_tail` and R-Q76YA. Following tracks the bottom through wraps and the first overflow. A reader
+  scrolled away keeps the surviving logical row at its inset where possible. Preserve existing clamp, trim and snapshot
+  exceptions. In particular, opening a work group suspends following even if everything still fits. Keep bottom
+  alignment while short, then hold the inspected header as close as scroll bounds permit through overflow. Never infer
+  follow from zero range alone. End on the scroll stop, scrolling back down, the pill, send and `/clear` retain their
+  existing meanings. Editor End and horizontal table pan do not resume following.
+
+#### 2. Join the settings and draft
+
+- Replace the old `status_line_element` placement after the editor and its bare top border with one strip directly
+  attached to the input. Keep the real session bottom bar unchanged. Working and waits stay above the strip. Fold
+  **only** ordinary idle Ready into the lit elbow and existing accessible Ready status, with no empty activity slot or
+  duplicate visible Ready line. Preserve the visible Connecting, Starting, Sending, waiting, disconnected, failure and
+  ended wording, reduced motion and current timing rules. Dim the elbow until ready. The caret means input focus,
+  independently of whether the agent can take a prompt yet. Keep the text baseline fixed as activity appears or goes.
+- In the normal stack keep transcript, in-flow upload strip, activity, voice, approval or question, warnings and clear
+  notes in their current order. Put removable draft chips immediately above the strip, then the draft. Keep
+  `slash::ANCHOR_ID` stable and the tracked anchor around the prompt area. Preserve menu room and the existing keys when
+  the menu actually draws. A minimized question keeps the draft. An open form owns the editor's space, including when
+  the editor is still focused at zero height. No stray elbow, cursor or send hint there. Keep the compact readout by
+  itself in the existing status slot for a form or closed view, with the existing closed message and removable chips.
+  Draw it once. Keep inert surfaces inert.
+- Reuse `current_setting(Model)`, `current_setting(Effort)` and `current_mode()` with their existing name/ID fallbacks
+  and ordering **Model** Gemini Neon / **Effort** High / **Permissions** Default. These are reported settings. Never
+  substitute launch defaults, infer permissions from the shield or change the YOLO latch. Only use Permissions for a
+  permission mode. A future harness with a different kind of mode must supply its meaning through its adapter. Omit
+  missing pairs and their separators. Update on accepted changes and snapshots, including `/clear` and Restart. Keep
+  each host value escaped and isolated in its own host-text element. Keep a stable accessible label and full value per
+  pair. No clickable chips, new tab stops or icon-only labels.
+- Keep the host queue count and experimental `· exp` at the trailing edge under their current conditions, including when
+  no settings are known. Preserve the existing fallback key hint when neither settings nor count is present, including
+  slash, waiting form and closed exceptions. If nothing applies, just extend the rule. Never add a second footer.
+  Preserve the experimental notice, reconnect messages and returned-prompt counts.
+- Match the dark segmented background, inset chevrons and fine rule extending from the last point to the right. Use
+  small muted UI labels, terminal monospace values at secondary size, green model and light other values. Use theme
+  tokens on the terminal ground in both appearances. Match the rounded two-pixel elbow from the left underside to the
+  first baseline, retaining the two-cell gutter and aligned continuation lines. The elbow stays put when the draft
+  scrolls. Theme the accent from the dark wordmark's block (`#5CF08A`). Draw only the geometry.
+- Size against the actual pane, using shaped escaped widths at current zoom. Reserve end markers first. Aim for the
+  mock's 24 px single row at normal size. At 430 px or less, or if the measured pairs won't fit, put each label above
+  its value in the same horizontal sequence (about 37 px total at normal size). Keep labels intact. Reclaim ornament and
+  padding first, then ellipsize values within their own cells, longest first, keeping space for each. Retain full
+  accessible values. At the 320 px floor with maximum zoom, keep labels at compact UI size, reserve the count and
+  experimental mark, and allow an individual value to reduce to an ellipsis. Stack the two trailing markers in one
+  compact UI column when needed. Test with `16 queued` and `· exp` together. No overflow, third row or hover required to
+  identify a field. Measure both sides of the breakpoint. Verify a real height saving against the old padded status plus
+  borders at normal width.
+- Share the strip's chosen height with `fit_composer` and the form budget. Revisit `TURN_PADDING`, `ASK_CONTROLS`,
+  `STRIP_ROOM`, `use_padding` and `DOCK_SHARE` together. Budget from the pane less voice room, never from remaining
+  transcript height. Avoid a width/scrollbar feedback loop. Lose decorative padding before sacrificing a draft line,
+  warning, visible answer controls or their guard. Preserve the composer cap, slash refusal and presentation checks. A
+  timer tick alone changes no geometry.
+
+**Caret feasibility check within this plan.** The current `components/text_input.rs` path sets both text and caret color
+through `TextInput::ink` and `ink_caret`. Pinned Kit 1.1.0 paints its own thin caret. Setting the color alone cannot
+produce the approved block. Scope a presentation option to this composer, retaining its `TextInputState`, undo,
+selection, IME and paste handlers. Keep the draft light and set caret ink separately. First test a clipped,
+noninteractive paint pass after Kit using the textarea's public `range_to_bounds` at the empty UTF-8 selection. Kit
+1.1.0 records its layout during prepaint. Put this pass after the input sibling, unlike the style setter which must
+precede it. Keep the native green stroke at the same leading edge under the block so absent geometry still leaves an
+insertion point. Check against actual glyph bounds with wide characters and combining marks. Confirm same-frame geometry
+on first focus, empty text, newline, soft wrap, internal scroll and resize. Don't assume the last layout is current, add
+the scroll twice, use hidden popup hooks, or estimate positions by counting bytes. Use the wordmark's 17.4 by 42.3
+proportions (about 8 by 19.5 px on a 22 px line), scaled to the line, snapped and clipped to the input. Paint a solid
+block at line end. Keep underlying glyphs legible mid-line. Preserve native editing feedback during composition,
+selection and multiple carets. Never show two cursors, leave a block behind on blur or invent a blink timer. A steady
+block is acceptable. If current-frame placement can't be established, report that specific gap before changing Kit,
+forking the editor or accepting a thin caret as complete.
+
+#### Contract changes and evidence
+
+Reconcile `CONTRACT/direct-agents.md` R-P2FZ3, R-0STE1 and R-QHC43 explicitly. Today they keep the activity line between
+turns, light a literal prompt mark and put settings **under** the editor. Update the corresponding summaries, details,
+module R-F20D9, geometry in R-Q76YA and affected enforcement references alongside each change. Preserve R-X7A0R,
+R-Q52B9, R-67S0N and the question, approval and keyboard contracts. Check component and theme owners if extending them.
+Update older Ready examples and affected assertions when implementing. Never relax a safety guard to make a screenshot
+match.
+
+- Extend the real-text GPUI tests under `direct_agent/tests.rs` and `tests/{work,tables,pinned_time,questions}.rs`.
+  Cover empty, one line short, exact fit, first overflow by wrapping, long to short after folding, resize in both
+  directions, a cut snapshot, selection/copy, pinned table reflow and inspecting work through new output. Assert painted
+  bounds, top reachability, scroll offset and unread counts. Check no change on repeated idle frames.
+- Cover all subsets of advertised fields, blank names, long and escaped values, live changes, no settings with menu
+  open, queued prompts, experimental on/off, ordinary idle before and after work, startup and loss. Exercise 320, 405,
+  430, 431 and a wide pane, normal and maximum text size, shortest supported height, chips and voice, approval with long
+  details, question auto-open then typing, minimize/restore, reconnect and closed chips. Verify single-line editor
+  position, multiline growth upwards, caret clipping and absence on other inputs. Exercise actual Enter and Shift+Enter.
+  Check screen-reader names and unchanged focus order.
+- Extend `src/goldens/direct_agent.rs` with representative short idle, working with draft and narrow frames. Compare
+  against Opening, Working, Typing, Multiline and Finished in the pinned snippet. Also drive Scrollback during streaming
+  and return to latest. Record comparisons, dimensions, deviations and focused test results in the report. A still can't
+  prove the draft stayed put. Use the existing fake agent and frame clock. No vendor turn or live install needed.
+  Include the result in the combined Mac walkthrough before Codex.
 
 ### Conversation and activity
 
