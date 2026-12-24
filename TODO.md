@@ -48,7 +48,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   editor at the bottom. Put Model, Effort and Permissions in its top rule, connect it to the draft with a green elbow
   and use the wordmark's green block as the caret. Check the actual pane against the animation, including narrow widths,
   streaming while typing, reading earlier work and returning from a question. Effort:
-  `efforts/direct-agent-experience.md`.
+  `efforts/direct-agent-experience.md`. Plan: `plans/queue/direct-agent-compact-prompt.md`.
 
 ## Plan follow-ups
 
