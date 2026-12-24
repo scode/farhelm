@@ -447,12 +447,6 @@ are not.
   improvement that makes setup easier. Keep the general preference for CLI configuration of rarely changed settings.
   Plan: `plans/queue/settings-links-at-control.md`.
 
-- Reconsider agent parent/child relationships: either remove them or make them useful. Current parent tracking is
-  optional, and fleet `agent create`/`clone` do not record the asking session, so the parent filter cannot reliably
-  answer which sessions an agent created. This is largely unused complexity today; assess whether useful tracking is
-  worth keeping before extending it. The current limitation is explicitly accepted in R-TD0NZ. Plan:
-  `plans/queue/remove-session-parent-tracking.md`.
-
 - Close the read side of what attached hosts can learn about the fleet. Acting across hosts already needs the user's
   approval (or the requesting host's "run farhelm commands without asking" setting), but any attached host can still
   read the fleet-wide session and host listings and, through an approved spawn that applies a template, any template's
