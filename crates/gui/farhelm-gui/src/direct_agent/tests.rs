@@ -55,6 +55,7 @@ use crate::terminal::{CellMetrics, text_size};
 use crate::test_support::{self, advance, click, keys, settle};
 use crate::{focus, root};
 
+mod bottom;
 mod pinned_time;
 pub(crate) mod questions;
 mod tables;
@@ -11137,8 +11138,16 @@ fn a_shortened_tool_path_opens_its_drawer() {
             *title = path.into();
             *body = vec![ToolBody::Text { text: path.into() }];
         }
-        h.attach(snapshot(vec![call, read_finished("audio")], None, vec![]));
+        // The pane is full and scrolled up, so that opening the drawer moves nothing from under the pointer. In a
+        // short conversation it would (R-Q76YA).
+        h.attach(snapshot(
+            vec![call, read_finished("audio"), long_reply(60)],
+            None,
+            vec![],
+        ));
         h.open_work();
+        h.wheel(100_000.);
+        assert_eq!(h.scroll().0, px(0.), "the premise: scrolled to the top");
         let (painted, names) = h.painted();
         assert!(names.contains(&format!("read {path}")));
         assert!(
@@ -13617,6 +13626,27 @@ impl Harness<'_> {
             .collect()
     }
 
+    /// A reply printing `address` at the very top of the pane, where the approval cards are drawn, attached and live;
+    /// the point on the address. A short conversation stands at the pane's bottom (R-P2FZ3), so more lines follow the
+    /// address than the pane has room for, and the view is scrolled up to it.
+    fn reply_at_the_top(&mut self, address: &str) -> gpui::Point<gpui::Pixels> {
+        let more: String = (1..=60).map(|line| format!("\nline {line}")).collect();
+        self.attach(snapshot(
+            vec![DirectAgentOutput::AssistantTextDelta {
+                observed_at_ms: None,
+                text: format!("serving {address}{more}"),
+            }],
+            None,
+            Vec::new(),
+        ));
+        self.wheel(100_000.);
+        self.present();
+        let (offset, max) = self.scroll();
+        assert_eq!(offset, px(0.), "the premise: scrolled to the top");
+        assert!(max > px(0.), "the premise: the pane is full");
+        self.link_point(0, 0)
+    }
+
     /// Answer the one command the view has sent, which must be its tunnel read, as a helm whose session runs on the
     /// host `build-box`, remote when `available`.
     fn answer_tunnel_read(&mut self, available: bool) {
@@ -15027,6 +15057,8 @@ fn a_file_display_drawn_over_its_pointer_is_held_back_and_a_click_explains_why()
             let mut h = harness(cx);
             let (width, height) = if roomy { (2400., 1800.) } else { (520., 300.) };
             h.cx.simulate_resize(gpui::size(px(width), px(height)));
+            // The reply stands at the pane's bottom, so the pane has to end inside the window for it to be seen.
+            h.resize(height);
             h.attach(snapshot(vec![reply_with_links()], None, Vec::new()));
             let on = h.link_point(0, 1);
             h.rest_on(on);
@@ -15246,7 +15278,7 @@ fn a_display_shown_only_under_an_approval_card_admits_no_click_until_it_is_shown
     h.tunnel_consent(true);
     h.on_a_mac();
     h.cx.update(crate::approvals::region::install);
-    let on = h.loopback_reply();
+    let on = h.reply_at_the_top(LOOPBACK_URL);
     push(&mut h.helm, &[stop("cover-fixture", "build-box")], &[]);
     settle(h.cx);
     h.rest_on(on);
@@ -15769,10 +15801,10 @@ fn a_click_after_escape_put_the_display_away_says_to_hover_again(cx: &mut TestAp
 
 impl Harness<'_> {
     /// A reply printing a remote loopback address long enough to wrap over several lines, though its display still fits
-    /// the test window; a point on its first line.
+    /// the test window; a point on its first line. It is at the top of the pane, so an approval card reaches it.
     fn wrapped_loopback_reply(&mut self) -> gpui::Point<gpui::Pixels> {
         let address = format!("{LOOPBACK_URL}{}", "/wrapped".repeat(110));
-        self.reply_printing(&[&address]).remove(0)
+        self.reply_at_the_top(&address)
     }
 }
 
@@ -30790,7 +30822,12 @@ fn running_counts_stop_with_the_stream_and_reply_ages_go_on(cx: &mut TestAppCont
         assert_eq!(counts(&mut h), [false; 3], "reconnects: {reconnects}");
         assert_eq!(h.clock_handles(), (0, 1), "only the reply still ages");
         assert!(h.paints("<1m"));
-        h.drag_rows("I will check", "read the plan");
+        // Near the rows' left end: the reconnect card is drawn over their middle.
+        let [from, to] = ["I will check", "read the plan"].map(|row| {
+            let row = h.row_bounds(row);
+            gpui::point(row.left() + px(40.), row.center().y)
+        });
+        drag_rows(&mut h, from, to);
         let copied = h.clipboard_text().unwrap();
         assert!(copied.starts_with("I will check  <1m\n"), "{copied:?}");
         assert!(!copied.contains("0:"), "{copied:?}");

@@ -591,5 +591,17 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   the host instead, since a copy in the view goes when the user switches sessions
   (`product-council/decisions/2026-12-23-unsent-messages-when-agent-exits.md`). Source: plan
   `returned-prompt-count-first`.
+- 2026-12-24 (R-Q76YA): a short transcript stands at the bottom of its viewport (R-P2FZ3) by a growing spacer above the
+  content. Aligning the content to the end was rejected, since the overflow then starts above scroll offset zero, where
+  scrolling can't reach it, and so were blank rows, which selection, copying and the pill would have to leave out. Open
+  work that the user reads doesn't switch the alignment off. Its header moves up while everything fits, and is held once
+  the pane is full. Source: `efforts/direct-agent-experience.md` ("Bottom-aligned conversation and compact prompt"),
+  plan `direct-agent-compact-prompt`.
+- 2026-12-24 (R-NFHM0, R-Z6HX9): a gap that changes above a short transcript ends a press, as a table's reflow does, but
+  doesn't hold back the link that arrives under the pointer. The hold exists for what the user's own click moved. New
+  output moves a short transcript with every line, as following scrolls a long one, and the hover has always gone along
+  with that. Opening any drawer now holds a link back, where thoughts, recordings and `… N more lines` didn't. In a
+  short transcript a thought's heading always moves up and leaves the last line of what it shows under the pointer. In a
+  full one that happened only while the transcript followed its newest rows. Source: the same plan.
 
 retired: R-89Q4W

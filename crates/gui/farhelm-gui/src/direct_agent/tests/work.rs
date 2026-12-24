@@ -395,7 +395,7 @@ fn traces() -> [(&'static str, Trace); 5] {
 }
 
 /// A wall clock time for the tests' examples. A zero start would count as unknown.
-const ORIGIN: u64 = 1_000_000;
+pub(super) const ORIGIN: u64 = 1_000_000;
 
 fn replayed(events: Vec<Event>) -> Transcript {
     let mut t = Transcript::default();
@@ -757,7 +757,7 @@ fn a_trim_and_a_snapshot_cut_leave_different_evidence() {
 // ---- In the view ----------------------------------------------------------------------------------------------------
 
 /// The heading while the failed command is tried again, and once the turn is over.
-const RETRY: &str = "13 reads · 2 commands · 1 failed";
+pub(super) const RETRY: &str = "13 reads · 2 commands · 1 failed";
 const DONE: &str = "Worked for 48s · 1 failed command";
 
 /// The example during the retry, below a reply that is taller than the pane.
@@ -768,19 +768,29 @@ fn retry_below_a_long_reply() -> Event {
 }
 
 impl Harness<'_> {
-    /// Click the one heading that reads `words`, and check that it stays where it is.
-    fn click_work(&mut self, words: &str) {
+    /// Click the one heading that reads `words`, and check that it stays where it is as far as the transcript's
+    /// bounds allow. A transcript that doesn't fill the pane stands at its bottom, so what opens there takes the spare
+    /// space above and lifts the heading, and what closes gives it back (R-Q76YA).
+    pub(super) fn click_work(&mut self, words: &str) {
         let (row, open) = self.work_row(words);
         let states = ["collapsed", "expanded"].map(|state| format!("{words}, {state}"));
+        let (_, scrolled) = self.scroll();
         let before = self.row_bounds(&states[usize::from(open)]).top();
         self.click_drawer(row);
         assert_eq!(self.work_row(words), (row, !open));
         let after = self.row_bounds(&states[usize::from(!open)]).top();
-        assert_eq!(after, before, "{words} stayed under the pointer");
+        let (offset, scrolls) = self.scroll();
+        if scrolled > px(0.) && scrolls > px(0.) {
+            assert_eq!(after, before, "{words} stayed under the pointer");
+        } else {
+            assert_eq!(offset, px(0.), "nothing is scrolled out of sight for it");
+            let astray = if open { before - after } else { after - before };
+            assert!(astray <= px(0.), "{words} moved the wrong way: {astray:?}");
+        }
     }
 
     /// The row of the heading that reads `words`, and whether its work is open.
-    fn work_row(&mut self, words: &str) -> (usize, bool) {
+    pub(super) fn work_row(&mut self, words: &str) -> (usize, bool) {
         let rows = self.rows();
         let at = rows
             .iter()
@@ -1003,6 +1013,56 @@ fn toggling_a_group_holds_back_the_link_it_moves(cx: &mut TestAppContext) {
         assert!(h.cx.opened_url().is_some());
         app.quit();
     }
+}
+
+/// Why: the first line that `… N more lines` was hiding is drawn exactly where the control was. If that line is an
+/// address, the second click of a double-click on the control would open it (R-NFHM0, R-Z6HX9).
+///
+/// Spec: in an open call that prints 20 addresses, read from the top of a long transcript, a click on `… 8 more lines`
+/// puts the 13th address under the pointer. It isn't hovered, and a second click there opens nothing. Once the pointer
+/// moves it is a link like any other.
+#[gpui::test]
+fn showing_every_line_holds_back_the_link_that_takes_its_place(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let address = |n: u32| format!("https://example.com/{n}");
+    let command = Event::ToolCallStarted {
+        started_at_ms: None,
+        id: "x".into(),
+        kind: ToolKind::Execute,
+        title: "command".into(),
+        locations: vec![],
+        body: vec![ToolBody::Text {
+            text: (1..=20).map(address).collect::<Vec<_>>().join("\n"),
+        }],
+    };
+    h.attach(snapshot(
+        vec![command, read_finished("x"), long_reply(100)],
+        None,
+        vec![],
+    ));
+    h.open_work();
+    h.wheel(100_000.);
+    settle(h.cx);
+    h.click_drawer(1);
+    // The work's heading, the call's, and twelve lines come before the control.
+    let control = 14;
+    let left = test_support::bounds(h.cx, super::super::view::TRANSCRIPT_ID).left();
+    let row = h.row_bounds("… 8 more lines");
+    let at = gpui::point(left + px(80.), row.center().y);
+    h.rest_on(at);
+    h.click_at(at);
+    assert!(
+        h.read(|view, _| view.links.on_link(control, at)),
+        "the premise: a line took the control's place"
+    );
+    assert!(!h.points_at(control));
+    h.click_at(at);
+    assert_eq!(h.cx.opened_url(), None);
+    let moved = at + gpui::point(px(2.), px(0.));
+    h.rest_on(moved);
+    assert!(h.points_at(control));
+    h.click_at(moved);
+    assert_eq!(h.cx.opened_url(), Some(address(13)));
 }
 
 /// Why: a user opens the work to read it, and the next output would scroll it out of sight while they do. It has to

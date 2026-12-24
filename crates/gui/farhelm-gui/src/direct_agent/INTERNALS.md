@@ -24,14 +24,17 @@ links are found and followed.
   trims and snapshot cuts, even once a Restart separator is gone. Conflicting choices split a group, and a thought's
   choice never passes to one cut from its turn (exceptions after lost output in detail). A settled form's row (R-YC4WY)
   keeps its fold by its form.
-- R-Q76YA: Follow newest rows via explicit state (bottom/clamp/End/pill/send/`/clear` sets; upward scroll clears);
+- R-Q76YA: Bottom-align short transcripts above the prompt with a non-interactive leading gap (`max(0, V - H)` for
+  viewport height V and content height H, vanishing on overflow without placing rows above offset zero, counted once in
+  row layout). Follow newest rows via explicit state (bottom/clamp/End/pill/send/`/clear` sets; upward scroll clears);
   otherwise preserve the reader's row and count appended rows on `↓ N new lines`, excluding folds, expansion,
   regrouping, work-group label changes and turn settlement (gaps in detail). Opening a work group suspends following,
-  holds its header in place and keeps a clamp or a short transcript from resuming it, until the user closes the group or
-  goes to the newest rows. Through table reflow keep the first surviving readable logical row below any pinned heading
-  at its pixel inset where possible. Count logical rows within a reply separately. Reclassification, delimiter removal,
-  wrapping and sticking are not new output. Panning never sets following. Leaving out the call a settled form came from
-  (R-YC4WY) is not new output either.
+  keeps a short transcript bottom-aligned, holds its header in place through overflow as far as the scroll bounds allow,
+  and keeps a clamp or a short transcript from resuming it, until the user closes the group or goes to the newest rows.
+  Through table reflow keep the first surviving readable logical row below any pinned heading at its pixel inset where
+  possible. Count logical rows within a reply separately. Reclassification, delimiter removal, wrapping and sticking are
+  not new output. Panning never sets following. Leaving out the call a settled form came from (R-YC4WY) is not new
+  output either.
 - R-9AFFA: Trim oldest items to three-quarters past 8192 items or 2 MiB (keeping newest and shown startup notices,
   excluding waiting permission requests). Count rows lost from the two-level grouped layout, never a header that
   survives, and prune both group folds with the members they are on. A closed work group is one row whose contents are
@@ -104,14 +107,17 @@ links are found and followed.
 - R-NFHM0: Beyond R-Z6HX9/R-99F5K, match links across styled host text (excluding recording headers, escapes, ambiguous
   fragments, anything touching a shortened path or a label that opens a line and every link in a cut folded row) via
   painted `TextProbe` layout. Require a whole attachment path and a whole disclosed target except for a Markdown path's
-  `:line` suffix. A link moved under the pointer by toggling a line, a tool call's drawer, or a work/exploration group
-  header gets no hover, check or click until the pointer moves. Clicks require one undisturbed primary press/release on
-  the same link, with its disclosure visible when it has one. A clamped self-covering display is held back like a
-  terminal's (R-8CCXS), and a refused click's explanation is raised above approval cards while its link is held back
-  (cancellation, hold and tunnel rules in detail). Within tables recognize across styles only inside one cell, applying
-  length limits to the original line. Never link an altered target or fragment. Use clipped painted probes and require
-  the whole target in view. Discard stale hits, checks and presses on pan or reflow. Apply the toggle hold to links
-  moved under the pointer by table layout or pan, keeping ordinary vertical scroll hover refresh.
+  `:line` suffix. A link moved under the pointer by toggling a line, any drawer, or a work/exploration group header gets
+  no hover, check or click until the pointer moves. Clicks require one undisturbed primary press/release on the same
+  link, with its disclosure visible when it has one. A clamped self-covering display is held back like a terminal's
+  (R-8CCXS), and a refused click's explanation is raised above approval cards while its link is held back (cancellation,
+  hold and tunnel rules in detail). Within tables recognize across styles only inside one cell, applying length limits
+  to the original line. Never link an altered target or fragment. Use clipped painted probes and require the whole
+  target in view. Discard stale hits, checks and presses on pan or reflow. Apply the toggle hold to links moved under
+  the pointer by table layout or pan, keeping ordinary vertical scroll hover refresh. When the gap above a short
+  transcript changes (R-Q76YA), drop a link press under way, a click that would open or close a line, a drawer or a
+  group, and a hover whose link left the pointer, but arm no hold: a link that new output brings under a still pointer
+  gets its hover.
 
 ## Rules
 
@@ -282,6 +288,20 @@ test:transcript.rs::a_click_flips_the_drawer_it_lands_on_under_a_reused_id
 
 ### R-Q76YA: Following the newest rows
 
+A transcript shorter than its viewport stands at the bottom, right above the prompt. The scroller holds one in-flow
+column: a leading spacer that starts from nothing and grows (a zero basis, `flex_1`), then the experimental notice, the
+connecting text, the rows and the local sending rows as one block that never shrinks. So the gap is `max(0, V - H)`, the
+padding counted in H. At equality it is gone, and overflowing content starts at offset zero, where scrolling reaches all
+of it. Never align the content to the end instead: that puts the overflow above offset zero, out of reach. The gap is no
+row. It holds no text, a press in it selects nothing, and it never counts as output. There is no reversed list, no
+second scroller and no animation, and whatever changes V or H (wrapping, a fold, the zoom, the prompt area's height, a
+new snapshot) changes the gap in the same layout pass.
+
+`RowPlaces::read` takes the rows' places from the origin of the viewport after that layout and before the scroller
+prepaints, so they include the gap once, and everything that asks where a row is (the reader's anchor, pinned headings,
+selection) uses those. The offset is recorded after GPUI's clamp. A gap that grows or shrinks moves every row without a
+scroll, which ends a press under way (R-NFHM0).
+
 Following is an explicit state, not a reading of the scroll position. Reaching the bottom sets it (a wheel or the scroll
 keys stopping within a 2 px rounding allowance of it, End), and so do the pill, sending a prompt and sending `/clear`
 (whether or not the supervisor then refuses the clear); so does finding the offset exactly at the bottom, where a fold
@@ -295,14 +315,16 @@ its bottom on every frame, not only when rows are added, so a streaming reply th
 in view; otherwise output never moves the reader.
 
 Opening a work group clears it too. The user opened the work to read it, and following would scroll it away with the
-next output. The clicked header stays at its pixel inset where the transcript is tall enough. From then on the model
-knows which group is being read, by its members and any that join them (`Transcript::inspecting`), and for as long being
-found exactly at the bottom sets nothing: the open work can end there, or the whole transcript can fit. Only going to
-the newest rows resumes following: End on the transcript's or a table's stop, the pill, sending, `/clear`, or a scroll
-down that reaches the bottom. The group stays open then. The editor's End stays the editor's. Closing the group, or
-losing its last member to a trim or a snapshot, ends the reading, and the rule for the exact bottom applies again. Rows
-that arrive below work the user is reading are new unless they are in sight, which only the finished layout can say, so
-the pill waits a frame for it.
+next output. The clicked header stays at its pixel inset where the transcript is tall enough. While everything still
+fits, the transcript stays at the bottom, so what opens and what arrives lift the header. The first row that doesn't fit
+leaves the offset at zero, as near to the header's old place as the scroll bounds permit, and from there the header
+stays where it is. From the opening on the model knows which group is being read, by its members and any that join them
+(`Transcript::inspecting`), and for as long being found exactly at the bottom sets nothing: the open work can end there,
+or the whole transcript can fit. Only going to the newest rows resumes following: End on the transcript's or a table's
+stop, the pill, sending, `/clear`, or a scroll down that reaches the bottom. The group stays open then. The editor's End
+stays the editor's. Closing the group, or losing its last member to a trim or a snapshot, ends the reading, and the rule
+for the exact bottom applies again. Rows that arrive below work the user is reading are new unless they are in sight,
+which only the finished layout can say, so the pill waits a frame for it.
 
 The pill counts the rows appended since the reader left the bottom: the model's rows plus the rows its trims dropped
 (`Transcript::trimmed_rows`), less the marker and the net rows fold changes added (`Transcript::fold_rows`), against
@@ -337,7 +359,14 @@ A form's row (R-YC4WY) counts as one new row. The call it came from can leave it
 when it completes with nothing to say, on its own or out of a group. That change of layout counts as nothing and keeps
 the reader's row in place, as a regrouping does.
 
-enforced_by: test:tests/questions.rs::leaving_the_call_out_counts_as_no_new_line,
+enforced_by: test:tests/bottom.rs::a_short_conversation_stands_on_the_prompt_until_it_fills_the_pane,
+test:tests/bottom.rs::a_short_conversation_stays_on_the_prompt_through_resizes,
+test:tests/bottom.rs::folding_a_long_output_brings_the_conversation_back_to_the_prompt,
+test:tests/bottom.rs::open_work_is_held_from_the_moment_the_pane_is_full,
+test:tests/bottom.rs::a_shorter_snapshot_comes_up_on_the_prompt,
+test:tests/bottom.rs::the_space_above_a_short_conversation_selects_nothing,
+test:tests/bottom.rs::a_table_stands_on_the_prompt_and_pins_its_heading_once_the_pane_is_full,
+test:tests/questions.rs::leaving_the_call_out_counts_as_no_new_line,
 test:tests/work.rs::opening_work_stops_following_until_the_user_goes_to_the_newest_rows,
 test:tests/work.rs::end_in_the_editor_leaves_the_reader_in_the_work,
 test:tests/work.rs::closing_or_losing_the_work_brings_back_the_bottom_rule,
@@ -1218,13 +1247,13 @@ ordinary vertical scroll hover refresh.
 A shortened path and a label that differs from its target are controls that reveal the line. No link may contain or
 touch either one. Never check or link a shortened path, even if its visible tail looks like a path on its own. A target
 spelled out in an opened line is a link only if the recognizer accepts all of it, apart from a `:line` suffix on a
-Markdown target. An attachment links only as one recognized path, with no suffix exception. Opening or closing a line, a
-tool call's drawer or a group of either level, and a table's layout or pan, hold back whatever link lands under the
-pointer until the pointer moves. It gets no hover or check, and a click there does nothing, without a refusal. Neither a
-rebuild that draws the same link there nor a key press ends this hold. A different link that scrolling or new output
-brings there later responds as usual. This keeps the second click of a double-click from following a link the first
-click just moved into place. Otherwise, in an opened line, a click on a live link belongs to the link, a click on a
-table's address or path that is cut off does nothing, and a click anywhere else closes the line.
+Markdown target. An attachment links only as one recognized path, with no suffix exception. Opening or closing a line,
+any drawer or its `… N more lines`, or a group of either level, and a table's layout or pan, hold back whatever link
+lands under the pointer until the pointer moves. It gets no hover or check, and a click there does nothing, without a
+refusal. Neither a rebuild that draws the same link there nor a key press ends this hold. A different link that
+scrolling or new output brings there later responds as usual. This keeps the second click of a double-click from
+following a link the first click just moved into place. Otherwise, in an opened line, a click on a live link belongs to
+the link, a click on a table's address or path that is cut off does nothing, and a click anywhere else closes the line.
 
 The pointer is mapped to a link by the row's drawn text itself (`TextProbe`: the GPUI text layout of the last painted
 frame), never by measuring the monospace face, so wrapping and emphasis cannot shift a link from where it is drawn. A
@@ -1234,10 +1263,14 @@ belong to that hovered copy, so another copy of the same address gets its own di
 and rows rebuilt in place move text under a pointer that has not moved, so after every paint, while the pointer rests
 over the transcript with no press or selection drag under way, the hover is looked up again where the pointer is: a link
 that moved away loses its hover and its display, and one that moved under the pointer gains them unless opening or
-closing a line, a tool call's drawer or a group, or a table's layout or pan, put it there (R-Q76YA's scrolling is
-untouched). The same link found again keeps its hover, its check and any hold, except that all three go when the table
-under the pointer is panned or its columns change, or when the rows move because a pinned heading comes, goes or changes
-its height.
+closing a line, a drawer or a group, or a table's layout or pan, put it there (R-Q76YA's scrolling is untouched). A
+change of the gap above a short transcript (R-Q76YA) moves its rows too: new output, a fold, a resize. It drops a link
+press under way and keeps the release from opening or closing a line, a drawer or a group, since what the user pressed
+is elsewhere now, and a hover ends if its link left the pointer. It doesn't arm the hold: a link that new output brings
+under a resting pointer this way gets its usual hover. A fraction of a pixel, as a fractional display scale can produce
+with nothing changed, is no move. The same link found again keeps its hover, its check and any hold, except that all
+three go when the table under the pointer is panned or its columns change, or when the rows move because a pinned
+heading comes, goes or changes its height.
 
 A link click needs one primary press and its matching release on the same link. The press also starts a row selection.
 Another press or a release of a different button anywhere in the window cancels both the pending click and the
@@ -1282,6 +1315,11 @@ test:tests.rs::a_recording_copies_only_what_it_discloses,
 test:tests.rs::a_label_discloses_its_escaped_target_without_opening_it,
 test:tests.rs::opening_and_closing_a_line_hold_back_the_link_under_the_pointer,
 test:tests/work.rs::toggling_a_group_holds_back_the_link_it_moves,
+test:tests/work.rs::showing_every_line_holds_back_the_link_that_takes_its_place,
+test:tests/bottom.rs::a_link_lifted_by_output_loses_its_press_and_the_next_one_gets_the_hover,
+test:tests/bottom.rs::a_heading_that_moves_while_pressed_does_not_open,
+test:tests/bottom.rs::opening_a_thought_holds_back_the_link_it_lifts,
+test:tests/bottom.rs::a_frame_that_changes_nothing_moves_nothing,
 test:tests.rs::a_printed_url_keeps_its_underscores_on_click,
 test:tests.rs::only_plain_paths_shorten_and_later_links_keep_their_positions,
 test:view.rs::attachment_links_require_the_entire_filename, test:view.rs::an_opened_recording_keeps_its_whole_path,

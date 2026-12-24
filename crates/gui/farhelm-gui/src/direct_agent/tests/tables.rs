@@ -66,7 +66,7 @@ impl Harness<'_> {
     }
 
     /// Draw the pane `width` wide.
-    fn pane_width(&mut self, width: f32) {
+    pub(super) fn pane_width(&mut self, width: f32) {
         let pane = self.pane.clone();
         self.cx.update(|_, cx| {
             pane.update(cx, |pane, cx| {
@@ -736,14 +736,24 @@ fn a_drag_holds_the_columns_until_it_ends(cx: &mut TestAppContext) {
 /// Why this matters: replies stream in while the user reads further up. If any table forming somewhere below took the
 /// link under the pointer away, clicks would do nothing now and then, with no reason on screen.
 ///
-/// Specified: a click on a link in prose opens it after a table formed further down in the same reply, without the
-/// pointer having moved.
+/// Specified: with the reader scrolled up a little in a full pane, a click on a link in prose opens it after a table
+/// formed further down in the same reply, without the pointer having moved.
 #[gpui::test]
 fn a_table_elsewhere_leaves_a_link_alone(cx: &mut TestAppContext) {
     let mut h = harness(cx);
-    let text = "see https://example.com/up here\n\n| A | B |\n|--";
-    h.attach(snapshot(vec![reply(text)], turn_one(), Vec::new()));
-    let on = h.link_point(0, 0);
+    let text = "\nsee https://example.com/up here\n\n| A | B |\n|--";
+    h.attach(snapshot(
+        vec![long_reply(60), reply(text)],
+        turn_one(),
+        Vec::new(),
+    ));
+    h.wheel(30.);
+    settle(h.cx);
+    assert!(
+        !h.read(|view, _| view.following()),
+        "the premise: the reader scrolled up"
+    );
+    let on = h.link_point(60, 0);
     h.rest_on(on);
     h.send(reply("-|---|\n| 1 | 2 |\n"));
     assert!(h.named("B: 2").is_some(), "the premise: a table");

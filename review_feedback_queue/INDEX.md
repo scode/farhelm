@@ -2477,10 +2477,6 @@ consequences.
   (`crates/farhelm-supervisor/src/direct_agent/acp.rs:5113`) cancels running calls only with a turn open, so a call
   started between turns still reads `running` after the agent ended (route `likely`).
 
-- [`fold-double-click-opens-moved-link.md`](fold-double-click-opens-moved-link.md) — The fold click handler
-  (`direct_agent/view.rs:6955`) holds back moved links only for tool calls and groups, so double-clicking a thought, a
-  recording or `… N more lines` can open a web address (`R-NFHM0`).
-
 - [`prompt-mid-code-block-breaks-rendering.md`](prompt-mid-code-block-breaks-rendering.md) — Text the agent finishes
   after a mid-turn prompt starts a new reply (`direct_agent/transcript.rs:1032`) that has forgotten the open code block,
   so code reads as prose and the next answer as code (`likely`).
