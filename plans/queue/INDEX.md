@@ -2,7 +2,7 @@
 
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
-- [complete] `returned-prompt-count-first.md` — Put the count of other returned prompts before the quoted one, and count the prompts lost when the agent ends.
+- [landing 296427] `returned-prompt-count-first.md` — Put the count of other returned prompts before the quoted one, and count the prompts lost when the agent ends.
 - [in-flight 5a2638] `sandbox-launcher-polish.md` — Always offer New sandbox in the launcher, replace its key-registration block with a Settings link, and offer Save as template for new sandboxes and containers.
 - [pending] `sandbox-template-places.md` — Treat the Tensorlake account and container hosts alike as places in templates, remembered defaults and launch checks, and tell agents which flag a container-only recipe needs. (after `sandbox-launcher-polish.md`)
 - [in-flight c1c45f] `git-credentials-ssh-hosts.md` — Have Git on a host use the GitHub token chosen for it, without `gh` and without writing any Git configuration file.
