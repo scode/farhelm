@@ -90,9 +90,13 @@ const URL_PLACEHOLDER: &str = "http://127.0.0.1:8080";
 /// The words above the section's choices.
 const INTRO: &str = "Assign credentials from Settings → Credentials to this host. Farhelm stores them in its own \
                      files and won't touch your existing agent or Git configs.";
-/// The help under the GitHub token picker: what an SSH host gets, which unlike an environment host is the token alone.
-const GITHUB_HELP: &str = "Sessions and terminals on this host get this token as GH_TOKEN. Farhelm does not change Git's \
-                           configuration on the host.";
+/// The help under the GitHub token picker. It says that the token replaces the user's own credential helpers, because an
+/// SSH host may have one set up that then stops answering for github.com (R-AJ5AV). Unlike the recipe editor's help, it
+/// can promise that Git's configuration files stay as they are: Farhelm edits one on an environment host (R-2DMB9) and
+/// none here.
+const GITHUB_HELP: &str = "Sessions and terminals on this host get this token as GH_TOKEN, and Git in them uses it for \
+                           github.com over HTTPS instead of your own credential helpers. Farhelm does not edit Git's \
+                           configuration files.";
 
 /// One of the two agents whose endpoint the host chooses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

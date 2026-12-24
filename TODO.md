@@ -294,11 +294,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   `state_update` and `background` in its session updates. Once an integrated harness speaks v2, implement v2 in
   Farhelm's ACP client and drop that harness's v1 per-harness workaround.
 
-- **Configure `gh` Git credential helper on ordinary SSH hosts.** Support opting into configuring `gh` as the Git
-  credential helper on ordinary SSH hosts (beyond `ssh-host-credentials`'s `GH_TOKEN`-only delivery), taking care not to
-  clobber user-owned `~/.gitconfig` unexpectedly. Asked for by the maintainer while planning `ssh-host-credentials`.
-  Plan: `plans/queue/git-credentials-ssh-hosts.md`.
-
 - **Built-in questions tool.** A built-in questions tool in the style of the interactive artifacts: how an agent asks
   the user a structured question (multiple choice, say), presented like those artifacts rather than as plain text.
 
