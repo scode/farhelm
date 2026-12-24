@@ -4,7 +4,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [complete] `permission-request-blocked-reason.md` — Say why a permission request can't be answered yet, and dim its answers until they work. (after `direct-agent-antigravity-questions.md`)
 - [complete] `link-preview-refusal-advice.md` — Tell the user to enlarge the window after a refused link click only when the link's preview doesn't fit.
-- [in-flight 5a6332] `returned-prompt-count-first.md` — Put the count of other returned prompts before the quoted one, and count the prompts lost when the agent ends.
+- [complete] `returned-prompt-count-first.md` — Put the count of other returned prompts before the quoted one, and count the prompts lost when the agent ends.
 - [complete] `guarded-clear-any-loss.md` — Fail a guarded `/clear` on agent output lost after its new conversation opened, even before the model or effort request was sent.
 - [in-flight 5a2638] `sandbox-launcher-polish.md` — Always offer New sandbox in the launcher, replace its key-registration block with a Settings link, and offer Save as template for new sandboxes and containers.
 - [pending] `sandbox-template-places.md` — Treat the Tensorlake account and container hosts alike as places in templates, remembered defaults and launch checks, and tell agents which flag a container-only recipe needs. (after `sandbox-launcher-polish.md`)
