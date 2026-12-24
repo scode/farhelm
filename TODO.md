@@ -275,6 +275,10 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
     has no pointer drag and no visible minimize), and a close the compositor asks for (Alt+F4) reaches the app by
     another path than the drawn Close button, also untested.
 
+- **Select-all key for Linux text fields.** Since the emacs-text-field-keys plan, Ctrl+A in a Linux text field moves to
+  the start of the line, as on macOS, so Linux text fields have no select-all key (no Edit menu, and fields have no
+  context menu). Decide how and whether to have one.
+
 ## Tensorlake
 
 ### v1
@@ -363,10 +367,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   credential helper on ordinary SSH hosts (beyond `ssh-host-credentials`'s `GH_TOKEN`-only delivery), taking care not to
   clobber user-owned `~/.gitconfig` unexpectedly. Asked for by the maintainer while planning `ssh-host-credentials`.
 
-- **Select-all key for Linux text fields.** Since the emacs-text-field-keys plan, Ctrl+A in a Linux text field moves to
-  the start of the line, as on macOS, so Linux text fields have no select-all key (no Edit menu, and fields have no
-  context menu). Decide how and whether to have one.
-
 - **Built-in questions tool.** A built-in questions tool in the style of the interactive artifacts: how an agent asks
   the user a structured question (multiple choice, say), presented like those artifacts rather than as plain text.
 
@@ -382,21 +382,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   agent instructions and docs, un-ignoring the end-to-end delivery tests, and writing a new changelog fragment. The
   design is kept as history in `spec-lore/crates/farhelm-helm/src/agent_requests/HISTORY.md` (R-FYSVC).
 
-- **Support Kimi Code.** Add Moonshot's Kimi Code CLI as an agent type: terminal launches with guarded and YOLO
-  permission flags, model, effort and prompt choices once their command-line contracts are verified, a harness mark and
-  docs page, then session tracking — per-launch hooks/instructions, conversation capture for resume, and waiting/status
-  recognition.
-
-- **Support DeepSeek's coding agent.** DeepSeek publishes models, but no clearly official terminal coding agent was
-  found on 2026-10-28; the DeepSeek CLIs that turn up are third-party. Confirm the product and its binary first, then
-  add it the way Kimi Code is to be added.
-
-- **Consider auto-scaling the transfer window.** Uploads, downloads and tunnel relays between the helm and a supervisor
-  each have a fixed 4 MiB credit window, so one stream's throughput is capped near 4 MiB per round trip whatever the
-  link can carry. Asked for by the maintainer on 2026-11-08 while planning the chunk-size change
-  (`plans/queue/mux-chunk-size.md`): consider sizing the window automatically from bandwidth and round-trip time,
-  bearing in mind that on remote hosts ssh's own channel window, shared by every stream, may be the real cap.
-
 - **Cap the Mac app's own localhost tunnels.** Recipe tunnels are capped at 64 tunneled connections per host, but the
   relays the helm opens for the desktop app's localhost tunnels take no permit, so their number is unbounded
   (`crates/farhelm-supervisor/src/service/tcp_relays.rs`, around the relay start). Asked for by the maintainer on
@@ -409,22 +394,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 - **Make auto-tunneling safe.** Figure out how to make auto-tunneling properly safe: can we use some hostname trick so
   the service does not present as localhost? TBD. Pinggy? TBD.
 
-- **Restore automatic recovery from a withdrawn waiting update.** On 2026-10-14 the signed release advisories plan was
-  narrowed to warning about a withdrawn running version and refusing to install a withdrawn release; a withdrawn release
-  that is already installed and waiting for a restart now needs manual recovery, and an ordinary relaunch may still open
-  it. The plan, with the blocked question and the decision, is
-  https://github.com/scode/farhelm/blob/d8f02862ce4014255d02d4383910999b61c85dbb/plans/queue/release-advisories.md.
-  Automatic replacement was blocked by what execution found about supervisor startup: a supervisor claims its state and
-  migrates its session database before it checks tmux and before it records its running version. If startup fails or
-  stops in that window, the database is newer than the record says (or there is no record), so an update check that
-  trusts the record could install an older release that then refuses the database. The ordering exists in shipped
-  releases (v0.28.2 included) and was reproduced with a migration from schema 30 to 31 followed by a tmux refusal while
-  the record still named 0.23.0. The follow-up: have a supervisor durably record the version it is about to run before
-  it can migrate any state, handle compatibility conservatively when it cannot be established (existing installations
-  and interrupted startups included, without treating old records as trustworthy retroactively), check how commands
-  inside sessions select a binary under the new meaning of the record, and then restore the automatic replacement. Start
-  with a focused review of supervisor startup and interruption before implementing.
-
 - **Release stable from the approved RC without rebuilding.** When an RC has been built and declared correct, releasing
   stable should default to promoting that RC's artifacts, not rebuilding everything for the stable tag. Today a stable
   is cut from main and the tag-triggered workflow builds every target afresh, so stable binaries differ from the
@@ -433,102 +402,17 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   what the release commit, version settlement, curated notes and the maintainer's signing of the six payloads demand of
   the build.
 
-- **Scroll the grid terminal entirely from a back buffer it keeps itself, instead of history sent by the supervisor.**
-  The page already keeps the scrollback it shows and scrolling sends nothing
-  (`crates/farhelm-ui/assets/grid-terminal.js`, "Scrollback"), but that history arrives as `history` messages from the
-  supervisor's emulator, one message per line that scrolled off, each line at the width it was written
-  (`crates/farhelm-proto/src/grid.rs`, "History"), and a `history_reset` rebuilds it whenever the emulator resizes.
-  Consider dropping that half of the stream: the grid client appends the rows a `frame.shift` pushed off the top to a
-  back buffer of its own, keeping each line at the size it was shown at (the terminal's current size, not reflowed by a
-  later resize), so scrolling never depends on the supervisor re-reading its emulator. Two constraints decide whether
-  that works. Flow control skips screen frames while a client is behind but still sends every line that scrolled off as
-  history, which is how it never loses output (R-4RN86), so a buffer fed only by the frames the client saw would have
-  gaps; and a client attaching to a terminal that already has output has no local history to show. Both need an answer
-  before the shape is settled. Related to, but not the same as, the grid stream's binary encoding (grid-binary-stream,
-  landed 2026-11-09), which kept the split and changed how the same lines are encoded.
-
 - **Revisit drawing inactive windows at full frame rate.** The new desktop app draws a window at full rate even when
   another app is in front, matching the old app, instead of GPUI's default cap of 30 frames a second. That keeps output
   scrolling smoothly in a window you are watching but not using, at the cost of more drawing (and battery) while output
   scrolls in a background window, which is common while agents work. Decided on 2026-11-13 to match today; revisit the
   tradeoff.
 
-- **Revisit the KDE-blur dependency decision.** GPUI's Linux backend pulls in `wayland-protocols-plasma`, a crate
-  declared MIT that bundles KDE Wayland protocol XML files licensed LGPL-2.1-or-later, which are compiled into generated
-  bindings in the Linux desktop app. GPUI uses it only as a fallback for blurring a window's background on older KDE
-  Plasma, and Farhelm never asks for a blurred window. Decided on 2026-11-13: remove it with a small patch to the
-  vendored GPUI if that needs no horrible hacks, otherwise accept it as protocol definitions rather than code. Revisit
-  whichever was done, and whether the license check should catch GPL-family files bundled inside a crate whose declared
-  license is permissive.
-
 - **Command and control drop-down on Command-backtick.** command and control bound to `` command-` `` (drops down)
 
 - **Agent-operable config through command and control.** agent operable config through command and control
 
-- **A UI activity log that feedback can include.** Keep a timestamped log of what the UI did (dialogs, focus, shortcuts,
-  requests to the helm and how long they took), and add an "Include application logs" checkbox to Send feedback. The
-  point is general: whenever "I did X and something odd happened" or "I did X and it took about 5 seconds" comes up, the
-  maintainer files feedback right after noticing, and the log says what actually happened and where the time went,
-  instead of an agent guessing from code. The motivating example: a launch typed as `gh:owner/repo` sometimes ended up
-  as a session named exactly that in the wrong repository, and code reading could only speculate that the "Rename
-  session" prompt after a quick launch took the typing. A log reading "shortcut ⌘P → quick launch; dialog opened: Rename
-  session (after quick launch); focus → rename field; typed 11 characters; Enter → submitted" would have settled it in
-  one report.
-
-  What to log: semantic events, not raw input. Which shortcut matched and which action it dispatched; dialogs opening
-  and closing, with their kind and why they opened where that differs (the post-quick-launch naming prompt versus an
-  ordinary Rename); focus moving between named controls; submit, cancel and Escape; launches and other operations
-  starting and completing; and every request to the helm with its start, end, outcome and duration. Timing is a
-  first-class requirement, not a nicety: every event carries a monotonic timestamp with millisecond resolution (not only
-  wall clock), and anything with a duration logs both ends, so "it took like 5 seconds" can be broken down into which
-  request, wait or render was slow. Ideally the helm logs the same requests with its own timing under a request id the
-  UI log also records, so a slow step can be split into UI, network, helm and host time; how far that correlation goes
-  is a design question.
-
-  Privacy, by construction rather than by care: never log typed characters, only counts ("typed 11 characters into
-  Name"), since fields hold prompts, paths, repository and host names, and secrets such as API keys. Model events as a
-  closed set of typed kinds rather than free-form strings, so a later edit cannot leak a session title or path by
-  accident, and name controls by Farhelm's own labels, never by page content or peer-supplied values. Requests are
-  logged by route shape, not by the ids, paths or names inside them. The checkbox reveals the exact log text that will
-  be sent before Send, keeping the dialog's existing contract that what it shows is the whole submission. An update to
-  the feedback rules (`CONTRACT/feedback-announcements-help.md`) has to state this promise.
-
-  Shape: an in-memory ring buffer per window (last few hundred events or about 10 to 15 minutes, to be tuned), never
-  written to disk and never sent anywhere until the box is ticked. This covers the "only noticed afterwards" case as
-  long as feedback is filed soon after. Most events can come from a few shared places rather than per-call-site logging:
-  the shared modal dialog component, the shortcut dispatcher, one page-wide focus listener, and the API client for
-  request timing.
-
-  Caveats:
-  - Size. Feedback is capped today at a 4000-character message (shared by the UI, the helm and the farhelm.io endpoint)
-    and a 64 KiB request body (the helm and the endpoint); the maintainer plans to raise those limits. Compress the log
-    in the client before sending. The dialog still shows the uncompressed text.
-  - Where the log lands. The endpoint files each submission as an issue in a private GitHub repository, and an issue
-    body is limited to roughly 65,000 characters and is not a place for a compressed blob. The endpoint will need to
-    decompress and split the log across comments, or store it elsewhere and link it; decide before building the client
-    half.
-  - Who can read it. Whoever can see that private repository can read every included log, which is one more reason the
-    privacy rules above must hold without exception.
-  - The helm side has no file logging yet (stderr only, per R-AC1JV and R-R9AQJ), so helm-side timing for a report would
-    have to come from an in-memory buffer as well, or wait for file logging.
-
 ## Doc todo
-
-- Tell users that a working-copy (checkout) root must be a location only they can write: Farhelm is not designed for
-  roots shared with or writable by other local accounts, and does not check. R-DAM8Y states the rule.
-- Tell users that closing, exiting, or deleting a terminal tab also stops services the tab shell's startup files started
-  there first (an `ssh-agent`, an editor daemon, a detached tmux server), and that services the agent's launch started
-  first are not affected. A tmux autostart guarded by `TMUX` fires during the agent's launch, and one that execs tmux
-  keeps the agent from starting. Likewise, a personal tmux server or an ssh ControlMaster that the agent is the first to
-  start ends with Stop, Restart, Replace or Delete, and one a command in a tab is the first to start ends when the tab
-  closes or the session is deleted, each with everything the user later ran in it or through it, including from outside
-  Farhelm. R-1S92G and R-XEDC6 state the rules.
-- Tell users what Stop, Restart, Delete and closing a tab can and cannot kill on a Mac, and on a Linux host whose
-  supervisor runs without a usable systemd user manager. There, a background process that has detached from the
-  session's terminal is found only through an environment marker, so one that hides or overwrites its environment
-  survives: non-dumpable and setuid programs, and daemons that rewrite their process title, such as nginx with default
-  settings or Postgres started through `pg_ctl`. Servers kept in the foreground under the agent are still stopped. Point
-  Mac users at running such servers in the foreground, or stopping them themselves. R-EWWP0 states the rule.
 
 ## Tricky bugs
 
@@ -574,79 +458,19 @@ are not.
   Cmd+K, Cmd+J and Cmd+L dialogs because it is consistent with what the launcher and Settings already have. Reconsider
   it as a general style.
 
-- **Park the docs-shot pointer on a quiet point when no element qualifies.** Before each docs screenshot, the pointer is
-  parked on an element with an id that nothing reacts to. A redesign that removes the last such element (as the
-  launcher's title row went) breaks every shot of that surface until each gets its own park target. Fall back to a point
-  in a dialog's padding, a gap between controls or the window margin, clear of every hover and tooltip area and of
-  popovers. That needs the vendored GUI bridge (`vendor/gpui-agent`, changed together with its patch file) to hover at a
-  coordinate, and on a Mac, where the real pointer moves, the point park has to work too.
-
 - **Restore deleted sessions.** Support undeleting a session that is in the trash. Consider supporting undelete for
   sessions without a managed checkout too, by retaining their metadata. Don't forget name recycling: we probably want
   some kind of quarantine on names so that they aren't immediately recycled, so that restoring a session can be done
   without changing the absolute path to its checkout.
 
-- **Protect the repository against force pushes and similar, while agents can still merge.** Guard main and the release
-  tags against force pushes, deletion and other history rewrites in a way that also binds agents, while still letting
-  them open, publish and merge PRs as they do today. Main's branch protection already disallows force pushes and
-  deletion, but it does not apply to administrators, and agents work through the maintainer's own GitHub account, so it
-  does not stop them. Tags have no protection at all (the repository has no rulesets), though the release procedure says
-  a tag is never deleted or reused. Work out what GitHub rulesets, bypass lists or a separate agent identity can enforce
-  without blocking the PR flow.
-
-- **Reduce the peak memory of snapshots made mostly of cell fixups.** The terminal snapshot encoder still builds cell
-  fixups in their own buffer and copies them after the stream, so a fixup-heavy snapshot peaks near twice its size.
-  Painting those bytes in place too needs a separate design; the ordinary stream-heavy case already reuses its final
-  blob's allocation.
-
 - **Crappy model warning.** Let the user pick a list of models they never want to run. Warn when an agent's TUI
   indicates that one of those models is being used anyway.
-
-- **Input-method typing in grid terminals.** Terminals that run in a terminal host are drawn by the grid terminal
-  client, which does not show an input method's composition at the cursor or place the candidate window there: composed
-  text reaches the program once committed, but the composing itself happens out of sight. Doing it the way xterm.js does
-  means porting its composition helper (a preview element and an input element kept at the cursor on every render, plus
-  Chrome and Korean input that arrives outside composition events), which failed the complexity gate of the
-  terminal-host work. Verifying it needs real input methods, not only synthetic composition events.
 
 - **Let an agent delete its own session.** `farhelm agent delete` refuses a session's own id (plan
   `agent-delete-and-prompt`), because the request holds a lock keyed by the asking session that the delete would wait
   on, and the session's credential is revoked mid-request; R-RAFEN declines `farhelm agent replace` for the same reason.
   Allowing it needs a shape where the helm answers first and deletes afterwards. Decided 2026-10-16 while planning agent
   deletion.
-
-- **Reconsider an ordered WebSocket channel between the GUI and the helm.** On 2026-10-15 the maintainer chose ordering
-  in the GUI instead (a request waits only for this GUI's unanswered saves; plan `ordered-gui-helm-requests`), after a
-  planning deep dive. The deep dive found that the helm could replay WebSocket frames into its existing routes
-  unchanged, but estimated about 5,000 to 8,000 lines over 7 to 10 PRs. The largest single cost is migrating the browser
-  tests, which intercept API calls over HTTP in 461 places that would not see WebSocket frames. It also leaves lasting
-  complexity: plain HTTP must stay for tabs left open across a helm upgrade, every new route needs an ordered-or-not
-  decision, middleware must be kept in step across two ways into the helm, requests disappear from browser devtools as
-  separate entries, and one stalled socket stalls every request. Its one gain over GUI-side ordering is fewer
-  connections over a high-latency tunnel. Large transfers (attachments, downloads), terminals and the event feed would
-  stay off the channel. Revisit if remote browser use over slow links becomes common, or if GUI-side ordering proves
-  insufficient.
-
-- **Further harden the release and update trust chain.** The chain is already hardened: installs and updates come from
-  get.farhelm.io with signed checksums, and CI no longer signs. Further steps would raise the bar: a Vercel user that
-  holds only the get.farhelm.io project; disconnect the docs project from Git (its automatic deploys are off only by a
-  setting in agent-writable `website/vercel.json`); tag rulesets and GitHub immutable releases; lock down the DNS,
-  registrar and email accounts; and review the source diff before signing, since the signature proves who published a
-  release, not that its code is sound.
-
-- **Experiment: a different allocator for the release binaries.** EXPERIMENT ONLY; nothing changes without a measured
-  win. The release binaries are static musl, whose allocator hands memory back to the OS eagerly; about a quarter of the
-  supervisor's CPU was the kernel's cross-CPU interrupts from those `munmap` calls, though most of the churn came from
-  polling that has since been removed (#1738, #1766). Profile the supervisor again, try mimalloc or jemalloc, and keep
-  it only if a before/after measurement on the same workload shows a clear CPU win worth building a C allocator for
-  every release target. Baseline numbers and method: `lore/2026-10-08-supervisor-idle-cpu.md`.
-
-- **Install Claude and Codex on a host for the user.** Offer to install Claude Code and Codex (only those two) on a host
-  on the user's behalf, always through each vendor's one-line curl installer, and optionally copy the user's credentials
-  for them over to the host. Choosing to copy credentials must come with a warning that it is the user's call, including
-  the risk that a provider bans the account for use across hosts. Offer it in two places: as an action in the host's
-  pop-up menu, and as an opt-in option (off by default) when adding a host. Relatedly, adding a host should probe it
-  once Farhelm's own installation there is complete.
 
 - **Guard the website's install command against a rogue change.** Add automated protection so that an agent cannot
   replace the `curl … | sh` install command on the docs website without the maintainer noticing. The command is what new
@@ -655,17 +479,6 @@ are not.
   does, for one) and can trigger a website deploy, so a changed command could reach the live site unseen. What the
   protection checks, and where (the website build, a check against the live site, an alert to the maintainer), is to be
   decided when the entry is planned.
-
-- **Brick test a release before signing it.** Today the brick test can only run after the maintainer has signed the
-  release and published it at its version path on get.farhelm.io (it does not need `/latest` moved). The signature is
-  about security, not about the release being free of bugs, so needing it first is not a bug in itself. But it ties the
-  two steps together, and ideally the brick test would not need a signature, so the maintainer could brick test a
-  release separately from signing it. Several parts of the test lean on the signature. The installer and the helm only
-  fetch releases from get.farhelm.io, which only serves signed ones. The helm checks the signature on the remote-host
-  payloads it downloads. The old app's in-app updater checks it against the keys compiled into that old release. And the
-  brick test's first check verifies the candidate against the previous release's keys. The trade-off is realism: every
-  way around the signature (a mirror, a test-only key, skipping verification) makes the brick test exercise something
-  other than what a user's upgrade actually does.
 
 - **Require a systemd user manager on Linux, with no fallback.** Decided 2026-10-02: on Linux, a usable `systemd --user`
   is simply required, and Farhelm has no fallback for working without one; macOS has no systemd and keeps the portable
@@ -720,22 +533,6 @@ are not.
   numbers is worth it, and whether the short process-number reuse races R-AZJV7 accepted on 2026-10-05 as an interim
   measure should stay accepted for good.
 
-- **Goose foreground ownership.** Keep the basic Goose reporter for now; it does not distinguish a native or shelled-out
-  child that inherits the reporter from the foreground conversation. The stricter database-backed implementation is
-  preserved at the `goose-capture-complex-2026-09-23` tag for comparison. The research and proposed smaller replacement
-  are recorded in [the Goose session-tracking assessment](lore/2026-09-23-goose-session-tracking.md). Revisit only if
-  reliable child isolation becomes a product requirement or Goose exposes a direct root/subagent role signal.
-
-- **Pi foreground ownership.** Assess whether native or shelled-out Pi children can replace or withdraw the foreground
-  conversation's restart target, then define the smallest admission check that preserves legitimate foreground
-  transitions. This is an assessment task, not a claim that every vendor path has been reproduced.
-
-- **OMP foreground ownership.** Assess whether native or shelled-out OMP children can replace or withdraw the foreground
-  conversation's restart target beyond the checks now landed in #814, and define any remaining smallest admission check.
-  Preserve legitimate foreground transitions and avoid extending the reporter's scope without evidence. The earlier
-  cross-harness evidence for this and the Pi entry is preserved in
-  [the historical ownership assessment](lore/2026-09-20-harness-conversation-ownership.md).
-
 - Reconsider the first-use configuration experience for `gh:` launches when no working-copy root is configured. The
   first version refuses the launch and points to the CLI command; consider an inline GUI flow on initial use or another
   improvement that makes setup easier. Keep the general preference for CLI configuration of rarely changed settings.
@@ -753,15 +550,6 @@ are not.
   session and template data. Preserve the eventual ability for agents to orchestrate sessions across hosts through an
   explicitly authorized launch policy, potentially trusted templates, without a card for every step.
 
-- Make agent hook installation an explicit step surfaced to the user: tell them which hooks Farhelm installs for which
-  agents, and have them accept specific hooks, so Codex launches no longer need `--dangerously-bypass-hook-trust` and
-  its `-c` overrides. Today that bypass lets unreviewed hooks in the user's Codex config home and in a trusted
-  workspace's `.codex/` run; R-TNYV2 accepts it only until this step exists.
-
-- Use the per-host yolo safe / sensitive setting (from the Near term entry "Guard against yolo launches on sensitive
-  hosts") to decide which hosts appear red in the session list. The launch warnings this entry originally also proposed
-  moved into that Near term entry.
-
 - Support agents' native voice modes by piping audio through the helm to the supervisor and onward to the agent. Assess
   feasibility later, including how agents accept audio and what transport or audio-device integration would be needed;
   this entry does not commit to a design.
@@ -777,55 +565,12 @@ are not.
   SQLite's backup API, taken while the old version is stopped) before the new version first opens it, keep a bounded
   number of such snapshots, and document the restore. Noted 2026-09-03 while cutting 0.3.0-rc.1.
 
-- Consider dropping the race-proofing around host identity, keeping the identity itself. To be clear about what stays:
-  the per-install identity the supervisor mints on first run and stores in its own database, independent of hostname and
-  address, so a retargeted row or a state directory moved to another machine is recognized as the same install; "never
-  silently merge" as a user-visible rule; and the mismatch surfaced with both identities and an adopt choice. What goes
-  is the machinery that closes millisecond windows in RECORDING it: the empty-slot-only compare-and-swap in
-  `record_first_contact`, the dialed-configuration check inside the same transaction (a retarget straddling a
-  handshake), the separate adopt CAS with in-transaction cache purge, the never-reused connection tokens that every
-  session-cache and mutation write carries, and the split of one "something is off" situation into three connection
-  states (`identity-mismatch`, `duplicate`, `identity-unverified`) each with its own remedy text and re-probe policy —
-  about 1,500 lines of helm implementation plus ~2,000 of tests across `store.rs`, `manager.rs`, and `hosts.rs`. The
-  replacement is check-and-ask: on connect, compare the reported identity with the stored one; equal or empty means
-  record and proceed, different means freeze and ask. The races it stops defending against need a retarget or a second
-  first-contact to land within one handshake of another, and even then the consequence is a wrong identity the next
-  connect flags as a mismatch, not a merge nobody sees. R-W3F3H ("structurally impossible at the storage layer") and
-  R-PHTF0 ("a schema invariant") would be rewritten to say the check is a check. Write-up:
-  https://claude.ai/code/artifact/c3d3a74b-ae55-45c7-b3ca-fe30f9f97432
-
-- Replace `install.sh`'s park/journal/rollback with plain idempotency. The floor to keep: re-running the installer from
-  ANY intermediate state converges to a correct install, and no single binary is ever torn — download and extract into a
-  staging directory inside `$INSTALL_DIR`, verify, then `mv` each binary into place, which is an atomic rename on one
-  filesystem. Keep the outer brace group too; it is two lines and is what makes a truncated `curl | sh` execute nothing.
-  What goes is the transactional layer built on top of that: the `mkdir` lock with ownership checks, the
-  `PARK`/`INSTALL`/`UNDONE` journal, `rollback_from_journal`, the two rollback branches in the replacement loop, the
-  `.old` parking files and the refuse-unless helpers around them — about 220 of the script's 527 logic lines (the other
-  ~570 lines of the file are comments). Be honest about the size: the ~300 logic lines that remain are things any
-  correct installer needs — target detection with the Rosetta case, prerequisite probing, latest-version discovery,
-  `SHA256SUMS` handling, tar member validation, the `--version` cross-check, PATH advice, the closing messages — and
-  `test-install-sh.sh` mostly tests THOSE (404, checksum mismatch, malformed archives, versions, prerequisites, the
-  closing-message contract, the nothing-outside-`$INSTALL_DIR` diff); only the forced-failure rollback leg goes. Given
-  up: a kill between the two macOS binaries' renames leaves one new and one old until the next run (the desktop shell
-  finds its sibling by path, so a mismatch shows as a refusal, not silence), and a failure after placement no longer
-  restores the previous binaries — re-run instead. A modest cut, worth taking when someone is in the file anyway rather
-  than on its own.
-
-- Fly.io Sprites as a host kind: a session backed by a per-second-billed microVM that freezes when idle, with "pause
-  this host" in the UI meaning "stop paying for it". Assessed 2026-08-30 against a real sprite; the findings, the code
-  mapping (a `HostKind::Sprite` over the existing ssh transport via the sprite CLI's ProxyCommand emulation, a
-  provisioning flavor for a host with no systemd and no sftp, a `Paused` host state), the SPEC conflicts to surface, and
-  a build order are in `lore/2026-08-30-fly-sprites-as-a-host-kind.md`. The same entry sizes the related "native app
-  attaches to a remote helm" mode and the cheaper installed-web-app alternative.
-
 - **Pluggable host creation.** Let users plug in their own scripts that spawn and destroy hosts for sessions to run on,
-  rather than Farhelm knowing each provider itself. Related to Tensorlake hosts and the Sprites host-kind entry above,
-  which build specific providers in.
+  rather than Farhelm knowing each provider itself. Related to Tensorlake hosts, which build one specific provider in.
 
-- Sandboxed agents with scoped GitLab credentials, especially on Tensorlake hosts and the proposed Fly.io Sprites hosts:
-  give an agent a token that reaches only the repositories it works on, minted per sandbox. GitLab rather than GitHub
-  because GitLab lets the token creation be automated, while GitHub's scoped tokens have to be created by hand in a
-  browser.
+- Sandboxed agents with scoped GitLab credentials, especially on Tensorlake hosts: give an agent a token that reaches
+  only the repositories it works on, minted per sandbox. GitLab rather than GitHub because GitLab lets the token
+  creation be automated, while GitHub's scoped tokens have to be created by hand in a browser.
 
 - Extend container sessions to macOS container hosts, help users prepare or obtain images, and consider stronger
   isolation beyond the experimental Linux rootless Podman support.
@@ -837,39 +582,6 @@ are not.
 - **In-app intro guide.** Build an introductory guide into the app itself, so a new user can learn Farhelm's core
   concepts and first steps without leaving it. Form and content are to be decided when this is picked up.
 
-- **Consider allowing exactly one UI attached to the helm.** A single GUI attached to the helm is the supported user
-  surface, and several concurrent GUIs (browser tabs, the desktop app, other devices) are best effort. Consider going
-  further and refusing a second concurrent UI outright, for simplicity: races between clients would stop being possible
-  rather than merely unsupported. Part of deciding is what replaces today's multi-client machinery that
-  `CONTRACT/terminal-core.md` specifies (one attached client per session, takeover with a displaced snapshot and
-  take-control action), including how moving between devices would work, and that agents acting through fleet operations
-  are not a UI and would still act concurrently. Came up in review-feedback triage on 2026-10-01.
-
-- **Inject commands into agents from the UI.** A button such as "stop all work and restart" could send a message to a
-  running agent. `farhelm agent prompt` holds the delivery path for Claude and Codex but is turned off for now (see
-  "Re-assess letting agents prompt running sessions", Mid term); a UI button and delivery to other agents remain
-  separate work. See R-JWP00, and the design kept in `spec-lore/crates/farhelm-helm/src/agent_requests/HISTORY.md`
-  (R-FYSVC).
-
-- **Make copying work out of the box with Codex.** Since Codex 0.157 its fullscreen interface captures the mouse, so a
-  plain drag in its prompt box highlights text without copying it; the drag-copy hint plan only explains this to the
-  user. Consider a launcher option to turn Codex's fullscreen mode off (`-c tui.fullscreen_transcript=false`, the
-  setting `/tui` → Scrollback saves), or another way to make copying work without the user having to know Codex's copy
-  key. Decided 2026-10-02 while planning the hint.
-
-- **Whole-app zoom.** The font size plan covers terminal text only. Consider a zoom for the whole UI as well: the
-  desktop app's webview has a native zoom Farhelm never uses (Cmd/Ctrl +/− do nothing there today), while on the web the
-  browser's own page zoom already works but cannot be driven from a button. The rest of the UI uses about 110 hard-coded
-  pixel sizes, so a CSS-based scale would be a refactor. Deferred 2026-10-02 as more work than the terminal control.
-
-- **Fix Mac window restoration across display scales.** On a Mac whose displays use different scaling (for example a
-  Retina laptop and a non-Retina monitor), the desktop app can reopen at the wrong size or position and save that wrong
-  geometry again on close. The saved size is converted with the new window's scale and the position through the current
-  scale (`crates/farhelm-ui/src/desktop/window_state.rs`). The desktop window-persistence rules
-  (`crates/farhelm-desktop/INTERNALS.md`, R-YG515 and R-19MF7) do not yet cover mixed-scale displays. This needs work
-  and verification on a real Mac with mixed-scale displays; do not fix it blind. Deferred in review-feedback triage on
-  2026-10-11 (`window-restoration-uses-wrong-display-scale-macos.md`).
-
 - **Let the Mac's supervisor outlive the desktop app.** The local supervisor now keeps running after the app quits, but
   the helm lives in the app, so until the app is reopened the agents' `farhelm` commands that need it (`farhelm spawn`,
   and the `farhelm agent` verbs) fail inside those sessions, and nothing restarts a supervisor that crashes while the
@@ -877,30 +589,6 @@ are not.
   and the skills and command-line features built on them, keep working with the app closed. Deferred 2026-10-04 while
   planning `plans/queue/hook-report-files.md`, which keeps conversation tracking working without a supervisor and states
   this gap in the spec as expected for now.
-
-- **Keep a nested Grok from erasing the session's conversation switch.** A `grok` started inside a Grok session can make
-  Restart resume the wrong conversation. Here's the sequence. You are in conversation A in a Grok session and run
-  `/new`, which starts conversation B, and Grok's hook saves a report saying "this session is now in B". Before Farhelm
-  reads that report, the session's Grok starts another `grok` (through its shell tool, say). That second `grok` runs
-  your configured Farhelm hooks too, because Grok's hooks live in its configuration rather than on the launch's command
-  line, and its hook saves a report for the same session that replaces the first one. Farhelm then reads the second
-  report, sees that it comes from a `grok` nested below the session's own, and refuses it, which is correct, but B's
-  report is already gone. The session stays on A, and Restart resumes A although you were in B. In a brand-new session
-  whose first report was the one replaced, nothing is recorded, and Restart stays unavailable. Farhelm never records the
-  nested `grok`'s conversation; the failure is a stale or missing conversation, never a wrong one.
-
-  The window is short while the supervisor runs, since it reads reports every two seconds, but covers the whole outage
-  while it does not (on the Mac, while the app is closed). It exists because each session keeps only its newest unread
-  report (Grok keeps two: the one naming the conversation and the newest per-prompt one), and the check that refuses a
-  nested report runs when Farhelm reads the file, not when the hook writes it. Reporting over the supervisor's socket,
-  before #1594, checked each report as it arrived, so a refused report could never displace a good one. Claude, Codex,
-  Pi and OMP are not affected: Farhelm adds their reporter to the one launch it builds, so a copy of them started inside
-  a session reports nothing. Unverified: whether B's later per-prompt reports correct the session on their own; they
-  only add detail to a conversation already named, so the session may stay on A until the next `/new` or a restart.
-  Possible fixes: keep every report as its own file and apply them in order, so a refused report never replaces another
-  (the plan ruled out only a capped queue, which would evict reports during a long outage); keep a slot per reporting
-  process; or have the hook check its own process chain before writing. The accepted gap is recorded in R-H7ARM. Found
-  2026-10-05 reviewing the `hook-report-files` plan's report.
 
 - **Investigate harness-native notifications.** Claude Code and Codex can raise desktop notifications themselves, by
   writing terminal escape codes that a supporting terminal turns into a system notification. Claude Code picks the
@@ -929,5 +617,68 @@ are not.
   across hosts at most 500, by design (R-H5R6G, R-39S32), and the `session-limit-notice` plan only tells the user
   through the rail bell when a ceiling is hit. If people do run that many sessions, make the list scale instead.
   Recorded by the maintainer on 2026-11-18 while planning that notice.
+
+- **Restore automatic recovery from a withdrawn waiting update.** On 2026-10-14 the signed release advisories plan was
+  narrowed to warning about a withdrawn running version and refusing to install a withdrawn release; a withdrawn release
+  that is already installed and waiting for a restart now needs manual recovery, and an ordinary relaunch may still open
+  it. The plan, with the blocked question and the decision, is
+  https://github.com/scode/farhelm/blob/d8f02862ce4014255d02d4383910999b61c85dbb/plans/queue/release-advisories.md.
+  Automatic replacement was blocked by what execution found about supervisor startup: a supervisor claims its state and
+  migrates its session database before it checks tmux and before it records its running version. If startup fails or
+  stops in that window, the database is newer than the record says (or there is no record), so an update check that
+  trusts the record could install an older release that then refuses the database. The ordering exists in shipped
+  releases (v0.28.2 included) and was reproduced with a migration from schema 30 to 31 followed by a tmux refusal while
+  the record still named 0.23.0. The follow-up: have a supervisor durably record the version it is about to run before
+  it can migrate any state, handle compatibility conservatively when it cannot be established (existing installations
+  and interrupted startups included, without treating old records as trustworthy retroactively), check how commands
+  inside sessions select a binary under the new meaning of the record, and then restore the automatic replacement. Start
+  with a focused review of supervisor startup and interruption before implementing.
+
+- **A UI activity log that feedback can include.** Keep a timestamped log of what the UI did (dialogs, focus, shortcuts,
+  requests to the helm and how long they took), and add an "Include application logs" checkbox to Send feedback. The
+  point is general: whenever "I did X and something odd happened" or "I did X and it took about 5 seconds" comes up, the
+  maintainer files feedback right after noticing, and the log says what actually happened and where the time went,
+  instead of an agent guessing from code. The motivating example: a launch typed as `gh:owner/repo` sometimes ended up
+  as a session named exactly that in the wrong repository, and code reading could only speculate that the "Rename
+  session" prompt after a quick launch took the typing. A log reading "shortcut ⌘P → quick launch; dialog opened: Rename
+  session (after quick launch); focus → rename field; typed 11 characters; Enter → submitted" would have settled it in
+  one report.
+
+  What to log: semantic events, not raw input. Which shortcut matched and which action it dispatched; dialogs opening
+  and closing, with their kind and why they opened where that differs (the post-quick-launch naming prompt versus an
+  ordinary Rename); focus moving between named controls; submit, cancel and Escape; launches and other operations
+  starting and completing; and every request to the helm with its start, end, outcome and duration. Timing is a
+  first-class requirement, not a nicety: every event carries a monotonic timestamp with millisecond resolution (not only
+  wall clock), and anything with a duration logs both ends, so "it took like 5 seconds" can be broken down into which
+  request, wait or render was slow. Ideally the helm logs the same requests with its own timing under a request id the
+  UI log also records, so a slow step can be split into UI, network, helm and host time; how far that correlation goes
+  is a design question.
+
+  Privacy, by construction rather than by care: never log typed characters, only counts ("typed 11 characters into
+  Name"), since fields hold prompts, paths, repository and host names, and secrets such as API keys. Model events as a
+  closed set of typed kinds rather than free-form strings, so a later edit cannot leak a session title or path by
+  accident, and name controls by Farhelm's own labels, never by page content or peer-supplied values. Requests are
+  logged by route shape, not by the ids, paths or names inside them. The checkbox reveals the exact log text that will
+  be sent before Send, keeping the dialog's existing contract that what it shows is the whole submission. An update to
+  the feedback rules (`CONTRACT/feedback-announcements-help.md`) has to state this promise.
+
+  Shape: an in-memory ring buffer per window (last few hundred events or about 10 to 15 minutes, to be tuned), never
+  written to disk and never sent anywhere until the box is ticked. This covers the "only noticed afterwards" case as
+  long as feedback is filed soon after. Most events can come from a few shared places rather than per-call-site logging:
+  the shared modal dialog component, the shortcut dispatcher, one page-wide focus listener, and the API client for
+  request timing.
+
+  Caveats:
+  - Size. Feedback is capped today at a 4000-character message (shared by the UI, the helm and the farhelm.io endpoint)
+    and a 64 KiB request body (the helm and the endpoint); the maintainer plans to raise those limits. Compress the log
+    in the client before sending. The dialog still shows the uncompressed text.
+  - Where the log lands. The endpoint files each submission as an issue in a private GitHub repository, and an issue
+    body is limited to roughly 65,000 characters and is not a place for a compressed blob. The endpoint will need to
+    decompress and split the log across comments, or store it elsewhere and link it; decide before building the client
+    half.
+  - Who can read it. Whoever can see that private repository can read every included log, which is one more reason the
+    privacy rules above must hold without exception.
+  - The helm side has no file logging yet (stderr only, per R-AC1JV and R-R9AQJ), so helm-side timing for a report would
+    have to come from an in-memory buffer as well, or wait for file logging.
 
 ## Unbucketized
