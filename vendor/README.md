@@ -1395,8 +1395,8 @@ renderer keeps that mode with its pipelines and applies it to every frame it dra
   from the backend's `wayland` feature and its dependencies, and deletes the fallback; `ext-background-effect` blur is
   unchanged. Nothing Farhelm draws is lost: no Farhelm window asks for `Blurred`. A compositor without
   `ext-background-effect` would no longer blur such a window. The bridge workspace's `gpui/Cargo.lock` is resolved
-  without the crate too. Removed by the maintainer's decision (2026-11-13); a TODO.md entry revisits it. Drop the layer
-  if an upstream GPUI stops depending on the crate.
+  without the crate too. Removed by the maintainer's decision (2026-11-13). Drop the layer if an upstream GPUI stops
+  depending on the crate.
 - **wayland-drop-position.** A Wayland drop has no coordinates of its own and uses the last drag-motion position. The
   URI list arrives asynchronously, so motion between entering the window and reading the list must still update the
   position. Otherwise releasing outside the terminal can hit the terminal's upload target at the entry point. Releasing
