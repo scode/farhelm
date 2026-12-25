@@ -1713,10 +1713,6 @@ consequences.
   `R-898GY` forbid showing an unsaved setting, which Settings' switches do on purpose, while `R-MX3GK`, `R-P8E54` and
   `R-GP73S` assume an app-wide unsaved copy.
 
-- [`close-rule-omits-recipe-delete-exception.md`](close-rule-omits-recipe-delete-exception.md) — Spec text: `R-4EZSC`
-  (`settings/INTERNALS.md:60`) says closing waits for every editor Delete, while `R-NR1D5` and the code exempt a
-  recipe's; neither says what happens to its unsaved edits.
-
 - [`undelivered-credential-wording-drift.md`](undelivered-credential-wording-drift.md) — Spec text: `R-GS2BM` quotes
   "Saved; not delivered to \<host>: \<reason>", but Settings (`settings/credentials.rs:658`) shows "Saved, but couldn't
   deliver to \<host>: \<reason>" since #5669.
@@ -1724,10 +1720,6 @@ consequences.
 - [`container-delete-drops-keyboard-focus.md`](container-delete-drops-keyboard-focus.md) — Leftover container Delete and
   Refresh are drawn disabled, not busy, while a deletion runs (`settings/containers.rs:457`), so a confirmed Delete
   loses keyboard focus (`R-DK175`); the sandbox list does it right.
-
-- [`close-during-recipe-delete-drops-edits.md`](close-during-recipe-delete-drops-edits.md) — Closing Settings while a
-  recipe Delete is out drops its unsaved edits unasked (`recipes/editor/leaving.rs:105`), though the Delete can still be
-  refused and the recipe kept (`R-NS0X3`, `R-H6N07`).
 
 - [`container-recipe-told-to-rebuild-snapshot.md`](container-recipe-told-to-rebuild-snapshot.md) — `snapshot_status`
   (`settings/recipes.rs:347`) says to rebuild the Tensorlake snapshot of a recipe switched to a container image,

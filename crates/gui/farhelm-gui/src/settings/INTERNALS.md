@@ -10,9 +10,9 @@ checkout fields, and agent trust. Section-specific internals live in `recipes/`,
 
 - R-4ZHP5: Closing Settings checks every loaded draft and runs each form's Save in sequence, waiting for each; a refusal
   keeps Settings open on the failed form.
-- R-4EZSC: A close asked while a form's save, Test, Clear or editor Delete, a switch's save, the close's own save
-  sequence, or a configuration export or import inspection is out waits instead of asking, and resumes only after the
-  form's follow-up updates.
+- R-4EZSC: A close asked while a form's save, Test, Clear or editor Delete (except a recipe's, R-NR1D5), a switch's
+  save, the close's own save sequence, or a configuration export or import inspection is out waits instead of asking,
+  and resumes only after the form's follow-up updates.
 - R-5QYXT: Settings switches record a refusal when it arrives; only the operation store's notification resumes a waiting
   close for a preference save no Settings form owns.
 - R-FCTN5: A refusal met while waiting to close, a Tensorlake key question, or a credential replacement that missed
@@ -63,13 +63,15 @@ test:tests.rs::one_checkout_save_writes_both_changed_fields_in_order
 ### R-4EZSC: A close waits for work in flight
 
 A close asked while a form's save, Test, Clear or editor Delete, a switch's save, that save sequence, or a configuration
-export or import inspection is out waits instead of asking. A form's own completion resumes it, after the form's
-follow-up updates, so the resumed close never sees a form between its reply and that follow-up; the Export & import
-page's completion resumes it the same way.
+export or import inspection is out waits instead of asking. A recipe's Delete is the exception: it carries on by itself
+and holds no close (R-NR1D5). A form's own completion resumes it, after the form's follow-up updates, so the resumed
+close never sees a form between its reply and that follow-up; the Export & import page's completion resumes it the same
+way.
 
 enforced_by: test:tests.rs::a_folder_save_in_flight_holds_settings_open_until_done,
 test:tensorlake_tests.rs::a_close_waits_for_the_switch_and_a_test_on_a_clean_key_form,
 test:recipe_leave_tests.rs::a_close_while_the_save_is_out_waits_for_it,
+test:recipe_leave_tests.rs::a_close_while_the_delete_is_out_closes_at_once,
 test:transfer_tests.rs::a_close_waits_for_an_export_in_flight,
 test:transfer_tests.rs::a_close_waits_for_an_inspection_and_then_asks_nothing
 
