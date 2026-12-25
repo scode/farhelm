@@ -49,3 +49,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   `agent-command-hangs-on-dead-link.md`, plan `hosts-reconnect-with-reasons`.
 - 2026-12-24 (R-9242Z): the maintainer extended the two 2026-12-19 decisions on SSH's error after a question to the
   sign-in for a container host's new address; source: maintainer decision 2026-12-24.
+- 2026-12-24 (R-4B4CD): the maintainer accepted that `Match host` blocks that name a host do not apply while Tailscale
+  is on for it, since OpenSSH compares them with the address Farhelm passes. `Host` and `Match originalhost` blocks
+  still apply; source: triage outcome `tailscale-mode-skips-match-host-blocks.md`, plan `rules-hosts-and-app`.

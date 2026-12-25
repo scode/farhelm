@@ -80650,3 +80650,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `uwmsxorw`, bookmark
   `plan/rules-hosts-and-app/04-uninstall-and-unseen-app`,
   [#6627](https://github.com/scode/farhelm/pull/6627/changes).
+
+## tailscale-mode-skips-match-host-blocks.md
+
+- Outcome: `fix spec`
+- Assessment: A user keeps a computer's user name, port or key in a conditional block of the SSH settings file that
+  matches on its host name. When they turn on Tailscale for that computer in Farhelm, the block stops applying and
+  sign-in fails or uses the wrong user name. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. crates/farhelm-helm/src/ssh/tailscale.rs ~153 passes the Tailscale address as HostName, and OpenSSH
+  matches 'Match host' against that resolved name. With a scratch settings file, 'ssh -G' (OpenSSH 9.6p1) gave the
+  block's user and port 2222 normally, and the default user and port 22 once HostName was overridden. Ordinary 'Host'
+  blocks and 'Match originalhost' are unaffected. The detail of R-4B4CD says OpenSSH still reads its config for
+  credentials and ports, and R-R70J7 names Match blocks. Not verified: A real Tailscale connection; I only resolved the
+  settings. Bucket: `other`. 'other' fits: uncommon settings with a workaround.
+- Decision: One question settled 18 findings: "Is this behavior fine, so that Farhelm's written rules should just say
+  so?" The maintainer chose "Change two in the app, accept the rest" on 2026-12-24: The unread mark survives a restart
+  (about 80 lines), and files saved on a Mac get the normal warning for downloads (about 40 lines). The other 16 are
+  written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-4B4CD.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State the
+  limit in the rule and suggest `Host` or `Match originalhost`. No code change.
+- Execution: Fixed as decided. Change `qkxulmzq`, bookmark
+  `plan/rules-hosts-and-app/05-match-host-with-tailscale`,
+  [#6628](https://github.com/scode/farhelm/pull/6628/changes).

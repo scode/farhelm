@@ -1712,10 +1712,6 @@ consequences.
   `a_click_right_after_output_changed_the_path_is_judged_on_the_new_text` (`terminal/files/tests.rs:1373`) lets GPUI
   draw before the click, so the guards it names (`R-M5XPE`) never decide.
 
-- [`tailscale-mode-skips-match-host-blocks.md`](tailscale-mode-skips-match-host-blocks.md) —
-  `TailscaleSshAccess::options` passes `-o HostName=` with the Tailscale IP (`ssh/tailscale.rs:153`), so `Match host`
-  blocks and `%h` in the user's SSH config no longer see the host's name and their login, key or port is ignored.
-
 - [`reconnect-card-hides-host-refusal-reason.md`](reconnect-card-hides-host-refusal-reason.md) — The reconnect card's
   words (`farhelm-gui/src/terminal/chrome.rs`) promise an automatic reconnect even when the host's refusal is lasting,
   and name no way out. A detach that ends a live attachment, such as one that warns of lost input, still shows no
