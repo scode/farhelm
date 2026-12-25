@@ -99,6 +99,16 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
+/// How long a recipe's deletion gives its build and preparation machines
+/// together to shut down and be swept.
+///
+/// Less than [`crate::sessions::HOST_REPLY_BOUND`], and less than the wait a
+/// build allows. A second Delete has no job left to cancel, so with this limit
+/// the reason a machine cannot be cleaned up arrives in its reply. With the
+/// longer wait every Delete would time out first, and "delete it again to see
+/// why" would never show anything (R-KF51V).
+const DELETE_SWEEP_WAIT: Duration = Duration::from_secs(15);
+
 /// The account adapter translates its own cleanup errors to HTTP failures.
 /// Only Tensorlake errors are safe to show verbatim.
 #[derive(Debug)]
@@ -910,7 +920,7 @@ impl RecipeBuilds {
         let step = BuildStep::Cleaning;
         self.remote(
             ctx,
-            self.reconcile_builder(&ctx.recipe, &ctx.key, &ctx.builder),
+            self.reconcile_builder(&ctx.recipe, &ctx.key, &ctx.builder, None),
         )
         .await?
         .map_err(|error| failed(step, error))?;
@@ -1062,11 +1072,15 @@ impl RecipeBuilds {
     /// whole sweep succeeded. Nothing under the name settles a pending
     /// create only once [`CREATE_SETTLE_SECS`] have passed since it was
     /// sent.
+    ///
+    /// `sweep_by` is when the recipe's deletion gives up on a sweep
+    /// ([`DELETE_SWEEP_WAIT`]); a build passes none.
     async fn reconcile_builder(
         &self,
         recipe: &str,
         key: &ApiKey,
         builder: &str,
+        sweep_by: Option<tokio::time::Instant>,
     ) -> Result<(), ReconcileFailure> {
         let storage = |error| ReconcileFailure::Storage("build", error);
         let tensorlake = |error| ReconcileFailure::Tensorlake("build", error);
@@ -1078,7 +1092,7 @@ impl RecipeBuilds {
             .ok_or_else(|| storage(anyhow::anyhow!("the recipe was deleted")))?
             .1;
         if let Some(id) = &state.builder_sandbox_id {
-            self.sweep_builder(recipe, key, id)
+            self.sweep_owned_sandbox(recipe, key, id, false, sweep_by)
                 .await
                 .map_err(tensorlake)?;
         }
@@ -1090,7 +1104,7 @@ impl RecipeBuilds {
                 self.record_builder(recipe, &found.id)
                     .await
                     .map_err(storage)?;
-                self.sweep_builder(recipe, key, &found.id)
+                self.sweep_owned_sandbox(recipe, key, &found.id, false, sweep_by)
                     .await
                     .map_err(tensorlake)?;
             }
@@ -1266,29 +1280,33 @@ impl RecipeBuilds {
         }
     }
 
-    /// Terminate builder `id` and delete every snapshot taken from it except
-    /// the ones a recipe records, then clear the recipe's record of the
-    /// builder. A not-found answer counts as done everywhere. On any failure
-    /// the record stays, so the next build or the delete tries again.
+    /// Terminate builder `id`, wait until that is done, delete every snapshot
+    /// taken from it except the ones a recipe records, then clear the recipe's
+    /// record of the builder. A not-found answer counts as done everywhere. On
+    /// any failure the record stays, so the next build or the delete tries
+    /// again.
     async fn sweep_builder(
         &self,
         recipe: &str,
         key: &ApiKey,
         id: &str,
     ) -> Result<(), TensorlakeError> {
-        self.sweep_owned_sandbox(recipe, key, id, false).await
+        self.sweep_owned_sandbox(recipe, key, id, false, None).await
     }
 
     /// Both job roles sweep only their own recorded sandbox. The same source
     /// exclusion used by creates prevents a sweep from retiring a source mid-boot.
+    /// With `sweep_by`, it gives up then, and the machine stays recorded.
     async fn sweep_owned_sandbox(
         &self,
         recipe: &str,
         key: &ApiKey,
         id: &str,
         preparing: bool,
+        sweep_by: Option<tokio::time::Instant>,
     ) -> Result<(), TensorlakeError> {
-        self.sweep_owned_sandbox_with_limit(recipe, key, id, preparing, None)
+        let limit = sweep_by.map(|by| by.saturating_duration_since(tokio::time::Instant::now()));
+        self.sweep_owned_sandbox_with_limit(recipe, key, id, preparing, limit)
             .await
     }
 
@@ -1308,6 +1326,13 @@ impl RecipeBuilds {
                 Ok(()) | Err(TensorlakeError::NotFound { .. }) => {}
                 Err(error) => return Err(error),
             }
+            // Terminating only starts here. The machine may have been
+            // suspending or taking a snapshot, and one that Tensorlake lists
+            // only once it is done would be missed below and bill for good
+            // (R-D6B9J, R-CBBM5).
+            super::hosts::wait_until_terminated(self.snapshots.api.as_ref(), key, id, id)
+                .await
+                .map_err(TensorlakeError::from)?;
             let keep = self
                 .store
                 .recorded_tensorlake_snapshots()
@@ -1492,10 +1517,13 @@ impl RecipeBuilds {
             ReconcileFailure::Storage(_, error) => CleanupRefusal::Storage(error),
             other => CleanupRefusal::Tensorlake(super::shell::shown(&other.to_string())),
         };
-        self.reconcile_builder(name, &key, &builder_name(&tag, name))
+        // One deadline for both machines, so that together they leave time for
+        // the reply that says why.
+        let sweep_by = Some(tokio::time::Instant::now() + DELETE_SWEEP_WAIT);
+        self.reconcile_builder(name, &key, &builder_name(&tag, name), sweep_by)
             .await
             .map_err(unsettled)?;
-        self.reconcile_preparer(name, &key, &preparer_name(&tag, name))
+        self.reconcile_preparer(name, &key, &preparer_name(&tag, name), sweep_by)
             .await
             .map_err(unsettled)?;
         self.delete_retired(name, &key).await.map_err(tensorlake)?;
@@ -1801,7 +1829,7 @@ impl RecipeBuilds {
             Err(PrepareStop::Failed(step, message)) => {
                 if let Some(id) = sandbox {
                     // A failed best-effort sweep retains the durable owner.
-                    let _ = self
+                    let swept = self
                         .sweep_owned_sandbox_with_limit(
                             &ctx.recipe,
                             &ctx.key,
@@ -1810,6 +1838,12 @@ impl RecipeBuilds {
                             Some(self.snapshots.timings.failure_sweep),
                         )
                         .await;
+                    if let Err(error) = swept {
+                        tracing::warn!(
+                            recipe = %ctx.recipe,
+                            "could not clean up after a failed snapshot preparation: {error}"
+                        );
+                    }
                 }
                 Some(PrepareFailureRecord {
                     step,
@@ -1844,7 +1878,7 @@ impl RecipeBuilds {
         let creating = PrepareStep::Creating;
         // These helpers include durable ownership writes. Await them whole:
         // cancellation must never drop a record after an observed vendor change.
-        self.reconcile_preparer(&ctx.recipe, &ctx.key, &ctx.sandbox)
+        self.reconcile_preparer(&ctx.recipe, &ctx.key, &ctx.sandbox, None)
             .await
             .map_err(|error| prepare_failed(creating, error))?;
         let _ = self.delete_retired(&ctx.recipe, &ctx.key).await;
@@ -2021,10 +2055,17 @@ impl RecipeBuilds {
             })?
             .ok_or_else(|| prepare_failed(PrepareStep::Finishing, "the recipe was deleted"))?;
         drop(publication);
-        let _ = self
-            .sweep_owned_sandbox(&ctx.recipe, &ctx.key, &id, true)
-            .await;
-        let _ = self.delete_retired(&ctx.recipe, &ctx.key).await;
+        // The preparation has already succeeded, and both records stay for the
+        // next one to retry, so a failure here is only logged.
+        if let Err(error) = self
+            .sweep_owned_sandbox(&ctx.recipe, &ctx.key, &id, true, None)
+            .await
+        {
+            tracing::warn!(recipe = %ctx.recipe, "could not delete the preparation sandbox: {error}");
+        }
+        if let Err(error) = self.delete_retired(&ctx.recipe, &ctx.key).await {
+            tracing::warn!(recipe = %ctx.recipe, "could not delete a superseded snapshot: {error}");
+        }
         Ok(())
     }
 
@@ -2114,11 +2155,13 @@ impl RecipeBuilds {
 
     /// Reconcile only a recorded ID or outstanding create; a preparation start
     /// alone is never evidence that a same-name sandbox belongs to this helm.
+    /// `sweep_by` is as for [`Self::reconcile_builder`].
     async fn reconcile_preparer(
         &self,
         recipe: &str,
         key: &ApiKey,
         name: &str,
+        sweep_by: Option<tokio::time::Instant>,
     ) -> Result<(), ReconcileFailure> {
         let storage = |error| ReconcileFailure::Storage("preparation", error);
         let tensorlake = |error| ReconcileFailure::Tensorlake("preparation", error);
@@ -2130,7 +2173,7 @@ impl RecipeBuilds {
             .ok_or_else(|| storage(anyhow::anyhow!("the recipe was deleted")))?
             .1;
         if let Some(id) = state.preparer_sandbox_id {
-            self.sweep_owned_sandbox(recipe, key, &id, true)
+            self.sweep_owned_sandbox(recipe, key, &id, true, sweep_by)
                 .await
                 .map_err(tensorlake)?;
         }
@@ -2140,7 +2183,7 @@ impl RecipeBuilds {
                     self.record_preparer(recipe, &found.id)
                         .await
                         .map_err(storage)?;
-                    self.sweep_owned_sandbox(recipe, key, &found.id, true)
+                    self.sweep_owned_sandbox(recipe, key, &found.id, true, sweep_by)
                         .await
                         .map_err(tensorlake)?;
                 }

@@ -638,7 +638,8 @@ cleanup again and answers it.
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_waiting_for_a_create_answers_at_the_reply_bound_and_finishes_after,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_local_state_refuses_answers_at_once_and_cancels_nothing,
-test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_that_fails_after_its_reply_keeps_the_recipe_and_logs_why
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_that_fails_after_its_reply_keeps_the_recipe_and_logs_why,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_delete_says_why_a_machine_is_left_within_its_reply_bound
 
 ### R-YY269: A pending builder create holds the recipe
 

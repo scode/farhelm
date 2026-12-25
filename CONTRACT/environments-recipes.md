@@ -753,6 +753,7 @@ reason reaches only the helm's log, and deleting it again shows why.
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_waiting_for_a_create_answers_at_the_reply_bound_and_finishes_after,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_that_fails_after_its_reply_keeps_the_recipe_and_logs_why,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_delete_says_why_a_machine_is_left_within_its_reply_bound,
 test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::a_delete_that_carries_on_closes_the_editor_and_the_row_says_so
 
 ### R-6ZTX0: No saves or builds during a deletion

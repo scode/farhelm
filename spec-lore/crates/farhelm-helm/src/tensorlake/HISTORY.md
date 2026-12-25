@@ -20,6 +20,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-24 (R-D6B9J, R-CBBM5): the maintainer decided that the sweep of a recipe's build or preparation machine waits
+  for its termination before it lists the machine's snapshots. It used to list them at once, so a snapshot that the
+  shutdown was still writing could be left behind, with nothing recorded that led to it. Source: triage outcome
+  `recipe-cleanup-misses-late-snapshot.md` ("Close them all, and remember which key each sandbox belongs to"), plan
+  `replaced-key-keeps-sandboxes`.
 - 2026-12-24 (R-WM8R9): the maintainer decided that Resume on a suspending sandbox is refused at once. It used to be
   sent, and could hold the host for the full 120 seconds while the sandbox settled as suspended. Source: triage outcome
   `trailing-tensorlake-resume-on-suspending-stalls-120s.md` (the council decision of 2026-12-23, "refuse at once and say

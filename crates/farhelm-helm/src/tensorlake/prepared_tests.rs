@@ -511,7 +511,7 @@ async fn interrupted_preparation_requires_pending_create_for_name_recovery() {
         .await;
     let key = ApiKey::new("test-key".into());
     f.builds
-        .reconcile_preparer(RECIPE, &key, &name)
+        .reconcile_preparer(RECIPE, &key, &name, None)
         .await
         .unwrap();
     assert!(
@@ -523,7 +523,7 @@ async fn interrupted_preparation_requires_pending_create_for_name_recovery() {
     f.set_state(|state| state.prepare_pending_create_at = Some(now_secs()))
         .await;
     f.builds
-        .reconcile_preparer(RECIPE, &key, &name)
+        .reconcile_preparer(RECIPE, &key, &name, None)
         .await
         .unwrap();
     assert!(
@@ -639,6 +639,162 @@ async fn prepared_snapshot_is_protected_by_sweeps_and_owned_base_refusal() {
     ));
 }
 
+/// Record a machine left by an earlier build and one left by an earlier
+/// preparation, both running at Tensorlake, and return the API key.
+async fn seed_both_machines(f: &Fixture) -> ApiKey {
+    for id in [LEFT_BUILDER, LEFT_PREPARER] {
+        seed_sandbox(&mut f.api.model(), id, "renamed", "running");
+    }
+    f.set_state(|state| {
+        state.builder_sandbox_id = Some(LEFT_BUILDER.into());
+        state.preparer_sandbox_id = Some(LEFT_PREPARER.into());
+    })
+    .await;
+    ApiKey::new("test-key".into())
+}
+
+const LEFT_BUILDER: &str = "leftbuilder0000000001";
+const LEFT_PREPARER: &str = "leftpreparer000000001";
+
+/// Spec: a snapshot that appears only once a build or preparation machine has
+/// finished terminating is deleted with the machine, before its record is
+/// cleared.
+///
+/// Why: the machine's record is the only thing that leads to such a snapshot.
+/// The sweep used to list snapshots right after asking for the termination, so
+/// one that a suspend was still writing was left billing, and nothing showed it.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_sweep_waits_for_a_snapshot_that_appears_at_termination() {
+    let f = fixture().await;
+    let key = seed_both_machines(&f).await;
+    for id in [LEFT_BUILDER, LEFT_PREPARER] {
+        *f.api.slow_termination.lock().unwrap() = Some(3);
+        let preparing = id == LEFT_PREPARER;
+        f.builds
+            .sweep_owned_sandbox(RECIPE, &key, id, preparing, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            f.api.model().get(id).unwrap().status,
+            SandboxStatus::Terminated
+        );
+        assert_eq!(
+            f.api.count("delete_snapshot"),
+            1 + usize::from(preparing),
+            "the late snapshot existed and was deleted"
+        );
+        assert!(f.snapshot_ids().is_empty());
+    }
+    let state = f.state().await;
+    assert_eq!(state.builder_sandbox_id, None);
+    assert_eq!(state.preparer_sandbox_id, None);
+}
+
+/// Spec: a machine that has not terminated within 30 seconds stays recorded,
+/// and the sweep says so. In a failed build that problem doesn't replace the
+/// failure the user sees. The limit on cleaning up after a failure (R-DKE2D)
+/// covers the wait too: a shorter one ends it, and the machine stays recorded.
+///
+/// Why: the record lets the next build or preparation, or the recipe's
+/// deletion, repeat the sweep. Clearing it would leave the machine and its
+/// snapshots billing.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_machine_that_never_terminates_stays_recorded() {
+    let f = fixture().await;
+    let key = seed_both_machines(&f).await;
+    *f.api.slow_termination.lock().unwrap() = Some(u32::MAX);
+    for id in [LEFT_BUILDER, LEFT_PREPARER] {
+        let error = f
+            .builds
+            .sweep_owned_sandbox(RECIPE, &key, id, id == LEFT_PREPARER, None)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            TensorlakeError::Transport(format!(
+                "Tensorlake has not finished terminating sandbox {id} after 30 seconds"
+            ))
+            .to_string()
+        );
+    }
+    let limit = std::time::Duration::from_secs(5);
+    let began = tokio::time::Instant::now();
+    let error = f
+        .builds
+        .sweep_owned_sandbox_with_limit(RECIPE, &key, LEFT_PREPARER, true, Some(limit))
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("sandbox cleanup did not finish in time"),
+        "{error}"
+    );
+    assert_eq!(began.elapsed(), limit);
+    assert_eq!(f.api.count("list_snapshots"), 0);
+    let state = f.state().await;
+    assert_eq!(state.builder_sandbox_id.as_deref(), Some(LEFT_BUILDER));
+    assert_eq!(state.preparer_sandbox_id.as_deref(), Some(LEFT_PREPARER));
+
+    // The same during a build that fails for another reason.
+    f.set_state(|state| *state = RecipeState::default()).await;
+    f.shell.answer(
+        "packages",
+        Err(ShellFailure::Exited {
+            code: 1,
+            stderr: "E: Unable to locate package nope".into(),
+        }),
+    );
+    f.build().await;
+    let state = f.state().await;
+    assert_eq!(
+        state.last_failure.unwrap().message,
+        "E: Unable to locate package nope"
+    );
+    assert_eq!(state.builder_sandbox_id.as_ref(), f.builder_ids().last());
+}
+
+/// Spec: a recipe's deletion gives the build and preparation machines 15
+/// seconds together to shut down. When the second one is not done by then, the
+/// deletion fails with a reason, well before the 20-second reply bound, and
+/// only the machine that did shut down is forgotten.
+///
+/// Why: a Delete that is still running at the bound says to delete the recipe
+/// again to see why. If the machines had the 30 seconds a build gives them, or
+/// 15 each, the second Delete would run past the bound too, and the reason
+/// would never reach the user (R-KF51V).
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_delete_says_why_a_machine_is_left_within_its_reply_bound() {
+    let f = fixture().await;
+    seed_both_machines(&f).await;
+    *f.api.slow_termination.lock().unwrap() = Some(9);
+    *f.api.stuck_termination.lock().unwrap() = Some(LEFT_PREPARER.into());
+    let began = tokio::time::Instant::now();
+    let error = f
+        .builds
+        .clean_for_delete(RECIPE)
+        .await
+        .map(drop)
+        .unwrap_err();
+    assert_eq!(
+        f.api.model().get(LEFT_BUILDER).unwrap().status,
+        SandboxStatus::Terminated,
+        "premise: the build machine shut down, using part of the shared time"
+    );
+    assert_eq!(began.elapsed(), Duration::from_secs(15));
+    assert!(began.elapsed() < crate::sessions::HOST_REPLY_BOUND);
+    let CleanupRefusal::Tensorlake(reason) = &error else {
+        panic!("{error:?}");
+    };
+    assert!(
+        reason.contains("sandbox cleanup did not finish in time"),
+        "{reason}"
+    );
+    let state = f.state().await;
+    assert_eq!(state.builder_sandbox_id, None);
+    assert_eq!(state.preparer_sandbox_id.as_deref(), Some(LEFT_PREPARER));
+}
+
 /// Store deletion must retain every new ownership form, including a pending
 /// create with no observed ID and an interrupted task that has not created yet.
 #[farhelm_testtrace::test(start_paused = true)]
@@ -746,7 +902,7 @@ async fn pending_preparation_absence_waits_for_the_settle_boundary() {
         .await;
     assert!(
         f.builds
-            .reconcile_preparer(RECIPE, &key, &name)
+            .reconcile_preparer(RECIPE, &key, &name, None)
             .await
             .is_err()
     );
@@ -754,7 +910,7 @@ async fn pending_preparation_absence_waits_for_the_settle_boundary() {
     f.set_state(|state| state.prepare_pending_create_at = Some(now_secs() - CREATE_SETTLE_SECS))
         .await;
     f.builds
-        .reconcile_preparer(RECIPE, &key, &name)
+        .reconcile_preparer(RECIPE, &key, &name, None)
         .await
         .unwrap();
     assert!(f.state().await.prepare_pending_create_at.is_none());

@@ -1167,33 +1167,6 @@
   forget one unasked. About 300 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/replaced-key-keeps-sandboxes.md`
 
-## recipe-cleanup-misses-late-snapshot.md
-
-- Outcome: `fix code`
-- Assessment: You delete a recipe, or retry a build that was interrupted, while its leftover build machine happens to be
-  suspending. Farhelm can report the cleanup as done while Tensorlake is still writing a snapshot of that machine. The
-  snapshot then stays in your Tensorlake account and is billed, and no Farhelm screen shows it. Partly correct. Checked
-  on main (`230cbcdb1`) by reading the code, not reproduced. sweep_owned_sandbox_with_limit terminates, lists the
-  snapshots at once, deletes the matches and then clears the recorded owner
-  (crates/farhelm-helm/src/tensorlake/build.rs:1228-1288). Host removal waits for termination first
-  (tensorlake/hosts.rs:679, helper at 736-770), and R-PEHDG gives the reason: 'so a snapshot a suspend was still writing
-  exists before the sweep'. Leftover cleanup waits too (R-BY75T). So the missing wait is confirmed. The harm needs the
-  build machine to be suspending at that moment, which happens once, 15 minutes after it goes idle, or a snapshot
-  request cancelled before it was answered. Not verified: Whether Tensorlake can list a snapshot only after it has
-  accepted the terminate. The rules for hosts assume it; nobody recorded seeing it. Bucket: `high`. other fits better on
-  likelihood and size of harm (one small unseen snapshot); high is defensible because the bill continues without any
-  sign.
-- Decision: One question settled 16 findings: "Should Farhelm close the remaining gaps where something of yours is lost,
-  exposed, left running or left billing?" The maintainer chose "Close them all, and remember which key each sandbox
-  belongs to" on 2026-12-24: “Not found” counts as deleted only under a key that is known to reach the sandbox, build or
-  snapshot. Existing ones are checked once with the saved key. Saving a key that can't see some of them names those and
-  asks first. If the old key is gone for good, you can choose to forget an entry, after a warning that it may still cost
-  money. The size is a rough guess. For this finding that means `fix code`.
-- Completion criteria: Call the existing wait-until-terminated helper between terminate and listing, inside the sweep's
-  own time limit, and keep the build machine recorded if it does not finish, so the next cleanup tries again. About 60
-  lines, tests included.
-- Execution: planned in `plans/queue/replaced-key-keeps-sandboxes.md`
-
 ## echoed-prompt-lost-at-supervisor-stop.md
 
 - Outcome: `fix spec+code`

@@ -525,10 +525,6 @@ consequences.
   saving another account's Tensorlake key, Delete takes a 404 as proof of deletion (`tensorlake/hosts.rs:675`,
   `build.rs:1238`) and forgets sandboxes and snapshots that still exist and bill (404 unverified).
 
-- [`recipe-cleanup-misses-late-snapshot.md`](recipe-cleanup-misses-late-snapshot.md) — `sweep_owned_sandbox_with_limit`
-  (`tensorlake/build.rs:1237`) lists snapshots without waiting for termination, so a suspend snapshot still being
-  written is missed, forgotten and billed out of sight.
-
 - [`cut-diff-shows-untouched-lines-changed.md`](cut-diff-shows-untouched-lines-changed.md) — `fit_body`
   (`direct_agent/transcript.rs`) drops a tool call's parts past the 64th without saying so, and gives every diff the
   same share, so in a call with many files a long diff is cut although the others leave room.
