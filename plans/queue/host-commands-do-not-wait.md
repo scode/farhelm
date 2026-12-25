@@ -893,59 +893,139 @@ New rules get their IDs from `scripts/spec-for new-id`.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim 0df157).
+### 2026-12-25: answer to a blocked question
 
-### What is done
+The question, as the executor put it:
 
-This plan makes one slow, silent or oversized thing stop breaking or blocking what is around it. For example, a slow
-host no longer holds up the filters above the session list. Checking, updating or uninstalling a host no longer holds up
-actions on other hosts, except starting, restarting or replacing a session, which stays unavailable meanwhile, as
-before. A browser that hangs while it opens a tunneled page holds up your other actions for at most 10 seconds. Farhelm
-also no longer calls a deletion refused or a stopped session running when it isn't. On 2026-12-24 you decided to fix all
-nine problems, and the plan follows that.
+> Blocked on 2026-12-25 (claim 0df157).
+>
+> ### What is done
+>
+> This plan makes one slow, silent or oversized thing stop breaking or blocking what is around it. For example, a slow
+> host no longer holds up the filters above the session list. Checking, updating or uninstalling a host no longer holds
+> up actions on other hosts, except starting, restarting or replacing a session, which stays unavailable meanwhile, as
+> before. A browser that hangs while it opens a tunneled page holds up your other actions for at most 10 seconds.
+> Farhelm also no longer calls a deletion refused or a stopped session running when it isn't. On 2026-12-24 you decided
+> to fix all nine problems, and the plan follows that.
+>
+> All of it is built, in nine draft pull requests: [#6441](https://github.com/scode/farhelm/pull/6441/changes),
+> [#6442](https://github.com/scode/farhelm/pull/6442/changes),
+> [#6443](https://github.com/scode/farhelm/pull/6443/changes),
+> [#6444](https://github.com/scode/farhelm/pull/6444/changes),
+> [#6445](https://github.com/scode/farhelm/pull/6445/changes),
+> [#6446](https://github.com/scode/farhelm/pull/6446/changes),
+> [#6447](https://github.com/scode/farhelm/pull/6447/changes),
+> [#6448](https://github.com/scode/farhelm/pull/6448/changes) and
+> [#6449](https://github.com/scode/farhelm/pull/6449/changes). The tests of the changed parts pass, and the code reviews
+> and the spec-compliance review are finished. The delivery report is written, except for the result of the review
+> below.
+>
+> ### What is missing
+>
+> Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+> reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed
+> out on the machine this plan ran on, and signing in needs your account.
+>
+> This plan adds two sentences and moves one:
+>
+> - When you, or an agent, open a page through a tunnel and the browser hangs: "the default browser has not opened the
+>   page within 10 seconds; the tunnel is open, and the page may still appear".
+> - When something you start or send is too large for the connection to the host, for example a new checkout with one to
+>   two megabytes of text in its options: "the request is too large to send to the host; nothing was sent".
+> - When removing an SSH host takes longer than 20 seconds after you confirmed the question, its row now shows a
+>   sentence that used to stand in the question, after "Couldn't remove this host:". The sentence itself is not new:
+>   "removing the host did not finish within 20 seconds; the removal carries on, and the hosts list will show the
+>   result". For a sandbox or container that text is gone, because its row shows the deletion.
+>
+> ### The question
+>
+> How should the wording review of these sentences be settled?
+>
+> 1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
+>    The range is `19e3583a7ce301d1b0999516f4fb3fa0f9ff84f8..69e2ae030ec784644154efe538812d28177327f4`. Earlier plans
+>    that stopped for this reason were settled this way, on the machine of the agent that lands the plans. The next
+>    agent to take this plan applies the findings and delivers. This needs nothing from you while that machine is signed
+>    in, and one sign-in to Antigravity otherwise.
+> 2. **Accept the sentences as they are, for this plan only.** The next agent delivers the plan without the review, and
+>    the report says so. The risk is a clumsy sentence in three rare cases, which can be changed later.
+>
+> If no machine is signed in and that can't change soon, take the second: the sentences are rarely seen, and they aren't
+> worth holding back nine fixes. Two can be untrue in a narrow case: the tunnel may have been closed during the 10
+> seconds, and an SSH host's row goes on saying that the removal carries on if it fails later. The report names both.
 
-All of it is built, in nine draft pull requests: [#6441](https://github.com/scode/farhelm/pull/6441/changes),
-[#6442](https://github.com/scode/farhelm/pull/6442/changes),
-[#6443](https://github.com/scode/farhelm/pull/6443/changes),
-[#6444](https://github.com/scode/farhelm/pull/6444/changes),
-[#6445](https://github.com/scode/farhelm/pull/6445/changes),
-[#6446](https://github.com/scode/farhelm/pull/6446/changes),
-[#6447](https://github.com/scode/farhelm/pull/6447/changes), [#6448](https://github.com/scode/farhelm/pull/6448/changes)
-and [#6449](https://github.com/scode/farhelm/pull/6449/changes). The tests of the changed parts pass, and the code
-reviews and the spec-compliance review are finished. The delivery report is written, except for the result of the review
-below.
+The maintainer's answer:
 
-### What is missing
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
-reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
-on the machine this plan ran on, and signing in needs your account.
+**The answer is the first option. The wording review is done, so nobody has to sign in for this plan, and nothing is
+waived.** The landing monitor's machine is signed in to Antigravity. The monitor ran the review there as
+`.agents/user-facing-text-review.md` requires: on `gemini-4-neon` at `high` effort, over the whole stack as pushed
+(`19e3583a7ce3..69e2ae030ec7`, #6441 to #6449). Its findings follow in full. Treat them like the findings of a review
+you ran yourself: take what is right, keep the meaning, and say in the report which ones you took and who ran the
+review.
 
-This plan adds two sentences and moves one:
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- Applying these findings needs no second wording review.
+- The first and third findings correct the two sentences this plan named as untrue in a narrow case. The first settles
+  its case. The third still says that the removal is in progress, which stays wrong on the row if the removal fails
+  later. Leave that as the report describes it, since it needs more than words.
+- The third finding says that the row shows the sentence alone, without "Couldn't remove this host:" before it. The plan
+  says the opposite. Check in the app's code which is true, and correct the report, the changelog draft and any rule
+  that has it wrong. Test the text as the row shows it.
+- The second finding has no period at the end on purpose, because some callers add one. Test the composed text for a
+  launch into a new checkout, for a failed new environment, and for a refusal shown alone.
+- Where a rule, a test, a changelog draft or a reference picture quotes a sentence you change, change it too. The rules'
+  meaning stays as it is.
+- Then rerun the tests that quote the messages and deliver.
 
-- When you, or an agent, open a page through a tunnel and the browser hangs: "the default browser has not opened the
-  page within 10 seconds; the tunnel is open, and the page may still appear".
-- When something you start or send is too large for the connection to the host, for example a new checkout with one to
-  two megabytes of text in its options: "the request is too large to send to the host; nothing was sent".
-- When removing an SSH host takes longer than 20 seconds after you confirmed the question, its row now shows a sentence
-  that used to stand in the question, after "Couldn't remove this host:". The sentence itself is not new: "removing the
-  host did not finish within 20 seconds; the removal carries on, and the hosts list will show the result". For a sandbox
-  or container that text is gone, because its row shows the deletion.
+### Findings
 
-### The question
+1. **Location**: `crates/farhelm-helm/src/tunnels.rs:492` — Terminal and Antigravity (Farhelm) transcript tunnel notice
+   (standalone alert in `crates/gui/farhelm-gui/src/terminal/tunnels.rs:667`) and `farhelm agent open-url` CLI stderr
+   (`Error: <message>` after **Tunnel and open** is approved)
+   - **Before**:
+     `"the default browser has not opened the page within 10 seconds; the tunnel is open, and the page may still appear"`
+   - **After**:
+     `"The default browser didn't open the link within 10 seconds. Timing out doesn't close the tunnel, and the page may still appear."`
+   - **Why**: Factual inaccuracy, lowercase standalone error, and semicolon-chained clauses
+     (`.agents/user-facing-text-review.md` #3, #4, #6) — `state.tunnels.mutation` is released before the OS opener runs
+     (`tunnels.rs:479`), so closing the tunnel, revoking consent in Settings, deleting/replacing the session, or
+     removing the host during the 10-second wait makes `"the tunnel is open"` false when the timeout fires; also renders
+     standalone in the tunnel alert with a lowercase lead and semicolon chain (no spec rule quotes this wording
+     verbatim; relates to `R-WD0ER` and `R-FECK4`).
 
-How should the wording review of these sentences be settled?
+2. **Location**: `crates/farhelm-helm/src/client.rs:3120` — Session launcher (`Not launched. <message>`,
+   `Restart error. <message>`, plus appended
+   `". Nothing was created. Review the updated folder path and press Launch again."` or
+   `". Environment <name> could not be removed: ..."`), session row/menu/header (standalone on Rename/Delete; prefixed
+   `Stop: `, `Replace: `, `Restart: `, `Open tab: ` on other actions), tab close / checkout preview / Trash
+   (standalone), and `farhelm agent` / `farhelm spawn` CLI stderr (`Error: <message>` or
+   `Error: on host "<name>": <message>`)
+   - **Before**: `"the request is too large to send to the host; nothing was sent"`
+   - **After**: `"Farhelm didn't send this request because it's too large for the connection to the host"`
+   - **Why**: Lowercase standalone and post-period text, semicolon-chained clauses, passive voice, and repeated
+     `send`/`sent` (`.agents/user-facing-text-review.md` #3, #4) — appears standalone on Rename/Delete/tab close and
+     after a period in `Not launched. <message>` / `Restart error. <message>`, while omitting a trailing period avoids
+     `..` before callers that append `. Nothing was created...`
+     (`crates/gui/farhelm-gui/src/launcher/view/checkout.rs:94`) or `. Environment ...`
+     (`crates/farhelm-helm/src/provisioning/tensorlake_add.rs:1390`) (no spec rule quotes this wording verbatim; relates
+     to `(this plan's new rule)`).
 
-1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
-   The range is `19e3583a7ce301d1b0999516f4fb3fa0f9ff84f8..69e2ae030ec784644154efe538812d28177327f4`. Earlier plans that
-   stopped for this reason were settled this way, on the machine of the agent that lands the plans. The next agent to
-   take this plan applies the findings and delivers. This needs nothing from you while that machine is signed in, and
-   one sign-in to Antigravity otherwise.
-2. **Accept the sentences as they are, for this plan only.** The next agent delivers the plan without the review, and
-   the report says so. The risk is a clumsy sentence in three rare cases, which can be changed later.
-
-If no machine is signed in and that can't change soon, take the second: the sentences are rarely seen, and they aren't
-worth holding back nine fixes. Two can be untrue in a narrow case: the tunnel may have been closed during the 10
-seconds, and an SSH host's row goes on saying that the removal carries on if it fails later. The report names both.
+3. **Location**: `crates/farhelm-helm/src/hosts.rs:1842` (surfaced onto the host row by
+   `crates/gui/farhelm-gui/src/hosts/remove.rs:420-425` and `crates/gui/farhelm-gui/src/hosts.rs:1060-1071`) — Hosts
+   panel SSH host row (`host-error-{id}`, standalone) and `Settings -> Containers -> Containers not on this helm`
+   (`containers-delete-error`, standalone when deleting a leftover container that still has a host row)
+   - **Before**:
+     `"removing the host did not finish within {} seconds; the removal carries on, and the hosts list will show the result"`
+   - **After**:
+     `"Removing this host didn't finish within {} seconds. It's still in progress, and Hosts will show the result."`
+   - **Why**: Lowercase standalone text, semicolon-chained clauses, stiff phrasing (`the removal carries on`), and UI
+     name drift (`the hosts list` vs settled `Hosts`) (`.agents/user-facing-text-review.md` #1, #3, #4;
+     `website/EDITORIAL_RULES.md`, "Vocabulary") — note that `"Couldn't remove this host:"` does not actually appear
+     beside this string on the host row (`hosts/remove.rs:420-425` closes the confirmation dialog on 504 before
+     `refused_line`, and `hosts.rs:1060-1071` renders `refusal.message` alone without a prefix), so the string now shows
+     standalone on both surfaces (no spec rule quotes this wording verbatim; relates to `R-TRBNN`).
