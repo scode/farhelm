@@ -24,7 +24,7 @@ use farhelm_helm_client::fake::transfers::{FakeAnswer, FakeTransfer, FakeTransfe
 use farhelm_helm_client::terminal::AttachmentLease;
 use farhelm_input_mapping::Platform;
 use farhelm_proto::SessionStatus;
-use farhelm_proto::grid::GridInput;
+use farhelm_proto::grid::{GridInput, MouseEventKind};
 use farhelm_proto::ui_channel::{
     Collection, CollectionChanges, CollectionState, KeyedEntry, PREFERENCES_KEY,
 };
@@ -40,6 +40,7 @@ use crate::host_text::tests::paints_isolated;
 use crate::session;
 use crate::session_list::host_rail::tests::hover_help;
 use crate::terminal::CellMetrics;
+use crate::terminal::attached::tests::mouse_mode;
 use crate::terminal::attached::{AttachedTerminal, OpenStream, RECONNECT_CARD_ID, TerminalTarget};
 use crate::test_support::{self, keys, redraw, settle};
 use crate::voice::files::Stopped;
@@ -1157,6 +1158,49 @@ fn typing_during_a_voice_upload_keeps_the_paste_but_suppresses_enter(cx: &mut Te
     assert_eq!(h.sent(), [(key, true)]);
     h.answer(answer, Ok("/state/a".into()));
     assert_eq!(h.sent(), [(typed("Listen. /state/a "), true)]);
+}
+
+/// The pointer crosses the terminal while the user does something else, and an agent that tracks all motion hears each
+/// cell of it. None of that edits the prompt, so it must not leave a dictated message unsent (R-D30DP).
+///
+/// Specified: motion with no button held, reported to the program during the upload, leaves the Enter in place.
+#[gpui::test]
+fn pointer_motion_during_a_voice_upload_still_submits(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.record();
+    h.stream
+        .borrow_mut()
+        .as_mut()
+        .unwrap()
+        .output(mouse_mode("motion"));
+    settle(h.cx);
+    let over = h.grid_bounds().center();
+    h.cx.simulate_mouse_move(over, None, gpui::Modifiers::none());
+    settle(h.cx);
+    let sent = h.sent();
+    assert!(
+        matches!(
+            &sent[..],
+            [(
+                GridInput::Mouse {
+                    kind: MouseEventKind::Move,
+                    button: -1,
+                    ..
+                },
+                true
+            )]
+        ),
+        "the premise: the program heard the motion, {sent:?}"
+    );
+    h.answer(answer, Ok("/state/a".into()));
+    h.assert_delivered();
+    assert_eq!(
+        h.sent(),
+        [
+            (typed("Listen. /state/a "), true),
+            (GridInput::Text { data: "\r".into() }, true),
+        ]
+    );
 }
 
 /// A clipboard paste can edit the prompt without a single key reaching the terminal. Its contents

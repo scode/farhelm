@@ -9568,6 +9568,66 @@ fn a_reported_press_brings_a_scrolled_back_view_to_the_live_screen(cx: &mut Test
     assert_eq!(h.selection(), None);
 }
 
+/// Moving the mouse is not typing. A program that tracks all motion hears of every cell the pointer crosses, and when
+/// that counted as input, just moving the mouse over the terminal dropped the selection the user was about to copy and
+/// threw them out of the history they were reading.
+///
+/// Specified: with history scrolled back and a selection, motion with no button held is reported in motion mode, and
+/// the view and the selection stay. A press is still input and brings the view back, and so does a drag's move after the
+/// view was scrolled away again under the held button.
+#[gpui::test]
+fn reported_motion_leaves_the_view_and_the_selection_alone(cx: &mut TestAppContext) {
+    use MouseEventKind::{Down, Move, Up};
+    let mut h = harness(cx);
+    h.attach_with_history(40);
+    let owner = h.owner.clone();
+    h.choose(&owner);
+    h.wheel(1.);
+    let (from, to) = (h.at_cell(0, 0), h.at_cell(2, 0));
+    h.drag(from, to, Modifiers::none());
+    let selected = h.selection();
+    h.fake().output(mouse_mode("motion"));
+    settle(h.cx);
+    assert!(
+        selected.is_some() && !h.following(),
+        "the premise: selected and scrolled back"
+    );
+    assert_eq!(h.sent(), [], "the premise: nothing sent yet");
+
+    let none = Modifiers::none();
+    let (a, b) = (h.at_cell(2, 1), h.at_cell(6, 1));
+    h.cx.simulate_mouse_move(a, None, none);
+    settle(h.cx);
+    h.cx.simulate_mouse_move(b, None, none);
+    settle(h.cx);
+    assert_eq!(
+        h.sent(),
+        [report(Move, -1, (2, 1)), report(Move, -1, (6, 1))]
+    );
+    assert!(!h.following(), "the view stays in the history");
+    assert_eq!(h.selection(), selected);
+
+    h.cx.simulate_mouse_down(b, MouseButton::Left, none);
+    settle(h.cx);
+    assert!(h.following(), "a press is input");
+    assert_eq!(h.selection(), None);
+    h.scroll_view(-2);
+    assert!(!h.following(), "the premise: scrolled away under the press");
+    h.cx.simulate_mouse_move(a, MouseButton::Left, none);
+    settle(h.cx);
+    assert!(h.following(), "a drag is input");
+    h.cx.simulate_mouse_up(a, MouseButton::Left, none);
+    settle(h.cx);
+    assert_eq!(
+        h.sent(),
+        [
+            report(Down, 0, (6, 1)),
+            report(Move, 0, (2, 1)),
+            report(Up, 0, (2, 1))
+        ]
+    );
+}
+
 /// Under mouse reporting the wheel on the ordinary screen is the program's, not a scroll through the terminal's own
 /// history: an editor or agent with mouse support scrolls its own content and would otherwise see nothing while the
 /// terminal scrolled lines the program does not know about. The alternate screen's wheel has a test of its own; this is

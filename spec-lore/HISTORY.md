@@ -538,6 +538,12 @@ retired: R-KCWCF
   finished upload is reused, and that a recording sent to another session belongs to that one are the planner's or the
   executor's design. Source: triage outcome `failed-voice-upload-loses-recording.md`, executed by the
   `keep-dictated-speech` plan.
+- 2026-12-24 (R-D30DP): the maintainer decided that moving the mouse over a terminal no longer counts as typing. Over an
+  agent that tracks all motion it used to stop the automatic Enter after dictation, though the pointer can cross a
+  terminal nobody is using. Farhelm therefore presses Enter in one case where it used to hold back. The maintainer
+  approved the wording of that exception the same day. That presses, drags and wheel turns still count is the planner's
+  reading of the outcome, which names only motion with no button held. Source: triage outcome
+  `pointer-motion-counts-as-typing.md`, executed by the `terminal-scrolls-and-draws` plan.
 - 2026-12-22 (R-D30DP): on the second planning page of the `terminal-dictation-and-links` plan the maintainer chose that
   composed text at the handover also leaves Enter to the user, since abandoning it sends no input that a later check
   could see.
