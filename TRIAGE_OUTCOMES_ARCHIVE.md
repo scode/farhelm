@@ -66030,3 +66030,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `rumxowvq`, bookmark
   `plan/failed-restart-keeps-conversation/01-carry-from-old-host`,
   [#6140](https://github.com/scode/farhelm/pull/6140/changes).
+
+## refused-restart-undo-wedges-session.md
+
+- Outcome: `fix spec+code`
+- Assessment: A restart fails and Farhelm also can't save. The session refuses to open, stop or restart until Farhelm
+  restarts on that host, and the old conversation is then lost. Confirmed. Very unlikely. A rule about failing disks
+  accepts much of this, not clearly all. Checked on main (`c755f4a1f`) by source inspection, not reproduced.
+- Decision: One question settled 8 findings: "In Farhelm's chat view, should typed messages and past conversations
+  survive restarts and reconnects?" The maintainer chose "Nothing typed or shown is lost silently" on 2026-12-24: Every
+  message whose fate is unclear can be recalled with Up and is counted in the notice. Your unfinished draft survives
+  switching sessions. A failed restart keeps the old conversation. Roughly 900 lines, best planned with the work you
+  approved on 2026-12-23. On the council's opinion they wrote: "rare circumstances that are very high complexity burden
+  to actually fix and that don't matter too much would be acceptable as exceptions." Not chosen: keeping unfinished
+  drafts after the app closes, which the council also suggested. Rules to change: R-DCCV6.
+- Completion criteria: After a failed restart that also can't be saved, the session can still be opened, stopped and
+  restarted, and keeps its old conversation. Covered by a test. The rule states the behavior. If this turns out to need
+  a lot of complexity for something rare that matters little, block and bring it back. Related fix: see
+  `trailing-ambiguous-restart-loses-transcript.md` (here or in the archive).
+- Execution: Fixed as decided. Change `szwpuqxl`, bookmark
+  `plan/failed-restart-keeps-conversation/02-undo-not-saved`,
+  [#6154](https://github.com/scode/farhelm/pull/6154/changes).

@@ -197,6 +197,12 @@ cited rule; nothing here is a current rule.
   and ends that host only once the new one runs. Until then such a Restart started with an empty transcript and ended
   the host that still held the old one, with its waiting prompts, without a word; source: triage outcome
   `trailing-ambiguous-restart-loses-transcript.md`, plan failed-restart-keeps-conversation, PR 01.
+- 2026-12-24 (R-BQ832, R-KMFRF, R-K32D7): the maintainer decided on 2026-12-24 that a failed restart keeps the old
+  conversation, also when undoing the Restart cannot be saved. The running supervisor then reads the previous host again
+  under the new launch. A supervisor that starts later does not pick that host up by itself: following an earlier
+  launch's host at startup would mean guessing between launches, and the next Restart reads it anyway. The maintainer
+  accepted that limit on the same date; source: triage outcome `refused-restart-undo-wedges-session.md`, plan
+  failed-restart-keeps-conversation, PR 02.
 
 ## Startup reclaim
 
