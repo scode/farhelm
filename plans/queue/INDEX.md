@@ -6,7 +6,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [held] `keep-typed-messages.md` — Give every message in the Farhelm interface one recorded fate on its host, and bring back under Up each one the agent never got. (after `stop-first-then-clear.md`, `failed-restart-keeps-conversation.md`, `keep-dictated-speech.md`)
 - [held] `accept-six-edge-cases.md` — Record four accepted edge cases in the rules, with no change in behavior.
 - [complete] `replaced-key-keeps-sandboxes.md` — Keep track of every cloud sandbox through API key changes and failed checks, and correct advice that can't work. (after `deletes-spare-what-you-use.md`, `sandbox-setup-recovers.md`)
-- [landing 1d2234] `host-uninstall-is-complete.md` — Make uninstall report truthfully, name what it leaves, stop only the right service and close tunnels.
 - [complete] `hosts-reconnect-with-reasons.md` — Reconnect sooner and with the reason, and never update by itself a host that another Farhelm manages. (after `host-updates-land-safely.md`)
 - [complete] `host-commands-do-not-wait.md` — Keep one slow host, browser, upload or oversized request from holding up or breaking other actions.
 - [complete] `host-settings-keep-edits.md` — Keep Host settings open until changes are saved, and make messages about hosts and their sessions true and useful.
