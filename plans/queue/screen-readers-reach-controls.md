@@ -917,64 +917,242 @@ Path-independent questions:
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim 4c3357).
+### 2026-12-25: answer to a blocked question
 
-### What is done
+The question, as the executor put it:
 
-This plan settles nine review findings about using the desktop app without a mouse or with a screen reader: texts that
-could not be scrolled from the keyboard, unavailable commands that did not show or say that they are unavailable, and a
-screen reader that could move typing behind an open dialog. In triage you decided to fix six of them. The other three
-were recorded without asking you, because existing rules already required the fix.
+> Blocked on 2026-12-25 (claim 4c3357).
+>
+> ### What is done
+>
+> This plan settles nine review findings about using the desktop app without a mouse or with a screen reader: texts that
+> could not be scrolled from the keyboard, unavailable commands that did not show or say that they are unavailable, and
+> a screen reader that could move typing behind an open dialog. In triage you decided to fix six of them. The other
+> three were recorded without asking you, because existing rules already required the fix.
+>
+> All of it is built, in nine draft pull requests: [#6651](https://github.com/scode/farhelm/pull/6651/changes),
+> [#6652](https://github.com/scode/farhelm/pull/6652/changes),
+> [#6653](https://github.com/scode/farhelm/pull/6653/changes),
+> [#6654](https://github.com/scode/farhelm/pull/6654/changes),
+> [#6655](https://github.com/scode/farhelm/pull/6655/changes),
+> [#6656](https://github.com/scode/farhelm/pull/6656/changes),
+> [#6657](https://github.com/scode/farhelm/pull/6657/changes),
+> [#6658](https://github.com/scode/farhelm/pull/6658/changes) and
+> [#6659](https://github.com/scode/farhelm/pull/6659/changes). The tests pass, and the code reviews and the
+> spec-compliance review are finished. The delivery report is drafted.
+>
+> ### What is missing
+>
+> Every plan that changes text a user meets gets one last review of that wording. The repository's rules allow only one
+> reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed
+> out on the machine this plan ran on, and signing in needs your account. So nobody has done that review for these
+> texts. Nothing new shows on screen; a screen reader speaks them, all in the desktop app:
+>
+> - `Launch messages`: the name of the area below the launcher's buttons, where refusals, failures, warnings and the
+>   YOLO and hook setup questions appear.
+> - `Notification entries`: the name of the list in the sidebar's notifications panel and in a session's notification
+>   list.
+> - On Linux, unavailable buttons, ordinary menu commands, tabs and list entries end their name with `, unavailable`,
+>   for example `Suspend, unavailable`. You approved that word in the name during triage. On a Mac only an option that
+>   is both selected and unavailable does. A name that already says it says it twice, for example
+>   `Restart unavailable — <reason>, unavailable`.
+> - The status shown while you launch templates by keyboard now has a name made of what it shows, the line of keys
+>   included, with commas between the parts and `Matches:` before the names that fit what you typed:
+>   `Launch sequence: my-codex, web, Type names or number keys · Tab complete · Enter launch · Esc cancel, Matches: web, webbuilder`.
+>   With the launcher open it begins `Apply sequence:` and says `Enter apply`.
+> - A menu command is described by its visible line and then its hover help, without what only repeats the command's
+>   name or that line. For example, for Adopt on an SSH host whose Farhelm ID changed:
+>   `Accept identity <id>. Accept this host's new ID. This resets its permissions to ask and clears its saved credentials and configured outbound tunnels.`
+>   The texts themselves exist already.
+>
+> ### The question
+>
+> How should the wording review be settled?
+>
+> 1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer.** The review
+>    covers all nine pull requests, commits `7629ce88a..6c26b9678`. Earlier plans that stopped for the same reason were
+>    settled this way, on the machine of the agent that lands the plans. The next agent to take this plan applies the
+>    findings and delivers. This needs nothing from you as long as that machine is still signed in. Otherwise it costs
+>    you one sign-in to Antigravity, on that machine or on the one this plan ran on.
+> 2. **Accept the wording as it is above, as an exception to that rule for this plan only.** The next agent delivers
+>    without the review, and the report says so. The risk is small: these are a few short spoken names, and all of them
+>    can be reworded later.
+>
+> Recommendation: the first. If no machine is signed in and that can't change for a while, the second is reasonable,
+> because none of these fixes reaches users while the plan waits. One of them matters for safety: today a screen reader
+> can move the keyboard behind an open question, so that the rest of a typed password goes to the terminal.
 
-All of it is built, in nine draft pull requests: [#6651](https://github.com/scode/farhelm/pull/6651/changes),
-[#6652](https://github.com/scode/farhelm/pull/6652/changes),
-[#6653](https://github.com/scode/farhelm/pull/6653/changes),
-[#6654](https://github.com/scode/farhelm/pull/6654/changes),
-[#6655](https://github.com/scode/farhelm/pull/6655/changes),
-[#6656](https://github.com/scode/farhelm/pull/6656/changes),
-[#6657](https://github.com/scode/farhelm/pull/6657/changes), [#6658](https://github.com/scode/farhelm/pull/6658/changes)
-and [#6659](https://github.com/scode/farhelm/pull/6659/changes). The tests pass, and the code reviews and the
-spec-compliance review are finished. The delivery report is drafted.
+The maintainer's answer:
 
-### What is missing
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-Every plan that changes text a user meets gets one last review of that wording. The repository's rules allow only one
-reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
-on the machine this plan ran on, and signing in needs your account. So nobody has done that review for these texts.
-Nothing new shows on screen; a screen reader speaks them, all in the desktop app:
+**The answer is the first option. The wording review is done, so nobody has to sign in for this plan, and nothing is
+waived.** The landing monitor's machine is signed in to Antigravity. The monitor ran the review there as
+`.agents/user-facing-text-review.md` requires: on `gemini-4-neon` at `high` effort, over the whole stack as pushed
+(`7629ce88a2..6c26b9678b`, #6651 to #6659). Its findings follow in full. The list below says which to take. Keep the
+meaning, and say in the report which ones you took and who ran the review.
 
-- `Launch messages`: the name of the area below the launcher's buttons, where refusals, failures, warnings and the YOLO
-  and hook setup questions appear.
-- `Notification entries`: the name of the list in the sidebar's notifications panel and in a session's notification
-  list.
-- On Linux, unavailable buttons, ordinary menu commands, tabs and list entries end their name with `, unavailable`, for
-  example `Suspend, unavailable`. You approved that word in the name during triage. On a Mac only an option that is both
-  selected and unavailable does. A name that already says it says it twice, for example
-  `Restart unavailable — <reason>, unavailable`.
-- The status shown while you launch templates by keyboard now has a name made of what it shows, the line of keys
-  included, with commas between the parts and `Matches:` before the names that fit what you typed:
-  `Launch sequence: my-codex, web, Type names or number keys · Tab complete · Enter launch · Esc cancel, Matches: web, webbuilder`.
-  With the launcher open it begins `Apply sequence:` and says `Enter apply`.
-- A menu command is described by its visible line and then its hover help, without what only repeats the command's name
-  or that line. For example, for Adopt on an SSH host whose Farhelm ID changed:
-  `Accept identity <id>. Accept this host's new ID. This resets its permissions to ask and clears its saved credentials and configured outbound tunnels.`
-  The texts themselves exist already.
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- Take the first five findings as written. For the third and the fourth, first look for tests and scripts that find
+  these buttons by their old names (`scripts/` included), and change them too. Hover help keeps its words.
+- Take the sixth in a smaller form. The maintainer's triage criterion was to add the help "when it says something else",
+  and for most described menu commands it says the same in other words, so a screen reader reads them almost twice.
+  Don't try to detect that by comparing words. Let a menu item say, where it is built, that its help is the fuller form
+  of its visible line, and then speak only the help. Use that on the items that the finding lists as paraphrases. Keep
+  both texts where the visible line adds something: Adopt, Take over, Re-run's note, the key menu, Clone in a sandbox or
+  container, and Ungroup. For Adopt it is fine that "Accept this host's new ID" follows the identity.
+- With that, R-95RYK's sentence "leaves out help that only repeats its label or that line" needs one small change: of a
+  line and a help that say the same, only the fuller one is spoken. No other rule changes.
+- Extend the test of the spoken description by the cases above: a marked item, a capital letter after the label is taken
+  off, and a label that ends in "…".
+- Correct the changelog drafts that the review lists, as it says.
+- These changes come from the review, so they need no second one.
+- Say in the report that the review ran at landing's request and what it changed.
+- Where a rule, a test, a changelog draft or a reference picture quotes a sentence you change, change it too. The rules'
+  meaning stays as it is.
+- Then rerun the tests that quote the messages and deliver.
 
-### The question
+### Findings
 
-How should the wording review be settled?
+1. **Quick-launch sequence pill puts static key hints ahead of live matches and runs sections together with commas**
 
-1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer.** The review
-   covers all nine pull requests, commits `7629ce88a..6c26b9678`. Earlier plans that stopped for the same reason were
-   settled this way, on the machine of the agent that lands the plans. The next agent to take this plan applies the
-   findings and delivers. This needs nothing from you as long as that machine is still signed in. Otherwise it costs you
-   one sign-in to Antigravity, on that machine or on the one this plan ran on.
-2. **Accept the wording as it is above, as an exception to that rule for this plan only.** The next agent delivers
-   without the review, and the report says so. The risk is small: these are a few short spoken names, and all of them
-   can be reworded later.
+- **Location**: `crates/gui/farhelm-gui/src/components/sequence_pill.rs:137-155` (Quick-launch / apply sequence status
+  pill)
+- **Before**:
+  `"Launch sequence: my-codex, web, Type names or number keys · Tab complete · Enter launch · Esc cancel, Matches: web, webbuilder"`
+  (and `"Apply sequence: ..."` with `"Enter apply"` inside the session launcher)
+- **After**:
+  `"Launch sequence: my-codex, web. Matches: web, webbuilder. Type names or number keys · Tab complete · Enter launch · Esc cancel"`
+  (when no matches:
+  `"Launch sequence: my-codex, web. Type names or number keys · Tab complete · Enter launch · Esc cancel"`; when empty:
+  `"Launch sequence: Type names or number keys · Tab complete · Enter launch · Esc cancel"`)
+- **Why**: Read aloud without the screen, placing the 12-word static hint between the typed word and `Matches:` buries
+  the live matches at the end (even `releasing/changelog.d/sequence-pill-named.md` naturally orders it "its matches and
+  the keys to use"), and using `, ` both inside item lists and between sections blurs the boundaries where `. ` gives a
+  clear spoken pause.
 
-Recommendation: the first. If no machine is signed in and that can't change for a while, the second is reasonable,
-because none of these fixes reaches users while the plan waits. One of them matters for safety: today a screen reader
-can move the keyboard behind an open question, so that the rest of a typed password goes to the terminal.
+2. **Notification list scroll region uses internal word "entries"**
+
+- **Location**: `crates/gui/farhelm-gui/src/notices_bell.rs:737` (Session notification popover and navigation rail
+  Notifications panel, via `crates/gui/farhelm-gui/src/rail_notices.rs:615`)
+- **Before**: `"Notification entries"`
+- **After**: `"Notification list"`
+- **Why**: `"entries"` leaks the code's element IDs (`notification-entries`, `rail-notices-entries`) and is not used for
+  any other UI region; `"Notification list"` distinguishes the scrollable list from the surrounding `"Notifications"` /
+  `"Notifications for {title}"` panel and matches sibling `"Template list"`
+  (`crates/gui/farhelm-gui/src/templates/dialog.rs:1387`).
+
+3. **Disabled Restart button says "unavailable" twice on Linux**
+
+- **Location**: `crates/gui/farhelm-gui/src/session_list/restart.rs:83-88` (used by
+  `crates/gui/farhelm-gui/src/session_pane/header.rs:1159` and `crates/gui/farhelm-gui/src/session_pane/card.rs:513`,
+  Session header and stopped-session recovery card Restart button)
+- **Before**: `"Restart unavailable"` (announced on Linux via `vendor/gpui/src/window/a11y.rs:349` as
+  `"Restart unavailable, unavailable"`, followed by description `"Restart unavailable — {reason}"`)
+- **After**: `"Restart"` when `!offered(row)` (keeping `"Resume conversation"` when offered, and keeping
+  `"Restart unavailable — {reason}"` in `hover_help`), so Linux announces `"Restart, unavailable"` and macOS announces
+  `"Restart"` with native dimmed state
+- **Why**: Now that disabled buttons set `aria_disabled`, keeping `"unavailable"` in the button's accessible name
+  stutters back-to-back on Linux (`"Restart unavailable, unavailable"`). Fixing the two button call sites (this finding
+  and #4) is smaller and safer than string-sniffing in `announce_unavailable`, which must still append `", unavailable"`
+  to user-named hosts or templates that contain the word `"unavailable"`. (`R-3XDE5`, `R-46TP5`, and `R-R6TZG` do not
+  quote `"Restart unavailable"` as the button's accessible name.)
+
+4. **Busy host-update buttons say "unavailable" twice on Linux**
+
+- **Location**: `crates/gui/farhelm-gui/src/session_list/attention.rs:1155-1161` (Sidebar attention strip `Update all`,
+  `Always update`, and per-host `Update` buttons while a launch is pending)
+- **Before**: `"{label} unavailable: {reason}"` (e.g. `"Update all unavailable: wait for the pending launch to finish"`,
+  announced on Linux as `"Update all unavailable: wait for the pending launch to finish, unavailable"`)
+- **After**: `"{label}: {reason}"` (e.g. `"Update all: wait for the pending launch to finish"`, announced on Linux as
+  `"Update all: wait for the pending launch to finish, unavailable"`)
+- **Why**: These `.busy(true)` buttons now expose `aria_disabled(true)`, so keeping `"unavailable"` in `waiting()`
+  repeats `"unavailable"` twice on Linux and redundantly alongside native disabled state on macOS; `"{label}: {reason}"`
+  preserves the reason and matches `direct_agent/view.rs:8951` (`"{option}: Wait for the pending answer"`).
+
+5. **Menu-item label stripping leaves lowercase sentences and misses trailing ellipses**
+
+- **Location**: `crates/gui/farhelm-gui/src/components/menu_item.rs:344-358` (`without_label`, affecting Host menu
+  `Re-run` / `Update`, Session menu `Stop` / `Replace` / `Replace with…`, and any menu item whose hover help begins with
+  `"{label}: lowercase..."`)
+- **Before**:
+  - Host menu `Re-run` (failed update): `"Try the failed update again. try this host's failed update again"`
+  - Host menu `Update` (check for release):
+    `"Check for a newer Farhelm and install it. check for a newer Farhelm release and install it"`
+  - Session menu `Stop`:
+    `"Ends the agent and its processes, and closes terminal tabs. end the agent and its processes, and close terminal tabs"`
+  - Session menu `Replace with…`:
+    `"Edit settings, then swap. Replace with: edit the settings, then swap this session for a new one"`
+- **After**: Capitalize the first character of the remainder when `without_label` strips `": "` (so standalone or
+  appended sentences start uppercase), and ignore a trailing `'…'` on `label` when matching `"{label}: "` (so
+  `"Replace with…"` strips `"Replace with: "`).
+- **Why**: Composed-string hygiene (`.agents/user-facing-text-review.md`, #4): stripping `"Label: "` currently leaves a
+  lowercase clause after `. ` or at the start of a standalone description, and a trailing ellipsis on `"Replace with…"`
+  leaves the redundant `"Replace with: "` prefix intact.
+
+6. **Menu-item spoken description reads paraphrased visible lines and tooltips back-to-back**
+
+- **Location**: `crates/gui/farhelm-gui/src/components/menu_item.rs:301-338` (`spoken_description`, affecting Help
+  menu's 9 items, Update menu's 2 items, Host menu's `Retry`/`Adopt`/`Re-run`/`Update`/`Settings`/`Remove`/`Uninstall`,
+  Session menu's `Clone`/`Replace`/`Replace with…`/`Stop`/`Suspend`/`Resume`/`Move to group`, and Group menu's
+  `Rename`/`Ungroup`/`Move up`/`Move down`)
+- **Before**:
+  - Session menu `Stop`:
+    `"Ends the agent and its processes, and closes terminal tabs. end the agent and its processes, and close terminal tabs"`
+  - Host menu `Uninstall`:
+    `"Remove Farhelm from this host, keeping its data. Remove Farhelm from this host while keeping its data"`
+  - Host menu `Settings`:
+    `"Name, appearance, checkouts, and permissions. Edit this host's name, appearance, checkouts, and permissions"`
+  - Host menu `Adopt`:
+    `"Accept identity new-id. Accept this host's new ID. This resets its permissions to ask and clears its saved credentials and configured outbound tunnels."`
+  - Help menu `Documentation`:
+    `"Opens farhelm.io/docs in your browser. Open the docs at farhelm.io/docs in your browser"` (all 9 Help menu items
+    double similarly)
+- **After**: Speak only the fuller explanation (hover help with the label prefix stripped) when the visible line is a
+  shorter paraphrase of it, and combine both only when the visible line adds concrete information the tooltip omits
+  (`Adopt`'s identity `new-id` without repeating `"Accept this host's new ID."`, `Take over`'s
+  `Managed by helm {owner}`, `Re-run`'s probe note, `KeyMenu`'s shortcut holder, and `SelectOption`'s unavailable
+  suffix). Watch two cases where the shorter line holds a detail the tooltip currently lacks: `Clone` on a
+  sandbox/container (`"in a new environment"`) and `Ungroup` (`"and their pins"`).
+- **Why**: Sentence-exact comparison misses paraphrases, causing screen readers to speak nearly every described menu
+  command twice in a row (`.agents/user-facing-text-review.md`, #3 & #4). **spec: `R-95RYK`**
+  (`crates/gui/farhelm-gui/src/components/CONTRACT.md:259-260`) currently says
+  `"A menu item's description also has its visible line, and leaves out help that only repeats its label or that line"`
+  — update `R-95RYK` in lockstep if paraphrased visible lines are omitted in favor of the fuller help.
+
+### Checked and clean
+
+- `"Launch messages"` (`crates/gui/farhelm-gui/src/launcher/view.rs:3589`): clear, concise, covers
+  refusals/warnings/banners across launcher modes, and fits sibling names like `"Delete notices"` and `"Error details"`.
+- `"Open-Source Notices"` (`crates/gui/farhelm-gui/src/desktop/licenses.rs:308`): reuses the window title consistently
+  with `"Keyboard shortcuts"`.
+
+### Changelog fragments and rule text checked (non-in-app)
+
+Per the prompt's focus point 4, these non-in-app files in the range quote these concepts or carry wording mismatches
+worth cleaning up alongside the fixes above:
+
+- **`releasing/changelog.d/dialog-keeps-focus.md:8`**: `"An approval card stays reachable while a dialog is open."` ->
+  replace banned `"approval card"` with `"approval dialog"` (`website/EDITORIAL_RULES.md`, Vocabulary).
+- **`releasing/changelog.d/press-ends-focus-help.md:5`**: `"A help card that keyboard focus had opened..."` -> replace
+  banned `"card"` with `"A tooltip that keyboard focus had opened..."` or
+  `"Hover help that keyboard focus had opened..."` (`website/EDITORIAL_RULES.md`, Vocabulary).
+- **`releasing/changelog.d/unavailable-is-said.md:6-7`**:
+  `"On Linux, buttons, ordinary menu commands and list entries say \"unavailable\" as part of their name."` omits `tabs`
+  compared to `CONTRACT/keyboard-focus.md` (`R-R6TZG`: `"buttons, ordinary menu commands, tabs and list options"`), and
+  puts Linux desktop behavior in the first (entry-candidate) paragraph (`releasing/EDITORIAL_GUIDANCE.md`: omit Linux
+  desktop behavior from public notes while unsupported — move platform notes to the second context paragraph for
+  curation).
+- **`releasing/changelog.d/launcher-messages-scroll.md:5-6`** and
+  **`releasing/changelog.d/notification-lists-scroll.md:5-6`**: `"the launcher's buttons"` ->
+  `"the session launcher's buttons"` (`website/EDITORIAL_RULES.md`), and both frame the second sentence as an
+  instruction (`"press Tab until..."`, `"Press Tab once..."`), which `releasing/EDITORIAL_GUIDANCE.md` avoids.
+- **`releasing/changelog.d/sequence-pill-named.md:5-6`**: already lists `"its matches and the keys to use"`, which will
+  match the code once finding #1 is applied.
+- **`CONTRACT/keyboard-focus.md:204-206` (`R-R6TZG`)**: remains accurate after findings #3 and #4.
+- **`crates/gui/farhelm-gui/src/components/CONTRACT.md:259-260` (`R-95RYK`)**: needs a lockstep update if finding #6
+  drops paraphrased visible lines in favor of fuller hover help.
