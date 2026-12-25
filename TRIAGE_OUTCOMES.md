@@ -9919,30 +9919,6 @@
 - Completion criteria: Use the proven version for OMP in those three checks. About 10 lines, tests included.
 - Execution: planned in `plans/queue/tests-supervisor-store.md`
 
-## agent-command-hangs-on-dead-link.md
-
-- Outcome: `fix spec+code`
-- Assessment: Your laptop changes network while connected to a remote host, reconnects, and you later quit Farhelm. An
-  agent on that host that asks Farhelm for something can hang, for up to about 40 minutes when it creates a session,
-  instead of being told at once that Farhelm is not connected. Deleting that session can wait as long. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. agent_relay.rs: admitting a connection retires
-  older ones only when the owner changes, and routing takes the last registered one with no liveness check, so it falls
-  back to a dead older one once the newer goes. The budgets add up as the finding says: 30 s, plus 9 min for approval,
-  plus 30 min for an environment launch (about agent_relay.rs:721-728), and the delete lock is kept up to 10 min more.
-  connection.rs:359-382 has no read deadline. R-D7275 says ordinary SSH hosts 'have no input-silence deadline'. R-5910C
-  requires such commands to 'fail at once'. Not verified: How long a remote host really keeps the dead SSH session; that
-  depends on its network settings. Not run. Bucket: `other`. other is defensible because several events must line up and
-  nothing is lost; high is arguable for the length of the hang.
-- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
-  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
-  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
-  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
-  `fix spec+code`. Rules to change: R-D7275, R-6E396.
-- Completion criteria: Give ordinary SSH connections the same heartbeat and silence deadline that hosts with tunnels
-  already have, within R-6E396's version limits. Simply retiring older links is not safe, as the finding explains. About
-  90 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/hosts-reconnect-with-reasons.md`
-
 ## upload-tests-miss-their-property.md
 
 - Outcome: `fix code`

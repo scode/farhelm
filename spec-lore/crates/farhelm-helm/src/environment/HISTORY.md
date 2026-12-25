@@ -11,6 +11,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-24 (R-JXX48): an automatic start refused because the container's host was busy no longer uses up the one
   attempt. Before, the container then stayed stopped until the user pressed Resume. The maintainer's decision is in the
   root history (R-3B3G0); source: triage outcome `container-auto-start-spent-on-busy-host.md`.
+- 2026-12-24 (R-V1376): the maintainer decided that every ordinary SSH supervisor connection has the watchdog, which
+  supersedes the choice of 2026-12-19 to use it there only with outbound tunnels. The rule no longer lists the covered
+  connections; R-6E396 does. Source: the triage outcome of `agent-command-hangs-on-dead-link.md`, plan
+  `hosts-reconnect-with-reasons`.
 - 2026-12-24 (R-6MRBP, R-HMJBJ, R-5TAAM, R-A7P8K): forgetting a gone container host was added as the one way to drop a
   container's row without proof that the container is gone. It was kept out of host removal's own path, which still
   demands that proof, rather than passing it a made-up one. The maintainer approved the wording of the first three;

@@ -222,8 +222,8 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
   configuration, with no SSH forwarding or extra connection.
 - R-9WQ9W: Through Tensorlake's gateway a dead helm's stdin EOF ends its stdio session, and the supervisor drops that
   connection's listeners and sockets first.
-- R-V1376: The 120-second stdio stdin watchdog covers every environment connection and ordinary SSH supervisor
-  connections with outbound tunnels configured. No tunnel-specific heartbeat or watcher keeps a sandbox awake.
+- R-V1376: The supervisor connection's heartbeat and stdin watchdog (R-6E396) also end tunnel listeners when the helm
+  goes silent. No tunnel-specific heartbeat or watcher keeps a sandbox awake.
 
 ## Rules
 

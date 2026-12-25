@@ -38,11 +38,9 @@ pub type TransportPair = (
 pub struct TransportConnection {
     pub io: TransportPair,
     pub ssh: Option<SshDiagnostics>,
-    /// Whether this stream's proxy was started with the stdin deadline.
-    /// For ordinary SSH, derive it on every dial from the actor's store
-    /// (nonempty outbound tunnels). The actor uses this exact decision
-    /// for heartbeats and rechecks the list before claiming any ports.
-    /// A disagreement costs a redial, then a visible tunnel failure.
+    /// Whether this stream's proxy was started with the input deadline
+    /// (R-D7275). Its writer then owes the heartbeat that keeps an idle
+    /// connection alive.
     pub(crate) watchdog_enabled: bool,
     /// The peer and policy that opened this exact Tailscale byte stream.
     pub(crate) tailscale_peer: Option<Box<crate::ssh::tailscale::TailscaleSshAccess>>,
@@ -103,6 +101,21 @@ pub trait HostTransport: Send + Sync + 'static {
         &'a self,
         host: &'a HostRow,
     ) -> Pin<Box<dyn Future<Output = anyhow::Result<TransportConnection>> + Send + 'a>>;
+
+    /// Open a connection whose proxy has no input deadline, for a host whose
+    /// helper refused [`HostTransport::connect`]'s. Its only use is learning
+    /// the host's version from the hello (R-6E396). The caller must not keep
+    /// the connection, since nothing would end its proxy after this helm
+    /// vanished.
+    ///
+    /// The default dials as usual, which is right for a transport that
+    /// starts no proxy.
+    fn connect_without_deadline<'a>(
+        &'a self,
+        host: &'a HostRow,
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<TransportConnection>> + Send + 'a>> {
+        self.connect(host)
+    }
 
     /// Close the shared ssh connections owned by `host`
     /// (both masters, see [`crate::ssh::SharedConnection`]), best effort and
@@ -210,6 +223,110 @@ impl SystemTransport {
             },
             HostKind::Local | HostKind::Ssh | HostKind::Tensorlake => {
                 crate::access::host_access(host)
+            }
+        }
+    }
+
+    /// Open the local socket, or start the remote proxy with or without the input deadline. `with_deadline` changes
+    /// nothing for the local supervisor, which has no proxy.
+    async fn open(
+        &self,
+        host: &HostRow,
+        with_deadline: bool,
+    ) -> anyhow::Result<TransportConnection> {
+        let access = self.access(host).await?;
+        match &access {
+            HostAccess::Local => {
+                let stream = farhelm_common::supervisor_socket::connect(&self.state_dir)
+                    .await
+                    .map_err(classify_local_dial)?;
+                let (r, w) = tokio::io::split(stream);
+                Ok(TransportConnection::plain((
+                    Box::new(r) as Box<dyn AsyncRead + Send + Unpin>,
+                    Box::new(w) as Box<dyn AsyncWrite + Send + Unpin>,
+                )))
+            }
+            HostAccess::Remote(route) => {
+                let farhelm = host.remote_farhelm.as_deref().unwrap_or("farhelm");
+                let state_dir = host.remote_state_dir.as_deref();
+                let (argv, watchdog_enabled) = if with_deadline {
+                    access.stdio_argv(farhelm, state_dir)
+                } else {
+                    (
+                        crate::access::stdio_argv_without_deadline(farhelm, state_dir),
+                        false,
+                    )
+                };
+                // Keep the access used to open the bytes alongside the resulting connection.
+                // Looking it up later could describe a different peer still using this name.
+                let prepared = match route {
+                    crate::access::RemoteRoute::Ssh {
+                        destination,
+                        access: crate::ssh::SshAccessKind::Tailscale,
+                    } => Some(
+                        crate::ssh::SshAccess::prepare(
+                            crate::ssh::SshAccessKind::Tailscale,
+                            &self.state_dir,
+                            destination,
+                        )
+                        .await?,
+                    ),
+                    _ => None,
+                };
+                let mut lowered = route
+                    .command_with_access(
+                        &self.state_dir,
+                        crate::access::ConnectionPolicy::Shared(
+                            crate::ssh::SharedConnection::Supervisor,
+                        ),
+                        crate::access::RemoteCommand::Argv(&argv),
+                        prepared.as_ref(),
+                    )
+                    .await?;
+                if lowered.program == std::path::Path::new("ssh") {
+                    lowered.program = self.ssh_program.clone();
+                }
+                let mut cmd = lowered.command();
+                // stderr is PIPED and relayed as tracing events, not
+                // inherited. Inheriting is what the M1 single-host path
+                // does, and it was defensible there: one connection the
+                // user started by hand, whose ssh diagnostics belong on
+                // the terminal they are watching. Here the far end is a
+                // registered host running a command the helm chose but
+                // the REMOTE side controls the output of — and anything
+                // written to an inherited stderr reaches the operator's
+                // terminal as raw bytes, unbounded, with escape
+                // sequences intact. A remote that repaints the screen,
+                // hides the cursor, or simply never stops writing would
+                // be doing it to the helm's own console. Relaying
+                // instead keeps ssh's genuinely actionable diagnostics
+                // (auth failure, unresolvable host) while making them
+                // bounded, escaped, and attributable to a host.
+                let child = cmd
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .kill_on_drop(true)
+                    .spawn()
+                    .map_err(|error| {
+                        dial_command(&lowered, false, None, &[])
+                            .with_cause(&error.to_string())
+                            .with_message(format!(
+                                "spawning the supervisor connection process: {error}"
+                            ))
+                    })?;
+                let mut connection = process_connection(
+                    child,
+                    host.id,
+                    route.destination().to_string(),
+                    ProcessRoute::for_route(route),
+                    Some(lowered),
+                    watchdog_enabled,
+                );
+                if let Some(crate::ssh::SshAccess::Tailscale(peer)) = prepared {
+                    connection.tailscale_peer = Some(Box::new(peer));
+                }
+                Ok(connection)
             }
         }
     }
@@ -327,108 +444,14 @@ impl HostTransport for SystemTransport {
         &'a self,
         host: &'a HostRow,
     ) -> Pin<Box<dyn Future<Output = anyhow::Result<TransportConnection>> + Send + 'a>> {
-        Box::pin(async move {
-            let access = self.access(host).await?;
-            match &access {
-                HostAccess::Local => {
-                    let stream = farhelm_common::supervisor_socket::connect(&self.state_dir)
-                        .await
-                        .map_err(classify_local_dial)?;
-                    let (r, w) = tokio::io::split(stream);
-                    Ok(TransportConnection::plain((
-                        Box::new(r) as Box<dyn AsyncRead + Send + Unpin>,
-                        Box::new(w) as Box<dyn AsyncWrite + Send + Unpin>,
-                    )))
-                }
-                HostAccess::Remote(route) => {
-                    // An unreadable list must leave the host reachable. The actor
-                    // reads it again after identity checks to report failure or
-                    // redial if a save meanwhile made a watchdog necessary.
-                    let has_host_tunnels = match &self.store {
-                        Some(store) if host.kind.has_own_tunnels() => store
-                            .tunnels_for_host(host.id)
-                            .await
-                            .is_ok_and(|tunnels| !tunnels.is_empty()),
-                        _ => false,
-                    };
-                    let (argv, watchdog_enabled) = access.stdio_argv(
-                        host.remote_farhelm.as_deref().unwrap_or("farhelm"),
-                        host.remote_state_dir.as_deref(),
-                        has_host_tunnels,
-                    );
-                    // Keep the access used to open the bytes alongside the resulting connection.
-                    // Looking it up later could describe a different peer still using this name.
-                    let prepared = match route {
-                        crate::access::RemoteRoute::Ssh {
-                            destination,
-                            access: crate::ssh::SshAccessKind::Tailscale,
-                        } => Some(
-                            crate::ssh::SshAccess::prepare(
-                                crate::ssh::SshAccessKind::Tailscale,
-                                &self.state_dir,
-                                destination,
-                            )
-                            .await?,
-                        ),
-                        _ => None,
-                    };
-                    let mut lowered = route
-                        .command_with_access(
-                            &self.state_dir,
-                            crate::access::ConnectionPolicy::Shared(
-                                crate::ssh::SharedConnection::Supervisor,
-                            ),
-                            crate::access::RemoteCommand::Argv(&argv),
-                            prepared.as_ref(),
-                        )
-                        .await?;
-                    if lowered.program == std::path::Path::new("ssh") {
-                        lowered.program = self.ssh_program.clone();
-                    }
-                    let mut cmd = lowered.command();
-                    // stderr is PIPED and relayed as tracing events, not
-                    // inherited. Inheriting is what the M1 single-host path
-                    // does, and it was defensible there: one connection the
-                    // user started by hand, whose ssh diagnostics belong on
-                    // the terminal they are watching. Here the far end is a
-                    // registered host running a command the helm chose but
-                    // the REMOTE side controls the output of — and anything
-                    // written to an inherited stderr reaches the operator's
-                    // terminal as raw bytes, unbounded, with escape
-                    // sequences intact. A remote that repaints the screen,
-                    // hides the cursor, or simply never stops writing would
-                    // be doing it to the helm's own console. Relaying
-                    // instead keeps ssh's genuinely actionable diagnostics
-                    // (auth failure, unresolvable host) while making them
-                    // bounded, escaped, and attributable to a host.
-                    let child = cmd
-                        .stdin(Stdio::piped())
-                        .stdout(Stdio::piped())
-                        .stderr(Stdio::piped())
-                        .kill_on_drop(true)
-                        .spawn()
-                        .map_err(|error| {
-                            dial_command(&lowered, false, None, &[])
-                                .with_cause(&error.to_string())
-                                .with_message(format!(
-                                    "spawning the supervisor connection process: {error}"
-                                ))
-                        })?;
-                    let mut connection = process_connection(
-                        child,
-                        host.id,
-                        route.destination().to_string(),
-                        ProcessRoute::for_route(route),
-                        Some(lowered),
-                        watchdog_enabled,
-                    );
-                    if let Some(crate::ssh::SshAccess::Tailscale(peer)) = prepared {
-                        connection.tailscale_peer = Some(Box::new(peer));
-                    }
-                    Ok(connection)
-                }
-            }
-        })
+        Box::pin(self.open(host, true))
+    }
+
+    fn connect_without_deadline<'a>(
+        &'a self,
+        host: &'a HostRow,
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<TransportConnection>> + Send + 'a>> {
+        Box::pin(self.open(host, false))
     }
 
     /// `ssh -O exit` on both of the host's masters, one after the other,

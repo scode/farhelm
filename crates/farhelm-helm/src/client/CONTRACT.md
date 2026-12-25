@@ -99,9 +99,10 @@ starts "Beyond R-..." adds only what the client does past that product rule.
   supervisor's Unix socket, its connection doorway.
 - R-FY6S1: The protocol's innermost command is `farhelm internal stdio`; Podman argv is never put into the configured
   remote Farhelm program.
-- R-6E396: Every environment stdio route passes `--stdin-idle-limit-secs 120`. Ordinary SSH routes pass it only on a
-  supervisor dial with outbound tunnels configured, never on provisioning probes. One decision per dial enables both the
-  deadline and the 30-second writer heartbeat. Never claim tunnels on a connection without the watchdog.
+- R-6E396: Every environment stdio route and every ordinary SSH supervisor dial passes `--stdin-idle-limit-secs 120`;
+  provisioning probes on ordinary SSH hosts never do. A dial that passes it also enables the 30-second writer heartbeat.
+  An ordinary SSH host that refuses it is dialed once more without it, only to learn its version. Never claim tunnels on
+  a connection without the watchdog.
 
 **Shared masters**
 
@@ -316,19 +317,28 @@ enforced_by: review
 ### R-6E396: The stdin deadline
 
 The remote `internal stdio` proxy has no input deadline by default (R-D7275). Every supported environment helper accepts
-the option. An older ordinary SSH host may reject it before hello, so discovery, Update and Uninstall probes on those
-hosts always keep the default, even with tunnels configured. The saved confirmation plan stays unchanged.
+the option. An ordinary SSH host older than 0.36.0 rejects it before hello, so discovery, Update and Uninstall probes on
+ordinary SSH hosts always keep the default. The saved confirmation plan stays unchanged.
 
-The supervisor transport decides once per attempt whether to pass the option and carries that decision to the client
-writer (R-GFD8X). Reading the settings again for the heartbeat could leave a live connection with a deadline and no
-heartbeat. If tunnels now require a watchdog the dial omitted, reconnect before claiming any ports (R-4QT1V).
+When the remote command of an ordinary SSH supervisor dial ends before hello with status 2, which is how an older
+Farhelm refuses an unknown option, the same attempt dials once more without the option. That dial's version refusal or
+failure is the attempt's result, so a stopped supervisor is still named (R-V5KSH). Its hello only checks ownership, as a
+provisioning probe's does (R-SJNQK), so it never claims or takes over the host. If its hello matches after all, the helm
+closes it and reports the first dial's failure, so no connection without the deadline is ever used.
 
-Why: killing a Podman exec client does not reliably end its in-container process, so the helper's own stdin watchdog
-supplies the bound.
+The option and the heartbeat go together: a connection with a deadline and no heartbeat would end while idle.
+
+Why: killing a Podman exec client does not reliably end its in-container process, and an SSH server can keep a dead
+connection long after a network change, so the helper's own stdin watchdog supplies the bound.
 
 enforced_by: test:/crates/farhelm-helm/src/ssh.rs::tensorlake_stdio_always_passes_the_idle_option,
 test:/crates/farhelm-helm/src/provisioning/backend.rs::saved_ssh_host_tunnels_never_enable_the_probe_watchdog,
-test:/crates/farhelm-helm/src/access.rs::environment_stdio_is_unconditional_and_inner_exec_is_quoted, review
+test:/crates/farhelm-helm/src/access.rs::environment_stdio_is_unconditional_and_inner_exec_is_quoted,
+test:/crates/farhelm-helm/src/manager.rs::a_host_too_old_for_the_input_deadline_still_shows_its_version,
+test:/crates/farhelm-helm/src/manager.rs::an_old_host_without_a_running_supervisor_says_so,
+test:/crates/farhelm-helm/src/manager.rs::no_other_failed_dial_is_repeated_without_the_input_deadline,
+test:/crates/farhelm-helm/src/manager.rs::a_connection_without_the_input_deadline_is_closed_even_if_it_matches,
+test:/crates/farhelm-helm/src/manager.rs::only_an_ordinary_hosts_status_two_reads_as_a_refused_deadline, review
 
 ### R-0NXFM: Two shared masters per host
 

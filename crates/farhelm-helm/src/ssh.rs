@@ -579,7 +579,7 @@ pub(crate) fn ssh_stdio_args(
         destination: dest.into(),
         access: access.kind(),
     });
-    let (argv, _) = host.stdio_argv(remote_farhelm, remote_state_dir, false);
+    let (argv, _) = host.stdio_argv(remote_farhelm, remote_state_dir);
     crate::access::ssh_command_args(
         dest,
         control_dir,
@@ -1126,7 +1126,9 @@ mod tests {
                 "internal",
                 "stdio",
                 "--state-dir",
-                "/remote/state"
+                "/remote/state",
+                "--stdin-idle-limit-secs",
+                "120"
             ]
         );
     }
@@ -1146,7 +1148,13 @@ mod tests {
         .unwrap();
         assert_eq!(
             remote_command(&args),
-            vec!["/opt/far helm's/{a,b}/$bin", "internal", "stdio"]
+            vec![
+                "/opt/far helm's/{a,b}/$bin",
+                "internal",
+                "stdio",
+                "--stdin-idle-limit-secs",
+                "120"
+            ]
         );
     }
 
@@ -1177,7 +1185,9 @@ mod tests {
                 "internal",
                 "stdio",
                 "--state-dir",
-                "/home/u/my state/farhelm"
+                "/home/u/my state/farhelm",
+                "--stdin-idle-limit-secs",
+                "120"
             ]
         );
     }

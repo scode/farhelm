@@ -258,14 +258,12 @@ wait for the new connection or guarantee the listeners are up.
 
 A changed list, even an empty one, retires the connected supervisor client without closing its shared SSH master or
 stopping sessions. A save can land after the actor reads the tunnels but before it publishes its client. That client
-must also retire and reconnect immediately. If a successful dial omitted the watchdog and the host now has tunnels,
-reconnect with the watchdog before claiming any ports (R-6E396). The save itself never wakes a disconnected, frozen,
-sign-in-waiting or held host, including identity mismatch, duplicate and ownership refusals.
+must also retire and reconnect immediately. The save itself never wakes a disconnected, frozen, sign-in-waiting or held
+host, including identity mismatch, duplicate and ownership refusals.
 
 enforced_by: test:/crates/farhelm-helm/src/hosts.rs::offline_tunnel_saves_invalidate_only_on_change,
 test:/crates/farhelm-helm/src/hosts.rs::an_ssh_route_lock_does_not_publish_a_host_for_tunnel_saves,
 test:/crates/farhelm-helm/src/manager.rs::ssh_tunnel_saves_during_dial_and_before_publication_replace_obsolete_connections,
-test:/crates/farhelm-helm/src/manager.rs::a_repeated_watchdog_mismatch_fails_tunnels_without_a_dial_loop,
 test:/crates/farhelm-helm/src/manager.rs::saving_tunnels_does_not_nudge_an_identity_mismatch,
 test:/crates/farhelm/tests/e2e/tcp_relays.rs::ssh_host_tunnels_follow_identity_and_the_live_connection,
 test:/crates/farhelm-helm/src/hosts.rs::host_tunnel_saves_require_valid_mappings_and_the_edited_installation,

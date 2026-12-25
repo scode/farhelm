@@ -17,6 +17,10 @@ nothing here is a current rule.
   `REFRESH_INTERVAL` doc comment in `crates/farhelm-helm/src/manager.rs`; C20).
 - 2026-11-26 (R-68S0P): the maintainer accepted that a connected supervisor that stops answering is caught only when a
   refresh runs, up to about a minute on a quiet host instead of about half of one; source: I0338.12.
+- 2026-12-24 (R-4QT1V): the maintainer decided that every ordinary SSH supervisor connection has the watchdog, which
+  supersedes the choice of 2026-12-19 to use it only with outbound tunnels. A connection can then no longer lack it when
+  tunnels are saved, so the reconnect for that case was removed. Source: the triage outcome of
+  `agent-command-hangs-on-dead-link.md`, plan `hosts-reconnect-with-reasons`.
 - 2026-12-08 (R-9HWHF, R-7P9NS, R-611TM): the maintainer accepted, as a known limitation with no code change, that a
   hint held owed behind a saturated connection (R-B18YY) leaves a host's session list, and a waiting alert, to the
   30-second backstop poll, up to about 30 seconds late, although the 2026-11-26 move to that poll assumed hints always

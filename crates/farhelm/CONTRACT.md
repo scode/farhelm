@@ -132,9 +132,9 @@ enforced_by: test:crates/farhelm/tests/stdio_exit.rs::stdio_exit_75_is_reserved_
 
 ### R-4KHFN: The input watchdog
 
-The watchdog enforces the input-silence limit on environment supervisor connections and on ordinary SSH supervisor
-connections with outbound tunnels configured (R-GFD8X, R-RXATZ). Blocked supervisor writes or stdout backpressure cannot
-defeat expiry, which closes the socket even while a gateway retains its TCP peer.
+The watchdog enforces the input-silence limit on environment and ordinary SSH supervisor connections (R-GFD8X, R-RXATZ).
+Blocked supervisor writes or stdout backpressure cannot defeat expiry, which closes the socket even while a gateway
+retains its TCP peer.
 
 enforced_by: test:crates/farhelm/tests/stdio_exit.rs::silent_open_stdin_exits_at_the_idle_limit,
 test:crates/farhelm/tests/stdio_exit.rs::helm_input_resets_the_stdio_idle_limit, review

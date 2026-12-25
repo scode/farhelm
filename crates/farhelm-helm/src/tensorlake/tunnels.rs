@@ -95,10 +95,10 @@ impl Tunnels {
             .await
     }
 
-    /// The actor reads ordinary SSH host settings itself so it can check
-    /// that the connection has a watchdog before authorizing any listeners.
-    /// A failed read or watchdog check carries a safe explanation for
-    /// Hosts. Only a successfully read empty list needs no tunnel status.
+    /// The actor reads an ordinary SSH host's own list and passes it in,
+    /// because that host has no recipe to read. A failed read carries a safe
+    /// explanation for Hosts. Only a successfully read empty list needs no
+    /// tunnel status.
     pub(crate) fn start_host(
         &self,
         host: HostId,

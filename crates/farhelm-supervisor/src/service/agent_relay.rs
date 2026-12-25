@@ -853,6 +853,55 @@ mod tests {
         assert!(sup.owning_helm_link().await.is_none());
     }
 
+    /// An agent's request that went out on a link whose helm vanished is answered when that link ends, although the
+    /// helm's new connection is up and healthy (R-5910C).
+    ///
+    /// Why: a request sent just before the network changed stays on the old link, and one that waits for the user's
+    /// approval has no short limit of its own. The input deadline ends such a link after about two minutes (R-D7275),
+    /// which only helps if the end reaches the request.
+    ///
+    /// Specified: a stop asked on the old link stays pending while a newer link registers, and it isn't sent again
+    /// there. When the old link leaves, the stop reports that its outcome is unknown (R-66SF7), and the next request
+    /// goes to the newer link.
+    #[farhelm_testtrace::test]
+    async fn a_request_on_a_dead_older_link_is_answered_when_the_link_ends() {
+        let state = farhelm_teststate::tempdir().expect("state dir");
+        let sup = Supervisor::new(state.path()).await.expect("supervisor");
+        let (old_notify, mut old_rx) = mpsc::channel(8);
+        let (old_shutdown, _) = tokio::sync::watch::channel(false);
+        let old = sup.register_helm_link(old_notify, old_shutdown).await;
+        let ask = |verb: AgentVerb| {
+            let sup = Arc::clone(&sup);
+            tokio::spawn(async move { sup.relay_agent_request("s1".to_string(), verb, None).await })
+        };
+        let stop = ask(AgentVerb::Stop { session_id: None });
+        queued_request(&mut old_rx).await;
+
+        let (new_notify, mut new_rx) = mpsc::channel(8);
+        let (new_shutdown, _) = tokio::sync::watch::channel(false);
+        let new = sup.register_helm_link(new_notify, new_shutdown).await;
+        assert!(
+            !stop.is_finished() && new_rx.try_recv().is_err(),
+            "the premise: the stop waits on the old link"
+        );
+
+        sup.unregister_helm_link(&old).await;
+        let outcome = tokio::time::timeout(Duration::from_secs(5), stop)
+            .await
+            .expect("the ended link must answer its request")
+            .expect("the request task finishes");
+        let AgentOutcome::Err { kind, message } = outcome else {
+            panic!("a link without a helm cannot answer a stop: {outcome:?}");
+        };
+        assert_eq!(kind, ErrorKind::Timeout);
+        assert!(message.contains(AGENT_MUTATION_UNKNOWN_REMEDY), "{message}");
+
+        let listing = ask(AgentVerb::Sessions {});
+        assert_eq!(queued_request(&mut new_rx).await.1, AgentVerb::Sessions {});
+        sup.unregister_helm_link(&new).await;
+        listing.await.expect("the request task finishes");
+    }
+
     /// Spec: with no helm link registered, an agent request is refused at
     /// once as `Unavailable`, saying that no helm is connected to this host
     /// and carrying the shared remedy.

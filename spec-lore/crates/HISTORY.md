@@ -30,6 +30,10 @@ or removing a cited rule; nothing here is a current rule.
   was the plan's choice between the two the outcome allows. Source: triage outcome
   `launch-lost-host-answer-says-not-launched.md`, plan `launch-answers-tell-the-truth`.
 
+- 2026-12-24 (R-5910C): a connection whose helm vanished counts as connected until the silence deadline ends it. The
+  maintainer chose the deadline. Retiring older links when a new one is admitted was rejected, because a duplicate host
+  entry's connection is admitted and dropped right after its hello, and would take the live connection with it. Source:
+  the triage outcome of `agent-command-hangs-on-dead-link.md`, plan `hosts-reconnect-with-reasons`.
 - undated (R-3Y589, R-5910C, R-96PYD, R-J8027, R-PKF9T): protocol 73 changed how the supervisor picks the helm
   connection for an agent request. Until then it picked the one holding a terminal attachment to the asking session,
   reasoning that this was the helm the user was looking at and would stay correct if several helms per supervisor were

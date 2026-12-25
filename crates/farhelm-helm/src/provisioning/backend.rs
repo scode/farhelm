@@ -4795,9 +4795,10 @@ mod tests {
     use super::*;
     use crate::provisioning::ssh_stand_in::{LyingSsh, control_root};
 
-    /// A saved tunnel must not prevent discovery or Update of an old helper.
-    /// Use the same registered route for both commands so moving the deadline
-    /// into the route itself would break this test.
+    /// Discovery and Update have to reach a helper too old for the input
+    /// deadline, whatever the host's supervisor connection uses and with
+    /// tunnels saved. Use the same registered route for both commands so
+    /// moving the deadline into the route itself would break this test.
     #[farhelm_testtrace::test]
     async fn saved_ssh_host_tunnels_never_enable_the_probe_watchdog() {
         let directory = tempfile::tempdir().unwrap();
@@ -4825,7 +4826,7 @@ mod tests {
         let access = crate::access::resolve_host_access(&store, host, &places)
             .await
             .unwrap();
-        let (argv, heartbeat) = access.stdio_argv("farhelm", None, !tunnels.is_empty());
+        let (argv, heartbeat) = access.stdio_argv("farhelm", None);
         assert!(heartbeat);
         assert_eq!(&argv[argv.len() - 2..], ["--stdin-idle-limit-secs", "120"]);
         let crate::access::HostAccess::Remote(route) = access else {

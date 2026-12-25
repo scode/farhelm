@@ -60,7 +60,7 @@ reason = "stays in crates/farhelm-proto/src"
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "about 70 atomic wire rules (hello and skew, framing and flow control, session identity, environment heartbeat, browser forwarding, recipe shapes); splitting needs new submodules"
+reason = "about 70 atomic wire rules (hello and skew, framing and flow control, session identity, supervisor connection heartbeat, browser forwarding, recipe shapes); splitting needs new submodules"
 
 [[allowance]]
 file = "CONTRACT.md"
@@ -71,7 +71,7 @@ reason = "69 rule summaries come to 12.3 KB, over the 2.5 KB summary cap for a m
 # The helm-supervisor protocol
 
 What the helm, the supervisor and the other crates may rely on from the shared protocol crate: the hello and version
-skew, framing and flow control on the one connection per host, the session identity types, the environment-host
+skew, framing and flow control on the one connection per host, the session identity types, the supervisor connection
 heartbeat, browser forwarding, and the recipe vocabulary. The grid stream, the direct-agent stream, the GUI's API types,
 the launch vocabulary and the ntfy/blocked-agent instruction shapes are the exported children `src/grid`,
 `src/direct_agent`, `src/gui_api`, `src/launch` and `src/ntfy`. Several rules here describe how the helm or the
@@ -192,9 +192,9 @@ supervisor use the protocol; they live here because both ends must agree on them
 
 **Supervisor connection heartbeat**
 
-- R-GFD8X: Current helms set a two-minute input-silence limit on every environment supervisor connection and on ordinary
-  SSH supervisor connections only with outbound tunnels configured. On those connections the client writer sends an
-  empty channel-zero data frame every 30 s as heartbeat, without a new control variant or protocol bump.
+- R-GFD8X: Current helms set a two-minute input-silence limit on every environment and ordinary SSH supervisor
+  connection. On those connections the client writer sends an empty channel-zero data frame every 30 s as heartbeat,
+  without a new control variant or protocol bump.
 - R-EPJJZ: The heartbeat timer belongs to the writer, independent of refresh, cache or database completion.
 
 **Browser forwarding**

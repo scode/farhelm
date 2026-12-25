@@ -26,33 +26,41 @@ pub(crate) enum HostAccess {
 }
 
 impl HostAccess {
-    /// Build the supervisor command and decide whether its writer owes a heartbeat.
-    /// A save can change the host's tunnels during the handshake, so both ends
-    /// must use this one decision for the lifetime of the connection.
-    pub(crate) fn stdio_argv(
-        &self,
-        farhelm: &str,
-        state_dir: Option<&str>,
-        has_host_tunnels: bool,
-    ) -> (Vec<String>, bool) {
-        let mut argv = vec![farhelm.into(), "internal".into(), "stdio".into()];
-        if let Some(state_dir) = state_dir {
-            argv.extend(["--state-dir".into(), state_dir.into()]);
-        }
+    /// Build the command of a supervisor connection, and say whether its writer owes a heartbeat.
+    ///
+    /// Every remote proxy gets the input deadline (R-D7275), and the two go together: a proxy with a deadline and no
+    /// heartbeat would end an idle connection. The local supervisor is reached on its socket, with no proxy to time out.
+    pub(crate) fn stdio_argv(&self, farhelm: &str, state_dir: Option<&str>) -> (Vec<String>, bool) {
+        let mut argv = stdio_argv_without_deadline(farhelm, state_dir);
         let deadline = match self {
-            Self::Local => None,
-            Self::Remote(route) => route
-                .stdin_idle_limit_secs()
-                .or(has_host_tunnels.then_some(STDIN_IDLE_LIMIT_SECS)),
+            Self::Local => false,
+            Self::Remote(_) => true,
         };
-        if let Some(limit) = deadline {
-            argv.extend(["--stdin-idle-limit-secs".into(), limit.to_string()]);
+        if deadline {
+            argv.extend([
+                "--stdin-idle-limit-secs".into(),
+                STDIN_IDLE_LIMIT_SECS.to_string(),
+            ]);
         }
-        (argv, deadline.is_some())
+        (argv, deadline)
     }
 }
 
-/// Bounds how long a silent helm can leave listeners or an environment helper alive.
+/// The proxy command as every released helper accepts it, without the input deadline.
+///
+/// NOTE: No connection opened with this may be used. It exists to ask a helper that refused the option for its version
+/// (`HostTransport::connect_without_deadline`), because a proxy without the deadline can outlive a helm that vanished.
+pub(crate) fn stdio_argv_without_deadline(farhelm: &str, state_dir: Option<&str>) -> Vec<String> {
+    let mut argv = vec![farhelm.into(), "internal".into(), "stdio".into()];
+    if let Some(state_dir) = state_dir {
+        argv.extend(["--state-dir".into(), state_dir.into()]);
+    }
+    argv
+}
+
+/// How long a remote proxy waits for input before it ends, and with it everything its connection holds open: the
+/// supervisor's link to this helm, tunnel listeners, and an environment's helper process. The writer's heartbeat comes
+/// every 30 seconds, so only a helm that is gone or asleep stays silent this long.
 const STDIN_IDLE_LIMIT_SECS: u64 = 120;
 
 /// What Farhelm calls an SSH place in its own sentences: the host's alias, or
@@ -276,9 +284,11 @@ impl RemoteRoute {
         ])
     }
 
-    /// The deadline common to all invocations, including provisioning probes.
-    /// Ordinary SSH probes must reach older helpers that reject the option
-    /// before hello. Only their supervisor connection considers host tunnels.
+    /// The input deadline of a provisioning probe over this route. Supervisor connections don't ask here
+    /// ([`HostAccess::stdio_argv`]).
+    ///
+    /// None for an ordinary SSH host: its helper may be old enough to refuse the option before hello, and a probe has
+    /// to reach it anyway to find out what to update (R-6E396).
     pub(crate) fn stdin_idle_limit_secs(&self) -> Option<u64> {
         match self {
             Self::Ssh {
@@ -744,13 +754,20 @@ mod tests {
         assert!(nested.args.iter().any(|arg| arg == "ControlMaster=auto"));
     }
 
-    /// A container proxy must expire independently of the Podman client.
-    /// Ordinary SSH without tunnels still works with a pre-watchdog helper.
+    /// Every remote supervisor connection has the input deadline and owes the heartbeat, in a container and on an
+    /// ordinary SSH host alike.
+    ///
+    /// Why: killing a Podman client doesn't reliably end the process in the container, and an SSH server can keep a
+    /// dead connection long after a network change, so the proxy has to end by itself. An ordinary SSH connection
+    /// without the deadline kept a vanished helm's link alive, and agents on that host waited on it.
+    ///
+    /// Specified: both routes pass the option last and report the heartbeat, a container's command survives the inner
+    /// shell's quoting word for word, and the local socket has neither. The form without a deadline has no option.
     #[farhelm_testtrace::test]
     async fn environment_stdio_is_unconditional_and_inner_exec_is_quoted() {
         let route = container_route(BaseRoute::Local);
         let access = HostAccess::Remote(route.clone());
-        let (argv, heartbeat) = access.stdio_argv("/program's $bin", Some("/state's $dir"), false);
+        let (argv, heartbeat) = access.stdio_argv("/program's $bin", Some("/state's $dir"));
         assert!(heartbeat);
         assert_eq!(&argv[argv.len() - 2..], ["--stdin-idle-limit-secs", "120"]);
         let process = route
@@ -769,8 +786,24 @@ mod tests {
             destination: "host".into(),
             access: SshAccessKind::UserConfig,
         });
-        let (argv, heartbeat) = ordinary.stdio_argv("farhelm", None, false);
+        let (argv, heartbeat) = ordinary.stdio_argv("farhelm", None);
+        assert!(heartbeat);
+        assert_eq!(
+            argv,
+            [
+                "farhelm",
+                "internal",
+                "stdio",
+                "--stdin-idle-limit-secs",
+                "120"
+            ]
+        );
+        let (argv, heartbeat) = HostAccess::Local.stdio_argv("farhelm", None);
         assert!(!heartbeat);
         assert_eq!(argv, ["farhelm", "internal", "stdio"]);
+        assert_eq!(
+            stdio_argv_without_deadline("farhelm", Some("/state")),
+            ["farhelm", "internal", "stdio", "--state-dir", "/state"]
+        );
     }
 }

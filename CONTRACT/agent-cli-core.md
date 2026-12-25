@@ -68,7 +68,8 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 - R-F1QEG: Every agent verb except `farhelm agent instructions` (R-41NWD) goes through the helm, including questions
   about the session's own host.
 - R-5910C: Without a connected helm, agent verbs other than `farhelm agent instructions` fail at once with "no helm is
-  connected to this host" and a remedy, never a supervisor-only fallback.
+  connected to this host" and a remedy, never a supervisor-only fallback (a helm that vanished without closing its
+  connection counts as connected until that connection ends: see detail).
 
 **Acting on sessions**
 
@@ -414,11 +415,17 @@ review
 The failure is reported as such at once, with opening Farhelm and checking that this host is connected as the remedy. It
 never falls back silently to what the supervisor alone could have answered.
 
+A connection whose helm vanished, for example after a network change, ends after about two minutes (R-D7275). A request
+sent on it meanwhile gets no answer. A listing or `farhelm agent notify` gives up after about 30 seconds (R-87DJZ), or
+fails as unavailable if the connection ends first. A verb that can wait for the user's approval waits until the
+connection ends, and one that changes something then reports that the outcome is unknown (R-66SF7).
+
 Why: the supervisor cannot tell Farhelm being closed from Farhelm being unable to reach the host, so the remedy covers
 both.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/service/agent_relay.rs::a_request_with_no_helm_link_is_refused_as_no_helm_connected
+test:crates/farhelm-supervisor/src/service/agent_relay.rs::a_request_with_no_helm_link_is_refused_as_no_helm_connected,
+test:crates/farhelm-supervisor/src/service/agent_relay.rs::a_request_on_a_dead_older_link_is_answered_when_the_link_ends
 
 ### R-NP5JC: Acting on any session
 

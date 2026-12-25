@@ -1026,10 +1026,6 @@ struct ActorStatus {
     /// acquiring its leases. Keep it unroutable until Connected, and weak
     /// so cancellation of the hook can't keep its transport alive.
     setting_up_tunnels: std::sync::Weak<SupervisorClient>,
-    /// Watchdog setting for which this actor has already redialed once.
-    /// A changed save resets it even during dial, when there is no client
-    /// to withdraw. This includes clearing and then restoring the list.
-    watchdog_retry: Option<bool>,
     /// Published under the same withdrawal guard as the attempt's state.
     connection_failure: Option<ConnectionFailure>,
     client: Option<Arc<SupervisorClient>>,
@@ -1158,7 +1154,6 @@ impl ActorStatus {
     /// The actor's own publication takes only the public client, since
     /// publishing Connected promotes the very connection being set up.
     fn withdraw_connection(&mut self) -> Option<Arc<SupervisorClient>> {
-        self.watchdog_retry = None;
         let pending = std::mem::take(&mut self.setting_up_tunnels);
         self.client.take().or_else(|| pending.upgrade())
     }
@@ -2427,7 +2422,6 @@ impl ConnectionManager {
         let status = Arc::new(watch::Sender::new(ActorStatus {
             environment_status: None,
             setting_up_tunnels: Default::default(),
-            watchdog_retry: None,
             connection_failure: None,
             state: HostState::Connecting {
                 attempt: 0,
@@ -4514,7 +4508,6 @@ enum AttemptOutcome {
     /// Hello succeeded and the identity question was settled.
     Connected {
         client: Arc<SupervisorClient>,
-        watchdog_enabled: bool,
         identity: Option<String>,
         build_version: String,
     },
@@ -4571,6 +4564,15 @@ enum AttemptOutcome {
     },
 }
 
+/// A first dial whose host refused the input deadline, kept while a second
+/// one asks for the version ([`HostActor::dial`]). If that one learns nothing
+/// new, the attempt reports this failure together with its own command's
+/// evidence.
+struct RefusedDial {
+    outcome: AttemptOutcome,
+    ssh: Option<SshDiagnostics>,
+}
+
 /// Attempt evidence that outlives cancellation of the work under its deadline.
 ///
 /// `deadlined_attempt` owns this value and lends it to the attempt. Dropping the
@@ -4593,6 +4595,9 @@ struct AttemptProgress {
     /// started. Keep the boundary independent of observed child evidence.
     checking_status: bool,
     status_command: Option<CommandFailure>,
+    /// The first dial ended the way a helper too old for the input deadline
+    /// ends it, so [`HostActor::dial`] still owes the dial without it.
+    deadline_refused: bool,
 }
 
 impl AttemptProgress {
@@ -5138,7 +5143,6 @@ impl HostActor {
                     client,
                     identity,
                     build_version,
-                    watchdog_enabled,
                 } => {
                     stopped = StoppedEpisode::default();
                     if row.kind.has_own_tunnels() {
@@ -5163,7 +5167,7 @@ impl HostActor {
                             active |= request.fresh_window;
                             None
                         }
-                        resources = self.connected_resources(&row, Arc::clone(&client), watchdog_enabled) => resources,
+                        resources = self.connected_resources(&row, Arc::clone(&client)) => resources,
                     };
                     let Some(_connected_resources) = resources else {
                         self.status.send_if_modified(|status| {
@@ -5676,6 +5680,7 @@ impl HostActor {
             protocol_error: None,
             checking_status: false,
             status_command: None,
+            deadline_refused: false,
         };
         // Sign-in has its own bounded dial and a longer deadline while the user answers. The established
         // connection then gets the normal deadline for opening the supervisor stream and completing its hello.
@@ -5884,7 +5889,6 @@ impl HostActor {
         client: Arc<SupervisorClient>,
         identity: Option<String>,
         build_version: String,
-        watchdog_enabled: bool,
         progress: &AttemptProgress,
     ) -> AttemptOutcome {
         let enabled = row.kind.is_remote();
@@ -5913,7 +5917,6 @@ impl HostActor {
             client,
             identity,
             build_version,
-            watchdog_enabled,
         }
     }
 
@@ -6153,7 +6156,6 @@ impl HostActor {
         &self,
         row: &HostRow,
         client: Arc<SupervisorClient>,
-        watchdog_enabled: bool,
     ) -> Option<ConnectedResources> {
         if let Some(delivery) = &self.credential_delivery {
             delivery.clean_up_local_host(row, &client).await;
@@ -6168,33 +6170,14 @@ impl HostActor {
                     .await;
             }
             if row.kind.has_own_tunnels() {
-                let mut definitions = self
+                // The proxy of every connection that gets here ends by itself
+                // once this helm goes silent, so the listeners can't outlive
+                // the helm that granted them (R-RXATZ, R-6E396).
+                let definitions = self
                     .store
                     .tunnels_for_host(row.id)
                     .await
                     .map_err(|_| "Farhelm could not read this host's outbound tunnels");
-                // A save during dial can change the need for the watchdog
-                // in either direction. Only another dial can change stdio's
-                // argv. If even that dial disagrees, keep the host usable
-                // and fail the tunnels instead of spinning up SSH forever.
-                let needs_watchdog = definitions.as_ref().map(|list| !list.is_empty());
-                if let Ok(needed) = needs_watchdog
-                    && needed != watchdog_enabled
-                {
-                    let mut retry = false;
-                    self.status.send_if_modified(|status| {
-                        if status.setting_up_tunnels.ptr_eq(&Arc::downgrade(&client)) {
-                            retry = status.watchdog_retry.replace(needed) != Some(needed);
-                        }
-                        false
-                    });
-                    if retry {
-                        return None;
-                    }
-                    definitions = Err(
-                        "Farhelm couldn't set up outbound tunnels. Choose Retry from this host's menu to reconnect.",
-                    );
-                }
                 // Serialize starting the worker with a save withdrawing this
                 // client. A late read must never reauthorize an old mapping.
                 let status = self.status.borrow();
@@ -6233,17 +6216,62 @@ impl HostActor {
         });
     }
 
-    /// Open the transport, say hello, and settle identity and browser links.
+    /// Dial a host whose status allows it, and once more for its version if
+    /// its helper is too old for the input deadline.
+    ///
     /// [`Self::attempt`] applies the provider status gate before dialing an
     /// environment. Ordinary hosts go directly to the dial.
+    ///
+    /// Both dials spend this attempt's one time limit, and the second one's
+    /// answer is the attempt's (R-6E396): a version difference, or a failure
+    /// of its own such as a supervisor that isn't running. Without it, an
+    /// old host would show a failed command instead of its version.
     async fn dial(&self, row: &HostRow, progress: &mut AttemptProgress) -> AttemptOutcome {
+        let outcome = self.dial_once(row, progress, None).await;
+        if !std::mem::take(&mut progress.deadline_refused) {
+            return outcome;
+        }
+        let refused = RefusedDial {
+            outcome,
+            ssh: progress.ssh.clone(),
+        };
+        info!(
+            destination = %self.destination(),
+            "the host's farhelm may be too old for the input deadline; asking its version without it"
+        );
+        self.dial_once(row, progress, Some(refused)).await
+    }
+
+    /// Open the transport, say hello, and settle identity and browser links.
+    ///
+    /// `refused` is the failure of a first dial whose input deadline the host
+    /// refused. With it, this dial leaves the deadline out and only asks for
+    /// the version. Its hello claims nothing on the host, a hello that matches
+    /// after all is closed, and `refused` is the answer. So this helm neither
+    /// owns nor uses anything through a connection without the deadline.
+    async fn dial_once(
+        &self,
+        row: &HostRow,
+        progress: &mut AttemptProgress,
+        refused: Option<RefusedDial>,
+    ) -> AttemptOutcome {
+        // A dial that only asks for the version is an ownership probe
+        // (R-SJNQK). The supervisor acts on a full hello before it answers:
+        // it records the owner, and a take-over ends the other helm's
+        // connections, all for a connection closed right after.
+        let claims = refused.is_none();
         let dialed = DialedAs::of(row);
+        let connecting = if claims {
+            self.transport.connect(row)
+        } else {
+            self.transport.connect_without_deadline(row)
+        };
         let TransportConnection {
             io: (reader, writer),
             ssh,
             tailscale_peer,
             watchdog_enabled,
-        } = match self.transport.connect(row).await {
+        } = match connecting.await {
             Ok(connection) => connection,
             Err(error) => {
                 return failure(row, error.context(stage_failure_context(progress.stage)));
@@ -6276,12 +6304,14 @@ impl HostActor {
             Ok(identity) => identity,
             Err(error) => return failure(row, error.context("reading the helm's identity")),
         };
+        // A dial that only asks for the version leaves the approval for the
+        // next real one.
         let takeover = self
             .status
             .borrow()
             .takeover
             .as_ref()
-            .filter(|approval| approval.dialed == dialed)
+            .filter(|approval| claims && approval.dialed == dialed)
             .cloned();
         if row.host_identity.is_none()
             && let Some(approved) = &takeover
@@ -6319,7 +6349,7 @@ impl HostActor {
             self.id,
             farhelm_proto::HelmHello {
                 identity,
-                answers_agent_requests: true,
+                answers_agent_requests: claims,
                 expected_host_identity: takeover
                     .as_ref()
                     .map(|approval| approval.host_identity.clone())
@@ -6452,6 +6482,8 @@ impl HostActor {
                     } else {
                         (error, ssh.snapshot())
                     };
+                    progress.deadline_refused =
+                        claims && may_classify && refused_input_deadline(row, &snapshot);
                     return attempt_failure(row, error, progress, may_classify, Some(snapshot));
                 }
                 // Without process evidence, an empty hello cannot distinguish a
@@ -6460,6 +6492,14 @@ impl HostActor {
                 return failure(row, error.context(stage_failure_context(progress.stage)));
             }
         };
+
+        // Dropping `client` closes the connection. The Hosts detail is built
+        // from `progress.ssh`, so it goes back to the dial that failed:
+        // naming the command that just worked would mislead (R-6E396).
+        if let Some(refused) = refused {
+            progress.ssh = refused.ssh;
+            return refused.outcome;
+        }
 
         // Identity recording can wait on the database before browser-link setup even
         // starts. Both belong to final setup, rather than a completed hello's stage.
@@ -6536,7 +6576,7 @@ impl HostActor {
                 "the host's supervisor reported no identity; connecting without a session cache"
             );
             return self
-                .accepted_connection(row, client, None, build_version, watchdog_enabled, progress)
+                .accepted_connection(row, client, None, build_version, progress)
                 .await;
         };
 
@@ -6566,15 +6606,8 @@ impl HostActor {
                     destination = %self.destination(),
                     "host identity confirmed at hello"
                 );
-                self.accepted_connection(
-                    row,
-                    client,
-                    Some(identity),
-                    build_version,
-                    watchdog_enabled,
-                    progress,
-                )
-                .await
+                self.accepted_connection(row, client, Some(identity), build_version, progress)
+                    .await
             }
             Ok(FirstContactOutcome::Mismatch { recorded, reported }) => {
                 // Nothing was written — the store's API guarantees that,
@@ -7552,9 +7585,6 @@ impl HostActor {
             }
             status.state = state;
             status.setting_up_tunnels = Default::default();
-            if client.is_some() {
-                status.watchdog_retry = None;
-            }
             status.client = client;
             status.live_sessions = live_sessions;
             // Not part of `observable_change`: nothing outside the manager
@@ -7628,6 +7658,23 @@ fn handshake_termination(error: &anyhow::Error) -> bool {
             farhelm_proto::io::ClosedBeforeHello::is_cause_of(error)
                 || error.kind() == std::io::ErrorKind::BrokenPipe
         })
+}
+
+/// Whether a supervisor dial that ended before hello looks like an older
+/// Farhelm refusing the input deadline, `--stdin-idle-limit-secs` (R-6E396).
+///
+/// Status 2 is what the argument parser of every release exits with for an
+/// option it doesn't know, and releases before 0.36.0 don't know this one. A
+/// current helper parses the same command and has no other use for status 2
+/// on this path, but a login shell or a wrapper on the host might. Reading it
+/// as "refused" (R-R73TB) is safe because the consequence is one more dial,
+/// whose own answer replaces the guess. An environment's helper is
+/// installed by this Farhelm and always takes the option, and a helper that
+/// reached its supervisor has parsed its arguments.
+fn refused_input_deadline(row: &HostRow, snapshot: &SshSnapshot) -> bool {
+    row.kind.environment_provider().is_none()
+        && !snapshot.connected_marker_seen
+        && matches!(&snapshot.exit, Some(SshExit::Status(status)) if status.code() == Some(2))
 }
 
 /// A transport-lost RPC already proves closure even before `closed()` wakes.
@@ -8366,6 +8413,7 @@ mod tests {
             protocol_error: None,
             checking_status: false,
             status_command: None,
+            deadline_refused: false,
         };
         let snapshot = || {
             Some(SshSnapshot {
@@ -9018,6 +9066,297 @@ mod tests {
         drop((reader, writer, ssh));
     }
 
+    /// How an old Farhelm's argument parser refuses the input deadline.
+    const DEADLINE_REFUSED: &str =
+        "printf \"error: unexpected argument '--stdin-idle-limit-secs' found\\n\" >&2; exit 2";
+
+    /// One ordinary SSH host behind a stand-in ssh that runs `with_deadline` for a dial that passes the input deadline
+    /// and `without` for one that doesn't, both with their directory as `$here`.
+    ///
+    /// The production transport builds and runs every command, so what a dial passes is what the stand-in sees.
+    struct DeadlineHost {
+        directory: tempfile::TempDir,
+        store: HelmStore,
+        host: HostId,
+        manager: Arc<ConnectionManager>,
+    }
+
+    impl DeadlineHost {
+        /// Start dialing a host with one saved tunnel, so that a connection wrongly kept would claim its port. `hello`
+        /// is the protocol version and the build a supervisor greets with, for a script that prints `$here/hello`.
+        async fn start(with_deadline: &str, without: &str, hello: (u32, &str)) -> Self {
+            let directory = tempfile::tempdir_in("/tmp").unwrap();
+            let mut greeting = Vec::new();
+            FrameWriter::new(&mut greeting)
+                .write_control(&ControlMsg::Hello {
+                    database_schema: None,
+                    protocol_version: hello.0,
+                    build_version: hello.1.to_string(),
+                    role: "supervisor".to_string(),
+                    host_identity: Some("identity-a".to_string()),
+                    auth: None,
+                    helm: None,
+                    helm_owner_refusal: None,
+                })
+                .await
+                .unwrap();
+            std::fs::write(directory.path().join("hello"), greeting).unwrap();
+            let program = diagnostic_ssh_program(
+                directory.path(),
+                &format!(
+                    "here={}\ncase \"$*\" in\n*--stdin-idle-limit-secs*)\necho with >> \"$here/dials\"\n{with_deadline}\n;;\n*)\necho without >> \"$here/dials\"\n{without}\n;;\nesac",
+                    crate::ssh::shell_quote(directory.path().to_str().unwrap()),
+                ),
+            );
+            let store = HelmStore::open(&directory.path().join("helm.db"))
+                .await
+                .unwrap();
+            let host = store.add_ssh_host("old.example", None, None).await.unwrap();
+            store
+                .save_host_tunnels(
+                    host,
+                    vec![farhelm_proto::recipes::Tunnel {
+                        sandbox_port: 8080,
+                        host: "localhost".into(),
+                        port: 8000,
+                    }],
+                    None,
+                )
+                .await
+                .unwrap();
+            let manager = ConnectionManager::start(
+                store.clone(),
+                Arc::new(SystemTransport::with_ssh_program(directory.path(), program)),
+                Cadence::default(),
+            )
+            .await
+            .unwrap();
+            Self {
+                directory,
+                store,
+                host,
+                manager,
+            }
+        }
+
+        /// The dials so far, oldest first: `with` or `without` the input deadline.
+        fn dials(&self) -> Vec<String> {
+            std::fs::read_to_string(self.directory.path().join("dials"))
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_string)
+                .collect()
+        }
+
+        /// Wait for the host's first settled answer: a refusal, a connection, or a failed attempt's error.
+        async fn first_answer(&self) -> HostState {
+            tokio::time::timeout(
+                Duration::from_secs(20),
+                self.manager.wait_for_state(self.host, |state| {
+                    !matches!(
+                        state,
+                        HostState::Connecting {
+                            last_error: None,
+                            ..
+                        }
+                    )
+                }),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("no answer after the dials {:?}", self.dials()))
+            .unwrap()
+        }
+
+        /// The first failed attempt's error.
+        async fn first_error(&self) -> String {
+            match self.first_answer().await {
+                HostState::Connecting {
+                    last_error: Some(error),
+                    ..
+                } => error,
+                other => panic!("expected a failed attempt, not {other:?}"),
+            }
+        }
+    }
+
+    /// An SSH host whose Farhelm is too old for the input deadline says which version it runs (R-6E396).
+    ///
+    /// Why: such a host refuses the option before it says hello. Without the second dial its row would show a failed
+    /// remote command, and nothing would tell the user that the host's Farhelm is too old.
+    ///
+    /// Specified: when the dial with the deadline ends with status 2, one dial without it follows in the same attempt,
+    /// and the host shows the version difference that dial learned.
+    #[farhelm_testtrace::test]
+    async fn a_host_too_old_for_the_input_deadline_still_shows_its_version() {
+        let host = DeadlineHost::start(
+            DEADLINE_REFUSED,
+            "cat \"$here/hello\"; exec cat > /dev/null",
+            (68, "0.35.0"),
+        )
+        .await;
+        match host.first_answer().await {
+            HostState::VersionSkew {
+                peer_protocol,
+                peer_build,
+                ..
+            } => {
+                assert_eq!(peer_protocol, 68);
+                assert_eq!(peer_build, "0.35.0");
+            }
+            other => panic!("expected the version difference, not {other:?}"),
+        }
+        assert_eq!(host.dials(), ["with", "without"]);
+        host.manager.shutdown();
+    }
+
+    /// An old host whose supervisor isn't running is told so (R-6E396, R-V5KSH).
+    ///
+    /// Why: its helper refuses the option before it looks for the supervisor, so only the second dial can find that
+    /// out, and "start it there" is the remedy the user needs.
+    ///
+    /// Specified: status 2 and then 75 ends the attempt with the second dial's diagnosis.
+    #[farhelm_testtrace::test]
+    async fn an_old_host_without_a_running_supervisor_says_so() {
+        let host = DeadlineHost::start(DEADLINE_REFUSED, "exit 75", (68, "0.35.0")).await;
+        let error = host.first_error().await;
+        assert!(error.contains("no supervisor is running there"), "{error}");
+        assert_eq!(host.dials()[..2], ["with", "without"]);
+        host.manager.shutdown();
+    }
+
+    /// Only the refusal of an unknown option costs a second dial.
+    ///
+    /// Why: every other failure already has its diagnosis (R-V5KSH), and a second dial would double the logins on a
+    /// host that is down or refuses the user's key.
+    ///
+    /// Specified: a first dial that ends with status 1, 75, 127 or 255 fails its attempt with its own diagnosis, and no
+    /// dial leaves the deadline out.
+    #[farhelm_testtrace::test]
+    async fn no_other_failed_dial_is_repeated_without_the_input_deadline() {
+        for (status, diagnosis) in [
+            (1, "exit status 1"),
+            (75, "no supervisor is running there"),
+            (127, "could not be found"),
+            (255, "SSH could not connect"),
+        ] {
+            let host = DeadlineHost::start(
+                &format!("exit {status}"),
+                "cat \"$here/hello\"; exec cat > /dev/null",
+                (68, "0.35.0"),
+            )
+            .await;
+            let error = host.first_error().await;
+            assert!(error.contains(diagnosis), "status {status}: {error}");
+            host.manager.shutdown();
+            let dials = host.dials();
+            assert!(
+                !dials.is_empty() && dials.iter().all(|dial| dial == "with"),
+                "status {status}: {dials:?}"
+            );
+        }
+    }
+
+    /// A connection without the input deadline is never used, even when its hello matches (R-6E396, R-RXATZ).
+    ///
+    /// Why: a wrapper on the host can end the first dial with status 2 for its own reasons. Using the second
+    /// connection would hold tunnel ports open behind a proxy that never notices a vanished helm.
+    ///
+    /// Claiming the host over it would lock another Farhelm out for a connection that is closed at once.
+    ///
+    /// Specified: with a tunnel saved, a second dial answered by this very protocol version asks as an ownership probe,
+    /// ends its process while the manager keeps running, records no identity, and leaves the first dial's failure and
+    /// command as the attempt's.
+    #[farhelm_testtrace::test]
+    async fn a_connection_without_the_input_deadline_is_closed_even_if_it_matches() {
+        let host = DeadlineHost::start(
+            DEADLINE_REFUSED,
+            // One `dd` read takes the helm's whole hello, which arrives in one write, before the answer goes out.
+            "echo $$ > \"$here/pid\"; dd bs=65536 count=1 of=\"$here/asked\" 2>/dev/null; \
+             cat \"$here/hello\"; exec cat > /dev/null",
+            (PROTOCOL_VERSION, "peer-build"),
+        )
+        .await;
+        let error = host.first_error().await;
+        assert!(error.contains("exit status 2"), "{error}");
+        assert_eq!(host.dials()[..2], ["with", "without"]);
+        // Read at once: the next attempt's dials write both files again.
+        let asked = std::fs::read(host.directory.path().join("asked")).unwrap();
+        let pid: libc::pid_t = std::fs::read_to_string(host.directory.path().join("pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // Before `shutdown`, which would end the process whatever the dial did with it.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            // SAFETY: signal zero only asks whether the process this fixture started still exists.
+            while unsafe { libc::kill(pid, 0) } == 0 {
+                // sleep-ok: bounded polling until the transport has ended and reaped the stand-in ssh.
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the second dial's process is still running");
+        let asked = String::from_utf8_lossy(&asked);
+        assert!(
+            asked.contains(r#""answers_agent_requests":false"#),
+            "{asked}"
+        );
+        let detail = host
+            .manager
+            .snapshots()
+            .into_iter()
+            .find(|row| row.id == host.host)
+            .and_then(|row| row.connection_failure)
+            .expect("the failed attempt has a detail")
+            .detail;
+        assert!(detail.contains("--stdin-idle-limit-secs"), "{detail}");
+        assert!(status_client(&host.manager, host.host).is_none());
+        assert!(host.manager.host_tunnel_view(host.host).is_none());
+        let rows = host.store.list_hosts().await.unwrap();
+        let row = rows.iter().find(|row| row.id == host.host).unwrap();
+        assert_eq!(row.host_identity, None);
+        host.manager.shutdown();
+    }
+
+    /// Which ended dials count as an old Farhelm refusing the input deadline.
+    ///
+    /// Why: status 2 is only a guess about the remote command. It must not cost an environment a second dial, whose
+    /// helper this Farhelm installed, or a host whose helper got far enough to reach its supervisor.
+    ///
+    /// Specified: on an ordinary SSH host, status 2 alone counts. A connected marker, an unknown exit, another status
+    /// or either kind of environment doesn't.
+    #[farhelm_testtrace::test]
+    fn only_an_ordinary_hosts_status_two_reads_as_a_refused_deadline() {
+        let ended = |exit| SshSnapshot {
+            exit,
+            ..Default::default()
+        };
+        let mut row = diagnostic_ssh_row();
+        assert!(refused_input_deadline(
+            &row,
+            &ended(Some(diagnostic_status(2)))
+        ));
+        assert!(!refused_input_deadline(
+            &row,
+            &ended(Some(diagnostic_status(75)))
+        ));
+        assert!(!refused_input_deadline(&row, &ended(None)));
+        assert!(!refused_input_deadline(
+            &row,
+            &SshSnapshot {
+                connected_marker_seen: true,
+                ..ended(Some(diagnostic_status(2)))
+            }
+        ));
+        for kind in [HostKind::Tensorlake, HostKind::Podman] {
+            row.kind = kind;
+            assert!(!refused_input_deadline(
+                &row,
+                &ended(Some(diagnostic_status(2)))
+            ));
+        }
+    }
+
     /// Why this matters: incarnation numbers are compared by clients that
     /// can outlive a helm restart, and a restarted helm that counted from 1
     /// again could hand a stale claim a matching number on a different
@@ -9381,7 +9720,6 @@ mod tests {
         let baseline = Arc::strong_count(&client);
         let outcome = AttemptOutcome::Connected {
             client: Arc::clone(&client),
-            watchdog_enabled: false,
             identity: Some("identity-a".to_string()),
             build_version: "peer-build".to_string(),
         };
@@ -9658,8 +9996,8 @@ mod tests {
         /// The accepted peer receives placement but never acknowledges it. This must
         /// expire under the connection deadline before any usable client is published.
         silent_browser: bool,
-        /// Hold a dial after the proxy chose its watchdog but before the
-        /// actor can take the connection's snapshot of tunnel destinations.
+        /// Hold a dial in its final setup, before the actor can take the
+        /// connection's snapshot of tunnel destinations.
         browser_gate: Option<Arc<tokio::sync::Semaphore>>,
         /// Refuse placement explicitly, preserving the normal retry/failure contract.
         browser_error: Option<String>,
@@ -9965,15 +10303,14 @@ mod tests {
                     heartbeats: self.heartbeats.clone(),
                     id,
                 };
-                let watchdog_enabled =
-                    host.kind.environment_provider().is_some() || script.stdin_idle_limit.is_some();
                 tokio::spawn(run_peer(theirs, script, peer, kill));
                 let (r, w) = tokio::io::split(ours);
                 let mut connection = TransportConnection::plain((
                     Box::new(r) as Box<dyn AsyncRead + Send + Unpin>,
                     Box::new(w) as Box<dyn AsyncWrite + Send + Unpin>,
                 ));
-                connection.watchdog_enabled = watchdog_enabled;
+                // As the production transport decides it (`HostAccess::stdio_argv`).
+                connection.watchdog_enabled = host.kind.is_remote();
                 Ok(connection)
             })
         }
@@ -13940,69 +14277,15 @@ mod tests {
         assert_eq!(manager.nudge_revision(host), before);
     }
 
-    /// The scripted transport leaves the watchdog off even on a fresh
-    /// dial. Stop after one redial, report the failure with no listeners,
-    /// and let the next changed save replace this connection as usual.
-    #[farhelm_testtrace::test]
-    async fn a_repeated_watchdog_mismatch_fails_tunnels_without_a_dial_loop() {
-        use farhelm_proto::TunnelState;
-        let fixture = fixture(Cadence::default(), |store, transport| async move {
-            let host = store
-                .add_ssh_host("plain.example", None, None)
-                .await
-                .unwrap();
-            let tunnel = farhelm_proto::recipes::Tunnel {
-                sandbox_port: 8080,
-                host: "localhost".into(),
-                port: 8000,
-            };
-            assert!(
-                store
-                    .save_host_tunnels(host, vec![tunnel], None)
-                    .await
-                    .unwrap()
-            );
-            transport.set_script(host, Script::default());
-        })
-        .await;
-        let host = fixture.store.list_hosts().await.unwrap()[1].id;
-        let manager = &fixture.manager;
-        let bound = Duration::from_secs(10);
-        tokio::time::timeout(bound, manager.wait_for_state(host, HostState::is_connected))
-            .await
-            .expect("watchdog mismatch never settled")
-            .unwrap();
-        let mut view = manager.host_tunnels.subscribe(host).unwrap();
-        tokio::time::timeout(
-            bound,
-            view.wait_for(|view| matches!(view.state, TunnelState::Failed { .. })),
-        )
-        .await
-        .expect("the tunnel failure was not published")
-        .unwrap();
-        assert!(view.borrow().tunnels.is_empty());
-        assert_eq!(fixture.transport.attempts(host).len(), 2);
-        assert!(
-            fixture
-                .store
-                .save_host_tunnels(host, vec![], Some("identity-a".into()))
-                .await
-                .unwrap()
-        );
-        manager.host_tunnels_changed(host);
-        tokio::time::timeout(bound, manager.wait_for_state(host, HostState::is_connected))
-            .await
-            .expect("clearing the tunnels did not restore a plain connection")
-            .unwrap();
-        assert_eq!(fixture.transport.attempts(host).len(), 3);
-        assert!(manager.host_tunnel_view(host).is_none());
-    }
-
-    /// Save the first tunnel after stdio has started without its watchdog.
-    /// The dial must finish undisturbed and be replaced before claiming any
-    /// ports. Clear it on the replacement after acquiring the lease but
-    /// before publishing Connected. A save checking only the public client
-    /// would leave the revoked mapping active for the whole connection.
+    /// A tunnel save during a dial neither interrupts it nor costs another one, and a save that revokes the mapping
+    /// before the host shows connected still ends that connection.
+    ///
+    /// Why: the first save finds no client to withdraw, so the connection has to read the list it left behind. The
+    /// second finds a client that holds the lease and isn't public yet. A save checking only the public client would
+    /// leave the revoked mapping active for the whole connection.
+    ///
+    /// Specified: the first tunnel, saved while the dial waits in its final setup, is up on that very connection at
+    /// the moment before Connected. Clearing the list there closes the connection, and the next one has no tunnels.
     #[farhelm_testtrace::test]
     async fn ssh_tunnel_saves_during_dial_and_before_publication_replace_obsolete_connections() {
         let destination = "tunnel.example";
@@ -14059,27 +14342,23 @@ mod tests {
             0,
             "save interrupted a pending dial"
         );
-        fixture.transport.edit(host, |script| {
-            script.browser_gate = None;
-            script.stdin_idle_limit = Some(Duration::from_secs(120));
-        });
+        fixture
+            .transport
+            .edit(host, |script| script.browser_gate = None);
         browser.add_permits(1);
         tokio::time::timeout(bound, publication.reached.notified())
             .await
             .expect("no connection reached publication");
         assert_eq!(
             fixture.transport.attempts(host).len(),
-            2,
-            "the first connection lacked a watchdog"
+            1,
+            "the pending dial takes the saved tunnel"
         );
         assert!(status_client(manager, host).is_none());
         assert_eq!(
             manager.host_tunnel_view(host).unwrap().tunnels,
             vec![tunnel]
         );
-        tokio::time::timeout(bound, fixture.transport.wait_for_closures(host, 1))
-            .await
-            .unwrap();
 
         assert!(
             fixture
@@ -14088,13 +14367,10 @@ mod tests {
                 .await
                 .unwrap()
         );
-        fixture
-            .transport
-            .edit(host, |script| script.stdin_idle_limit = None);
         manager.host_tunnels_changed(host);
         // The actor is still at the gate, so only the save can retire this
         // client. Waiting until serve runs would miss a leaked connection.
-        tokio::time::timeout(bound, fixture.transport.wait_for_closures(host, 2))
+        tokio::time::timeout(bound, fixture.transport.wait_for_closures(host, 1))
             .await
             .expect("save left the unpublished transport alive");
         *manager.connect_gate.lock().unwrap() = None;
@@ -14103,7 +14379,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(fixture.transport.attempts(host).len(), 3);
+        assert_eq!(fixture.transport.attempts(host).len(), 2);
         assert!(manager.host_tunnel_view(host).is_none());
     }
 
