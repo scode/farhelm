@@ -1453,8 +1453,13 @@ pub(crate) fn no_helm_client() -> TransferError {
 /// Why an upload failed, in the helm's own words where it gave any. Escape it for display.
 pub(crate) fn failure_reason(error: &TransferError) -> String {
     match error {
-        TransferError::Refused { message, .. } if !message.is_empty() => message.clone(),
-        TransferError::Refused { status, .. } => {
+        TransferError::Refused { message, .. }
+        | TransferError::UnpublishedUpload { message, .. }
+            if !message.is_empty() =>
+        {
+            message.clone()
+        }
+        TransferError::Refused { status, .. } | TransferError::UnpublishedUpload { status, .. } => {
             HTTP_STATUS_TEXT.replace("{status}", &status.to_string())
         }
         TransferError::BadReply(_) => NO_PATH_TEXT.to_owned(),

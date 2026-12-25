@@ -107,6 +107,11 @@ pub enum TransferError {
     /// 401 (a refused credential) it is a fixed sentence instead, since that body is JSON for code.
     #[error("the helm refused with HTTP {status}: {message}")]
     Refused { status: u16, message: String },
+    /// The helm answered an upload with an error status and marked it as definitely not published
+    /// ([`farhelm_proto::http::UPLOAD_OUTCOME_HEADER`]). Like [`TransferError::Refused`] otherwise. Its own variant
+    /// because the mark belongs to uploads alone, and it is what makes a 5xx a definite failure.
+    #[error("the helm refused with HTTP {status}: {message}")]
+    UnpublishedUpload { status: u16, message: String },
     /// The request never reached the helm: nothing was listening, or it could not be built. The latter includes a
     /// configuration file or an export's destination whose path is not valid UTF-8, refused before any I/O (R-039HR).
     #[error("the request did not reach the helm: {0}")]
@@ -148,18 +153,22 @@ impl TransferError {
     /// lost answer or an unreadable success may follow a publication. A 4xx is the helm refusing the request itself
     /// (no session, no `Content-Length`, a size the supervisor rejected at commit), so nothing was published. A 5xx is
     /// not safe to read that way: the helm also answers 5xx when its connection to the supervisor dies during the
-    /// commit, when the file may already be published. Any other status is not one the helm sends, so it is unknown.
+    /// commit, when the file may already be published. When the helm does know, it marks the answer
+    /// ([`TransferError::UnpublishedUpload`]), and then the status doesn't matter. Any other status is not one the helm
+    /// sends, so it is unknown.
     ///
-    /// NOTE: A large upload the helm refuses before reading its body (no session, a disconnected host) may come back
-    /// as [`TransferError::Lost`] instead of the 4xx, depending on timing. The helm answers and closes with the body
-    /// unread, and hyper may report the failed send rather than the answer. That reads as unknown: truthful, but
-    /// without the helm's words.
+    /// NOTE: A large upload that the helm answers before reading the whole body (no session, a disconnected host, a
+    /// disk that fills up partway) may come back as [`TransferError::Lost`] instead of the refusal, marked or not,
+    /// depending on timing. The helm answers and closes with the rest of the body unread, and hyper may report the
+    /// failed send rather than the answer. That reads as unknown: truthful, but without the helm's words.
     ///
     /// [`TransferError::TooLarge`] belongs to downloads of bytes and [`TransferError::NotSaved`] to exports, and no
     /// upload ends with either. They read as unknown, the reading that never promises more than is known.
     pub fn upload_outcome(&self) -> UploadOutcome {
         match self {
-            TransferError::NotSent(_) | TransferError::File(_) => UploadOutcome::NotPublished,
+            TransferError::NotSent(_)
+            | TransferError::File(_)
+            | TransferError::UnpublishedUpload { .. } => UploadOutcome::NotPublished,
             TransferError::Refused { status, .. } if (400..500).contains(status) => {
                 UploadOutcome::NotPublished
             }
@@ -655,11 +664,18 @@ async fn read_answer<T: DeserializeOwned>(response: reqwest::Response) -> Result
 
 /// Pass a success response on; turn any other status into the helm's refusal, with its words. The helm writes a
 /// refusal as a line of plain text, except a 401's, which is JSON for code and is replaced by [`CREDENTIAL_REFUSED`].
+/// A refusal the helm marked as a definitely unpublished upload keeps that fact, which only the header says.
 async fn check_status(response: reqwest::Response) -> Result<reqwest::Response, TransferError> {
     let status = response.status();
     if status.is_success() {
         return Ok(response);
     }
+    let unpublished = response
+        .headers()
+        .get(farhelm_proto::http::UPLOAD_OUTCOME_HEADER)
+        .is_some_and(|outcome| {
+            outcome == farhelm_proto::http::UPLOAD_OUTCOME_DEFINITELY_UNPUBLISHED
+        });
     // The status alone is the refusal; a body lost or oversized after it only costs the helm's words.
     let message = if status == reqwest::StatusCode::UNAUTHORIZED {
         CREDENTIAL_REFUSED.to_owned()
@@ -673,9 +689,11 @@ async fn check_status(response: reqwest::Response) -> Result<reqwest::Response, 
         .unwrap_or_default();
         String::from_utf8_lossy(&body).trim().to_owned()
     };
-    Err(TransferError::Refused {
-        status: status.as_u16(),
-        message,
+    let status = status.as_u16();
+    Err(if unpublished {
+        TransferError::UnpublishedUpload { status, message }
+    } else {
+        TransferError::Refused { status, message }
     })
 }
 

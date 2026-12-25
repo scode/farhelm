@@ -86,6 +86,11 @@ reason = "stays in crates/farhelm-helm/src"
 file = "CONTRACT.md"
 kind = "summary"
 reason = "23 rule summaries come to 3.4 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "the upload outcome in R-YFS7C's list, which has to name every signal in one place, takes the file about 0.3 KB past 15.0 KB"
 +++
 
 # The helm
@@ -310,12 +315,16 @@ enforced_by: test:crates/farhelm-helm/src/lib.rs::http_error_never_maps_a_superv
 - The definitely-unaccepted create outcome comes only from a local failure, a supervisor's `CheckoutConflict` (the
   supervisor owns the mkdir), or the narrowly scoped create-refusal proof (`create_unaccepted`, protocol 53).
 - The stale-connection precondition comes only as a header from the helm's own precondition check.
+- The definitely-unpublished upload outcome comes only from the helm knowing that it sent no commit, or from the
+  supervisor's `UploadAborted` for that upload (R-69QAJ).
 
 None of them ever comes from anything a supervisor wrote in a message body.
 
 enforced_by: test:crates/farhelm-helm/src/lib.rs::http_error_never_maps_a_supervisor_unauthorized_to_401,
 test:crates/farhelm-helm/src/lib.rs::a_supervisor_conflict_never_carries_the_stale_create_header,
-test:crates/farhelm-helm/src/lib.rs::supervisor_checkout_conflict_exposes_unaccepted_outcome, review
+test:crates/farhelm-helm/src/lib.rs::supervisor_checkout_conflict_exposes_unaccepted_outcome,
+test:crates/farhelm-helm/src/uploads.rs::a_failure_is_marked_unpublished_only_when_that_is_known,
+test:crates/farhelm-helm/src/client.rs::a_commit_that_was_never_sent_published_nothing, review
 
 ### R-WFG7C: Where the create-refusal proof counts
 

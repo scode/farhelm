@@ -33,6 +33,12 @@ R-0GZCQ asks for a concrete, actionable error. This came from the whole-product 
 Downloads show the same vocabulary: "Download failed: supervisor connection lost"
 (`crates/farhelm-helm/src/client.rs:1968` and 2035). The translation should cover them.
 
+Uploads show it too, in the message that says whether the file was stored: "supervisor connection lost" when the link
+drops, and "transfer stopped making progress (stalled)" after a stall (`UPLOAD_ABORT_REASON_STALLED` in
+`crates/farhelm-proto/src/lib.rs`, passed on by `upload_ended_error` in `crates/farhelm-helm/src/uploads.rs`). They
+could say that the connection to the host was lost, and that no data got through for a minute. This part was in
+`definite-upload-failure-reported-unknown.md`, whose other part plan `files-arrive-whole` settled.
+
 The comment at `crates/farhelm-helm/src/client.rs:403` says that callers and tests match on "connection closed", so
 change the reply to the window and leave the error's own text alone. An agent's request already gets "the outcome is
 unknown" with a remedy (`transport_outcome` in `crates/farhelm-helm/src/agent_requests.rs`).

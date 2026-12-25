@@ -866,7 +866,12 @@ fn may_have_replaced(result: &Result<ConfigImportResult, TransferError>) -> bool
     match result {
         Ok(_) => true,
         Err(TransferError::Refused { status, .. }) => *status >= 500,
-        Err(TransferError::Lost(_) | TransferError::BadReply(_)) => true,
+        // No import ends with the upload mark; read as the doubtful case, which only reads Settings again.
+        Err(
+            TransferError::Lost(_)
+            | TransferError::BadReply(_)
+            | TransferError::UnpublishedUpload { .. },
+        ) => true,
         Err(
             TransferError::NotSent(_)
             | TransferError::TooLarge { .. }

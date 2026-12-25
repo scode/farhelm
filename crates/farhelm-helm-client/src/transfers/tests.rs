@@ -34,6 +34,8 @@ impl Received {
 /// How the server answers the one request it serves.
 enum Script {
     Answer(u16, &'static str),
+    /// Like `Answer`, with one more header line.
+    Marked(u16, &'static str, &'static str),
     /// Any bytes as the body, framed by `Content-Length`.
     Bytes(u16, Vec<u8>),
     /// A 200 with a chunked body, as the helm streams a relayed file (it promises no length, since the file may change
@@ -70,6 +72,13 @@ impl Stub {
                         .write_all(&answer(status, body.as_bytes()))
                         .await
                         .unwrap();
+                }
+                Script::Marked(status, header, body) => {
+                    let head = format!("HTTP/1.1 {status} X\r\n");
+                    let answer = answer(status, body.as_bytes());
+                    let rest = &answer[head.len()..];
+                    let marked = [head.as_bytes(), header.as_bytes(), b"\r\n", rest].concat();
+                    socket.write_all(&marked).await.unwrap();
                 }
                 Script::Bytes(status, body) => {
                     // A client that stops at its cap closes mid-body, so this write may fail.
@@ -503,6 +512,42 @@ async fn a_refusal_carries_the_helms_status_and_words() {
                 }
             );
             assert_eq!(error.upload_outcome(), outcome);
+            stub.request().await;
+        }
+    })
+    .await;
+}
+
+/// The helm's mark is what lets the app say that a full disk stored nothing, instead of that it can't tell: a 500
+/// alone also means "the connection died during the commit" (R-632BV). Specified: a 500 whose upload-outcome header has
+/// its one value reads as not published, with the helm's status and words kept; a header with another value, which no
+/// helm sends, reads as unknown like none at all (`a_refusal_carries_the_helms_status_and_words`). The header's bytes
+/// are spelled out, because they are the contract with the helm.
+#[tokio::test]
+async fn a_marked_server_error_reads_as_not_published() {
+    bounded(async {
+        for (header, outcome) in [
+            (
+                "x-farhelm-upload-outcome: definitely-unpublished",
+                UploadOutcome::NotPublished,
+            ),
+            ("x-farhelm-upload-outcome: probably", UploadOutcome::Unknown),
+        ] {
+            let stub = Stub::start(Script::Marked(
+                500,
+                header,
+                "no space left; nothing was stored",
+            ))
+            .await;
+            let error = spawn(endpoint(stub.addr))
+                .upload_bytes("s1", b"hello".to_vec(), "a.txt")
+                .await
+                .unwrap_err();
+            assert_eq!(error.upload_outcome(), outcome, "{header}");
+            assert_eq!(
+                error.to_string(),
+                "the helm refused with HTTP 500: no space left; nothing was stored"
+            );
             stub.request().await;
         }
     })

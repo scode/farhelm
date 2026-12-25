@@ -35,6 +35,8 @@
 //! `UploadStep` is what lets one loop wait on all of those at once
 //! without any of them being able to starve the others.
 
+use crate::client::UploadGuard;
+use crate::manager::activity::MutationGuard;
 use crate::sessions::{resolve_session_ref, route_active_session};
 use crate::{AppState, SupervisorError, http_error};
 use axum::extract::{Path as AxPath, Query, State};
@@ -149,12 +151,77 @@ fn upload_ended_error(reason: String) -> axum::response::Response {
 ///   supervisor's message verbatim, sentinel-testable.
 /// - Success: `CommitUpload` answers with the published path, returned as
 ///   `{"path": "..."}` — `UploadCommitted::path` passed through verbatim.
+///
+/// Every failure also says whether the file may have landed all the same
+/// (R-632BV): one that provably published nothing carries
+/// `UPLOAD_OUTCOME_HEADER`, and one without it is unknown.
 pub(crate) async fn upload_attachment(
     State(state): State<Arc<AppState>>,
     AxPath(id): AxPath<String>,
     Query(q): Query<UploadQuery>,
     request: axum::extract::Request,
 ) -> axum::response::Response {
+    // The supervisor publishes only on a commit, and the commit is sent
+    // below and nowhere else. So whatever stopped the upload before it (a
+    // refused begin, a stall, a lost connection) published nothing.
+    let relayed = match relay_body(&state, &id, &q, request).await {
+        Ok(relayed) => relayed,
+        Err(failure) => return unpublished(failure),
+    };
+    let channel = relayed.upload.channel();
+    match relayed.upload.commit().await {
+        Ok(path) => {
+            info!(session_id = %id, channel, bytes = relayed.sent, "attachment upload published");
+            axum::Json(UploadReply { path }).into_response()
+        }
+        Err(failure) => {
+            let response = http_error(failure.error);
+            if failure.unpublished {
+                unpublished(response)
+            } else {
+                response
+            }
+        }
+    }
+}
+
+/// Mark a failed upload's response as definitely not published, which is what
+/// lets the client say that the file was not stored instead of that it can't
+/// tell. Only for what the helm knows itself or a supervisor's typed
+/// `UploadAborted`, never for something a message says (R-YFS7C).
+fn unpublished(mut failure: axum::response::Response) -> axum::response::Response {
+    failure.headers_mut().insert(
+        farhelm_proto::http::UPLOAD_OUTCOME_HEADER,
+        axum::http::HeaderValue::from_static(
+            farhelm_proto::http::UPLOAD_OUTCOME_DEFINITELY_UNPUBLISHED,
+        ),
+    );
+    failure
+}
+
+/// An upload whose bytes have all been sent, so that only the commit is left.
+struct Relayed {
+    upload: UploadGuard,
+    /// How many bytes were relayed, for the log.
+    sent: u64,
+    /// Held until the commit is answered, so that the host stays awake until
+    /// the attachment is published.
+    _activity: MutationGuard,
+}
+
+/// [`upload_attachment`] up to its commit: route the request, begin the
+/// upload and relay the whole body, or answer why that failed. It never sends
+/// the commit, which is what makes every failure it returns a definite one.
+#[allow(
+    clippy::result_large_err,
+    reason = "Err is the finished response, returned once per request"
+)]
+async fn relay_body(
+    state: &AppState,
+    id: &str,
+    q: &UploadQuery,
+    request: axum::extract::Request,
+) -> Result<Relayed, axum::response::Response> {
     use farhelm_proto::UPLOAD_CHUNK_BYTES;
     use futures_util::{FutureExt, StreamExt};
 
@@ -168,11 +235,11 @@ pub(crate) async fn upload_attachment(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok())
     else {
-        return (
+        return Err((
             axum::http::StatusCode::BAD_REQUEST,
             "attachment upload requires a valid Content-Length header\n".to_string(),
         )
-            .into_response();
+            .into_response());
     };
 
     // The public reference selects one entry; only its bare suffix crosses the wire.
@@ -180,24 +247,17 @@ pub(crate) async fn upload_attachment(
     // operation: an upload to a session on a non-connected host must be
     // refused with that host's state named, not half-relayed and then
     // abandoned.
-    let key = match resolve_session_ref(&state, &id).await {
-        Ok(key) => key,
-        Err(error) => return http_error(error),
-    };
-    let (_claim, client) = match route_active_session(&state, &key).await {
-        Ok(routed) => routed,
-        Err(e) => return http_error(e),
-    };
+    let key = resolve_session_ref(state, id).await.map_err(http_error)?;
+    let (_claim, client) = route_active_session(state, &key)
+        .await
+        .map_err(http_error)?;
     // A drop counts before the path reaches terminal input. Keep the host
     // awake through publication, including a wait for upload credit.
-    let _activity = state.manager.activity().mutation(key.host);
-    let mut upload = match client
+    let activity = state.manager.activity().mutation(key.host);
+    let mut upload = client
         .begin_upload(&key.session_id, &q.filename, size)
         .await
-    {
-        Ok(upload) => upload,
-        Err(e) => return http_error(e),
-    };
+        .map_err(http_error)?;
     let channel = upload.channel();
 
     let mut body = request.into_body().into_data_stream();
@@ -238,9 +298,10 @@ pub(crate) async fn upload_attachment(
             None => {
                 if !pending.is_empty() {
                     let flushed = std::mem::take(&mut pending);
-                    if let Err(reason) = upload.send_upload_chunk(&flushed).await {
-                        return upload_ended_error(reason);
-                    }
+                    upload
+                        .send_upload_chunk(&flushed)
+                        .await
+                        .map_err(upload_ended_error)?;
                 }
                 // This deadline measures only an absent client body item.
                 // It is armed after flushing because that flush can wait on
@@ -265,7 +326,7 @@ pub(crate) async fn upload_attachment(
             // The transfer ended upstream — the supervisor gave up, or
             // the connection to it died. Nothing left to abort in either
             // case, and the reason is what the client must see.
-            UploadStep::Ended(reason) => return upload_ended_error(reason),
+            UploadStep::Ended(reason) => return Err(upload_ended_error(reason)),
             // No body progress within the stall window — this hop's own
             // leg of PLAN_M4.md item 4's per-hop timeout.
             UploadStep::Stalled => {
@@ -275,7 +336,7 @@ pub(crate) async fn upload_attachment(
                 );
                 let stalled = farhelm_proto::UPLOAD_ABORT_REASON_STALLED.to_string();
                 upload.abort(stalled.clone()).await;
-                return upload_ended_error(stalled);
+                return Err(upload_ended_error(stalled));
             }
             UploadStep::Body(Some(Ok(bytes))) => bytes,
             // The body stream itself failed — a genuine disconnect, or a
@@ -287,11 +348,11 @@ pub(crate) async fn upload_attachment(
                     "attachment upload body ended before Content-Length was reached"
                 );
                 upload.abort(format!("client body failed: {e}")).await;
-                return (
+                return Err((
                     axum::http::StatusCode::BAD_REQUEST,
                     format!("attachment upload failed: {e}\n"),
                 )
-                    .into_response();
+                    .into_response());
             }
             // The body ended normally: every declared byte arrived (or
             // the client's framing said so), so it is time to publish.
@@ -319,14 +380,14 @@ pub(crate) async fn upload_attachment(
             upload
                 .abort("client body exceeded its declared size".to_string())
                 .await;
-            return (
+            return Err((
                 axum::http::StatusCode::BAD_REQUEST,
                 format!(
                     "attachment upload body is longer than the declared Content-Length of {size} \
                      bytes\n"
                 ),
             )
-                .into_response();
+                .into_response());
         }
         sent += chunk.len() as u64;
         pending.extend_from_slice(&chunk);
@@ -335,9 +396,10 @@ pub(crate) async fn upload_attachment(
         // while the body still has data queued behind it.
         let whole = pending.len() - pending.len() % UPLOAD_CHUNK_BYTES;
         if whole > 0 {
-            if let Err(reason) = upload.send_upload_chunk(&pending[..whole]).await {
-                return upload_ended_error(reason);
-            }
+            upload
+                .send_upload_chunk(&pending[..whole])
+                .await
+                .map_err(upload_ended_error)?;
             pending.drain(..whole);
         }
     }
@@ -346,22 +408,20 @@ pub(crate) async fn upload_attachment(
     // `pending` is the ordinary case for a body that ended on a chunk
     // boundary — and for a zero-byte upload, which sends no data at all
     // and goes straight to the commit.
-    if !pending.is_empty()
-        && let Err(reason) = upload.send_upload_chunk(&pending).await
-    {
-        return upload_ended_error(reason);
+    if !pending.is_empty() {
+        upload
+            .send_upload_chunk(&pending)
+            .await
+            .map_err(upload_ended_error)?;
     }
-
-    match upload.commit().await {
-        Ok(path) => {
-            info!(session_id = %id, channel, bytes = sent, "attachment upload published");
-            axum::Json(UploadReply { path }).into_response()
-        }
-        Err(e) => http_error(e),
-    }
+    Ok(Relayed {
+        upload,
+        sent,
+        _activity: activity,
+    })
 }
 
-/// What one turn of [`upload_attachment`]'s relay loop resolved to.
+/// What one turn of [`relay_body`]'s loop resolved to.
 ///
 /// Exists so the loop's `select!` can hand its outcome out before anything
 /// acts on it: the arms hold borrows of the upload guard and the body
@@ -1737,6 +1797,169 @@ mod tests {
         );
 
         peer.await.unwrap();
+    }
+
+    /// How the scripted supervisor ends the upload in
+    /// `a_failure_is_marked_unpublished_only_when_that_is_known`.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Ending {
+        RefuseBegin,
+        AbortBeforeCommit,
+        LoseConnectionBeforeCommit,
+        AbortDuringCommit,
+        /// Both in one go, as a supervisor answers a publication that failed
+        /// and a commit that was queued behind a failure.
+        AbortThenRefuseCommit,
+        /// Only the `Error`, as a supervisor answers a publication it stopped
+        /// waiting for.
+        RefuseCommit,
+        LoseConnectionAfterCommit,
+    }
+
+    /// "Couldn't confirm whether it uploaded" is only worth saying when the
+    /// helm really doesn't know, and "not uploaded" is a lie when it might
+    /// have (R-632BV). Both kinds of failure reach the client as a 500, so the
+    /// header is all that tells them apart.
+    ///
+    /// Specified: a failure carries the definitely-unpublished mark when no
+    /// commit was sent (a refused begin, an abort or a lost connection while
+    /// the body is still coming) or when the supervisor sent `UploadAborted`
+    /// (during the commit, or right before the commit's own error). It
+    /// carries none when the connection is lost after the commit went out, or
+    /// when the commit gets only an error, which is how a supervisor reports a
+    /// publication it could not confirm. The marked and unmarked refusals of
+    /// one commit differ in nothing but the abort, so the mark cannot come
+    /// from the message (R-YFS7C).
+    #[farhelm_testtrace::test]
+    async fn a_failure_is_marked_unpublished_only_when_that_is_known() {
+        use farhelm_proto::{ControlMsg, ErrorKind};
+        use futures_util::StreamExt;
+        use tower::ServiceExt;
+
+        const REASON: &str = "SENTINEL-upload-ending: no space left";
+        for (ending, marked) in [
+            (Ending::RefuseBegin, true),
+            (Ending::AbortBeforeCommit, true),
+            (Ending::LoseConnectionBeforeCommit, true),
+            (Ending::AbortDuringCommit, true),
+            (Ending::AbortThenRefuseCommit, true),
+            (Ending::RefuseCommit, false),
+            (Ending::LoseConnectionAfterCommit, false),
+        ] {
+            let before_commit = matches!(
+                ending,
+                Ending::RefuseBegin
+                    | Ending::AbortBeforeCommit
+                    | Ending::LoseConnectionBeforeCommit
+            );
+            let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
+            // The fleet keeps the helm's connection open when a spliced peer
+            // goes away, so an ending that loses it says when, and the test
+            // cuts it. Dropped unused, the sender says it stays.
+            let (lose, lost) = tokio::sync::oneshot::channel();
+            let peer = tokio::spawn(async move {
+                let mut peer = FakeSupervisor::accept(peer_side).await;
+                let refusal = |req_id| ControlMsg::Error {
+                    create_unaccepted: false,
+                    req_id,
+                    message: REASON.to_string(),
+                    kind: ErrorKind::Internal,
+                };
+                let ControlMsg::BeginUpload {
+                    req_id, channel, ..
+                } = peer.recv().await
+                else {
+                    panic!("expected BeginUpload");
+                };
+                if ending == Ending::RefuseBegin {
+                    peer.send(&refusal(req_id)).await;
+                    return peer;
+                }
+                peer.send(&ControlMsg::UploadStarted { req_id, channel })
+                    .await;
+                assert_eq!(peer.recv_frame().await.body.len(), 4);
+                let aborted = ControlMsg::UploadAborted {
+                    channel,
+                    reason: "the abort's own words".to_string(),
+                };
+                if ending == Ending::AbortBeforeCommit {
+                    peer.send(&aborted).await;
+                    return peer;
+                }
+                if ending == Ending::LoseConnectionBeforeCommit {
+                    lose.send(()).unwrap();
+                    return peer;
+                }
+                let ControlMsg::CommitUpload { req_id, .. } = peer.recv().await else {
+                    panic!("expected CommitUpload");
+                };
+                if ending == Ending::LoseConnectionAfterCommit {
+                    lose.send(()).unwrap();
+                    return peer;
+                }
+                if ending != Ending::RefuseCommit {
+                    peer.send(&aborted).await;
+                }
+                if ending != Ending::AbortDuringCommit {
+                    peer.send(&refusal(req_id)).await;
+                }
+                peer
+            });
+
+            let harness = rest_harness::spliced_helm(client_side).await;
+            let host = rest_harness::local_id(&harness.store).await;
+            let cut = async {
+                if lost.await.is_ok() {
+                    harness.fleet.kill_connection(host);
+                }
+            };
+            let bytes = futures_util::stream::iter([Ok::<_, std::io::Error>(vec![7u8; 4])]);
+            // A body that never ends keeps the helm from committing.
+            let (declared, body) = if before_commit {
+                let unfinished = bytes.chain(futures_util::stream::pending());
+                ("4096", axum::body::Body::from_stream(unfinished))
+            } else {
+                ("4", axum::body::Body::from_stream(bytes))
+            };
+            let request = axum::http::Request::builder()
+                .method("POST")
+                .uri(session_path(&harness, "/api/sessions/sess-1/attachments"))
+                .header("host", "127.0.0.1:7433")
+                .header("content-length", declared)
+                .body(body)
+                .unwrap();
+            let (response, ()) = tokio::join!(
+                tokio::time::timeout(Duration::from_secs(5), harness.router().oneshot(request)),
+                cut
+            );
+            let response = response
+                .unwrap_or_else(|_| panic!("{ending:?} did not end the request"))
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                "{ending:?}: the status must not be what tells them apart"
+            );
+            assert_eq!(
+                response
+                    .headers()
+                    .get("x-farhelm-upload-outcome")
+                    .map(|outcome| outcome.to_str().unwrap()),
+                marked.then_some("definitely-unpublished"),
+                "{ending:?}"
+            );
+            if ending == Ending::AbortThenRefuseCommit {
+                let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    String::from_utf8_lossy(&body),
+                    REASON,
+                    "the commit's error has to win here, or this only repeats AbortDuringCommit"
+                );
+            }
+            let _peer = peer.await.unwrap();
+        }
     }
 
     /// An absent `?filename=` must forward as the empty proposal, never a
