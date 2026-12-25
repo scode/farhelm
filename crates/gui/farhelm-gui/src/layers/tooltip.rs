@@ -15,7 +15,7 @@
 //! A tooltip waits [`HOVER_DELAY`] (the old app's 300 ms) before it shows, through a ticker deadline, and shows at once
 //! when another tooltip is showing or one went away less than that long ago, so a user scanning a row of icons does
 //! not wait at each. A pointer moving inside the control while its help waits starts the wait again ([`hover_moved`]),
-//! so help shows only once the pointer comes to rest. Escape, a press of any mouse button on a control with help
+//! so help shows only once the pointer comes to rest. Escape, a press of any mouse button anywhere in the window
 //! ([`pointer_pressed`]) or a layer opening puts the tooltip away without that grace, as in the old app. After a press
 //! made without moving, the help stays down while the pointer rests on that control, also when a redraw takes the
 //! control's help away and brings it back (`Hovered::pressed`).
@@ -639,12 +639,15 @@ pub fn hover_ended(owner: &Entity<TooltipOwner>, window: &mut Window, cx: &mut A
     });
 }
 
-/// A mouse button went down on a control with help: put the tooltip away, as the old `tooltip.js` did on
+/// A mouse button went down somewhere in the window: put the tooltip away, as the old `tooltip.js` did on
 /// `pointerdown` whatever the button, and make the control under the press (the innermost hovered one with help) the
 /// winner, so that its help stays down while the pointer rests there and its hover lasts (the module NOTE lists when
 /// GPUI ends it): [`settle_hover`] acts only when the winner changes. When what the click does takes the control's help
-/// away and brings it back, [`Hovered::pressed`] keeps it down. Every hovered control's press listener calls this for
-/// the same press; the later calls change nothing.
+/// away and brings it back, [`Hovered::pressed`] keeps it down. Over empty space no control is hovered, and only the
+/// tooltip goes: the help keyboard focus called up there, which a press on nothing would otherwise leave standing.
+///
+/// The focus coordinator's window-wide press listener ([`crate::focus::root`]) is the one caller. It runs in the
+/// capture phase, so a child that stops the press (a text field's input) cannot hide it.
 pub fn pointer_pressed(window: &mut Window, cx: &mut App) {
     let Some(stack) = stack(window, cx) else {
         return;
@@ -798,11 +801,12 @@ impl ByFocus {
 /// A click does not, and nor does a later key press on a control a click focused: only the landing
 /// counts, as the old app scheduled help on `focusin` alone. Focus leaving the stop takes it down ([`ByFocus`]).
 ///
-/// Pointer and focus help share the one tooltip, and the latest wins: focus landing on a control replaces the
-/// pointer's help; the pointer coming onto another control replaces focus help; the pointer leaving leaves focus
-/// help up; and focus landing on the control whose help the pointer shows makes that help focus-owned, so it stays
-/// when the pointer goes, as in the old `tooltip.js`. Escape with no layer open, or a press, puts it away until focus
-/// next lands on a control, the same one included; with a layer open, Escape closes that layer instead.
+/// Pointer and focus help share the one tooltip, and the latest wins: focus landing on a control replaces the pointer's
+/// help; the pointer coming onto another control replaces focus help; the pointer leaving leaves focus help up; and
+/// focus landing on the control whose help the pointer shows makes that help focus-owned, so it stays when the pointer
+/// goes, as in the old `tooltip.js`. Escape with no layer open, or a press anywhere in the window
+/// ([`pointer_pressed`]), puts it away until focus next lands on a control, the same one included; with a layer open,
+/// Escape closes that layer instead.
 ///
 /// It reads focus as each frame renders the control, which a focus move always causes (it refreshes the window), and
 /// only to notice a landing: [`LayerStack::focused`] is the control last seen holding focus, so the next render of it

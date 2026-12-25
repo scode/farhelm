@@ -82215,3 +82215,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   change the exclusion rule. About 60 lines, tests included.
 - Execution: Fixed as decided. Change `kuwrurvqumxt`, bookmark `plan/screen-readers-hear-changes/11-sign-in-waits`,
   [#6670](https://github.com/scode/farhelm/pull/6670/changes).
+
+## focus-help-stays-after-empty-space-press.md
+
+- Outcome: `fix code`
+- Assessment: You move to a control with the keyboard and its help card appears. You then click an empty part of the
+  window, and the card stays there although you have switched to the mouse. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. pointer_pressed (layers/tooltip.rs:622) runs only from controls that have help. The
+  window-wide press listener (focus.rs, about 1040-1052) records the input and click but does not put help away; the
+  only callers that do are layers.rs:1406, layers.rs:1827 and tooltip.rs:634. The module's note of known deviations does
+  not list this. Rules read in full: R-MJM9P, R-QA2VK. Paths under crates/gui/farhelm-gui/src/. Not verified: Confirmed
+  from source, not by running the app. Bucket: `other`. `other` is right: a lingering card, nothing lost. What settles
+  it: R-MJM9P: "Escape with no layer open, or a press, puts focus help away until focus next lands on a control".
+  R-QA2VK: "The focus ring, and the hover help that focus shows, show while the user's latest press in the window was a
+  key rather than a mouse button".
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Put focus help away from the window-wide press listener, with a test that presses empty space.
+  About 50 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
+  `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
+  maintainer.
+- Execution: Fixed as decided. Change `nxzyulou`, bookmark
+  `plan/screen-readers-reach-controls/01-press-ends-focus-help`,
+  [#6651](https://github.com/scode/farhelm/pull/6651/changes).

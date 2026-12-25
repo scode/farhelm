@@ -1324,10 +1324,6 @@ consequences.
   sequence pill gives screen readers an empty status: not the queued templates, the typed word, an unbound key or which
   keys work (`components/sequence_pill.rs:238`; `R-R6TZG`).
 
-- [`focus-help-stays-after-empty-space-press.md`](focus-help-stays-after-empty-space-press.md) — In dialogs that keep
-  focus on an empty-space click, that click leaves the focused control's help card up, though a press should put it away
-  (`layers/tooltip.rs:622`; `R-MJM9P`, `R-QA2VK`).
-
 - [`enter-on-closing-choice-menu-sends-command.md`](enter-on-closing-choice-menu-sends-command.md) — When the agent
   offers a Tab-completed command again, the deferred menu close (`direct_agent/view.rs:9486`) lets Enter over the
   still-shown model choice send that command (`R-51AQN`; `R-XRNS6` may accept it).

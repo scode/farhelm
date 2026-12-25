@@ -394,9 +394,9 @@ impl HoverHelp {
 /// separate surface to keep it from covering its children's.
 ///
 /// Every render hands the layer manager the help as drawn ([`layers::help_drawn`]), so an outer control's help that
-/// shows later is what it says then, not what it said when the pointer arrived. A press of any mouse button on the
-/// control puts its help away while the pointer rests there ([`layers::pointer_pressed`]), in the capture phase so a
-/// child that stops the press (a text field's input) cannot hide it.
+/// shows later is what it says then, not what it said when the pointer arrived. A press needs no listener here: the
+/// window hears every one ([`layers::pointer_pressed`]), and one on the control keeps its help down while the pointer
+/// rests there.
 ///
 /// `help` is `None` while a control that has help at other times has none, such as a transcript line with the pointer on
 /// a link in it. Such a control calls this in every frame rather than only when it has help: GPUI keeps an element's
@@ -466,7 +466,6 @@ pub(crate) fn with_hover_help<'a, E: StatefulInteractiveElement + ParentElement>
                 layers::hover_ended(&owner, window, cx);
             }
         })
-        .capture_any_mouse_down(|_, window, cx| layers::pointer_pressed(window, cx))
         .on_mouse_move(move |_, window, cx| layers::hover_moved(&moved, window, cx))
 }
 
