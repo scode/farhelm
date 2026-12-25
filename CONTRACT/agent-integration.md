@@ -17,8 +17,8 @@ conversations are captured and resumed is the sessions-restart part.
 
 - R-HSP22: Running/waiting/idle detection for raw TUIs is heuristic best-effort screen observation, waiting vs idle
   especially (accepted).
-- R-H041Z: The generic reader reports running on changing text and idle after consecutive unchanged samples, and never
-  reports waiting.
+- R-H041Z: The generic reader reports running on changing text (a resize's redraw aside, R-R1Z4Y) and idle after
+  consecutive unchanged samples, and never reports waiting.
 - R-9PXZ6: Claude Code, Codex and Muse have dedicated readers of busy, at-rest and verified-dialog screens; Antigravity
   (TUI) recognizes only workspace trust (details in detail).
 - R-FN3KM: OMP and Grok use generic activity only; their and Antigravity (TUI)'s approval prompts show running/idle,
@@ -130,28 +130,33 @@ enforced_by: review
 
 ### R-H041Z: The generic reader
 
-Every raw-TUI agent without a dedicated reader uses it, counting changes alone. A directly integrated agent has no
-screen to read: it reports its activity over its protocol (part `direct-agents`).
+Every raw-TUI agent without a dedicated reader uses it, counting changes alone. Text that differs in the first two
+samples after the terminal's size changed is taken for the redraw and starts no work (R-R1Z4Y). A directly integrated
+agent has no screen to read: it reports its activity over its protocol (part `direct-agents`).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::kinds_without_a_dedicated_reader_use_change_counting_alone,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::generic_reading_needs_a_comparison_and_a_full_quiet_streak,
-test:crates/farhelm-supervisor/src/service/status.rs::the_quiet_sample_threshold_decides_running_from_idle_at_both_edges
+test:crates/farhelm-supervisor/src/service/status.rs::the_quiet_sample_threshold_decides_running_from_idle_at_both_edges,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_resize_s_redraw_neither_dates_nor_starts_work_but_the_third_sample_does
 
 ### R-9PXZ6: Dedicated readers
 
 The dedicated readers of Claude Code, Codex and Muse recognize what those agents draw (their busy indicators, their
 input prompt at rest, and verified question and approval dialogs) and answer from that, so an idle agent's own redraws
 read idle. A screen they recognize as carrying no state (a menu the user opened) leaves the previous status in place,
-and a screen they do not recognize at all falls back to the generic reader (R-H041Z). Antigravity (TUI) recognizes the
-workspace trust question and uses generic activity for other screens.
+and a screen they do not recognize at all falls back to the generic reader (R-H041Z), except that one taken for a
+resize's redraw leaves the previous status in place too (R-R1Z4Y). Antigravity (TUI) recognizes the workspace trust
+question and uses generic activity for other screens.
 
 enforced_by: test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::claude_working_line_is_recognized_by_shape,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::codex_composer_is_recognized_by_layout_not_content,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_reader_recognizes_only_a_current_trust_question,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_dialogs_take_precedence_over_work,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::unrecognized_claude_and_codex_screens_fall_back_to_change_counting,
-test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::antigravity_reads_only_the_current_trust_menu, review
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::antigravity_reads_only_the_current_trust_menu,
+test:crates/farhelm-supervisor/src/service/ticker.rs::an_unrecognized_frame_during_a_resize_leaves_an_idle_agent_idle,
+review
 
 ### R-FN3KM: No dedicated reader for OMP and Grok
 

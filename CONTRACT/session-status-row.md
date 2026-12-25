@@ -468,8 +468,9 @@ enforced_by: review
 ### R-2FVZK: Cached status after a supervisor restart
 
 The live terminal keeps its last cached status while the supervisor gathers new screen evidence; the first new screen
-alone does not turn an idle or waiting session into running. A witnessed exit, launch error, changed screen, recognized
-wait, or enough unchanged samples replaces the old answer as soon as it is observed.
+alone does not turn an idle or waiting session into running. A witnessed exit, launch error, changed screen (a resize's
+redraw aside, `crates/farhelm-supervisor/src/service/status`, R-R1Z4Y), recognized wait, or enough unchanged samples
+replaces the old answer as soon as it is observed.
 
 A directly integrated agent has no screen to sample. Its status is what its protocol said, so after a supervisor restart
 the new supervisor restores it from the agent host's last checkpoint and replays the agent's output from the host's
@@ -478,7 +479,8 @@ is reattached.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/status.rs::a_reloaded_live_terminal_waits_for_status_evidence,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart,
-test:crates/farhelm-supervisor/src/service/ticker.rs::the_first_sample_is_not_evidence_and_any_change_resets_the_streak
+test:crates/farhelm-supervisor/src/service/ticker.rs::the_first_sample_is_not_evidence_and_any_change_resets_the_streak,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_resize_s_redraw_does_not_end_the_startup_gap
 
 ### R-A2A3P: Unclassified until new evidence
 

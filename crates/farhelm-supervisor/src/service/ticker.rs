@@ -160,6 +160,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+use terminal_host::protocol::Size;
 use tokio::sync::oneshot;
 use tracing::{debug, error, warn};
 
@@ -277,16 +278,20 @@ fn advanced_activity_stamp(stored: i64, now: i64, quantum: i64) -> Option<i64> {
 /// to date activity and order the session list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Observation {
-    /// Whether the screen differs from this run's previous capture. Only
-    /// change counting reads this; a recognized screen answers for itself.
+    /// Whether the screen differs from this run's previous capture in a way
+    /// that counts as output, which a resize's redraw does not (see
+    /// [`ActivitySample::note_size`]). Only change counting reads this; a
+    /// recognized screen answers for itself.
     pub(crate) changed: bool,
     /// The reading this sample may count as a transition away from: the
     /// previous stored reading of this run, or `None` until a sample has
     /// established a baseline.
     pub(crate) prior: Option<Reading>,
-    /// This sample's reading, or `None` when the reader recognized the
-    /// screen but it says nothing about the agent (a menu the user opened),
-    /// in which case the previous reading stands and nothing transitions.
+    /// This sample's reading, or `None` when it says nothing about the
+    /// agent: the reader recognized a screen that does not tell (a menu the
+    /// user opened), or did not recognize a frame taken for a resize's redraw
+    /// (see [`ActivitySample::note_size`]). The previous reading then stands
+    /// and nothing transitions.
     pub(crate) fresh: Option<Reading>,
 }
 
@@ -346,6 +351,14 @@ impl Observation {
 /// future second sampler; what it buys today is a chokepoint a test can
 /// hold in order to prove that a wedged sampler cannot delay a request.
 pub(crate) const SAMPLING_ADMISSION_PERMITS: usize = 1;
+
+/// How many samples after a change of the terminal's size only set the text
+/// that later samples are compared with (R-R1Z4Y).
+///
+/// Two rather than one, because the sampler reads the text before the size
+/// and the program redraws some time after the resize: the first sample can
+/// still hold the old text, or a redraw that is half done.
+const RESIZE_BASELINE_SAMPLES: u8 = 2;
 
 /// What the sampler last observed on one session's agent terminal.
 ///
@@ -419,11 +432,17 @@ pub(crate) struct ActivitySample {
     /// Only ever incremented by a comparison, so the first sample of a
     /// terminal leaves it at zero: there was nothing to compare against, and
     /// counting that as quiet would start every session's decay one step
-    /// in.
+    /// in. Text that differs as a resize's redraw is skipped: it neither
+    /// adds to the streak nor ends it (see [`ActivitySample::note_size`]).
     pub(crate) unchanged_streak: u64,
     /// The screen text compared with the preceding sample, bounded to
     /// [`SAMPLE_TAIL_BYTES`]. `None` before the first sample.
     pub(crate) comparison: Option<String>,
+    /// The terminal's size at the latest sample, or `None` before the first.
+    size: Option<Size>,
+    /// How many of the coming samples are still a new starting point after a
+    /// size change; see [`ActivitySample::note_size`].
+    resize_baselines: u8,
     /// The latest reading that said something about the agent. Before a
     /// sample arrives the cell has its default. A "can't tell" screen
     /// (`ScreenState::Unknown`) leaves the previous reading in place.
@@ -586,6 +605,28 @@ impl ActivitySample {
             .changed
     }
 
+    /// Note the terminal's size at a sample, before [`Self::observe_screen`]
+    /// folds that sample's text in.
+    ///
+    /// Opening a session or resizing its window rewraps the text on screen
+    /// and makes the program redraw, which looks like output to change
+    /// counting: an idle session would read running, move up the list and
+    /// say that it was active just now. So once the size changed, this
+    /// sample and the next one (`RESIZE_BASELINE_SAMPLES`) only replace the
+    /// text later samples are compared with. Every further change starts that
+    /// over, so nothing counts while a window is being dragged. The cost is
+    /// that work which starts within those samples is noticed about two
+    /// samples later, or not at all when its output also ends within them.
+    ///
+    /// A run's first size is no change: the first sample is a baseline of
+    /// its own.
+    pub(crate) fn note_size(&mut self, size: Size) {
+        if self.size.is_some_and(|last| last != size) {
+            self.resize_baselines = RESIZE_BASELINE_SAMPLES;
+        }
+        self.size = Some(size);
+    }
+
     /// Fold one successful capture through the session's reader: update the
     /// change-counting history, then store what the reader concludes from
     /// the screen, its title, and that history.
@@ -596,7 +637,16 @@ impl ActivitySample {
     /// The startup gap of a reloaded run ends on the first sample that is
     /// fresh evidence: an observed change, a reading from recognized screen
     /// content, or a full quiet streak. A "can't tell" screen is recognized
-    /// but carries no state, so it ends nothing.
+    /// but carries no state, so it ends nothing. Text that differs only as a
+    /// resize's redraw ([`Self::note_size`]) is no observed change and leaves
+    /// the quiet streak where it was, so an idle session stays idle and a
+    /// reloaded one stays provisional. What the reader recognizes on such a
+    /// sample counts as ever, but a frame it does not recognize leaves the
+    /// previous reading in place: an agent recognized as idle can have a short
+    /// quiet streak, from which change counting alone would conclude work. For
+    /// the same reason the streak then starts out full unless that reading was
+    /// working, so that the same frame seen again is no start of work either
+    /// (R-XBHY2).
     pub(crate) fn observe_screen(
         &mut self,
         reader: &dyn ScreenReader,
@@ -604,9 +654,14 @@ impl ActivitySample {
         title: &str,
     ) -> Observation {
         let mut changed = false;
+        let mut redrawn = false;
+        let redraw = self.resize_baselines > 0;
+        self.resize_baselines = self.resize_baselines.saturating_sub(1);
         if self.samples > 0 {
             match self.comparison.as_deref() {
                 Some(previous) if previous == text => self.unchanged_streak += 1,
+                // Taken for the redraw: neither output nor quiet.
+                Some(_) if redraw => redrawn = true,
                 Some(_) => {
                     self.unchanged_streak = 0;
                     changed = true;
@@ -622,7 +677,11 @@ impl ActivitySample {
         self.samples += 1;
         let prior = self.transition_ready.then_some(self.reading);
         let reading = reader.read(self.counts(), &Screen { text, title });
-        let fresh = (reading.state != ScreenState::Unknown).then_some(reading);
+        let tells = reading.state != ScreenState::Unknown && (reading.anchored || !redrawn);
+        let fresh = tells.then_some(reading);
+        if redrawn && !reading.anchored && self.reading.state != ScreenState::Working {
+            self.unchanged_streak = self.unchanged_streak.max(QUIET_SAMPLES_BEFORE_IDLE);
+        }
         if let Some(reading) = fresh {
             self.reading = reading;
             self.transition_ready = true;
@@ -654,6 +713,8 @@ impl ActivitySample {
     ) -> bool {
         // A "can't tell" screen is still one the rules recognized, so it
         // breaks a streak of unrecognized ones just as a readable screen does.
+        // A resize's redraw breaks it too: a frame caught half drawn is no
+        // sign that the vendor's UI changed.
         match observation.fresh {
             Some(reading) if has_screen_rules && !reading.anchored => self.fallback_streak += 1,
             _ => self.fallback_streak = 0,
@@ -1566,6 +1627,10 @@ async fn sample_terminals(
         // forever, every time a shutdown landed on the same entry.
         *cursor = Some(entry.info.id.clone());
         let tail = terminal.screen_tail(SAMPLE_TAIL_BYTES);
+        // Read after the text: a resize that lands between the two is then
+        // noted with this sample, and the redraw still falls within the
+        // samples that `note_size` sets aside.
+        let size = terminal.size();
         // The title is the reader's to ask for: only Codex uses it (its
         // spinner lives there while prose streams).
         let title = if reader.wants_title() {
@@ -1586,6 +1651,7 @@ async fn sample_terminals(
                 activity.observe_trust(entry.info.launch.agent_type(), reader, &tail);
             let permission_changed =
                 trust_changed | activity.observe_permission(entry.info.launch.agent_type(), &tail);
+            activity.note_size(size);
             let observation = activity.observe_screen(reader, &tail, &title);
             let report = activity.note_fallback(&observation, reader.has_screen_rules());
             (observation, report, permission_changed)
@@ -4107,6 +4173,195 @@ mod tests {
         assert!(sample.observe("hello there".to_string()));
         assert_eq!(sample.unchanged_streak, 0);
         assert_eq!(sample.samples, 5);
+    }
+
+    /// A size, for tests that only care whether it changed.
+    fn columns(cols: u16) -> Size {
+        Size { cols, rows: 24 }
+    }
+
+    /// A resize's redraw is not work. An idle session on change counting
+    /// whose text is rewrapped in the two samples from a size change on stays
+    /// idle, its activity is not dated and no work starts, and the quiet
+    /// streak stands. The third differing sample counts as ever, and another
+    /// size change starts the two samples over.
+    ///
+    /// Why it matters: opening a session or resizing its window made an idle
+    /// Grok, Pi or shell session read running, move to the front of its group
+    /// and turn unread (R-R1Z4Y, R-XBHY2). Ignoring more than two samples
+    /// would hide real work instead.
+    #[farhelm_testtrace::test]
+    fn a_resize_s_redraw_neither_dates_nor_starts_work_but_the_third_sample_does() {
+        let reader = reader_for(AgentKind::Generic);
+        let mut sample = ActivitySample::default();
+        let mut observe = |cols: u16, text: &str| {
+            sample.note_size(columns(cols));
+            let observed = sample.observe_screen(reader, text, "");
+            (
+                observed.dates_activity(),
+                observed.starts_work(),
+                sample.reading.state,
+                sample.unchanged_streak,
+            )
+        };
+        for _ in 0..=QUIET_SAMPLES_BEFORE_IDLE {
+            observe(80, "one two three");
+        }
+        let idle = (false, false, ScreenState::Idle, QUIET_SAMPLES_BEFORE_IDLE);
+        assert_eq!(observe(40, "one two\nthree"), idle, "the first sample");
+        assert_eq!(observe(20, "one\ntwo\nthree"), idle, "a dragged window");
+        assert_eq!(
+            observe(20, "one\ntwo\nthree $"),
+            idle,
+            "the second sample after the last change"
+        );
+        assert_eq!(
+            observe(20, "one\ntwo\nthree $ ls"),
+            (true, true, ScreenState::Working, 0),
+            "the third differing sample is output"
+        );
+    }
+
+    /// The sampler applies that to a real terminal: a shell session at rest,
+    /// whose long line is rewrapped when the terminal gets narrower, still
+    /// lists as idle after the next sample and its activity time stands.
+    ///
+    /// Why it matters: this is the case users meet, and it depends on the
+    /// sampler noting each terminal's size before it compares the text, which
+    /// the tests on a bare sample cannot see. The activity quantum is zero so
+    /// that a sample taken for output would show in the time.
+    #[farhelm_testtrace::test]
+    async fn a_resized_terminal_at_rest_stays_idle_and_undated() {
+        let state = StateDir::new();
+        let sup = supervisor_with(
+            &state,
+            SupervisorSeams {
+                activity_quantum: Duration::ZERO,
+                ..SupervisorSeams::default()
+            },
+        )
+        .await;
+        let terminal = spawn_host(&sup, "still", "printf '%060d' 0; sleep 600").await;
+        install_entry_of_kind(&sup, "still", terminal.clone(), AgentKind::Generic).await;
+        let wide = wait_for_terminal_frame(&sup, "still", &"0".repeat(60)).await;
+        let mut cursor = None;
+        let (_stop_tx, mut stop) = oneshot::channel();
+        for _ in 0..=QUIET_SAMPLES_BEFORE_IDLE {
+            sample_pass(&sup, &mut cursor, SAMPLE_TAIL_BUDGET, &mut stop).await;
+        }
+        assert_eq!(classify(&sup, "still").await, SessionStatus::Idle);
+        // Put the time into the past, so that dating it now would show.
+        let before = stamp_of(&sup, "still").await - 1000;
+        let entry = sup.sessions.lock().await.get("still").cloned().unwrap();
+        entry
+            .session
+            .last_activity_at
+            .store(before, Ordering::Relaxed);
+
+        let narrow = Size { cols: 40, rows: 24 };
+        terminal.resize(narrow).expect("resize the terminal");
+        wait_until("the terminal took the new size", || {
+            terminal.size() == narrow
+        })
+        .await;
+        assert_ne!(
+            terminal.screen_tail(SAMPLE_TAIL_BYTES),
+            wide,
+            "fixture premise: the narrower terminal rewraps the line"
+        );
+        sample_pass(&sup, &mut cursor, SAMPLE_TAIL_BUDGET, &mut stop).await;
+        assert_eq!(classify(&sup, "still").await, SessionStatus::Idle);
+        assert_eq!(stamp_of(&sup, "still").await, before);
+    }
+
+    /// A resize silences only change counting: a rewrapped screen that the
+    /// agent's reader recognizes as working dates its activity and starts work
+    /// in the very sample that notes the new size.
+    ///
+    /// Why it matters: such a reading comes from what the screen says, not
+    /// from the text having moved, so setting it aside would hide work that
+    /// Farhelm can see (R-R1Z4Y).
+    #[farhelm_testtrace::test]
+    fn a_recognized_working_screen_counts_during_a_resize() {
+        let reader = reader_for(AgentKind::Codex);
+        let idle = "output\n› Ask Codex to do anything\n  status line\n  ? for shortcuts";
+        let mut sample = ActivitySample::default();
+        sample.note_size(columns(80));
+        sample.observe_screen(reader, idle, "codex");
+        assert_eq!(sample.reading.state, ScreenState::Idle, "fixture premise");
+        sample.note_size(columns(40));
+        let rewrapped = "out\nput\n› Ask Codex to do anything\n  status line\n  ? for shortcuts";
+        let observed = sample.observe_screen(reader, rewrapped, "⠋ task | codex");
+        assert!(observed.dates_activity() && observed.starts_work());
+    }
+
+    /// A redraw frame that the agent's own reader does not recognize leaves
+    /// an idle agent idle, dates nothing and starts no work, although the
+    /// agent's screen moved just before; the same kind of frame outside a
+    /// resize falls back to change counting and reads working.
+    ///
+    /// Why it matters: Claude, Codex and Muse are recognized as idle at once,
+    /// also with a quiet streak of zero, from which change counting concludes
+    /// work. A frame caught half drawn during a resize would then move the
+    /// session to the front of its group (R-R1Z4Y).
+    #[farhelm_testtrace::test]
+    fn an_unrecognized_frame_during_a_resize_leaves_an_idle_agent_idle() {
+        let reader = reader_for(AgentKind::Codex);
+        let mut sample = ActivitySample::default();
+        sample.note_size(columns(80));
+        for draft in ["Ask Codex to do anything", "edited draft"] {
+            let idle = format!("output\n› {draft}\n  status line\n  ? for shortcuts");
+            sample.observe_screen(reader, &idle, "codex");
+        }
+        assert_eq!(
+            (
+                sample.reading.state,
+                sample.reading.anchored,
+                sample.unchanged_streak
+            ),
+            (ScreenState::Idle, true, 0),
+            "fixture premise: recognized idle, with no quiet streak"
+        );
+        sample.note_size(columns(40));
+        let torn = sample.observe_screen(reader, "output", "codex");
+        assert!(!torn.dates_activity() && !torn.starts_work());
+        assert_eq!(sample.reading.state, ScreenState::Idle);
+        let again = sample.observe_screen(reader, "output", "codex");
+        assert!(
+            !again.dates_activity() && !again.starts_work(),
+            "the frame did not change, so nothing was output"
+        );
+        assert_eq!(sample.reading.state, ScreenState::Idle);
+
+        let output = sample.observe_screen(reader, "output 3", "codex");
+        assert!(
+            output.dates_activity() && output.starts_work(),
+            "the premise: this reader does not recognize such a frame"
+        );
+    }
+
+    /// After a supervisor restart, the redraw that a reattaching window's
+    /// size causes does not end the time in which a session's status is not
+    /// known, and quiet samples then end it as idle.
+    ///
+    /// Why it matters: the app reattaches and resizes right after a restart.
+    /// Ending that time on the redraw would show an idle session as running,
+    /// where the list should keep the status it last had (R-GPJJR).
+    #[farhelm_testtrace::test]
+    fn a_resize_s_redraw_does_not_end_the_startup_gap() {
+        let activity = ActivitySample::reloaded();
+        let mut sample = activity.lock().expect("activity mutex");
+        sample.note_size(columns(80));
+        sample.observe("one two three".to_string());
+        sample.note_size(columns(40));
+        assert!(!sample.observe("one two\nthree".to_string()));
+        assert!(sample.startup_provisional, "a rewrap is not evidence");
+        for _ in 0..QUIET_SAMPLES_BEFORE_IDLE {
+            sample.note_size(columns(40));
+            sample.observe("one two\nthree".to_string());
+        }
+        assert!(!sample.startup_provisional);
+        assert_eq!(sample.reading.state, ScreenState::Idle);
     }
 
     /// Codex composer redraws and draft edits change the screen but read

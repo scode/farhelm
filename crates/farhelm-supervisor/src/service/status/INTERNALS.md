@@ -9,8 +9,8 @@ the activity throttle and its fleet-wide flush, the work-start write, and the st
 **Sampling**
 
 - R-RBBZQ: Status classification reads sample counts, never `last_activity_at`.
-- R-523YG: Unrecognized screens fall back to generic reading; after consecutive misses, log likely rule drift once per
-  run without screen content.
+- R-523YG: Unrecognized screens fall back to generic reading (a resize's redraw aside, R-R1Z4Y); after consecutive
+  misses, log likely rule drift once per run without screen content.
 - R-NF1HM: Sampling also runs the launch harness's permission-footer reader independently of activity kind.
 
 **Activity throttle**
@@ -63,8 +63,9 @@ review
 ### R-523YG: Drift is logged once
 
 Beyond R-9PXZ6 (an unrecognized screen falls back to the generic reader): a screen with none of the reader's anchors
-falls back for that sample only. After a few such samples in a row, so that a half-drawn startup frame does not count,
-the supervisor logs it once per run, without screen content, as likely rule drift.
+falls back for that sample only. One taken for a resize's redraw keeps the previous reading instead (R-XBHY2) and starts
+the count below over. After a few such samples in a row, so that a half-drawn startup frame does not count, the
+supervisor logs it once per run, without screen content, as likely rule drift.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/ticker.rs::fallback_is_logged_once_after_a_streak_of_unrecognized_samples,

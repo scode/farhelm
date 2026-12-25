@@ -4,6 +4,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Last activity
 
+- 2026-12-24 (R-R1Z4Y, R-XBHY2, R-GPJJR, R-523YG, R-9PXZ6): text that differs in the first two samples after a
+  terminal's size changed is no longer output. Until then change counting took a resize's redraw for work, so opening or
+  resizing an idle session made it read running, moved it up the list and could turn it unread. A frame that the agent's
+  own reader does not recognize then keeps the previous reading: falling back to change counting would call an idle
+  agent running again. Source: triage outcome `viewer-resize-counts-as-agent-activity.md`, plan
+  `status-follows-the-agent`.
 - undated (R-XK4BD, R-3YG7J): before activity advances were held for the once-per-quantum flush, the reloaded stamp
   could trail the last observed activity by up to about one quantum; holding added one more; source: I0436.12.
 

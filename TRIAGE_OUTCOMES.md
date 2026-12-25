@@ -11638,30 +11638,6 @@
   downtime still becomes unread. About 90 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/status-follows-the-agent.md`
 
-## viewer-resize-counts-as-agent-activity.md
-
-- Outcome: `fix code`
-- Assessment: You open an idle session, or resize the window it is in. For agents such as Grok, Pi, Goose or Cursor, and
-  for plain shells, Farhelm takes the redrawn text for new work. The session shows as running for a moment, moves to the
-  front of its group, says it was active just now, and after a quick look can even turn unread. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. observe_screen
-  (crates/farhelm-supervisor/src/service/ticker.rs, about 600) compares only the visible text, with no record of the
-  terminal's size. Attaching and resizing both change the size (service/handlers.rs:2150, 2352), which rewraps the text.
-  The generic reader (agent_kind/screen_reader.rs, about 452) then reports work, and starts_work and dates_activity
-  (ticker.rs:305-338) move the session's order and its last-active time. The app sends a seen mark on leaving only for a
-  running row (leave_due in farhelm-gui session_list/selection.rs), so a quick look can leave the row unread. R-4WQD3
-  says what an idle agent redraws on its own does not count; R-8TS0Q orders by the start of work. Not verified: Not run.
-  Nothing happens when the size is unchanged, or when a short screen neither wraps nor scrolls, so how often people meet
-  it is my estimate. The age and unread effects also need the last activity to be at least a minute old. Bucket:
-  `other`. `other` is defensible since nothing is lost, but this is the finding in the batch that users are most likely
-  to meet; `high` would also be reasonable.
-- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
-  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
-  `fix code`.
-- Completion criteria: Remember the terminal's size along with the compared text, and treat the first sample or two
-  after a size change as a new starting point, not as output. About 65 lines, tests included.
-- Execution: planned in `plans/queue/status-follows-the-agent.md`
-
 ## oversized-report-test-ignores-size-limit.md
 
 - Outcome: `fix code`
