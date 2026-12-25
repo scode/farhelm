@@ -2127,7 +2127,8 @@ async fn the_build_route_refuses_what_it_cannot_build_and_joins_a_running_build(
 
 /// Spec: a delete that arrives while a first build's create has reached
 /// Tensorlake but not answered waits for the create to be answered and
-/// recorded, then terminates that builder; the row can then be deleted.
+/// recorded, making no call of its own until then, then terminates that
+/// builder; the row can then be deleted.
 ///
 /// Why: a create dropped mid-flight can still make a sandbox, and on a
 /// first build nothing else records it; deleting the recipe then would
@@ -2143,8 +2144,9 @@ async fn a_delete_during_a_create_waits_for_its_answer_and_cleans_up() {
         .wait_for(|committed| *committed)
         .await
         .unwrap();
+    let before = f.api.ops();
     let builds = Arc::clone(&f.builds);
-    let delete = tokio::spawn(async move { builds.clean_for_delete(RECIPE).await.map(drop) });
+    let mut delete = tokio::spawn(async move { builds.clean_for_delete(RECIPE).await.map(drop) });
     // The delete publishes its cancellation before it waits for the build;
     // the create stays held throughout, which is the boundary under test.
     let mut cancel = f
@@ -2167,7 +2169,15 @@ async fn a_delete_during_a_create_waits_for_its_answer_and_cleans_up() {
         *f.api.hold_create.borrow(),
         f.builds.is_building(RECIPE),
     );
-    assert!(!delete.is_finished(), "the delete waits for the create");
+    // The paused clock moves only once nothing else can run, so this expires
+    // when the delete has gone as far as it can.
+    tokio::time::timeout(Duration::from_secs(5), &mut delete)
+        .await
+        .expect_err("the delete waits for the create");
+    assert_eq!(f.api.ops(), before, "the delete must not act yet");
+    let state = f.state().await;
+    assert!(state.pending_create_at.is_some(), "{state:?}");
+    assert_eq!(state.builder_sandbox_id, None);
     f.api.hold_create.send_replace(false);
     delete.await.unwrap().expect("the cleanup succeeds");
     let [builder] = &f.builder_ids()[..] else {

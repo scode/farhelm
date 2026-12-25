@@ -5090,24 +5090,6 @@
   included. The rule states the behavior.
 - Execution: planned in `plans/queue/replies-match-session-changes.md`
 
-## recipe-delete-create-wait-test-cannot-fail.md
-
-- Outcome: `fix code`
-- Assessment: Deleting a recipe should wait for a sandbox that is still being created, so nothing billed is left behind.
-  The test checks too early and would pass even if deletion did not wait. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. crates/farhelm-helm/src/tensorlake/prepared_tests.rs, about 561-612: the test
-  asserts that the deletion is unfinished right at the cancel signal, before it could have finished either way. The fake
-  has already committed the sandbox and the pending mark is stored, so recovery by name satisfies the remaining checks.
-  R-301NF names this test. Not verified: Concluded from reading; I did not break the code and run the test. Bucket:
-  `other`. Other fits.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Let the deletion run as far as it can while the create is held, then assert that it is unfinished
-  and has made no further calls. About 15 lines, tests included.
-- Execution: planned in `plans/queue/tests-helm-store.md`
-
 ## terminal-host-spec-read-limit-off-by-one.md
 
 - Outcome: `fix spec`
