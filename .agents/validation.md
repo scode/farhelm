@@ -1077,8 +1077,9 @@ systemd or SSH substrate ran.
   `~/Applications/Farhelm.app` changes, and no service manager runs. Every invocation uses `env -i` with an explicit
   environment, never the harness process's own. Refused `/latest` cases attribute requests by their scenario's origin
   path and report unexpected request lines, so delayed requests from another fixture cannot silently become this
-  install's request count. The forwarder fixture checks custom callbacks for busy and successful version claims. The
-  suite parses the installed microphone usage description on fresh install and after updating an app without one.
+  install's request count. The forwarder fixture checks custom callbacks for busy and successful version claims, and
+  agent hooks when no version can be chosen or claimed. The suite parses the installed microphone usage description on
+  fresh install and after updating an app without one.
 - `python3 scripts/record-test-run.py --kind development --selection 'installed uninstall acceptance' --concurrency 'one fixture at a time' -- python3 scripts/test-uninstall.py --binary target/debug/farhelm --installer scripts/install.sh`
   — macOS-only, after building the CLI: runs the actual installer and installed uninstaller against private fixture
   homes and release archives. Covers updates, legacy upgrade-floor refusal with the old installation preserved,
@@ -1413,44 +1414,42 @@ systemd or SSH substrate ran.
   stops the run only after that; and a failed `df` removes nothing. The fixture allows the full Stop grace period, so it
   takes about a minute. Using the harness is described in `.agents/test-worker.md`.
 - `python3 scripts/record-test-run.py --kind development --selection 'portable brick-test harness' --concurrency 'one unittest process' -- python3 -B -m unittest discover -s releasing/mac-vm-test -p 'test_*.py' -v`
-  — validates owned Tart lifecycle, parallel boot and shutdown,
-  per-guest inference forwarding, signed-out Codex configuration and relay teardown,
-  quiet inventory checks, ASIF startup probe ordering,
-  signed-input planning, shared guest update selection, Rust/Python upgrade-floor agreement and fixed-floor baseline
-  selection, guest execution, model selection shared with Farhelm-launched Codex sessions, native-runtime attestation,
-  fixed command operations, durable handoffs, compiled checkpoint contracts, fresh-versus-update installer entrypoints,
-  fixed command-only execution and provenance, bounded pre-action provider recovery within the effective checkpoint
-  budget with retained failures and no uncertain-action replay, bounded read-only readiness deferrals and
-  evidence-checked retries of legacy pre-action sampling failures, retained unavailable-fixture retries excluding
-  product failures and feedback, retryable P0 outcomes that preserve independent and legacy skips, structured native
-  actions, native restart readiness after manual installation, durable completed-update evidence without transient
-  progress images, exact native update-channel readouts without mandatory tooltip images, normal Finder readiness with
-  verified menu dismissal, conditional product confirmations, terminal-host-only old-session survival and Restart,
-  automatic remote upgrade with continuity bound to the pre-relaunch receipt, attempt-local exports on deferral, and
-  reopen continuity bound to a witnessed quit and fresh app process across guest, import and saved verdict checks,
-  remote menu Remove/re-add and Uninstall sequencing, independent resource-preservation/removal receipts, restart
-  process handoffs, calibrated window gesture traces, bonus ordering with gestures after independent coverage, failure
-  gates and evidence import with fictional fixtures, including the P0/P1/P2 tier order, scoped signed-announcement
-  launch and cleanup of a prepared untested Mac pair after scope narrows, announcement publication absence independent
-  of feedback, chain fences with recorded skips and stop scopes, independent P0 pairs, the three-stable historical
-  upgrade cap, a prerelease plan without an updater pair, stable discovery failure, explicit scope restoration with
-  feedback consent, refusal to continue runs planned under the earlier layout, and remote launcher visibility guidance.
-  Formal Skydive tests cover restored guest windows, Uninstall notice guidance, absolute guest helper paths, operator
-  window limits, foreground owner handoff, progress reports, settled window samples at every marker, historical
-  selection, disk reservations, supervision intervals, supervised headless startup, parallel guest downloads, host
-  timing, assignment counts by scope and release kind, old and new session identities, retained evidence, consent,
-  interrupted imports, owner loss and the cleanup fence while a reply is outstanding. The operator trial tests use
-  fictional guests to check bounded sampling, redaction, whole-pair assignments, ordered guest commands, one
-  consolidated reply, independent results, failed exports and retained disks. Use a substrate that permits process-group
-  inspection. Linux continuity cases skip on macOS. These tests prove harness contracts, not native GUI behavior or a
-  release pass. Actual native fixture probes and release checks retain their own private evidence. The guest-only Swift
-  geometry helper needs separate SDK type-check and read-only runtime validation in an owned disposable guest; the
-  portable suite does not exercise that OS API. It also checks retained permission blocks and failure claims, release of
-  fixtures with intact scoped evidence, a seeded Linux menu-test baseline, and Skydive reconnect guidance during
-  automatic Linux updates. Formal panel tests cover assignment binding, explicit fallback, interruption and trigger
-  counts. Assignment tests check deliberate center presses on the command and recovery buttons. Monitor tests check that
-  warming the panel's Swift imports starts no UI and stops with the monitor. On macOS type-check each guest Swift file
-  separately with `swiftc -typecheck` and run
+  — validates owned Tart lifecycle, parallel boot and shutdown, per-guest inference forwarding, signed-out Codex
+  configuration and relay teardown, quiet inventory checks, ASIF startup probe ordering, signed-input planning, shared
+  guest update selection, Rust/Python upgrade-floor agreement and fixed-floor baseline selection, guest execution, model
+  selection shared with Farhelm-launched Codex sessions, native-runtime attestation, fixed command operations, durable
+  handoffs, compiled checkpoint contracts, fresh-versus-update installer entrypoints, fixed command-only execution and
+  provenance, bounded pre-action provider recovery within the effective checkpoint budget with retained failures and no
+  uncertain-action replay, bounded read-only readiness deferrals and evidence-checked retries of legacy pre-action
+  sampling failures, retained unavailable-fixture retries excluding product failures and feedback, retryable P0 outcomes
+  that preserve independent and legacy skips, structured native actions, native restart readiness after manual
+  installation, durable completed-update evidence without transient progress images, exact native update-channel
+  readouts without mandatory tooltip images, normal Finder readiness with verified menu dismissal, conditional product
+  confirmations, terminal-host-only old-session survival and Restart, automatic remote upgrade with continuity bound to
+  the pre-relaunch receipt, attempt-local exports on deferral, and reopen continuity bound to a witnessed quit and fresh
+  app process across guest, import and saved verdict checks, remote menu Remove/re-add and Uninstall sequencing,
+  independent resource-preservation/removal receipts, restart process handoffs, calibrated window gesture traces, bonus
+  ordering with gestures after independent coverage, failure gates and evidence import with fictional fixtures,
+  including the P0/P1/P2 tier order, scoped signed-announcement launch and cleanup of a prepared untested Mac pair after
+  scope narrows, announcement publication absence independent of feedback, chain fences with recorded skips and stop
+  scopes, independent P0 pairs, the three-stable historical upgrade cap, a prerelease plan without an updater pair,
+  stable discovery failure, explicit scope restoration with feedback consent, refusal to continue runs planned under the
+  earlier layout, and remote launcher visibility guidance. Formal Skydive tests cover restored guest windows, Uninstall
+  notice guidance, absolute guest helper paths, operator window limits, foreground owner handoff, progress reports,
+  settled window samples at every marker, historical selection, disk reservations, supervision intervals, supervised
+  headless startup, parallel guest downloads, host timing, assignment counts by scope and release kind, old and new
+  session identities, retained evidence, consent, interrupted imports, owner loss and the cleanup fence while a reply is
+  outstanding. The operator trial tests use fictional guests to check bounded sampling, redaction, whole-pair
+  assignments, ordered guest commands, one consolidated reply, independent results, failed exports and retained disks.
+  Use a substrate that permits process-group inspection. Linux continuity cases skip on macOS. These tests prove harness
+  contracts, not native GUI behavior or a release pass. Actual native fixture probes and release checks retain their own
+  private evidence. The guest-only Swift geometry helper needs separate SDK type-check and read-only runtime validation
+  in an owned disposable guest; the portable suite does not exercise that OS API. It also checks retained permission
+  blocks and failure claims, release of fixtures with intact scoped evidence, a seeded Linux menu-test baseline, and
+  Skydive reconnect guidance during automatic Linux updates. Formal panel tests cover assignment binding, explicit
+  fallback, interruption and trigger counts. Assignment tests check deliberate center presses on the command and
+  recovery buttons. Monitor tests check that warming the panel's Swift imports starts no UI and stops with the monitor.
+  On macOS type-check each guest Swift file separately with `swiftc -typecheck` and run
   `/usr/bin/swift -D CHECK_INPUT releasing/mac-vm-test/skydive_control.swift` through the recorder. The latter exercises
   click ordering and distinguishes filtered clicks from stale events without opening a window. Only a supervised guest
   run can verify focus behavior. Native bridge tests check MCP metadata and input responses through both the Restart

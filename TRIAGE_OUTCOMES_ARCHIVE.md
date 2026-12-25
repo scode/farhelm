@@ -71953,3 +71953,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   rule states the behavior.
 - Execution: Fixed as decided. Change `toyzlwku`, bookmark `plan/host-uninstall-is-complete/03-name-agent-hooks`,
   [#6387](https://github.com/scode/farhelm/pull/6387/changes).
+
+## mac-hook-prints-error-during-uninstall.md
+
+- Outcome: `fix spec+code`
+- Assessment: You uninstall Farhelm on a Mac while an agent is still running. The agent's connection to Farhelm fails
+  with an error that may appear in the agent's own screen, although Farhelm promises to stay quiet there. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. scripts/install.sh: the installed forwarder keeps
+  only the custom agents' conversation report quiet. Any other call, agent hooks included, prints 'could not start
+  version … it is being updated or uninstalled' after three attempts and exits 127. The program's own quiet refusal for
+  hooks (main.rs:1812-1890) is never reached through the forwarder. R-6XA7Y wants hooks to refuse 'silently and with
+  status 0' and R-Z9T8Q keeps diagnostics out of the user's session, but R-7340V says the forwarder 'prints one line and
+  exits 127', and R-YMYVG and R-V7BFG except only the custom reporter. The test in version_lock_forwarder.rs runs the
+  program directly. R-3A4GF tells the user to stop sessions before uninstalling. Not verified: How each agent displays a
+  hook that exits with 127. Bucket: `other`. The bucket fits: rare, brief, no loss, and the user was told to stop
+  sessions first.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix spec+code`. Rules to change: R-7340V, R-YMYVG, R-V7BFG.
+- Completion criteria: Make the forwarder quiet for agent hooks as well, including the empty answer Antigravity expects,
+  with a forwarder test and matching rule text. Alternative: state in the rules that the forwarder may print during an
+  uninstall. About 40 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `pmvxuqps`, bookmark `plan/host-uninstall-is-complete/04-quiet-hooks`,
+  [#6388](https://github.com/scode/farhelm/pull/6388/changes).

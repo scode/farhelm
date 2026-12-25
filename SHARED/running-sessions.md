@@ -1,6 +1,6 @@
 +++
 participants = ["crates/farhelm","crates/farhelm/src/agent","crates/farhelm/src/hook","crates/farhelm/src/uninstall","packaging/installer","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/direct_agent","crates/terminal-host","crates/agent-host","crates/farhelm-terminal-emulator","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/provisioning","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/store","crates/farhelm-desktop","packaging"]
-parts = ["sessions-restart","durability-and-upgrades","agent-integration","agent-cli-core","terminal-core","harness-goose","harness-pi","harness-omp","agent-cli-launch","harness-cursor","harness-grok","direct-agents"]
+parts = ["sessions-restart","durability-and-upgrades","agent-integration","agent-cli-core","terminal-core","harness-goose","harness-pi","harness-omp","agent-cli-launch","harness-cursor","harness-grok","harness-antigravity","direct-agents"]
 +++
 
 # What running sessions hold across versions
@@ -36,7 +36,8 @@ binds any change to the host or to code that starts or talks to one. The agent h
   maintainer, not a cleanup.
 - R-V7BFG: Any wrapper between a session and its target binary `exec`s the binary directly with arguments, environment
   (apart from R-YMYVG), standard streams, and exit status unchanged (silent on success; custom conversation reporters
-  stay silent and exit 0 even on launcher failure; detail).
+  stay silent and exit 0 even on launcher failure, and an agent hook for which the launcher cannot choose or claim a
+  version shows no error and exits 0; detail).
 - R-6TQQR: Reviewers check every change touching the session surface against this file.
 
 **Decided exceptions**
@@ -159,11 +160,15 @@ also passes stdin, stdout, stderr and exit status through unchanged and prints n
 Exception: a custom agent's conversation reporter promises to stay silent and exit successfully even when it cannot
 write a report (R-6GZAH), and a launcher in front of it keeps that promise for its own failures too. The Mac forwarder
 (R-YMYVG) discards the reporter's output and exits 0 even when the forwarder itself fails before reaching the binary.
+Agent hooks promise the same (R-EM332, R-Z9T8Q): when the forwarder cannot choose or claim a version, it shows no error
+and exits 0, and gives Antigravity the empty answer it expects (R-F9NYV).
 
 Why: hook attribution walks the reporter's process ancestry to the session's agent terminal's root process, and an extra
 process in that chain is an unclassified intermediary that gets the report refused.
 
-enforced_by: check:scripts/test-install-sh.sh, review
+enforced_by: check:scripts/test-install-sh.sh,
+test:crates/farhelm/tests/version_lock_forwarder.rs::the_forwarder_keeps_agent_hooks_quiet_during_an_exclusive_version_hold,
+test:crates/farhelm/src/main.rs::the_forwarders_answer_for_every_hook_is_the_hooks_own, review
 
 ### R-6TQQR: Changes to the surface are reviewed against it
 

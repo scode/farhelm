@@ -1350,6 +1350,53 @@ check "forwarder (report-conversation --id --help): stays quiet" \
 check "forwarder (report-conversation --help --id conv): stays quiet" \
   [ -z "$(forward "$FWD" custom-agent report-conversation --help --id conv 2>&1)" ]
 
+# An agent hook runs on the agent's terminal, which would show the forwarder's line or its status as a hook error, so a
+# hook for which no version can be chosen or claimed exits 0 without a word (R-YMYVG). Antigravity still gets the empty
+# answer it expects from every hook. The record that cannot be opened stands for one that goes between the forwarder's
+# test for it and its read: only the shell itself reports that, so an ordinary command must print the forwarder's line
+# and nothing else.
+FWD_INSTALLED="$FWD_APP/Contents/Versions/installed"
+for state in busy missing unreadable; do
+  FWD_HELPER_EXIT=0
+  case $state in
+    busy) FWD_HELPER_EXIT=75 ;;
+    missing) mv "$FWD_INSTALLED" "$FWD_INSTALLED.away" ;;
+    unreadable) chmod 000 "$FWD_INSTALLED" ;;
+  esac
+  if [ "$state" = unreadable ] && [ -r "$FWD_INSTALLED" ]; then
+    # Root opens any file, so the case cannot be built. The harness normally runs as an ordinary user.
+    echo "SKIPPED: forwarder hooks with an unreadable Installed record (running as root)"
+    chmod 644 "$FWD_INSTALLED"
+    continue
+  fi
+  set +e
+  FWD_CLAUDE=$(forward HELPER_EXIT="$FWD_HELPER_EXIT" "$FWD" internal hook --vendor claude --announce 2>&1)
+  FWD_CLAUDE_RC=$?
+  FWD_GOOSE=$(forward HELPER_EXIT="$FWD_HELPER_EXIT" "$FWD" internal goose-hook 2>&1)
+  FWD_GOOSE_RC=$?
+  FWD_ANTIGRAVITY=$(forward HELPER_EXIT="$FWD_HELPER_EXIT" "$FWD" internal hook --vendor antigravity --announce 2>&1)
+  FWD_ANTIGRAVITY_RC=$?
+  FWD_OTHER=$(forward HELPER_EXIT="$FWD_HELPER_EXIT" "$FWD" internal stdio 2>&1 >/dev/null)
+  FWD_OTHER_RC=$?
+  set -e
+  case $state in
+    missing) mv "$FWD_INSTALLED.away" "$FWD_INSTALLED" ;;
+    unreadable) chmod 644 "$FWD_INSTALLED" ;;
+  esac
+  check "forwarder ($state, Claude hook): exits 0 in silence" [ "$FWD_CLAUDE_RC:$FWD_CLAUDE" = "0:" ]
+  check "forwarder ($state, Goose hook): exits 0 in silence" [ "$FWD_GOOSE_RC:$FWD_GOOSE" = "0:" ]
+  check "forwarder ($state, Antigravity hook): exits 0 with only the empty answer" \
+    [ "$FWD_ANTIGRAVITY_RC:$FWD_ANTIGRAVITY" = "0:{}" ]
+  check "forwarder ($state, another command): still fails" [ "$FWD_OTHER_RC" -eq 127 ]
+  check "forwarder ($state, another command): prints only its own line" \
+    [ "$(printf '%s\n' "$FWD_OTHER" | grep -c '')" -eq 1 ]
+  # Compared at the start of the line: the shell's own error has the forwarder's path before "farhelm: ".
+  check "forwarder ($state, another command): the line is the forwarder's" \
+    [ "${FWD_OTHER#farhelm: }" != "$FWD_OTHER" ]
+done
+check "forwarder (a hook that starts): keeps its output and arguments" \
+  contains "$(forward "$FWD" internal hook --vendor antigravity)" "arg [antigravity]"
+
 # A Running record that names a version which is gone means the supervisor
 # that wrote it is not running any more, so the forwarder uses the Installed
 # version rather than failing.

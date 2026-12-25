@@ -43,6 +43,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 - 2026-12-24 (R-H041Z, R-T1YQK, R-2FVZK): the maintainer approved the wording under which a resize's redraw is not work
   for sessions read by counting changes, plain shells included. R-2FVZK follows from it. Source: triage outcome
   `viewer-resize-counts-as-agent-activity.md`, plan `status-follows-the-agent`.
+- 2026-12-24 (R-V7BFG, R-YMYVG): the 2026-12-08 exception that keeps a custom agent's conversation reporter quiet
+  through the Mac forwarder now also covers agent hooks, and R-7340V and R-N2MA1 follow. The rules for hooks already
+  promised silence, but the forwarder's error reached the agent's terminal while Farhelm was being uninstalled. The
+  alternative was to let the rules say that the forwarder may print then. Source: triage outcome
+  `mac-hook-prints-error-during-uninstall.md`, planning of `host-uninstall-is-complete`.
 - 2026-12-24 (R-S2GM6, R-D9RM5): both uninstalls name the hook files Farhelm set up for Grok and Antigravity, with how
   to delete them, and don't delete them. That is the smallest variant the triage outcome offered, and another Farhelm of
   the same user may have written the files. The maintainer accepted that a Grok hook file under a custom `GROK_HOME`

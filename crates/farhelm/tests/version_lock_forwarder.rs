@@ -125,6 +125,24 @@ fn read_line_by(
     }
 }
 
+/// Read everything from `reader` on a helper thread, waiting at most until
+/// `deadline`. A process that was left holding the pipe fails the test here
+/// instead of hanging it.
+fn read_all_by(mut reader: impl Read + Send + 'static, deadline: Instant, what: &str) -> String {
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        let read = reader.read_to_string(&mut text);
+        let _ = send.send(read.map(|_| text));
+    });
+    let timeout = deadline.saturating_duration_since(Instant::now());
+    match receive.recv_timeout(timeout) {
+        Ok(Ok(text)) => text,
+        Ok(Err(error)) => panic!("{what}: reading failed: {error}"),
+        Err(_) => panic!("{what}: no end of input before the deadline"),
+    }
+}
+
 /// The real helper's claim outlives the helper process. The test opens the
 /// version's program, hands the helper a copy of that descriptor (as the
 /// forwarder does with descriptor 8), and lets the helper exit; the lock the
@@ -291,6 +309,100 @@ fn the_forwarder_keeps_a_custom_report_quiet_during_an_exclusive_version_hold() 
     assert!(
         version_is_held(&program),
         "the exclusive hold outlives the callback"
+    );
+}
+
+/// What one call through the forwarder left behind once it ended.
+struct Ended {
+    status: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+/// Run the forwarder with `args` and an empty standard input, and collect all it prints. Bounded like every wait here:
+/// each call spends the version lock's five-second wait up to three times while the version is held.
+fn run_through(forwarder: &Path, args: &[&str]) -> Ended {
+    let mut child = ChildGuard(
+        Command::new(forwarder)
+            .args(args)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start the forwarder"),
+    );
+    let stdout = child.0.stdout.take().expect("stdout");
+    let stderr = child.0.stderr.take().expect("stderr");
+    let what = args.join(" ");
+    let deadline = Instant::now() + DEADLINE;
+    let status = child.wait_until(deadline, &what).code();
+    // Everything these calls print fits a pipe, so reading after the exit
+    // cannot have blocked them.
+    Ended {
+        status,
+        stdout: read_all_by(stdout, deadline, &what),
+        stderr: read_all_by(stderr, deadline, &what),
+    }
+}
+
+/// While an update or uninstall holds the version, an agent hook through the
+/// forwarder ends with status 0 and no error, and Antigravity's still gives
+/// the empty JSON answer that agent expects from every hook. An ordinary
+/// command keeps the forwarder's line and status 127 (R-YMYVG, R-7340V).
+///
+/// Why: sessions name the forwarder in their hook commands, so the hook's
+/// own silent refusal never runs here. The forwarder's line or a status of
+/// 127 would show up in the agent's terminal as a hook error.
+#[farhelm_testtrace::test]
+fn the_forwarder_keeps_agent_hooks_quiet_during_an_exclusive_version_hold() {
+    let root = farhelm_teststate::tempdir().expect("isolated root");
+    let (forwarder, program) = fake_bundle(root.path());
+    let deleter = File::open(&program).expect("open the fixture version");
+    deleter.try_lock().expect("hold the version exclusively");
+
+    // The three calls wait out the same lock, so they run side by side.
+    let (claude, antigravity, ordinary) = std::thread::scope(|scope| {
+        let claude = scope.spawn(|| {
+            run_through(
+                &forwarder,
+                &["internal", "hook", "--vendor", "claude", "--announce"],
+            )
+        });
+        let antigravity = scope.spawn(|| {
+            run_through(
+                &forwarder,
+                &["internal", "hook", "--vendor", "antigravity", "--announce"],
+            )
+        });
+        let ordinary = scope.spawn(|| run_through(&forwarder, &["internal", "stdio"]));
+        (
+            claude.join().expect("the Claude hook"),
+            antigravity.join().expect("the Antigravity hook"),
+            ordinary.join().expect("the ordinary command"),
+        )
+    });
+    assert!(
+        version_is_held(&program),
+        "the exclusive hold outlives every call"
+    );
+
+    assert_eq!(claude.status, Some(0), "a hook never fails the agent");
+    assert_eq!(claude.stdout, "", "Claude expects no answer");
+    assert_eq!(claude.stderr, "", "no error reaches the agent's terminal");
+
+    assert_eq!(antigravity.status, Some(0));
+    assert_eq!(antigravity.stdout, "{}\n", "the empty answer, exactly");
+    assert_eq!(antigravity.stderr, "");
+
+    assert_eq!(ordinary.status, Some(127));
+    assert_eq!(ordinary.stdout, "");
+    assert_eq!(
+        ordinary.stderr,
+        "farhelm: could not start version 1.2.3 of Farhelm; it is being updated or uninstalled. Run the command \
+         again.\n",
+        "a person still learns why the command did not run"
     );
 }
 
