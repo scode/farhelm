@@ -9,9 +9,8 @@
 //! also reconcile; ordinary replies read the state those passes leave.
 
 use super::core::{SessionEntry, Supervisor};
-use crate::agent_kind::screen_reader::ScreenState;
+use crate::agent_kind::screen_reader::{ScreenState, reader_for};
 use crate::launch::LaunchArtifacts;
-use crate::store::LastOutcome;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -90,7 +89,7 @@ impl CaptureState {
     }
 }
 
-/// Give injected reporters time to respond after the first delivered input.
+/// Give injected reporters time to respond once their report is due ([`silent_hook_clock`]).
 /// This diagnostic budget is independent of identity admission: expiry neither
 /// changes the restart offer nor prevents a later report from being accepted.
 const REPORT_WARNING_AFTER: Duration = Duration::from_secs(65);
@@ -127,9 +126,10 @@ impl Supervisor {
     /// a report committed between this pass's mirror refresh and the tripwire
     /// is not in the capture state yet, and a notification, unlike the log
     /// line, must be true when recorded (the plan's M10).
-    /// The same admission checks for a startup error that may be committed
-    /// during this pass. An exec that failed after publishing handoff had no
-    /// agent to receive the prompt.
+    /// The same admission refuses a launch that has ended, since its end may
+    /// be committed during this pass, after the tripwire looked: the agent
+    /// exited, or an exec that failed after publishing handoff left none to
+    /// receive the prompt.
     ///
     /// A launch already told that its OMP reporter does not match is not told
     /// again that its hook never reported: it is the same cause, and that
@@ -202,8 +202,9 @@ pub(super) async fn handoff_seen_before_input(state_dir: &Path, entry: &SessionE
     seen
 }
 
-/// Start the launch's diagnostic clock on the first submitted line queued
-/// after shim handoff to its agent terminal, outside a recognized dialog.
+/// Remember the first submitted line queued after shim handoff to the
+/// launch's agent terminal, outside a recognized dialog. The silent-hook
+/// clock starts here, or at the work that follows ([`silent_hook_clock`]).
 ///
 /// A launch can sit idle indefinitely before Codex has a prompt to report, so
 /// launch time is not a useful anchor, and neither is any input at all: the
@@ -359,7 +360,44 @@ async fn refresh_report_only_captures(sup: &Supervisor, entries: &[Arc<SessionEn
     }
 }
 
-/// Warn once when an injected hook has held no identity past its input budget.
+/// Whether the wait for `kind`'s report starts when its agent is first seen
+/// working, rather than at the first submitted line (R-JWRWJ).
+///
+/// That is so for an agent that reports only with a prompt, since the line
+/// may have been a command it answers by itself (`/model`), after which no
+/// report is due. It takes a reader that recognizes the agent at work.
+/// Without one (Antigravity) the line stays the only evidence there is, and
+/// the warning is worded for that (`notifications::hook_silent_text`).
+pub(super) fn timed_from_seen_work(kind: farhelm_proto::AgentKind) -> bool {
+    kind.restart_readiness()
+        .is_some_and(farhelm_proto::RestartReadiness::comes_with_first_prompt)
+        && reader_for(kind).has_screen_rules()
+}
+
+/// When the wait for this launch's report started: at the first qualifying
+/// line, or at the first work seen after it ([`timed_from_seen_work`]).
+/// `None` while the report is not due yet.
+fn silent_hook_clock(entry: &SessionEntry) -> Option<Instant> {
+    if timed_from_seen_work(entry.snapshot.kind) {
+        entry
+            .run
+            .activity
+            .lock()
+            .expect("activity mutex poisoned")
+            .work_after_input
+    } else {
+        *entry
+            .run
+            .first_input
+            .lock()
+            .expect("first-input mutex poisoned")
+    }
+}
+
+/// Warn once when an injected hook has held no identity past its budget.
+///
+/// A launch that has ended is passed over: its agent can no longer report,
+/// and the user learns nothing from hearing that it did not.
 ///
 /// The capture mutex makes the identity check and latch atomic against both
 /// another evaluation and report publication. A durable report whose mirror is
@@ -381,21 +419,19 @@ fn report_liveness_tripwire(
         if !entry.run.hooked.load(ordering) {
             continue;
         }
-        let Some(at) = *entry
-            .run
-            .first_input
-            .lock()
-            .expect("first-input mutex poisoned")
-        else {
+        let Some(at) = silent_hook_clock(entry) else {
             continue;
         };
         if now.saturating_duration_since(at) < timeout {
             continue;
         }
-        if matches!(
-            *entry.run.outcome.lock().expect("outcome mutex poisoned"),
-            LastOutcome::Error { .. }
-        ) {
+        if entry
+            .run
+            .outcome
+            .lock()
+            .expect("outcome mutex poisoned")
+            .is_terminal()
+        {
             continue;
         }
         let warn_now = {
@@ -421,6 +457,7 @@ mod tests {
     use super::super::core::tests::{StateDir, entry_with};
     use super::*;
     use crate::agent_kind::IntegrationSnapshot;
+    use crate::store::LastOutcome;
     use farhelm_proto::AgentKind;
 
     /// A later report replaces the current identity, but an empty observation
@@ -442,7 +479,9 @@ mod tests {
 
     /// Build only the launch state the warning reads, without starting an agent.
     /// The kind is varied to ensure this diagnostic follows injection rather
-    /// than a hard-coded subset of integrations.
+    /// than a hard-coded subset of integrations. With `at`, a line was
+    /// submitted and work recognized at that instant, which starts the clock
+    /// whichever of the two `kind` is timed from.
     fn entry(
         kind: AgentKind,
         hooked: bool,
@@ -458,6 +497,7 @@ mod tests {
             resume_template: None,
         };
         *entry.run.first_input.lock().unwrap() = at;
+        entry.run.activity.lock().unwrap().work_after_input = at;
         entry
             .run
             .hooked
@@ -471,14 +511,23 @@ mod tests {
         Arc::new(entry)
     }
 
-    /// Every injected integration warns once after confirmed input, including
-    /// Claude and Codex. Advancing the supplied clock proves both the exact
-    /// boundary and the once-per-launch latch without scheduling or sleeps.
+    /// Every injected integration warns once, a minute after its report was
+    /// due: from the first work seen after the submitted line for Codex and
+    /// Muse, whose report comes with a prompt, and from the line itself for
+    /// the rest. Advancing the supplied clock proves both the exact boundary
+    /// and the once-per-launch latch without scheduling or sleeps.
     #[test]
     fn hooked_launches_warn_once_after_input() {
-        let at = Instant::now();
+        let line = Instant::now();
+        let work = line + REPORT_WARNING_AFTER * 10;
         for &kind in AgentKind::ALL {
-            let entry = entry(kind, true, Some(at), false);
+            let entry = entry(kind, true, Some(line), false);
+            entry.run.activity.lock().unwrap().work_after_input = Some(work);
+            let at = if matches!(kind, AgentKind::Codex | AgentKind::Muse) {
+                work
+            } else {
+                line
+            };
             let entries = [entry];
             assert_eq!(
                 report_liveness_tripwire(
@@ -505,6 +554,70 @@ mod tests {
                 .len(),
                 0,
                 "{kind:?}"
+            );
+        }
+    }
+
+    /// Spec (R-C7QWK, R-JWRWJ): for Codex and Muse a submitted line that no
+    /// recognized work follows never leads to the warning. Every other agent
+    /// is warned about from the line alone, Antigravity included, whose work
+    /// Farhelm cannot see.
+    ///
+    /// Why it matters: `/model` is a submitted line too, and Codex sends no
+    /// prompt and so no report for it. The user was told that Restart could
+    /// not resume a conversation that did not exist yet.
+    #[test]
+    fn a_submitted_command_is_no_missing_report_where_work_can_be_seen() {
+        let line = Instant::now();
+        for &kind in AgentKind::ALL {
+            let entry = entry(kind, true, Some(line), false);
+            entry.run.activity.lock().unwrap().work_after_input = None;
+            let warned = report_liveness_tripwire(
+                &[entry],
+                REPORT_WARNING_AFTER,
+                line + REPORT_WARNING_AFTER * 100,
+            );
+            assert_eq!(
+                warned.is_empty(),
+                matches!(kind, AgentKind::Codex | AgentKind::Muse),
+                "{kind:?}"
+            );
+        }
+    }
+
+    /// Spec (R-C7QWK): a launch whose agent has ended, however it ended, is
+    /// not warned about.
+    ///
+    /// Why it matters: an agent the user quit within the minute can no longer
+    /// report anything, so the warning would only be noise on a session that
+    /// is over.
+    #[test]
+    fn an_ended_launch_gets_no_silent_hook_warning() {
+        let at = Instant::now();
+        let due = at + REPORT_WARNING_AFTER;
+        for &kind in AgentKind::ALL {
+            for outcome in [
+                LastOutcome::Exited {
+                    exit_code: Some(0),
+                    annotation: None,
+                },
+                LastOutcome::Interrupted,
+                LastOutcome::Error {
+                    detail: "exec failed".into(),
+                },
+            ] {
+                let ended = entry(kind, true, Some(at), false);
+                *ended.run.outcome.lock().unwrap() = outcome.clone();
+                assert!(
+                    report_liveness_tripwire(&[ended], REPORT_WARNING_AFTER, due).is_empty(),
+                    "{kind:?} {outcome:?}"
+                );
+            }
+            let running = entry(kind, true, Some(at), false);
+            assert_eq!(
+                report_liveness_tripwire(&[running], REPORT_WARNING_AFTER, due).len(),
+                1,
+                "fixture premise: {kind:?} is warned about while it runs"
             );
         }
     }
@@ -594,7 +707,7 @@ mod tests {
 
     /// Seed `id`'s stored row the way a hooked Claude launch leaves it,
     /// with or without a captured conversation, and publish a matching entry
-    /// whose submitted-line clock started past the tripwire's budget.
+    /// whose clock ([`silent_hook_clock`]) started past the tripwire's budget.
     async fn silent_hook_session(sup: &Supervisor, id: &str, captured: Option<&str>) {
         silent_hook_session_of(sup, id, captured, AgentKind::Claude).await;
     }
@@ -672,6 +785,7 @@ mod tests {
         published.info.launch = launch;
         published.snapshot = snapshot;
         *published.run.first_input.lock().unwrap() = Some(started);
+        published.run.activity.lock().unwrap().work_after_input = Some(started);
         published
             .run
             .hooked
@@ -935,6 +1049,20 @@ mod tests {
                         .hook_warned
                         .load(std::sync::atomic::Ordering::Relaxed)
                 );
+                // The seeded row has no terminal, so the reload concludes
+                // that its agent ended, and an ended launch gets no warning
+                // (R-C7QWK). Stand in for the agent that is still running,
+                // which is the one this test is about, in the stored row
+                // too: the store refuses the warning by what it holds.
+                *entry.run.outcome.lock().unwrap() = LastOutcome::Running;
+                sup.store
+                    .conn
+                    .lock()
+                    .execute(
+                        "UPDATE sessions SET outcome_state = 'running' WHERE id = 'reloaded'",
+                        [],
+                    )
+                    .unwrap();
                 sup.capture_pass(true).await;
                 assert_eq!(
                     sup.store
@@ -1017,40 +1145,54 @@ mod tests {
     /// The shim publishes handoff immediately before exec. A viewer can
     /// submit a line in the interval before exec fails, but a startup error
     /// takes the place of the hook warning even if the mirror is still stale.
+    /// The same goes for a launch whose agent exited.
     #[farhelm_testtrace::test]
     async fn exec_failure_after_handoff_suppresses_the_hook_warning() {
         let state = StateDir::new();
         let sup = Supervisor::new(state.path()).await.unwrap();
-        let id = "failed-exec";
-        silent_hook_session(&sup, id, None).await;
-        let entry = sup.sessions.lock().await[id].clone();
-        assert!(entry.run.first_input.lock().unwrap().unwrap().elapsed() >= REPORT_WARNING_AFTER);
-        assert!(entry.snapshot.resume_template.is_some());
         let failure = crate::store::Transition::SentinelError {
             detail: "exec failed".to_string(),
             address: None,
             inferred: false,
         };
-        sup.store
-            .transition(id, entry.generation, failure)
-            .await
-            .unwrap();
-        let stored = sup.store.session(id).await.unwrap().unwrap();
-        assert!(matches!(stored.outcome, LastOutcome::Error { .. }));
-        assert_eq!(*entry.run.outcome.lock().unwrap(), LastOutcome::Running);
-        sup.notify_hook_silent(&entry).await;
-        assert!(
+        let exit = crate::store::Transition::ObservedExit {
+            exit_code: Some(0),
+            stopped_before_start: false,
+        };
+        for (id, end) in [("failed-exec", failure), ("exited", exit)] {
+            silent_hook_session(&sup, id, None).await;
+            let entry = sup.sessions.lock().await[id].clone();
+            assert!(
+                entry.run.first_input.lock().unwrap().unwrap().elapsed() >= REPORT_WARNING_AFTER
+            );
+            assert!(entry.snapshot.resume_template.is_some());
             sup.store
-                .session_notifications(id)
+                .transition(id, entry.generation, end)
                 .await
-                .unwrap()
-                .is_empty()
-        );
+                .unwrap();
+            let stored = sup.store.session(id).await.unwrap().unwrap();
+            assert!(
+                stored.outcome.is_terminal(),
+                "{id}: the premise: {:?}",
+                stored.outcome
+            );
+            assert_eq!(*entry.run.outcome.lock().unwrap(), LastOutcome::Running);
+            sup.notify_hook_silent(&entry).await;
+            assert!(
+                sup.store
+                    .session_notifications(id)
+                    .await
+                    .unwrap()
+                    .is_empty(),
+                "{id}: the durable end refuses the warning"
+            );
 
-        *entry.run.outcome.lock().unwrap() = stored.outcome;
-        assert!(
-            report_liveness_tripwire(&[entry], REPORT_WARNING_AFTER, Instant::now()).is_empty()
-        );
+            *entry.run.outcome.lock().unwrap() = stored.outcome;
+            assert!(
+                report_liveness_tripwire(&[entry], REPORT_WARNING_AFTER, Instant::now()).is_empty(),
+                "{id}: the mirrored end does too"
+            );
+        }
     }
 
     /// A late accepted identity must resolve the existing silent-hook warning,

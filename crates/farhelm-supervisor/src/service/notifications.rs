@@ -73,7 +73,7 @@ use tracing::warn;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NotificationKind {
     /// A launch whose conversation hook should have reported, and has not,
-    /// a minute after the user first submitted a line.
+    /// a minute after it was due (R-C7QWK).
     HookSilent,
     /// A launch Farhelm could not add its conversation hook or reporter to.
     HookNotAdded,
@@ -261,6 +261,10 @@ fn conversation_dropped_text(launch: &SessionLaunch, conversation: &str) -> Stri
 /// Explain the missed report using the launch's report timing. Old Grok
 /// shares the current kind but still has its original first-prompt timing.
 ///
+/// It calls the report overdue only where Farhelm knows that it is. An agent
+/// that reports with a prompt, but whose work Farhelm cannot see, may only
+/// have been given a command (R-TPNTJ).
+///
 /// Called only for a kind whose report is due by the first prompt, which
 /// guarantees both facts exist. For reporters passed as launch arguments, custom-command advice names the supported
 /// hook placeholder even for legacy sessions whose command predates it. Persistent configuration uses feedback
@@ -285,12 +289,30 @@ pub(crate) fn hook_silent_text(kind: AgentKind, reports_before_records: bool) ->
              Until it does, Restart cannot resume this conversation. Please send feedback from the help (?) menu."
         );
     }
-    let missed = format!(
-        "{agent} normally reports its conversation to Farhelm {timing}, so it should have by now. \
-         Until it does, Restart cannot resume this conversation."
-    );
+    let (missed, please) = if readiness.comes_with_first_prompt()
+        && !super::capture::timed_from_seen_work(kind)
+    {
+        // Timed from the submitted line alone, which may have been a command
+        // that sends no prompt: say what is due when, not that it is late, and
+        // ask for feedback only if a prompt was sent.
+        (
+            format!(
+                "{agent} normally reports its conversation to Farhelm {timing}. Until it does, Restart cannot \
+                 resume this conversation. If you have already sent a prompt, the report is missing."
+            ),
+            "In that case, please",
+        )
+    } else {
+        (
+            format!(
+                "{agent} normally reports its conversation to Farhelm {timing}, so it should have by now. \
+                 Until it does, Restart cannot resume this conversation."
+            ),
+            "Please",
+        )
+    };
     if kind.offers_persistent_hooks() {
-        format!("{missed} Please send feedback from the help (?) menu.")
+        format!("{missed} {please} send feedback from the help (?) menu.")
     } else {
         format!(
             "{missed} If you launched {agent} with a custom command, check that it passes on `{{farhelm_args}}`; otherwise, please send feedback from the help (?) menu."
@@ -714,7 +736,8 @@ mod tests {
     /// Every kind eligible for the silent-hook warning gets its own name,
     /// Restart's timing, and actionable advice. Deriving the set from the
     /// eligibility rule keeps a future integration from silently inheriting
-    /// an anonymous warning or sending the user to a log.
+    /// an anonymous warning or sending the user to a log. The report is called
+    /// late only where Farhelm knows that it is.
     #[test]
     fn silent_hook_advice_follows_each_eligible_agents_restart_timing() {
         for &kind in AgentKind::ALL {
@@ -741,7 +764,19 @@ mod tests {
             );
             assert!(text.contains("feedback from the help (?) menu"));
             assert!(!text.to_lowercase().contains("log"), "{kind:?}: {text}");
+            assert_eq!(
+                text.contains("should have by now"),
+                !matches!(kind, AgentKind::Antigravity | AgentKind::Grok),
+                "only a report that is known to be due is called late: {text}"
+            );
         }
+        assert_eq!(
+            hook_silent_text(AgentKind::Antigravity, false),
+            "Antigravity normally reports its conversation to Farhelm after your first prompt. Until it does, \
+             Restart cannot resume this conversation. If you have already sent a prompt, the report is missing. In \
+             that case, please send feedback from the help (?) menu.",
+            "an Enter there may have sent a command and no prompt (R-TPNTJ)"
+        );
     }
 
     /// An overlapping reload may read before a resolve and publish after it.

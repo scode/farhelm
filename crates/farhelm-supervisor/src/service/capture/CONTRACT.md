@@ -114,10 +114,11 @@ accepted report (R-H4XZZ); this module is where reports are accepted. The user-f
 
 **The silent-hook warning**
 
-- R-JWRWJ: An injected hook or verified persistent setup (R-1A9YK) arms the diagnostic. The supervisor logs once 65 s
-  after the first qualifying Enter following handoff if it has neither a captured identity nor a startup error. A
-  session notification also requires a resume command, a report due by the first prompt and no reporter mismatch notice
-  for that launch (detail).
+- R-JWRWJ: An injected hook or verified persistent setup (R-1A9YK) arms the diagnostic. The supervisor logs once, 65 s
+  after the first qualifying Enter following handoff (after the first recognized work following it, for an agent that
+  reports only with its first prompt and whose reader has a working screen), if the launch has neither a captured
+  identity nor ended. A session notification also requires a resume command, a report due by the first prompt and no
+  reporter mismatch notice for that launch (detail).
 - R-SQ4MM: A bracketed paste never counts as an Enter for that clock, and the terminal's automatic replies to the agent
   never carry one.
 - R-RT1AZ: The silent-hook warning changes no Restart offer and no report admission rule.
@@ -317,21 +318,29 @@ test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_pin_
 
 ### R-JWRWJ: When the silent-hook clock starts
 
-Beyond R-C7QWK (a minute after the first Enter the user sent once the agent started): the exact delay is 65 seconds,
-counted from the first input frame queued for the agent's terminal after handoff that holds an Enter
-(`capture::submits_a_line`): a carriage return not preceded by ESC (Farhelm's own Shift+Enter sends `ESC CR` to insert a
-newline), in a frame the grid input path queued for the agent's terminal host. Exceptions: R-SQ4MM, and an Enter that
-answers a recognized dialog (R-F0RZ4).
+Beyond R-C7QWK (a minute after the first Enter the user sent once the agent started, or after the work that follows it):
+the exact delay is 65 seconds. For an agent that reports only with its first prompt and whose reader has a working
+screen, it counts from the first sample after that Enter whose reading recognizes work; a reading from change counting
+never starts it, since a menu's redraw looks the same. For the others it counts from the Enter itself. The Enter is the
+first input frame queued for the agent's terminal after handoff that holds an Enter (`capture::submits_a_line`): a
+carriage return not preceded by ESC (Farhelm's own Shift+Enter sends `ESC CR` to insert a newline), in a frame the grid
+input path queued for the agent's terminal host. Exceptions: R-SQ4MM, and an Enter that answers a recognized dialog
+(R-F0RZ4).
 
-If the launch still has no identity and no known startup error, the capture pass logs the diagnostic once, even with
-Resume off (R-KR6HV). Only a launch with a resume command (R-QCJFR) whose agent should have reported by the first prompt
-gets a session notification. An earlier reporter mismatch notice for that launch suppresses it (R-4WRGJ).
+If the launch still has no identity and has not ended, in an error or otherwise, the capture pass logs the diagnostic
+once, even with Resume off (R-KR6HV). Only a launch with a resume command (R-QCJFR) whose agent should have reported by
+the first prompt gets a session notification. An earlier reporter mismatch notice for that launch suppresses it
+(R-4WRGJ).
 
 enforced_by: test:crates/farhelm-supervisor/src/service/capture.rs::hooked_launches_warn_once_after_input,
 test:crates/farhelm-supervisor/src/service/capture.rs::a_silent_hook_notifies_once_unless_the_store_holds_an_identity,
 test:crates/farhelm-supervisor/src/service/capture.rs::a_silent_hook_does_not_notify_for_an_agent_that_reports_after_its_reply,
 test:crates/farhelm-supervisor/src/service/capture.rs::a_silent_hook_is_not_recorded_over_a_stored_identity_or_a_reporter_mismatch,
-test:crates/farhelm-supervisor/src/service/capture.rs::only_a_real_enter_submits_a_line
+test:crates/farhelm-supervisor/src/service/capture.rs::only_a_real_enter_submits_a_line,
+test:crates/farhelm-supervisor/src/service/capture.rs::a_submitted_command_is_no_missing_report_where_work_can_be_seen,
+test:crates/farhelm-supervisor/src/service/capture.rs::an_ended_launch_gets_no_silent_hook_warning,
+test:crates/farhelm-supervisor/src/service/ticker.rs::only_recognized_work_after_a_submitted_line_starts_the_report_wait,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_sampled_codex_at_work_starts_the_report_wait_once_a_line_was_submitted
 
 ### R-SQ4MM: Pastes and terminal replies
 

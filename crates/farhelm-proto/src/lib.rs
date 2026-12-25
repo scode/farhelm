@@ -1996,6 +1996,22 @@ impl RestartReadiness {
         }
     }
 
+    /// Whether the report comes with the user's first prompt and with nothing
+    /// before it. Until then its absence means nothing: an Enter can also have
+    /// sent a command that the agent answers by itself, such as `/model`, so
+    /// the silent-hook clock needs better evidence of a prompt than the Enter
+    /// (R-C7QWK). An agent that reports at or soon after its start is overdue
+    /// whatever the user typed.
+    pub fn comes_with_first_prompt(self) -> bool {
+        match self {
+            RestartReadiness::FirstPrompt | RestartReadiness::FirstPromptWithHooks(_) => true,
+            RestartReadiness::ShortlyAfterStart
+            | RestartReadiness::AtStart
+            | RestartReadiness::FirstReply
+            | RestartReadiness::GrokBuild => false,
+        }
+    }
+
     /// When Restart becomes available, as a clause that completes "Restart
     /// becomes available …" ("once you submit your first prompt").
     ///

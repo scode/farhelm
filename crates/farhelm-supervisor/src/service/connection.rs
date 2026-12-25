@@ -551,8 +551,9 @@ where
                             }
                             _ => None,
                         };
-                        // Only a submitted line delivered to the agent starts
-                        // its hook warning timer: input containing a carriage
+                        // Only a submitted line delivered to the agent can
+                        // start its hook warning timer, at once or with the
+                        // work that follows: input containing a carriage
                         // return. A tab's keystrokes say nothing about whether
                         // the agent had a prompt it could report, and neither
                         // do the terminal's automatic replies to the agent

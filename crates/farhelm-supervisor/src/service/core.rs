@@ -4952,7 +4952,8 @@ pub(crate) struct RunCells {
     /// struct's own docs for why sharing and isolation are both needed.
     pub(crate) outcome: Arc<std::sync::Mutex<LastOutcome>>,
     /// First confirmed submitted line outside a recognized dialog, used only
-    /// by the no-report warning.
+    /// by the no-report warning: its clock starts here, or at the first work
+    /// sampled afterwards (`ActivitySample::work_after_input`).
     /// Never persisted. Every relaunch resets it; a rename shares the cell because
     /// the input route can still hold the pre-rename entry.
     pub(crate) first_input: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
