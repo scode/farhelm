@@ -951,6 +951,8 @@ impl Podman {
     /// Images still used by any container remain in the retirement record.
     /// A disconnected capture may publish after an absent lookup. Keep the
     /// tag unless the caller holds explicit consent from recipe Delete.
+    /// Later images are still removed before the tag is reported: it may stay
+    /// absent forever, and each new build retires more images behind it.
     async fn retire_images_unlocked(
         &self,
         name: &str,
@@ -966,6 +968,7 @@ impl Podman {
             host: place,
             identity: identity.as_ref(),
         };
+        let mut unconfirmed = false;
         for mut id in images {
             if self.exists(target, "image", &id).await? {
                 let info = self.inspect_image(target, &id).await?;
@@ -1022,17 +1025,22 @@ impl Podman {
                     "the retired image still exists"
                 );
             } else if image_id(&id).is_err() && !forget_missing_captures {
-                // Keep the question available if this host answered after
-                // the caller's reply timed out. Ownership still lives in the
-                // retirement list and remains subject to a fresh lookup.
+                // Saved at once, so that the question stays available if a later
+                // image fails, or if this host answered after the caller's
+                // reply timed out. Ownership still lives in the retirement list
+                // and remains subject to a fresh lookup.
                 self.edit(name, place, move |state| state.absent_capture = Some(id))
                     .await?;
-                return Err(UnconfirmedImageCapture.into());
+                unconfirmed = true;
+                continue;
             }
             self.edit(name, place, move |state| {
                 state.retired_images.retain(|old| old != &id)
             })
             .await?;
+        }
+        if unconfirmed {
+            return Err(UnconfirmedImageCapture.into());
         }
         Ok(())
     }

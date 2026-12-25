@@ -37,6 +37,8 @@ struct Model {
     name: String,
     using_image: bool,
     image_exists: bool,
+    /// An image name that is absent whatever `image_exists` says.
+    absent_image: Option<&'static str>,
     /// Deployed images may be checkpoints, which cannot serve as base images.
     image_artifact: Option<&'static str>,
     /// An invalid listing must fail as a whole.
@@ -246,7 +248,8 @@ impl Commands {
                 output(0, ID)
             },
             ("image", Some("exists")) =>
-                output(if model.place_identity.is_none() && model.image_exists { 0 } else { 1 }, ""),
+                output(if model.place_identity.is_none() && model.image_exists
+                    && model.absent_image != args.last().map(String::as_str) { 0 } else { 1 }, ""),
             ("image", Some("inspect")) => {
                 assert_eq!(&args[2..5], ["--format", IMAGE_INSPECTION, "--"]);
                 output(0, &serde_json::json!({"Id": ID, "Labels":{
@@ -1113,6 +1116,53 @@ async fn unresolved_commit_absence_retains_ownership_until_positive_identity() {
     assert!(
         !model.image_exists,
         "the canonical image is confirmed absent"
+    );
+}
+
+/// Farhelm may never learn whether an interrupted image save published, so
+/// its tag can stay in the retirement list for good. Were cleanup to stop
+/// there, each later refresh would leave another large image on the host.
+/// Specified: with an unused image listed after an absent tag, cleanup removes
+/// the image, keeps the tag, and still reports the unconfirmed save. When the
+/// image cannot be removed either, the error is the image's, and the tag is
+/// still recorded as absent, so that Delete can ask about it on the next try.
+#[farhelm_testtrace::test]
+async fn an_unconfirmed_save_does_not_keep_later_unused_images() {
+    let (_directory, provider, commands, place) = fixture().await;
+    let pending = "localhost/farhelm-pending:commit";
+    provider
+        .edit("dev", place, move |state| {
+            state.retired_images = vec![pending.into(), ID.into()]
+        })
+        .await
+        .unwrap();
+    let helm = {
+        let mut model = commands.model.lock().unwrap();
+        model.image_exists = true;
+        model.absent_image = Some(pending);
+        std::mem::replace(&mut model.helm, "another helm".into())
+    };
+    let error = provider.retire_images("dev", place).await.unwrap_err();
+    assert!(
+        !error.is::<crate::environment::recipes::UnconfirmedImageCapture>(),
+        "the image's own failure is reported"
+    );
+    let state = provider.state("dev", place).await.unwrap();
+    assert_eq!(state.retired_images, [pending, ID]);
+    assert_eq!(state.absent_capture.as_deref(), Some(pending));
+
+    commands.model.lock().unwrap().helm = helm;
+    let error = provider.retire_images("dev", place).await.unwrap_err();
+    assert!(
+        error.is::<crate::environment::recipes::UnconfirmedImageCapture>(),
+        "{error:#}"
+    );
+    let state = provider.state("dev", place).await.unwrap();
+    assert_eq!(state.retired_images, [pending]);
+    assert_eq!(state.absent_capture.as_deref(), Some(pending));
+    assert!(
+        !commands.model.lock().unwrap().image_exists,
+        "the unused image after the tag is removed"
     );
 }
 

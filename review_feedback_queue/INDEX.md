@@ -614,10 +614,6 @@ consequences.
   askpass requests into questions (`ssh_sign_in.rs:794`), so the browser-check link a Tailscale SSH server prints
   appears only in the timeout error, after Farhelm has ended the attempt.
 
-- [`stuck-image-tag-blocks-image-cleanup.md`](stuck-image-tag-blocks-image-cleanup.md) — `retire_images_unlocked`
-  (`podman/build.rs:1030`) returns at the first tag Podman reports absent, so after one interrupted capture every later
-  superseded image of that recipe stays on the host's disk.
-
 - [`stopped-container-waits-for-host-farhelm.md`](stopped-container-waits-for-host-farhelm.md) — The Stopped arm
   (`manager.rs:5383`) requires the container host's own Farhelm to be connected, so on a Podman-only, version-skewed or
   taken-over host a stopped container gets no start and no Resume.
