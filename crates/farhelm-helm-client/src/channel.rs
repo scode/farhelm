@@ -67,6 +67,11 @@ pub struct ChannelConfig {
     /// How long a terminal attachment's catch-up may go without a grid message before the stream stops waiting for its
     /// replay to end (`crate::terminal`, "The catch-up's idle bound"). The UI channel ignores it.
     pub replay_idle: Duration,
+    /// How long an attach to a directly integrated agent may take to bring its first message, which is its whole
+    /// snapshot: up to about 1 MiB in one frame, so nothing shows that it is on its way until all of it is here. At
+    /// [`Self::replay_idle`]'s 5 s a long conversation could never open over a slow connection, since every attempt
+    /// ended before its snapshot was in and the next one started over (R-FCWQN). Everything else ignores it.
+    pub first_snapshot: Duration,
 }
 
 impl Default for ChannelConfig {
@@ -79,6 +84,8 @@ impl Default for ChannelConfig {
             terminal_ladder: TerminalLadder::default(),
             // The old browser app's `REPLAY_IDLE_TIMEOUT_MS`.
             replay_idle: Duration::from_secs(5),
+            // About six times what the largest snapshot needs at 110 KB/s, a slow ssh link (R-1ARWD).
+            first_snapshot: Duration::from_secs(60),
         }
     }
 }
