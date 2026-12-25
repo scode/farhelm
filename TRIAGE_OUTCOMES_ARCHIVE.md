@@ -79276,3 +79276,44 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   110 lines, tests included.
 - Execution: Fixed as decided. Change `qswkuqsy`, bookmark `plan/launcher-environments-explain/09-one-local-name`,
   [#6599](https://github.com/scode/farhelm/pull/6599/changes).
+
+## trailing-hook-band-copy-misstates-opt-in-and-suppression.md
+
+- Outcome: `fix code`
+- Assessment: You run Grok or Antigravity without the optional conversation tracking. A hint above the terminal says
+  Farhelm couldn't track the conversation, as if something broke. Its Don't show again button also turns off the setup
+  offer you get when launching that agent, but says only that it hides this reminder. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. hook_band.rs:26-34 shows the hint only when setup was not
+  requested. The text is "Farhelm couldn't track this session's conversation automatically." (draw,
+  'hook-setup-band-copy') and the tooltip "Don't show this reminder again for this agent". dismiss saves the preference
+  shared with the launcher's offer (its doc: 'the same preference as the launcher prompt'; R-DWXAQ, R-3D40R). Both texts
+  came with the plain-language rewrite 6add9ae0f (#5669). Settings can restore both, and a second sentence plus the
+  Settings button point to the remedy. Bucket: `other`. 'other' is right: wording, reversible in Settings.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Say that conversation tracking isn't turned on for this session, and that the button hides both
+  this hint and the setup offer when launching. The user-facing text review applies. About 20 lines, tests included.
+- Execution: Fixed as decided. The finding's later notes, which this decision doesn't cover, stay in its narrowed file.
+  Change `zzuxlqooovmw`, bookmark `plan/session-pane-cards-offer-help/01-true-card-words`,
+  [#6600](https://github.com/scode/farhelm/pull/6600/changes).
+
+## deletion-failed-card-names-missing-retry.md
+
+- Outcome: `fix code`
+- Assessment: Deleting a session's sandbox or container failed. The card over the session says to choose Retry to try
+  again, but the card has no such button and does not say that Retry is in Hosts. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. phase.rs, remedy, last arm: 'Choose Retry to try deleting it
+  again.', written for the Hosts panel. unavailable.rs, notice uses it as the explanation, and environment_notice
+  rewords only a deletion still running (failure: None). environment_ui.rs:1272-1288 already has 'Open Hosts to retry
+  deleting it.' for both providers, and the header's disabled buttons use it (environment_tests.rs:293-303). Not
+  verified: Not run. Bucket: `other`. 'other' is right: the attention list still leads to Hosts.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Use the existing failed-deletion sentence on this card, and add a test for the failed case. About
+  20 lines, tests included.
+- Execution: Fixed as decided. Change `zzuxlqooovmw`, bookmark `plan/session-pane-cards-offer-help/01-true-card-words`,
+  [#6600](https://github.com/scode/farhelm/pull/6600/changes).

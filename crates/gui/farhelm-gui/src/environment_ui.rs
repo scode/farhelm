@@ -1525,8 +1525,9 @@ impl ProviderUi {
     }
 
     /// Why every action of a session whose environment is being deleted is unavailable: the being-deleted badge's hover
-    /// help and the reason the row menu's Clone and Delete and the header's Stop, Clone and Delete give. `failed` is a
-    /// deletion that failed and waits for Retry in Hosts. The old `session_deleting_help`, word for word.
+    /// help, the reason the row menu's Clone and Delete and the header's Stop, Clone and Delete give, and the
+    /// explanation on the open session's unavailable card. `failed` is a deletion that failed and waits for Retry in
+    /// Hosts. The old `session_deleting_help`, word for word.
     pub(crate) fn session_deleting_help(self, failed: bool) -> &'static str {
         match (self.0, failed) {
             (ProviderKind::Tensorlake, false) => {

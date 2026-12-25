@@ -542,8 +542,8 @@ linux/session-environment-unavailable--dark.png 796c3376a2b4e1f1c6ff8af58d1af326
 linux/session-environment-unavailable--light.png 7497294edae8c7b8572e65a9d2780adb7dd3aaf9
 linux/session-flag-agent-trust-hints--dark.png 4036d5b255c9cb8957abe6b7151d408b11b4c63b
 linux/session-flag-agent-trust-hints--light.png 1aa637276fe89e03c5b5a65fc9594c68a71e30df
-linux/session-hook-setup-hint--dark.png 846e282faf83751ea22337a1f1c61beaff8eaa69
-linux/session-hook-setup-hint--light.png 4e61168a35d42a28503f0e69efcdf79bc5521f9c
+linux/session-hook-setup-hint--dark.png 5138be2c101f1dbc7f8575c78e689599700be725
+linux/session-hook-setup-hint--light.png 2a827fdf414c221ca79583b68743f2a7dfe21311
 linux/session-interrupted-card--dark.png e9b79bf2fb6c37ad3f901ed47dc5eada84cea830
 linux/session-interrupted-card--light.png 2b3eb2d7d604820fb18687b6aafbe5267e7d181e
 linux/session-list--dark.png e68ab6ac90f6c31a94366e1c525b4cb619be93df

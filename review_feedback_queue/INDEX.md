@@ -1418,8 +1418,9 @@ consequences.
   digits continue a name versus queue a numbered template, and omits punctuation (`R-93XYS`).
 
 - [`trailing-hook-band-copy-misstates-opt-in-and-suppression.md`](trailing-hook-band-copy-misstates-opt-in-and-suppression.md)
-  — `session_pane/hook_band.rs:163-209` says Farhelm "couldn't" track when opt-in was not enabled and omits that "Don't
-  show again" also suppresses the launcher's setup prompt (`R-DWXAQ`).
+  — The conversation-tracking hint and its switch don't say that setup helps only sessions started afterwards, and the
+  hint's × says it hides the hint "for this session", though it returns once Farhelm is reopened (what is left of a
+  finding fixed otherwise).
 
 - [`trailing-tunnel-list-offline-note-contradicts-r-psnsb.md`](trailing-tunnel-list-offline-note-contradicts-r-psnsb.md)
   — `terminal/tunnels.rs:1357` tells users open tunnels "stay active even if the host goes offline", contradicting
@@ -1784,10 +1785,6 @@ consequences.
 - [`trash-help-cuts-off-failure-sentence.md`](trash-help-cuts-off-failure-sentence.md) — With several hosts freeing
   space, the Trash button's help is cut at 8 lines before its last sentence, that some checkouts could not be deleted
   (`trash/listing.rs:623`; widths estimated).
-
-- [`deletion-failed-card-names-missing-retry.md`](deletion-failed-card-names-missing-retry.md) — After a sandbox or
-  container Delete fails, the session's card (`session_pane/unavailable.rs:293`) reuses the Hosts text "Choose Retry",
-  but it has no Retry and doesn't mention Hosts (`R-4S0RT`).
 
 - [`held-interaction-signal-drop-untested.md`](held-interaction-signal-drop-untested.md) — Test gap:
   `the_interaction_signal_is_throttled_but_not_lost` (`session_pane/interaction_tests.rs:159`) keeps the session

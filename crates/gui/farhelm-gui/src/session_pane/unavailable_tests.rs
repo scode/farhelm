@@ -1407,6 +1407,24 @@ fn a_standalone_sandbox_being_deleted_says_so() {
     }
 }
 
+/// The session list's cause for a host under deletion does not change when the deletion fails, so a heading taken from
+/// it said "host being deleted" above advice to retry. Specified: a standalone sandbox whose deletion failed heads the
+/// card with "delete failed", the words Hosts has for it. (A session's own environment is checked in
+/// `environment_tests`.)
+#[test]
+fn a_standalone_sandbox_whose_deletion_failed_says_so_in_the_heading() {
+    let host = crate::hosts::tests::host(2, "tensorlake", deleting(Some("the provider refused")));
+    assert!(!host.is_session_owned, "the premise");
+    let card = notice(
+        "buildbox",
+        &SessionStatus::Running,
+        HostLookup::Known(&host),
+        None,
+        |_| None,
+    );
+    assert_eq!(lines(&card).0, "Session unavailable — delete failed");
+}
+
 /// A session the helm sent without a host name (one from before host names) is still named, in the old card's words,
 /// rather than read as a sentence that starts with nothing; and a host's name is a host value, escaped where the
 /// screen shows it. Specified: with no name, an unreachable host's explanation starts "This session's host", the
