@@ -1887,10 +1887,6 @@ consequences.
   (`agent_instructions.rs:255`) lists the commands that wait for approval without `open-url`, so an agent can run it
   with a short timeout and be cut off while the user's card is still up (`R-RS4TZ`).
 
-- [`mac-hook-prints-error-during-uninstall.md`](mac-hook-prints-error-during-uninstall.md) — While a version is held for
-  uninstall, the Mac forwarder in `scripts/install.sh` prints a line and exits 127 for agent hooks, though `R-6XA7Y`
-  promises silence and status 0; `R-7340V` and `R-YMYVG` contradict it.
-
 - [`uninstall-leaves-grok-and-antigravity-hooks.md`](uninstall-leaves-grok-and-antigravity-hooks.md) — The consent text
   for Farhelm's Grok and Antigravity hooks (`farhelm-gui/src/hook_setup.rs`, `consent()`) says that they quietly do
   nothing outside Farhelm, which stops being true once Farhelm is uninstalled.

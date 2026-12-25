@@ -3249,6 +3249,59 @@ async fn stdio_proxy(
 
 #[cfg(test)]
 mod tests {
+    /// For every agent whose hook Farhelm can install, the Mac forwarder that cannot choose a version answers exactly
+    /// what the hook itself answers when it gives up: [`super::hook::write_response`] without `--announce`, nothing on
+    /// stderr, status 0 (R-YMYVG).
+    ///
+    /// Why: the forwarder is a shell script in `scripts/install.sh` and spells Antigravity's answer out itself. This
+    /// test is what notices a new agent, or a changed answer, that the script does not know. It lives here because
+    /// [`super::HookVendor`] and `write_response` are private to this program.
+    #[farhelm_testtrace::test]
+    fn the_forwarders_answer_for_every_hook_is_the_hooks_own() {
+        use clap::ValueEnum as _;
+        let installer = include_str!("../../../scripts/install.sh");
+        let (_, rest) = installer
+            .split_once("<<'FORWARDER_EOF'\n")
+            .expect("the installer embeds the forwarder");
+        let (text, _) = rest
+            .split_once("\nFORWARDER_EOF\n")
+            .expect("the forwarder heredoc ends");
+        // No Versions folder beside it, so the forwarder's first choice already fails.
+        let root = farhelm_teststate::tempdir().expect("isolated root");
+        let forwarder = root.path().join("farhelm");
+        std::fs::write(&forwarder, format!("{text}\n")).expect("fixture: forwarder");
+        let run = |args: &[&str]| {
+            std::process::Command::new("/bin/sh")
+                .arg(&forwarder)
+                .args(args)
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .stdin(std::process::Stdio::null())
+                .output()
+                .expect("run the forwarder")
+        };
+
+        let control = run(&["internal", "stdio"]);
+        assert_eq!(
+            control.status.code(),
+            Some(127),
+            "control: the forwarder fails here"
+        );
+        assert!(!control.stderr.is_empty(), "control: and says why");
+
+        for vendor in super::HookVendor::value_variants() {
+            let word = vendor
+                .to_possible_value()
+                .expect("every hook vendor has a command-line word");
+            let mut expected = Vec::new();
+            super::hook::write_response(&mut expected, vendor.report_vendor(), false, None);
+            let answer = run(&["internal", "hook", "--vendor", word.get_name()]);
+            assert_eq!(answer.stdout, expected, "{vendor:?}: the hook's own answer");
+            assert_eq!(answer.stderr, b"", "{vendor:?}: no error");
+            assert_eq!(answer.status.code(), Some(0), "{vendor:?}");
+        }
+    }
+
     /// The updater writes a leading dash for a two-field installation record. The shell passes
     /// that expectation as a separate word, so clap must leave it intact for the installer.
     #[farhelm_testtrace::test]

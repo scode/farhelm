@@ -1,5 +1,5 @@
 +++
-participants = ["packaging/installer","crates/farhelm-supervisor/src/installation","crates/farhelm-desktop","crates/farhelm-desktop/src/updater","crates/farhelm/src/uninstall","crates/farhelm-supervisor/src/launch","crates/farhelm","crates/farhelm-supervisor/src/service/core"]
+participants = ["packaging/installer","crates/farhelm-supervisor/src/installation","crates/farhelm-desktop","crates/farhelm-desktop/src/updater","crates/farhelm/src/uninstall","crates/farhelm-supervisor/src/launch","crates/farhelm","crates/farhelm/src/hook","crates/farhelm-supervisor/src/service/core"]
 parts = ["install-local","app-updates"]
 +++
 
@@ -37,12 +37,14 @@ record.
 - R-08269: On claim status 0 the forwarder execs the version with fd 8 and `FARHELM_VERSION_LOCK_FD=8`; the program
   adopts fd 8 after checking it, sets close-on-exec and drops the variable.
 - R-7340V: Claim status 2 or 69 starts the version unlocked; any other status (75) retries the choice up to three times,
-  then prints one line and exits 127.
+  then prints one line and exits 127 (a custom reporter or agent hook exits 0 without an error: R-YMYVG).
 - R-N2MA1: A missing Installed version counts as a failed choice: the forwarder re-reads Installed within the same three
   tries and fails only if the last-read version is still missing.
 - R-YMYVG: The forwarder execs `Contents/Versions/<version>/farhelm` with the caller's arguments and environment
   unchanged (shell additions in detail) and, for every invocation but a custom agent's conversation reporter, its
-  standard streams unchanged; that reporter stays silent and exits 0 even when the forwarder fails.
+  standard streams unchanged; that reporter stays silent and exits 0 even when the forwarder fails, and when the
+  forwarder cannot choose or claim a version for an agent hook, it exits 0 without an error (Antigravity's hook answers
+  `{}`).
 - R-4JG3T: The forwarder never takes or tests supervisor.lock.
 
 **The ownership record**
@@ -150,15 +152,16 @@ check:scripts/test-install-sh.sh
 
 Status 2 (a `farhelm` from before version locks rejecting the unknown command) and 69 (the filesystem cannot lock) start
 the version without a lock, with descriptor 8 closed and no variable. Anything else (75: the version is gone or still
-exclusively held) closes descriptor 8 and chooses again, up to three times, then prints one line and exits 127.
+exclusively held) closes descriptor 8 and chooses again, up to three times, then prints one line and exits 127, except
+for a custom agent's conversation reporter and agent hooks (R-YMYVG).
 
 enforced_by: test:crates/farhelm-supervisor/src/version_lock.rs::the_helper_asks_for_a_retry_when_the_version_is_gone,
 check:scripts/test-install-sh.sh
 
 ### R-N2MA1: A missing Installed version is chosen again
 
-The forwarder reads Installed again, within the same three tries, and prints one line and exits non-zero only when the
-version it read last is still missing.
+The forwarder reads Installed again, within the same three tries, and fails (one line and a non-zero exit, except as
+R-YMYVG says) only when the version it read last is still missing.
 
 Why: an install may have moved Installed on and pruned that version after it was read.
 
@@ -173,11 +176,18 @@ every invocation other than a custom agent's conversation reporter it passes the
 Exception: for `custom-agent report-conversation`, unless the only further argument is `--help` or `-h`, the forwarder
 sends its output to /dev/null before choosing a version and exits 0 even when it fails itself (R-V7BFG's exception).
 
-Why: the custom agent contract promises that the reporter stays silent and exits successfully (R-6GZAH), and a forwarder
-failure would otherwise print into the agent's terminal and fail the agent's script.
+Exception: for an agent hook (`internal hook` and `internal goose-hook`), when the forwarder cannot choose or claim a
+version, it prints no error and exits 0. For `internal hook --vendor antigravity` it then prints `{}` and a newline, the
+answer that agent expects from every hook. A hook that starts keeps its standard streams.
+
+Why: the custom agent contract promises that the reporter stays silent and exits successfully (R-6GZAH), hooks promise
+the same (R-Z9T8Q, R-6XA7Y), and a forwarder failure would otherwise print into the agent's terminal and fail the
+agent's script or hook.
 
 enforced_by: check:scripts/test-install-sh.sh,
-test:crates/farhelm/tests/version_lock_forwarder.rs::the_forwarder_keeps_a_custom_report_quiet_during_an_exclusive_version_hold
+test:crates/farhelm/tests/version_lock_forwarder.rs::the_forwarder_keeps_a_custom_report_quiet_during_an_exclusive_version_hold,
+test:crates/farhelm/tests/version_lock_forwarder.rs::the_forwarder_keeps_agent_hooks_quiet_during_an_exclusive_version_hold,
+test:crates/farhelm/src/main.rs::the_forwarders_answer_for_every_hook_is_the_hooks_own
 
 ### R-4JG3T: The forwarder leaves supervisor.lock alone
 

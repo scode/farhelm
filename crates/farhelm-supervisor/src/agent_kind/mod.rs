@@ -227,8 +227,14 @@
 //!   (`crates/farhelm/tests/e2e/real_agent_capture/drift/private_config.rs`); their paths must lie under the
 //!   supervisor's `user_home` or `grok_home`, the two directories that copy can stand in for. In
 //!   the `farhelm` crate, `hook.rs` (parsing
-//!   each vendor's hook callback payload) and `goose_hook.rs` (Goose's MCP
-//!   reporter endpoint, which builds Goose's report itself).
+//!   each vendor's hook callback payload, and `write_response`, what each
+//!   vendor's hook answers) and `goose_hook.rs` (Goose's MCP
+//!   reporter endpoint, which builds Goose's report itself). The Mac
+//!   forwarder, a shell script written by `write_forwarder` in
+//!   `scripts/install.sh`, answers for a hook when it cannot start any
+//!   version of Farhelm. It repeats Antigravity's answer from
+//!   `write_response` without `--announce`; a test in the `farhelm` crate's
+//!   `main.rs` compares the two for every vendor.
 //!
 //! A new per-agent capability follows the same shape: a required
 //! [`AgentIntegration`] method, an exhaustive per-kind function here or on

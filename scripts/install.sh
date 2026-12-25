@@ -321,13 +321,17 @@ aarch64-apple-darwin|farhelm-desktop-aarch64-apple-darwin.tar.gz|farhelm-desktop
   # runs; anywhere else, the Installed one. It execs, so the chosen program
   # takes its place in the process tree (hook attribution walks that tree
   # and treats any extra process as an intermediary), and it passes
-  # arguments, environment and standard streams through untouched, except
-  # for a custom agent's conversation reporter, whose output goes to
-  # /dev/null and whose exit is 0 even when the forwarder itself fails
-  # (custom-agent-contract.md); a lone --help or -h to the reporter is a
-  # person asking, and keeps its output and status. Its own
-  # variables carry a prefix nothing exports, because assigning to a name
-  # that came in exported would change the child's environment.
+  # arguments, environment and standard streams through untouched. Two kinds
+  # of call run on an agent's terminal and promised it silence, so they are
+  # exceptions (R-YMYVG). A custom agent's conversation reporter has its
+  # output sent to /dev/null and exits 0 even when the forwarder itself
+  # fails (custom-agent-contract.md); a lone --help or -h to the reporter is
+  # a person asking, and keeps its output and status. An agent hook keeps
+  # its streams, because a hook that works answers the agent on stdout, but
+  # when the forwarder cannot choose or claim a version it exits 0 without
+  # an error. The forwarder's own variables carry a prefix nothing exports,
+  # because assigning to a name that came in exported would change the
+  # child's environment.
   write_forwarder() {
     cat >"$1" <<'FORWARDER_EOF'
 #!/bin/sh
@@ -359,6 +363,26 @@ if [ "${1:-}" = custom-agent ] && [ "${2:-}" = report-conversation ] &&
   trap 'exit 0' 0
   exec >/dev/null 2>&1
 fi
+# Ends the forwarder when it cannot choose or claim a version: one line and
+# status 127, or, for an agent hook, no error and status 0. A hook also runs
+# on the agent's terminal, and its agent would show the line or the status
+# as a hook error. farhelm refuses the same way when it cannot hold its own
+# version. Antigravity expects an answer from every hook, so it still gets
+# the empty one farhelm gives it. $1 is the line; the rest are the
+# forwarder's own arguments.
+farhelm_forwarder_fail() {
+  case "${2:-} ${3:-}" in
+    'internal hook')
+      if [ "${4:-}" = --vendor ] && [ "${5:-}" = antigravity ]; then
+        printf '{}\n' 2>/dev/null
+      fi
+      exit 0
+      ;;
+    'internal goose-hook') exit 0 ;;
+  esac
+  printf '%s\n' "$1" >&2
+  exit 127
+}
 farhelm_forwarder_self=$0
 case $farhelm_forwarder_self in
   */*) ;;
@@ -372,8 +396,7 @@ while [ -h "$farhelm_forwarder_self" ]; do
   esac
 done
 farhelm_forwarder_versions=$(CDPATH='' cd -P -- "${farhelm_forwarder_self%/*}/../Versions" 2>/dev/null && pwd -P) || {
-  printf 'farhelm: cannot find the Versions folder beside %s\n' "$farhelm_forwarder_self" >&2
-  exit 127
+  farhelm_forwarder_fail "farhelm: cannot find the Versions folder beside $farhelm_forwarder_self" "$@"
 }
 unset FARHELM_VERSION_LOCK_FD
 farhelm_forwarder_use_running=1
@@ -382,18 +405,20 @@ while [ "$farhelm_forwarder_attempt" -lt 3 ]; do
   farhelm_forwarder_attempt=$((farhelm_forwarder_attempt + 1))
   farhelm_forwarder_version=
   farhelm_forwarder_from_running=0
+  # Either record can go between the test and the read. The shell's own error
+  # is dropped then (its redirection has to come first): no version was
+  # chosen, which the code below handles and reports itself.
   if [ "$farhelm_forwarder_use_running" = 1 ] && [ -n "${FARHELM_SUPERVISOR_SOCK:-}" ] && [ -f "${FARHELM_SUPERVISOR_SOCK%/*}/running-version" ]; then
-    IFS= read -r farhelm_forwarder_version <"${FARHELM_SUPERVISOR_SOCK%/*}/running-version" || :
+    IFS= read -r farhelm_forwarder_version 2>/dev/null <"${FARHELM_SUPERVISOR_SOCK%/*}/running-version" || :
     farhelm_forwarder_from_running=1
   fi
   if [ -z "$farhelm_forwarder_version" ] && [ -f "$farhelm_forwarder_versions/installed" ]; then
-    IFS= read -r farhelm_forwarder_version <"$farhelm_forwarder_versions/installed" || :
+    IFS= read -r farhelm_forwarder_version 2>/dev/null <"$farhelm_forwarder_versions/installed" || :
     farhelm_forwarder_from_running=0
   fi
   case $farhelm_forwarder_version in
     '' | .* | */*)
-      printf 'farhelm: no installed version is recorded in %s; reinstall Farhelm\n' "$farhelm_forwarder_versions" >&2
-      exit 127
+      farhelm_forwarder_fail "farhelm: no installed version is recorded in $farhelm_forwarder_versions; reinstall Farhelm" "$@"
       ;;
   esac
   farhelm_forwarder_program=$farhelm_forwarder_versions/$farhelm_forwarder_version/farhelm
@@ -410,8 +435,7 @@ while [ "$farhelm_forwarder_attempt" -lt 3 ]; do
       # than fail on a choice that is already stale.
       continue
     fi
-    printf 'farhelm: version %s is not installed in %s; reinstall Farhelm\n' "$farhelm_forwarder_version" "$farhelm_forwarder_versions" >&2
-    exit 127
+    farhelm_forwarder_fail "farhelm: version $farhelm_forwarder_version is not installed in $farhelm_forwarder_versions; reinstall Farhelm" "$@"
   fi
   # `command` keeps a failed open from ending the shell (POSIX makes a failed
   # redirection on the exec special built-in fatal); the braces send only the
@@ -434,8 +458,7 @@ while [ "$farhelm_forwarder_attempt" -lt 3 ]; do
     exec 8<&-
   fi
 done
-printf 'farhelm: could not start version %s of Farhelm; it is being updated or uninstalled. Run the command again.\n' "$farhelm_forwarder_version" >&2
-exit 127
+farhelm_forwarder_fail "farhelm: could not start version $farhelm_forwarder_version of Farhelm; it is being updated or uninstalled. Run the command again." "$@"
 FORWARDER_EOF
   }
 
