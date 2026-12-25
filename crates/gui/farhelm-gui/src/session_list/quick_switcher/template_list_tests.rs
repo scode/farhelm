@@ -12,7 +12,7 @@
 
 use farhelm_proto::launcher::{LaunchTemplate, LauncherKind, TemplateDestination, TemplateFields};
 use farhelm_proto::ui_channel::{
-    Collection, CollectionChanges, CollectionState, KeyedEntry, Preferences,
+    Availability, Collection, CollectionChanges, CollectionState, KeyedEntry, Preferences,
 };
 use gpui::{TestAppContext, VisualTestContext};
 
@@ -121,6 +121,27 @@ fn push_templates(main: &mut Main<'_>, templates: &[LaunchTemplate], removed: &[
         remove: removed.iter().map(|name| (*name).to_owned()).collect(),
     });
     settle(main.cx);
+}
+
+/// Push that the helm cannot read the templates right now ("busy"). A failed read deletes nothing (R-YAEY1), so this
+/// changes only the availability and the store still holds the rows. [`push_templates`] makes them readable again.
+fn push_unreadable(main: &mut Main<'_>) {
+    let mut state = collection(&templates());
+    state.meta.availability = Availability::Unavailable {
+        error: "busy".into(),
+    };
+    main.helm.push(CollectionChanges {
+        collection: state.collection,
+        meta: state.meta,
+        upsert: Vec::new(),
+        remove: Vec::new(),
+    });
+    settle(main.cx);
+    assert_eq!(
+        label(main.cx, "quick-switcher-templates-failure").as_deref(),
+        Some("Couldn't load templates: busy"),
+        "the premise: the templates cannot be listed"
+    );
 }
 
 impl Main<'_> {
@@ -610,6 +631,47 @@ fn a_pick_uses_the_template_as_the_store_holds_it_now(cx: &mut TestAppContext) {
         "edited-cmd",
         "the edit is what launched"
     );
+}
+
+/// R-WN9TW: a read of the templates that fails for a moment must not cost the user their choice. The list then shows
+/// the failure in place of the rows, and if it forgot what was chosen, the first template would be highlighted once
+/// they returned and a waiting finger on Enter would start it unseen. Specified: with deploy chosen by Down, a failed
+/// read draws no row and Enter starts nothing and leaves the list open; when the templates return, deploy is selected
+/// and Enter launches it. An edit made during the failure chooses afresh: with `r` typed then, redeploy is selected.
+#[gpui::test]
+fn a_failed_template_read_keeps_the_choice(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, fleet());
+    main.session_reads();
+    main.open_list();
+    keys(main.cx, "down");
+    assert_eq!(
+        drawn_templates(main.cx).1.as_deref(),
+        Some("deploy"),
+        "the premise"
+    );
+    push_unreadable(&mut main);
+    assert_eq!(drawn_templates(main.cx), (Vec::new(), None));
+    keys(main.cx, "enter");
+    assert!(switcher_drawn(main.cx), "Enter left the list open");
+    assert!(creates(&mut main).is_empty(), "and launched nothing");
+
+    push_templates(&mut main, &templates(), &[]);
+    assert_eq!(drawn_templates(main.cx).1.as_deref(), Some("deploy"));
+
+    push_unreadable(&mut main);
+    type_query(main.cx, "r");
+    push_templates(&mut main, &templates(), &[]);
+    assert_eq!(
+        drawn_templates(main.cx).1.as_deref(),
+        Some("redeploy"),
+        "an edit chose afresh"
+    );
+    keys(main.cx, "backspace down");
+    assert_eq!(drawn_templates(main.cx).1.as_deref(), Some("deploy"));
+    push_unreadable(&mut main);
+    push_templates(&mut main, &templates(), &[]);
+    keys(main.cx, "enter");
+    assert_eq!(launched(&mut main), "deploy-cmd");
 }
 
 /// A `tl:` pick always opens New and never invokes a shortcut, so the list omits Cmd+J's launch cues for both

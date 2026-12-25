@@ -15,8 +15,9 @@
 //! New opening with the template applied. The last ones pin the host mark a session row draws, over a registry with a
 //! host that chose its own mark ([`marked_hosts`]).
 //!
-//! No test here depends on glyph widths, so the simulated platform's fake text system is enough: the scroll test needs
-//! only the rows' heights, which come from the line height.
+//! Only the test that the empty switcher's words fit depends on glyph widths, and it asks for the real text system
+//! itself. For the others the simulated platform's fake one is enough: the scroll test needs only the rows' heights,
+//! which come from the line height.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -327,6 +328,56 @@ fn abbreviating_home_keeps_the_selected_path_occurrence() {
         abbreviated_path_marks("~/work", "~/work", "work"),
         [2, 3, 4, 5]
     );
+}
+
+/// R-6HPXC and R-5Z8ZW, for the spelling of a folder that the rows show (R-KBCWJ). Every row under a home folder reads
+/// `~/…`, so a user copies that spelling into the field; matched only against the full path it found nothing at all.
+///
+/// Specified, over sessions in `/srv/src`, `/home/acct/src/farhelm`, `/home/acct` and `/home/acct/work/src`, in that
+/// activity order: `~/src` lists the folder shown as `~/src/farhelm` before the one it matches only scattered
+/// (`~/work/src`), and marks its first five characters; `~` lists the two abbreviated folders and not the bare home,
+/// which is shown in full; `/src`, which starts no word in the full paths but does right after the `~`, lists the
+/// folder below the home first and marks it there. When both spellings match equally well the full path's marks stand
+/// ([`abbreviating_home_keeps_the_selected_path_occurrence`]).
+#[test]
+fn a_folder_is_found_and_marked_as_it_is_shown() {
+    let folders = [
+        "/srv/src",
+        "/home/acct/src/farhelm",
+        "/home/acct",
+        "/home/acct/work/src",
+    ];
+    let sessions: Vec<SessionRow> = folders
+        .iter()
+        .enumerate()
+        .map(|(index, cwd)| {
+            let key = ["a", "b", "c", "d"][index];
+            row(session(key).title("untitled").cwd(cwd), "build")
+        })
+        .collect();
+    let found = |query| -> Vec<&str> {
+        ranked(&sessions, query)
+            .into_iter()
+            .map(|index| folders[index])
+            .collect()
+    };
+    assert_eq!(
+        found("~/src"),
+        ["/home/acct/src/farhelm", "/home/acct/work/src"]
+    );
+    assert_eq!(
+        found("~"),
+        ["/home/acct/src/farhelm", "/home/acct/work/src"]
+    );
+    assert_eq!(
+        found("/src"),
+        ["/home/acct/src/farhelm", "/srv/src", "/home/acct/work/src"]
+    );
+
+    let marks = |query| abbreviated_path_marks("/home/acct/src/farhelm", "~/src/farhelm", query);
+    assert_eq!(marks("~/src"), [0, 1, 2, 3, 4]);
+    assert_eq!(marks("/src"), [1, 2, 3, 4]);
+    assert_eq!(marks("~x"), Vec::<usize>::new());
 }
 
 // ---- The window ----------------------------------------------------------------------------------------------------
@@ -1992,7 +2043,7 @@ fn the_quick_launch_row_follows_the_matches_and_names_the_mark(cx: &mut TestAppC
     );
     let shown = painted(&nodes);
     for words in [
-        "Jump to a session, or type a name to start one…",
+        "Jump to a session, or type a name for a new one…",
         "RECENT SESSIONS",
         "3 · every host",
         "tl:",
@@ -2018,7 +2069,63 @@ fn the_quick_launch_row_follows_the_matches_and_names_the_mark(cx: &mut TestAppC
     );
 }
 
-/// The hint strips teach commands the result rows never show (`tl:`, starting a session on no match, the ⚡ chord, the
+/// Why this matters: the empty switcher's two sentences say what Enter does with a name that matches nothing, in a card
+/// whose width is capped. A field text cut short, or a hint that ran past the card, would lose the very words that say
+/// no session starts yet, and a hint wrapped beside its key chips is hard to read. Whether they fit is a matter of text
+/// layout, hence the real text system (R-VE9DD).
+///
+/// Specified: in the smallest window the app allows, with the switcher open on an empty field, the field paints its
+/// whole placeholder, and the hint strip paints the whole sentence about a new name inside the strip, as high as the
+/// two words "search templates" beside it, so on one line. (A wrapped text is recorded as one text with its full string,
+/// so only its height tells.)
+#[test]
+fn the_empty_switchers_words_fit_the_smallest_window() {
+    use crate::launcher::view_tests::{paints_words_whole, with_real_text_system};
+    with_real_text_system(|cx| {
+        let mut main = open_main(cx, fleet());
+        main.cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        settle(main.cx);
+        let read = main.open_switcher();
+        main.answer(read, &[session("a")], false);
+        assert!(
+            paints_words_whole(
+                main.cx,
+                "quick-switcher",
+                "Jump to a session, or type a name for a new one…"
+            ),
+            "the field's words are cut short"
+        );
+        let hint = "if nothing matches, opens the session launcher with that name";
+        assert!(
+            paints_words_whole(main.cx, "quick-switcher-hints", hint),
+            "the hint is cut short"
+        );
+        let nodes = frame(main.cx);
+        let strip = node(&nodes, "quick-switcher-hints")
+            .expect("the strip is drawn")
+            .bounds;
+        let texts = texts_within(&nodes, "quick-switcher-hints");
+        let drawn_as = |words: &str| {
+            texts
+                .iter()
+                .find(|text| text.text.as_ref() == words)
+                .unwrap_or_else(|| panic!("{words:?} is not drawn"))
+        };
+        let drawn = drawn_as(hint);
+        assert_eq!(
+            drawn.bounds.size.height,
+            drawn_as("search templates").bounds.size.height,
+            "the hint wraps"
+        );
+        assert!(
+            drawn.bounds.left() >= strip.left() && drawn.bounds.right() <= strip.right(),
+            "{:?} runs past the strip {strip:?}",
+            drawn.bounds
+        );
+    });
+}
+
+/// The hint strips teach commands the result rows never show (`tl:`, opening New on no match, the ⚡ chord, the
 /// number keys) and the keys that move through them. Drawn as key chips, words and a glyph, each strip reads as
 /// fragments to a screen reader unless it carries one sentence of its own, which is how instruction text in the
 /// dialog reaches assistive technology alongside the status lines R-R6TZG covers.
@@ -2027,7 +2134,9 @@ fn the_quick_launch_row_follows_the_matches_and_names_the_mark(cx: &mut TestAppC
 /// reading "Type tl: to search templates, or press Enter on a new name to open the session launcher." and the footer
 /// keys one reading "Up and Down to move, Enter to open, Escape to close". In the template list, the header hints read
 /// "⌘P to quick launch; number keys ⌘1 to ⌘0 start their templates" on macOS (Ctrl+Shift+P, Ctrl+Shift+1 and
-/// Ctrl+Shift+0 elsewhere) and the footer keys "Up and Down to move, Enter to start, Escape to close".
+/// Ctrl+Shift+0 elsewhere) and the footer keys "Up and Down to move, Enter to start, Escape to close". The words the
+/// switcher's header hint draws agree with its sentence: Enter "if nothing matches, opens the session launcher with
+/// that name", since a name pick never starts a session (R-C13SA).
 #[gpui::test]
 fn each_hint_strip_reads_as_one_sentence(cx: &mut TestAppContext) {
     let mut main = open_main(cx, template_fleet(None));
@@ -2052,6 +2161,13 @@ fn each_hint_strip_reads_as_one_sentence(cx: &mut TestAppContext) {
         label(
             "Type tl: to search templates, or press Enter on a new name to open the session launcher."
         )
+    );
+    assert!(
+        texts_within(&frame(main.cx), "quick-switcher-hints")
+            .iter()
+            .any(|text| text.text.as_ref()
+                == "if nothing matches, opens the session launcher with that name"),
+        "the drawn words promise no launch either"
     );
     assert_eq!(
         strip(main.cx, "quick-switcher-footer-keys"),

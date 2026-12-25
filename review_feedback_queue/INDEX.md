@@ -1860,17 +1860,9 @@ consequences.
   (`session_list/pin_drag.rs:994`) cancels a grip drag without arming the held-key guard, so a held Escape's repeats go
   on to clear every mark.
 
-- [`switcher-search-misses-home-abbreviation.md`](switcher-search-misses-home-abbreviation.md) — The quick switcher
-  shows `~/src/app` but matches only the full path (`session_list/quick_switcher.rs:341`), so a query typed with `~`
-  finds nothing and offers New.
-
 - [`switcher-launch-rows-silent-while-launcher-busy.md`](switcher-launch-rows-silent-while-launcher-busy.md) — The quick
   switcher's New, template and Quick launch rows (`session_list/quick_switcher.rs:841`) look enabled while the launcher
   is busy, but a pick closes the switcher and does nothing with no reason (`R-0GZCQ`).
-
-- [`switcher-hint-says-enter-starts-session.md`](switcher-hint-says-enter-starts-session.md) — The quick switcher's
-  drawn hint 'on no match starts a session with that name' (`session_list/quick_switcher.rs:1323`) is wrong: Enter only
-  opens New, as `R-C13SA` and its own spoken hint say.
 
 - [`local-host-named-two-ways.md`](local-host-named-two-ways.md) — Restart with (`launcher/view.rs:2141`), the wait
   line, Rename, the unavailable card and the quick switcher draw the helm's raw 'this machine' instead of
@@ -1883,10 +1875,6 @@ consequences.
 - [`switcher-template-highlight-moves-on-push.md`](switcher-template-highlight-moves-on-push.md) — The quick switcher's
   `tl:` results keep the highlight as a row position (`session_list/quick_switcher.rs:739`), so a template added or
   removed elsewhere moves it, and Enter, to another template; Cmd+J keeps a name.
-
-- [`cmd-j-choice-lost-after-failed-template-read.md`](cmd-j-choice-lost-after-failed-template-read.md) — The Cmd+J list
-  (`session_list/quick_switcher.rs:872`) drops its chosen template while templates are unavailable, then highlights the
-  first row, which Enter starts (`R-WN9TW`).
 
 - [`switcher-pick-of-gone-session-is-silent.md`](switcher-pick-of-gone-session-is-silent.md) — `pick`
   (`session_list/quick_switcher.rs:817`) never checks that the session still exists, so picking a deleted one closes the
@@ -2406,9 +2394,9 @@ consequences.
   (`launcher/search.rs:970`) answers a model search with "No model matches" also when the model list could not be loaded
   (R-PZ31S).
 
-- [`switcher-field-says-name-starts-session.md`](switcher-field-says-name-starts-session.md) — The quick switcher's
-  empty field says "type a name to start one" (`quick_switcher.rs:555`), but Enter only opens New with that name
-  (R-C13SA); the hint below it has its own item.
+- [`switcher-field-says-name-starts-session.md`](switcher-field-says-name-starts-session.md) — The hover help of the
+  quick switcher's New row calls the session's name a "title" (`NEW_ROW_HELP`), unlike the row itself and the session
+  launcher.
 
 - [`approval-cards-name-local-host-differently.md`](approval-cards-name-local-host-differently.md) — Approval cards draw
   the helm's raw host name (`approvals/model.rs:180`, `approvals/region.rs:549`), so the local host reads "this machine"

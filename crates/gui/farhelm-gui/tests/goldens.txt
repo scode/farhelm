@@ -498,12 +498,12 @@ linux/prompt-body--dark.png 39b23e47bdac0482f838a109e928439082d7734c
 linux/prompt-body--light.png f022017f94a22015bad009d7f8cbbb496021b566
 linux/prompt-host-text--dark.png 199007c733541188ae3b7cf41f23f99c5707b80b
 linux/prompt-host-text--light.png 15dee6b0d9b05fe61960d26bfbf579fe32653115
-linux/quick-switcher-custom-agents--dark.png efc69fe94428569695a03c507aabce9477b5c5f3
-linux/quick-switcher-custom-agents--light.png 2dcde9015febeab27492d0ff3e19646a23e52998
+linux/quick-switcher-custom-agents--dark.png b5607b63ac9363289ad0b63872b8ed3696d2b40b
+linux/quick-switcher-custom-agents--light.png 85e6caaa37b3422598d2a86ec8f2cc2b34115f1b
 linux/quick-switcher-query--dark.png dc173ddfbaf1a567bdbe355f3eab2433c1e7ef12
 linux/quick-switcher-query--light.png bc3f8e2d750373e3032c7b5023480dd59a4eb627
-linux/quick-switcher-sessions--dark.png 0f39b806ea025b247d3518cf4525af160e8d5d61
-linux/quick-switcher-sessions--light.png 0d7407fb5611fcdfffba8fab24418c40769de9d9
+linux/quick-switcher-sessions--dark.png 693b1c00be2657807facb29b912e6f08aba94aef
+linux/quick-switcher-sessions--light.png fac6b141769c67cd0fd37ea036ef433e53d9b241
 linux/quick-switcher-templates--dark.png f0eee66fbc2e7f52cccf17f1f7c98b3b8c2590af
 linux/quick-switcher-templates--light.png 49e54dcdd614122b5498284b3fd3afcb07ad182f
 linux/radio-group--dark.png 3adb6fb7f2e805c3ce864c425514cd4393733d07
