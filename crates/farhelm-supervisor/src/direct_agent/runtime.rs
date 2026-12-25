@@ -186,7 +186,8 @@ use super::checkpoint::{
     MAX_STDERR_TAIL, Restored, RuntimeV1Out, Unreadable,
 };
 use super::driver::{
-    DirectAgentDriver, DriverPhase, Effects, LaunchPlan, OutboundKind, Rehydrate, SessionEnd,
+    DirectAgentDriver, DriverPhase, Effects, LaunchPlan, OpenWork, OutboundKind, Rehydrate,
+    SessionEnd,
 };
 use super::transcript::{
     Transcript, clamp_text, current_run_checkout_notices, current_run_warnings, fit_event,
@@ -593,7 +594,8 @@ pub(crate) struct Core {
     /// learns it again from the host's closed stdin ([`Self::reconcile`]).
     input_lost: bool,
     stderr_closed: bool,
-    /// When the agent last wrote a protocol message, Unix milliseconds.
+    /// When the agent last did something, Unix milliseconds: which of its
+    /// lines count is [`line_dates_activity`]'s to say (R-R1Z4Y).
     last_activity_ms: u64,
     /// Why the run failed, without its excerpt ([`Core::status`] adds the
     /// agent's last stderr lines when read).
@@ -1103,14 +1105,32 @@ impl Core {
         }
     }
 
-    /// Date a message when it becomes observable as a whole. One Output
-    /// can straddle Info.end, even inside a line (agent host R-00SKY).
-    /// Like caught_up_with, wait for a previously reported exit too.
+    /// Whether the output just read is live rather than what the host had
+    /// journaled before this connection. One Output can straddle Info.end,
+    /// even inside a line (agent host R-00SKY). Like caught_up_with, wait for
+    /// a previously reported exit too.
+    fn reads_live(&self) -> bool {
+        self.offset > self.replay_end && !self.replay_exit
+    }
+
+    /// Date a message when it becomes observable as a whole.
     fn output_effects(&self, now_ms: u64) -> Effects {
-        if self.offset > self.replay_end && !self.replay_exit {
+        if self.reads_live() {
             Effects::observed(now_ms)
         } else {
             Effects::default()
+        }
+    }
+
+    /// What the agent was doing at one side of a line, for
+    /// [`line_dates_activity`].
+    fn doing(&self) -> Doing {
+        Doing {
+            starting: matches!(
+                self.driver.phase(),
+                DriverPhase::NotStarted | DriverPhase::Starting
+            ),
+            open: self.driver.open_work(),
         }
     }
 
@@ -1130,7 +1150,7 @@ impl Core {
         if let Some(tap) = &self.wire_tap {
             tap(DirectWireDirection::FromAgent, line);
         }
-        self.last_activity_ms = self.last_activity_ms.max(now_ms);
+        let before = self.doing();
         let mut out = self.output_effects(now_ms);
         // A single host record can contain several replies. Each needs
         // its own position, stable even if replay splits the record.
@@ -1143,7 +1163,21 @@ impl Core {
             &mut out,
             self.offset,
         );
+        let live = self.reads_live();
         self.apply(out, now_ms);
+        // After the effects: a line that breaks the protocol ends the turn
+        // only there (`Self::break_protocol`).
+        self.date_activity(live, before, now_ms);
+    }
+
+    /// Move the activity time if this step of the agent's output counts
+    /// ([`line_dates_activity`]). Call it after the step's effects. Lost
+    /// output is such a step too: it can release a queued prompt and so end
+    /// the turn.
+    fn date_activity(&mut self, live: bool, before: Doing, now_ms: u64) {
+        if line_dates_activity(live, before, self.doing()) {
+            self.last_activity_ms = self.last_activity_ms.max(now_ms);
+        }
     }
 
     fn on_stderr_line(&mut self, line: &[u8]) {
@@ -1218,10 +1252,13 @@ impl Core {
             skipping: true,
         };
         self.emit(DirectAgentOutput::OutputGap { omitted: None });
+        let before = self.doing();
         let unsent = self.unsent_through(to);
         let mut out = self.output_effects(now_ms);
         self.driver.on_gap(&unsent, &self.plan, now_ms, &mut out);
+        let live = self.reads_live();
         self.apply(out, now_ms);
+        self.date_activity(live, before, now_ms);
     }
 
     /// A stdout line from output position `start` was dropped for running
@@ -1231,11 +1268,14 @@ impl Core {
     /// recovery (`DirectAgentDriver::on_dropped`, R-2G0T3). The caller has
     /// already admitted the step ([`Self::step_room`]) and warned viewers.
     fn dropped_line(&mut self, head: &[u8], start: u64, now_ms: u64) {
+        let before = self.doing();
         let unsent = self.unsent_through(start);
         let mut out = self.output_effects(now_ms);
         self.driver
             .on_dropped(head, &unsent, &self.plan, now_ms, &mut out);
+        let live = self.reads_live();
         self.apply(out, now_ms);
+        self.date_activity(live, before, now_ms);
     }
 
     /// The kinds of the messages the agent cannot have seen before output
@@ -1487,7 +1527,19 @@ impl Core {
 
     /// Grace expiry closes the session locally, so only a live child
     /// exit supplies an observed endpoint for unfinished work.
+    ///
+    /// An end that this supervisor found in the host's journal and that cuts
+    /// a turn short dates the agent's activity: whatever the agent wrote
+    /// before it kept the saved time ([`line_dates_activity`]), so the
+    /// session's age counts from when its end was read (R-R1Z4Y). A live end
+    /// dates nothing: the turn's live lines did (a turn with none since the
+    /// replay keeps the saved time, a gap R-R1Z4Y accepts), and it can be
+    /// the user's own Stop.
     fn end_driver(&mut self, why: SessionEnd, now_ms: u64, mut out: Effects) {
+        let from_journal = self.replay_exit || (self.exit.is_none() && !self.reads_live());
+        if from_journal && self.driver.open_work().turn.is_some() {
+            self.last_activity_ms = self.last_activity_ms.max(now_ms);
+        }
         self.driver.on_end(why, now_ms, &mut out);
         self.apply(out, now_ms);
         // Nothing unwritten can reach the agent any more.
@@ -2477,6 +2529,43 @@ impl Core {
             },
         }
     }
+}
+
+/// What a directly integrated agent was doing just before or after one line of
+/// its output.
+#[derive(Clone, Copy)]
+struct Doing {
+    /// Still opening its session.
+    starting: bool,
+    open: OpenWork,
+}
+
+impl Doing {
+    /// Starting or in a turn, and not held up by a question to the user. An
+    /// agent can ask before its session is open, too.
+    fn works(self) -> bool {
+        self.open.waiting == 0 && (self.starting || self.open.turn.is_some())
+    }
+}
+
+/// Whether a line of the agent's output moves its session's activity time,
+/// and with it the age and the unseen dot (R-R1Z4Y).
+///
+/// Not every line does. An agent at rest answers a changed model and reports
+/// its usage, and one that asked something can keep writing while the question
+/// waits; neither is news to the user.
+///
+/// `live` says that the line was written on this connection. A replayed one
+/// carries no time of its own: it may be hours old, and dating it now would
+/// make every session look active after a supervisor restart. The exception is
+/// a line that ended the turn, or on which a queued prompt went out: finished
+/// work the user has not seen must turn the session unseen, even though its
+/// age then counts from when Farhelm read it. A question from that time keeps
+/// the saved time, an accepted gap. A turn that the agent's end cut short has
+/// no such line; `Core::end_driver` dates it.
+fn line_dates_activity(live: bool, before: Doing, after: Doing) -> bool {
+    before.open.turn != after.open.turn
+        || (live && (before.works() || after.works() || after.open.waiting > before.open.waiting))
 }
 
 fn capitalized(noun: &str) -> String {

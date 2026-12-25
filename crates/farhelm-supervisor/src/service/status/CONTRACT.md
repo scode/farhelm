@@ -78,7 +78,8 @@ maps them onto replies.
   `last_activity_at` (session row and wire), which drives the displayed age and the helm's seen/unseen comparison.
 - R-K16QN: `last_activity_at` starts at the session's creation time and is restored verbatim on supervisor restart.
 - R-R1Z4Y: A sample dates activity when it reads working (from change counting only on an actual change that is not a
-  resize's redraw) or when waiting begins; a question that stays on screen and an idle reading never do.
+  resize's redraw) or when waiting begins; a question that stays on screen and an idle reading never do; a directly
+  integrated agent's protocol lines follow the same idea (detail).
 - R-MENA7: As with work starts, the first sample that establishes a run's baseline never dates activity.
 - R-RRR6Z: `last_activity_at` advances only when the dated sample is at least a minute newer than the stored value.
 - R-QRGDS: A published activity value is always the time of the sample that observed it, never the time it was
@@ -350,8 +351,19 @@ them is taken for the redraw, so it neither dates activity nor starts a working 
 them is noticed about two samples later, or not at all when its output also ends within them. The sample where waiting
 begins dates it. A question that stays on screen does not refresh it, and idle never does.
 
-A directly integrated agent's activity is the runtime's own time of the last thing the agent did, which the ticker holds
-and publishes by the same quantum rule as a sampled screen's.
+A line from a directly integrated agent dates its activity while the agent starts or has a turn open and is not waiting
+for the user, when it ends the turn, and when it asks something. A line while a question stays unanswered, or while the
+agent is at rest (the reply to a changed model, a usage update), does not. The ticker holds and publishes this time by
+the same quantum rule as a sampled screen's.
+
+A line that was already in the agent host's journal when the supervisor connected (after a supervisor restart, a lost
+connection, or output it had left waiting, `crates/farhelm-supervisor/src/direct_agent`, R-PS4ZX) carries no time of its
+own and keeps the saved time, unless a turn ended or a queued prompt went out as Farhelm read it: that is dated when it
+is read, so finished work shows as unseen. Accepted gaps: the age of finished work then counts from when Farhelm read
+it, not from when the agent finished, also when Farhelm had read the end once before but not yet saved it; a question
+asked in that time shows an age from before it was asked, and a session already marked seen can stay so; and a turn
+still open after those lines keeps the saved time until the agent's next line, or for good if its process ends, seen
+live, before one.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/ticker.rs::work_starts_and_activity_dates_follow_the_reading_transitions,
@@ -360,7 +372,11 @@ test:crates/farhelm-supervisor/src/service/ticker.rs::codex_composer_redraws_do_
 test:crates/farhelm-supervisor/src/service/ticker.rs::a_resize_s_redraw_neither_dates_nor_starts_work_but_the_third_sample_does,
 test:crates/farhelm-supervisor/src/service/ticker.rs::a_recognized_working_screen_counts_during_a_resize,
 test:crates/farhelm-supervisor/src/service/ticker.rs::an_unrecognized_frame_during_a_resize_leaves_an_idle_agent_idle,
-test:crates/farhelm-supervisor/src/service/ticker.rs::a_resized_terminal_at_rest_stays_idle_and_undated
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_resized_terminal_at_rest_stays_idle_and_undated,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::only_what_the_agent_does_dates_its_activity,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_exit_reported_at_adoption_has_no_observation_time,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_prompt_dispatched_by_history_starts_now,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::lost_history_dates_activity_only_when_it_releases_a_prompt
 
 ### R-MENA7: A baseline dates nothing
 

@@ -1233,9 +1233,9 @@ async fn tick(
 /// terminal agent, from the runtime's own status instead of a screen.
 ///
 /// A direct agent's activity time is the runtime's (`CoreStatus::
-/// last_activity_ms`, the last thing the agent did), held and published by
-/// the same quantum rule as a sampled screen's ([`activity_to_hold`]; the
-/// next pass's flush publishes it). A status moving into work or into a
+/// last_activity_ms`; R-R1Z4Y says which of the agent's lines move it), held
+/// and published by the same quantum rule as a sampled screen's
+/// ([`activity_to_hold`]; the next pass's flush publishes it). A status moving into work or into a
 /// question advances the work-start key as a screen reading's does
 /// ([`direct_work_starts`]). A pass whose status reading changes (into
 /// work, a question or idle) publishes what the session holds at once, as

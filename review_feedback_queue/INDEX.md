@@ -3477,10 +3477,6 @@ consequences.
   `grok_parent_corrects_a_child_first_selection` (`hook_identity.rs:3616`) and its unit test cover only the retired Grok
   type, so nothing tests `R-5JY58`'s correction for Grok Build 2.x.
 
-- [`direct-agent-activity-dated-by-any-line.md`](direct-agent-activity-dated-by-any-line.md) — `Core::on_stdout_line`
-  stamps activity for every line (`direct_agent/runtime.rs:1092`), so replayed output after downtime and an idle agent's
-  setting replies read as active now and can turn a seen row unseen (`R-4WQD3`).
-
 - [`oversized-report-test-ignores-size-limit.md`](oversized-report-test-ignores-size-limit.md) — Test gap:
   `reading_rebounds_the_file_and_its_evidence` (`hook_report.rs:1123`) uses a file of spaces, which fails as invalid
   JSON whatever its size, so removing the size check would pass.

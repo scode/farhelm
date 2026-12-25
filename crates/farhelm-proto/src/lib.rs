@@ -1281,16 +1281,20 @@ pub struct SessionInfo {
     #[serde(default)]
     pub created_at: i64,
     /// Seconds since the Unix epoch when the supervisor last saw this
-    /// session's agent screen CHANGE — the stamp behind the displayed age and
-    /// the seen/unseen comparison, and nothing more. It is deliberately not
+    /// session's agent working or starting to wait for the user (R-5T2HF):
+    /// the stamp behind the displayed age and the seen/unseen comparison, and
+    /// nothing more. It is deliberately not
     /// the activity sort's key: that order groups by reported status first
     /// and compares work-start keys inside each group.
     ///
-    /// The observation behind it is the same screen comparison that drives
-    /// `status` (the supervisor's activity sampler), so it inherits that
-    /// comparison's coarseness: output that lands and is overwritten
-    /// between two samples was never seen, and a session sampled rarely
-    /// because its host is busy advances this rarely. It is also
+    /// R-R1Z4Y in the supervisor's `service/status` says which observations
+    /// count. For an agent in a terminal those are the
+    /// screen samples that also drive `status`, so it inherits their
+    /// coarseness: output that lands and is overwritten between two samples
+    /// was never seen, and a session sampled rarely because its host is busy
+    /// advances this rarely. For a directly integrated agent they are lines
+    /// of its protocol, whose time is not known exactly when the supervisor
+    /// was away while the agent wrote them (the accepted gaps there). It is also
     /// QUANTIZED at the source — the supervisor only moves it when the
     /// change it saw is at least a minute newer than the value it already
     /// holds — so consumers must read it as "activity around this time",
