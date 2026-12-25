@@ -29,9 +29,9 @@ The updater is started only while the window is being built (`crates/farhelm-des
 `DesktopBootstrap::start` has succeeded. A release that fails earlier on a machine therefore never checks for its
 replacement. Only two refusals name the install command (`crates/farhelm-desktop/src/bundle.rs:114-123`).
 
-What is already planned: `helm-crash-alert-says-cannot-start.md` and plan `app-starts-and-explains`, PR 1, give a helm
-that stops while the app runs its own title and words. That plan keeps `farhelm-desktop cannot start` for every existing
-startup refusal. This entry is only about those. Its PR 3 also quotes the supervisor's reason when that process exits.
+A helm that stops while the app runs has its own title and words now (R-CK10S). Every startup refusal still has the
+title `farhelm-desktop cannot start`, and this entry is only about those. PR 3 of the plan `app-starts-and-explains`
+also quotes the supervisor's reason when that process exits.
 
 Fix: title the alert `Farhelm can't start`, start with a plain sentence, keep the technical text after it, and end with
 something like: open Farhelm again; if this keeps happening, install the latest version by running the installer command

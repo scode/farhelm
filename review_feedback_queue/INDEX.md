@@ -421,10 +421,6 @@ consequences.
   recorded checkout roots with no time limit before the supervisor accepts connections (`service/core.rs:8906`), so a
   hung network mount keeps the whole host offline (`R-DCCV6` may accept it).
 
-- [`unrecorded-supervisor-blocks-updated-app.md`](unrecorded-supervisor-blocks-updated-app.md) — If the app dies between
-  starting its supervisor and recording it (`farhelm-desktop/src/lib.rs:1444`), a later update with a new protocol
-  refuses every launch and tells the user to stop a supervisor they never started.
-
 - [`owned-elsewhere-blocks-desktop-startup.md`](owned-elsewhere-blocks-desktop-startup.md) — `local_supervisor_refusal`
   (`farhelm-desktop/src/lib.rs:1670`) has no case for a machine another Farhelm took over, so the app refuses to open on
   every launch and Take over, inside the window, can't be reached.
@@ -2620,10 +2616,6 @@ consequences.
 - [`held-shortcut-tests-bind-own-chords.md`](held-shortcut-tests-bind-own-chords.md) — Test gap: `session_shortcuts`
   (`actions_tests.rs:337`) binds Delete, Rename and the switcher itself, so the tests cited by `R-SSWX3` and `R-17VXP`
   pass if the app binds a wrong chord or none.
-
-- [`helm-crash-alert-says-cannot-start.md`](helm-crash-alert-says-cannot-start.md) — If the embedded helm dies while the
-  Mac app runs, the window vanishes and the alert is titled 'farhelm-desktop cannot start'
-  (`farhelm-desktop/src/lib.rs:1824`); it doesn't say that sessions keep running.
 
 - [`notices-window-not-keyboard-scrollable.md`](notices-window-not-keyboard-scrollable.md) — The Open-Source Notices
   window (`desktop/licenses.rs:243`) has no tab stop or scroll keys, so a keyboard user sees about 35 of its 16,600

@@ -189,7 +189,7 @@ pub unsafe fn run() -> anyhow::Result<()> {
     // Wayland session (an SSH login, a tmux server started before the graphical login) still brings the open window
     // forward. Before this point nothing has started, which is all the refusal needs.
     if let Some(refusal) = missing_wayland(|name| std::env::var_os(name)) {
-        refuse_and_exit(&refusal);
+        refuse_and_exit(CANNOT_START, &refusal);
     }
     let env_shell = std::env::var("SHELL")
         .ok()
@@ -217,7 +217,7 @@ pub unsafe fn run() -> anyhow::Result<()> {
             DesktopBootstrap::start(session_path, announcements_path)
         }) {
             Ok(desktop) => desktop,
-            Err(error) => refuse_and_exit(&format!("farhelm-desktop: {error:#}")),
+            Err(error) => refuse_and_exit(CANNOT_START, &format!("farhelm-desktop: {error:#}")),
         };
     #[cfg(feature = "agent")]
     agent::publish_helm(&desktop)?;
@@ -265,9 +265,10 @@ pub unsafe fn run() -> anyhow::Result<()> {
         // Exits the process: no window opened, so the refusal is the only way the user hears why (a machine with no
         // usable graphics driver is the realistic case). The helm dies with the process, as on any other refusal.
         on_startup_failure: Box::new(|error| {
-            refuse_and_exit(&format!(
-                "farhelm-desktop: the window could not open: {error}"
-            ))
+            refuse_and_exit(
+                CANNOT_START,
+                &format!("farhelm-desktop: the window could not open: {error}"),
+            )
         }),
         tab_reach: Box::new(tab_reach::current),
         helm: Some(desktop.helm_endpoint()),
@@ -759,25 +760,20 @@ impl DesktopBootstrap {
             .spawn(move || {
                 let completion = helm.join();
                 if !monitor_expected.load(Ordering::Acquire) {
-                    let message = match completion {
-                        Ok(Err(error)) => format!("embedded helm stopped: {error:#}"),
-                        Ok(Ok(())) => "embedded helm stopped unexpectedly".to_string(),
-                        Err(_) => "embedded helm panicked after readiness".to_string(),
-                    };
                     // Readiness comes well before the window (the rest of
                     // bootstrap still has to run), so this can fire while
                     // nothing is on screen yet; the common refusal path gives
                     // a launcher launch its native surface either way, and an
                     // alert after the window has vanished is still the right
                     // outcome for a helm that died under it.
-                    refuse_and_exit(&message);
+                    refuse_and_exit(HELM_ENDED, &helm_ended_message(completion));
                 }
             })
             .context("starting embedded helm monitor")?;
         // Every `?` below drops `shutdown_tx`, which stops the embedded helm
-        // cleanly, and the monitor above would then refuse with "embedded
-        // helm stopped unexpectedly", racing the real startup error through
-        // the same refusal path (on macOS, two native alerts, or the wrong
+        // cleanly, and the monitor above would then refuse with "Farhelm
+        // stopped unexpectedly", racing the real startup error through the
+        // same refusal path (on macOS, two native alerts, or the wrong
         // one). Until startup succeeds and `Drop for DesktopBootstrap` takes
         // over, this guard marks that shutdown as expected. It is declared
         // after `shutdown_tx`, so it drops first and the flag is set before
@@ -1580,12 +1576,18 @@ fn not_connected_in_time(spawned: bool) -> anyhow::Error {
 /// other state.
 ///
 /// The remedy differs by state. A version mismatch with a supervisor the
-/// app did not spawn is the usual trigger: one the user started by hand,
-/// still running across an upgrade (R-HNJRC: such a supervisor may be
-/// refused, with a clear message), so the message tells
-/// the user to stop it. The helm's own remediation ("update the farhelm
-/// binary") is left out there, because the app's binary is already the
-/// current one. An identity refusal is NOT fixed by stopping a hand-started
+/// app did not spawn has two usual origins that the app cannot tell apart:
+/// the user started it by hand and it kept running across an upgrade
+/// (R-HNJRC: such a supervisor may be refused, with a clear message), or an
+/// earlier launch of the app started it and died before writing its record
+/// (R-93MYF). The message therefore names both, and a way to end each:
+/// stopping it, or rebooting the computer for someone who has nothing to
+/// stop. A third origin, a supervisor that another computer's Farhelm set up
+/// here over SSH before the app was installed, gets the same words, although
+/// a reboot need not end that one (R-N565P on a Mac, R-WYK2G on Linux).
+/// The helm's own remediation ("update the farhelm binary") is left
+/// out there, because the app's binary is already the current one. An
+/// identity refusal is NOT fixed by stopping a hand-started
 /// supervisor: the identity lives in the shared state directory, so the
 /// app's own supervisor would report the same one on the next launch. The
 /// message says so instead of sending the user round that loop.
@@ -1644,9 +1646,10 @@ fn local_supervisor_refusal(
                 format!("{mismatch}: {remediation}")
             } else {
                 format!(
-                    "{mismatch}. Stop the supervisor you started for {dir} (for example a \
-                     `farhelm supervisor run` still running in a terminal), then start Farhelm \
-                     again."
+                    "{mismatch}. Farhelm may have started it itself, or it may be one you started \
+                     for {dir} (for example a `farhelm supervisor run` still running in a \
+                     terminal). If you started it, stop it. Otherwise reboot this computer, which \
+                     also ends the programs running in your sessions. Then open Farhelm again."
                 )
             }
         }
@@ -1782,9 +1785,35 @@ fn loopback_client() -> anyhow::Result<reqwest::Client> {
         .context("building proxy-free desktop HTTP client")
 }
 
+/// The alert title of a refusal to start: nothing is open yet, and nothing will open.
+const CANNOT_START: &str = "farhelm-desktop cannot start";
+
+/// The alert title when the embedded helm ended after it was ready, with or without a window yet
+/// ([`helm_ended_message`]).
+const HELM_ENDED: &str = "Farhelm stopped unexpectedly";
+
+/// What the app says when its embedded helm ended without being asked to (R-CK10S).
+///
+/// `completion` is the helm thread's join result. The message starts with what the user needs: the sessions belong to
+/// the supervisor and keep running, and opening Farhelm again is the whole remedy. How the helm ended follows, since a
+/// user without a terminal sees it nowhere else. Every word also has to hold in the moment after the helm is ready and
+/// before a window exists, which the helm's monitor covers too.
+fn helm_ended_message(completion: std::thread::Result<anyhow::Result<()>>) -> String {
+    let detail = match completion {
+        Ok(Err(error)) => format!("The helm stopped: {error:#}"),
+        Ok(Ok(())) => "The helm stopped without reporting an error.".to_string(),
+        Err(_) => "The helm crashed.".to_string(),
+    };
+    format!(
+        "farhelm-desktop: Farhelm stopped unexpectedly. Your sessions keep running. Open Farhelm again to continue. \
+         {detail}"
+    )
+}
+
 /// Report a fatal refusal — a startup failure before any window exists, or the
 /// embedded helm dying out from under one — then terminate with the historical
-/// status and stderr contract.
+/// status and stderr contract. `title` heads the native alert and nothing else:
+/// [`CANNOT_START`] or [`HELM_ENDED`].
 ///
 /// Finder and Spotlight launches have no terminal, so stderr alone makes a
 /// failed GUI launch look like nothing happened. On macOS this adds the two
@@ -1796,11 +1825,11 @@ fn loopback_client() -> anyhow::Result<reqwest::Client> {
 /// streams are null so helper diagnostics can never alter this process's
 /// stderr. The stderr line (`farhelm-desktop: <error>`) and exit status 1
 /// remain the primary contract.
-fn refuse_and_exit(message: &str) -> ! {
+fn refuse_and_exit(title: &str, message: &str) -> ! {
     eprintln!("{message}");
 
     if cfg!(target_os = "macos") {
-        for argv in native_refusal_commands(message) {
+        for argv in native_refusal_commands(title, message) {
             let mut command = Command::new(&argv[0]);
             command
                 .args(&argv[1..])
@@ -1814,7 +1843,8 @@ fn refuse_and_exit(message: &str) -> ! {
     std::process::exit(1)
 }
 
-/// Build the detached macOS helper invocations for a pre-window refusal.
+/// Build the detached macOS helper invocations for a refusal, with `title` as the alert's bold first line. The title
+/// is one of the app's own constants and is quoted as it is; the message can hold anything.
 ///
 /// The logger gets one single-line representation because Console's message
 /// field is line-oriented. The alert keeps literal newlines, but escapes only
@@ -1825,12 +1855,10 @@ fn refuse_and_exit(message: &str) -> ! {
 /// Both helpers are named by absolute path: a GUI launch's `PATH` is not the
 /// shell's, and an ambient lookup could either miss `/usr/bin` entirely or
 /// resolve to whatever a writable directory ahead of it happens to hold.
-fn native_refusal_commands(message: &str) -> Vec<Vec<String>> {
+fn native_refusal_commands(title: &str, message: &str) -> Vec<Vec<String>> {
     let logger_message = message.replace('\n', " ");
     let alert_message = message.replace('\\', "\\\\").replace('"', "\\\"");
-    let script = format!(
-        "display alert \"farhelm-desktop cannot start\" message \"{alert_message}\" as critical"
-    );
+    let script = format!("display alert \"{title}\" message \"{alert_message}\" as critical");
 
     vec![
         vec![
@@ -2346,12 +2374,14 @@ mod tests {
 
     /// The macOS refusal surface must preserve the multiline diagnostic in
     /// its alert while making the Console record one line, and must quote
-    /// shell-looking text without changing either command's fixed argv.
+    /// shell-looking text without changing either command's fixed argv. The
+    /// caller's title heads the alert, since a helm that ends in a running app
+    /// is not an app that cannot start; Console gets only the message.
     #[farhelm_testtrace::test]
     fn native_refusal_commands_escape_each_surface_exactly() {
         let message = "quote \"here\"\\path\nnext line";
         assert_eq!(
-            native_refusal_commands(message),
+            native_refusal_commands("A title", message),
             vec![
                 vec![
                     "/usr/bin/logger".to_string(),
@@ -2363,9 +2393,45 @@ mod tests {
                 vec![
                     "/usr/bin/osascript".to_string(),
                     "-e".to_string(),
-                    "display alert \"farhelm-desktop cannot start\" message \"quote \\\"here\\\"\\\\path\nnext line\" as critical".to_string(),
+                    "display alert \"A title\" message \"quote \\\"here\\\"\\\\path\nnext line\" as critical".to_string(),
                 ],
             ]
+        );
+    }
+
+    /// An embedded helm that ends in a running app is reported as that, however it ended.
+    ///
+    /// Why: this used to appear under the title of a startup failure and named only an internal part, which sent the
+    /// user after a startup problem and left them to fear for their sessions. Spec: for a helm that returned an error,
+    /// one that just returned and one that panicked, the message is one `farhelm-desktop: ` line that says Farhelm
+    /// stopped unexpectedly, that sessions keep running and to open Farhelm again, followed by how the helm ended with
+    /// its whole error chain; the alert's title says the same and does not claim that the app cannot start.
+    #[farhelm_testtrace::test]
+    fn an_ended_helm_says_farhelm_stopped_and_sessions_keep_running() {
+        let failed = anyhow::anyhow!("the listener closed").context("serving the window");
+        for (completion, detail) in [
+            (
+                Ok(Err(failed)),
+                "The helm stopped: serving the window: the listener closed",
+            ),
+            (Ok(Ok(())), "The helm stopped without reporting an error."),
+            (
+                Err(Box::new("a panic payload") as Box<dyn std::any::Any + Send>),
+                "The helm crashed.",
+            ),
+        ] {
+            assert_eq!(
+                helm_ended_message(completion),
+                format!(
+                    "farhelm-desktop: Farhelm stopped unexpectedly. Your sessions keep running. Open Farhelm again to \
+                     continue. {detail}"
+                )
+            );
+        }
+        let alert = &native_refusal_commands(HELM_ENDED, "message")[1][2];
+        assert!(
+            alert.starts_with("display alert \"Farhelm stopped unexpectedly\" "),
+            "{alert}"
         );
     }
 
@@ -2488,9 +2554,11 @@ mod tests {
     /// "managed local supervisor did not connect", naming neither the cause
     /// nor what to do, on every launch. Specified: each refusing state yields
     /// a message carrying its details; when the app spawned nothing a version
-    /// skew's message is not "managed" and tells the user to stop the
-    /// supervisor they started; an identity mismatch names the two databases
-    /// that disagree and says to restore both from one backup with no supervisor
+    /// skew's message is not "managed" and names both ways that supervisor can
+    /// have come about (Farhelm's own launch, whose record was lost, or the
+    /// user) with a remedy for each, rebooting the computer included; an
+    /// identity mismatch names the two databases that disagree and says to
+    /// restore both from one backup with no supervisor
     /// running. Backup sidecars must accompany them, and current sidecars absent
     /// from that backup must be removed so unrelated journal data cannot be replayed
     /// into the restored pair. Other local-host states, and refusing states on
@@ -2515,7 +2583,10 @@ mod tests {
             "old-build",
             "protocol 10",
             "new-build",
-            "Stop the supervisor you started",
+            "Farhelm may have started it itself, or it may be one you started",
+            "If you started it, stop it",
+            "Otherwise reboot this computer, which also ends the programs running in your sessions",
+            "Then open Farhelm again",
             "/home/someone/.local/state/farhelm",
         ] {
             assert!(
@@ -2564,7 +2635,7 @@ mod tests {
             );
         }
         assert!(
-            !mismatch.contains("Stop the supervisor") && !mismatch.contains("managed"),
+            !mismatch.contains("reboot this computer") && !mismatch.contains("managed"),
             "the mismatch remedy is restoring the pair, not the version-skew advice: {mismatch:?}"
         );
         let unverified = local_supervisor_refusal(
@@ -2579,12 +2650,12 @@ mod tests {
         )
         .expect("an unverifiable identity is a refusal");
         assert!(unverified.contains("no identity") && unverified.contains("id-recorded"));
-        assert!(!unverified.contains("Stop the supervisor") && !unverified.contains("managed"));
+        assert!(!unverified.contains("reboot this computer") && !unverified.contains("managed"));
 
         let own = local_supervisor_refusal(&[host("local", skew.clone())], dir, true)
             .expect("a refusal of the app's own supervisor still ends startup");
         assert!(own.contains("managed local supervisor"), "{own:?}");
-        assert!(!own.contains("Stop the supervisor you started"), "{own:?}");
+        assert!(!own.contains("If you started it"), "{own:?}");
         assert!(
             own.contains("update the supervisor"),
             "with the app's own supervisor refused, the helm's remediation is the remedy: {own:?}"
@@ -2658,7 +2729,7 @@ mod tests {
                  local build detail): update the supervisor\nthen relaunch"
             );
             assert_eq!(refusal, expected);
-            let argv = native_refusal_commands(&refusal);
+            let argv = native_refusal_commands(CANNOT_START, &refusal);
             assert_eq!(argv[0][4], expected.replace('\n', " "));
             assert_eq!(
                 argv[1][2],
@@ -2724,7 +2795,7 @@ mod tests {
             for (refusal, expected_evidence) in
                 [(mismatch, evidence), (unverified, missing_evidence)]
             {
-                let argv = native_refusal_commands(&refusal);
+                let argv = native_refusal_commands(CANNOT_START, &refusal);
                 assert!(argv[0][4].contains(&expected_evidence), "{argv:?}");
                 assert!(argv[1][2].contains(&expected_evidence), "{argv:?}");
                 for raw_control in ['\u{202E}', '\u{200B}'] {
@@ -3427,7 +3498,7 @@ mod tests {
     ///
     /// Why: GPUI can drop its quit handlers uncalled, and the dropped sender
     /// stops the helm. Without the flag the helm's monitor would show the
-    /// "embedded helm stopped unexpectedly" refusal on an ordinary quit.
+    /// "Farhelm stopped unexpectedly" alert on an ordinary quit.
     /// Spec: after either path the flag is set and the helm's receiver sees
     /// its stop (a closed channel for the drop, a value for `request`).
     #[farhelm_testtrace::test]
@@ -3466,8 +3537,8 @@ mod tests {
     /// startup fails, and leaves it alone once startup succeeds.
     ///
     /// Why: a startup error after the helm is ready stops the helm on purpose,
-    /// and without the flag the helm's monitor refused with "embedded helm
-    /// stopped unexpectedly", racing the real error (on macOS, a second or
+    /// and without the flag the helm's monitor showed the "Farhelm stopped
+    /// unexpectedly" alert, racing the real error (on macOS, a second or
     /// wrong native alert). Spec: dropping the armed guard sets the flag;
     /// dropping a disarmed one does not, so the bootstrap's own `Drop` stays
     /// the only thing that expects a shutdown after success.
