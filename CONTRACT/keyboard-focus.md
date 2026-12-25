@@ -231,7 +231,8 @@ enforced_by: test:crates/gui/farhelm-gui/src/main_view_tests.rs::every_window_no
 test:crates/gui/farhelm-gui/src/main_view_tests.rs::a_notice_reported_again_is_announced_again_and_nothing_else_is,
 test:crates/gui/farhelm-gui/src/main_view_tests.rs::a_notice_still_posted_after_a_reconnection_is_announced,
 test:crates/gui/farhelm-gui/src/main_view_tests.rs::every_connection_screen_is_announced,
-test:crates/gui/farhelm-gui/src/prompt_tests.rs::every_failed_answer_is_announced
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::every_failed_answer_is_announced,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_dropped_stream_shows_the_reconnect_card_over_the_kept_screen
 
 ### R-1AA63: Only the user moves focus
 

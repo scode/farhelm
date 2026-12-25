@@ -89,13 +89,13 @@
 //! ### The phase line
 //!
 //! R-X2Z4P: "The recovery phase shows in the terminal with a way to retry at once". The
-//! card's third line says it, in the old card's four templates word for word (`reconnect.rs` in `farhelm-ui` at the
+//! card's third line says it, in the old card's four templates (`reconnect.rs` in `farhelm-ui` at the
 //! reference commit), picked by the status in the stream's latest report ([`Recovery`]) ([`reconnect_line`]):
 //!
 //! - an active retry in flight: "Reconnecting (attempt 2 of 6)…";
 //! - waiting for one: "Reconnecting in 1s (attempt 2 of 6)…";
-//! - a background probe in flight: "Checking whether this terminal is reachable again…";
-//! - waiting for one: "Retrying every 30s; this terminal reattaches on its own once the connection is back".
+//! - a background probe in flight: "Checking whether the session is reachable again…";
+//! - waiting for one: "Retrying every 30s — it will reconnect automatically when back online".
 //!
 //! The seconds are the wait as it was scheduled, rounded to the nearest whole second (the old `Math.round`, so the
 //! first rung's half second reads "1s"), and they do not count down. That is the old card's rule, kept on purpose: its
@@ -335,8 +335,9 @@ pub use super::chrome::{Hold, NoticeHold, StatusLine};
 use super::chrome::{self, Recovery, host_frame, inert_scrim};
 #[cfg(test)]
 pub(crate) use super::chrome::{
-    HOST_FRAME_ID, INERT_SCRIM_ID, RECONNECT_CARD_ID, RECONNECT_EXPLANATION, RECONNECT_LINE_ID,
-    RECONNECT_NOW_ID, RECONNECT_REASON_ID, RECONNECTING_TEXT, STATUS_RECONNECT_ID, reconnect_line,
+    HOST_FRAME_ID, INERT_SCRIM_ID, RECONNECT_CARD_ID, RECONNECT_EXPLANATION,
+    RECONNECT_EXPLANATION_ID, RECONNECT_LINE_ID, RECONNECT_NOW_ID, RECONNECT_REASON_ID,
+    RECONNECTING_TEXT, STATUS_RECONNECT_ID, reconnect_line,
 };
 #[cfg(test)]
 use farhelm_helm_client::terminal::ReconnectStatus;
@@ -2474,7 +2475,7 @@ impl Render for AttachedTerminal {
                         .text_size(px(PLACEHOLDER_TEXT))
                         // With no screen yet, the terminal uses the same dark ground in both appearances.
                         .text_color(theme::color(theme::DARK.fg_dim))
-                        .child(CONNECTING_TEXT)
+                        .child(HostSentence::new("terminal-connecting").text(CONNECTING_TEXT))
                 });
         // The reconnect card, never under the veil and only while nothing holds it back (see "The reconnect card" in
         // the module docs). Its spinner turns only while it shows in an active window, like every spinner.

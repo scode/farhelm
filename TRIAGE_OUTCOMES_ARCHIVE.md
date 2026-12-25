@@ -82146,3 +82146,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   About 20 lines, tests included.
 - Execution: Fixed as decided. Change `upwztyzuywnm`, bookmark `plan/screen-readers-hear-changes/08-settings-hints`,
   [#6667](https://github.com/scode/farhelm/pull/6667/changes).
+
+## reconnect-card-details-silent.md
+
+- Outcome: `fix code`
+- Assessment: You use a screen reader and a session loses its connection. You hear the card's heading, but not the
+  explanation or how the retry is going; "Loading sessions" and similar status lines are missing too. Confirmed. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/terminal/chrome.rs:252-325: the
+  cover has a status role and a label holding only the heading; the explanation and progress line are bare strings,
+  which GPUI leaves out of the accessibility tree (vendor/gpui/src/elements/text.rs ~183). The same holds for
+  session_pane.rs ~1233-1238 ("Loading sessions…") and status_line in session_list.rs:1526. Not among the gaps R-R42A3
+  accepts. Likelihood is over all users; for a screen reader user it is ordinary. Not verified: Not checked with a real
+  screen reader. Bucket: `other`. Other fits; same handling as earlier findings of this kind. What settles it: R-R6TZG:
+  "All consent, warning and status text shown in the desktop app is exposed to assistive technology (screen readers and
+  similar)."
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Give those lines a text role and name so they can be read, without announcing every retry. About
+  70 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
+  `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
+  maintainer.
+- Execution: Fixed as decided. Change `ztnykqwuuyrn`, bookmark `plan/screen-readers-hear-changes/09-reconnect-readable`,
+  [#6668](https://github.com/scode/farhelm/pull/6668/changes).
