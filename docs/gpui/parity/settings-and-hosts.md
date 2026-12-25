@@ -825,7 +825,7 @@ Replacing tests, in `crates/gui/farhelm-gui/src/hosts/remove/tests.rs` unless na
   `the_permanent_answer_also_stops_asking` and `with_the_preference_on_remove_goes_without_asking`.
 - A refused removal, which the old dialog showed inside itself:
   `a_refused_removal_keeps_the_question_up_with_the_reason` ("Farhelm refused this action:" and the helm's words in
-  amber under the body, focus on Cancel because the test clicked Cancel while the removal was out, nothing under the
+  amber above the answers, focus on Cancel because the test clicked Cancel while the removal was out, nothing under the
   row, and a second Remove that succeeds); the refusal's own move to Cancel, made only while the user has not pressed a
   key or clicked since the answer, `prompt_tests.rs`
   `a_refusal_moves_focus_to_cancel_only_while_the_user_has_not_moved_on`; focus left where it is once the user pressed a
@@ -2041,11 +2041,11 @@ Where the port does not match the old app, and why. Each stays until the work na
 
 ### Remove host
 
-- **A refusal inside the question reads "Farhelm refused this action:" and the helm's words, in amber, under the body.**
-  The old dialog stayed open, every answer disabled, through its request, as the question does now, and on a refusal
-  turned its summary into a red "Farhelm refused this action" and drew the helm's words below the explanation in the
-  body's ink at 16 pixels. A question's summary is frozen as it opened, so those words lead the reason line, which the
-  prompt draws in its amber (`--warn-bright`) at the dialog frame's 12 pixels, and the row shows nothing of it.
+- **A refusal inside the question reads "Farhelm refused this action:" and the helm's words, in amber, above the
+  answers.** The old dialog stayed open, every answer disabled, through its request, as the question does now, and on a
+  refusal turned its summary into a red "Farhelm refused this action" and drew the helm's words below the explanation in
+  the body's ink at 16 pixels. A question's summary is frozen as it opened, so those words lead the reason line, which
+  the prompt draws in its amber (`--warn-bright`) at the dialog frame's 12 pixels, and the row shows nothing of it.
 - **After a refusal, focus moves to Cancel only if the user has not moved on since pressing the answer.** The old dialog
   moved focus to Cancel after every refusal. Here any key press or click inside Farhelm while the removal was out keeps
   focus where it is (R-8E0C9, R-HJR7J), including a press on the veil or the question's empty space, an Escape the

@@ -2968,10 +2968,6 @@ consequences.
   bounds the wait for the recorder to close the microphone (`voice/controller.rs:677`); if macOS blocks there, the
   prompt never arrives and nothing says so (the hang itself is unverified).
 
-- [`import-refusal-reason-below-fold.md`](import-refusal-reason-below-fold.md) — In a small window a refused
-  configuration import adds its reason below the dialog's fold, so nothing visible changes, yet the answers work again
-  (`prompt.rs:1180`; `R-45WFZ`; heights estimated).
-
 - [`restart-with-keeps-recovery-card.md`](restart-with-keeps-recovery-card.md) — The launcher's Restart with…
   (`launcher/launch.rs:830`) never calls `restart_finished`, so the recovery card stays up after a successful restart
   until the host's next listing; a plain Restart clears it at once.
