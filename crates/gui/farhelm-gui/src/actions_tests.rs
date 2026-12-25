@@ -323,25 +323,12 @@ impl Opened<'_> {
     fn runs_of(&self, name: &str) -> usize {
         self.ran.borrow().iter().filter(|ran| **ran == name).count()
     }
-
-    /// Bind the session shortcuts in Farhelm's context on this platform's chords, as the session list will, and return
-    /// each chord with the name of the action it runs.
-    fn bind_session_shortcuts(&mut self) -> [(&'static str, &'static str); 3] {
-        let shortcuts = session_shortcuts();
-        self.cx.update(|_, cx| {
-            cx.bind_keys([
-                KeyBinding::new(shortcuts[0].0, DeleteSession, Some(CONTEXT)),
-                KeyBinding::new(shortcuts[1].0, RenameSession, Some(CONTEXT)),
-                KeyBinding::new(shortcuts[2].0, QuickSwitcher, Some(CONTEXT)),
-            ])
-        });
-        shortcuts
-    }
 }
 
 /// The session Delete and Rename chords and the quick switcher's on this platform (R-X3S14, R-JV4T2, R-WTM2M: Cmd+W,
 /// Cmd+L and Cmd+K on a Mac, Ctrl+Shift+Backspace, Ctrl+Shift+L and Ctrl+Shift+K on Linux), each with the name of its
-/// action. Spelled out here rather than read from `actions.rs`, so a chord changed there by mistake fails these tests.
+/// action. Spelled out here rather than read from `actions.rs`, and never bound here: the tests press these chords
+/// against the keymap the app installs, so a chord changed there by mistake fails them.
 fn session_shortcuts() -> [(&'static str, &'static str); 3] {
     let (delete, rename, switcher) = match THIS_PLATFORM {
         Platform::Mac => ("cmd-w", "cmd-l", "cmd-k"),
@@ -564,8 +551,8 @@ fn the_terminals_own_actions_take_their_keys_in_a_focused_terminal(cx: &mut Test
 }
 
 /// The app's shortcuts keep working from a focused terminal: the terminal's context binds none of them away, so a
-/// feature's binding in Farhelm's context runs and the program never sees the key. No feature binds them yet, so the
-/// test binds a probe to each, as a feature will.
+/// feature's binding in Farhelm's context runs and the program never sees the key. The test binds one probe to every one
+/// of them over the app's own bindings, so it covers the whole table alike, whatever each feature's action does.
 #[gpui::test]
 fn app_shortcuts_bound_in_farhelms_context_still_work_from_a_terminal(cx: &mut TestAppContext) {
     let mut opened = open(cx);
@@ -750,7 +737,7 @@ fn a_chord_prefix_holds_keys_back_only_in_a_context_that_contains_the_terminal(
 #[gpui::test]
 fn a_held_session_shortcut_runs_once_and_again_after_a_release(cx: &mut TestAppContext) {
     let mut opened = open(cx);
-    let shortcuts = opened.bind_session_shortcuts();
+    let shortcuts = session_shortcuts();
     let stack = opened.stack();
     assert!(
         !opened.terminal_focused() && stack.iter().any(|context| context.contains(CONTEXT)),
@@ -806,7 +793,7 @@ fn the_mac_menu_chords_run_their_actions_and_are_app_shortcuts_in_a_terminal(
 #[gpui::test]
 fn a_held_session_shortcut_in_a_terminal_runs_once_and_never_reaches_it(cx: &mut TestAppContext) {
     let mut opened = open(cx);
-    let shortcuts = opened.bind_session_shortcuts();
+    let shortcuts = session_shortcuts();
     opened.focus_terminal();
     for (chord, name) in shortcuts {
         opened.hold(chord);
@@ -831,7 +818,6 @@ fn a_held_session_shortcut_in_a_terminal_runs_once_and_never_reaches_it(cx: &mut
 #[gpui::test]
 fn a_repeat_of_a_key_not_bound_to_a_listed_action_is_untouched(cx: &mut TestAppContext) {
     let mut opened = open(cx);
-    opened.bind_session_shortcuts();
     opened
         .cx
         .update(|_, cx| cx.bind_keys([KeyBinding::new("ctrl-shift-y", Probe, Some(CONTEXT))]));
@@ -900,10 +886,17 @@ fn a_binding_action_reads_whether_its_own_key_down_was_held(cx: &mut TestAppCont
 /// The guard follows the binding that would run, not the chord. R-QZBPF has the Linux Delete chord leave text editors
 /// other than the terminal alone, so where a deeper context binds the same chord to something else (here the
 /// terminal's context, standing in for a text field's), holding the chord repeats that binding and never runs Delete.
+/// Outside that context the same chord runs Delete, without which there would be only one binding to follow.
 #[gpui::test]
 fn a_listed_chord_that_a_deeper_binding_takes_keeps_its_repeats(cx: &mut TestAppContext) {
     let mut opened = open(cx);
-    let [(delete, name), ..] = opened.bind_session_shortcuts();
+    let [(delete, name), ..] = session_shortcuts();
+    opened.hold(delete);
+    assert_eq!(
+        opened.runs_of(name),
+        1,
+        "the premise: the app binds {delete} to {name}"
+    );
     opened
         .cx
         .update(|_, cx| cx.bind_keys([KeyBinding::new(delete, Probe, Some(TERMINAL_CONTEXT))]));
@@ -914,7 +907,7 @@ fn a_listed_chord_that_a_deeper_binding_takes_keeps_its_repeats(cx: &mut TestApp
         3,
         "the deeper binding ran for the press and each repeat"
     );
-    assert_eq!(opened.runs_of(name), 0, "{name} never ran");
+    assert_eq!(opened.runs_of(name), 1, "{name} did not run again");
 }
 
 /// Why this matters: R-QZBPF: "The Linux Delete chord leaves text editors other than the terminal

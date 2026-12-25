@@ -77236,3 +77236,62 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   explains the absent hint. About 15 lines, tests included.
 - Execution: Fixed as decided. Change `oulupvpz`, bookmark `plan/tests-launcher-and-templates/03-launcher-tests`,
   [#6531](https://github.com/scode/farhelm/pull/6531/changes).
+
+## disabled-checkbox-test-presses-cancel-out.md
+
+- Outcome: `fix code`
+- Assessment: Nothing is wrong today. If an update made greyed-out settings clickable again, the test meant to catch
+  that could pass, because it switches the setting twice and checks only at the end. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. components/tests/checkbox.rs, end of
+  `a_checkbox_toggles_on_a_click_or_space_and_not_on_enter`: after `disabled.set(true)` it clicks, presses Space, and
+  asserts once that the box is still on. If the unavailable state were ignored entirely, the click would turn it off and
+  Space on again. The earlier steps of the same test show both presses toggling in turn. As the finding says, a break in
+  only one of the two paths is still caught. Not verified: The mutation was not run, and neither was a search for a
+  screen's test that would catch the same loss. Bucket: `other`. `other` is right; no effect on users.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Assert once after the click and again after Space. About 6 lines, tests included.
+- Execution: Fixed as decided. Change `unvpruyz`, bookmark `plan/tests-launcher-and-templates/04-shared-gui-tests`,
+  [#6532](https://github.com/scode/farhelm/pull/6532/changes).
+
+## key-press-helper-self-test-cannot-fail.md
+
+- Outcome: `fix code`
+- Assessment: Nothing is wrong for users today. Many keyboard tests of the desktop app rely on a shared step that
+  checks, after a key press, that menus and focus are still sound. If that check were lost, no test would notice, and
+  keyboard bugs that leave a stray menu could then slip through. Confirmed. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. test_support.rs:344-348: keys() first calls show_next_frame, which settles and checks, then
+  sends the keys, then checks. keys_checks (about 1722) breaks the window beforehand, so the first check already panics
+  with the expected words. click_checks lets the click itself cause the break, which is the right shape; the scene
+  already has a button that would do it. Not verified: Not executed. Bucket: `other`. other is right: a test defect
+  without a product fault.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: In that test, focus the scene's button and let Enter open the bad menu, so that only the check
+  after the keys can catch it. About 12 lines, tests included.
+- Execution: Fixed as decided. Change `unvpruyz`, bookmark `plan/tests-launcher-and-templates/04-shared-gui-tests`,
+  [#6532](https://github.com/scode/farhelm/pull/6532/changes).
+
+## held-shortcut-tests-bind-own-chords.md
+
+- Outcome: `fix code`
+- Assessment: Nothing is wrong today. If a change broke the Delete or Rename shortcut while you are in a terminal, two
+  tests that claim to prove it works would still pass, though other tests would catch a changed key. Confirmed. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced. actions_tests.rs `bind_session_shortcuts` (about 324) binds
+  the literal chords to DeleteSession, RenameSession and QuickSwitcher on top of the installed keymap, and its doc still
+  says "as the session list will". The doc of `session_shortcuts` claims that a wrongly changed chord fails these tests,
+  which is false. As the finding says, shortcuts/tests.rs checks the installed chord for each action in the app's root
+  context, so what is unproven is only the installed binding from a focused terminal. Not verified: The mutation
+  (removing the installed binding) was not run. Bucket: `other`. `other` is right; no effect on users.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Delete the helper's binding step so that the tests press the chords the app installs, and correct
+  its doc. About 15 lines, tests included.
+- Execution: Fixed as decided. Change `unvpruyz`, bookmark `plan/tests-launcher-and-templates/04-shared-gui-tests`,
+  [#6532](https://github.com/scode/farhelm/pull/6532/changes).

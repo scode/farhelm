@@ -22,13 +22,13 @@ use farhelm_helm_client::fake::transfers::FakeTransfers;
 use farhelm_input_mapping::Modifiers as KeyModifiers;
 use farhelm_proto::{DETACH_REASON_STALLED, DetachCode};
 use gpui::{
-    AppContext as _, Context, Entity, KeyBinding, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+    AppContext as _, Context, Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton,
     MouseMoveEvent, MouseUpEvent, ParentElement, PlatformInput, Render, ScrollDelta, ScrollEvent,
     Styled, TestAppContext, VisualTestContext, Window, div, point, px,
 };
 
 use super::*;
-use crate::actions::{CONTEXT, DeleteSession, TERMINAL_KEYS, THIS_PLATFORM, owner_on};
+use crate::actions::{DeleteSession, TERMINAL_KEYS, THIS_PLATFORM, owner_on};
 use crate::session::{self, Connection};
 use crate::test_support::{self, advance, click, keys, redraw, settle};
 use crate::{focus, root};
@@ -3240,9 +3240,10 @@ fn a_held_ordinary_key_repeats_to_the_program(cx: &mut TestAppContext) {
     assert_eq!(h.sent(), vec![(key("a", 65), true); 3]);
 }
 
-/// A held app shortcut never reaches the program: a bound one that acts once per press runs once (the keymap's repeat
-/// guard drops its repeats before the terminal sees them), and one whose feature has no binding yet is dropped by the
-/// terminal, press and repeats alike.
+/// A held app shortcut never reaches the program: one that acts once per press runs once (the keymap's repeat guard
+/// drops its repeats before the terminal sees them), and one whose action nothing on screen handles goes on to the
+/// terminal on its first press, which the terminal drops (the guard drops its repeats as well). Both chords are pressed
+/// against the keymap the app installs. The harness's root handles Delete and has no handler for the quick switcher.
 #[gpui::test]
 fn a_held_app_shortcut_never_reaches_the_program(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -3253,9 +3254,8 @@ fn a_held_app_shortcut_never_reaches_the_program(cx: &mut TestAppContext) {
         Platform::Mac => ("cmd-w", "cmd-k"),
         Platform::Linux => ("ctrl-shift-backspace", "ctrl-shift-k"),
     };
-    h.cx.update(|_, cx| cx.bind_keys([KeyBinding::new(delete, DeleteSession, Some(CONTEXT))]));
     h.hold(delete);
-    assert_eq!(h.deletes.get(), 1, "the bound shortcut runs once");
+    assert_eq!(h.deletes.get(), 1, "the handled shortcut runs once");
     h.hold(switcher);
     assert_eq!(h.sent(), [], "neither reached the program");
     assert!(h.focused(&owner), "the premise: the terminal kept focus");

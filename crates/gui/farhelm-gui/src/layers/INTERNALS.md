@@ -1,9 +1,8 @@
 # Layers and notices: internals
 
-Rules for changing the layer manager itself: who decides a new kind of layer, how nested help is decided, the overlay
-invariant, and the beside placement of hover help, whose geometry `crates/gui/farhelm-gui/src/layers/beside.rs` also
-documents (the edges its callers register are in the contract); and the host rail's notices panel
-(`crates/gui/farhelm-gui/src/rail_notices.rs`).
+Rules for changing the layer manager itself: who decides a new kind of layer, how nested help is decided, and the beside
+placement of hover help, whose geometry `crates/gui/farhelm-gui/src/layers/beside.rs` also documents (the edges its
+callers register are in the contract); and the host rail's notices panel (`crates/gui/farhelm-gui/src/rail_notices.rs`).
 
 ## Summary
 
@@ -13,7 +12,6 @@ documents (the edges its callers register are in the contract); and the host rai
   decision.
 - R-7H79X: Nested help is decided from every hovered control once each event is handled.
 - R-V54WN: A control draws its help's bounds tracker only while that help waits or shows.
-- R-D2GV0: After every test step every open popover's anchor was drawn and a never-focus popover holds no focus.
 
 **Attention cues**
 
@@ -70,17 +68,6 @@ observes), so its bounds are recorded before the card is placed.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::only_the_control_whose_help_waits_or_shows_draws_a_bounds_tracker
-
-### R-D2GV0: The overlay invariant
-
-The overlay invariant (`layers::invariant_violation`) is checked after every in-process test step: every open popover's
-anchor was drawn, and a popover that never takes focus does not hold focus. The step harness runs it with the focus
-invariant (`check_invariants` in `crates/gui/farhelm-gui/src/test_support.rs`), and the harness's own self-tests break
-the anchor clause on purpose to prove each step checks.
-
-enforced_by: test:crates/gui/farhelm-gui/src/test_support.rs::redraw_checks,
-test:crates/gui/farhelm-gui/src/test_support.rs::click_checks,
-test:crates/gui/farhelm-gui/src/test_support.rs::advance_checks, review
 
 ### R-459WV: Cues borrow their target's clip
 
