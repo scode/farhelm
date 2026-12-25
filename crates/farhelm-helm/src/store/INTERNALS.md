@@ -167,4 +167,5 @@ refused before an export's copy or a load's scratch database is opened (R-039HR)
 
 enforced_by:
 test:crates/farhelm-helm/src/store/config_bundle.rs::an_export_holds_exactly_a_manifest_and_a_scrubbed_database,
+test:crates/farhelm-helm/src/store/config_bundle.rs::the_exported_copys_connection_keeps_temporary_data_in_memory,
 test:crates/farhelm-helm/src/store/config_bundle.rs::a_state_folder_that_is_not_utf8_is_refused_by_name, review

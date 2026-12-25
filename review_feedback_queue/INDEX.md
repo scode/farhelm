@@ -622,10 +622,6 @@ consequences.
   askpass requests into questions (`ssh_sign_in.rs:794`), so the browser-check link a Tailscale SSH server prints
   appears only in the timeout error, after Farhelm has ended the attempt.
 
-- [`import-before-takeover-keeps-remote-entry-trust.md`](import-before-takeover-keeps-remote-entry-trust.md) —
-  `collides_with` (`store/config_bundle.rs:1512`) compares with an identity that is stored only after Take over, so an
-  import before it keeps the imported entry's trust and locks this machine's own entry out as a duplicate.
-
 - [`container-start-failure-reason-discarded.md`](container-start-failure-reason-discarded.md) — When `podman run`
   creates a container but cannot start it, `create` drops Podman's error (`environment/podman.rs:1557`) and says 'the
   container is created; use Resume', though Farhelm then deletes the container.

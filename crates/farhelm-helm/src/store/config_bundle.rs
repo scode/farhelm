@@ -48,10 +48,11 @@
 //!   (R-MSEN9).
 //! - It takes its locks, then passes everything only the running helm knows
 //!   (active recipe builds or deletions, busy provisioning, in-flight launches
-//!   or registry changes) as `extra_blockers` to
+//!   or registry changes, this machine's own host reporting another identity
+//!   than the recorded one) as `extra_blockers` to
 //!   [`HelmStore::apply_config_bundle`]; the database blockers (environment
-//!   hosts, recipes with recorded artifacts) are re-checked inside the apply
-//!   transaction.
+//!   hosts, recipes with recorded artifacts, no recorded identity for this
+//!   machine) are re-checked inside the apply transaction.
 //! - It also passes the IDs of the ordinary SSH hosts it locked as
 //!   `expected_removed`. The transaction compares them with the rows it is
 //!   about to delete and refuses as busy if they differ, so a host added or
@@ -137,14 +138,6 @@ const MAX_UNPACKED_BYTES: u64 = MAX_MANIFEST_BYTES + MAX_DATABASE_BYTES + 16 * 1
 /// measurement leaves out: sessions, notices, and the text a running helm adds
 /// to hosts and recipes.
 const MAX_PUSHED_BYTES: u64 = 32 * 1024 * 1024;
-
-/// What an imported template that ran on the exporting machine's own host is
-/// bound to when this machine's own host has not recorded its install identity
-/// yet (it has never reached its supervisor). Non-empty, so the template keeps
-/// a host binding and is refused on other hosts (R-N5PTQ, R-94924); not an
-/// identity any supervisor reports, so it matches nothing until the template is
-/// edited.
-const UNIDENTIFIED_LOCAL_HOST: &str = "unidentified-local-host";
 
 /// What an exported template bound to an environment host's identity is bound
 /// to instead. Environment hosts never travel (their identities are this
@@ -549,10 +542,8 @@ pub(crate) enum ConfigBundleError {
     /// The bundle is not the one the user confirmed (R-MSEN9).
     #[error("this configuration file is not the one you confirmed; open it again to review it")]
     DigestMismatch,
-    /// The destination holds something that must go first.
-    #[error(
-        "this Farhelm has sandboxes, containers, recipe artifacts or work in progress that must finish first"
-    )]
+    /// Something on the destination has to be settled first.
+    #[error("something on this Farhelm is blocking the import")]
     Blocked(Vec<ConfigImportBlocker>),
     /// The bundle's configuration does not pass this build's validation.
     #[error("{0}")]
@@ -800,8 +791,8 @@ impl HelmStore {
     }
 
     /// What on this machine would refuse an import right now, as the database
-    /// shows it (environment hosts, recipes with artifacts), read without a
-    /// write transaction or a sync.
+    /// shows it (its own identity not recorded, environment hosts, recipes
+    /// with artifacts), read without a write transaction or a sync.
     ///
     /// For an import the caller already refuses for its own reasons (a busy
     /// host) and wants to name everything at once: such a refusal must not
@@ -824,9 +815,10 @@ impl HelmStore {
     /// Refused when the bundle came from another version and
     /// `allow_version_mismatch` is false, when `extra_blockers` (the running
     /// helm's own facts) is not empty, and when the database holds environment
-    /// hosts or recipes with recorded artifacts, re-checked inside the
-    /// transaction. The caller must hold its import locks across this call and
-    /// reconcile the running helm from the result.
+    /// hosts, recipes with recorded artifacts, or no identity for this
+    /// machine, re-checked inside the transaction. The caller must hold its
+    /// import locks across this call and reconcile the running helm from the
+    /// result.
     ///
     /// `expected_removed` is the set of ordinary SSH host IDs the caller
     /// locked and will tear down. The transaction deletes whatever ordinary
@@ -1532,7 +1524,8 @@ impl BundleSshHost {
     /// The counts shown before and after an import and the rows it writes all
     /// ask this one question, so the confirmation can't promise tunnels the
     /// import then drops. A machine without an identity yet collides with
-    /// nothing, and the imported row keeps its identity as its pin.
+    /// nothing. Only an inspection can ask for one, since
+    /// [`destination_blockers`] keeps an import from running there.
     fn collides_with(&self, local_identity: Option<&str>) -> bool {
         self.host_identity.is_some() && self.host_identity.as_deref() == local_identity
     }
@@ -2126,7 +2119,7 @@ fn pushed_bytes(contents: &BundleContents) -> PushedBytes {
                 // it ran on the exporting machine, and so gets the longest
                 // identity as its host. That overcounts the ones that did not.
                 fields.host.is_none() && fields.launch_target().is_none(),
-                Some(&longest_identity()),
+                &longest_identity(),
                 |_| Some(HostId::MAX),
             ),
         };
@@ -3185,12 +3178,25 @@ fn local_host(conn: &Connection) -> rusqlite::Result<(HostId, Option<String>)> {
     )
 }
 
-/// What on the destination an import would orphan: environment hosts (their
-/// sandbox or container keeps running and billing) and recipes that still
-/// record artifacts or unfinished work only their Delete cleans up. Unused
-/// Podman probe claims do not count (R-96VWX): they cascade with their host.
+/// What on the destination refuses an import, as its database shows it.
+///
+/// Two of the reasons are what the import would orphan: environment hosts
+/// (their sandbox or container keeps running and billing) and recipes that
+/// still record artifacts or unfinished work only their Delete cleans up.
+/// Unused Podman probe claims do not count (R-96VWX): they cascade with their
+/// host.
+///
+/// The third is that this machine's own row has no identity yet. An SSH host
+/// in the bundle that is this same machine could then not be told apart from
+/// the others ([`BundleSshHost::collides_with`]) and would keep its trust
+/// (R-YQD2C). A recorded identity that the running helm knows to be out of
+/// date is the caller's to report, since the database cannot show it.
 fn destination_blockers(conn: &Connection) -> anyhow::Result<Vec<ConfigImportBlocker>> {
     let mut blockers = Vec::new();
+    let (_, local_identity) = local_host(conn)?;
+    if local_identity.is_none() {
+        blockers.push(ConfigImportBlocker::LocalHostUnidentified);
+    }
     let mut statement = conn.prepare(
         "SELECT kind, tensorlake_sandbox, environment_provider, destination, alias FROM hosts ORDER BY id",
     )?;
@@ -3342,6 +3348,10 @@ fn apply_contents(
     // filed under it; only its user choices change. Every ordinary SSH row is
     // replaced, and their dependants cascade.
     let (local_id, local_identity) = local_host(tx)?;
+    let Some(local_identity) = local_identity else {
+        // The caller refused this in the same transaction ([`destination_blockers`]).
+        return Err(anyhow::anyhow!("this machine's own host has no recorded identity").into());
+    };
     let BundleLocalHost {
         source_id: local_source,
         alias,
@@ -3374,7 +3384,7 @@ fn apply_contents(
         // Without its identity the row would accept whichever installation
         // answers first, so what the user granted the stripped one goes too:
         // the permissions, the credential choices and the tunnels (R-YQD2C).
-        let collides = host.collides_with(local_identity.as_deref());
+        let collides = host.collides_with(Some(&local_identity));
         let host_identity = host_identity.as_ref().filter(|_| !collides);
         let permissions = if collides {
             HostPermissions::default()
@@ -3536,7 +3546,7 @@ fn apply_contents(
         let fields = imported_template(
             fields.clone(),
             local_templates.contains(name.as_str()),
-            local_identity.as_deref(),
+            &local_identity,
             map_host,
         );
         tx.execute(
@@ -3561,7 +3571,7 @@ fn apply_contents(
 
     Ok(ConfigImportApplied {
         result: ConfigImportResult {
-            imported: loaded.counts(local_identity.as_deref()),
+            imported: loaded.counts(Some(&local_identity)),
             removed_ssh_hosts: u32::try_from(replaced.len()).unwrap_or(u32::MAX),
         },
         removed_ssh_hosts: replaced,
@@ -3574,23 +3584,18 @@ fn apply_contents(
 /// One template as it lands on the destination.
 ///
 /// A template that ran on the exporting machine's own host runs on this
-/// machine's own host, bound by its identity (or the unmatchable
-/// [`UNIDENTIFIED_LOCAL_HOST`] before it has one). A container place follows
-/// its host to the destination's ID, or parks on host 0 when that host did not
+/// machine's own host, bound by its identity. A container place follows its
+/// host to the destination's ID, or parks on host 0 when that host did not
 /// travel, so it stays unavailable rather than pointing at whatever this
 /// machine has under the old number (R-RHA5A, R-43XN2, R-82KPV).
 fn imported_template(
     mut fields: TemplateFields,
     ran_locally: bool,
-    local_identity: Option<&str>,
+    local_identity: &str,
     map: impl FnOnce(HostId) -> Option<HostId>,
 ) -> TemplateFields {
     if ran_locally {
-        fields.host = Some(
-            local_identity
-                .unwrap_or(UNIDENTIFIED_LOCAL_HOST)
-                .to_string(),
-        );
+        fields.host = Some(local_identity.to_string());
     }
     fields.target = fields.target.map(|target| remap_target(target, map));
     fields
@@ -3966,6 +3971,15 @@ mod tests {
             Ok(_) => panic!("expected a refusal"),
             Err(error) => error,
         }
+    }
+
+    /// Give this machine's own row the identity an import needs it to have
+    /// (R-YQD2C), for a destination that is a bare [`store`].
+    fn identify(store: &HelmStore) {
+        exec(
+            store,
+            "UPDATE hosts SET host_identity = 'dest-identity' WHERE kind = 'local'",
+        );
     }
 
     /// A destination with configuration and state of its own, so an import's
@@ -4377,6 +4391,7 @@ mod tests {
         let query = "SELECT tunnels_json FROM hosts WHERE destination = 'dev@build.example'";
         assert_eq!(one::<String>(&source, query), mappings);
         let (_dest_dir, dest) = store().await;
+        identify(&dest);
         // Import each scrubbed file after a file carrying tunnels so a
         // failure to clear the previous mappings is observable.
         for (credentials, tunnels) in [(false, true), (false, false), (true, true), (true, false)] {
@@ -4766,7 +4781,7 @@ mod tests {
             .export_config_bundle(ExportConfigRequest::default())
             .await
             .expect("export");
-        let destination = destination(None).await;
+        let destination = destination(Some("dest-identity")).await;
         exec(
             &destination.store,
             "UPDATE preferences SET auto_update_remote_hosts = 0 WHERE singleton = 1",
@@ -4919,6 +4934,7 @@ mod tests {
             .await
             .expect("export");
         let (_dest_dir, destination) = store().await;
+        identify(&destination);
         import(&destination, &bundle.bytes).await;
         let imported = destination
             .preferences()
@@ -5048,25 +5064,64 @@ mod tests {
         assert_eq!(replaced, 0, "the destination's own templates are replaced");
     }
 
-    /// Why: a destination that has never reached its own supervisor has no
-    /// identity to bind a local template to, and dropping the binding would
-    /// let the template run on any host (R-N5PTQ, R-94924).
-    /// Specifies: with no identity on this machine's row, the template that
-    /// ran on the source machine's own host is bound to the fixed unmatchable
-    /// value.
+    /// Why: an import recognizes an SSH host that is in fact this machine by
+    /// comparing identities. Before this machine has one the comparison finds
+    /// nothing, and that host would keep the permission grants, credential
+    /// choices and tunnels it had on the exporting machine (R-YQD2C).
+    /// Specifies: with no identity on this machine's row, inspection names that
+    /// as the only blocker, and the import refuses with it and replaces
+    /// nothing. Once the identity is recorded, the same bundle imports, and the
+    /// host with that identity arrives without its grants or its identity.
     #[farhelm_testtrace::test]
-    async fn local_templates_bind_to_an_unmatchable_host_before_this_machine_has_an_identity() {
-        let moved = moved(false, None).await;
-        let store = &moved.destination.store;
-        let identity: Option<String> = one(
-            store,
-            "SELECT host_identity FROM hosts WHERE kind = 'local'",
+    async fn an_import_waits_until_this_machine_has_an_identity() {
+        let (_dir, source) = store().await;
+        populate_source(&source);
+        exec(
+            &source,
+            "UPDATE hosts SET yolo_without_asking = 1 WHERE destination = 'dev@build.example'",
         );
-        assert_eq!(identity, None, "premise: no identity yet");
+        let bundle = source
+            .export_config_bundle(ExportConfigRequest::default())
+            .await
+            .expect("export");
+        let destination = destination(None).await;
+        let store = &destination.store;
+        let expected = vec![ConfigImportBlocker::LocalHostUnidentified];
+        let inspection = store
+            .inspect_config_bundle(bundle.bytes.clone())
+            .await
+            .expect("inspection");
+        assert_eq!(inspection.blockers, expected);
+        let loaded = load(store, &bundle.bytes).await.expect("load");
+        match refusal(
+            store
+                .apply_config_bundle(loaded, false, ssh_host_ids(store), Vec::new())
+                .await,
+        ) {
+            ConfigBundleError::Blocked(blockers) => assert_eq!(blockers, expected),
+            other => panic!("expected the identity blocker, got {other:?}"),
+        }
         assert_eq!(
-            template(store, "local-run").host.as_deref(),
-            Some(UNIDENTIFIED_LOCAL_HOST)
+            ssh_host_ids(store),
+            BTreeSet::from([destination.old_ssh]),
+            "a refused import replaces nothing"
         );
+
+        exec(
+            store,
+            "UPDATE hosts SET host_identity = 'remote-identity-1' WHERE kind = 'local'",
+        );
+        import(store, &bundle.bytes).await;
+        let arrived: (Option<String>, bool) = store
+            .conn()
+            .lock()
+            .query_row(
+                "SELECT host_identity, yolo_without_asking FROM hosts WHERE destination = 'dev@build.example'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("the imported host");
+        assert_eq!(arrived, (None, false));
     }
 
     /// Why: the identity claim index allows one row per machine. An imported
@@ -5218,6 +5273,7 @@ mod tests {
             .await
             .unwrap();
         let (_dir, target) = store().await;
+        identify(&target);
         import(&target, &bundle.bytes).await;
         let after = target.tensorlake_recipes().await.unwrap();
         assert_eq!(after.len(), 2);
@@ -5271,6 +5327,7 @@ mod tests {
                 .await
                 .unwrap();
             let (_dir, target) = store().await;
+            identify(&target);
             import(&target, &bundle.bytes).await;
             let labels: Vec<_> = target
                 .tensorlake_recipes()

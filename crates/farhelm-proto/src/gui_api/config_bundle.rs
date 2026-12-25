@@ -105,9 +105,9 @@ pub struct ConfigBundleCounts {
     pub credentials: u32,
 }
 
-/// Something on the importing machine that has to go before an import may
-/// replace its configuration. The helm names each one so the user knows what
-/// to delete or wait for; names are untrusted display text.
+/// Something on the importing machine that has to be settled before an import
+/// may replace its configuration. The helm names each one so the user knows
+/// what to delete, wait for or do in Hosts; names are untrusted display text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ConfigImportBlocker {
@@ -121,6 +121,12 @@ pub enum ConfigImportBlocker {
     /// build or deletion, a host being set up, or a launch or host change in
     /// flight. `what` is the helm's own wording.
     Busy { what: String },
+    /// The helm does not know which installation this machine is: its own host
+    /// has never connected to this helm, or is known to report another
+    /// identity than the recorded one. An SSH host in the bundle that is this
+    /// same machine would then keep the trust it had on the exporting one
+    /// (R-CC2S1).
+    LocalHostUnidentified,
 }
 
 /// The answer to inspecting a bundle before the confirmation dialog.

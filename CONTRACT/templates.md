@@ -215,8 +215,7 @@ test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::restart_with_refuses_a
 Exactly like the launcher's host default, so a retargeted registry row makes the host field inapplicable rather than
 silently aiming at the successor. A folder from a template that names no host is bound to nothing. An environment target
 does not use the host field (R-82KPV). A confirmed configuration import binds templates that named the exporting
-machine's own host to this machine's (before it has an identity, an unmatchable one, R-YQD2C); templates naming an
-imported SSH host keep its identity.
+machine's own host to this machine's (R-YQD2C); templates naming an imported SSH host keep its identity.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_host_is_matched_only_by_a_usable_install_identity,

@@ -1762,34 +1762,6 @@
   show the link clearly. About 180 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/ssh-sign-in-completes.md`
 
-## import-before-takeover-keeps-remote-entry-trust.md
-
-- Outcome: `fix spec+code`
-- Assessment: You move Farhelm to a machine that your old Farhelm managed remotely, and import your settings before
-  taking the machine over. The imported entry for this same machine keeps its permissions and saved credentials, and the
-  machine's own entry is blocked as a duplicate until you remove the imported one. Today another bug stops the app from
-  opening in that situation, so you can't get this far. Partly correct. Checked on main (`230cbcdb1`) by reading the
-  code, not reproduced. The mechanism is confirmed: collides_with compares with the stored identity
-  (crates/farhelm-helm/src/store/config_bundle.rs:1518-1519, 3349), and that is stored only after an accepted hello
-  (crates/farhelm-helm/src/manager.rs:6483-6488). A refused owner keeps it in memory only (manager.rs:6285-6318).
-  Correction: the route is closed today. Import is reached only through the desktop app, which refuses to open while its
-  own machine belongs to another Farhelm (crates/farhelm-desktop/src/lib.rs:1673, 1736-1745;
-  owned-elsewhere-blocks-desktop-startup.md). If the takeover happens while the app is open, the identity was already
-  stored. Fixing that finding opens this one's route. Not verified: Not run. No other way to import with an unknown
-  local identity was found, but the search was by reading only. Bucket: `high`. `high` only once the startup lockout is
-  fixed; `other` until then. Not `highest`: the trust stays with the same machine the user gave it to.
-- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
-  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
-  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
-  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
-  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
-  part. For this finding that means `fix spec+code`. Rules to change: R-YQD2C.
-- Completion criteria: Have import use the identity that this machine's supervisor currently reports, or refuse import
-  with a clear message until Take over is settled. Do it in the same change as the startup fix, or right after it. About
-  70 lines, tests included. The rule states the behavior. Fix these together: letting the app open while another Farhelm
-  manages this computer is what makes the second one reachable. (With `owned-elsewhere-blocks-desktop-startup.md`.)
-- Execution: planned in `plans/queue/config-transfer-is-safe.md`
-
 ## container-start-failure-reason-discarded.md
 
 - Outcome: `fix code`

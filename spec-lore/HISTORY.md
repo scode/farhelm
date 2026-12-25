@@ -41,6 +41,14 @@ where a later entry describes one of those decisions at more length, it repeats 
   the alternative the outcome allowed; the plan chose asking, because a stored version would miss an update made from
   another computer. The outcome lets the owner check stay out for an Update of a host where nothing answers. Source:
   triage outcome `update-downgrades-stopped-host.md`, plan `host-updates-land-safely`.
+- 2026-12-24 (R-CC2S1, R-N5PTQ, R-818J3): an import is refused while this machine's identity is unknown or known to be
+  out of date. It used to run then. An SSH host in the file that is in fact this machine went unrecognized and kept its
+  permission grants, credential choices and outbound tunnels. The maintainer allowed either using the identity the
+  supervisor reports or refusing until Take over is settled; the plan chose to refuse, which also covers a machine that
+  has not connected yet, and the maintainer approved the new wording of R-CC2S1 and R-YQD2C the same day. The refusal
+  withholds the confirming answer, since the open question leaves no way to reach Hosts. Templates are therefore no
+  longer bound to a placeholder. Source: triage outcome `import-before-takeover-keeps-remote-entry-trust.md`, plan
+  `config-transfer-is-safe`.
 - 2026-12-24 (R-818J3): the maintainer decided that an import asks nothing when another question is open once its file
   is chosen, and that either Export & import is shown again for the import question or the visible page is remade after
   the import. Until then the question could open over any page or question, and the import then blanked the page on

@@ -50,6 +50,13 @@ rule.
 - 2026-12-24 (R-7D4YH): the maintainer decided that automatic folder trust is saved the way other trust revocations are
   ("Save it the same way"), so it joins the writes made at FULL. The list had left it out; source: triage outcome
   `folder-trust-off-lost-on-power-loss.md`
+- 2026-12-24 (R-YQD2C): an import is refused while this machine's own row has no recorded identity, or while the helm
+  knows that its supervisor reports another one, because an SSH host in the bundle that is this machine would keep its
+  trust. Until then an import ran without an identity and bound the templates of the exporting machine's own host to the
+  fixed value `unidentified-local-host`. An import no longer binds a template to that value, but templates that already
+  hold it, a file's included, stay inapplicable until they are edited. The maintainer approved the rule's new wording
+  the same day; source: triage outcome `import-before-takeover-keeps-remote-entry-trust.md`, plan
+  `config-transfer-is-safe`
 
 ## Leftover tables
 
