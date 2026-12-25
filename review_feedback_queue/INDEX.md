@@ -75,10 +75,6 @@ consequences.
   inside `.farhelm-spares` is accepted, and every spare cleanup (`spare_checkouts.rs:518`) deletes the ready checkout
   whole, with the live checkouts and uncommitted work inside it.
 
-- [`retried-credential-removal-skips-directory-sync.md`](retried-credential-removal-skips-directory-sync.md) — A retried
-  credential removal (`service/credential_files.rs:283`) returns success on `NotFound` without syncing the directory, so
-  after a crash a withdrawn token can return and stay (`R-XJFA6`/`R-DCCV6` may accept part).
-
 - [`lost-microphone-discards-dictation.md`](lost-microphone-discards-dictation.md) — If a microphone disconnects or
   stalls mid-dictation, `voice.rs:205` drops up to ten minutes of recorded speech that is still intact in memory; no
   rule lists this as a discard (borderline `highest`/`other`, raised from `other`).

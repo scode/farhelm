@@ -1,18 +1,5 @@
 # Triage outcomes
 
-## retried-credential-removal-skips-directory-sync.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed on main (`c755f4a1f`) by source inspection, not reproduced. When the credential file is already
-  gone, `service/credential_files.rs` returns success without syncing the directory, so a removal whose first attempt
-  was interrupted can be reported done and then undone by a power loss. R-4FXJF: "A removal fsyncs the directory, so a
-  crash cannot bring back a credential the helm has recorded as withdrawn."
-- Decision: Recorded without asking, as clearly settled by R-4FXJF (`review_feedback_queue/.agents/triage.md`,
-  "Preparing each item").
-- Completion criteria: Removing a credential file syncs the directory also when the file is already absent, with a test.
-  Size gate: over about 100 lines of diff, block and bring the item back.
-- Execution: planned in `plans/queue/removed-credentials-stay-removed.md`
-
 ## close-shortcut-ends-unseen-session-tab.md
 
 - Outcome: `fix code`
