@@ -3820,8 +3820,8 @@ impl ConnectionManager {
     /// entry comes back — nothing else in this module ever restarts an actor
     /// on its own (a timer cannot resurrect a task, and
     /// [`Self::sync_registry`] respawns only when it is called). Without
-    /// this, an actor that panicked left its host permanently unreachable
-    /// with a control that visibly did nothing.
+    /// this, an actor that panicked left its host unreachable until something
+    /// else synced the registry, with a control that visibly did nothing.
     ///
     /// Returns whether a host was actually found: `false` means no such
     /// registry entry, which the REST edge reports as a 404 rather than

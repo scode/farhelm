@@ -95,8 +95,8 @@ module promises on top of that product rule.
   published with the new row, and the actor gets a fresh active window.
 - R-AGKEP: An explicit retry makes one attempt and returns to the re-probe cadence; on a connected host it is a real
   reconnect.
-- R-2K0SM: Retry reports whether it found the host, and retrying a retired host respawns its actor from the current row;
-  nothing else restarts a retired actor.
+- R-2K0SM: Retry reports whether it found the host, and retrying a retired host respawns its actor from the current row.
+  Any registry sync respawns it too. No timer looks for retired actors.
 - R-B3258: Adoption is a separate, explicit compare-and-swap that only a user's adopt choice may invoke.
 - R-3XSY1: An adopt request names the identity the user was shown and is refused if the host now reports a different
   one.
@@ -301,7 +301,8 @@ review
 ### R-VW8VG: Registry first, then actors
 
 Add, retarget, remove, adopt, configuration import and outbound tunnel changes (R-4QT1V) commit before the manager
-updates the actors. Retry writes nothing and only converges the actor (R-2K0SM).
+updates the actors. Retry changes no host configuration. The user's Retry clears the host's saved wait for a sign-in
+(R-K0SBY, R-MX1T3) and then converges the actor (R-2K0SM).
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::sync_registry_starts_and_stops_actors_to_match_the_registry,
 review
@@ -341,10 +342,11 @@ test:crates/farhelm-helm/src/manager.rs::retry_now_on_an_unreachable_host_is_a_s
 
 ### R-2K0SM: Retry revives a retired actor
 
-Why: without it an actor that panicked would leave its host permanently dark.
+Why: without it an actor that panicked would leave its host dark until something else happened to sync the registry.
 
 enforced_by: test:crates/farhelm-helm/src/hosts.rs::retrying_a_retired_host_respawns_its_actor_and_reconnects,
-test:crates/farhelm-helm/src/hosts.rs::a_retry_racing_a_removal_leaves_no_ghost
+test:crates/farhelm-helm/src/hosts.rs::a_retry_racing_a_removal_leaves_no_ghost,
+test:crates/farhelm-helm/src/manager.rs::a_retry_reaches_an_actor_a_registry_sync_respawned_frozen
 
 ### R-B3258: Adoption is explicit
 

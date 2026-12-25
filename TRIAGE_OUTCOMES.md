@@ -2436,23 +2436,6 @@
   the session gone. About 80 lines, tests included.
 - Execution: planned in `plans/queue/replies-match-session-changes.md`
 
-## retry-rules-misstate-respawn-and-writes.md
-
-- Outcome: `fix spec`
-- Assessment: A reader would conclude that only Retry brings back a host connection that crashed, and that Retry saves
-  nothing. In fact a routine refresh also brings it back, and Retry clears saved sign-in and shutdown marks. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/manager/CONTRACT.md:
-  R-2K0SM says nothing else restarts a retired actor, but sync_registry restarts dead ones (manager.rs:2244-2290) and
-  R-PM4WD relies on that. R-VW8VG says Retry writes nothing, but nudge_now clears the stored sign-in mark (:3873-3879)
-  and revives the host (:3953-3957), as R-K0SBY and R-MX1T3 require. Bucket: `other`. Fits `other`.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-2K0SM, R-VW8VG.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Correct the
-  two sentences. No code change.
-- Execution: planned in `plans/queue/rules-hosts-and-app.md`
-
 ## replace-says-deleted-source-still-exists.md
 
 - Outcome: `fix spec+code`

@@ -1689,10 +1689,6 @@ consequences.
   Delete closes a session's tunnels (`sessions.rs:4396`), so a lost or late Delete answer, or adopting a new
   installation, leaves the Mac port open with no Close button until quit.
 
-- [`retry-rules-misstate-respawn-and-writes.md`](retry-rules-misstate-respawn-and-writes.md) — Spec text: `R-2K0SM` says
-  only Retry respawns a retired actor, but `sync_registry` (`manager.rs:2246`) does too, and `R-VW8VG` says Retry writes
-  nothing, but it clears the saved sign-in freeze (`:3874`).
-
 - [`replace-says-deleted-source-still-exists.md`](replace-says-deleted-source-still-exists.md) — On an ordinary host,
   `finish_replacement` (`sessions.rs:5344`, `:5372`) treats `NotFound` for Replace's source as a definite refusal and
   says 'both sessions still exist', though the source is gone (`R-WBB7X`).
