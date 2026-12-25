@@ -656,10 +656,23 @@ fn an_agent_wrapper_card_names_the_agents_prefix() {
 }
 
 /// A named start must identify the history that will receive the first message even when its command is identical
-/// to a fresh start's. A wrapper still gets its own warning and direct Allow only when the helm requires it.
+/// to a fresh start's. That includes the longest session file path an agent can name, whose end is what tells two files
+/// in one folder apart (R-PQBQ7). A wrapper still gets its own warning and direct Allow only when the helm requires it.
 #[test]
 fn named_launch_cards_show_the_full_conversation_with_prompt_and_wrapper() {
-    let conversation = "review<U+0020>(draft)";
+    let longest = "p".repeat(farhelm_proto::conversation::MAX_SESSION_PATH_BYTES);
+    assert_eq!(
+        HostText::identity(longest.as_str()).drawn_characters(),
+        longest.len(),
+        "the spelling the card draws keeps every character"
+    );
+    for conversation in ["review<U+0020>(draft)", longest.as_str()] {
+        named_launch_card_shows(conversation);
+    }
+}
+
+/// The card of a launch into `conversation` shows it whole, with and without a prompt, a wrapper and an agent's wrapper.
+fn named_launch_card_shows(conversation: &str) {
     let target = Fact::Value("conversation", HostText::identity(conversation));
     assert_eq!(target.shape(), Shape::OneLine);
     for (prefix, agent_wrapper) in [(None, false), (Some("wrap"), false), (Some("wrap"), true)] {

@@ -67502,3 +67502,30 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ysqwwyvo`, bookmark
   `plan/restart-finds-the-conversation/05-wrapper-words`,
   [#6220](https://github.com/scode/farhelm/pull/6220/changes).
+
+## session-file-selector-length-limit.md
+
+- Outcome: `fix spec+code`
+- Assessment: Someone starts a Pi or OMP session on an existing session file by pasting its full path. If the path is
+  longer than 128 characters, Farhelm refuses it and lists rules about spaces, quotes and dashes that the path does not
+  break. Nothing says that it is too long. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  conversation.rs:7 and 43-51 cap every selector at 128 bytes and refuse non-ASCII. The text in
+  `validate_named_conversation` names neither limit. `validate_launch_conversation` adds only the tilde check for file
+  selectors. The helm (launches.rs:1349) and the supervisor (core.rs `validate_named_start`) repeat the check, and the
+  launcher imports it (launcher/request.rs:42). The test covers 128 and 129 bytes for ids only. R-Q5V18 says "oversized"
+  with no size; R-2H1PS allows absolute paths. Added to the finding: from general knowledge of Pi's layout, a default
+  session path holds the encoded project folder, a timestamp and a UUID, which alone take about 65 characters, so an
+  ordinary project folder can bring the path close to or over 128. Not verified: Pi's and OMP's default path layout is
+  general knowledge, not found in the repository, and no real path was measured. Bucket: `other`. `other` is defensible.
+  If default paths usually pass 128 characters, `high` fits better, because pasting the full path would then normally
+  fail.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix spec+code`. Rules to change: R-MT5QX, R-Q5V18.
+- Completion criteria: Give session files a path-sized limit (captured paths already allow 4096 bytes) and name the
+  length and ASCII rules in the refusal. A smaller shape changes only the message. The first also changes R-MT5QX, which
+  gives 128 for the agent command line. About 50 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `osltoytx`, bookmark
+  `plan/restart-finds-the-conversation/06-session-file-path`,
+  [#6221](https://github.com/scode/farhelm/pull/6221/changes).

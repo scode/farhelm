@@ -3,8 +3,15 @@
 
 use crate::{LaunchHarness, session_launch::is_reserved_placeholder};
 
-/// Maximum byte length of a bare conversation selector. Encoded locators have their own bounds in the supervisor.
+/// Maximum byte length of a bare conversation ID. Session files have their own limit ([`MAX_SESSION_PATH_BYTES`]), and
+/// encoded locators theirs in the supervisor.
 pub const MAX_CONVERSATION_ID_LEN: usize = 128;
+
+/// Maximum byte length of a session file's path, whether a user names the file for a start or an agent reports it.
+///
+/// One limit for both, so that a user can enter every length of path Farhelm itself captures and resumes. It also bounds
+/// what a captured path may take in the supervisor's store (R-G6Q9K).
+pub const MAX_SESSION_PATH_BYTES: usize = 4 * 1024;
 
 /// Prefix on stored Pi locators.
 pub const PI_LOCATOR_PREFIX: &str = "pi:";
@@ -45,25 +52,85 @@ pub fn is_plausible_conversation_id(id: &str) -> bool {
         && id.len() <= MAX_CONVERSATION_ID_LEN
         && !id.starts_with('-')
         && !is_reserved_placeholder(id)
-        && id
-            .chars()
-            .all(|c| c.is_ascii_graphic() && c != '"' && c != '\'' && c != '\\')
+        && has_only_literal_characters(id)
 }
 
-/// Validate the one-time selector before putting it in argv. A named start takes a bare id or session-file path.
-/// Encoded locators belong to Farhelm's captured restart flow.
-pub fn validate_named_conversation(value: &str) -> Result<(), String> {
-    if !is_plausible_conversation_id(value) || is_reserved_locator_token(value) {
-        return Err("conversation id or session file must be a nonempty literal without spaces, quotes, control characters, a leading dash or Farhelm placeholders".into());
+/// Whether `value` holds only the characters a selector may have: printable ASCII without spaces, quotes or backslashes.
+fn has_only_literal_characters(value: &str) -> bool {
+    value
+        .chars()
+        .all(|c| c.is_ascii_graphic() && c != '"' && c != '\'' && c != '\\')
+}
+
+/// Refuse a selector that is not one literal argument of at most `limit` bytes, with a message that names the rule it
+/// broke (R-Q5V18). `noun` names the value in that message.
+///
+/// The length comes last: by then the value is ASCII, so the count in the message is one of characters as well as bytes,
+/// and a value that breaks another rule is never reported as merely too long.
+fn check_selector(noun: &str, value: &str, limit: usize) -> Result<(), String> {
+    if value.is_empty() {
+        return Err(format!("{noun} must not be empty"));
+    }
+    if value.starts_with('-') {
+        return Err(format!("{noun} must not start with a dash"));
+    }
+    if is_reserved_placeholder(value) {
+        return Err(format!("{noun} must not be a Farhelm placeholder"));
+    }
+    if let Some(prefix) = RESERVED_LOCATOR_PREFIXES
+        .into_iter()
+        .find(|prefix| value.starts_with(prefix))
+    {
+        return Err(format!(
+            "{noun} must not start with '{prefix}' (reserved by Farhelm)"
+        ));
+    }
+    if !has_only_literal_characters(value) {
+        return Err(format!(
+            "{noun} may contain only printable ASCII characters, without spaces, quotes or backslashes"
+        ));
+    }
+    if value.len() > limit {
+        return Err(format!(
+            "{noun} is {} characters long, and the limit is {limit}",
+            value.len()
+        ));
     }
     Ok(())
 }
 
-/// Check a launcher selector with its harness's path rules. File selectors go to the harness as literal paths
-/// relative to the session folder or as absolute paths, so a leading tilde cannot designate the user's home.
+/// Validate a conversation ID that is not a session file: what a custom agent reports for its session, and what a named
+/// start of an agent without session files takes.
+///
+/// Its grammar and its 128-byte limit are part of the public custom-agent contract, so they do not follow the longer
+/// limit of session files.
+pub fn validate_named_conversation(value: &str) -> Result<(), String> {
+    check_selector("conversation ID", value, MAX_CONVERSATION_ID_LEN)
+}
+
+/// Check a selector where the agent is not known, with the larger limit of the two.
+///
+/// It keeps a value from reading as an option or a placeholder, but lets an ID over its own limit pass. Whoever knows the
+/// agent applies the exact rule with [`validate_launch_conversation`].
+pub fn validate_selector_for_any_agent(value: &str) -> Result<(), String> {
+    check_selector(
+        "conversation ID or session file path",
+        value,
+        MAX_SESSION_PATH_BYTES,
+    )
+}
+
+/// Check the one-time selector of a named start by its harness's rules, before it goes into argv.
+///
+/// An ID has the short limit. A session file has a path's, and goes to the harness as a literal path, absolute or relative
+/// to the session folder, so a leading tilde cannot designate the user's home. Encoded locators belong to Farhelm's
+/// captured restart flow and are refused for both.
 pub fn validate_launch_conversation(harness: LaunchHarness, value: &str) -> Result<(), String> {
-    validate_named_conversation(value)?;
-    if harness.named_conversation_is_file() && value.starts_with('~') {
+    if !harness.named_conversation_is_file() {
+        return validate_named_conversation(value);
+    }
+    check_selector("session file path", value, MAX_SESSION_PATH_BYTES)?;
+    if value.starts_with('~') {
         return Err("session file paths do not expand ~; use an absolute or relative path".into());
     }
     Ok(())
@@ -104,6 +171,79 @@ mod tests {
                 validate_named_conversation(prefix).is_err(),
                 "{prefix}: {CONTRACT}"
             );
+        }
+    }
+
+    /// Specified (R-Q5V18): Pi and OMP take a session file path of up to 4096 bytes, every other agent an ID of up to 128.
+    /// One byte more is refused with the limit that applies. The check for a value whose agent is unknown allows the larger
+    /// limit.
+    ///
+    /// Why: a session file's full path is easily longer than an ID, and used to be refused by the ID's limit without a word
+    /// about its length.
+    #[farhelm_testtrace::test]
+    fn session_files_have_a_path_sized_limit_and_ids_keep_theirs() {
+        let path = |bytes: usize| format!("/{}", "p".repeat(bytes - 1));
+        for (harness, limit) in [
+            (LaunchHarness::Pi, 4096),
+            (LaunchHarness::Omp, 4096),
+            (LaunchHarness::Claude, 128),
+            (LaunchHarness::AntigravityAcp, 128),
+            (LaunchHarness::OpenCode, 128),
+            (LaunchHarness::Custom, 128),
+        ] {
+            assert_eq!(
+                validate_launch_conversation(harness, &path(limit)),
+                Ok(()),
+                "{harness:?}"
+            );
+            let reason = validate_launch_conversation(harness, &path(limit + 1)).unwrap_err();
+            assert!(
+                reason.ends_with(&format!(
+                    "is {} characters long, and the limit is {limit}",
+                    limit + 1
+                )),
+                "{harness:?}: {reason}"
+            );
+        }
+        assert_eq!(validate_selector_for_any_agent(&path(4096)), Ok(()));
+        assert!(validate_selector_for_any_agent(&path(4097)).is_err());
+    }
+
+    /// Specified (R-Q5V18): a refusal names the rule the value broke, for an ID, a session file and a value of an unknown
+    /// agent alike. A character outside ASCII gets a message that says ASCII; an empty value, a leading dash, a placeholder
+    /// and a reserved prefix each get their own, also when the value is too long as well.
+    ///
+    /// Why: one message used to list some of the rules for every refusal, and none of those listed was the one a path with
+    /// an accent or a long path had broken.
+    #[farhelm_testtrace::test]
+    fn a_refused_selector_is_told_which_rule_it_broke() {
+        let long = "x".repeat(MAX_SESSION_PATH_BYTES);
+        let cases = [
+            (String::new(), "must not be empty"),
+            ("-resume".into(), "must not start with a dash"),
+            (format!("-{long}"), "must not start with a dash"),
+            ("{conversation}".into(), "must not be a Farhelm placeholder"),
+            (
+                "pi:x".into(),
+                "must not start with 'pi:' (reserved by Farhelm)",
+            ),
+            (
+                format!("claude:{long}"),
+                "must not start with 'claude:' (reserved by Farhelm)",
+            ),
+            ("/home/é".into(), "only printable ASCII characters"),
+            ("a b".into(), "without spaces, quotes or backslashes"),
+            (long + "x", "characters long, and the limit is"),
+        ];
+        for (value, expected) in cases {
+            for refusal in [
+                validate_named_conversation(&value),
+                validate_selector_for_any_agent(&value),
+                validate_launch_conversation(LaunchHarness::Pi, &value),
+            ] {
+                let reason = refusal.unwrap_err();
+                assert!(reason.contains(expected), "{expected}: {reason}");
+            }
         }
     }
 }

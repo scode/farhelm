@@ -901,9 +901,12 @@ impl CreateFields<'_> {
 ///
 /// `template` is the launch's resume command as [`SessionLaunch::resume_argv`]
 /// gives it, or `None` when the launch has none. The selector is checked first
-/// ([`validate_named_conversation`](crate::conversation::validate_named_conversation)),
+/// ([`validate_selector_for_any_agent`](crate::conversation::validate_selector_for_any_agent)),
 /// so a selector that could read as an option or a placeholder is refused
-/// whatever the launch; a missing resume command is refused after that.
+/// whatever the launch; a missing resume command is refused after that. The
+/// agent is not known here, so an ID over its own limit passes: the caller
+/// applies the agent's exact rule first, with
+/// [`validate_launch_conversation`](crate::conversation::validate_launch_conversation).
 ///
 /// An entered id or session file is only a launch argument: unlike a captured
 /// conversation, it carries no reporting provenance, so nothing here parses it
@@ -914,7 +917,7 @@ pub fn fill_named_resume_argv(
     template: Option<&[String]>,
     value: &str,
 ) -> Result<Vec<String>, String> {
-    crate::conversation::validate_named_conversation(value)?;
+    crate::conversation::validate_selector_for_any_agent(value)?;
     let mut argv = template
         .ok_or_else(|| "this agent launch has no resume command".to_string())?
         .to_vec();
@@ -1530,9 +1533,9 @@ mod tests {
         );
         for refused in ["--flag", CWD_PLACEHOLDER, "two words"] {
             let reason = fill_named_resume_argv(Some(&template), refused).unwrap_err();
-            assert!(reason.starts_with("conversation id"), "{refused}: {reason}");
+            assert!(reason.starts_with("conversation ID"), "{refused}: {reason}");
             let reason = fill_named_resume_argv(None, refused).unwrap_err();
-            assert!(reason.starts_with("conversation id"), "{refused}: {reason}");
+            assert!(reason.starts_with("conversation ID"), "{refused}: {reason}");
         }
         assert_eq!(
             fill_named_resume_argv(None, "saved-id"),

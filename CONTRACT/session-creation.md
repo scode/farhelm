@@ -59,8 +59,9 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 - R-EKYNT: Farhelm passes the selector literally as one argument without a shell, except for the quoted wrapper path and
   the explicit OpenCode model guard, which both preserve it as one literal argument. A directly integrated agent uses
   its protocol's session resume or load. Farhelm never checks that the conversation exists.
-- R-Q5V18: Selector values with a leading dash, reserved locator tokens, placeholders, spaces, quotes, backslashes or
-  control characters, or oversized, are refused.
+- R-Q5V18: Selector values with a leading dash, reserved locator tokens, placeholders, spaces, quotes, backslashes,
+  control or non-ASCII characters, or over 128 bytes (4096 for a session file), are refused. The refusal names the rule
+  that was broken: the length with its limit, a character that is not allowed (naming ASCII), or the other rule.
 - R-2H1PS: A session-file selector may be absolute or relative to the session directory; a leading `~` is refused.
 - R-ANCKG: A launch to a new managed checkout and any command launch refuse a conversation selector.
 - R-CY72P: For OpenCode the selector says Farhelm will not capture the named conversation and a later Restart will be
@@ -326,9 +327,12 @@ review
 
 ### R-Q5V18: Refused selector values
 
-These are the existing conversation-id checks.
+These are the conversation-id checks, except that a session file (R-2H1PS) has a path-sized length limit.
 
-enforced_by: test:crates/farhelm-helm/src/launches.rs::named_start_refuses_flag_and_placeholder_inputs,
+enforced_by: test:crates/farhelm-proto/src/conversation.rs::session_files_have_a_path_sized_limit_and_ids_keep_theirs,
+test:crates/farhelm-proto/src/conversation.rs::a_refused_selector_is_told_which_rule_it_broke,
+test:crates/farhelm-helm/src/launches.rs::named_start_holds_ids_and_session_files_to_their_own_limits,
+test:crates/farhelm-helm/src/launches.rs::named_start_refuses_flag_and_placeholder_inputs,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::a_conversation_id_spelled_like_a_placeholder_is_refused, review
 
 ### R-2H1PS: Session-file selectors

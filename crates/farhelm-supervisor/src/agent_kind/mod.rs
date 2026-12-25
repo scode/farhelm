@@ -487,13 +487,11 @@ pub const INSTRUCTIONS_POINTER: &str = "farhelm: when the user writes \"$farhelm
 const RECORD_PREFIX_BYTES: usize = 64 * 1024;
 
 use farhelm_proto::conversation::{
-    CLAUDE_LOCATOR_PREFIX, MAX_CONVERSATION_ID_LEN, OMP_LOCATOR_PREFIX, PI_LOCATOR_PREFIX,
+    CLAUDE_LOCATOR_PREFIX, MAX_CONVERSATION_ID_LEN, MAX_SESSION_PATH_BYTES, OMP_LOCATOR_PREFIX,
+    PI_LOCATOR_PREFIX,
 };
 
 pub use farhelm_proto::conversation::{is_reserved_locator_token, validate_named_conversation};
-
-/// Largest vendor session-file path accepted from an injected extension.
-const MAX_SESSION_PATH_BYTES: usize = 4 * 1024;
 
 /// Largest encoded vendor locator accepted on the existing conversation field.
 ///
