@@ -66401,3 +66401,50 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   back.
 - Execution: Fixed as decided. Change `slmklnvv`, bookmark `plan/card-presses-hit-their-target/03-screen-reader-press`,
   [#6219](https://github.com/scode/farhelm/pull/6219/changes).
+
+## trailing-sweep-roots-misses-host-ended.md
+
+- Outcome: `fix code`
+- Assessment: The user closes a terminal tab and the close succeeds, but its final cleanup fails. Deleting the session
+  shortly after can be refused because Farhelm cannot tell whether that closed tab is still running. Trying again after
+  the cleanup is retried works. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The
+  guarded sweep_roots stops on an unreadable tab after checking only that it is not a startup placeholder
+  (crates/farhelm-supervisor/src/service/session_hosts.rs:861-868). Its siblings untold() (:1009) and live_tabs()
+  (:1082) also leave out tabs whose host ended. Delete's prepare_teardown calls it guarded when a recheck is needed. The
+  unit tests at :1471 and :1510 cover only the two siblings, and the end-to-end test in
+  crates/farhelm/tests/e2e/host_tabs.rs:1554 does an unguarded delete. Not verified: Not run. How long the state lasts
+  depends on the reap retry, about a minute unless the cleanup keeps failing. Bucket: `high`. other fits better: it
+  needs a failed cleanup, and a retry clears it. What settles it: R-FECXS
+  (crates/farhelm-supervisor/src/service/sweep/CONTRACT.md): "A tab whose close confirmed its host ended (only the sweep
+  after it failed) is neither open nor "cannot tell", even while its aborted runtime still reads the host running or
+  unreadable, as the tab strip and Stop's guard agree".
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Also skip tabs whose host has ended in that check, and extend the existing unit test to the
+  guarded sweep. About 25 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs,
+  not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item
+  back to the maintainer.
+- Execution: Fixed as decided. Change `vzumprwxuqzp`, bookmark
+  `plan/deletes-finish-or-say-why/01-true-refusals`,
+  [#6208](https://github.com/scode/farhelm/pull/6208/changes).
+
+## trailing-failed-run-delete-hides-undeletable-host.md
+
+- Outcome: `fix code`
+- Assessment: You delete a session whose agent failed and is still held by a newer or incompatible helper process.
+  Farhelm says it cannot identify the failed run, instead of explaining why it cannot delete the session and what to do.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. core.rs:14991-14999 checks the failed
+  run before it checks whether the host can be deleted at all. For such a host the run has no identity
+  (runtime.rs:4029-4033; direct status run_id near :2587), and lib.rs:3443-3451 in farhelm-proto always refuses an
+  unknown run, so the more specific refusal is never reached. Stop checks in the better order (handlers.rs:889-918), and
+  direct_agents.rs:742-766 says all three actions 'name the same way out'. Not verified: Not run. Bucket: `other`. other
+  is right: the refusal itself is correct, only its wording is wrong.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Check for the undeletable host first, as Stop does, and add a test. About 20 lines, tests
+  included.
+- Execution: Fixed as decided. Change `vzumprwxuqzp`, bookmark
+  `plan/deletes-finish-or-say-why/01-true-refusals`,
+  [#6208](https://github.com/scode/farhelm/pull/6208/changes).

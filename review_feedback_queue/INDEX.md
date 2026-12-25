@@ -402,10 +402,6 @@ consequences.
   setups in launcher start pane remain slot-keyed (`launcher-recent-{index}`), allowing mid-press shift clicks and stale
   hover tooltips.
 
-- [`trailing-sweep-roots-misses-host-ended.md`](trailing-sweep-roots-misses-host-ended.md) — Guarded Delete still
-  refuses a signal-ended tab whose aborted runtime reads unavailable because SessionHosts::sweep_roots misses
-  !tab.host_ended (borderline `high`/`other`).
-
 - [`trailing-escape-frame-reuse-across-reconnect-and-overlays.md`](trailing-escape-frame-reuse-across-reconnect-and-overlays.md)
   — `escape_frame` omits `self.connection` and clears on `stream_changed()` / `reconnecting()` / `inert`, letting Escape
   retract an unseen prompt after supervisor-restart ID reuse or cancel an unseen turn behind covering overlays
@@ -1722,10 +1718,6 @@ consequences.
   routing: `session_list/CONTRACT.md` omits `harness-grok`, `sessions-restart`, and `crates/farhelm-proto/src/launch`
   after adding `R-BW23J`, `hosts/CONTRACT.md` omits `destructive-consent`, and it, `hosts/terminal/CONTRACT.md` and
   `host_handover/CONTRACT.md` omit `sessions-delete`, after adding no-tabs Delete rules.
-
-- [`trailing-failed-run-delete-hides-undeletable-host.md`](trailing-failed-run-delete-hides-undeletable-host.md) —
-  `undeletable_direct_host` is unreachable after `check_failed_run` in `DeleteGuard::FailedRun`
-  (`service/core.rs:14611-14616`), hiding the `NewerTag`/`Foreign` cause and remedy.
 
 - [`trailing-host-launch-manifest-omits-destructive-consent.md`](trailing-host-launch-manifest-omits-destructive-consent.md)
   — Spec manifest: `crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md:4` omits `destructive-consent`

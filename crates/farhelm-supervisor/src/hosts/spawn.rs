@@ -365,6 +365,24 @@ pub async fn spawn_agent_host(
         .await
 }
 
+/// [`spawn_agent_host`] with the tag's bytes given as they are, for tests
+/// of a host whose tag this build cannot read: [`HostTag`] writes only this
+/// build's version, and a newer Farhelm's host is told by that field.
+#[cfg(test)]
+pub(crate) async fn spawn_agent_host_tagged_with(
+    program: &Path,
+    state_dir: &Path,
+    child: AgentChildSpec,
+    tag: Vec<u8>,
+) -> Result<SpawnedHost, SpawnError> {
+    let name = free_agent_host_name(state_dir)?;
+    let spec = encode_agent_child(child, tag);
+    let deadlines = Deadlines::default();
+    start_host_within(program, state_dir, name, Flavor::Agent, spec, deadlines)?
+        .finish()
+        .await
+}
+
 /// [`start_host`] for an agent host: run its first stage at `name` in the
 /// agent socket directory, without giving it its spec yet.
 pub fn start_agent_host(
