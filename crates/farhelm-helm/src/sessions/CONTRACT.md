@@ -1,9 +1,9 @@
 +++
 summary = "Session routes and per-session byte paths: owner routing with uniform refusal, create (managed checkouts, one-time initial prompt), Restart with, Replace, Delete, best-effort recording of mutation results, browse-directory; the terminal WebSocket relay, attachment uploads, file stat/download/save/open, and desktop loopback tunnel listeners with consent."
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-proto/src/ntfy"]
-wire_depends = ["crates/farhelm-supervisor/src/service/status"]
+wire_depends = ["crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep"]
 implements = ["session-creation","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","checkouts","terminal-core","attachments","file-links","open-url-and-tunnels","session-identity","host-operation-waits","session-list","notifications-notices","session-view","environments-sandbox-sessions","session-status-row","helm-connection","direct-agents","notifications-alerts","harness-cursor","harness-grok","agent-integration","launcher-flow","launch-agent-options","environments-containers","agent-cli-core","agent-cli-launch","agent-cli-environments","agent-cli-approvals","durability-and-upgrades","security"]
-implements_rules = ["R-H3RQE","R-655AB","R-S3KCS","R-SD8RV","R-9AFPY","R-JWFRY","R-NEN0F"]
+implements_rules = ["R-H3RQE","R-655AB","R-S3KCS","R-SD8RV","R-9AFPY","R-JWFRY","R-NEN0F","R-1TMAS","R-W9PAV"]
 mixed = ["crates/farhelm-helm/src/sessions"]
 
 [[owns]]
@@ -80,7 +80,9 @@ The merged list and the viewer marks are the session list module's.
 **Recording results**
 
 - R-86HKJ: Every mutation whose result changes what the helm has recorded records it before answering: create seeds,
-  restart and rename store the fresh `SessionInfo`, delete forgets the row.
+  restart and rename store the fresh `SessionInfo`, Stop turns a recorded live status into Exited and removes the closed
+  tabs, opening or closing a tab stores the changed tab list, delete forgets the row (what waits for the next listing in
+  detail).
 - R-TD4PH: Recording a mutation's result is best effort and can never fail the mutation.
 - R-NH71F: Another entry's equal session suffix cannot refuse or redirect a create; output is qualified with the
   operation's own claim.
@@ -268,13 +270,19 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_stale_sessions_detail_is_serve
 
 ### R-86HKJ: Mutations record before answering
 
-This covers every mutation whose result changes what the helm has recorded.
+This covers every mutation whose result changes what the helm has recorded. Stop and opening or closing a tab get no
+`SessionInfo` back, so the helm edits its recorded row with only what the reply proves. The rest waits for the next
+listing, among it the exit code, the stop annotation (R-ZKTPS), the tabs when Stop's reply carries a cleanup notice, and
+any status that was not live. An Error keeps its `agent_ended` (R-CF6Z6) and an Unknown stays (R-PR742), because an
+ended status weakens Delete's question. Until then a stopped session reads as an exit with an unknown code.
 
 Why: the merged list and owner lookup are served from those records; a mutation that recorded nothing would leave the
 list contradicting the answer the caller just got.
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_session_created_here_is_routable_before_any_refresh,
-test:crates/farhelm-helm/src/sessions_tests.rs::a_session_created_on_an_identity_less_host_is_routable_at_once, review
+test:crates/farhelm-helm/src/sessions_tests.rs::a_session_created_on_an_identity_less_host_is_routable_at_once,
+test:crates/farhelm-helm/src/sessions_tests.rs::stop_and_tab_changes_are_listed_before_their_replies,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_stop_records_only_what_its_reply_proves, review
 
 ### R-TD4PH: Recording is best effort
 
@@ -282,7 +290,8 @@ Why: the operation succeeded, and reporting a success as a failure is the one ou
 rules out.
 
 enforced_by:
-test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_succeeds_even_when_clearing_the_seen_row_fails, review
+test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_succeeds_even_when_clearing_the_seen_row_fails,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_stop_that_cannot_be_recorded_still_succeeds, review
 
 ### R-NH71F: Creates are qualified by their own claim
 

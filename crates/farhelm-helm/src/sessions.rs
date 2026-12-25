@@ -42,7 +42,9 @@
 //! ## Mutations write back what the host just said
 //!
 //! Create, restart, and rename all record their reply
-//! (`record_session`), and delete forgets (`forget_session`). Without
+//! (`record_session`), and delete forgets (`forget_session`). Stop and the
+//! tab operations get no `SessionInfo` back, so they edit the recorded row
+//! with what their reply proves (`record_change`, R-86HKJ). Without
 //! that, the list — which is served from the recording, not from the host —
 //! would show the user their own successful action as a no-op for up to a
 //! refresh interval.
@@ -1722,6 +1724,34 @@ pub(crate) async fn record_session(
     );
 }
 
+/// [`record_session`] for a mutation whose reply carries no `SessionInfo`: a
+/// Stop, or a tab opened or closed.
+///
+/// `edit` changes only what the reply proves about the recorded row
+/// (R-86HKJ). Without this the list kept a stopped session running, or a
+/// closed tab in its strip, after the action had answered, and a second press
+/// on that tab was then refused.
+///
+/// Best effort like its sibling, and for the same reason: the mutation
+/// succeeded, so a write that fails is logged and the host's next listing
+/// catches up (R-TD4PH).
+async fn record_change(
+    state: &AppState,
+    claim: &manager::SessionClaim,
+    session_id: &str,
+    edit: impl FnOnce(&mut farhelm_proto::SessionInfo),
+) {
+    if let Err(error) = state.manager.edit_session(claim, session_id, edit).await {
+        let session_id = manager::peer_text(session_id);
+        warn!(
+            host = claim.host,
+            session_id = session_id.as_str(),
+            error = %error,
+            "could not record a change to the session; it will be picked up at the next refresh"
+        );
+    }
+}
+
 /// Forget a deleted session everywhere the serving path looks for it.
 ///
 /// The delete's half of [`record_session`]'s principle, and the quadrant
@@ -3261,6 +3291,11 @@ fn validate_stop_request(request: &farhelm_proto::SessionStopRequest) -> anyhow:
 /// carries any unresolved tab cleanup for the caller to present.
 /// An agent's approval binds the dispatch to the connection that described
 /// the target, even when the same session ID appears on a new connection.
+///
+/// What the reply proves is recorded before this returns (R-86HKJ): the agent
+/// no longer runs, and without a cleanup notice no tab is left. The exit code
+/// and the reason for the stop are not in the reply, so until the host's next
+/// listing the session reads as an exit with an unknown code.
 pub(crate) async fn do_stop_session(
     state: &AppState,
     key: &store::SessionKey,
@@ -3269,7 +3304,7 @@ pub(crate) async fn do_stop_session(
 ) -> anyhow::Result<farhelm_proto::SessionStopOutcome> {
     let _mutation = state.manager.activity().mutation(key.host);
     validate_stop_request(&request)?;
-    let (_claim, client) = route_active_session(state, key).await?;
+    let (claim, client) = route_active_session(state, key).await?;
     if agent_connection.is_some_and(|expected| expected != client.connection_id()) {
         return Err(anyhow::Error::new(SupervisorError::helm(
             ErrorKind::Conflict,
@@ -3284,6 +3319,22 @@ pub(crate) async fn do_stop_session(
             request.failed_run,
         )
         .await?;
+    let tabs_closed = outcome.notice.is_none();
+    record_change(state, &claim, &key.session_id, |session| {
+        // Only a status that claims a running agent is contradicted by the
+        // reply. An `Error` carries `agent_ended` and an `Unknown` says that
+        // nobody has classified the session, and replacing either with an
+        // ended status would weaken Delete's question (R-CF6Z6, R-PR742).
+        if session.status.is_live() {
+            session.status = farhelm_proto::SessionStatus::Exited { exit_code: None };
+        }
+        // With a notice some tabs remain (R-R9KTJ). It names them only in
+        // words for the user, so the listing has to tell which.
+        if tabs_closed {
+            session.tabs.clear();
+        }
+    })
+    .await;
     // A stopped agent is no longer blocked on anything (R-KAMR0).
     crate::attention::clear_blocked(state, key).await;
     Ok(outcome)
@@ -5821,6 +5872,9 @@ fn replace_reply(
 /// (vanished working directory, an agent terminal that is gone or cannot
 /// be read, a shell dead by reply time) reaches the client through the
 /// usual error mapping before the host reply bound.
+///
+/// The new tab is in the recorded session, and so in the pushed list, before
+/// the reply goes out (R-86HKJ).
 pub(crate) async fn open_tab(
     State(state): State<Arc<AppState>>,
     AxPath(id): AxPath<String>,
@@ -5829,7 +5883,7 @@ pub(crate) async fn open_tab(
         Ok(key) => key,
         Err(error) => return http_error(error),
     };
-    let (_claim, client) = match route_active_session(&state, &key).await {
+    let (claim, client) = match route_active_session(&state, &key).await {
         Ok(routed) => routed,
         Err(e) => return http_error(e),
     };
@@ -5838,7 +5892,17 @@ pub(crate) async fn open_tab(
             // The same future moves to the server's task on timeout.
             let _mutation = state.manager.activity().mutation(key.host);
             Ok(match client.open_tab(&key.session_id).await {
-                Ok(tab) => axum::Json(serde_json::json!({ "tab": tab })).into_response(),
+                Ok(tab) => {
+                    record_change(&state, &claim, &key.session_id, |session| {
+                        // A listing that started after the tab opened may
+                        // already have brought it.
+                        if !session.tabs.iter().any(|known| known.id == tab.id) {
+                            session.tabs.push(tab.clone());
+                        }
+                    })
+                    .await;
+                    axum::Json(serde_json::json!({ "tab": tab })).into_response()
+                }
                 Err(e) => http_error(e),
             })
         }),
@@ -5855,6 +5919,9 @@ pub(crate) async fn open_tab(
 /// unknown identifier, and a tab whose shell had already exited still
 /// closes successfully — `close_tab`'s own idempotency, passed straight
 /// through.
+///
+/// A confirmed close leaves the recorded session before the reply goes out
+/// (R-86HKJ). Any error records nothing, since the tab may still be there.
 pub(crate) async fn close_tab(
     State(state): State<Arc<AppState>>,
     AxPath((id, tab_id)): AxPath<(String, String)>,
@@ -5863,7 +5930,7 @@ pub(crate) async fn close_tab(
         Ok(key) => key,
         Err(error) => return http_error(error),
     };
-    let (_claim, client) = match route_active_session(&state, &key).await {
+    let (claim, client) = match route_active_session(&state, &key).await {
         Ok(routed) => routed,
         Err(e) => return http_error(e),
     };
@@ -5871,7 +5938,13 @@ pub(crate) async fn close_tab(
         Box::pin(async move {
             let _mutation = state.manager.activity().mutation(key.host);
             Ok(match client.close_tab(&key.session_id, &tab_id).await {
-                Ok(()) => axum::Json(serde_json::json!({})).into_response(),
+                Ok(()) => {
+                    record_change(&state, &claim, &key.session_id, |session| {
+                        session.tabs.retain(|known| known.id != tab_id);
+                    })
+                    .await;
+                    axum::Json(serde_json::json!({})).into_response()
+                }
                 Err(e) => http_error(e),
             })
         }),

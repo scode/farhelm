@@ -10552,6 +10552,27 @@ async fn post_text(
     (status, text)
 }
 
+/// DELETE without a body, returning the status and the body as text.
+async fn delete_text(
+    harness: &rest_harness::Harness,
+    uri: &str,
+) -> (axum::http::StatusCode, String) {
+    let request = axum::http::Request::builder()
+        .method("DELETE")
+        .uri(uri)
+        .header("host", "127.0.0.1:7433")
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let response = tower::ServiceExt::oneshot(harness.router(), request)
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, String::from_utf8_lossy(&body).into_owned())
+}
+
 /// Whether a refusal carries the helm's stale-connection precondition header,
 /// the one signal a client may act on by discarding its intent and
 /// re-reading. Checked on the header because the body can quote a supervisor.
@@ -12553,6 +12574,287 @@ async fn a_session_created_on_an_identity_less_host_is_routable_at_once() {
         vec![harness.session_ref(host, "unbound-new")]
     );
     assert_eq!(value["total"], 1);
+    peer.abort();
+}
+
+/// A host that carries out every Stop and tab request it gets, for tests about
+/// what the helm records from the replies. Opening a tab always answers with
+/// the id `opened`, and every Stop reply carries `notice`.
+async fn obliging_peer(peer_side: tokio::io::DuplexStream, notice: Option<&'static str>) {
+    use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
+    use farhelm_proto::{ControlMsg, TabInfo};
+
+    let (r, w) = tokio::io::split(peer_side);
+    let mut reader = FrameReader::new(r);
+    let mut writer = FrameWriter::new(w);
+    handshake(&mut reader, &mut writer, "supervisor")
+        .await
+        .unwrap();
+    while let Ok(Some(frame)) = reader.read_frame().await {
+        let reply = match parse_control(&frame).unwrap() {
+            ControlMsg::StopSession { req_id, .. } => ControlMsg::SessionStopped {
+                req_id,
+                notice: notice.map(str::to_owned),
+            },
+            ControlMsg::OpenTab { req_id, .. } => ControlMsg::TabOpened {
+                req_id,
+                tab: TabInfo {
+                    id: "opened".into(),
+                },
+            },
+            ControlMsg::CloseTab { req_id, .. } => ControlMsg::TabClosed { req_id },
+            other => panic!("unexpected request: {other:?}"),
+        };
+        writer.write_control(&reply).await.unwrap();
+    }
+}
+
+/// The listed status and tab ids of the session titled `title`.
+///
+/// Read from the merged list, which is what the UI channel pushes. The
+/// single-session route would ask the host and so say nothing about what the
+/// helm has recorded.
+async fn listed(
+    harness: &rest_harness::Harness,
+    title: &str,
+) -> (farhelm_proto::SessionStatus, Vec<String>) {
+    let (_, value) = get_json(harness, "/api/sessions").await;
+    let row = value["sessions"]
+        .as_array()
+        .expect("the reply lists sessions")
+        .iter()
+        .find(|row| row["title"] == title)
+        .unwrap_or_else(|| panic!("{title} is not listed: {value}"));
+    let session: farhelm_proto::SessionInfo = serde_json::from_value(row.clone()).unwrap();
+    let tabs = session.tabs.into_iter().map(|tab| tab.id).collect();
+    (session.status, tabs)
+}
+
+/// Spec (R-86HKJ): once opening a tab, closing a tab or stopping a session has
+/// answered, the list already shows the result, on a host with an identity
+/// (whose rows are in the database) and on one without (whose rows are in
+/// memory). A listing that the host was asked for before those changes cannot
+/// undo them.
+///
+/// Why: these replies carry no `SessionInfo`, so nothing used to be recorded.
+/// A stopped session kept reading as running, and a closed tab stayed in the
+/// strip where a second press on it was refused.
+///
+/// The host's listing is held throughout, so only the recording can have
+/// changed the list. The held listing still describes the session as it was
+/// before. When it is let go, the request after it is held as well: that
+/// request arrives only once the first listing has been dealt with.
+#[farhelm_testtrace::test]
+async fn stop_and_tab_changes_are_listed_before_their_replies() {
+    use farhelm_proto::{SessionStatus, TabInfo};
+
+    for identity in [Some("identity-obliging"), None] {
+        let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
+        let peer = tokio::spawn(obliging_peer(peer_side, None));
+        let mut worker = rest_harness::session("worker", 900);
+        worker.tabs = vec![TabInfo { id: "old".into() }];
+        let (builder, host) = rest_harness::FleetBuilder::new()
+            .await
+            .refresh_every(Duration::from_secs(3600))
+            .ssh(
+                "user@obliging",
+                rest_harness::HostScript {
+                    identity: identity.map(str::to_owned),
+                    sessions: vec![worker],
+                    peer: Some(client_side),
+                    ..rest_harness::HostScript::default()
+                },
+            )
+            .await;
+        let harness = builder.start().await;
+        harness.await_refreshed(host).await;
+        assert_eq!(
+            listed(&harness, "worker").await,
+            (SessionStatus::Running, vec!["old".to_string()]),
+            "premise, identity {identity:?}"
+        );
+
+        let before = harness.fleet.host_requests(host);
+        let stale = harness.fleet.hold_next_list(host);
+        harness.manager.refresh_now(host);
+        harness.fleet.await_host_requests(host, before + 1).await;
+        let _next = harness.fleet.hold_next_list(host);
+
+        let tabs = harness.session_uri(host, "/api/sessions/worker/tabs");
+        let (status, body) = post_text(&harness, &tabs, serde_json::json!({})).await;
+        assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+        assert_eq!(
+            listed(&harness, "worker").await,
+            (
+                SessionStatus::Running,
+                vec!["old".to_string(), "opened".to_string()]
+            ),
+            "after opening a tab, identity {identity:?}"
+        );
+
+        let old = harness.session_uri(host, "/api/sessions/worker/tabs/old");
+        let (status, body) = delete_text(&harness, &old).await;
+        assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+        assert_eq!(
+            listed(&harness, "worker").await,
+            (SessionStatus::Running, vec!["opened".to_string()]),
+            "after closing a tab, identity {identity:?}"
+        );
+
+        let stop = harness.session_uri(host, "/api/sessions/worker/stop");
+        let (status, body) = post_text(&harness, &stop, serde_json::json!({})).await;
+        assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+        let stopped = (SessionStatus::Exited { exit_code: None }, Vec::new());
+        assert_eq!(
+            listed(&harness, "worker").await,
+            stopped,
+            "after a Stop, identity {identity:?}"
+        );
+
+        harness.manager.refresh_now(host);
+        stale.send(()).expect("the first listing is still held");
+        harness.fleet.await_host_requests(host, before + 2).await;
+        assert_eq!(
+            listed(&harness, "worker").await,
+            stopped,
+            "the listing from before must not undo the changes, identity {identity:?}"
+        );
+        peer.abort();
+    }
+}
+
+/// Spec (R-86HKJ): a Stop changes only what its reply proves. A cleanup notice
+/// means that some tabs remain, and it names them only in words for the user,
+/// so the recorded tabs stay. A status that didn't claim a running agent stays as well: a failed
+/// direct agent's `Error`, and `Unknown`.
+///
+/// Why: both statuses make Delete ask a stronger question than an ended
+/// session does (R-CF6Z6, R-PR742). Recording an exit here would weaken that
+/// question on no evidence.
+#[farhelm_testtrace::test]
+async fn a_stop_records_only_what_its_reply_proves() {
+    use farhelm_proto::{SessionStatus, TabInfo};
+
+    let failed = SessionStatus::Error {
+        detail: "the agent stopped responding".into(),
+        failed_run: None,
+        agent_ended: false,
+    };
+    let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
+    let peer = tokio::spawn(obliging_peer(peer_side, Some("one tab is still open")));
+    let sessions = [
+        ("running", SessionStatus::Running),
+        ("failed", failed.clone()),
+        ("unknown", SessionStatus::Unknown),
+    ]
+    .into_iter()
+    .map(|(id, status)| {
+        let mut session = rest_harness::session(id, 900);
+        session.status = status;
+        if id == "failed" {
+            // Only a directly integrated agent can fail and still run.
+            session.agent_kind = farhelm_proto::AgentKind::AntigravityAcp;
+            assert!(!session.agent_known_ended(), "premise: it may still run");
+        }
+        // The answer of a host that has classified it, so that the helm does
+        // not ask for a new listing.
+        session.unknown_authoritative = id == "unknown";
+        session.tabs = vec![TabInfo { id: "kept".into() }];
+        session
+    })
+    .collect();
+    let (builder, host) = rest_harness::FleetBuilder::new()
+        .await
+        .refresh_every(Duration::from_secs(3600))
+        .ssh(
+            "user@obliging",
+            rest_harness::HostScript {
+                identity: Some("identity-obliging".into()),
+                sessions,
+                peer: Some(client_side),
+                ..rest_harness::HostScript::default()
+            },
+        )
+        .await;
+    let harness = builder.start().await;
+    harness.await_refreshed(host).await;
+
+    let _held = harness.fleet.hold_next_list(host);
+    for (title, expected) in [
+        ("running", SessionStatus::Exited { exit_code: None }),
+        ("failed", failed),
+        ("unknown", SessionStatus::Unknown),
+    ] {
+        let stop = harness.session_uri(host, &format!("/api/sessions/{title}/stop"));
+        let (status, body) = post_text(&harness, &stop, serde_json::json!({})).await;
+        assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+        assert!(body.contains("one tab is still open"), "{body}");
+        assert_eq!(
+            listed(&harness, title).await,
+            (expected, vec!["kept".to_string()]),
+            "{title}"
+        );
+    }
+    peer.abort();
+}
+
+/// Spec (R-TD4PH): a Stop whose result cannot be recorded still answers with
+/// success, and the list keeps what it had until the host's next listing.
+///
+/// Why: the session was stopped. An error here would invite the user to stop
+/// it again.
+///
+/// A trigger refuses the write in the database itself, so the real recording
+/// path meets a real failure.
+#[farhelm_testtrace::test]
+async fn a_stop_that_cannot_be_recorded_still_succeeds() {
+    use farhelm_proto::SessionStatus;
+
+    let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
+    let peer = tokio::spawn(obliging_peer(peer_side, None));
+    let (builder, host) = rest_harness::FleetBuilder::new()
+        .await
+        .refresh_every(Duration::from_secs(3600))
+        .ssh(
+            "user@obliging",
+            rest_harness::HostScript {
+                identity: Some("identity-obliging".into()),
+                sessions: vec![rest_harness::session("worker", 900)],
+                peer: Some(client_side),
+                ..rest_harness::HostScript::default()
+            },
+        )
+        .await;
+    let harness = builder.start().await;
+    harness.await_refreshed(host).await;
+    let _held = harness.fleet.hold_next_list(host);
+    harness
+        .store
+        .conn()
+        .call("refuse session cache writes", |conn| {
+            for event in ["INSERT", "UPDATE"] {
+                conn.execute_batch(&format!(
+                    "CREATE TRIGGER refuse_{event} BEFORE {event} ON session_cache
+                     BEGIN SELECT RAISE(ABORT, 'fixture refusal'); END;"
+                ))?;
+            }
+            let refused = conn
+                .execute("UPDATE session_cache SET created_at = created_at", [])
+                .unwrap_err();
+            assert!(refused.to_string().contains("fixture refusal"));
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let stop = harness.session_uri(host, "/api/sessions/worker/stop");
+    let (status, body) = post_text(&harness, &stop, serde_json::json!({})).await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{body}");
+    assert_eq!(
+        listed(&harness, "worker").await,
+        (SessionStatus::Running, Vec::new()),
+        "nothing can have been recorded"
+    );
     peer.abort();
 }
 

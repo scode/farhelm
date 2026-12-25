@@ -404,7 +404,8 @@ enforced_by: review
 
 ### R-PA1T9: Hinted refreshes always raise a feed event
 
-Why: a tab opened and exited between two refreshes leaves the cache unchanged but a client's optimistic tab behind.
+Why: a hint is the supervisor saying that a client may be showing something stale, and a client re-reads only on an
+event, so the helm does not second-guess the hint by comparing its cache.
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::a_hint_refreshes_at_once_and_always_raises_a_feed_event
 
