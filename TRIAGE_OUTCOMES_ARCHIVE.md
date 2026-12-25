@@ -80909,3 +80909,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `soqxtvsv`, bookmark
   `plan/rules-hosts-and-app/11-slow-microphone`,
   [#6633](https://github.com/scode/farhelm/pull/6633/changes).
+
+## undelivered-credential-wording-drift.md
+
+- Outcome: `fix spec`
+- Assessment: When a saved credential can't reach a host, Settings now says it was saved but couldn't be delivered to
+  that host. The written rules still quote an earlier sentence, so someone following them could 'correct' the app back
+  to the old words. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  settings/credentials.rs:658 draws "Saved, but couldn't deliver to ". CONTRACT/environments-recipes.md:63 and :389
+  (R-GS2BM) quote "Saved; not delivered to <host>: <reason>". The docstring at credential_tests.rs:974 has the old
+  words, while the assertions at :1021 and :1329 have the new ones. Bucket: `other`. other is right: text only.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`. Rules to change: R-GS2BM.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Put the
+  current sentence in the rule's summary and detail, and in the one test docstring. No code change.
+- Execution: Fixed as decided. Change `tmyuulxl`, bookmark
+  `plan/rules-hosts-and-app/12-credential-not-delivered-words`,
+  [#6634](https://github.com/scode/farhelm/pull/6634/changes).
