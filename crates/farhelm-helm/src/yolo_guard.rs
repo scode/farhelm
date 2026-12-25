@@ -371,24 +371,28 @@ mod tests {
             container: None,
             workspace_trust: None,
         };
-        let composed = crate::launches::compile(selection.clone()).expect("compiles");
+        let composed = crate::launches::compile(selection).expect("compiles");
         assert_eq!(composed.yolo(), Some(false), "premise: a non-YOLO launch");
         check_agent(&harness.state, local, &composed)
             .await
             .expect("Farhelm's own composition is vouched for");
-        let farhelm_proto::SessionLaunch::Agent { resume, .. } = &composed else {
+        // Only the command line differs from the composed launch. The choices this test started from would not do here:
+        // they leave the permission unset, and a Claude launch without one counts as YOLO whatever its command line
+        // says.
+        let mut forged = composed.clone();
+        let farhelm_proto::SessionLaunch::Agent { start, .. } = &mut forged else {
             panic!("an agent launch");
         };
-        let forged = farhelm_proto::SessionLaunch::Agent {
-            custom_reporting: None,
-            selection,
-            start: vec![
-                "claude".to_string(),
-                "--dangerously-skip-permissions".to_string(),
-                farhelm_proto::session_launch::FARHELM_ARGS_PLACEHOLDER.to_string(),
-            ],
-            resume: resume.clone(),
-        };
+        *start = vec![
+            "claude".to_string(),
+            "--dangerously-skip-permissions".to_string(),
+            farhelm_proto::session_launch::FARHELM_ARGS_PLACEHOLDER.to_string(),
+        ];
+        assert_eq!(
+            forged.yolo(),
+            Some(false),
+            "premise: only the command line gives the forged launch away"
+        );
         let refused = check_agent(&harness.state, local, &forged)
             .await
             .expect_err("forged command lines are not vouched for");

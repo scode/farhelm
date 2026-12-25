@@ -75359,3 +75359,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   from it is refused with no card and nothing sent. About 25 lines, tests included.
 - Execution: Fixed as decided. Change `ynzltwwnrrom`, bookmark `plan/tests-agent-requests/01-request-test-gaps`,
   [#6483](https://github.com/scode/farhelm/pull/6483/changes).
+
+## forged-launch-yolo-test-already-yolo.md
+
+- Outcome: `fix code`
+- Assessment: On a machine set to ask before agents skip permission checks, an agent must not be able to copy a session
+  that claims to be careful but whose command skips the checks. The main test for this uses an example that already
+  openly counts as skipping them, so it would still pass if the disguise check were removed. The protection works today,
+  and two other tests cover it for Codex. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  yolo_guard.rs:360-404: the forged launch reuses the uncompiled selection with `permissions: None`. launch.rs:695-705
+  (`stored_permission`) reads a missing permission as YOLO, and
+  `old_no_flag_launches_and_their_copies_require_confirmation` in the same file pins that. So
+  `launch.yolo() == Some(false)` in `check_agent_wrapper` already refuses it, and the `recompose` comparison after it is
+  never evaluated. The asserted text is the same for both refusals.
+  `a_guarded_codex_copy_needs_current_start_and_resume_commands` (same file) does reach the comparison: it asserts
+  `copy.yolo() == Some(false)` first. The finding is right as written. Not verified: Not run;
+  `agent_clone_checks_forged_source_before_trust_normalization` was found only as a citation and not read. Bucket:
+  `other`. `other` is right: only a test is weak, and the shipped check works.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Take the forged launch's choices from the composed launch, and assert first that the forged
+  launch counts as non-YOLO. About 8 lines, tests included.
+- Execution: Fixed as decided. Change `onzzsluqzpyk`, bookmark `plan/tests-agent-requests/02-forged-yolo`,
+  [#6484](https://github.com/scode/farhelm/pull/6484/changes).
