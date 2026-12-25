@@ -76612,3 +76612,79 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   (about 3 lines). About 50 lines, tests included.
 - Execution: Fixed as decided. Change `pmvwusyzwksq`, bookmark `plan/tests-host-setup/01-linux-recheck`,
   [#6522](https://github.com/scode/farhelm/pull/6522/changes).
+
+## abandoned-download-sweep-test-misses-part-files.md
+
+- Outcome: `fix code`
+- Assessment: If Farhelm is killed during a download, the half-finished file should be removed next time. If that
+  cleanup broke, no test would notice, and leftover files could take up disk space. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. abandoned_staging_files_are_removed_on_first_use
+  (crates/farhelm-helm/src/provisioning/release_payloads.rs, about 2970-3003) plants the .part and .bin.part files of
+  the same download it then requests. That request recreates and renames both names itself (File::create at about 740,
+  rename at about 794, and the staged file at about 838-856), so they disappear without the sweep (about 1113). Only the
+  .tmp file exercises the sweep. Not verified: Judged from source, not by disabling the sweep. Bucket: `other`. `other`
+  is right: the cleanup works today.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Plant the partial files of a different platform's download than the one requested. About 5 lines,
+  tests included.
+- Execution: Fixed as decided. Change `pupoqxoovuux`, bookmark `plan/tests-host-setup/02-release-file-tests`,
+  [#6523](https://github.com/scode/farhelm/pull/6523/changes).
+
+## checksum-size-limit-tests-pass-without-limit.md
+
+- Outcome: `fix code`
+- Assessment: Farhelm refuses oversized checksum files so that a broken or hostile download server can't fill its
+  memory. If one of those limits were removed by mistake, the tests would still pass. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. In crates/farhelm-helm/src/provisioning/release_payloads.rs,
+  fetch_capped (528-541) gives the same refusal for the announced and the streamed size, so its test (2798-2819) can't
+  tell which check worked. The test for the saved file (3704-3745) uses filler that would count as a miss even without
+  the limit in read_capped (1426-1432). Not verified: Taken from the finding, not checked: that the test server can
+  already announce a false length. Bucket: `other`. `other` is right: the limits themselves are in place.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Test each check alone: a false announced length with a small body, a stream with no announced
+  length, and an oversized saved file that would otherwise be accepted. About 20 lines, tests included.
+- Execution: Fixed as decided. Change `pupoqxoovuux`, bookmark `plan/tests-host-setup/02-release-file-tests`,
+  [#6523](https://github.com/scode/farhelm/pull/6523/changes).
+
+## unreadable-cached-binary-test-never-reads.md
+
+- Outcome: `fix code`
+- Assessment: If a saved Farhelm download can't be read, Farhelm should simply fetch it again. If that broke, host setup
+  would fail until you deleted the file by hand, and no test would notice. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. The cache check (crates/farhelm-helm/src/provisioning/release_payloads.rs:1402-1416)
+  first requires a regular file and only then reads it. The test (about 2943) puts a directory there, so the first
+  condition fails and the handling of a read error is never reached. Bucket: `other`. `other` is right: the product
+  behaves correctly.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Use a regular file without read permission, and skip the case when the test runs as root. About
+  12 lines, tests included.
+- Execution: Fixed as decided. Change `pupoqxoovuux`, bookmark `plan/tests-host-setup/02-release-file-tests`,
+  [#6523](https://github.com/scode/farhelm/pull/6523/changes).
+
+## staging-sweep-hard-link-test-too-fresh.md
+
+- Outcome: `fix code`
+- Assessment: Farhelm clears old temporary files left from preparing host installs, and must leave alone files that are
+  links or have a second name. If that protection were removed by mistake, no test would notice. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. prune_stale_staging
+  (crates/farhelm-helm/src/provisioning/payloads.rs, about 392-430) checks file type, link count, then age. The test
+  (provisioning.rs:16441 on) ages only the plain stale file; the hard link and the symlink are fresh, so the age check
+  alone keeps them. Not verified: Judged from source, not by mutating the check. Bucket: `other`. `other` is right: the
+  product code is correct.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Give the hard link and the symlink an old modification time in the test, as the stale file has.
+  About 18 lines, tests included.
+- Execution: Fixed as decided. Change `pupoqxoovuux`, bookmark `plan/tests-host-setup/02-release-file-tests`,
+  [#6523](https://github.com/scode/farhelm/pull/6523/changes).

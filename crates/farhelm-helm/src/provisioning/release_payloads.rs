@@ -2794,24 +2794,28 @@ mod tests {
     /// Spec: a `SHA256SUMS` whose announced `Content-Length` exceeds the cap
     /// is refused before its body is read.
     ///
-    /// This is the cheap half of the memory boundary: the fixture server
-    /// buffers this body, so axum announces its length and the refusal comes
-    /// from the header check. The streaming check below is what covers a
-    /// server that announces nothing.
+    /// This is the cheap half of the memory boundary. The fixture announces
+    /// the length, then sends no body and never ends it, so only the header
+    /// check can refuse: a client that went on to read would wait for its own,
+    /// longer read timeout, and the timeout here ends the test first. The
+    /// streaming check below is what covers a server that announces nothing.
     #[farhelm_testtrace::test]
     async fn an_oversized_sha256sums_is_refused_from_its_content_length() {
         let release = FixtureRelease::start(vec![(
             "SHA256SUMS",
-            Override::Body(vec![b'a'; SUMS_MAX_BYTES + 1]),
+            Override::DeclaredLength(u64::try_from(SUMS_MAX_BYTES).unwrap() + 1),
         )])
         .await;
         let cache = tempfile::tempdir().unwrap();
 
-        let error = release
-            .source(cache.path())
-            .path(PayloadTarget::LinuxX86_64)
-            .await
-            .unwrap_err();
+        let source = release.source(cache.path());
+        let error = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            source.path(PayloadTarget::LinuxX86_64),
+        )
+        .await
+        .expect("the announced length must be refused without waiting for the body")
+        .unwrap_err();
         assert_eq!(
             format!("{error:#}"),
             format!(
@@ -2937,22 +2941,34 @@ mod tests {
     /// Spec: a cached binary that cannot be hashed is an invalid entry, not
     /// a permanent failure — it is discarded and refetched.
     ///
-    /// Planting a DIRECTORY where `<asset>.bin` belongs reproduces this
-    /// deterministically (opening it succeeds, reading it does not) and
-    /// stands in for the real-world versions: a file whose permissions
-    /// changed, an ACL, a damaged filesystem. Propagating the I/O error
-    /// instead would leave "add host" broken until somebody deleted helm
-    /// state by hand.
+    /// The binary is an ordinary file this user may not read, with its valid
+    /// marker still beside it, so every check before the hashing passes. It
+    /// stands in for the other ways a file can become unreadable: an ACL, a
+    /// damaged filesystem. Propagating the I/O error instead would leave "add
+    /// host" broken until somebody deleted helm state by hand. Something that
+    /// is not a regular file is refused earlier, which
+    /// `a_cached_binary_that_is_not_a_regular_file_is_discarded` covers. Root
+    /// can read any file, so this asserts nothing there and says so.
     #[farhelm_testtrace::test]
     async fn an_unhashable_cached_binary_is_discarded_and_refetched() {
+        if unsafe { libc::geteuid() } == 0 {
+            println!("skipping: root is not subject to file permissions");
+            return;
+        }
+        use std::os::unix::fs::PermissionsExt as _;
+
         let release = FixtureRelease::start(Vec::new()).await;
         let cache = tempfile::tempdir().unwrap();
         let source = release.source(cache.path());
         let binary = source.path(PayloadTarget::LinuxX86_64).await.unwrap();
+        let after_warmup = release.requests().len();
 
-        std::fs::remove_file(&binary).unwrap();
-        std::fs::create_dir(&binary).unwrap();
-        std::fs::write(binary.join("planted"), b"debris").unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert_eq!(
+            std::fs::File::open(&binary).unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied,
+            "fixture premise: the cached binary cannot be read"
+        );
 
         let recovered = source.path(PayloadTarget::LinuxX86_64).await.unwrap();
         assert_eq!(recovered, binary);
@@ -2960,6 +2976,10 @@ mod tests {
             std::fs::read(&recovered).unwrap(),
             expected_member("farhelm", "x86_64-unknown-linux-musl")
         );
+        // One request, for the asset: the checksum file is still held from
+        // the first call.
+        let requests = release.requests();
+        assert_eq!(requests.len(), after_warmup + 1, "{requests:?}");
     }
 
     /// Spec: staging files abandoned by an earlier process are removed on
@@ -2970,13 +2990,17 @@ mod tests {
     /// matter of deleting known patterns rather than guessing at random
     /// temporary names — which is exactly why the cache does not use random
     /// ones. The published files beside them must be left alone.
+    ///
+    /// The abandoned files belong to another platform's download than the one
+    /// requested. A download removes its own staging files as it goes, so only
+    /// the sweep can remove these.
     #[farhelm_testtrace::test]
     async fn abandoned_staging_files_are_removed_on_first_use() {
         let release = FixtureRelease::start(Vec::new()).await;
         let cache = tempfile::tempdir().unwrap();
         let generation = generation(cache.path(), &release.base_url);
         std::fs::create_dir_all(&generation).unwrap();
-        let asset = farhelm_asset(PayloadTarget::LinuxX86_64);
+        let asset = farhelm_asset(PayloadTarget::LinuxAarch64);
         let asset = asset.as_str();
         let orphans = [
             generation.join(format!("{asset}.part")),
@@ -3654,14 +3678,19 @@ mod tests {
     /// Spec: a cached `<asset>.bin` that is not a regular file is a
     /// discardable miss, and hashing never touches it.
     ///
-    /// Both plants would hang forever if the file type were not checked
-    /// first: opening a FIFO blocks until a writer appears, and hashing a
-    /// symlink to `/dev/zero` never reaches end-of-file. Either one pins a
-    /// blocking worker and leaves "add host" waiting with nothing to report,
-    /// so the timeout here is the assertion — its expiry IS the bug.
+    /// The FIFO and the symlink would hang forever if the file type were not
+    /// checked first: opening a FIFO blocks until a writer appears, and
+    /// hashing a symlink to `/dev/zero` never reaches end-of-file. Either one
+    /// pins a blocking worker and leaves "add host" waiting with nothing to
+    /// report, so for them the timeout here is the assertion — its expiry IS
+    /// the bug.
+    ///
+    /// The folder hangs nothing. It is here because an ordinary file removal
+    /// cannot clear it: left in place, it would fail this and every later
+    /// "add host" on this cache.
     #[farhelm_testtrace::test]
     async fn a_cached_binary_that_is_not_a_regular_file_is_discarded() {
-        for plant in ["fifo", "symlink"] {
+        for plant in ["fifo", "symlink", "folder"] {
             let release = FixtureRelease::start(Vec::new()).await;
             let cache = tempfile::tempdir().unwrap();
             let source = release.source(cache.path());
@@ -3678,7 +3707,11 @@ mod tests {
                         "planting a FIFO must succeed"
                     );
                 }
-                _ => std::os::unix::fs::symlink("/dev/zero", &binary).unwrap(),
+                "symlink" => std::os::unix::fs::symlink("/dev/zero", &binary).unwrap(),
+                _ => {
+                    std::fs::create_dir(&binary).unwrap();
+                    std::fs::write(binary.join("planted"), b"debris").unwrap();
+                }
             }
 
             let recovered = tokio::time::timeout(
@@ -3704,6 +3737,13 @@ mod tests {
     /// unauthenticated as a response body, and reading it to find out how big
     /// it is defeats the bound. Recovery, not failure, because a cache entry
     /// is never worth ending an "add host" over.
+    ///
+    /// The oversized marker and signature hold their valid content plus
+    /// padding their parsers ignore, so without the bound they would still be
+    /// a hit and nothing would be fetched. No such padding exists for
+    /// `SHA256SUMS`, whose signature covers every byte: that case only shows
+    /// that the entry is recovered from, since the signature check would
+    /// refuse it even without the bound.
     #[farhelm_testtrace::test]
     async fn oversized_cached_control_files_and_markers_are_a_miss() {
         let asset = farhelm_asset(PayloadTarget::LinuxX86_64);
@@ -3719,14 +3759,29 @@ mod tests {
             let after_warmup = release.requests().len();
 
             let generation = generation(cache.path(), &release.base_url);
-            let (path, filler) = match oversized {
+            let (path, limit) = match oversized {
                 "marker" => (
                     generation.join(format!("{asset}.bin.sha256")),
-                    vec![b'0'; usize::try_from(MARKER_MAX_BYTES).unwrap() + 1],
+                    usize::try_from(MARKER_MAX_BYTES).unwrap(),
                 ),
-                name => (generation.join(name), vec![b'x'; SUMS_MAX_BYTES + 1]),
+                name => (generation.join(name), SUMS_MAX_BYTES),
             };
-            std::fs::write(&path, &filler).unwrap();
+            let mut content = std::fs::read(&path).unwrap();
+            assert!(
+                content.len() < limit,
+                "{oversized}: fixture premise: the cached file is within its bound"
+            );
+            let filler = match oversized {
+                // Trimmed away around the digest.
+                "marker" => b' ',
+                // A line past the signature's four, which its decoder skips.
+                _ => {
+                    content.push(b'\n');
+                    b'x'
+                }
+            };
+            content.resize(limit + 1, filler);
+            std::fs::write(&path, &content).unwrap();
 
             let recovered = release
                 .source(cache.path())

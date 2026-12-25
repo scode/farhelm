@@ -19003,12 +19003,36 @@ if gate.exists():
     /// The active guard is part of the behavior under test: a second caller
     /// must leave an old-looking file alone while the first materialization
     /// is active, then the next idle use may remove it. The same fixture pins
-    /// the filename, symlink, directory, and legacy-cache boundaries so a
-    /// broader cleanup cannot silently consume operator state.
+    /// the filename, symlink, hard link, directory, and legacy-cache boundaries
+    /// so a broader cleanup cannot silently consume operator state. Everything
+    /// planted in the cache is old except the one file that must survive for
+    /// being young, so age is never what spares the others.
     #[farhelm_testtrace::test]
     fn directory_payloads_sweeps_only_idle_farhelm_staging_files() {
-        use std::os::fd::AsRawFd as _;
-        use std::os::unix::fs::MetadataExt as _;
+        /// Give `path` itself, never what it links to, an ancient
+        /// modification time.
+        fn age(path: &Path) {
+            use std::os::unix::ffi::OsStrExt as _;
+            use std::os::unix::fs::MetadataExt as _;
+
+            let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+            let ancient = libc::timespec {
+                tv_sec: 1,
+                tv_nsec: 0,
+            };
+            // SAFETY: `name` is a live C string and both timespec values are
+            // valid for the duration of the call.
+            let aged = unsafe {
+                libc::utimensat(
+                    libc::AT_FDCWD,
+                    name.as_ptr(),
+                    [ancient, ancient].as_ptr(),
+                    libc::AT_SYMLINK_NOFOLLOW,
+                )
+            };
+            assert_eq!(aged, 0, "{}", std::io::Error::last_os_error());
+            assert!(std::fs::symlink_metadata(path).unwrap().mtime() < 3600);
+        }
 
         let dir = tempfile::tempdir().unwrap();
         let cache = dir.path().join(DIRECTORY_PAYLOAD_CACHE);
@@ -19022,19 +19046,6 @@ if gate.exists():
             "{DIRECTORY_PAYLOAD_STAGE_PREFIX}550e8400-e29b-41d4-a716-446655440000{DIRECTORY_PAYLOAD_STAGE_SUFFIX}"
         ));
         std::fs::write(&stale, b"abandoned staging bytes").unwrap();
-        let file = std::fs::File::open(&stale).unwrap();
-        let ancient = libc::timespec {
-            tv_sec: 1,
-            tv_nsec: 0,
-        };
-        // SAFETY: `file` is a live descriptor and both timespec values point
-        // to stack values valid for the duration of the call.
-        assert_eq!(
-            unsafe { libc::futimens(file.as_raw_fd(), [ancient, ancient].as_ptr()) },
-            0
-        );
-        drop(file);
-        assert!(std::fs::metadata(&stale).unwrap().mtime() < 3600);
 
         let young = cache.join(format!(
             "{DIRECTORY_PAYLOAD_STAGE_PREFIX}young{DIRECTORY_PAYLOAD_STAGE_SUFFIX}"
@@ -19061,6 +19072,15 @@ if gate.exists():
         let legacy = dir.path().join(".extracted");
         std::fs::create_dir(&legacy).unwrap();
         std::fs::write(legacy.join("legacy-snapshot"), b"leave untouched").unwrap();
+        for old in [
+            &stale,
+            &unrelated,
+            &matching_directory,
+            &matching_link,
+            &matching_hardlink,
+        ] {
+            age(old);
+        }
 
         assert!(
             stale.exists(),

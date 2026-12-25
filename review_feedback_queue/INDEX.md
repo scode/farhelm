@@ -2306,18 +2306,6 @@ consequences.
 - [`flicker-alert-test-uses-quiet-baseline.md`](flicker-alert-test-uses-quiet-baseline.md) — Test gap: in
   `ntfy_tests.rs:1397` the first wait is the quiet baseline, which never alerts, so the flicker check cannot fail.
 
-- [`abandoned-download-sweep-test-misses-part-files.md`](abandoned-download-sweep-test-misses-part-files.md) — Test gap:
-  `abandoned_staging_files_are_removed_on_first_use` (`provisioning/release_payloads.rs:2970`) plants `.part` files of
-  the asset it then downloads, so it passes even if the sweep ignores `.part` files.
-
-- [`checksum-size-limit-tests-pass-without-limit.md`](checksum-size-limit-tests-pass-without-limit.md) — Test gap: two
-  size-limit tests for the release checksum files (`provisioning/release_payloads.rs:2798`, `:3704`) still pass when the
-  early length checks they name are removed.
-
-- [`unreadable-cached-binary-test-never-reads.md`](unreadable-cached-binary-test-never-reads.md) — Test gap:
-  `an_unhashable_cached_binary_is_discarded_and_refetched` (`provisioning/release_payloads.rs:2943`) plants a directory,
-  which an earlier check refuses, so a read failure turned into a permanent setup error would pass.
-
 - [`mac-supervisor-plist-test-omits-settings.md`](mac-supervisor-plist-test-omits-settings.md) — Test gap:
   `plist_preserves_children_and_escapes_arguments` (`provisioning/macos.rs:560`), the only named enforcement of
   `R-PRQAD`, does not check PATH, `RunAtLoad`, the Background session type or two of the three stripped markers.
@@ -2353,10 +2341,6 @@ consequences.
 - [`unit-guard-failure-cleanup-untested.md`](unit-guard-failure-cleanup-untested.md) — Test gap:
   `teardown_guard_runs_on_failure` (`provisioning.rs:15880`) calls the clean-up before its planted failure, so it passes
   even if clean-up on failure does nothing and test supervisors are left running.
-
-- [`staging-sweep-hard-link-test-too-fresh.md`](staging-sweep-hard-link-test-too-fresh.md) — Test gap:
-  `directory_payloads_sweeps_only_idle_farhelm_staging_files` (`provisioning.rs:16489`) plants a fresh hard link and
-  symlink, which the age check keeps, so the shared-file rule could be removed unnoticed.
 
 - [`step-progress-test-ignores-feed.md`](step-progress-test-ignores-feed.md) — Test gap:
   `per_step_progress_and_feed_transitions_are_observable` (`provisioning.rs:14242`) is satisfied by the run's admission,
