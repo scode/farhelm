@@ -39,11 +39,12 @@
 //!
 //! ## Motion
 //!
-//! The activity line's dots move while a turn runs with nothing to answer, and while a prompt is on its way to an idle
-//! agent, when the line reads `Sending` ([`DirectAgentView::prompt_on_its_way`]). They are there because the pane can
-//! otherwise look idle right after Enter and again during a quiet stretch, so motion depends only on that state, never
-//! on how recently an event came. A waiting request stops it (`◆` stands still), as does the end of the turn or of the
-//! live stream, whose loss means nothing here is known to be current.
+//! The activity line's dots move while a turn runs with nothing to answer, while a prompt is on its way to an idle
+//! agent, when the line reads `Sending` ([`DirectAgentView::prompt_on_its_way`]), and while the agent is stopping. They
+//! are there because the pane can otherwise look idle right after Enter and again during a quiet stretch, so motion
+//! depends only on that state, never on how recently an event came. A waiting request stops it (`◆` stands still), as
+//! does the end of the turn or of the live stream, whose loss means nothing here is known to be current. A turn that
+//! runs on long after a stop, and a change the agent hasn't answered, stand still too: there the user has to act.
 //!
 //! The dots step with the shared running pulse ([`ticker::pulse`]), four times a second, instead of the ten a spinner
 //! may take (R-YHQG8). Each step redraws the pane, and at four the steps fall together with the redraws the sidebar's
@@ -74,7 +75,7 @@
 //! The supervisor sends `TurnStarted` right after a `UserPrompt`, but the two can reach the view in different
 //! deliveries, so a `UserPrompt` while the agent is ready marks a turn about to start (`turn_pending`) until a turn
 //! starts or ends or the agent exits. That feeds an early stop (R-DBDAA) and the guess at send time of whether the
-//! supervisor will send a prompt at once or queue it ([`InFlight::queued`]), which only Escape and the full-queue check
+//! supervisor will send a prompt at once or queue it ([`InFlight::queued`]), which only a stop and the full-queue check
 //! below read. One that comes while the agent starts is either a load's replay, with no turn to follow, or a prompt sent
 //! as the agent became ready (the launch's, say), whose `TurnStarted` comes before the move to ready is told.
 //!
@@ -138,21 +139,26 @@
 //! (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-HCKBW), so once a later prompt of ours is echoed or
 //! queued, an earlier one still unsettled was refused ([`DirectAgentView::settle_in_flight`]). With nothing of ours
 //! after it, a prompt whose refusal was dropped stays `sending…` until the next reattach settles it, holding no later
-//! prompt up. One bound for the queue also holds Escape back (Ctrl+C still interrupts).
+//! prompt up. Escape and Ctrl+C each name it once and then go on to what else is shown, so it can't block a stop.
 //!
-//! Enter submits and Shift+Enter breaks the line (the shared text input's composer). In an empty editor with no chips
-//! and no upload under way, Escape takes back the newest prompt the supervisor holds that the frame on screen showed,
-//! and only while it is still the newest: it asks the supervisor to retract it by id, and the supervisor's confirmation
-//! hands it back as above ([`DirectAgentView::escape`]). A press whose prompt has since gone, or that the screen has
-//! not caught up with, does nothing rather than interrupting in its place, and so does one while the newest prompt
-//! shown is still on its way to the queue, with no queue id yet. Ctrl+C with nothing selected clears a draft first
-//! (kept in the prompt history, so a slip loses nothing) and never takes back a prompt. Otherwise in the empty editor
-//! (for Escape: with nothing queued shown) both stop what the frame on screen showed ([`Stoppable`]), by name, so a
-//! press that finds it gone stops nothing else: the turn of a prompt of ours still on its way, even before the view
-//! hears it start, or else the turn shown. A live prompt during startup can be history, so a stop then waits for the
-//! very next event to confirm the turn, whose number it names (`DirectAgentView::stop_shown`, R-DBDAA). An Escape with
-//! nothing queued shown or waiting and no turn to stop is not the editor's: it goes on to close a tooltip or put focus
-//! help away, as from any other text field (R-X7RG1, R-MJM9P).
+//! Enter submits and Shift+Enter breaks the line (the shared text input's composer).
+//!
+//! Escape, pressed again and again, gets the agent idle from any state, and never touches the draft
+//! ([`DirectAgentView::escape`], R-ATSYP). A user who can't clear a busy conversation needs one key that always leads
+//! to an idle one. Each press does one thing: puts an open form away, takes back the newest prompt the supervisor
+//! holds, or stops what runs or waits. A prompt taken back goes into the editor as above, or beside a draft into the
+//! prompt history. Ctrl+C with nothing selected clears a draft first (kept in the prompt history, so a slip loses
+//! nothing) and never takes back a prompt. In the empty editor it stops the turn, but not one that waits on a form.
+//!
+//! Both act only on what the frame on screen showed ([`Stoppable`]), and a stop names it, so a press that finds its
+//! target gone stops nothing else. That can be the turn of a prompt of ours still on its way, even before the view
+//! hears it start. A live prompt during startup can be history, so a stop then waits for the very next event to confirm
+//! the turn, whose number it names (`DirectAgentView::stop_shown`, R-DBDAA). An Escape with nothing to stop is not the
+//! editor's: it goes on to close a tooltip or put focus help away, as from any other text field (R-X7RG1, R-MJM9P).
+//!
+//! A stop can come to nothing: the agent may ignore it, or not be reading its input. The user then needs to hear that
+//! it didn't work and what does, so the view remembers what was asked and when ([`DirectAgentView::stopping`]) and the
+//! activity line says so ([`DirectAgentView::stop_line`]).
 //!
 //! Up on the editor's first line steps back through the prompt history (the transcript's prompts, the drafts kept
 //! there and the prompts handed back that found the editor taken, then what the supervisor holds and what is still on
@@ -236,7 +242,8 @@
 //! A form takes the prompt editor's place while it is open and is a line above the editor while it isn't. When it opens
 //! by itself, what the user has to do before a key is the form's, and how an answer is sent and settled are in
 //! `question_dock`. This module only gives way: it draws no editor while the user is in a form, holds Enter's prompt
-//! back while one waits, and keeps Escape and Ctrl+C from stopping the turn under it (R-ATSYP).
+//! back while one waits, has Escape put the form away before anything else, and keeps Ctrl+C from stopping the turn
+//! under it (R-ATSYP).
 //!
 //! ## Attachments
 //!
@@ -454,8 +461,8 @@ use farhelm_proto::approvals::PendingApproval;
 use farhelm_proto::direct_agent::{
     ConfigCategory, DIRECT_AGENT_MAX_ATTACHMENTS, DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES,
     DIRECT_AGENT_MAX_QUEUED_PROMPTS, DirectAgentInput, DirectAgentOutput, DirectAgentPhase,
-    NoticeKind, PermissionOption, PermissionOptionKind, PermissionRequest, PromptRecording,
-    StopTarget, diff_common_lines, queued_prompt_bytes,
+    NoticeKind, PendingChange, PendingKind, PermissionOption, PermissionOptionKind,
+    PermissionRequest, PromptRecording, StopTarget, diff_common_lines, queued_prompt_bytes,
 };
 use farhelm_proto::host_appearance::HostColor;
 use farhelm_proto::launch::LaunchHarness;
@@ -611,6 +618,10 @@ pub(crate) const DOTS: [&str; ticker::PULSE_STEPS as usize] =
 enum ActivityStatus {
     /// The words of an [`ActivityState`], which never has a time beside it.
     State(&'static str),
+    /// The user asked to stop what the agent is doing, and it hasn't stopped yet.
+    Stopping,
+    /// It still hasn't after [`STOP_OVERDUE_AFTER`]. The line then names the way out ([`Exit`]).
+    StillRunning(Exit),
     Working,
     /// A permission request is waiting, inside a turn or between turns (R-S4ME6), or a form nobody has open.
     Waiting,
@@ -618,6 +629,18 @@ enum ActivityStatus {
     Question,
     Questions,
     Review,
+    /// The agent hasn't answered a change of a setting (R-ATSYP).
+    Unconfirmed,
+    /// The agent hasn't opened or set up the conversation a `/clear` asked for. The way out is named once Escape can no
+    /// longer give up on it and it is taking long, or the user pressed.
+    Opening(Option<Exit>),
+}
+
+/// What ends an agent that a stop doesn't reach: Restart, or Stop where Restart isn't offered (R-3XDE5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Exit {
+    Restart,
+    Stop,
 }
 
 impl ActivityStatus {
@@ -630,14 +653,29 @@ impl ActivityStatus {
             Self::Question => "Question",
             Self::Questions => "Questions",
             Self::Review => "Review answers",
+            Self::Stopping => "Stopping",
+            Self::StillRunning(Exit::Restart) => "Still running · Restart ends it",
+            Self::StillRunning(Exit::Stop) => "Still running · Stop ends it",
+            Self::Unconfirmed => "Waiting for the agent to confirm a setting",
+            Self::Opening(None) => "Starting a new conversation",
+            Self::Opening(Some(Exit::Restart)) => "Starting a new conversation · Restart if stuck",
+            Self::Opening(Some(Exit::Stop)) => "Starting a new conversation · Stop if stuck",
         }
     }
 
-    /// What is left of the words beside a turn's time in a pane too narrow for all of them. The spinner and the time
-    /// say `Working` by themselves. Without the time they don't, so only a line that shows one is shortened.
+    /// What is left of the words in a pane too narrow for all of them. The spinner and the turn's time say `Working` by
+    /// themselves. Without the time they don't, so such a line is shortened only beside a time
+    /// ([`Self::shortens_alone`]). A line that names the way out keeps that part.
     fn short_words(self) -> &'static str {
         match self {
             Self::State(words) => words,
+            Self::Stopping => "Stopping",
+            Self::StillRunning(Exit::Restart) => "Restart ends it",
+            Self::StillRunning(Exit::Stop) => "Stop ends it",
+            Self::Opening(Some(Exit::Restart)) => "Restart if stuck",
+            Self::Opening(Some(Exit::Stop)) => "Stop if stuck",
+            Self::Unconfirmed => "Setting unconfirmed",
+            Self::Opening(None) => "New conversation…",
             Self::Working => "",
             Self::Waiting => "Waiting",
             Self::Question => "Question",
@@ -645,7 +683,41 @@ impl ActivityStatus {
             Self::Review => "Review",
         }
     }
+
+    /// Whether [`Self::short_words`] say enough with no time beside them.
+    fn shortens_alone(self) -> bool {
+        match self {
+            Self::StillRunning(_) | Self::Unconfirmed | Self::Opening(_) => true,
+            Self::State(_)
+            | Self::Stopping
+            | Self::Working
+            | Self::Waiting
+            | Self::Question
+            | Self::Questions
+            | Self::Review => false,
+        }
+    }
+
+    /// Whether the status is announced when it comes or changes, instead of only read on demand. These say what became
+    /// of something the user just did, and some name a way out that nothing else on screen does (R-R6TZG). None comes
+    /// with ordinary work, whose announcements would talk over the transcript.
+    fn announced(self) -> bool {
+        self.stops() || matches!(self, Self::Unconfirmed | Self::Opening(_))
+    }
+
+    /// Whether the line is about a stop, which withdraws everything the turn asks.
+    fn stops(self) -> bool {
+        matches!(self, Self::Stopping | Self::StillRunning(_))
+    }
 }
+
+/// How long a turn may run on after the user asked to stop it before the activity line says that it hasn't stopped, and
+/// how long a `/clear` that Escape can't give up on may take before the line names the way out (R-ATSYP).
+const STOP_OVERDUE_AFTER: Duration = Duration::from_secs(10);
+
+/// How long a change goes unanswered before the activity line shows it, and Escape can act on it. A responsive agent
+/// answers sooner, so the line never flickers by (R-0STE1).
+const UNANSWERED_AFTER: Duration = Duration::from_secs(1);
 
 /// What the activity line shows now ([`DirectAgentView::activity_state`]), in the parts its drawing and its accessible
 /// name take differently: the glyph and the two live times are drawn but left out of the name
@@ -740,7 +812,15 @@ impl PinnedTime {
                 span,
                 after: "",
             },
-            ActivityStatus::Working | ActivityStatus::State(_) => Self::beside(span),
+            ActivityStatus::Stopping | ActivityStatus::StillRunning(_) => Self {
+                before: ACTIVITY_DOT,
+                span,
+                after: "",
+            },
+            ActivityStatus::Working
+            | ActivityStatus::State(_)
+            | ActivityStatus::Unconfirmed
+            | ActivityStatus::Opening(_) => Self::beside(span),
         }
     }
 
@@ -855,10 +935,10 @@ impl ActivityParts {
     /// The fullest form that fits `room`, giving up the agent's name first, then the status words and then the tool
     /// call's time. Only if even that is too wide does the text get smaller, down to [`TextSize::MIN`].
     ///
-    /// The status words stay when the turn's time is unknown: `⠹ · run …` would lead with a stray separator, and
-    /// the tool call's time would seem to be the turn's.
+    /// The words of an ordinary status stay when the turn's time is unknown: `⠹ · run …` would lead with a stray
+    /// separator, and the tool call's time would seem to be the turn's.
     fn fit(&self, room: Pixels, size: Pixels, window: &Window) -> (ActivityForm, Pixels) {
-        let short = self.turn.is_some();
+        let short = self.turn.is_some() || self.status.shortens_alone();
         let forms = [
             (false, true, true),
             (false, false, true),
@@ -1278,6 +1358,8 @@ pub(crate) const ROW_ID: &str = "direct-agent-row";
 pub(crate) const DRAWER_ID: &str = "direct-agent-drawer";
 pub(crate) const ACTIVITY_LINE_ID: &str = "direct-agent-activity";
 const ACTIVITY_WORDS_ID: &str = "direct-agent-activity-words";
+/// The undrawn copy of the activity line's status that a screen reader is told of ([`ActivityStatus::announced`]).
+pub(crate) const ACTIVITY_SAID_ID: &str = "direct-agent-activity-said";
 /// Between the status, with its time, and the current action.
 const ACTIVITY_DOT: &str = " · ";
 pub(crate) const TURN_TIME_ID: &str = "direct-agent-turn-time";
@@ -1443,9 +1525,9 @@ struct InFlight {
     /// has no such history.
     before_clear: bool,
     /// The view's guess, when it sent the prompt, that the supervisor would queue it rather than send it to the agent
-    /// at once ([`DirectAgentView::takes_prompt_now`]). Only Escape (a prompt bound for the queue is the newest waiting
-    /// one, with no queue id yet), an interrupt (one bound for the agent is a turn about to start) and the full-queue check
-    /// read it; nothing waits on it.
+    /// at once ([`DirectAgentView::takes_prompt_now`]). Only a stop (one bound for the agent is a turn about to start,
+    /// and one bound for the queue is work only if nothing is ahead of it) and the full-queue check read it. Nothing
+    /// waits on it.
     queued: bool,
     /// Some of the agent's output was lost (`OutputLost`) after this prompt went out, so the activity line stops saying
     /// `Sending` for it until something new shows it ([`DirectAgentView::prompt_on_its_way`], R-F20D9). The prompt's
@@ -1570,12 +1652,20 @@ pub(crate) enum HandedBack {
 /// state it finds, so each names what it is aimed at and nothing newer is stopped in its place (R-HCKBW, R-TS3VJ).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Stoppable {
-    /// The newest waiting prompt, which an empty editor's Escape takes back ([`DirectAgentView::escape`]).
-    waiting: Option<EscTarget>,
-    /// The newest prompt whose turn the view has not seen start.
+    /// A form open in the editor's place, which Escape puts away.
+    form: bool,
+    /// The user's own newest prompt still on its way, by the ID it was sent with. It is newer than every held one.
+    sending: Option<String>,
+    /// The newest prompt the supervisor holds, by its queue ID, which Escape takes back.
+    held: Option<u64>,
+    /// The newest prompt whose turn the view has not seen start ([`DirectAgentView::starting`]).
     starting: Option<Starting>,
     /// The open turn's number.
     turn: Option<u64>,
+    /// The permission request shown with no turn open.
+    request: Option<String>,
+    /// The unanswered change the activity line named, by its [`PendingChange::id`].
+    pending: Option<u64>,
 }
 
 /// A prompt that is about to start a turn, as a stop can name it before the turn has a number.
@@ -1588,14 +1678,20 @@ enum Starting {
     Unnamed,
 }
 
-/// The newest waiting prompt a frame showed ([`Stoppable::waiting`]).
+/// Which key asks for a stop ([`DirectAgentView::stop_shown`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EscTarget {
-    /// The newest prompt the supervisor holds, by its queue id.
-    Held(u64),
-    /// A prompt on its way that the view expects the supervisor to queue: newer than every held one, and without a
-    /// queue id to retract it by yet.
-    Sending,
+enum StopKey {
+    Escape,
+    CtrlC,
+}
+
+/// A change the supervisor says the agent hasn't answered ([`DirectAgentOutput::PendingChanged`]).
+struct Unanswered {
+    change: PendingChange,
+    /// When this view first heard of it, on the executor's clock.
+    since: Instant,
+    /// Escape was pressed on a change it can't give up on, so the line names the way out at once.
+    pressed: bool,
 }
 
 /// What happened to the first prompt the agent never confirmed, or one handed back that could not go into the editor
@@ -2253,9 +2349,20 @@ pub struct DirectAgentView {
     /// ([`DirectAgentView::tab_hidden`]), inert, cut off from its stream or under the reconnect card. The frame that
     /// uncovers it usually shows the same things, and would otherwise count as on screen before it is.
     escape_frame: ActionFrame<Stoppable, u64>,
-    /// The prompt on its way that a press last asked to stop. The next press goes on to the turn shown, since the
-    /// supervisor may have refused the prompt without the view ever hearing of it (R-A70GF).
-    stopped_prompt: Option<String>,
+    /// The prompt that a press last asked to stop and whose turn hasn't been seen to start, with when it was first
+    /// asked. The next press goes on to what else is shown, since the supervisor may have refused the prompt without
+    /// the view ever hearing of it (R-A70GF). Its turn takes the time over ([`Self::stopping`]).
+    stopped_prompt: Option<(String, Instant)>,
+    /// The open turn the user asked to stop, with when they first did (R-ATSYP). The press sets it, whatever the
+    /// supervisor makes of the stop, since a stop the agent never gets is exactly what the user has to hear about. It
+    /// ends with the turn, and with the attachment: a reattached view shows the turn as running.
+    stopping: Option<(u64, Instant)>,
+    /// What the supervisor waits for with no turn open, if anything.
+    unanswered: Option<Unanswered>,
+    /// What the activity line tells the user to press when Escape can't end something.
+    exit: Exit,
+    /// The executor's clock at this frame, for how long a stop or an unanswered change has lasted.
+    drawn_instant: Option<Instant>,
     /// Drafts the user cleared with Ctrl+C or left behind by ending a history walk, and prompts handed back that found
     /// the editor holding a draft, oldest first, for the prompt history ([`Kept`]). It lives and dies with the view;
     /// only the editor's own draft is kept for the UI session (`drafts::PromptDrafts`, R-F8PMQ).
@@ -2319,8 +2426,9 @@ pub struct DirectAgentView {
     turn_pending: Option<Starting>,
     /// One stop pressed after a prompt that only its turn's start can name ([`Starting::Unnamed`]), good only for the
     /// next output on this usable attachment (R-DBDAA). Repeated presses in that gap still ask for one stop. A new
-    /// submission or losing the ability to send ends the wait even if no output comes.
-    cancel_on_start: bool,
+    /// submission or losing the ability to send ends the wait even if no output comes. It holds when it was first
+    /// pressed, which its turn takes over ([`Self::stopping`]).
+    cancel_on_start: Option<Instant>,
     /// A prompt to put back in the editor at the next draw, which has the window it needs: one of unknown fate after a
     /// reattach, or one the supervisor confirmed taken back from the queue.
     restore: Option<Restore>,
@@ -2509,6 +2617,10 @@ impl DirectAgentView {
             retracting: None,
             escape_frame: ActionFrame::default(),
             stopped_prompt: None,
+            stopping: None,
+            unanswered: None,
+            exit: Exit::Stop,
+            drawn_instant: None,
             cleared: Vec::new(),
             history: None,
             rendered_ask: None,
@@ -2528,7 +2640,7 @@ impl DirectAgentView {
             selection: None,
             links,
             turn_pending: None,
-            cancel_on_start: false,
+            cancel_on_start: None,
             restore: None,
             unsent: None,
             clear_refusal: None,
@@ -2679,7 +2791,7 @@ impl DirectAgentView {
         self.disarm_guards();
         if inert {
             self.interrupt_voice(Stopped::Disconnected, cx);
-            self.cancel_on_start = false;
+            self.cancel_on_start = None;
             self.escape_frame.clear();
             // An inert surface takes no paste, as an inert terminal takes none: a read still in flight goes nowhere.
             // One already with the editor is the editor's to land or drop. One that the closing agent cut off can no
@@ -2953,7 +3065,7 @@ impl DirectAgentView {
 
     /// For each prompt on its way, oldest first, whether the view guessed the supervisor would queue it rather than
     /// send it to the agent at once ([`InFlight::queued`]), for tests: the premise of the tests whose outcome hangs on
-    /// that guess (Escape over a prompt on its way, an interrupt right after a send).
+    /// that guess (a stop right after a send).
     #[cfg(test)]
     pub(crate) fn bound_for_queue(&self) -> Vec<bool> {
         self.in_flight
@@ -2968,16 +3080,16 @@ impl DirectAgentView {
         self.retracting.as_ref().map(|retracting| retracting.id)
     }
 
-    /// What an empty editor's Escape would act on now, for tests: `None` while the latest drawn target is not on
-    /// screen, otherwise whether the frame on screen showed a prompt waiting. Lets a stale-press test assert its
-    /// premise that the frame showing the queue was presented, rather than passing through the not-presented case.
+    /// What Escape would act on now, for tests: `None` while the latest drawn target is not on screen, otherwise
+    /// whether the frame on screen showed a prompt waiting or on its way. Lets a stale-press test assert its premise
+    /// that the frame showing the queue was presented, rather than passing through the not-presented case.
     #[cfg(test)]
     pub(crate) fn escape_shows_a_queued_prompt(&self) -> Option<bool> {
         let drawn = self.escape_frame.current();
         drawn
             .as_ref()
             .and_then(ShownAction::shown)
-            .map(|shown| shown.waiting.is_some())
+            .map(|shown| shown.held.is_some() || shown.sending.is_some())
     }
 
     /// The attachments' strip lines, for tests: what a refused or failed upload says.
@@ -3268,11 +3380,36 @@ impl DirectAgentView {
         //
         // The stop goes out by the number of the turn that started. A prompt the user queued can have taken that turn
         // over by the time it arrives, and then it does nothing (R-HCKBW).
-        let armed = std::mem::take(&mut self.cancel_on_start);
-        let stop = match &output {
-            DirectAgentOutput::TurnStarted { turn, .. } if armed => Some(*turn),
+        let armed = self.cancel_on_start.take();
+        // The turn that starts now, with when a press asked to stop it: the armed one, or one that named its prompt.
+        let stopped = match &output {
+            DirectAgentOutput::TurnStarted { turn, .. } => armed
+                .or_else(|| match (&self.stopped_prompt, &self.turn_pending) {
+                    (Some((stopped, at)), Some(Starting::Prompt(starting)))
+                        if stopped == starting =>
+                    {
+                        Some(*at)
+                    }
+                    _ => None,
+                })
+                .map(|at| (*turn, at)),
             _ => None,
         };
+        let change = match &output {
+            DirectAgentOutput::Snapshot(snapshot) => {
+                // Another run numbers its changes anew, so nothing known of the last run's says anything about them.
+                let same_run = self
+                    .run
+                    .is_none_or(|run| run.check(Some(snapshot.run)).is_ok());
+                self.unanswered.take_if(|_| !same_run);
+                Some(snapshot.pending.clone())
+            }
+            DirectAgentOutput::PendingChanged { pending } => Some(pending.clone()),
+            _ => None,
+        };
+        if let Some(change) = change {
+            self.follow_unanswered(change, cx);
+        }
         match &output {
             // A ready agent's turn is about to start even when this view didn't send the prompt. That matters for
             // an interrupt even when the agent takes prompts mid-turn.
@@ -3352,10 +3489,14 @@ impl DirectAgentView {
         if let Some(retracted) = queue_update {
             self.queue_updated(retracted);
         }
-        if let Some(turn) = stop {
-            // The turn is known now: stop it at once, as the press asked.
-            self.send_stop(StopTarget::Turn { turn });
+        if let Some((turn, at)) = stopped {
+            self.stopping = Some((turn, at));
+            if armed.is_some() {
+                // The turn is known now: stop it at once, as the press asked.
+                self.send_stop(StopTarget::Turn { turn });
+            }
         }
+        self.settle_stops();
         if matches!(self.attachment_refusal, Some(AttachmentRefusal::Closed))
             && self.closed().is_none()
         {
@@ -3405,6 +3546,48 @@ impl DirectAgentView {
         self.follow_questions(snapshot, cx);
     }
 
+    /// Note what the supervisor waits for now. A change keeps its time while it stays the same one.
+    ///
+    /// A `/clear` is one wait to the user, but each request it makes of the agent has an ID of its own, and the
+    /// supervisor attaches every viewer again once the new conversation opens. So it keeps its time, and that the user
+    /// pressed Escape on it, from one `/clear` step to the next.
+    fn follow_unanswered(&mut self, change: Option<PendingChange>, cx: &App) {
+        let clears = |change: &PendingChange| matches!(change.kind, PendingKind::Clear { .. });
+        self.unanswered = change.map(|change| match self.unanswered.take() {
+            Some(known)
+                if known.change.id == change.id || (clears(&known.change) && clears(&change)) =>
+            {
+                Unanswered { change, ..known }
+            }
+            _ => Unanswered {
+                change,
+                since: cx.background_executor().now(),
+                pressed: false,
+            },
+        });
+    }
+
+    /// Drop the stops whose turn is over, or whose prompt starts none: it was queued or refused.
+    fn settle_stops(&mut self) {
+        let open = self.transcript.turn().map(|turn| turn.turn);
+        self.stopping.take_if(|(turn, _)| Some(*turn) != open);
+        let (in_flight, starting) = (&self.in_flight, &self.turn_pending);
+        self.stopped_prompt.take_if(|(id, _)| {
+            !in_flight.iter().any(|in_flight| in_flight.id == *id)
+                && !matches!(starting, Some(Starting::Prompt(starting)) if starting == id)
+        });
+    }
+
+    /// The attachment is over, and with it every stop asked for on it. The next one's snapshot says what still runs.
+    ///
+    /// The unanswered change stays until that snapshot replaces it ([`Self::follow_unanswered`]), so that a `/clear`
+    /// keeps its time. Nothing shows it or acts on it before then.
+    fn forget_stops(&mut self) {
+        self.cancel_on_start = None;
+        self.stopped_prompt = None;
+        self.stopping = None;
+    }
+
     /// Settle our prompt `id`: the supervisor echoed or queued it, so it arrived. Any other ID settles nothing: it is
     /// another viewer's prompt, or one of ours that settled already. A prompt cut off by a reattach is the next
     /// snapshot's to settle, not a live event's.
@@ -3412,10 +3595,10 @@ impl DirectAgentView {
     /// Prompts of ours sent before it, under the same attachment and still unsettled, were refused, and go back to the
     /// user ([`HandedBack::Refused`]): the oldest to the editor, the rest to the prompt history. This covers a refusal
     /// that a flood of them dropped (R-1RGP7), without which such a prompt would show as sending until the next
-    /// reattach and, if bound for the queue, hold Escape back all that time ([`Self::waiting_target`]). It rests on
-    /// order: an accepted prompt's echo or queue update comes before anything a later input on the same attachment
-    /// causes (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-HCKBW; the helm client and the helm keep
-    /// send order, R-GTBE3 and R-4DZA6). A refusal keeps no such order, so it never comes here ([`Self::refused`]).
+    /// reattach. It rests on order: an accepted prompt's echo or queue update comes before anything a later input on
+    /// the same attachment causes (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-HCKBW; the helm client
+    /// and the helm keep send order, R-GTBE3 and R-4DZA6). A refusal keeps no such order, so it never comes here
+    /// ([`Self::refused`]).
     fn settle_in_flight(&mut self, id: &str) {
         let Some(index) = self
             .in_flight
@@ -3804,7 +3987,7 @@ impl DirectAgentView {
             self.interrupt_voice(Stopped::Disconnected, cx);
         }
         self.live = false;
-        self.cancel_on_start = false;
+        self.forget_stops();
         self.escape_frame.clear();
         self.caught_up = false;
         if let StreamState::Attached(attachment) = state {
@@ -3868,7 +4051,7 @@ impl DirectAgentView {
             handle.close();
         }
         self.live = false;
-        self.cancel_on_start = false;
+        self.forget_stops();
         self.caught_up = false;
         self.forget_faults = None;
         self.faults = self.faults.saturating_add(1);
@@ -3921,7 +4104,7 @@ impl DirectAgentView {
         }
         self.retired = true;
         self.interrupt_voice(Stopped::Disconnected, cx);
-        self.cancel_on_start = false;
+        self.forget_stops();
         self.opener = None;
         if let Some(handle) = self.handle.take() {
             handle.close();
@@ -3964,9 +4147,8 @@ impl DirectAgentView {
     }
 
     /// The view's guess at whether the supervisor sends a prompt sent now to the agent at once, rather than queueing it
-    /// (R-ATSYP, R-S4ME6). Nothing waits on the answer: it only says whether a prompt on its way is the newest one
-    /// waiting, for Escape, or a turn about to start, for an interrupt, and whether the full-queue check applies
-    /// ([`InFlight::queued`]).
+    /// (R-ATSYP, R-S4ME6). Nothing waits on the answer: it only says whether a prompt on its way is a turn about to
+    /// start, for a stop, and whether the full-queue check applies ([`InFlight::queued`]).
     ///
     /// The supervisor queues a prompt while the agent starts, while it holds others (they go first), and while a
     /// permission request waits. An agent that takes a prompt mid-turn gets it otherwise, turn or no turn: the
@@ -4322,7 +4504,7 @@ impl DirectAgentView {
         self.late_paste = false;
         self.clear_refusal = None;
         self.uncertain_before_clear = None;
-        self.cancel_on_start = false;
+        self.cancel_on_start = None;
         drafts::note_sent(&self.target.session, &text, command.as_deref(), cx);
         self.in_flight.push_back(InFlight {
             id,
@@ -4342,84 +4524,135 @@ impl DirectAgentView {
         cx.notify();
     }
 
-    /// In an empty editor Escape acts on what the user was shown (R-ATSYP, R-DBDAA, R-TS3VJ): it takes back the newest
-    /// prompt the supervisor holds that the frame on screen showed, and only while that prompt is still the newest
-    /// ([`Self::retract`]); with nothing queued shown or waiting it asks [`Self::stop_shown`] to stop the turn, even
-    /// before the turn shows up. Chips in the editor, or an upload under way that will become one, are a draft the
-    /// retraction would land beside, so they hold the retraction back, but not the stop: [`Self::put_back`] would
-    /// send the prompt to the prompt history beside them, files lost, rather than into the editor.
+    /// Escape, in the editor or on the buttons beside a form's line: one press does the first of these that the frame
+    /// on screen offered, whatever the editor holds, so that pressing again and again gets the agent idle (R-ATSYP,
+    /// R-DBDAA, R-TS3VJ). The draft stays as it is throughout.
     ///
-    /// Anything else is a stale press and does nothing, never a stop in its place. The case this guards: the
-    /// supervisor sends the newest held prompt on the moment the turn ahead of it ends, which can be before any frame
-    /// shows it gone, so a press meant to take that prompt back would otherwise find the queue empty and cancel the
-    /// turn it just started. The same holds for a prompt queued after the frame on screen (it was never shown), for a
-    /// frame drawn but not yet presented, and for a newest prompt still on its way to the queue, which has no queue id
-    /// to retract by yet: the press is ignored, and a refused press is not replayed when the frame shows. A retraction
-    /// already waiting for its answer also leaves the press with nothing to do.
+    /// 1. Put an open form away.
+    /// 2. Stop the turn of the user's own prompt still on its way. That is their newest, so it comes before the held
+    ///    ones. If the supervisor has queued it, the stop does nothing and the next press takes it back.
+    /// 3. Take back the newest prompt the supervisor holds ([`Self::retract`]).
+    /// 4. Stop what else is shown ([`Self::stop_shown`]).
+    ///
+    /// A press whose target is gone, or that something newer has overtaken, does nothing, never the next thing in its
+    /// place. The case this guards: the supervisor sends the newest held prompt on the moment the turn ahead of it
+    /// ends, which can be before any frame shows it gone, so a press meant to take that prompt back would otherwise
+    /// find the queue empty and stop the turn it just started. The same holds for a prompt queued after the frame on
+    /// screen and for a frame drawn but not yet presented, whose press is not replayed when it shows. A retraction
+    /// still waiting for its answer also leaves the press with nothing to do.
     ///
     /// GPUI draws a dirty window before it dispatches a key, so in practice a stale press lands in the "not on screen"
-    /// arm. The comparisons against the live queue in the other arms guard a queue change that skipped a redraw.
+    /// arm. The comparisons against the live state guard a change that skipped a redraw.
     ///
     /// The answer says whether the press was the editor's, which keeps it from going on to close a tooltip or put focus
-    /// help away (R-X7RG1, R-MJM9P): every press aimed at a prompt the user was shown, or made while what they saw is
-    /// unknown, is the editor's even when it does nothing (that is what keeps a stale press from becoming anything
-    /// else), and so is a stop sent or armed. Only an idle press is not: nothing queued shown or waiting, and no
-    /// turn to stop. With the conversation covered or cut off nothing can be stopped, so there a press is the editor's
-    /// only over a prompt that still shows waiting.
-    ///
-    /// While the agent waits on a form, Escape shrinks one that is open over the editor and never stops the turn: the
-    /// user is more likely putting the question aside, and stopping would withdraw it (R-ATSYP).
-    fn escape(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.dock_dismissed(cx) {
+    /// help away (R-X7RG1, R-MJM9P): every press aimed at something the user was shown, or made while what they saw is
+    /// unknown, is the editor's even when it does nothing. Only an idle press is not. With the conversation covered or
+    /// cut off nothing can be stopped, so there a press is the editor's only over an open form, which it puts away, or
+    /// a prompt that still shows waiting. A held repeat is the editor's too and does nothing, since each press acts on
+    /// what the last one left. An open command menu comes before all of this, repeats included: closing it is the layer
+    /// manager's.
+    pub(super) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.slash.is_open(window, cx) {
+            return false;
+        }
+        if focus::key_held(cx) {
             return true;
         }
         let taken = match self.stoppable() {
-            // The newest prompt on screen: still the newest, so it is what the press takes back.
-            Some(Stoppable {
-                waiting: Some(EscTarget::Held(shown)),
-                ..
-            }) => {
-                let newest = self.transcript.held().last().map(|newest| newest.id);
-                if newest == Some(shown)
-                    && self.chips.is_empty()
-                    && self.attachments.read(cx).outstanding() == 0
-                    && self.retracting.is_none()
-                    && !self.in_flight.iter().any(|in_flight| in_flight.queued)
-                {
-                    self.retract(shown);
-                }
-                true
-            }
-            // No queue on screen, and none waiting unseen: the press stops the turn shown, if there is one.
-            Some(shown) if shown.waiting.is_none() && self.waiting_target().is_none() => {
-                !self.question_waits() && self.stop_shown(&shown, false)
-            }
-            // The newest prompt shown is still on its way to the queue, or a prompt was queued since.
-            Some(_) => true,
+            Some(shown) => self.escape_shown(&shown, window, cx),
             // The latest frame is not on screen: what the user saw is unknown.
             None if self.conversation_uncovered() => true,
-            None => self.waiting_target().is_some(),
+            None if self.form_shown() => {
+                self.minimize(window, cx);
+                true
+            }
+            None => {
+                self.in_flight.iter().any(|in_flight| in_flight.queued)
+                    || !self.transcript.held().is_empty()
+            }
         };
         cx.notify();
         taken
     }
 
-    /// What Escape would take back now: the newest waiting prompt as the local rows draw it, held or on its way to the
-    /// queue (see [`EscTarget`]). A prompt on its way to the queue is newer than every held one, since the supervisor
-    /// queues it behind them.
-    ///
-    /// A prompt bound for the queue whose refusal was dropped (R-1RGP7) counts as on its way until the supervisor
-    /// echoes or queues a later one of ours, which hands it back ([`Self::settle_in_flight`]), or the next reattach
-    /// settles it. With nothing sent after it, Escape therefore does nothing until then, an accepted gap (R-A70GF);
-    /// Ctrl+C, which never retracts, still interrupts.
-    fn waiting_target(&self) -> Option<EscTarget> {
-        if self.in_flight.iter().any(|in_flight| in_flight.queued) {
-            return Some(EscTarget::Sending);
+    /// [`Self::escape`] over a frame that is on screen and showed `shown`.
+    fn escape_shown(
+        &mut self,
+        shown: &Stoppable,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if shown.form || self.form_shown() {
+            if shown.form && self.form_shown() {
+                self.minimize(window, cx);
+            }
+            return true;
         }
-        self.transcript
-            .held()
-            .last()
-            .map(|newest| EscTarget::Held(newest.id))
+        if let Some(id) = &shown.sending
+            && !self.asked_to_stop(id)
+        {
+            self.stop(
+                StopTarget::Prompt {
+                    prompt_id: id.clone(),
+                    if_waiting: None,
+                },
+                cx,
+            );
+            return true;
+        }
+        let newest = self.transcript.held().last().map(|newest| newest.id);
+        let sent_since = self
+            .sending_newest()
+            .is_some_and(|ours| Some(ours) != shown.sending.as_deref());
+        if let Some(held) = shown.held {
+            if newest == Some(held) && !sent_since && self.retracting.is_none() {
+                self.retract(held);
+            }
+            return true;
+        }
+        // Queued or sent since that frame.
+        if newest.is_some() || sent_since {
+            return true;
+        }
+        self.stop_shown(shown, StopKey::Escape, cx)
+    }
+
+    /// The user's newest prompt still on its way on this attachment, by the ID it was sent with.
+    fn sending_newest(&self) -> Option<&str> {
+        self.in_flight
+            .iter()
+            .rfind(|in_flight| !in_flight.stale)
+            .map(|ours| ours.id.as_str())
+    }
+
+    /// Whether a press has already asked to stop the prompt `id`. The next one then goes past it.
+    fn asked_to_stop(&self, id: &str) -> bool {
+        self.stopped_prompt
+            .as_ref()
+            .is_some_and(|(asked, _)| asked == id)
+    }
+
+    /// What the frame being drawn shows a press can stop or take back. `naming_unanswered` is whether its activity line
+    /// names the change the agent hasn't answered: Escape gives up only on one the user can see.
+    fn stoppable_drawn(&self, naming_unanswered: bool) -> Stoppable {
+        let turn = self.transcript.turn().map(|turn| turn.turn);
+        Stoppable {
+            form: self.form_shown(),
+            sending: self.sending_newest().map(str::to_owned),
+            held: self.transcript.held().last().map(|newest| newest.id),
+            starting: self.starting(),
+            turn,
+            request: self
+                .transcript
+                .ask()
+                .filter(|_| turn.is_none())
+                .map(|ask| ask.request_id.clone()),
+            pending: self
+                .unanswered
+                .as_ref()
+                .filter(|_| naming_unanswered)
+                .map(|unanswered| unanswered.change.id),
+        }
     }
 
     /// The prompt whose turn is about to start, for a stop to name: ours still on its way, or one the supervisor
@@ -4476,8 +4709,9 @@ impl DirectAgentView {
     }
 
     /// With nothing selected Ctrl+C clears the draft. In an empty editor it asks [`Self::stop_shown`] to stop the turn,
-    /// even before the turn shows up, leaving the queue alone (R-DBDAA). It doesn't while the agent waits on a form,
-    /// for the reason Escape doesn't.
+    /// even before the turn shows up, leaving the queue alone (R-DBDAA). It doesn't while the agent waits on a form:
+    /// stopping would withdraw the question, which nobody means by the key that clears a draft (R-ATSYP). Escape gets
+    /// there one visible step at a time.
     fn interrupt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let draft = self
             .composer
@@ -4498,7 +4732,7 @@ impl DirectAgentView {
             None if self.question_waits() => {}
             None => {
                 if let Some(shown) = self.stoppable() {
-                    self.stop_shown(&shown, true);
+                    self.stop_shown(&shown, StopKey::CtrlC, cx);
                 }
             }
         }
@@ -4506,44 +4740,86 @@ impl DirectAgentView {
     }
 
     /// Stop what the frame on screen showed (R-DBDAA, R-HCKBW): the turn of a prompt on its way, which is the newer, or
-    /// else the turn shown. Each is named, so one that is gone when the supervisor handles the stop costs nothing
+    /// else the turn shown. With no turn Escape also refuses the permission request shown, or gives up on the change
+    /// the agent hasn't answered. Each is named, so one that is gone when the supervisor handles the stop costs nothing
     /// newer.
     ///
     /// A prompt of ours is named by its ID at once, without waiting for its echo or its turn's start: input on one
     /// attachment stays in order, so the stop follows it. The supervisor may queue it instead of starting a turn.
-    /// `older_if_waiting` says whether that stops the turn shown, which it then waits behind. Ctrl+C means that turn.
-    /// An Escape leaves everything as it is, since its next press takes the prompt back. The press after goes to the
-    /// turn shown ([`Self::stopped_prompt`]).
+    /// Ctrl+C then means the turn shown, which that prompt waits behind. An Escape leaves everything as it is, since
+    /// its next press takes the prompt back. The press after a prompt was named goes to what else is shown
+    /// ([`Self::stopped_prompt`]).
     ///
     /// Only a prompt without an ID needs its turn's start to name it. A load replays history the same way, so wait for
     /// the very next output (R-6A50T).
     ///
     /// Answers whether the frame showed anything to stop: `false` lets an idle Escape go on to the window
     /// ([`Self::escape`]).
-    fn stop_shown(&mut self, shown: &Stoppable, older_if_waiting: bool) -> bool {
+    fn stop_shown(&mut self, shown: &Stoppable, key: StopKey, cx: &App) -> bool {
         if !self.can_stop() {
             return false;
         }
-        let target = match (&shown.starting, shown.turn) {
+        let open = shown
+            .turn
+            .map(|turn| StopTarget::Turn { turn })
+            .or_else(|| {
+                let request_id = shown.request.clone().filter(|_| key == StopKey::Escape)?;
+                Some(StopTarget::Request { request_id })
+            });
+        // What a press after the one that named a prompt can go to instead, or it names the prompt again.
+        let further = open.is_some() || (key == StopKey::Escape && shown.pending.is_some());
+        let target = match (&shown.starting, open) {
             (Some(Starting::Unnamed), _) => {
                 // Its turn may have started since that frame, and the next output would then start another.
-                self.cancel_on_start |= self.starting() == Some(Starting::Unnamed);
+                if self.starting() == Some(Starting::Unnamed) {
+                    let now = cx.background_executor().now();
+                    self.cancel_on_start.get_or_insert(now);
+                }
                 return true;
             }
-            (Some(Starting::Prompt(id)), turn)
-                if turn.is_none() || self.stopped_prompt.as_ref() != Some(id) =>
-            {
-                self.stopped_prompt = Some(id.clone());
+            (Some(Starting::Prompt(id)), _) if !further || !self.asked_to_stop(id) => {
                 StopTarget::Prompt {
                     prompt_id: id.clone(),
-                    if_waiting: turn.filter(|_| older_if_waiting),
+                    if_waiting: shown.turn.filter(|_| key == StopKey::CtrlC),
                 }
             }
-            (_, Some(turn)) => StopTarget::Turn { turn },
-            (_, None) => return false,
+            (_, Some(open)) => open,
+            (_, None) => {
+                return match shown.pending.filter(|_| key == StopKey::Escape) {
+                    Some(id) => {
+                        self.give_up(id, cx);
+                        true
+                    }
+                    None => false,
+                };
+            }
         };
-        self.send_stop(target);
+        // A card over the pane covers the request, wherever the card is drawn (R-WSGMQ), so nothing may refuse it on
+        // its own. The stop of an open turn goes out all the same (R-ATSYP). The press held back here is still the
+        // editor's, so it neither closes a tooltip nor goes on to focus help.
+        if matches!(target, StopTarget::Request { .. }) && approval_card_open(cx) {
+            return true;
+        }
+        self.stop(target, cx);
         true
+    }
+
+    /// Give up on the unanswered change `id`. The supervisor would not give up on a Guarded `/clear` whose conversation
+    /// is being set up (R-3CZP5), so for that one the press only makes the activity line name the way out at once.
+    fn give_up(&mut self, id: u64, cx: &App) {
+        let Some(unanswered) = self
+            .unanswered
+            .as_mut()
+            .filter(|unanswered| unanswered.change.id == id)
+        else {
+            return;
+        };
+        match unanswered.change.kind {
+            PendingKind::Clear { can_give_up: false } => unanswered.pressed = true,
+            PendingKind::Clear { can_give_up: true } | PendingKind::Settings => {
+                self.stop(StopTarget::Pending { id }, cx);
+            }
+        }
     }
 
     /// Stop the turn whose activity line the pressed Stop turn button stood on. A press that began over an earlier
@@ -4554,8 +4830,10 @@ impl DirectAgentView {
             .as_ref()
             .and_then(|drawn| drawn.shown_before_press(cx))
             .and_then(|shown| shown.turn);
-        if let Some(turn) = turn {
-            self.send_stop(StopTarget::Turn { turn });
+        if let Some(turn) = turn
+            && self.can_stop()
+        {
+            self.stop(StopTarget::Turn { turn }, cx);
         }
         cx.notify();
     }
@@ -4563,6 +4841,31 @@ impl DirectAgentView {
     /// Whether a stop can go out: this surface is live and usable and its agent still runs.
     fn can_stop(&self) -> bool {
         self.is_live() && !self.inert && self.closed().is_none()
+    }
+
+    /// Ask for a stop, and remember what was asked and when, for the activity line (R-ATSYP). Asking again for the same
+    /// thing keeps the first time.
+    fn stop(&mut self, target: StopTarget, cx: &App) {
+        let now = cx.background_executor().now();
+        let turn = match &target {
+            StopTarget::Turn { turn } => Some(*turn),
+            StopTarget::Prompt {
+                prompt_id,
+                if_waiting,
+            } => {
+                if !self.asked_to_stop(prompt_id) {
+                    self.stopped_prompt = Some((prompt_id.clone(), now));
+                }
+                *if_waiting
+            }
+            StopTarget::Request { .. } | StopTarget::Pending { .. } => None,
+        };
+        if let Some(turn) = turn
+            && self.stopping.is_none_or(|(stopping, _)| stopping != turn)
+        {
+            self.stopping = Some((turn, now));
+        }
+        self.send_stop(target);
     }
 
     fn send_stop(&self, target: StopTarget) {
@@ -6765,10 +7068,16 @@ impl DirectAgentView {
         let frame = chrome::frame_color(&self.target.session, cx);
         let experimental = is_experimental(&self.target.session, cx);
         let agent = agent_origin(&self.target.session, cx);
-        if frame != self.frame || experimental != self.experimental || agent != self.agent {
+        let exit = exit_offered(&self.target.session, cx);
+        if frame != self.frame
+            || experimental != self.experimental
+            || agent != self.agent
+            || exit != self.exit
+        {
             self.frame = frame;
             self.experimental = experimental;
             self.agent = agent;
+            self.exit = exit;
             cx.notify();
         }
         let approvals_open = approval_card_open(cx);
@@ -6836,6 +7145,19 @@ pub(crate) fn is_experimental(session: &str, cx: &App) -> bool {
             .and_then(|row| row.info.launch.agent_type())
             .is_some_and(LaunchHarness::is_experimental)
     })
+}
+
+/// What ends session `session`'s agent when a stop doesn't: Restart where the session offers it, by the same test its
+/// Restart button goes by, and otherwise Stop, which every session has.
+fn exit_offered(session: &str, cx: &App) -> Exit {
+    let offered = session::current_store(cx).is_some_and(|store| {
+        store
+            .read(cx)
+            .collections()
+            .get::<SessionRow>(session)
+            .is_some_and(crate::session_list::restart::offered)
+    });
+    if offered { Exit::Restart } else { Exit::Stop }
 }
 
 /// The agent of session `session` as the slash-command menu marks and names the commands it advertises, from the
@@ -8590,10 +8912,12 @@ impl DirectAgentView {
     /// words are left for assistive technology on a label with no height (R-0STE1). The line stands above everything of
     /// the prompt, so the draft doesn't move as it comes and goes. The transcript's end does.
     ///
-    /// A status would announce every turn and plan step over the transcript. Keep the line a label
+    /// Announcing the line would talk over the transcript at every turn and plan step. Keep it a plain label
     /// with a stable accessible name across ticks, with the full words however little a narrow pane draws of them. Each
     /// time is a separate label for reading the current count on demand (R-R6TZG). The closed line announces the end of
-    /// the run.
+    /// the run. Of the few lines that answer a press of the user's ([`ActivityStatus::announced`]) only the status is
+    /// announced, by an undrawn label of its own. Everything inside a live element is live, so announcing the line
+    /// itself would read its times out at every tick (R-AMCX3).
     ///
     /// While a form waits its buttons end the line ([`DirectAgentView::dock_controls`]), on a row of their own where a
     /// narrow pane has no room beside the words. They stay outside the label, whose name would swallow them.
@@ -8629,6 +8953,7 @@ impl DirectAgentView {
             .map(|turn| format!("Turn {turn} · "))
             .unwrap_or_default();
         let waiting = match self.transcript.waiting() {
+            _ if status.stops() => String::new(),
             0 | 1 => String::new(),
             several => format!(" · {several} waiting"),
         };
@@ -8679,6 +9004,17 @@ impl DirectAgentView {
         )
         .w_full()
         .h(metrics.line_height());
+        // Without the turn's number, which would say `Stopping` a second time once a turn stopped early gets one. Beside
+        // the line and not in it: a form's buttons put the line under one more id, and the same words under another path
+        // are a new node, which is read out again. Stopping a turn withdraws its form, so every such stop would do that.
+        let said = status.announced().then(|| {
+            let words = div()
+                .id(ACTIVITY_SAID_ID)
+                .role(Role::Label)
+                .aria_label(status.words())
+                .h(px(0.));
+            crate::host_text::announced(words, gpui::accesskit::Live::Polite)
+        });
         let label = label(name).child(fitted);
         let padded = self.use_padding();
         let framed = |line: gpui::Stateful<gpui::Div>| {
@@ -8688,7 +9024,7 @@ impl DirectAgentView {
                 .border_t_1()
                 .border_color(tone_color(Tone::Dim).opacity(0.3))
         };
-        match self.dock_controls(cx) {
+        let line = match self.dock_controls(cx) {
             Some(controls) => framed(div().id("direct-agent-activity-row"))
                 .flex()
                 .flex_wrap()
@@ -8699,7 +9035,12 @@ impl DirectAgentView {
                 .child(controls)
                 .into_any_element(),
             None => framed(label).into_any_element(),
-        }
+        };
+        div()
+            .flex_none()
+            .child(line)
+            .children(said)
+            .into_any_element()
     }
 
     /// The spinner's dots at this frame, for an activity line that moves. `None` under reduced motion, when the line's
@@ -8716,8 +9057,13 @@ impl DirectAgentView {
     /// `Connecting…` comes first while an attach is under way. Then the reason the agent takes no more prompts, if
     /// there is one ([`DirectAgentView::closed`]), since that holds with or without a stream. `Not connected` follows,
     /// because everything after it describes work we can only know about from a live stream: `Starting…`, a waiting
-    /// request, the running turn, `Sending`, and `Ready` before and between turns, which is not drawn. Only a running
-    /// turn with nothing to answer and `Sending` move, so motion always means that the agent is busy or about to be.
+    /// request, the running turn, `Sending`, a change the agent hasn't answered, and `Ready` before and between turns,
+    /// which is not drawn. Only a running turn with nothing to answer, `Sending` and `Stopping` move, so motion always
+    /// means that the agent is busy or about to be.
+    ///
+    /// A stop the user asked for comes ahead of all of that work, `Starting…` included, since a request or a long
+    /// command could otherwise hide that the agent isn't stopping and what ends it (R-ATSYP). Only an unanswered change
+    /// that the next Escape would reach comes before it ([`DirectAgentView::stop_reaches_unanswered`]).
     ///
     /// A permission request or a form can wait with no turn open (R-S4ME6), so neither needs one to show here. Any
     /// other operation does. The harness can announce a call before it starts executing. Use the drawer's action word
@@ -8736,6 +9082,14 @@ impl DirectAgentView {
         if stopped {
             return ActivityLine::state(ACTIVITY_NOT_CONNECTED, Tone::Dim);
         }
+        if self.stop_reaches_unanswered()
+            && let Some(line) = self.unanswered_line()
+        {
+            return line;
+        }
+        if let Some(line) = self.stop_line() {
+            return line;
+        }
         match self.transcript.phase() {
             // Only a view retired before its first snapshot gets here.
             None => return ActivityLine::state(ACTIVITY_CONNECTING, Tone::Dim),
@@ -8753,6 +9107,8 @@ impl DirectAgentView {
                     moves: true,
                     ..ActivityLine::state(ACTIVITY_SENDING, Tone::Prompt)
                 }
+            } else if let Some(line) = self.unanswered_line() {
+                line
             } else {
                 ActivityLine::state(ACTIVITY_READY, Tone::Dim)
             };
@@ -8817,6 +9173,129 @@ impl DirectAgentView {
                 .unwrap_or_default(),
             tone: if waiting { Tone::Warning } else { Tone::Prompt },
         }
+    }
+
+    /// When the user first asked to stop what the agent is doing, or is about to do, at this frame: the open turn, or a
+    /// prompt whose turn hasn't started. A prompt that will only wait in the queue is no work to stop.
+    fn stop_asked(&self) -> Option<Instant> {
+        let open = self.transcript.turn().map(|turn| turn.turn);
+        if let Some((turn, at)) = self.stopping
+            && Some(turn) == open
+        {
+            return Some(at);
+        }
+        if let Some((id, at)) = &self.stopped_prompt {
+            let echoed = self.turn_pending == Some(Starting::Prompt(id.clone()));
+            let idle = open.is_none()
+                && self.transcript.ask().is_none()
+                && !self.question_waits()
+                && self.transcript.held().is_empty();
+            let coming = echoed
+                || self.in_flight.iter().any(|ours| {
+                    ours.id == *id && !ours.stale && !ours.warned && (!ours.queued || idle)
+                });
+            if coming {
+                return Some(*at);
+            }
+        }
+        self.cancel_on_start
+    }
+
+    /// How long ago `at` was at this frame.
+    fn drawn_since(&self, at: Instant) -> Duration {
+        self.drawn_instant
+            .map_or(Duration::ZERO, |now| now.saturating_duration_since(at))
+    }
+
+    /// The activity line once the user has asked for a stop, until it takes effect. Only the open turn that was asked
+    /// to stop can be said to still run. Before a turn starts there is nothing yet that a Restart would have to end,
+    /// and beside a turn that takes prompts as it runs, a stop can have named just the newer prompt.
+    fn stop_line(&self) -> Option<ActivityLine> {
+        let asked = self.stop_asked()?;
+        let turn = self.transcript.turn();
+        let named = self
+            .stopping
+            .is_some_and(|(stopping, _)| turn.is_some_and(|turn| turn.turn == stopping));
+        let overdue = named && self.drawn_since(asked) >= STOP_OVERDUE_AFTER;
+        let (status, tone) = if overdue {
+            (ActivityStatus::StillRunning(self.exit), Tone::Warning)
+        } else {
+            (ActivityStatus::Stopping, Tone::Prompt)
+        };
+        Some(ActivityLine {
+            glyph: Some(STILL_MARK),
+            moves: !overdue && self.is_live(),
+            status,
+            who: None,
+            turn: turn.map(|turn| turn.turn),
+            turn_duration: turn
+                .filter(|turn| !turn.uncertain)
+                .and_then(|turn| self.running_duration(turn.started_at_ms)),
+            action: None,
+            tool_duration: None,
+            more: String::new(),
+            plan: String::new(),
+            tone,
+        })
+    }
+
+    /// Whether the user's stop named only a prompt nothing has been heard of, so that Escape next gives up on the
+    /// change the agent hasn't answered. The line then names that change: the prompt's refusal can have been lost, and
+    /// `Stopping` would hide what is really in the way until the next reattach (R-A70GF).
+    fn stop_reaches_unanswered(&self) -> bool {
+        self.transcript.turn().is_none()
+            && self.transcript.ask().is_none()
+            && !self.question_waits()
+            && self.cancel_on_start.is_none()
+            && self.stopped_prompt.as_ref().is_some_and(|(id, _)| {
+                self.in_flight
+                    .iter()
+                    .any(|ours| ours.id == *id && !ours.stale)
+            })
+    }
+
+    /// The activity line for a change the agent hasn't answered, once that has lasted long enough to show.
+    fn unanswered_line(&self) -> Option<ActivityLine> {
+        Some(ActivityLine {
+            glyph: Some(STILL_MARK),
+            status: self.unanswered_status()?,
+            ..ActivityLine::state(ACTIVITY_READY, Tone::Warning)
+        })
+    }
+
+    /// What the activity line says of a change the agent hasn't answered, once that has lasted long enough to show.
+    fn unanswered_status(&self) -> Option<ActivityStatus> {
+        let unanswered = self
+            .unanswered
+            .as_ref()
+            .filter(|unanswered| self.drawn_since(unanswered.since) >= UNANSWERED_AFTER)?;
+        Some(match unanswered.change.kind {
+            PendingKind::Settings => ActivityStatus::Unconfirmed,
+            PendingKind::Clear { can_give_up: true } => ActivityStatus::Opening(None),
+            PendingKind::Clear { can_give_up: false } => {
+                let named =
+                    unanswered.pressed || self.drawn_since(unanswered.since) >= STOP_OVERDUE_AFTER;
+                ActivityStatus::Opening(named.then_some(self.exit))
+            }
+        })
+    }
+
+    /// Whether the activity line has yet to show or to change for a stop or an unanswered change, with nothing else to
+    /// draw the frame that does. A turn whose time is unknown shows no count that would.
+    fn line_waits_on_the_clock(&self) -> bool {
+        let stop = self
+            .stop_asked()
+            .is_some_and(|at| self.drawn_since(at) < STOP_OVERDUE_AFTER);
+        let unanswered = self.unanswered.as_ref().is_some_and(|unanswered| {
+            let limit = match unanswered.change.kind {
+                PendingKind::Clear { can_give_up: false } => STOP_OVERDUE_AFTER,
+                PendingKind::Clear { can_give_up: true } | PendingKind::Settings => {
+                    UNANSWERED_AFTER
+                }
+            };
+            self.drawn_since(unanswered.since) < limit
+        });
+        self.is_live() && (stop || unanswered)
     }
 
     /// How long work still open has run at this frame, or `None` while the stream isn't live. The end of the work
@@ -9287,9 +9766,9 @@ impl DirectAgentView {
         .monospace()
         .line_text_size(self.metrics.font_size())
         .ink(tone_color(Tone::Plain))
-        .on_escape_when_empty(move |_, cx| {
+        .on_escape(move |window, cx| {
             escape
-                .update(cx, |view, cx| view.escape(cx))
+                .update(cx, |view, cx| view.escape(window, cx))
                 .unwrap_or(false)
         })
         .on_interrupt(move |window, cx| {
@@ -10013,6 +10492,7 @@ impl Render for DirectAgentView {
         } else {
             ticker::wall_now(cx)
         };
+        self.drawn_instant = Some(cx.background_executor().now());
         self.ensure_composer(window, cx);
         // Whether a form has the editor's place decides what the rest of this frame draws.
         self.follow_dock(window, cx);
@@ -10030,6 +10510,10 @@ impl Render for DirectAgentView {
         let card =
             self.reconnecting() && !self.inert && !self.recovery_held && held == Hold::Nothing;
         let activity = self.activity_state();
+        let naming_unanswered = matches!(
+            activity.status,
+            ActivityStatus::Unconfirmed | ActivityStatus::Opening(_)
+        );
         // The card and the line never move together: the card shows only while the stream is down, and the line moves
         // only while it is live. Hold each handle for exactly as long as what it moves is drawn, because each of its
         // steps redraws the whole pane, the transcript included.
@@ -10070,7 +10554,8 @@ impl Render for DirectAgentView {
             .ask()
             .and_then(|ask| ask.requested_at_ms)
             .and_then(|ms| self.running_for(ms));
-        let mut cadence = (activity.counts() || wait.is_some()).then_some(Cadence::Seconds);
+        let mut cadence = (activity.counts() || wait.is_some() || self.line_waits_on_the_clock())
+            .then_some(Cadence::Seconds);
         // As `Transcript::counted_rows` counts them.
         let row_count = self
             .cache
@@ -10200,11 +10685,7 @@ impl Render for DirectAgentView {
         let local = self.local_rows();
         // Record what this frame shows a press can stop or take back, for once it is on screen.
         if self.conversation_uncovered() {
-            let shown = Stoppable {
-                waiting: self.waiting_target(),
-                starting: self.starting(),
-                turn: self.transcript.turn().map(|turn| turn.turn),
-            };
+            let shown = self.stoppable_drawn(naming_unanswered);
             self.escape_frame.capture(shown, self.connection, window);
         } else {
             self.escape_frame.clear();
@@ -10727,9 +11208,9 @@ impl Render for DirectAgentView {
                             cx.stop_propagation();
                         }
                     }))
-                    // Escape in a form is the form's, before the window's own uses of it.
+                    // Escape in a form, or on the buttons beside its line, comes before the window's own uses of it.
                     .capture_action(cx.listener(|view, _: &actions::Dismiss, window, cx| {
-                        if view.dock_escape(window, cx) {
+                        if view.dock_escape(window, cx) || view.controls_escape(window, cx) {
                             cx.stop_propagation();
                         }
                     }))

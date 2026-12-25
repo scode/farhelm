@@ -22,8 +22,8 @@ use super::super::view::question_dock::{
 use super::work::drawn;
 use super::*;
 
-const ANSWER_ID: &str = "direct-agent-question-answer";
-const MINIMIZE_ID: &str = "direct-agent-question-minimize";
+pub(super) const ANSWER_ID: &str = "direct-agent-question-answer";
+pub(super) const MINIMIZE_ID: &str = "direct-agent-question-minimize";
 
 /// `snapshot` with `questions` waiting, in the order asked.
 fn asking(snapshot: Event, questions: Vec<QuestionRequest>) -> Event {
@@ -278,7 +278,7 @@ impl<'a> Harness<'a> {
 
     /// The control whose id starts with `id`, in a fresh frame. A button that sends has its drawing in its id, which
     /// changes with every new guard.
-    fn control(&mut self, id: &str) -> Option<gpui::DriverNode> {
+    pub(super) fn control(&mut self, id: &str) -> Option<gpui::DriverNode> {
         test_support::frame(self.cx).into_iter().find(|node| {
             matches!(
                 node.role,
@@ -291,7 +291,7 @@ impl<'a> Harness<'a> {
     }
 
     /// Click it where the user sees it.
-    fn click_control(&mut self, id: &str) {
+    pub(super) fn click_control(&mut self, id: &str) {
         let control = self
             .control(id)
             .unwrap_or_else(|| panic!("{id} was not drawn"));
@@ -303,7 +303,7 @@ impl<'a> Harness<'a> {
     }
 
     /// Tab until the control whose id starts with `id` has focus, as someone without a mouse gets there.
-    fn tab_to(&mut self, id: &str) {
+    pub(super) fn tab_to(&mut self, id: &str) {
         for _ in 0..20 {
             if self.control(id).is_some_and(|node| node.flags.focused) {
                 return;
@@ -784,14 +784,15 @@ fn a_batch_is_answered_by_keyboard_and_reviewed_before_it_goes(cx: &mut TestAppC
     );
 }
 
-/// Why: R-ATSYP. Escape and Ctrl+C stop the turn everywhere else, and stopping withdraws the question the user is
-/// trying to put aside for a moment. The way to stop is still there, as a button that says so.
+/// Why: R-ATSYP. Stopping the turn withdraws the question. Escape gets there one visible step at a time, so the user
+/// who only wants the form out of the way keeps the question. Ctrl+C is the key that clears a draft, and one press too
+/// many must not cost the question.
 ///
-/// Spec: Escape leaves the form's text box, then makes the form a strip. In the empty editor under it, Escape takes
-/// back a queued prompt if the host has one and otherwise does nothing, and Ctrl+C does nothing. Stop turn cancels the
-/// turn, also from the open form.
+/// Spec: Escape leaves the form's text box, and holding it down does no more. Pressed again, it makes the form a strip.
+/// In the editor under it, Escape takes back a queued prompt if the host has one, and then stops the turn. Ctrl+C
+/// clears a draft and never stops the turn. Stop turn does, also from the open form.
 #[gpui::test]
-fn escape_and_ctrl_c_never_stop_a_turn_that_waits_on_a_form(cx: &mut TestAppContext) {
+fn escape_stops_a_turn_that_waits_on_a_form_and_ctrl_c_never_does(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(holding(
         snapshot(Vec::new(), turn_one(), Vec::new()),
@@ -811,6 +812,8 @@ fn escape_and_ctrl_c_never_stop_a_turn_that_waits_on_a_form(cx: &mut TestAppCont
     assert!(h.sent().is_empty());
     press_shown(h.cx, "escape", false);
     assert!(h.dock_drawn() && !in_box(&mut h));
+    press_shown(h.cx, "escape", true);
+    assert!(h.dock_drawn(), "one step for one press");
     press_shown(h.cx, "escape", false);
     assert!(!h.dock_drawn());
     assert!(h.editor_focused());
@@ -821,12 +824,15 @@ fn escape_and_ctrl_c_never_stop_a_turn_that_waits_on_a_form(cx: &mut TestAppCont
     h.send(retracted(&[], 1, 1));
     keys(h.cx, "ctrl-c");
     assert_eq!(h.draft_text(), "", "the premise: the prompt was cleared");
-    press_shown(h.cx, "escape", false);
     keys(h.cx, "ctrl-c");
-    assert!(h.sent().is_empty(), "nothing stops the turn");
+    assert!(h.sent().is_empty(), "Ctrl+C stops nothing");
+    press_shown(h.cx, "escape", false);
+    assert_eq!(h.sent(), [stop(1)]);
     h.click_control(STOP_TURN_ID);
     assert_eq!(h.sent(), [stop(1)]);
     h.click_control(ANSWER_ID);
+    // A click counts only over a frame the user has seen, and the open form is a new one.
+    h.present();
     h.click_control(STOP_TURN_ID);
     assert_eq!(h.sent(), [stop(1)]);
 }

@@ -1171,7 +1171,7 @@ impl Transcript {
         self.settling = false;
         match event {
             DirectAgentOutput::Snapshot(_) => {}
-            // Nothing draws an unanswered setting change or `/clear` yet.
+            // No row of the transcript: the activity line shows it, from the view's own copy (`view`).
             DirectAgentOutput::PendingChanged { .. } => {}
             DirectAgentOutput::PhaseChanged { phase } => {
                 // The notices it hides or shows are no output that arrived: they count as a fold change, as a read

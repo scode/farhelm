@@ -133,7 +133,9 @@ Beyond R-REG31 (the half-second Escape guard): the keystroke interceptor swallow
 (`CLOSING_REPEAT`) includes its endpoint. A fresh Escape can still dismiss the next layer if one that takes focus stayed
 open or opened in the meantime.
 
-enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests/stopping.rs::a_second_escape_right_after_the_command_menu_stops_nothing,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_second_escape_after_the_last_layer_closed_reaches_nothing_within_the_interval,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_held_escape_closes_one_layer_and_a_second_press_the_next,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_closes_the_menu_and_keeps_the_draft_and_the_turn,

@@ -283,8 +283,8 @@ test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_refusal_moves_focus_to_cancel
 ### R-6V6DF: Input after a dismissal is ordinary
 
 A fresh press after a dismissal, answer or submission is not swallowed as part of it. Right after a message is sent, a
-press or click doesn't answer a waiting permission request (R-N40W8). Keys still go to the prompt editor. The later
-clicks of a double-click still count as the user moving on (R-8E0C9).
+press or click doesn't answer a waiting permission request (R-N40W8), except that Escape's stop can refuse it (R-ATSYP).
+Keys still go to the prompt editor. The later clicks of a double-click still count as the user moving on (R-8E0C9).
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::enter_after_answering_a_question_reaches_the_terminal,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_emptied_editor_pauses_the_answers,

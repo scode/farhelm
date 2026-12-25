@@ -34,6 +34,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   sequence pill, the launch pill, a tooltip) did not refuse the click, a known gap against R-7RPY1 and R-M5XPE, was
   removed when the layer manager began counting those surfaces' painted bounds as a cover; R-PKRA3 now states the cover
   check; source: triage outcome `trailing-tunnel-overlay.md`, executed in the `tunnels-and-transcript-links` plan.
+- 2026-12-24 (R-X7RG1, R-MJM9P): a direct agent's editor keeps Escape whatever it holds, as do the buttons beside a
+  form's line. The guard that swallows a quick second Escape after the slash menu (R-B6QNX) matters more since then:
+  that press used to find a draft in the editor and do nothing, and would now stop the agent. Source: plan
+  `stop-first-then-clear`.
 
 retired: R-3EVZS
 

@@ -543,6 +543,15 @@ retired: R-KCWCF
   question, and the user may think it is the answer. Stopping the turn withdraws the question, which nobody means by a
   reflex. A dictated prompt isn't sent by itself either. A permission request alone keeps the older behavior. Source:
   the same page.
+- 2026-12-24 (R-ATSYP, R-YC4WY, R-N40W8, R-0STE1, R-P2FZ3, R-6V6DF): the maintainer decided that Escape, pressed again
+  and again, gets a directly integrated agent idle from any state, whatever the editor holds, so that a user always has
+  one way to stop first and clear afterwards. This replaces three confirmations. The 2026-12-12 and 2026-12-13 ones
+  (R-ATSYP), approved word for word, let Escape take back a queued prompt only with the editor empty, and the second
+  gave up on a press while the newest prompt was on its way to the queue. The one of 2026-12-23 kept Escape from
+  stopping a turn that waits on a form. Its other half stays: Ctrl+C still doesn't, because that key also clears a
+  draft. Escape shows each step, so nobody withdraws a question by one reflex. Its stop may refuse a permission request
+  without the 400 ms pause, since refusing is the safe answer. A stop that doesn't work now says so and names Restart,
+  where before the turn just ran on. Source: `efforts/direct-agent-slash-and-clear.md`, plan `stop-first-then-clear`.
 - 2026-12-23 (R-N40W8, R-WSGMQ, R-Y35VV): the maintainer chose to treat any waiting agent approval card as covering a
   direct agent's ask bar, and approved the wording of all three rules. A card is drawn over the session without taking
   focus, so it could hide the bar while the 400 ms guard ran out underneath, and a key then approved a request the user

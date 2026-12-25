@@ -65,6 +65,7 @@ mod pinned_time;
 pub(crate) mod questions;
 mod reach;
 mod rendering;
+mod stopping;
 pub(crate) mod strip;
 mod tables;
 pub(crate) mod work;
@@ -1194,8 +1195,8 @@ impl Harness<'_> {
     }
 }
 
-/// Why: R-X7RG1, R-MJM9P. With no layer open, Escape closes a showing tooltip or puts focus help away. An empty
-/// editor's Escape belongs to the agent (R-DBDAA), but an idle agent has nothing for it to take back or stop, and an
+/// Why: R-X7RG1, R-MJM9P. With no layer open, Escape closes a showing tooltip or puts focus help away. The editor's
+/// Escape belongs to the agent (R-DBDAA), but an idle agent has nothing for it to take back or stop, and an
 /// editor that took the key anyway left the tooltip, and the focus help shown on tabbing into it, with no key to put
 /// them away. Only a press that does something may stop at the editor.
 ///
@@ -2362,16 +2363,36 @@ fn a_refused_prompt_comes_back_once_a_later_one_settles(cx: &mut TestAppContext)
 }
 
 /// Why: R-A70GF's accepted gap. With nothing sent after it, a prompt whose refusal was dropped cannot be told from one
-/// still on its way, so it shows as sending until the next reconnect, and, since it was bound for the queue,
-/// Escape does nothing meanwhile. Ctrl+C never takes a prompt back, so it must still stop the turn. The host never had
-/// the prompt the first press names, so the next press has to name the turn.
+/// still on its way, so it shows as sending until the next reconnect. The host never had the prompt the first press
+/// names, so the next press has to go on to what else is shown, or neither key could stop the agent until then.
 ///
 /// Spec: with the host holding `held` during a turn, `mine` goes out bound for the queue and the host answers nothing;
-/// an unrelated warning changes nothing. `mine` still shows as sending, Escape sends nothing, one Ctrl+C stops the turn
-/// of `mine`, or turn 1 if `mine` waits, and another stops turn 1. A reattach still holding `held` puts `mine` back in
-/// the editor.
+/// an unrelated warning changes nothing. `mine` still shows as sending. One Escape stops the turn of `mine`, the next
+/// takes back `held`, and with that one gone another stops turn 1. One Ctrl+C stops the turn of `mine`, or turn 1 if
+/// `mine` waits, and another stops turn 1. A reattach still holding `held` puts `mine` back in the editor.
 #[gpui::test]
-fn a_dropped_refusal_holds_escape_back_but_not_ctrl_c(cx: &mut TestAppContext) {
+fn a_dropped_refusal_holds_no_stop_back(cx: &mut TestAppContext) {
+    {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(holding(
+            snapshot(Vec::new(), turn_one(), Vec::new()),
+            &["held"],
+        ));
+        h.choose();
+        h.submit("mine");
+        assert_eq!(h.sent(), [send_prompt("mine")]);
+        keys(h.cx, "escape");
+        assert_eq!(h.sent(), [stop_prompt(SENT_ID, None)]);
+        keys(h.cx, "escape");
+        assert_eq!(h.sent(), [retract(1)]);
+        h.send(retracted(&[], 1, 1));
+        keys(h.cx, "escape");
+        assert_eq!(h.sent(), [stop(1)], "whatever became of `mine`");
+        assert_eq!(h.in_flight(), ["mine"], "the premise: still no answer");
+        app.quit();
+    }
+
     let mut h = harness(cx);
     let turn_holding_one = || holding(snapshot(Vec::new(), turn_one(), Vec::new()), &["held"]);
     h.attach(turn_holding_one());
@@ -2382,8 +2403,6 @@ fn a_dropped_refusal_holds_escape_back_but_not_ctrl_c(cx: &mut TestAppContext) {
     h.notice(NoticeKind::Warning);
     h.present();
     assert_eq!(h.in_flight(), ["mine"]);
-    keys(h.cx, "escape");
-    assert!(h.sent().is_empty(), "no take-back and no cancel");
     keys(h.cx, "ctrl-c");
     assert_eq!(h.sent(), [stop_prompt(SENT_ID, Some(1))]);
     keys(h.cx, "ctrl-c");
@@ -3245,14 +3264,15 @@ fn a_prompt_handed_back_for_another_reason_keeps_it_in_the_note(cx: &mut TestApp
     );
 }
 
-/// Why: R-DBDAA. The newest waiting prompt on screen can be one still on its way to the host's queue, which has no
-/// queue id to take it back by yet. Taking back the older held prompt instead would take the wrong one, and cancelling
-/// the turn would be worse; the press does nothing, and once the host lists the prompt Escape takes it back.
+/// Why: R-DBDAA. The newest prompt on screen can be one still on its way to the host, which has no queue ID to take it
+/// back by yet. Taking back the older held prompt instead would take the wrong one, and stopping the turn would end
+/// work the user may only have meant to add to. The press names the prompt, which costs nothing if the host queued it,
+/// and once the host lists it Escape takes it back.
 ///
-/// Spec: with the host holding `held` during a turn, `mine` goes out, bound for the queue, and Escape sends nothing;
-/// once the host's update lists `mine` after `held`, Escape asks for `mine` back.
+/// Spec: with the host holding `held` during a turn, `mine` goes out, bound for the queue, and Escape stops the turn of
+/// `mine` and names no other. Once the host's update lists `mine` after `held`, Escape asks for `mine` back.
 #[gpui::test]
-fn escape_over_a_prompt_still_on_its_way_does_nothing(cx: &mut TestAppContext) {
+fn escape_names_a_prompt_on_its_way_and_then_takes_it_back(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(holding(
         snapshot(Vec::new(), turn_one(), Vec::new()),
@@ -3267,57 +3287,10 @@ fn escape_over_a_prompt_still_on_its_way_does_nothing(cx: &mut TestAppContext) {
         "the premise"
     );
     keys(h.cx, "escape");
-    assert!(h.sent().is_empty(), "no take-back and no cancel");
+    assert_eq!(h.sent(), [stop_prompt(SENT_ID, None)]);
     h.send_ours(queue_updated(&["held", "mine"], 1));
     keys(h.cx, "escape");
     assert_eq!(h.sent(), [retract(2)]);
-}
-
-/// Why: chips in the editor, or an upload under way that will become one, are a draft a taken-back prompt would land
-/// beside, so they hold a retraction back, as they keep a confirmed one out of the editor; but with nothing queued,
-/// Escape is the user stopping the turn, and files waiting to go with the next prompt must not take that away
-/// (R-DBDAA).
-///
-/// Spec: during a turn with nothing queued and either a chip attached or a dropped file still uploading, Escape in the
-/// editor with no text stops the turn. With the host holding `a` and either of them, Escape sends nothing and `a`
-/// stays held.
-#[gpui::test]
-fn escape_with_chips_or_an_upload_and_nothing_queued_still_cancels(cx: &mut TestAppContext) {
-    for uploading in [false, true] {
-        for queued in [false, true] {
-            let mut app = cx.new_app();
-            let mut h = harness(&mut app);
-            let initial = snapshot(Vec::new(), turn_one(), Vec::new());
-            h.attach(if queued {
-                holding(initial, &["a"])
-            } else {
-                initial
-            });
-            h.choose();
-            if uploading {
-                h.drop_file(&real_file());
-                assert_eq!(
-                    h.read(|view, cx| view.attachments().read(cx).outstanding()),
-                    1,
-                    "the premise: an upload is under way"
-                );
-            } else {
-                h.attach_file(real_file(), "/srv/up/Cargo.toml");
-            }
-            assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some(""));
-            keys(h.cx, "escape");
-            if queued {
-                assert!(
-                    h.sent().is_empty(),
-                    "uploading {uploading}: the draft holds the take-back, and nothing cancels"
-                );
-                assert_eq!(h.held(), ["a"]);
-            } else {
-                assert_eq!(h.sent(), [stop(1)], "uploading {uploading}");
-            }
-            app.quit();
-        }
-    }
 }
 
 // ---- Interrupting before the turn appears (R-DBDAA) -----------------------------------------------------------------
@@ -9522,7 +9495,7 @@ fn a_resolution_in_the_background_releases_the_bars_drawing(cx: &mut TestAppCont
 // ---- Escape after a dialog -----------------------------------------------------------------------------------------
 
 /// Why: R-REG31: the Escape that closes a dialog over the session repeats while held, and its repeat must not reach
-/// the editor behind, where an empty editor's Escape cancels the agent's running turn. The focus module's guard is
+/// the editor behind, where Escape cancels the agent's running turn. The focus module's guard is
 /// what prevents that; this pins it for the direct-agent surface, which relies on it rather than a guard of its own.
 ///
 /// Spec: with a turn running and the editor empty, Escape closes a dialog opened over the session; a second Escape
@@ -19628,14 +19601,14 @@ fn tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_transcript(
 }
 
 /// Why: R-QHC43 and R-ATSYP: Escape over the menu is the user putting the menu away, nothing more. Their draft, a
-/// prompt they queued and the agent's running turn are all things an empty editor's Escape would take back (R-DBDAA),
-/// and none of them may go with the menu. Closed, the menu stays closed while they look, and their next keystroke
+/// prompt they queued and the agent's running turn are all things the editor's Escape would act on next (R-DBDAA), and
+/// none of them may go with the menu. Closed, the menu stays closed while they look, and their next keystroke
 /// brings it back.
 ///
 /// Spec: with turn 1 running and the host holding `first`, `/mo` opens the menu; Escape closes it, leaving the draft
-/// `/mo`, `first` held and nothing sent (no take-back, no cancel); a held repeat and a quick second tap go nowhere, not
-/// even to a tooltip, which a later Escape closes (R-REG31); the agent advertising again does not reopen it; typing `d`
-/// does.
+/// `/mo`, `first` held and nothing sent (no take-back, no stop); a held repeat and a quick second tap go nowhere, not
+/// even to a tooltip (R-REG31); the agent advertising again does not reopen it; typing `d` does. A later Escape counts
+/// again ([`stopping::a_second_escape_right_after_the_command_menu_stops_nothing`]).
 #[gpui::test]
 fn escape_closes_the_menu_and_keeps_the_draft_and_the_turn(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -19653,12 +19626,9 @@ fn escape_closes_the_menu_and_keeps_the_draft_and_the_turn(cx: &mut TestAppConte
     press_shown(h.cx, "escape", true);
     press_shown(h.cx, "escape", false);
     assert!(h.tooltip_shown(), "neither went past the closed menu");
-    advance(h.cx, Duration::from_millis(501));
-    press_shown(h.cx, "escape", false);
-    assert!(!h.tooltip_shown(), "the premise: a later Escape goes on");
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/mo".into()));
     assert_eq!(h.held(), ["first"]);
-    assert!(h.sent().is_empty(), "no take-back or cancel went out");
+    assert!(h.sent().is_empty(), "no take-back or stop went out");
     h.send(DirectAgentOutput::SessionMetaUpdated(settings()));
     assert!(
         !h.menu_open(),

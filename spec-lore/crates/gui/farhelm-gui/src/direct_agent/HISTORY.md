@@ -707,5 +707,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   loses its connection ("Go with the council's opinion."). Source: triage outcomes
   `ctrl-c-interrupts-next-queued-turn.md` and `trailing-escape-frame-reuse-across-reconnect-and-overlays.md`, plan
   `stop-first-then-clear`.
+- 2026-12-24 (R-DBDAA, R-F20D9, R-A70GF, R-51AQN, R-K1HWE): Escape does the first thing the frame on screen offers
+  instead of only taking back a prompt from an empty editor. A dropped refusal used to hold it back until a reattach.
+  Such a prompt is now named once and then passed over, so it can't stand between the user and a stop. The activity line
+  shows a stop from the press on, not from an answer, since a stop the agent never reads gets no answer. The new lines
+  are announced, unlike the rest of the line, because they answer a press and name a way out that nothing else on screen
+  does. Source: `efforts/direct-agent-slash-and-clear.md`, plan `stop-first-then-clear`.
 
 retired: R-89Q4W

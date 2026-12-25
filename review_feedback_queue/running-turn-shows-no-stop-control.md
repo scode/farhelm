@@ -8,8 +8,7 @@ The agent is doing the wrong thing and the user wants to interrupt it. The line 
 strip under the editor shows the model and permissions, not a key. The one visible Stop belongs to the session: it ends
 the agent and closes the session's terminal tabs. Escape does stop the turn, but only the website says so.
 
-A user who has begun typing a correction finds that Escape does nothing at all. Ctrl+C first clears what they typed, and
-only a second press stops the agent. Taking back a queued prompt with Escape is not mentioned anywhere either.
+Taking back a queued prompt with Escape is not mentioned anywhere either.
 
 ## Details
 
@@ -21,9 +20,11 @@ nothing was run.
 
 The turn is cancelled from three places: Escape and Ctrl+C in the editor
 (`crates/gui/farhelm-gui/src/direct_agent/view.rs:4217-4248`, `:4294-4322`), and the Stop turn button, which
-`dock_controls` draws only while a form waits (`direct_agent/view/question_dock.rs:1085-1112`). Escape is wired with
-`on_escape_when_empty` (`view.rs:8738`), so with text in the editor it never reaches the turn. The editor's hover help
+`dock_controls` draws only while a form waits (`direct_agent/view/question_dock.rs:1085-1112`). The editor's hover help
 is 'Enter sends, Shift+Enter adds a new line' (`view.rs:8733`).
+
+The finding also said that Escape does nothing once text is typed. That part is fixed: Escape stops the turn whatever
+the editor holds (`R-ATSYP`).
 
 The hint 'Esc cancels the turn' is built only when the strip has no setting and no queued prompt
 (`direct_agent/view/prompt_strip.rs:656-681`), so an agent that reports its model never shows it. The Keyboard shortcuts

@@ -528,16 +528,16 @@ consequences.
   session is idle and end a task, a build or a server they didn't know was running.
 
 - [`running-turn-shows-no-stop-control.md`](running-turn-shows-no-stop-control.md) — While an Antigravity (Farhelm)
-  agent works there is no button to stop the turn and normally no hint that Escape does it, Escape does nothing once
-  text is typed, and the only visible Stop ends the whole session.
+  agent works there is no button to stop the turn and normally no hint that Escape does it, and the only visible Stop
+  ends the whole session.
 
 - [`clear-leaves-no-way-back.md`](clear-leaves-no-way-back.md) — /clear replaces a chat with an empty pane, without
   saying that a new conversation began or giving the old one's ID, which Restart with… would need to reopen it, so a
   slip or a change of mind looks like lost work.
 
-- [`interrupting-chat-agent-shows-no-response.md`](interrupting-chat-agent-shows-no-response.md) — After Escape or
-  Ctrl+C the pane keeps saying Working until the agent itself reports the stop, further presses do nothing, new prompts
-  wait without a reason, and a press made while disconnected is dropped without a word.
+- [`interrupting-chat-agent-shows-no-response.md`](interrupting-chat-agent-shows-no-response.md) — Escape or Ctrl+C
+  pressed while disconnected is dropped without a word, and after a stop that the agent is slow to honor, new prompts
+  wait without a reason.
 
 - [`unreachable-host-blocks-reading-chat.md`](unreachable-host-blocks-reading-chat.md) — When the host becomes
   unreachable, a chat already on screen can no longer be scrolled, selected or copied, and the half-written prompt
