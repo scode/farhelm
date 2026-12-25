@@ -34,6 +34,7 @@ use crate::environment_ui::{ProviderUi, target_label};
 use crate::host_text::HostSentence;
 use crate::launcher::{draft::Tab, folder_default_tests::edit_draft};
 use crate::local_time::Zone;
+use crate::terminal::set::ADD_ID;
 use crate::test_support::{self, focused_id, frame, meta};
 
 // ---- Fixtures ------------------------------------------------------------------------------------------------------
@@ -1907,7 +1908,8 @@ fn a_resume_past_the_bound_stays_pending_and_a_refusal_shows(cx: &mut TestAppCon
 /// Suspend of idle a on a connected
 /// container reads the host's activity (complete and idle, so it asks nothing) and sends `POST /api/hosts/2/suspend`;
 /// the helm's 504 leaves no line on the row; with the host pushed suspending the row says "Suspending…" and the menu's
-/// Delete ignores a click; once the host is pushed suspended the row shows its Suspended badge and no pending mark.
+/// Delete ignores a click, as do New terminal and its shortcut (R-DEXZZ), whose tab would land in a freezing container;
+/// once the host is pushed suspended the row shows its Suspended badge and no pending mark.
 #[gpui::test]
 fn a_container_suspend_past_the_bound_stays_pending_and_held(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Container, connected());
@@ -1945,6 +1947,9 @@ fn a_container_suspend_past_the_bound_stays_pending_and_held(cx: &mut TestAppCon
         "Delete is held while the pause runs"
     );
     test_support::keys(cx, "escape");
+    test_support::click(cx, ADD_ID);
+    test_support::keys(cx, crate::actions::NEW_TERMINAL_TAB_CHORD);
+    assert!(fake.commands().is_empty(), "New terminal is held too");
     push_host(
         &mut fake,
         &environment_host(Provider::Container, suspended_at(0)),

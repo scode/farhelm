@@ -1246,6 +1246,11 @@ retired: R-976QA
 - 2026-12-23 (R-DKAHM, R-M0DN7): the IME case now also covers the text field of a form a direct agent asks the user to
   fill in, since that field stands where the prompt editor was. The 2026-12-15 condition is unchanged: only marked text
   in a focused, drawn field counts; source: the `direct-agent-antigravity-questions` plan.
+- 2026-12-24 (R-M0DN7): the maintainer approved naming each state in which New terminal, and so its chord, is refused: a
+  request on the session, a change to its environment, or an open lifecycle question (R-DEXZZ). The rule had named only
+  a pending request. The question about starting a Replace in YOLO mode is drawn in place and does not hold the
+  keyboard, so a tab opened beside it could take the session from the Replace being confirmed. Source: triage outcome
+  `new-terminal-during-yolo-question-drops-replace` and planning answers for the `tab-closes-ask-and-report` plan.
 
 - 2026-12-20 (R-Y35VV, R-REG31, R-B6QNX, R-DBDAA, R-X7RG1): the maintainer confirmed the voice exception to R-Y35VV
   during planning for `voice-dictated-prompts` (R-SMCM7). The shortcut and active dictation's Escape precede terminal or

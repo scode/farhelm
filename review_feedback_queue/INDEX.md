@@ -2617,10 +2617,6 @@ consequences.
   Replace's YOLO answers (`session_list/replace_yolo.rs:212`) resend with consent whatever launch the source has by
   then, for example after a Restart with that outlived its 20 s reply; only the guarded answer checks.
 
-- [`new-terminal-during-yolo-question-drops-replace.md`](new-terminal-during-yolo-question-drops-replace.md) — New
-  terminal (`terminal/set.rs:2072`) ignores the inline YOLO question that `R-DEXZZ` says must block it; answering while
-  the tab opens closes the question and drops the Replace with only a debug log.
-
 - [`new-group-dead-end-when-session-gone.md`](new-group-dead-end-when-session-gone.md) — `Subject::NewGroup`
   (`session_list/rename.rs:358`) keeps sending its original list, so one session deleted while the dialog is open makes
   every Create fail without naming it, and the marks are already cleared.

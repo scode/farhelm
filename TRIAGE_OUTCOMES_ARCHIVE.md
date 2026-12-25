@@ -70082,3 +70082,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qqokmylkpsvw`, bookmark
   `plan/tab-closes-ask-and-report/04-failure-outlives-tab`,
   [#6340](https://github.com/scode/farhelm/pull/6340/changes).
+
+## new-terminal-during-yolo-question-drops-replace.md
+
+- Outcome: `fix code`
+- Assessment: You replace an agent and Farhelm asks whether to allow running without permission checks. Before
+  answering, you open a new shell tab in that session; if you answer while the tab is still opening, nothing is replaced
+  and no message says so. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The new-terminal
+  button (crates/gui/farhelm-gui/src/terminal/set.rs ~2072) is refused only for a request in progress or an open dialog,
+  and the shortcut (~2736) checks the same kind of thing; neither looks at this question, which is drawn in the page and
+  opens no dialog layer (prompt.rs:1719-1733). The session menu does check it (session_list/menu.rs:825-831). The answer
+  then finds the session busy, and session_list/replace.rs send_as ~392-403 only logs that. lifecycle_tests.rs:1673
+  checks the other actions during this question but not New terminal. Bucket: `other`. Other fits: very rare, and trying
+  again works. What settles it: R-DEXZZ: "While a session has an open lifecycle confirmation or pending request, another
+  lifecycle action, New terminal or Clone on it is refused". R-08Z5Q: "show a refusal if the operation cannot proceed
+  ... Silently dropping the answer ... would look like success."
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Refuse the new-terminal button and shortcut while this question is open, and show the existing
+  busy message if a Replace still finds the session busy. About 70 lines, tests included. Size gate: if the diff goes
+  over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog
+  fragment), execution blocks and brings the item back to the maintainer.
+- Execution: Fixed as decided. Change `muyyyzsuvquk`, bookmark
+  `plan/tab-closes-ask-and-report/05-no-terminal-during-yolo`,
+  [#6341](https://github.com/scode/farhelm/pull/6341/changes).

@@ -31,7 +31,7 @@ use super::tests::{
 };
 use crate::focus::Mark;
 use crate::main_view::MainView;
-use crate::operations::{HelmMarker, OpKey};
+use crate::operations::{HelmMarker, OpKey, Work};
 use crate::test_support::{focused_id, frame, started, terminal_focused};
 use crate::{layers, session, test_support};
 
@@ -1787,10 +1787,11 @@ fn a_sidebar_replace_keeps_its_confirmed_nothing_alive_answer_when_told_not_to_a
 
 /// R-DEXZZ: an open lifecycle confirmation or a pending request refuses another lifecycle action, and the YOLO question
 /// is the Replace's confirmation. A Stop or Delete meanwhile would also take the session's key, so the answer's Replace
-/// would be refused and only logged after the question closed. Specified: with a's YOLO question open in its row, a's
+/// would be refused after the question closed. Specified: with a's YOLO question open in its row, a's
 /// menu draws Rename, Clone, Replace with…, Replace, Stop and Delete unavailable (a click on each leaves the menu
 /// open), and a click on each of the open session's header's Stop, Restart and its caret, Replace and its caret, Clone
 /// and Delete (a is open) opens nothing; nothing is sent. Once the question is cancelled, a's menu Stop sends a's Stop.
+/// New terminal and its shortcut send nothing either, until the question is cancelled.
 #[gpui::test]
 fn an_open_yolo_question_refuses_the_sessions_other_lifecycle_actions(cx: &mut TestAppContext) {
     let (mut fake, cx, id) = replacing_the_open_session(cx);
@@ -1824,15 +1825,48 @@ fn an_open_yolo_question_refuses_the_sessions_other_lifecycle_actions(cx: &mut T
         "session-header-replace-options",
         "session-header-clone",
         "session-header-delete",
+        crate::terminal::set::ADD_ID,
     ] {
+        assert!(drawn(cx, button), "the premise: {button} is there");
         test_support::click(cx, button);
         assert!(!any_layer(cx), "{button} opens nothing");
     }
+    test_support::keys(cx, crate::actions::NEW_TERMINAL_TAB_CHORD);
     assert!(fake.commands().is_empty(), "nothing was sent");
 
     test_support::click(cx, "prompt-cancel");
+    test_support::click(cx, crate::terminal::set::ADD_ID);
+    let open = fake.commands().remove(0);
+    assert_eq!(open.path, "/api/sessions/a/tabs");
+    fake.reply(open.id, 409, Some(json!("no tab")));
+    test_support::settle(cx);
     choose(cx, "session-menu-a", "session-menu-stop");
     assert_eq!(requests(pending(&mut fake)), [stop("a", true, false)]);
+}
+
+/// R-0GZCQ: the YOLO question closes when it is answered, so a consented Replace that finds another request holding the
+/// session would otherwise vanish without a word, and the user would wait for a replacement that is not coming.
+/// Specified: with a's YOLO question open, another request takes a's key; Start then sends nothing, closes the question
+/// and leaves "Replace: not started, another operation was in progress. Try again." on a's row.
+#[gpui::test]
+fn a_consented_replace_that_finds_its_session_busy_says_so(cx: &mut TestAppContext) {
+    let (mut fake, cx, id) = replacing_the_open_session(cx);
+    refuse_for_yolo(&mut fake, cx, id);
+    cx.update(|_, cx| {
+        let operations = session::current_operations(cx).unwrap();
+        operations.update(cx, |operations, cx| {
+            operations
+                .hold(&OpKey::session("a"), Work::TabOpen, cx)
+                .unwrap()
+        });
+    });
+    test_support::click(cx, "prompt-confirm");
+    assert!(!drawn(cx, "prompt-confirm"), "the question has closed");
+    assert!(fake.commands().is_empty(), "nothing was sent");
+    assert_eq!(
+        label_of(cx, "session-outcome-a").as_deref(),
+        Some("Replace: not started, another operation was in progress. Try again.")
+    );
 }
 
 /// The launcher's YOLO question for a Replace (`launcher::entry::ask_yolo_for_replace`) hands its retry the answer's

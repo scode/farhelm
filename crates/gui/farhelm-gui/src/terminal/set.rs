@@ -2248,10 +2248,11 @@ impl TerminalSet {
             .mx(px(ADD_DIVIDER_MARGIN))
             .bg(theme::color(palette.border_dim));
         // R-DEXZZ: "While a session has an open lifecycle confirmation or pending request, another lifecycle action,
-        // New terminal or Clone on it is refused". A request on the session's key is the second; any question, dialog
-        // or menu holding the keyboard covers the first (the session's questions hang from its row and header, and are
-        // not modal), so a press there only closes it, unanswered.
-        let refused = crate::session_list::delete::busy(&key, cx)
+        // New terminal or Clone on it is refused". Most of the session's questions hang from its row or header in a
+        // layer that holds the keyboard, and a press elsewhere only closes that layer. The rest is the refusal its
+        // other lifecycle commands share, which also covers the two questions drawn in place. A tab opened under one
+        // of those, a Replace's YOLO question, would take the session's key from the Replace being confirmed.
+        let refused = crate::session_list::menu::refused(&key, cx)
             || crate::layers::focus_layer_open(window, cx);
         let add = {
             let set = set.clone();
@@ -2849,6 +2850,10 @@ impl TerminalSet {
     /// words). Not keyed for retries: a duplicate tab is visible and closes on its own, and the button sends once per
     /// press. Record a pointer press as soon as the operation is admitted, since the strip can draw the new
     /// tab before this request gets its reply. Neither the shortcut nor Enter or Space needs that guard.
+    ///
+    /// Sends nothing while the set is inert or the session's lifecycle commands are refused
+    /// (`session_list::menu::refused`). A press can land before a frame draws New terminal unavailable, and an open
+    /// question holds no key the operation store could refuse it by.
     fn open_tab(
         set: &Entity<TerminalSet>,
         mark: Mark,
@@ -2857,6 +2862,9 @@ impl TerminalSet {
         cx: &mut App,
     ) {
         let key = set.read(cx).key.clone();
+        if set.read(cx).inert || crate::session_list::menu::refused(&key, cx) {
+            return;
+        }
         let (Some(operations), Ok(path)) = (
             session::current_operations(cx),
             ApiPath::api(&["sessions", &key, "tabs"]),
@@ -2912,14 +2920,11 @@ impl TerminalSet {
 
     /// New terminal from its shortcut (R-C1C20: Cmd+T on a Mac, Ctrl+Shift+T on Linux): the press on
     /// New terminal, with that button's availability. Nothing happens while the set is inert (a card covers it) or
-    /// while a request on the session's own key is in flight (the button is disabled then); the main view has already
-    /// refused while a dialog or menu holds the keyboard or the terminal composes, the button's other refusal. Silent
-    /// either way, as R-M0DN7 asks: a disabled button says why on hover, a chord has nowhere to say it.
+    /// while the session's lifecycle commands are refused (`session_list::menu::refused`: a request, its environment
+    /// changing, or a question drawn in place). The main view has already refused while a dialog or menu holds the
+    /// keyboard, which is the button's other refusal, or while the terminal composes. Silent either way, as R-M0DN7
+    /// asks: a chord has nowhere to say why.
     pub(crate) fn open_from_shortcut(set: &Entity<TerminalSet>, window: &Window, cx: &mut App) {
-        let this = set.read(cx);
-        if this.inert || crate::session_list::delete::busy(&this.key, cx) {
-            return;
-        }
         let mark = Mark::take(cx);
         TerminalSet::open_tab(set, mark, window.window_handle(), false, cx);
     }
