@@ -134,7 +134,9 @@ fn only_a_launchable_template_may_be_marked() {
 }
 
 /// The hover help says what each control does, that it belongs to one template, and the current choice, in the old
-/// list's words; a partial template's key explains composition with the sequence prefix.
+/// list's words; a partial template's key explains composition with the sequence prefix. A marked template that cannot
+/// launch on its own opens New when used (R-4FH5Z), so its help must not promise a start. A user giving a key to one
+/// template takes it from another, which the help is where they learn.
 #[test]
 fn hover_help_names_the_behavior_and_the_choice() {
     let chord = super::QUICK_LAUNCH_SHORTCUT_NAME;
@@ -148,15 +150,24 @@ fn hover_help_names_the_behavior_and_the_choice() {
     assert_eq!(
         bolt_help(false, false, None),
         format!(
-            "Can't mark for quick launch ({chord}). Choose a built-in or registered custom agent, or enter a command."
+            "Can't mark for quick launch yet. An agent template needs a built-in or registered custom agent, and \
+             a command template needs a command. Only one template can be marked ⚡ to launch with {chord}."
         )
+    );
+    assert_eq!(
+        bolt_help(true, false, None),
+        format!(
+            "{chord} opens the session launcher with this template applied, since it can't launch on its own. Only \
+             one template can be marked ⚡. Click to turn off."
+        ),
+        "a marked template can be edited until it is incomplete"
     );
     assert!(bolt_help(false, true, None).ends_with("Click to mark this one."));
     assert_eq!(
         key_help(true, Some("4"), None),
         format!(
-            "Starts this template right away without opening the session launcher. {} is set. Click to change or \
-             remove it.",
+            "Starts this template right away without opening the session launcher. Each key can only be assigned \
+             to one template. {} is set. Click to change or remove it.",
             super::number_key_name("4")
         )
     );
@@ -165,7 +176,9 @@ fn hover_help_names_the_behavior_and_the_choice() {
          combine it with other templates.",
         super::SEQUENCE_PREFIX_NAME
     )));
-    assert!(key_help(false, None, None).ends_with("Click to give this template a number key."));
+    assert!(key_help(false, None, None).ends_with(
+        "Each key can only be assigned to one template. Click to give this template a number key."
+    ));
     assert_eq!(key_button_text(None), "+");
     assert_eq!(
         key_button_text(Some("7")),
@@ -200,13 +213,15 @@ fn retired_agent_help_explains_the_refusal_and_the_remaining_choices() {
     assert_eq!(
         key_help(false, Some("4"), Some(&reason)),
         format!(
-            "{explanation} {} is set. Click to change or remove it.",
+            "{explanation} Each key can only be assigned to one template. {} is set. Click to change or remove it.",
             super::number_key_name("4")
         )
     );
     assert_eq!(
         key_help(false, None, Some(&reason)),
-        format!("{explanation} Click to give this template a number key.")
+        format!(
+            "{explanation} Each key can only be assigned to one template. Click to give this template a number key."
+        )
     );
 }
 

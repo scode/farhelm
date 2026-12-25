@@ -10,7 +10,9 @@ use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::launcher::{
     LaunchTemplate, LauncherKind, TemplateDestination, TemplateFields, TemplateNameKind,
 };
-use farhelm_proto::ui_channel::{Availability, HostView, Preferences, SessionRow};
+use farhelm_proto::ui_channel::{
+    Availability, CollectionChanges, HostView, Preferences, SessionRow,
+};
 use farhelm_proto::{
     CommandLaunch, LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelection, LaunchTarget,
     Place, RestartOffer, SessionInfo, SessionLaunch,
@@ -900,6 +902,50 @@ fn enter_held_on_save_as_template_does_not_save(cx: &mut TestAppContext) {
     keys(cx, "enter");
     assert!(painted(cx).contains(COMPLAINT), "{}", painted(cx));
     assert!(helm.commands().is_empty(), "nothing was sent");
+}
+
+/// An Enter held in the name field sent the save again as soon as the helm refused it, for as long as the key stayed
+/// down, as the launcher's own Enter never does. Specified: with a good name, a fresh Enter sends one save; once the
+/// helm has refused it, the key's repeats send nothing and its words stay; the next fresh Enter sends the save again.
+/// With a taken name, a fresh Enter refuses it in the panel, and a repeat sends nothing even once that name is free.
+#[gpui::test]
+fn enter_held_in_the_name_field_saves_once(cx: &mut TestAppContext) {
+    let taken = template("taken", TemplateFields::default());
+    let (mut helm, cx) = launcher_on(cx, codex_draft(), &[taken]);
+    click(cx, "launcher-save-template");
+    let (id, _) = save_as(&mut helm, "my-codex", cx);
+    helm.reply(id, 409, Some(json!("fixture template save refused")));
+    settle(cx);
+    assert!(
+        test_support::focus_in(cx, "save-template-name"),
+        "the premise: the field still has the keyboard"
+    );
+    test_support::press(cx, "enter", true);
+    test_support::press(cx, "enter", true);
+    assert!(helm.commands().is_empty(), "a held Enter saved again");
+    assert!(painted(cx).contains("fixture template save refused"));
+    keys(cx, "enter");
+    let (id, ..) = one(&mut helm);
+    helm.reply(id, 409, Some(json!("fixture template save refused")));
+    settle(cx);
+
+    cx.update(|window, cx| window.dispatch_action(EditCommand::SelectAll.action(), cx));
+    cx.simulate_input("taken");
+    keys(cx, "enter");
+    assert!(painted(cx).contains("already exists"), "{}", painted(cx));
+    let state = templates_state(&[], Availability::Available);
+    helm.push(CollectionChanges {
+        collection: state.collection,
+        meta: state.meta,
+        upsert: state.entries,
+        remove: vec!["taken".into()],
+    });
+    settle(cx);
+    test_support::press(cx, "enter", true);
+    assert!(
+        helm.commands().is_empty(),
+        "a held Enter saved under a name that has just become free"
+    );
 }
 
 /// R-THAAP: "errors preserve the launcher draft", and a failed save is reported and never retried (R-ZAXXN, R-9VCZC).

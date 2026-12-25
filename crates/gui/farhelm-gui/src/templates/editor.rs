@@ -266,7 +266,8 @@ pub(super) struct Editor {
     /// The editor pane's own handle, never a tab stop and never focused by a press (`OnPress::Keep`): it exists only so
     /// the leave question can tell whether a control is inside the editor ([`Editor::contains`]).
     pane_focus: FocusHandle,
-    /// What the dialog's status line says for the editor, until the next save or until another template opens.
+    /// What the dialog's status line says for the editor, until the next save, delete or Undo starts or another
+    /// template opens. It hides the dialog's own sentence, so an Undo has to clear it to have its refusal seen.
     status: Option<HostSentence>,
     writing: Option<Writing>,
     /// The window the editor is drawn in: a write settles outside any window's update, and what follows it (the
@@ -349,6 +350,11 @@ impl Editor {
     /// What the dialog's status line says for the editor.
     pub(super) fn status(&self) -> Option<&HostSentence> {
         self.status.as_ref()
+    }
+
+    /// Drop the editor's status sentence: an Undo starts, and what the line says next answers that.
+    pub(super) fn clear_status(&mut self) {
+        self.status = None;
     }
 
     /// Whether `control` is drawn inside the editor pane: where the leave question returns focus on Keep editing or
@@ -1166,7 +1172,7 @@ impl Editor {
                 );
         }
         pane = pane
-            .child(self.quick_state(bindings, palette))
+            .child(self.quick_state(bindings, palette, cx))
             .child(rows.switch());
         if self.previous.is_some() && self.baseline.fields.kind.is_none() && fields.kind.is_some() {
             pane = pane.child(rows::hint(
@@ -1229,26 +1235,53 @@ impl Editor {
     }
 
     /// The quick-launch line (`.templates-quick-state`): whether the saved template holds ⚡, and otherwise whether the
-    /// draft could. The mark is judged on the stored name, eligibility on the draft, as the old editor judged them.
-    fn quick_state(&self, bindings: &Bindings, palette: &Palette) -> impl IntoElement {
+    /// draft could. A marked template is judged as the store has it now, since that is what the shortcut uses until
+    /// Save, also after an agent changed it while it is open here; an unmarked one on the draft, which is what the user
+    /// is preparing to mark.
+    fn quick_state(
+        &self,
+        bindings: &Bindings,
+        palette: &Palette,
+        cx: &App,
+    ) -> impl IntoElement + use<> {
+        let stored = self.stored(cx);
+        let stored = stored
+            .as_ref()
+            .map_or(&self.baseline.fields, |template| &template.fields);
         let text = match self.previous.as_deref() {
             // Even after the user repairs the draft, the shortcut still points to the stored template until Save.
-            Some(previous) if bindings.is_marked(previous) && self.baseline.fields.agent.is_some_and(|agent| agent.is_retired()) => {
+            Some(previous)
+                if bindings.is_marked(previous)
+                    && stored.agent.is_some_and(|agent| agent.is_retired()) =>
+            {
                 "⚡ Marked for quick launch, but it needs fixing before you can use it.".to_owned()
+            }
+            Some(previous) if bindings.is_marked(previous) && !quick_launch_eligible(stored) => {
+                format!(
+                    "⚡ Marked for quick launch, but it can't launch on its own. {} opens the session launcher with \
+                     it applied.",
+                    super::QUICK_LAUNCH_SHORTCUT_NAME
+                )
             }
             Some(previous) if bindings.is_marked(previous) => format!(
                 "⚡ Quick launch: {} starts a session from this saved template.",
                 super::QUICK_LAUNCH_SHORTCUT_NAME
             ),
-            _ if self.draft.fields.agent.is_some_and(|agent| agent.is_retired()) => {
+            _ if self
+                .draft
+                .fields
+                .agent
+                .is_some_and(|agent| agent.is_retired()) =>
+            {
                 "Change or remove the agent type before using quick launch.".to_owned()
             }
             _ if quick_launch_eligible(&self.draft.fields) => {
                 "Not marked for quick launch. Click ⚡ in the list to mark it.".to_owned()
             }
-            _ => "Can't be used for quick launch yet. Choose a built-in or registered custom agent, or enter a \
-                  command."
-                .to_owned(),
+            _ => format!(
+                "Can't be used for quick launch yet. {}",
+                shortcuts::MARK_NEEDS
+            ),
         };
         div()
             .debug_selector(|| "templates-quick-state".into())

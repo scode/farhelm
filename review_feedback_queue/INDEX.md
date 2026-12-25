@@ -1699,10 +1699,6 @@ consequences.
   — `permission/words.rs:103,116-119` dropped "always-allow answers" from the Guarded caveat (`R-X68AF`) and states YOLO
   as an unqualified runtime claim rather than Farhelm's classification (`R-PE5YE`).
 
-- [`trailing-template-shortcut-help-drops-uniqueness.md`](trailing-template-shortcut-help-drops-uniqueness.md) —
-  `templates/shortcuts.rs:198-248` and `templates/editor.rs:1219` drop key uniqueness and ineligible-bolt context
-  (`R-MMHY4`) and blur Agent vs Command quick-launch eligibility (`R-W7W3F`).
-
 - [`trailing-yolo-refusal-hardcodes-press-launch-again.md`](trailing-yolo-refusal-hardcodes-press-launch-again.md) —
   `launcher/view/yolo_question.rs:382,501` hardcode "Press Launch again" instead of interpolating `launcher.verb(cx)` in
   Replace with and Restart with modes.
@@ -2898,10 +2894,6 @@ consequences.
   shows "Nothing was sent" (`feedback.rs:817`), also after a timeout or lost connection, when the message and contact
   may already have been delivered.
 
-- [`refused-template-undo-hidden-by-old-message.md`](refused-template-undo-hidden-by-old-message.md) — `TemplatesDialog`
-  draws the editor's status over its own (`templates/dialog.rs:1477`), so a refused Undo of a deletion stays hidden
-  behind an earlier refused save (`R-0GZCQ`).
-
 - [`refused-shortcut-tests-check-wrong-field.md`](refused-shortcut-tests-check-wrong-field.md) — Test gap: three
   refused-shortcut tests (`templates/dispatch_tests.rs:570`, `:1365`, `:2406`) check only the folder, which the refused
   template never sets, so a partly applied template would pass (`R-2CBD0`).
@@ -2917,14 +2909,6 @@ consequences.
 - [`wrapper-refusal-test-matches-field-label.md`](wrapper-refusal-test-matches-field-label.md) — Test gap:
   `a_wrapper_prefix_that_does_not_parse_refuses_save` (`templates/editor_tests.rs:2324`) looks for "Wrapper prefix",
   which the field's label always paints, so any status text passes.
-
-- [`incomplete-marked-template-help-promises-launch.md`](incomplete-marked-template-help-promises-launch.md) —
-  `bolt_help` (`templates/shortcuts.rs:198`) and `quick_state` (`templates/editor.rs:1204`) promise an immediate launch
-  for a marked but incomplete template, although the shortcut opens New (`R-4FH5Z`, `R-MMHY4`).
-
-- [`held-enter-shows-template-name-error.md`](held-enter-shows-template-name-error.md) — `SavePanel::new`
-  (`templates/save_panel.rs:104`) saves on held Enter repeats, so a save the helm refuses is sent again on each repeat
-  while Enter is held in the name field (likely).
 
 - [`tab-switch-sends-no-focus-report.md`](tab-switch-sends-no-focus-report.md) — `tab_hidden`
   (`terminal/attached.rs:1743`) leaves `window_focus` true, so a program in mode 1004 gets no focus-out when its tab is
