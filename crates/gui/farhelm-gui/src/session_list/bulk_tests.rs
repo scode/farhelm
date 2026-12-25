@@ -2380,6 +2380,159 @@ fn an_unconnected_environments_marked_sessions_share_one_whole_delete(cx: &mut T
     assert_eq!(count(cx), None, "the batch cleared both marks");
 }
 
+/// Mark a and b, both running on a suspended sandbox, ask to delete them and confirm, with `before_confirm` run while
+/// the question is open. Returns the one request that goes out: a's Delete of the whole sandbox.
+fn confirm_shared_delete(
+    cx: &mut TestAppContext,
+    before_confirm: impl FnOnce(&mut VisualTestContext),
+) -> (FakeHelm, FakeCommand, &mut VisualTestContext) {
+    let host = environment_host(Provider::Sandbox, suspended_at(0));
+    let (mut fake, cx) =
+        open_environment(cx, &[(session("a"), 0), (session("b"), 0)], false, &host);
+    toggle(cx, &["session-row-a", "session-row-b"]);
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    before_confirm(cx);
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    let mut sent = sent_deletes(&mut fake);
+    assert_eq!(
+        owned(&sent),
+        [delete("/api/sessions/a?delete_sandbox=true")],
+        "the premise: one Delete for both"
+    );
+    (fake, sent.remove(0), cx)
+}
+
+/// Why this matters: one Delete stands for every marked session of the sandbox, and all their marks clear when it
+/// settles. If only the session that sent it said it was refused, the others would look as if nobody had asked
+/// (R-87FAP).
+///
+/// Specified, with a sending the Delete for a and b: a refusal puts the helm's words on both rows, and both marks are
+/// gone.
+#[gpui::test]
+fn a_refused_shared_delete_says_so_on_every_session(cx: &mut TestAppContext) {
+    let (mut fake, sent, cx) = confirm_shared_delete(cx, |_| {});
+    let refusal = "another operation is running in this sandbox";
+    fake.reply(sent.id, 409, Some(json!(refusal)));
+    test_support::settle(cx);
+    for key in ["a", "b"] {
+        assert_eq!(
+            label_of(cx, &format!("session-outcome-{key}")).as_deref(),
+            Some(refusal),
+            "{key}"
+        );
+    }
+    assert_eq!(count(cx), None, "the batch cleared both marks");
+}
+
+/// Why this matters: a session that shares the Delete can have other work in flight, which doesn't hold the Delete back
+/// since a sends it. Its Delete failed all the same once that work ends (R-87FAP, R-97RYH).
+///
+/// Specified: as above, with b's Rename in flight. b shows the refusal while the Rename runs, and still does once it
+/// has ended.
+#[gpui::test]
+fn a_refused_shared_delete_outlives_other_work_on_a_session(cx: &mut TestAppContext) {
+    let (mut fake, sent, cx) = confirm_shared_delete(cx, |cx| {
+        cx.update(|_, cx| super::bulk::hold("b", Work::Rename, cx).unwrap())
+    });
+    assert_eq!(in_flight(cx, "b"), Some(Work::Rename), "the premise");
+    let refusal = "another operation is running in this sandbox";
+    fake.reply(sent.id, 409, Some(json!(refusal)));
+    test_support::settle(cx);
+    let line = |cx: &mut VisualTestContext| label_of(cx, "session-outcome-b");
+    assert_eq!(line(cx).as_deref(), Some(refusal));
+
+    cx.update(|_, cx| super::bulk::release("b", cx));
+    test_support::settle(cx);
+    assert_eq!(in_flight(cx, "b"), None, "the Rename has ended");
+    assert_eq!(line(cx).as_deref(), Some(refusal));
+}
+
+/// Why this matters: the helm's 504 says that the Delete carries on, so a failure on any of the rows would invite the
+/// user to delete again (R-P529B). What follows comes from the host's state, the same for all of them.
+///
+/// Specified, with a sending the Delete for a and b: a 504 leaves no line on either row and clears both marks.
+#[gpui::test]
+fn a_shared_delete_that_carries_on_leaves_no_line(cx: &mut TestAppContext) {
+    let (mut fake, sent, cx) = confirm_shared_delete(cx, |_| {});
+    fake.reply(sent.id, 504, Some(json!("still deleting after 20 seconds")));
+    test_support::settle(cx);
+    for key in ["a", "b"] {
+        assert_eq!(
+            label_of(cx, &format!("session-outcome-{key}")),
+            None,
+            "{key}"
+        );
+        assert_eq!(in_flight(cx, key), None, "{key}'s key is free");
+    }
+    assert_eq!(count(cx), None);
+}
+
+/// Why this matters: only the session that sends the Delete has its last line cleared by sending it. An earlier refusal
+/// left on the other would say that this Delete failed too, also after a timeout, when it carries on (R-P529B).
+///
+/// Specified: with the shared Delete refused once and both rows saying so, the user marks both again and confirms.
+/// Neither row says anything while the second Delete runs, nor after its 504.
+#[gpui::test]
+fn a_retried_shared_delete_clears_the_last_refusal_from_every_session(cx: &mut TestAppContext) {
+    let (mut fake, sent, cx) = confirm_shared_delete(cx, |_, _| {});
+    fake.reply(sent.id, 409, Some(json!("another operation is running")));
+    test_support::settle(cx);
+    let lines = |cx: &mut VisualTestContext| {
+        ["a", "b"].map(|key| label_of(cx, &format!("session-outcome-{key}")).is_some())
+    };
+    assert_eq!(lines(cx), [true, true], "the premise: both say it failed");
+
+    toggle(cx, &["session-row-a", "session-row-b"]);
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    let sent = sent_deletes(&mut fake);
+    assert_eq!(
+        owned(&sent),
+        [delete("/api/sessions/a?delete_sandbox=true")]
+    );
+    assert_eq!(lines(cx), [false, false], "while it runs");
+    fake.reply(
+        sent[0].id,
+        504,
+        Some(json!("still deleting after 20 seconds")),
+    );
+    test_support::settle(cx);
+    assert_eq!(lines(cx), [false, false], "and while it carries on");
+}
+
+/// Why this matters: a busy session listed first can't send the shared Delete, but the next one does, and that Delete
+/// takes the busy one with it. "Not started, try again" on its row would then be false (R-P529B).
+///
+/// Specified, with a's Rename in flight at the answer: b sends the Delete, and after its 504 neither row has a line.
+#[gpui::test]
+fn a_busy_first_session_of_a_shared_delete_is_not_called_unstarted(cx: &mut TestAppContext) {
+    let (mut fake, sent, cx) = answer_shared_delete(cx, |_, cx| {
+        cx.update(|_, cx| super::bulk::hold("a", Work::Rename, cx).unwrap())
+    });
+    assert_eq!(in_flight(cx, "a"), Some(Work::Rename), "the premise");
+    assert_eq!(
+        owned(&sent),
+        [delete("/api/sessions/b?delete_sandbox=true")]
+    );
+    fake.reply(
+        sent[0].id,
+        504,
+        Some(json!("still deleting after 20 seconds")),
+    );
+    test_support::settle(cx);
+    for key in ["a", "b"] {
+        assert_eq!(
+            label_of(cx, &format!("session-outcome-{key}")),
+            None,
+            "{key}"
+        );
+    }
+}
+
 /// R-YKQTS, R-YRP81: a bulk Delete sends each marked session the Delete its own row would, so an ordinary session
 /// beside an environment session keeps its guarded ordinary Delete, and different hosts progress independently. The old
 /// client counted a 404 as deleted: an earlier Delete, perhaps another window's, already sealed and destroyed the

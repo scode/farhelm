@@ -122,8 +122,8 @@
 //!   `environment`). A marked session of an environment the helm can ask gets its own session-lane Delete; that
 //!   environment's Farhelm takes them one at a time (they share its host's queue), and the last one seals it. The marked
 //!   sessions of an environment it cannot ask share one whole-environment Delete, the first one's, since that destroys
-//!   the rest with it: they send nothing of their own, the question draws only that first row, and the batch still
-//!   clears their marks.
+//!   the rest with it: they send nothing of their own, the question draws only that first row, the batch still clears
+//!   their marks, and a refusal of that Delete goes on each of their rows.
 //! - **Always asked.** A batch holding an environment Delete asks whatever Skip session confirmations says, as the
 //!   single environment Delete does. Each such row states its lane's consequence in the provider's words. With a
 //!   whole-environment row the title, answer and help become "Delete marked sessions and whole environments?", "Delete
@@ -914,6 +914,9 @@ struct Batch {
     /// Each host still busy with the batch, with its rows not sent yet, each held in the operation store. A host stays
     /// while its last request is in flight, with nothing left queued, and goes when that request settles.
     queues: HashMap<i64, VecDeque<Queued>>,
+    /// For each host whose whole environment the batch deletes, every session that one Delete stands for, its sender
+    /// included. The others sent nothing, so this is how they learn that it was refused ([`SessionList::share_refusal`]).
+    shared: HashMap<i64, Vec<String>>,
 }
 
 /// One row a batch holds and sends in its host's turn. One queue serves every bulk lifecycle action, asked or not, so
@@ -1331,8 +1334,9 @@ impl SessionList {
     /// Accept `targets` as one batch: give each refused target its not-started line, hold the rest in the operation
     /// store and queue them by host, and send each host's first. Of the targets that get one environment's
     /// whole-environment Delete, only the first held is queued; the rest send nothing of their own, since that one
-    /// Delete destroys them with everything else in it, and the batch still clears their marks. `mark` is the press or
-    /// the answer that let the batch run ([`Queued::mark`]).
+    /// Delete destroys them with everything else in it. The batch still clears their marks, and a refusal of that Delete
+    /// goes on all their rows ([`Batch::shared`]). `mark` is the press or the answer that let the batch run
+    /// ([`Queued::mark`]).
     fn run_batch(
         &mut self,
         targets: Vec<Target>,
@@ -1343,6 +1347,7 @@ impl SessionList {
         let mut hosts: Vec<i64> = Vec::new();
         let mut queues: HashMap<i64, VecDeque<Queued>> = HashMap::new();
         let mut wholes: HashSet<i64> = HashSet::new();
+        let mut shared: HashMap<i64, Vec<String>> = HashMap::new();
         let mut keys = Vec::with_capacity(targets.len());
         for target in targets {
             if target.exclude_stop(cx) {
@@ -1350,8 +1355,11 @@ impl SessionList {
             }
             keys.push(target.key.clone());
             let host = target.host;
-            if target.whole() && wholes.contains(&host) {
-                continue;
+            if target.whole() {
+                shared.entry(host).or_default().push(target.key.clone());
+                if wholes.contains(&host) {
+                    continue;
+                }
             }
             let held =
                 !menu::refused(&target.key, cx) && hold(&target.key, target.work(), cx).is_ok();
@@ -1370,7 +1378,7 @@ impl SessionList {
                 .or_default()
                 .push_back(Queued { target, mark });
         }
-        let id = self.accept_batch(keys, queues, cx);
+        let id = self.accept_batch(keys, queues, shared, cx);
         for host in hosts {
             self.advance(id, host, window, cx);
         }
@@ -1386,6 +1394,7 @@ impl SessionList {
         self.accept_batch(
             keys,
             hosts.map(|host| (host, VecDeque::new())).collect(),
+            HashMap::new(),
             cx,
         )
     }
@@ -1395,6 +1404,7 @@ impl SessionList {
         &mut self,
         keys: Vec<String>,
         queues: HashMap<i64, VecDeque<Queued>>,
+        shared: HashMap<i64, Vec<String>>,
         cx: &mut Context<Self>,
     ) -> u64 {
         let empty = queues.is_empty();
@@ -1407,6 +1417,7 @@ impl SessionList {
                 revision: current.marks.revision(),
                 targets: keys,
                 queues,
+                shared,
             },
         );
         if empty {
@@ -1469,10 +1480,17 @@ impl SessionList {
                 continue;
             }
             let (list, handle) = (cx.weak_entity(), window.window_handle());
+            let sender = target.whole().then(|| target.key.clone());
+            if let Some(sender) = &sender {
+                self.forget_shared_lines(id, host, sender, cx);
+            }
             let next = move |carries_on: bool, cx: &mut App| {
                 // A window that has gone takes its queues with it.
                 let _ = handle.update(cx, |_, window, cx| {
                     list.update(cx, |list, cx| {
+                        if let Some(sender) = &sender {
+                            list.share_refusal(id, host, sender, cx);
+                        }
                         if carries_on {
                             list.give_up_on_host(id, host, cx);
                         }
@@ -1489,6 +1507,60 @@ impl SessionList {
                 Err(NotStarted::Retired | NotStarted::Path(_)) => {}
             }
         }
+    }
+
+    /// The sessions besides `sender` that batch `id`'s whole-environment Delete on `host` stands for
+    /// ([`Batch::shared`]).
+    fn sharers(&mut self, id: u64, host: i64, sender: &str, cx: &mut Context<Self>) -> Vec<String> {
+        let batches = &self.current.current(cx).bulk.batches;
+        let shared = batches.get(&id).and_then(|batch| batch.shared.get(&host));
+        shared
+            .into_iter()
+            .flatten()
+            .filter(|key| *key != sender)
+            .cloned()
+            .collect()
+    }
+
+    /// `sender`'s whole-environment Delete is about to go out for batch `id` on `host`: clear the last line of every
+    /// other session it stands for, as the operation store clears the sender's when the row is held. Nothing is held
+    /// for the others, so the refusal of an earlier attempt would stand on their rows while this Delete runs, and stay
+    /// after a timeout, where the Delete carries on and no row may invite another (R-P529B). So would the not-started
+    /// line of a busy session listed before `sender`, whose Delete goes out after all.
+    fn forget_shared_lines(&mut self, id: u64, host: i64, sender: &str, cx: &mut Context<Self>) {
+        let sharers = self.sharers(id, host, sender, cx);
+        if let Some(operations) = session::current_operations(cx) {
+            operations.update(cx, |operations, cx| {
+                for key in &sharers {
+                    operations.forget(&OpKey::session(key), cx);
+                }
+            });
+        }
+    }
+
+    /// The whole-environment Delete `sender` sent for batch `id` on `host` has settled. If it left its refusal on
+    /// `sender`'s row, put the same words on the rows of the other sessions it stood for. Their marks clear with the
+    /// batch, so without a line of their own they would look as if nothing had been asked of them (R-87FAP).
+    ///
+    /// Nothing is classified a second time here: a success, a session already gone and a timeout whose Delete carries on
+    /// leave no line on `sender` ([`super::environment_delete`]'s "Settling"), and so none on the others. A session with
+    /// other work in flight gets the line too, as in [`not_started`], since its Delete still failed once that work ends.
+    fn share_refusal(&mut self, id: u64, host: i64, sender: &str, cx: &mut Context<Self>) {
+        let sharers = self.sharers(id, host, sender, cx);
+        let Some(refusal) =
+            outcome::current_line(sender, cx).filter(|line| line.work == Work::EnvironmentDelete)
+        else {
+            return;
+        };
+        let Some(operations) = session::current_operations(cx) else {
+            return;
+        };
+        operations.update(cx, |operations, cx| {
+            for key in &sharers {
+                let (key, words) = (OpKey::session(key), refusal.message.clone());
+                operations.note(&key, refusal.work, words, cx);
+            }
+        });
     }
 
     /// Batch `id`'s request on `host` met the helm's 504 at its bound, an environment Delete still running there: end
