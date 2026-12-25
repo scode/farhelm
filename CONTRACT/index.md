@@ -169,6 +169,11 @@ kind = "size"
 reason = "what the dropped-conversation notification says for each kind of session, with its accepted gap kept whole, takes the part past 25.0 KB"
 
 [[allowance]]
+file = "CONTRACT/voice-dictation.md"
+kind = "size"
+reason = "every way a recording can end, with the test that keeps the speech for each, takes the part just past 25.0 KB"
+
+[[allowance]]
 file = "CONTRACT/process-cleanup.md"
 kind = "size"
 reason = "the limits of scoped and unscoped cleanup, each with its accepted gaps kept whole, take the part just past 25.0 KB"

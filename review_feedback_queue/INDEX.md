@@ -50,10 +50,6 @@ consequences.
   after Send, before the recorder hands over its last audio, silently discards the whole dictated prompt
   (`voice/controller.rs:521`; `R-MC1DX` and `R-D30DP` against `R-2P4J5`).
 
-- [`dictation-lost-when-agent-exits.md`](dictation-lost-when-agent-exits.md) — If the agent exits, or the open session
-  is deleted elsewhere, during dictation, up to ten minutes of unsent speech is discarded with no message
-  (`voice/controller.rs:521`; `R-2P4J5` discards it on losing the target).
-
 - [`just-opened-tab-closed-uncounted.md`](just-opened-tab-closed-uncounted.md) — `DeleteGuard::for_session`
   (`farhelm-proto/src/lib.rs:3519`) and `stop::guard` protect open tabs only when the row listed none, so a second tab
   not listed yet is closed uncounted (`R-7KJS4` accepts nearly this).
@@ -3049,10 +3045,6 @@ consequences.
 - [`late-tab-closed-by-open-delete-question.md`](late-tab-closed-by-open-delete-question.md) — Delete after a question
   that named open tabs is sent without a tab guard (`session_list/delete.rs:376`), so a tab that finishes opening behind
   the question is closed unnamed (`R-7KJS4` calls it an accepted gap without a reason).
-
-- [`voice-blur-and-tab-switch-untested.md`](voice-blur-and-tab-switch-untested.md) — Test gap: the tests for ending
-  dictation on window blur (`session_pane/tests.rs:3233`, `:4278`) call `controller::blur` directly, and no test covers
-  a live recording on a switch to a shell tab (`R-2P4J5`).
 
 - [`spare-help-overstates-discard.md`](spare-help-overstates-discard.md) — The ready-checkout switch's help
   (`settings/checkouts.rs:50`) says any cached clone goes with the next checkout on a host, but only that repository's

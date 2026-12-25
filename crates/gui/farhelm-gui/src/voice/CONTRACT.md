@@ -1,9 +1,9 @@
 +++
-summary = "Recording a voice prompt for one live agent surface, from the trigger through handoff to the attachment queue. Keeps what was recorded when the microphone fails or opens too late, or Farhelm quits, until the user sends or discards it. Owns the recording indicator, the kept recording's bar and the microphone menu shared by the pill and session details bar."
-depends = ["crates/farhelm-common","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/settings","vendor"]
+summary = "Recording a voice prompt for one live agent surface, from the trigger through handoff to the attachment queue. Keeps what was recorded, whatever interrupts it, until the user sends or discards it. Owns the recording indicator, the kept recording's bar and window notice, and the microphone menu shared by the pill and session details bar."
+depends = ["crates/farhelm-common","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/settings","vendor"]
 wire_depends = ["crates/farhelm-helm","crates/farhelm-helm/src/preferences"]
 implements = ["desktop-chrome-and-ui","voice-dictation"]
-implements_rules = ["R-07RYQ","R-8XZ82","R-46MDH","R-AM9XZ","R-GP73S","R-MX3GK","R-ZAXXN","R-9VCZC","R-R6TZG","R-DK175","R-Y35VV","R-E29QB","R-F7DP1","R-W4PPP","R-N40W8","R-Q52B9","R-MQKCY","R-TQH4R","R-2CQ24","R-B37QE"]
+implements_rules = ["R-07RYQ","R-8XZ82","R-46MDH","R-AM9XZ","R-GP73S","R-MX3GK","R-ZAXXN","R-9VCZC","R-R6TZG","R-DK175","R-Y35VV","R-E29QB","R-F7DP1","R-W4PPP","R-N40W8","R-Q52B9","R-MQKCY","R-TQH4R","R-2CQ24","R-B37QE","R-G9KB0","R-CAC7H","R-5H8MK"]
 +++
 
 # Voice prompts
@@ -18,6 +18,10 @@ to its session, whichever surface shows that. Switching inputs preserves samples
 against the same limit. Each new stream starts at Opening and has to supply its own first buffer. Once the controller
 hands off a WAV, the attachment queue owns progress and failures (R-MC1DX).
 
+`notice.rs` decides which kept recordings need a window notice because no bar shows them (R-3J7J9). It works the whole
+set out again whenever the recordings, the session list, what the pane draws or the recording indicator change. The
+notice center posts it (R-48FS7).
+
 `overlay.rs` draws the recording indicator and the kept recording's bar, and owns the microphone menu they share with
 the session details bar. The menu saves the choice through the helm's preferences. A live recording switches inputs only
 after the helm confirms the save. The menu closes before the reply arrives, so failures appear in a window notice
@@ -25,9 +29,9 @@ after the helm confirms the save. The menu closes before the reply arrives, so f
 
 Report activity to the helm from the start of the recording until cancellation or handoff. The recording keeps its host
 awake even while waiting for microphone permission. Stop after ten minutes opening a microphone, including a live switch
-(R-22S1P). A kept recording keeps nothing awake. If the host suspends anyway, discard the audio and post a window
-notice. The stream can disconnect before the helm reports the suspension. In that case report the loss immediately and
-name suspension once confirmed (R-2P4J5).
+(R-22S1P). A kept recording keeps nothing awake. If the host suspends anyway, stop and keep the recording. The stream
+can disconnect before the helm reports the suspension. In that case give that reason immediately and name suspension
+once confirmed (R-2P4J5).
 
 ## Summary
 
@@ -37,8 +41,8 @@ name suspension once confirmed (R-2P4J5).
   per-buffer redraws. Report input loss. Bound each opening (including live switches) with a ten-minute
   `ticker::Deadline` that survives Send during opening. On expiry stop, keep earlier audio, release `RecordingActivity`
   immediately and post a persistent, actionable `Notice::VoiceInputFailed` even in an inactive window. Cancellation or
-  an interruption prevents a late grant, callback or chunk from starting, reviving or affecting capture. Preserve
-  shutdown warnings (R-2P4J5).
+  an interruption prevents a late grant, callback or chunk from starting, reviving or affecting capture; only
+  cancellation discards the audio already received. Preserve shutdown warnings (R-2P4J5).
 - R-EX0PX: Frame mono 16 kHz signed 16-bit little-endian PCM in memory with a 44-byte WAV header. Keep the first
   9,600,000 samples and signal when the ten-minute cap is reached.
 - R-37E83: One app-wide holder owns unsent recordings and their files, and outlives views and connection resets. The
@@ -69,7 +73,8 @@ when the current stream enters Listening. Send during opening keeps the original
 cancellation. The deadline must run even in an inactive window. On expiry stop, keep the earlier audio, release
 `RecordingActivity` immediately and post a persistent `Notice::VoiceInputFailed` with a next step (R-2P4J5). After any
 cancellation or interruption, a late grant, stream callback or chunk of audio must never start capture, revive it or
-affect a later recording. Still report a warning if macOS cannot confirm shutdown.
+affect a later recording. Only cancellation discards the audio already received. Still report a warning if macOS cannot
+confirm shutdown.
 
 enforced_by: test:tests.rs::level_tracks_only_latest_buffer,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_send_cannot_extend_a_stalled_opening,
@@ -92,10 +97,11 @@ left before it reports the end or an error. The holder keeps the samples in memo
 and queues the same change for the disk. One writer applies the queue in order. Neither a chunk nor a write redraws
 anything.
 
-The description names the session by its full key (R-B37QE), with its title, the preamble in force, when the recording
-began and why it stopped. One without a reason was cut off by a quit or a crash. Raw samples have no header that a crash
-could leave wrong. A start offers every readable description that has samples, drops an odd last byte, and logs and
-leaves anything else, including a description of a newer version. An older version must stay readable.
+The description names the session by its full key (R-B37QE), with its title as last listed, the preamble in force, when
+the recording began, why it stopped and whether the session was proven gone (R-3J7J9). One without a reason was cut off
+by a quit or a crash. Raw samples have no header that a crash could leave wrong. A start offers every readable
+description that has samples, drops an odd last byte, and logs and leaves anything else, including a description of a
+newer version. An older version must stay readable.
 
 After a failed write, stop appending to that recording's file, so that a gap can't pass for continuous speech, and
 report the recording as not saved. Nothing retries it (R-DCCV6). Without a folder, recordings are in memory only and

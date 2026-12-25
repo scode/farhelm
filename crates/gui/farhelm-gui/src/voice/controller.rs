@@ -20,13 +20,17 @@ use gpui::{
 };
 
 use super::files::Stopped;
+use super::notice::Destination as Recipient;
 use super::recordings::{self, RecordingId, Subject};
 use super::{Level, MAX_SAMPLES, Recording, VoiceEvent, recorder, wav};
 use crate::direct_agent::DirectAgentView;
+use crate::focus::Mark;
+use crate::host_text::HostText;
 use crate::notices::{self, Notice};
 use crate::session_pane::SessionPane;
 use crate::terminal::attached::{AttachedTerminal, VoiceGuard};
-use crate::{session, ticker};
+use crate::terminal::set::TerminalSet;
+use crate::{local_state, session, ticker};
 
 /// The window outlives reconnects. Only this weak route from keyboard input
 /// to the pane survives them. The controller itself belongs to UiSession.
@@ -67,8 +71,16 @@ fn owner(cx: &App) -> Option<Entity<session::UiSession>> {
     connection.read(cx).session().cloned()
 }
 
-fn current(cx: &App) -> Option<Entity<Controller>> {
+/// The open UI session's controller. It notifies whenever the pill appears, changes or goes ([`redraw`]).
+pub(super) fn current(cx: &App) -> Option<Entity<Controller>> {
     Some(owner(cx)?.read(cx).voice.clone())
+}
+
+/// Draw the pill of the surface `target` again after its state changed. Observers of the controller hear of it too,
+/// because the pill takes the place of a kept recording's bar, which decides whether a window notice is needed.
+fn redraw(target: EntityId, cx: &mut Context<Controller>) {
+    App::notify(cx, target);
+    cx.notify();
 }
 
 fn preference(cx: &App, field: impl FnOnce(&Preferences) -> Option<String>) -> Option<String> {
@@ -82,6 +94,45 @@ fn preference(cx: &App, field: impl FnOnce(&Preferences) -> Option<String>) -> O
 /// Read on press. A rebind applies to the next gesture.
 pub(crate) fn shortcut(cx: &App) -> String {
     preference(cx, |p| p.voice_shortcut.clone()).unwrap_or_else(|| DEFAULT_VOICE_SHORTCUT.into())
+}
+
+/// The open session and its mounted tabs. `None` also while a recovery card
+/// stands in for them.
+pub(crate) fn shown_set(cx: &App) -> Option<(String, Entity<TerminalSet>)> {
+    let pane = cx.try_global::<Route>()?.pane.upgrade()?;
+    pane.read(cx).voice_set(cx)
+}
+
+/// The session whose kept recordings have their bar on screen: its agent is shown, and no pill (a new recording, or a
+/// message) has the bar's place.
+pub(crate) fn shows_kept(cx: &App) -> Option<String> {
+    let (surface, agent) = Surface::shown(cx)?;
+    if status(cx).is_some_and(|status| status.target == surface.id()) {
+        return None;
+    }
+    Some(agent?.key)
+}
+
+/// Whether `key` is already open on its main tab, even if a card covers it.
+pub(crate) fn main_tab_open(key: &str, cx: &App) -> bool {
+    local_state::selected(cx).as_deref() == Some(key)
+        && shown_set(cx).is_none_or(|(_, set)| set.read(cx).shows_main())
+}
+
+/// The open session, if its agent is running as far as the session list
+/// knows. [`send_to_open`] asks the agent's own surface.
+pub(crate) fn open_agent(cx: &App) -> Option<Recipient> {
+    let (key, set) = shown_set(cx)?;
+    if set.read(cx).is_inert() {
+        return None;
+    }
+    let store = session::current_store(cx)?;
+    let row = store.read(cx).collections().get::<SessionRow>(&key)?;
+    let running = !row.info.launch.is_shell() && !row.stale && !row.info.status.has_ended();
+    running.then(|| Recipient {
+        key,
+        title: HostText::from_host(row.info.title.clone()),
+    })
 }
 
 /// Re-resolve on completion. An entity kept alive by a parked session or
@@ -103,8 +154,7 @@ impl Surface {
     /// explain the refusal. Only a known main agent surface supplies
     /// a session key and host for the activity hold.
     fn shown(cx: &App) -> Option<(Self, Option<Agent>)> {
-        let pane = cx.try_global::<Route>()?.pane.upgrade()?;
-        let (key, set) = pane.read(cx).voice_set(cx)?;
+        let (key, set) = shown_set(cx)?;
         let set = set.read(cx);
         if set.is_inert() {
             return None;
@@ -299,7 +349,7 @@ struct Capture {
 }
 
 /// The stream and the UI channel can report an outage in either order.
-/// Keep just enough information to explain a discard after the audio and
+/// Keep just enough information to explain the stop after the capture and
 /// activity hold have gone away.
 struct Destination {
     host: i64,
@@ -340,6 +390,16 @@ enum Report {
     Failed(String),
 }
 
+/// A recording ended by a lost connection whose cause may still turn out to be a suspended host.
+struct Outage {
+    destination: Destination,
+    /// What to correct once the cause is known. `None` if no audio had arrived, which leaves only a window notice.
+    recording: Option<RecordingId>,
+    /// Before the session goes stale, only the stream can tell us it
+    /// reconnected. Once stale, the row itself tells us when it's back.
+    recovery: Option<Subscription>,
+}
+
 struct Stream {
     handle: Box<dyn Recording>,
     _events: Task<()>,
@@ -350,9 +410,7 @@ struct Stream {
 #[derive(Default)]
 pub(crate) struct Controller {
     capture: Option<Capture>,
-    /// Before the session goes stale, only the stream can tell us it
-    /// reconnected. Once stale, the row itself tells us when it's back.
-    interrupted: Option<(Destination, Option<Subscription>)>,
+    interrupted: Option<Outage>,
     message: Option<(Status, ticker::Deadline)>,
     serial: u64,
 }
@@ -384,7 +442,7 @@ pub(crate) fn show_listening(target: EntityId, held: bool, cx: &mut App) {
     };
     current(cx).unwrap().update(cx, |state, cx| {
         state.message = Some((status, ticker::after(Duration::from_secs(8), cx, |_| {})));
-        App::notify(cx, target);
+        redraw(target, cx);
     });
 }
 
@@ -528,7 +586,7 @@ pub(crate) fn release(window: &mut Window, cx: &mut App) {
                 .is_ok_and(|elapsed| elapsed < TAP)
         {
             capture.status.toggle = true;
-            App::notify(cx, capture.status.target);
+            redraw(capture.status.target, cx);
         } else {
             capture.send(window, cx);
         }
@@ -539,73 +597,63 @@ pub(crate) fn release(window: &mut Window, cx: &mut App) {
 /// quick tap authorizes continuing to record in the background.
 pub(crate) fn blur(cx: &mut App) {
     if active(cx) && status(cx).is_some_and(|s| !s.toggle) {
-        cancel(cx);
+        interrupt(Stopped::Left, cx);
     }
 }
 
 /// Discard the whole recording, from disk too, and any stop reply still in
-/// flight. For a continued recording that includes what was kept before. This
-/// must run before a session switch can park the old surface.
+/// flight. For a continued recording that includes what was kept before.
+///
+/// Only for the user's own Escape, Cancel or cancel gesture. Everything else
+/// that ends a recording goes through [`interrupt`], which keeps it (R-2P4J5).
 pub(crate) fn cancel(cx: &mut App) {
-    discard(false, cx);
+    if let Some(c) = current(cx) {
+        c.update(cx, |state, cx| {
+            if let Some(capture) = state.capture.take() {
+                redraw(capture.status.target, cx);
+                if let Some(id) = capture.recording {
+                    recordings::take(id, cx);
+                }
+            }
+            state.clear_message(cx);
+        });
+    }
 }
 
-/// The pane cancels as soon as its row goes stale. A stream can get
-/// there first, before the UI channel has any reason to show a card.
-fn discard(lost_target: bool, cx: &mut App) {
+/// Something other than the user's own cancellation ended the recording.
+/// Close the microphone at once and keep what was said, with the reason. This
+/// must run before a session switch can park the old surface.
+pub(crate) fn interrupt(why: Stopped, cx: &mut App) {
     if let Some(c) = current(cx) {
         c.update(cx, |state, cx| {
             // Switching sessions drops the surface whose reattachment
-            // would end this wait. The pane also calls cancel when the
+            // would end this wait. The pane also gets here when the
             // selected row goes stale. Keep waiting in that case, since
-            // the host can still tell us why that recording was lost.
-            if let Some((destination, _)) = &state.interrupted
-                && (crate::local_state::selected(cx).as_ref() != Some(&destination.key)
+            // the host can still tell us why that recording ended.
+            if let Some(Outage { destination, .. }) = &state.interrupted
+                && (local_state::selected(cx).as_ref() != Some(&destination.key)
                     || !destination.stale(cx))
             {
                 state.interrupted = None;
             }
             if let Some(capture) = state.capture.take() {
-                let id = capture.status.target;
-                App::notify(cx, id);
-                let destination = capture.throw_away(cx);
-                if destination.suspended(cx) || destination.stale(cx) {
-                    state.interrupt(destination, None, cx);
-                } else if lost_target {
-                    // The set or the surface is being updated. Read it
-                    // only after the caller has put it back. The audio
-                    // and activity hold still drop synchronously.
-                    let owner = cx.weak_entity();
-                    cx.defer(move |cx| {
-                        let _ = owner.update(cx, |state, cx| {
-                            if destination.suspended(cx) || destination.stale(cx) {
-                                state.interrupt(destination, None, cx);
-                            } else if let Some((surface, _)) = Surface::shown(cx)
-                                && surface.id() == id
-                                && let Some(recovery) = surface.watch_recovery(cx)
-                            {
-                                state.interrupt(destination, Some(recovery), cx);
-                            }
-                        });
-                    });
-                }
+                state.stop_and_keep(capture, why, cx);
             }
-            if let Some((status, _)) = state.message.take() {
-                App::notify(cx, status.target);
-            }
+            state.clear_message(cx);
         });
     }
 }
 
-/// A background terminal can detach too. It must leave the shown one alone.
-pub(crate) fn cancel_target(id: EntityId, cx: &mut App) {
+/// [`interrupt`] for the surface `id`. A background terminal can detach too,
+/// and must leave the shown one alone.
+pub(crate) fn interrupt_target(id: EntityId, why: Stopped, cx: &mut App) {
     if current(cx).is_some_and(|c| {
         c.read(cx)
             .capture
             .as_ref()
             .is_some_and(|v| v.status.target == id)
     }) {
-        discard(true, cx);
+        interrupt(why, cx);
     }
 }
 
@@ -643,7 +691,7 @@ pub(crate) fn switch(uid: Option<String>, about: Option<RecordingId>, cx: &mut A
             return false;
         }
         if let Some((status, _)) = state.message.take() {
-            App::notify(cx, status.target);
+            redraw(status.target, cx);
         }
         true
     });
@@ -729,12 +777,37 @@ fn reopen(id: RecordingId, uid: Option<String>, cx: &mut App) {
 /// here on decides about Enter (R-D30DP). The upload queue takes over once the
 /// recording is in it.
 pub(crate) fn send_kept(id: RecordingId, window: &mut Window, cx: &mut App) {
-    let (Some((surface, Some(agent))), Some(subject)) =
-        (Surface::shown(cx), recordings::subject(id, cx))
-    else {
+    if let Some(subject) = recordings::subject(id, cx) {
+        deliver(id, &subject.session, window, cx);
+    }
+}
+
+/// Send on the notice of a recording whose session is gone. `to` is the
+/// session its button named. If another one has been opened since that was
+/// drawn, do nothing: the button is about to name that one instead (R-G9KB0).
+///
+/// The prompt goes to the agent, so show it, in case a shell tab was open.
+pub(crate) fn send_to_open(id: RecordingId, to: &str, window: &mut Window, cx: &mut App) {
+    let Some((key, set)) = shown_set(cx) else {
         return;
     };
-    if subject.session != agent.key {
+    if key != to {
+        return;
+    }
+    if !set.read(cx).shows_main() {
+        let mark = Mark::take(cx);
+        set.update(cx, |set, cx| set.choose(None, &mark, window, cx));
+    }
+    deliver(id, to, window, cx);
+}
+
+/// Hand a kept recording to the session filed under `to`, if its agent is on
+/// screen and can take it. Otherwise the recording stays as it was.
+fn deliver(id: RecordingId, to: &str, window: &mut Window, cx: &mut App) {
+    let Some((surface, Some(agent))) = Surface::shown(cx) else {
+        return;
+    };
+    if agent.key != to {
         return;
     }
     if let Err(reason) = surface.accepts_kept(cx) {
@@ -768,7 +841,7 @@ fn wait_deadline(cx: &mut Context<Controller>) -> ticker::Deadline {
             let Some(capture) = state.capture.take() else {
                 return;
             };
-            App::notify(cx, capture.status.target);
+            redraw(capture.status.target, cx);
             let recording = capture.recording;
             // Release the activity hold and the native stream before
             // posting. A hands-free user may be away longer than the pill's
@@ -802,19 +875,10 @@ impl Capture {
         self.recording.map_or(0, |id| recordings::recorded(id, cx))
     }
 
-    /// Delete everything that was said. Every other end of a capture leaves the recording with the
-    /// holder or hands it to the upload queue.
-    fn throw_away(self, cx: &mut App) -> Destination {
-        if let Some(id) = self.recording {
-            recordings::take(id, cx);
-        }
-        self.destination
-    }
-
     /// Every way for the user to send comes through here, so each one takes the terminal's snapshot
     /// before asking the recorder for its last buffer. `window` must be the pane's own, where the
     /// terminal's dialogs open. A second Send keeps the first snapshot.
-    fn send(&mut self, window: &Window, cx: &mut App) {
+    fn send(&mut self, window: &Window, cx: &mut Context<Controller>) {
         if self.stream.is_none() {
             return;
         }
@@ -832,7 +896,7 @@ impl Capture {
     /// order each native stream gets exactly one stop request. Keep any
     /// opening deadline until completion. A blocked native start can't
     /// observe the stop request, even after the controls disappear.
-    fn stop(&mut self, intent: Intent, cx: &mut App) {
+    fn stop(&mut self, intent: Intent, cx: &mut Context<Controller>) {
         let Some(stream) = &self.stream else {
             return;
         };
@@ -843,16 +907,76 @@ impl Capture {
             self.status.phase = Phase::Opening;
         }
         self.intent = intent;
-        cx.notify(self.status.target);
+        redraw(self.status.target, cx);
     }
 }
 
 impl Controller {
-    /// The session is resetting and takes its microphone along. A recording
-    /// under way goes with it, like on any other target loss.
+    /// The UI session is resetting and takes its microphone along. What was
+    /// said stays with the holder, and the rebuilt window offers it. The
+    /// connection has a notice of its own.
     pub(crate) fn retire(&mut self, cx: &mut Context<Self>) {
-        if let Some(capture) = std::mem::take(self).capture {
-            capture.throw_away(cx);
+        let capture = std::mem::take(self).capture;
+        if let Some(id) = capture.and_then(|capture| capture.recording) {
+            recordings::keep(id, Stopped::Disconnected, cx);
+        }
+    }
+
+    /// Close the microphone, let the host sleep, and leave what was said with
+    /// the holder. `why` is what the caller saw. A suspended host explains any
+    /// of it better.
+    ///
+    /// Without audio there is no recording to carry the reason. Then only a
+    /// lost connection needs a notice: the user caused or can see the rest.
+    fn stop_and_keep(&mut self, capture: Capture, why: Stopped, cx: &mut Context<Self>) {
+        let target = capture.status.target;
+        redraw(target, cx);
+        let Capture {
+            recording,
+            destination,
+            ..
+        } = capture;
+        let why = if destination.suspended(cx) {
+            Stopped::Suspended
+        } else {
+            why
+        };
+        if let Some(id) = recording {
+            recordings::keep(id, why.clone(), cx);
+        }
+        match why {
+            Stopped::Suspended if recording.is_none() => notices::post(suspended_notice(), cx),
+            Stopped::Disconnected if destination.stale(cx) => {
+                self.await_cause(destination, recording, None, cx);
+            }
+            Stopped::Disconnected => {
+                // The set or the surface is being updated. Read it only
+                // after the caller has put it back. A stream can break
+                // before the UI channel has any reason to show a card.
+                let owner = cx.weak_entity();
+                cx.defer(move |cx| {
+                    let _ = owner.update(cx, |state, cx| {
+                        let recovery = if destination.suspended(cx) || destination.stale(cx) {
+                            None
+                        } else if let Some((surface, _)) = Surface::shown(cx)
+                            && surface.id() == target
+                            && let Some(recovery) = surface.watch_recovery(cx)
+                        {
+                            Some(recovery)
+                        } else {
+                            return;
+                        };
+                        state.await_cause(destination, recording, recovery, cx);
+                    });
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn clear_message(&mut self, cx: &mut Context<Self>) {
+        if let Some((status, _)) = self.message.take() {
+            redraw(status.target, cx);
         }
     }
 
@@ -882,26 +1006,34 @@ impl Controller {
         Some(destination)
     }
 
-    /// The unavailable card hides the recording pill. Use a window
-    /// notice so the user can still tell what happened to the audio.
-    fn interrupt(
+    /// Report a lost connection now, and be ready to name a suspended host as
+    /// its cause. The unavailable card hides the recording pill, so without a
+    /// recording to show the reason, use a window notice.
+    fn await_cause(
         &mut self,
         destination: Destination,
+        recording: Option<RecordingId>,
         recovery: Option<Subscription>,
         cx: &mut Context<Self>,
     ) {
         if destination.suspended(cx) {
-            notices::post(suspended_notice(), cx);
-        } else {
+            explain_suspension(recording, cx);
+            return;
+        }
+        if recording.is_none() {
             notices::post(disconnected_notice(), cx);
-            if crate::local_state::selected(cx).as_ref() == Some(&destination.key) {
-                self.interrupted = Some((destination, recovery));
-            }
+        }
+        if local_state::selected(cx).as_ref() == Some(&destination.key) {
+            self.interrupted = Some(Outage {
+                destination,
+                recording,
+                recovery,
+            });
         }
     }
 
     /// A host update alone can end the recording. If the stream or
-    /// stale row arrived first, refine the existing notice only during
+    /// stale row arrived first, refine the reason already given only during
     /// that outage, and respect a dismissal.
     fn host_changed(&mut self, cx: &mut Context<Self>) {
         if self
@@ -910,18 +1042,21 @@ impl Controller {
             .is_some_and(|c| c.destination.suspended(cx) || c.destination.stale(cx))
             && let Some(capture) = self.capture.take()
         {
-            App::notify(cx, capture.status.target);
-            let destination = capture.throw_away(cx);
-            self.interrupt(destination, None, cx);
+            self.stop_and_keep(capture, Stopped::Disconnected, cx);
         }
-        let Some((destination, recovery)) = &mut self.interrupted else {
+        let Some(Outage {
+            destination,
+            recording,
+            recovery,
+        }) = &mut self.interrupted
+        else {
             return;
         };
         if destination.suspended(cx) {
+            let recording = *recording;
             self.interrupted = None;
-            if notices::posted(cx).contains(&disconnected_notice()) {
-                notices::withdraw(disconnected_notice(), cx);
-                notices::post(suspended_notice(), cx);
+            if recording.is_some() || notices::posted(cx).contains(&disconnected_notice()) {
+                explain_suspension(recording, cx);
             }
         } else if destination.stale(cx) {
             // From here the row going fresh is enough evidence of
@@ -940,7 +1075,7 @@ impl Controller {
     /// A failure can mean macOS couldn't confirm shutdown. Pass on the reason
     /// without claiming the microphone is off.
     fn failed(&mut self, capture: Capture, reason: String, cx: &mut Context<Self>) {
-        App::notify(cx, capture.status.target);
+        redraw(capture.status.target, cx);
         match capture.recording {
             Some(id) => recordings::keep(id, Stopped::Microphone(reason), cx),
             None => self.message(capture.status, Phase::Error(reason), cx),
@@ -956,11 +1091,11 @@ impl Controller {
         let expire = ticker::after(Duration::from_secs(8), cx, move |cx| {
             let _ = owner.update(cx, |state, cx| {
                 if let Some((status, _)) = state.message.take() {
-                    App::notify(cx, status.target);
+                    redraw(status.target, cx);
                 }
             });
         });
-        App::notify(cx, status.target);
+        redraw(status.target, cx);
         self.message = Some((status, expire));
     }
 
@@ -1050,7 +1185,7 @@ impl Controller {
             handle,
             _events: events,
         });
-        App::notify(cx, status.target);
+        redraw(status.target, cx);
         self.capture = Some(capture);
     }
 
@@ -1061,15 +1196,17 @@ impl Controller {
             return;
         };
         let id = capture.status.target;
-        App::notify(cx, id);
+        redraw(id, cx);
         let surface = match Surface::shown(cx) {
-            Some((surface, Some(_))) if surface.id() == id => surface,
-            _ => {
-                capture.throw_away(cx);
-                return;
-            }
+            Some((surface, Some(_))) if surface.id() == id => Some(surface),
+            _ => None,
         };
         match event {
+            // The surface went away without anything having ended the
+            // recording yet. Don't start listening for a hidden one.
+            Report::Ready if surface.is_none() => {
+                self.stop_and_keep(capture, Stopped::Switched, cx)
+            }
             Report::Ready => {
                 if capture.intent == Intent::Record {
                     capture.wait_timeout = None;
@@ -1085,6 +1222,10 @@ impl Controller {
             Report::Finished { samples, capped } => {
                 capture.stream = None;
                 capture.hear(samples, cx);
+                let Some(surface) = surface else {
+                    self.stop_and_keep(capture, Stopped::Switched, cx);
+                    return;
+                };
                 if capture.intent == Intent::Switch && !capped {
                     capture.intent = Intent::Record;
                     self.open(capture, window.window_handle(), cx);
@@ -1125,6 +1266,16 @@ fn disconnected_notice() -> Notice {
         "Recording discarded because the session disconnected. Record again after it reconnects."
             .into(),
     )
+}
+
+/// A lost connection turned out to be a suspended host. Correct the recording, or without one the notice.
+fn explain_suspension(recording: Option<RecordingId>, cx: &mut App) {
+    if let Some(id) = recording {
+        recordings::explain_suspension(id, cx);
+    } else {
+        notices::withdraw(disconnected_notice(), cx);
+        notices::post(suspended_notice(), cx);
+    }
 }
 
 /// Shared by a host push that beats the detach and one that follows it.

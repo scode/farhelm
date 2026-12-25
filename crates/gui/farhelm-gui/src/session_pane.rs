@@ -196,6 +196,7 @@ use std::rc::Rc;
 use crate::terminal::CellMetrics;
 use crate::terminal::attached::Hold;
 use crate::terminal::set::{SharedHold, TabStep, TerminalSet};
+use crate::voice::files::Stopped;
 use crate::welcome::{PANE_PREFIX, WelcomeContent};
 use crate::{session_list, theme, ticker};
 
@@ -367,6 +368,14 @@ struct Parked {
     set: Entity<TerminalSet>,
     /// Observes the set's direct-agent surface; dropping it with the entry ends the watch.
     _settled: Subscription,
+}
+
+impl Parked {
+    /// Hand the set back to be mounted again, on the tab the user now wants.
+    fn unpark(self, cx: &mut App) -> Entity<TerminalSet> {
+        self.set.update(cx, |set, cx| set.returned(cx));
+        self.set
+    }
 }
 
 impl Mounted {
@@ -543,7 +552,7 @@ impl SessionPane {
         self.prune_parked(cx);
         let mounted = self.mounted.current(cx);
         if mounted.as_ref().map(|mounted| &mounted.key) != wanted.as_ref() {
-            crate::voice::controller::cancel(cx);
+            crate::voice::controller::interrupt(Stopped::Switched, cx);
             // The old terminals go with this assignment, and their streams with them, unless a directly integrated
             // agent among them holds submitted work, which parks them (`park`). A session opened on a host the helm
             // cannot reach gets no new terminals, whatever its last status says (stale beats interrupted): there is
@@ -563,7 +572,7 @@ impl SessionPane {
                 .as_deref()
                 .filter(|_| !card && !unavailable && !retired)
                 .and_then(|key| self.parked.current(cx).remove(key))
-                .map(|parked| parked.set);
+                .map(|parked| parked.unpark(cx));
             *mounted = session.zip(wanted).and_then(|(session, key)| {
                 Mounted::new(&session, key, parked, !card && !unavailable && !retired, cx)
             });
@@ -578,12 +587,19 @@ impl SessionPane {
             // a card whose host drops away mounts nothing, since the terminal is gone there too. The card's question
             // goes either way. A retired session's row arriving after its terminals were made drops them the same way,
             // and nothing ever mounts new ones for it.
-            crate::voice::controller::cancel(cx);
+            crate::voice::controller::interrupt(
+                if card || retired {
+                    Stopped::AgentEnded
+                } else {
+                    Stopped::Disconnected
+                },
+                cx,
+            );
             mounted.set = if card || retired {
                 None
             } else {
                 match self.parked.current(cx).remove(&mounted.key) {
-                    Some(parked) => Some(parked.set),
+                    Some(parked) => Some(parked.unpark(cx)),
                     None => terminals(session, &mounted.key, cx),
                 }
             };
@@ -626,7 +642,7 @@ impl SessionPane {
             && let Some(set) = &mounted.set
         {
             if unavailable {
-                crate::voice::controller::cancel(cx);
+                crate::voice::controller::interrupt(Stopped::Disconnected, cx);
             }
             set.update(cx, |set, cx| set.set_inert(unavailable, cx));
         }

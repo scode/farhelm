@@ -309,6 +309,11 @@ pub(crate) fn listing_proves_gone(collections: &Collections, key: &str) -> bool 
     complete && collections.get::<SessionRow>(key).is_none()
 }
 
+/// [`listing_proves_gone`] by the current UI session's store. `false` while there is none.
+pub(crate) fn proven_gone(key: &str, cx: &App) -> bool {
+    current_store(cx).is_some_and(|store| listing_proves_gone(store.read(cx).collections(), key))
+}
+
 impl Subject {
     /// A layer about the session the helm files under `key`, for a question or editor that must go when the session
     /// does: it closes once the current UI session's store proves the session gone ([`listing_proves_gone`]). A

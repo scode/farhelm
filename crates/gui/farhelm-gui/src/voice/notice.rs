@@ -1,0 +1,418 @@
+//! The window notice for a kept recording that has no bar on screen.
+//!
+//! A kept recording must never be somewhere the user can't see (R-3J7J9). Its bar shows it only while its session's
+//! agent is on screen, so every other case needs this notice: another session or tab is open, a card stands in for the
+//! agent, a new recording's pill has the bar's place, or the session is gone and nothing else could ever show the
+//! recording again.
+//!
+//! Which notices to show follows from the recordings, the session list and what the pane draws. [`Presenter`] works
+//! the whole set out again after any of them changes, so no event has to remember to post or withdraw one. The notice
+//! center still owns what is showing (R-48FS7).
+
+use std::time::Duration;
+
+use farhelm_proto::ui_channel::SessionRow;
+use gpui::{
+    App, Context, Entity, EntityId, ParentElement as _, SharedString, Styled as _, Subscription,
+    Window, div, px,
+};
+
+use super::controller;
+use super::recordings::{self, RecordingId, Waiting};
+use crate::components::{Banner, Button, HoverHelp, Role};
+use crate::focus::Mark;
+use crate::host_text::{HostSentence, HostText};
+use crate::local_state;
+use crate::notices;
+use crate::session::{self, ObservingCurrent};
+use crate::session_list::selection;
+use crate::session_pane::SessionPane;
+use crate::terminal::set::forget_shown;
+
+/// One notice, with everything it says and offers as it was when it was worked out. A press acts on the recording and
+/// the session named here, never on whatever has taken their place since (R-G9KB0).
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct KeptRecording {
+    pub(crate) id: RecordingId,
+    /// `None` for a session without a title.
+    title: Option<HostText>,
+    length: Duration,
+    saved: bool,
+    place: Place,
+}
+
+/// What can still be done with the recording, which depends on whether its session exists.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+enum Place {
+    /// Its session can show it, now or once its host is back.
+    Session {
+        key: String,
+        /// The bar's first line, as on the bar.
+        reason: String,
+        /// Whether opening the session's main tab would change anything. Behind a card it wouldn't.
+        opens: bool,
+    },
+    /// Its session is gone. Only the open one can take the recording, if its agent is running.
+    Gone { send_to: Option<Destination> },
+}
+
+/// The open session, by name, so that the user knows where the recording goes.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) struct Destination {
+    pub key: String,
+    pub title: HostText,
+}
+
+impl KeptRecording {
+    /// One notice per set of buttons, for the picture that pins their layout: a session that can be opened, a session
+    /// that is gone, and one that is gone while nothing can take its recording.
+    #[cfg(test)]
+    pub(crate) fn samples() -> [Self; 3] {
+        let sample = |number, title: &str, saved, place| Self {
+            id: RecordingId::sample(number),
+            title: Some(HostText::from_host(title)),
+            length: Duration::from_secs(42),
+            saved,
+            place,
+        };
+        [
+            sample(
+                1,
+                "fix login",
+                true,
+                Place::Session {
+                    key: "a".into(),
+                    reason: "Recording stopped when you switched away.".into(),
+                    opens: true,
+                },
+            ),
+            sample(
+                2,
+                "fix login",
+                true,
+                Place::Gone {
+                    send_to: Some(Destination {
+                        key: "b".into(),
+                        title: HostText::from_host("Clean up the documentation for the release"),
+                    }),
+                },
+            ),
+            sample(3, "fix login", false, Place::Gone { send_to: None }),
+        ]
+    }
+
+    pub(crate) fn sentence(&self) -> HostSentence {
+        let length = recordings::clock(self.length);
+        let sentence = HostSentence::new(SharedString::from(format!("voice-notice-{}", self.id)));
+        let named = |sentence: HostSentence| match &self.title {
+            Some(title) => sentence.text(" \"").host(title).text("\""),
+            None => sentence,
+        };
+        match &self.place {
+            Place::Session { reason, .. } => {
+                let sentence = sentence.text("Voice recording");
+                let sentence = match &self.title {
+                    Some(_) => named(sentence.text(" for")),
+                    None => sentence,
+                };
+                let kept = if self.saved {
+                    "is saved on this computer."
+                } else {
+                    "is not saved and will be lost if Farhelm quits."
+                };
+                sentence.text(format!(" ({length}) {kept} {reason}"))
+            }
+            Place::Gone { .. } => {
+                let kept = if self.saved {
+                    "is still saved on this computer."
+                } else {
+                    "is not saved and will be lost if Farhelm quits."
+                };
+                match &self.title {
+                    Some(_) => named(sentence.text("The session"))
+                        .text(format!(" is gone. Its voice recording ({length}) {kept}")),
+                    // With no name to go by, "the session" would read as the one on screen.
+                    None => sentence.text(format!(
+                        "The session for a voice recording ({length}) is gone. The recording {kept}"
+                    )),
+                }
+            }
+        }
+    }
+}
+
+const SEND_TO_OPEN: &str = "Send to the open session";
+
+/// Name the open session on the button that sends to it, so that the user knows where the recording goes. One without a
+/// title has no name to put in quotes.
+fn send_to(sentence: HostSentence, title: &HostText) -> HostSentence {
+    if title.raw().is_empty() {
+        return sentence.text(SEND_TO_OPEN);
+    }
+    sentence.text("Send to \"").host(title).text("\"")
+}
+
+/// Draw the notice. It has its own buttons and decides for itself whether it can be dismissed: once the session is
+/// gone nothing else shows the recording, so the only ways out are to send it or to discard it.
+pub(crate) fn banner(kept: &KeptRecording) -> Banner {
+    let id = kept.id;
+    let button = |action: &str, label: &'static str, help: &'static str| {
+        Button::new(
+            format!("voice-notice-{action}-{id}"),
+            label,
+            HoverHelp::tooltip(help),
+            Role::Button,
+        )
+    };
+    let discard = button("discard", "Discard", "Delete this recording permanently").on_click(
+        move |_, _, cx| {
+            recordings::take(id, cx);
+        },
+    );
+    let banner = Banner::new(kept.sentence()).flush_wrapped_actions();
+    match &kept.place {
+        Place::Session { key, opens, .. } => {
+            let banner = if *opens {
+                let key = key.clone();
+                banner.lead_action(
+                    button(
+                        "open",
+                        "Open session",
+                        "Open the session this recording belongs to",
+                    )
+                    .on_click(move |_, window, cx| open_main_tab(&key, window, cx)),
+                )
+            } else {
+                banner
+            };
+            banner.lead_action(discard).action(
+                button(
+                    "dismiss",
+                    "Dismiss",
+                    "Hide this notice and keep the recording in its session",
+                )
+                .on_click(move |_, _, cx| recordings::dismiss(id, cx)),
+            )
+        }
+        Place::Gone {
+            send_to: Some(Destination { key, title }),
+        } => {
+            let label = send_to(HostSentence::new("voice-notice-destination"), title);
+            let help = send_to(HostSentence::new("voice-notice-destination-help"), title)
+                .text(" as a voice prompt");
+            let expected = key.clone();
+            // The key is part of the button's identity: a press that began on one session's button can't end on
+            // another's.
+            banner
+                .lead_action(
+                    Button::new(
+                        format!("voice-notice-send-{key}-{id}"),
+                        label.accessible_name(),
+                        HoverHelp::sentence(help),
+                        Role::Button,
+                    )
+                    .content(
+                        div()
+                            .max_w(px(240.))
+                            .truncate()
+                            .child(label.named_by_parent()),
+                    )
+                    .on_click(move |_, window, cx| {
+                        controller::send_to_open(id, &expected, window, cx);
+                    }),
+                )
+                .action(discard)
+        }
+        Place::Gone { send_to: None } => banner
+            .lead_action(
+                button(
+                    "send",
+                    SEND_TO_OPEN,
+                    "Open a session with a running agent first",
+                )
+                .disabled(true),
+            )
+            .action(discard),
+    }
+}
+
+/// Show the session's agent, where the recording's bar is, even if the session was last left on a shell tab.
+///
+/// Another session's tabs aren't mounted until after this press. They come back on the main tab because its remembered
+/// shell tab is forgotten first, and choosing a session gives its terminal focus anyway (R-CAC7H).
+fn open_main_tab(key: &str, window: &mut Window, cx: &mut App) {
+    if local_state::selected(cx).as_deref() != Some(key) {
+        forget_shown(key, cx);
+        selection::switch_to(key, None, window, cx);
+    } else if let Some((shown, set)) = controller::shown_set(cx)
+        && shown == key
+        && !set.read(cx).shows_main()
+    {
+        let mark = Mark::take(cx);
+        set.update(cx, |set, cx| set.choose(None, &mark, window, cx));
+    }
+}
+
+/// Keeps the notices true for as long as the window lives. It lives beside the pane rather than in it, because what
+/// the pane draws is only one of the things they depend on.
+pub(crate) struct Presenter {
+    _watching: Vec<Subscription>,
+    _store: ObservingCurrent,
+    /// The tabs on screen, followed because a tab switch changes what is drawn without the pane hearing of it.
+    set: Option<(EntityId, Subscription)>,
+    /// The UI session's voice controller, whose pill takes the bar's place. A reset replaces it.
+    pill: Option<(EntityId, Subscription)>,
+    /// Several of the watched things usually change in one go.
+    pending: bool,
+}
+
+impl Presenter {
+    pub(crate) fn new(pane: &Entity<SessionPane>, cx: &mut Context<Self>) -> Self {
+        let mut watching = vec![
+            cx.observe(pane, |this, _, cx| this.schedule(cx)),
+            cx.observe_global::<local_state::LocalState>(|this, cx| this.schedule(cx)),
+        ];
+        watching.extend(recordings::observe(cx, Self::schedule));
+        Self {
+            _watching: watching,
+            _store: session::observe_current(cx, |this: &mut Self, cx| this.schedule(cx)),
+            set: None,
+            pill: None,
+            pending: false,
+        }
+    }
+
+    /// Work it out after the current update. What is on screen can only be read from the pane and its tabs, and the
+    /// change being reported may have come from the middle of theirs.
+    fn schedule(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.pending, true) {
+            return;
+        }
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = this.update(cx, |this, cx| this.refresh(cx));
+        });
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.pending = false;
+        let set = controller::shown_set(cx).map(|(_, set)| set);
+        Self::follow(&mut self.set, set, cx);
+        Self::follow(&mut self.pill, controller::current(cx), cx);
+        follow_sessions(cx);
+        notices::show_recordings(wanted(cx), cx);
+    }
+
+    /// Observe `now` in place of what `followed` observed, unless it is the same entity.
+    fn follow<T: 'static>(
+        followed: &mut Option<(EntityId, Subscription)>,
+        now: Option<Entity<T>>,
+        cx: &mut Context<Self>,
+    ) {
+        if followed.as_ref().map(|(id, _)| *id) != now.as_ref().map(Entity::entity_id) {
+            *followed = now.map(|now| {
+                (
+                    now.entity_id(),
+                    cx.observe(&now, |this, _, cx| this.schedule(cx)),
+                )
+            });
+        }
+    }
+}
+
+/// Let each recording remember what the session list says about its session while it still says something: the name the
+/// user would look for, and a proof that the session is gone, which a filter must not take back.
+fn follow_sessions(cx: &mut App) {
+    for recording in recordings::waiting(cx) {
+        let title = session::current_store(cx).and_then(|store| {
+            let store = store.read(cx);
+            let row = store.collections().get::<SessionRow>(&recording.session)?;
+            Some(row.info.title.clone())
+        });
+        // Each call notifies the presenter again, so make it only for a change.
+        match title {
+            Some(title) if title != recording.title || recording.gone => {
+                recordings::session_listed(recording.id, &title, cx);
+            }
+            None if !recording.gone && session::proven_gone(&recording.session, cx) => {
+                recordings::session_gone(recording.id, cx);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The notices the kept recordings need right now, oldest recording first.
+fn wanted(cx: &App) -> Vec<KeptRecording> {
+    let waiting = recordings::waiting(cx);
+    if waiting.is_empty() {
+        return Vec::new();
+    }
+    let on_screen = controller::shows_kept(cx);
+    waiting
+        .into_iter()
+        .filter_map(|recording| notice(recording, on_screen.as_deref(), cx))
+        .collect()
+}
+
+fn notice(recording: Waiting, on_screen: Option<&str>, cx: &App) -> Option<KeptRecording> {
+    let Waiting {
+        id,
+        session: key,
+        title,
+        reason,
+        length,
+        saved,
+        dismissed,
+        gone,
+    } = recording;
+    let place = if gone {
+        // Even if the user dismissed the notice while the session still had a bar to come back to.
+        Place::Gone {
+            send_to: controller::open_agent(cx),
+        }
+    } else {
+        // The bar counts every recording of its session, so the later ones are visible there too.
+        if dismissed || on_screen == Some(key.as_str()) {
+            return None;
+        }
+        Place::Session {
+            opens: !controller::main_tab_open(&key, cx),
+            reason: reason.line().to_owned(),
+            key,
+        }
+    };
+    Some(KeptRecording {
+        id,
+        title: (!title.is_empty()).then(|| HostText::from_host(title)),
+        length,
+        saved,
+        place,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A session's title can be empty, for the recording's own session and for the open one. Quotes around nothing, or
+    /// "the session is gone" while another one is on screen, would leave the user guessing which session is meant.
+    #[test]
+    fn a_session_without_a_title_is_described_instead() {
+        let mut kept = KeptRecording::samples()[1].clone();
+        kept.title = None;
+        assert_eq!(
+            kept.sentence().accessible_name(),
+            "The session for a voice recording (0:42) is gone. The recording is still saved on this computer."
+        );
+        kept.saved = false;
+        assert_eq!(
+            kept.sentence().accessible_name(),
+            "The session for a voice recording (0:42) is gone. The recording is not saved and will be lost if \
+             Farhelm quits."
+        );
+        let label = |title| send_to(HostSentence::new("test"), &HostText::from_host(title));
+        assert_eq!(label("").accessible_name(), "Send to the open session");
+        assert_eq!(label("docs").accessible_name(), "Send to \"docs\"");
+    }
+}

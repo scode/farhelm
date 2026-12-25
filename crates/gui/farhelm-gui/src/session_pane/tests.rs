@@ -2954,6 +2954,28 @@ mod voice {
         (cx, view, mic, agent, helm)
     }
 
+    /// What a chat view gets when it attaches to an idle agent.
+    fn ready_snapshot(
+        pending_permissions: Vec<PermissionRequest>,
+    ) -> farhelm_proto::direct_agent::DirectAgentOutput {
+        use farhelm_proto::direct_agent::{
+            DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot,
+        };
+
+        DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+            phase: DirectAgentPhase::Ready,
+            run: farhelm_proto::FailedRun::Id([7; 16]),
+            meta: Default::default(),
+            plan: Vec::new(),
+            turn: None,
+            pending_permissions,
+            pending_questions: Vec::new(),
+            queued_prompts: Vec::new(),
+            transcript: Vec::new(),
+            earlier_omitted: false,
+        })
+    }
+
     /// [`live_editor`] with uploads to look at.
     fn live_chat(
         cx: &mut TestAppContext,
@@ -2980,10 +3002,6 @@ mod voice {
         FakeHelm,
         FakeTransfers,
     ) {
-        use farhelm_proto::direct_agent::{
-            DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot,
-        };
-
         let (mut helm, connection) = started(cx);
         let mic = Rc::new(Mic::default());
         let stream = Rc::new(RefCell::new(None));
@@ -3015,18 +3033,7 @@ mod voice {
         let (main, cx) = test_support::open_view(cx, MainView::new);
         let mut agent = stream.borrow_mut().take().unwrap();
         agent.attach();
-        agent.output(DirectAgentOutput::Snapshot(DirectAgentSnapshot {
-            phase: DirectAgentPhase::Ready,
-            run: farhelm_proto::FailedRun::Id([7; 16]),
-            meta: Default::default(),
-            plan: Vec::new(),
-            turn: None,
-            pending_permissions,
-            pending_questions: Vec::new(),
-            queued_prompts: Vec::new(),
-            transcript: Vec::new(),
-            earlier_omitted: false,
-        }));
+        agent.output(ready_snapshot(pending_permissions));
         agent.replay_complete();
         settle(cx);
         let view = cx.update(|_, cx| {
@@ -3128,9 +3135,11 @@ mod voice {
     }
 
     /// Another host suspending leaves the recording alone. The target
-    /// suspending must stop capture even before the terminal disconnects.
+    /// suspending must stop capture even before the terminal disconnects, and
+    /// keep what was said. The recording has to stay within reach when the
+    /// unavailable card replaces the agent and its bar.
     #[gpui::test]
-    fn voice_suspension_discards_recording(cx: &mut TestAppContext) {
+    fn voice_suspension_keeps_recording(cx: &mut TestAppContext) {
         let (mut fleet, mic, mut transfers) = live(cx);
         assert!(fleet.cx.update(controller::press));
         assert_eq!(fleet.helm.recording_host(), Some(2));
@@ -3145,17 +3154,498 @@ mod voice {
             controller::Phase::Listening { .. }
         )));
         assert_eq!(fleet.helm.recording_host(), Some(2));
+        say(&mut fleet, &mic, 0, vec![1, 2]);
         suspend(&mut fleet, 2);
         assert!(mic.starts.borrow()[0].events.is_closed());
-        assert_eq!(fleet.helm.recording_host(), None);
-        assert!(transfers.take().is_empty());
-        assert!(
-            fleet
-                .cx
-                .update(|_, cx| notices::posted(cx).iter().any(|notice| notice
-                    .text()
-                    .contains("Recording discarded because the host was suspended")))
+        assert_kept(
+            &mut fleet,
+            "Recording stopped because the host was suspended.",
         );
+        assert_eq!(kept_notices(fleet.cx), [""; 0]);
+
+        fleet.helm.push(change(
+            listing_meta(&["a", "b"], 2, false),
+            &[session("a").title("fix login").stale()],
+            &[],
+        ));
+        settle(fleet.cx);
+        assert!(test_support::label(fleet.cx, "voice-kept-status").is_none());
+        assert_eq!(
+            kept_notices(fleet.cx),
+            [
+                "Voice recording for \"fix login\" (0:00) is not saved and will be lost if \
+                 Farhelm quits. Recording stopped because the host was suspended."
+            ]
+        );
+        // The session is open already. Opening it can't bring the bar back.
+        assert_eq!(notice_buttons(fleet.cx), ["discard", "dismiss"]);
+        assert!(transfers.take().is_empty());
+    }
+
+    /// Hand over audio as the recorder does, about every 100 ms.
+    fn say(fleet: &mut Fleet<'_>, mic: &Mic, index: usize, samples: Vec<i16>) {
+        mic.starts.borrow()[index]
+            .events
+            .try_send(VoiceEvent::Samples(samples))
+            .unwrap();
+        settle(fleet.cx);
+    }
+
+    /// What the window notices about kept recordings say.
+    fn kept_notices(cx: &mut VisualTestContext) -> Vec<String> {
+        cx.update(|_, cx| notices::posted(cx))
+            .iter()
+            .filter(|notice| matches!(notice, Notice::KeptRecording(_)))
+            .map(|notice| plain(&notice.text()))
+            .collect()
+    }
+
+    /// Text without the marks that isolate a host's words from the app's.
+    fn plain(text: &str) -> String {
+        text.replace(['\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}'], "")
+    }
+
+    /// The kept-recording notices' buttons, in the order drawn, by action.
+    fn notice_buttons(cx: &mut VisualTestContext) -> Vec<String> {
+        frame(cx)
+            .iter()
+            .filter_map(|node| {
+                let id = node.element_id.as_deref()?.strip_prefix("voice-notice-")?;
+                (node.role == Some(gpui::Role::Button))
+                    .then(|| id.split('-').next().unwrap_or_default().to_owned())
+            })
+            .collect()
+    }
+
+    /// Press the notice's button for `action`. Its full ID also names the recording.
+    #[track_caller]
+    fn press_notice(cx: &mut VisualTestContext, action: &str) {
+        let prefix = format!("voice-notice-{action}-");
+        let at = frame(cx)
+            .iter()
+            .find(|node| {
+                node.element_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with(&prefix))
+            })
+            .unwrap_or_else(|| panic!("no {action} button on a notice"))
+            .bounds
+            .center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        settle(cx);
+    }
+
+    /// The bytes of the one upload since the last look, and the session it went to.
+    #[track_caller]
+    fn one_upload(transfers: &mut FakeTransfers) -> (String, Vec<u8>) {
+        let sent = transfers.take();
+        let [
+            FakeTransfer::Upload {
+                session,
+                source: UploadSource::Bytes(bytes),
+                ..
+            },
+        ] = sent.as_slice()
+        else {
+            panic!("expected one recording upload, got {sent:?}");
+        };
+        (session.clone(), bytes.to_vec())
+    }
+
+    /// The finding this behavior exists for: an agent that ends while the user
+    /// talks used to take their speech along. The microphone has to close, since
+    /// there is nobody to listen, but the words can go to the restarted agent.
+    /// Nothing sends them by itself when it comes back.
+    #[gpui::test]
+    fn voice_agent_exit_keeps_the_speech_for_a_restart(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        listen(&mut fleet, &mic, 0);
+        say(&mut fleet, &mic, 0, vec![1, 2]);
+        fleet.opened.borrow_mut()[0].0.output(ended_by_signal(15));
+        settle(fleet.cx);
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        assert_kept(&mut fleet, "Recording stopped because the agent ended.");
+        assert_eq!(
+            hover_help(fleet.cx, "voice-kept-send").as_deref(),
+            Some("Restart the agent first")
+        );
+        click(fleet.cx, "voice-kept-send");
+        settle(fleet.cx);
+        assert!(transfers.take().is_empty());
+
+        fleet.restart_happens_to(0);
+        fleet.go_live(0);
+        assert_kept(&mut fleet, "Recording stopped because the agent ended.");
+        assert!(transfers.take().is_empty());
+        click(fleet.cx, "voice-kept-send");
+        settle(fleet.cx);
+        assert_eq!(
+            one_upload(&mut transfers),
+            ("a".to_owned(), voice::wav(&[1, 2]))
+        );
+    }
+
+    /// A card replaces the terminal once the session list knows that the agent
+    /// is gone. The recording's bar goes with the terminal, so a notice has to
+    /// take over until a Restart brings a new one.
+    #[gpui::test]
+    fn voice_recovery_card_leaves_a_notice(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        listen(&mut fleet, &mic, 0);
+        say(&mut fleet, &mic, 0, vec![1, 2]);
+        fleet.helm.push(change(
+            listing_meta(&["a", "b"], 2, false),
+            &[session("a").status(serde_json::json!({"state": "interrupted"}))],
+            &[],
+        ));
+        settle(fleet.cx);
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        assert_eq!(fleet.helm.recording_host(), None);
+        let notices = kept_notices(fleet.cx);
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].ends_with("Recording stopped because the agent ended."));
+        assert_eq!(notice_buttons(fleet.cx), ["discard", "dismiss"]);
+
+        fleet.helm.push(change(
+            listing_meta(&["a", "b"], 2, false),
+            &[session("a")],
+            &[],
+        ));
+        settle(fleet.cx);
+        fleet.go_live(1);
+        assert_kept(&mut fleet, "Recording stopped because the agent ended.");
+        assert_eq!(kept_notices(fleet.cx), [""; 0]);
+        assert!(transfers.take().is_empty());
+        click(fleet.cx, "voice-kept-send");
+        settle(fleet.cx);
+        assert_eq!(
+            one_upload(&mut transfers),
+            ("a".to_owned(), voice::wav(&[1, 2]))
+        );
+    }
+
+    /// The chat view hears of its agent's end in the conversation, not from a
+    /// terminal. The speech must survive there too, for the agent's next run.
+    #[gpui::test]
+    fn voice_chat_agent_exit_keeps_the_speech_for_a_restart(cx: &mut TestAppContext) {
+        use farhelm_proto::direct_agent::{DirectAgentOutput, NoticeKind, RESTART_SEPARATOR};
+
+        let (cx, _view, mic, mut agent, _helm, mut transfers) = live_chat(cx);
+        assert!(cx.update(controller::press));
+        cx.update(controller::release);
+        for event in [VoiceEvent::Ready, VoiceEvent::Samples(vec![1, 2])] {
+            mic.starts.borrow()[0].events.try_send(event).unwrap();
+        }
+        settle(cx);
+        agent.output(DirectAgentOutput::Exited {
+            code: Some(1),
+            signal: None,
+        });
+        settle(cx);
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        let words = test_support::label(cx, "voice-kept-status").unwrap();
+        assert!(
+            words.starts_with("Recording stopped because the agent ended."),
+            "{words}"
+        );
+        assert_eq!(
+            hover_help(cx, "voice-kept-send").as_deref(),
+            Some("Restart the agent first")
+        );
+
+        // A Restart carries the conversation on below this notice, which is
+        // what tells the view that the exit above belongs to an earlier run.
+        agent.output(DirectAgentOutput::Notice {
+            kind: NoticeKind::Info,
+            text: RESTART_SEPARATOR.into(),
+        });
+        settle(cx);
+        assert!(transfers.take().is_empty());
+        click(cx, "voice-kept-send");
+        settle(cx);
+        assert_eq!(
+            one_upload(&mut transfers),
+            ("a".to_owned(), voice::wav(&[1, 2]))
+        );
+    }
+
+    /// Looking at another session while talking used to throw the speech away.
+    /// It stays with the session it was meant for. The notice says where it is
+    /// and leads back, even if the user dismissed an earlier one.
+    #[gpui::test]
+    fn voice_switching_sessions_keeps_the_speech_where_it_belongs(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        let _folder = save_recordings(fleet.cx);
+        listen(&mut fleet, &mic, 0);
+        say(&mut fleet, &mic, 0, vec![1, 2]);
+        click(fleet.cx, "session-row-b");
+        settle(fleet.cx);
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        assert_eq!(fleet.helm.recording_host(), None);
+        fleet.go_live(1);
+        assert!(test_support::label(fleet.cx, "voice-kept-status").is_none());
+        let title = fleet
+            .cx
+            .update(|_, cx| recordings::waiting(cx)[0].title.clone());
+        assert_eq!(
+            kept_notices(fleet.cx),
+            [format!(
+                "Voice recording for \"{title}\" (0:00) is saved on this computer. \
+                 Recording stopped when you switched away."
+            )]
+        );
+        assert_eq!(notice_buttons(fleet.cx), ["open", "discard", "dismiss"]);
+
+        // Dismiss only hides the notice. The recording is still there.
+        press_notice(fleet.cx, "dismiss");
+        assert_eq!(kept_notices(fleet.cx), [""; 0]);
+        click(fleet.cx, "session-row-a");
+        settle(fleet.cx);
+        fleet.go_live(2);
+        assert_kept(&mut fleet, "Recording stopped when you switched away.");
+
+        // Continuing and stopping again is a new stop, with a new notice.
+        click(fleet.cx, "voice-continue");
+        ready(&mut fleet, &mic, 1);
+        say(&mut fleet, &mic, 1, vec![3]);
+        click(fleet.cx, "session-row-b");
+        settle(fleet.cx);
+        fleet.go_live(3);
+        press_notice(fleet.cx, "open");
+        assert_eq!(fleet.selected().as_deref(), Some("a"));
+        fleet.go_live(4);
+        assert_kept(&mut fleet, "Recording stopped when you switched away.");
+        assert_eq!(kept_notices(fleet.cx), [""; 0]);
+        assert!(transfers.take().is_empty());
+        click(fleet.cx, "voice-kept-send");
+        settle(fleet.cx);
+        assert_eq!(
+            one_upload(&mut transfers),
+            ("a".to_owned(), voice::wav(&[1, 2, 3]))
+        );
+    }
+
+    /// Without audio there is nothing to keep, and leaving is no news to the
+    /// user who just did it.
+    #[gpui::test]
+    fn voice_switching_before_any_audio_keeps_nothing(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        hands_free_opening(&mut fleet);
+        click(fleet.cx, "session-row-b");
+        settle(fleet.cx);
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        assert_eq!(fleet.helm.recording_host(), None);
+        assert!(
+            fleet.cx.update(
+                |_, cx| recordings::waiting(cx).is_empty() && notices::posted(cx).is_empty()
+            )
+        );
+    }
+
+    /// A shell tab hides the agent. The microphone may not go on listening
+    /// behind it, and the notice leads back to the tab that has the bar.
+    #[gpui::test]
+    fn voice_switching_tabs_keeps_the_speech(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        fleet.helm.push(change(
+            listing_meta(&["a", "b"], 2, false),
+            &[session("a").tabs(1)],
+            &[],
+        ));
+        settle(fleet.cx);
+        listen(&mut fleet, &mic, 0);
+        say(&mut fleet, &mic, 0, vec![1]);
+        click(fleet.cx, "session-terminal-tab-tab-0");
+        settle(fleet.cx);
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        assert_eq!(fleet.helm.recording_host(), None);
+        let notices = kept_notices(fleet.cx);
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].ends_with("Recording stopped when you switched away."));
+        assert_eq!(notice_buttons(fleet.cx), ["open", "discard", "dismiss"]);
+        press_notice(fleet.cx, "open");
+        assert_kept(&mut fleet, "Recording stopped when you switched away.");
+        assert_eq!(kept_notices(fleet.cx), [""; 0]);
+
+        // From another session too, where opening this one would normally bring back the shell.
+        click(fleet.cx, "session-terminal-tab-tab-0");
+        settle(fleet.cx);
+        click(fleet.cx, "session-row-b");
+        settle(fleet.cx);
+        press_notice(fleet.cx, "open");
+        assert!(fleet.cx.update(|_, cx| controller::main_tab_open("a", cx)));
+        assert!(transfers.take().is_empty());
+    }
+
+    /// The release of a held key can go to another app and never arrive here,
+    /// so a hold has to end with the window's focus. This goes through the real
+    /// activation event: calling the controller would pass without the observer.
+    #[gpui::test]
+    fn voice_leaving_the_window_during_a_hold_keeps_the_speech(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        fleet.cx.simulate_event(option(61, true));
+        ready(&mut fleet, &mic, 0);
+        say(&mut fleet, &mic, 0, vec![1, 2]);
+        fleet.cx.deactivate_window();
+        settle(fleet.cx);
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        assert_kept(&mut fleet, "Recording stopped when you left Farhelm.");
+        fleet.cx.simulate_event(option(61, false));
+        settle(fleet.cx);
+        assert!(transfers.take().is_empty());
+        assert_eq!(kept(&mut fleet).unwrap().length, recordings::length(2));
+    }
+
+    /// Losing the helm rebuilds the window, terminals and all. The recording is
+    /// offered again in the rebuilt one, and the reconnect sends nothing.
+    #[gpui::test]
+    fn voice_recording_survives_a_rebuilt_window(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        listen(&mut fleet, &mic, 0);
+        say(&mut fleet, &mic, 0, vec![1, 2]);
+        fleet.helm.break_channel();
+        settle(fleet.cx);
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        fleet.helm.connect(a_and_b());
+        settle(fleet.cx);
+        fleet.go_live(1);
+        assert_kept(
+            &mut fleet,
+            "Recording stopped because the session disconnected.",
+        );
+        assert!(transfers.take().is_empty());
+    }
+
+    /// The stream can break first, and the suspension that explains it follow.
+    /// The recording's reason has to catch up, but a notice the user has
+    /// dismissed stays away.
+    #[gpui::test]
+    fn voice_a_late_suspension_corrects_the_kept_reason(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        listen(&mut fleet, &mic, 0);
+        say(&mut fleet, &mic, 0, vec![1]);
+        fleet.helm.push(change(
+            listing_meta(&["a", "b"], 2, false),
+            &[session("a").stale()],
+            &[],
+        ));
+        settle(fleet.cx);
+        let notices = kept_notices(fleet.cx);
+        assert!(notices[0].ends_with("because the session disconnected."));
+        press_notice(fleet.cx, "dismiss");
+        suspend(&mut fleet, 2);
+        assert_eq!(kept(&mut fleet).unwrap().reason, Stopped::Suspended);
+        assert!(fleet.cx.update(|_, cx| notices::posted(cx)).is_empty());
+    }
+
+    /// Once its session is deleted, nothing but the notice can reach the
+    /// recording. It comes back even after a Dismiss, has none itself, and
+    /// offers the session on screen by name. The prompt goes there and nowhere
+    /// else, once.
+    #[gpui::test]
+    fn voice_recording_of_a_deleted_session_goes_to_the_open_one(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        let folder = save_recordings(fleet.cx);
+        listen(&mut fleet, &mic, 0);
+        say(&mut fleet, &mic, 0, vec![1, 2]);
+        click(fleet.cx, "session-row-b");
+        settle(fleet.cx);
+        fleet.go_live(1);
+        press_notice(fleet.cx, "dismiss");
+        assert_eq!(kept_notices(fleet.cx), [""; 0]);
+        // Renamed since the user spoke.
+        fleet.helm.push(change(
+            listing_meta(&["a", "b"], 2, false),
+            &[session("a").title("fix login")],
+            &[],
+        ));
+        settle(fleet.cx);
+        let docs = || session("b").title("docs cleanup").tabs(1);
+        fleet
+            .helm
+            .push(change(listing_meta(&["b"], 1, false), &[docs()], &["a"]));
+        settle(fleet.cx);
+        // A filter afterwards proves nothing, but it doesn't bring the session back either.
+        for listed in [listing_meta(&["b"], 1, false), filtered(&["b"], 1, 1)] {
+            fleet.helm.push(change(listed, &[docs()], &[]));
+            settle(fleet.cx);
+            assert_eq!(
+                kept_notices(fleet.cx),
+                [
+                    "The session \"fix login\" is gone. Its voice recording (0:00) is still saved \
+                     on this computer."
+                ]
+            );
+            assert_eq!(notice_buttons(fleet.cx), ["send", "discard"]);
+        }
+        let label = frame(fleet.cx)
+            .iter()
+            .find(|node| {
+                node.element_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with("voice-notice-send-"))
+            })
+            .and_then(|node| test_support::spoken(node).map(plain));
+        assert_eq!(label.as_deref(), Some("Send to \"docs cleanup\""));
+        // A press meant for another session than the open one does nothing.
+        fleet.cx.update(|window, cx| {
+            let id = recordings::waiting(cx)[0].id;
+            controller::send_to_open(id, "c", window, cx);
+        });
+        settle(fleet.cx);
+        assert_eq!(kept_notices(fleet.cx).len(), 1);
+        assert!(transfers.take().is_empty());
+        // The prompt goes to the agent, so Send leaves the shell tab for it.
+        click(fleet.cx, "session-terminal-tab-tab-0");
+        settle(fleet.cx);
+        press_notice(fleet.cx, "send");
+        assert!(fleet.cx.update(|_, cx| controller::main_tab_open("b", cx)));
+        assert_eq!(
+            one_upload(&mut transfers),
+            ("b".to_owned(), voice::wav(&[1, 2]))
+        );
+        assert_eq!(kept_notices(fleet.cx), [""; 0]);
+        assert_eq!(saved_files(&folder), 0);
+    }
+
+    /// With no agent to send to, the notice still has to say how to get one, and
+    /// Discard still has to work.
+    #[gpui::test]
+    fn voice_recording_without_any_session_waits_for_one(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        listen(&mut fleet, &mic, 0);
+        say(&mut fleet, &mic, 0, vec![1, 2]);
+        fleet
+            .helm
+            .push(change(listing_meta(&[], 0, false), &[], &["a", "b"]));
+        settle(fleet.cx);
+        assert_eq!(fleet.selected(), None);
+        assert_eq!(notice_buttons(fleet.cx), ["send", "discard"]);
+        press_notice(fleet.cx, "send");
+        assert!(transfers.take().is_empty());
+        assert_eq!(kept_notices(fleet.cx).len(), 1);
+        press_notice(fleet.cx, "discard");
+        assert_eq!(kept_notices(fleet.cx), [""; 0]);
+        assert!(fleet.cx.update(|_, cx| recordings::waiting(cx).is_empty()));
+    }
+
+    /// A list that is filtered or cut doesn't prove that a session is gone.
+    /// Calling it gone would offer the speech to the wrong agent.
+    #[gpui::test]
+    fn voice_recording_of_a_hidden_session_still_belongs_to_it(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        listen(&mut fleet, &mic, 0);
+        say(&mut fleet, &mic, 0, vec![1]);
+        click(fleet.cx, "session-row-b");
+        settle(fleet.cx);
+        for hidden in [filtered(&["b"], 2, 1), listing_meta(&["b"], 2, true)] {
+            fleet.helm.push(change(hidden, &[], &["a"]));
+            settle(fleet.cx);
+            let notices = kept_notices(fleet.cx);
+            assert_eq!(notices.len(), 1);
+            assert!(notices[0].starts_with("Voice recording for"), "{notices:?}");
+            assert_eq!(notice_buttons(fleet.cx), ["open", "discard", "dismiss"]);
+        }
     }
 
     /// A stream failure alone tells us nothing about suspension. Discard
@@ -4562,7 +5052,8 @@ mod voice {
     }
 
     /// Dictating again while a recording waits starts a second one. Neither
-    /// may end up in the other, and the older one is dealt with first.
+    /// may end up in the other, and the older one is dealt with first. The new
+    /// recording's pill takes the bar's place, so a notice stands in for it.
     #[gpui::test]
     fn voice_new_dictation_leaves_a_kept_recording_alone(cx: &mut TestAppContext) {
         let (mut fleet, mic, mut transfers) = live(cx);
@@ -4572,8 +5063,17 @@ mod voice {
         lose_the_microphone(&mut fleet, &mic, 0);
         let first = kept(&mut fleet).unwrap().id;
         test_support::advance(fleet.cx, Duration::from_secs(1));
-        lose_the_microphone(&mut fleet, &mic, 1);
-        assert_eq!(mic.starts.borrow()[1].remaining, MAX_SAMPLES);
+        assert_eq!(kept_notices(fleet.cx), [""; 0]);
+        listen(&mut fleet, &mic, 1);
+        assert_eq!(kept_notices(fleet.cx).len(), 1);
+        // Its session is already open, so there is nothing to open.
+        assert_eq!(notice_buttons(fleet.cx), ["discard", "dismiss"]);
+        fleet.cx.update(|_, cx| controller::cancel(cx));
+        settle(fleet.cx);
+        assert_eq!(kept_notices(fleet.cx), [""; 0]);
+        lose_the_microphone(&mut fleet, &mic, 2);
+        assert_eq!(kept_notices(fleet.cx), [""; 0]);
+        assert_eq!(mic.starts.borrow()[2].remaining, MAX_SAMPLES);
         let words = test_support::label(fleet.cx, "voice-kept-status").unwrap();
         assert!(words.contains("1 of 2 recordings"), "{words}");
         assert_eq!(kept(&mut fleet).unwrap().id, first);

@@ -14,7 +14,7 @@ use crate::focus::Mark;
 use crate::host_text::{self, HostSentence, HostText};
 use crate::hosts::identity::host_mark;
 use crate::layers::{self, Anchor, Popover};
-use crate::notices::{InterruptedUploads, Notice};
+use crate::notices::{InterruptedUploads, KeptRecording, Notice};
 use crate::prompt::{self, Answer, Question};
 use crate::theme;
 use crate::ticker;
@@ -1053,6 +1053,20 @@ pub(super) fn interrupted_upload_notices(
                 "trace.json",
             ],
         ))
+        .into_any_element()
+}
+
+/// These banners have up to three buttons, and one of them names a session. Pin that a long name is cut short instead
+/// of pushing Discard away, and that a recording nothing can take yet still offers it.
+pub(super) fn kept_recording_notices(_: &SceneState, _: &mut Window, _: &mut App) -> AnyElement {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .children(
+            KeptRecording::samples()
+                .map(|kept| crate::main_view::banner(Notice::KeptRecording(Rc::new(kept)))),
+        )
         .into_any_element()
 }
 

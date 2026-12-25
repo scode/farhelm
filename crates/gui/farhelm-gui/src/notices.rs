@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use gpui::{App, AppContext as _, Entity, Global, SharedString};
 
 use crate::host_text::{HostSentence, HostText};
+pub use crate::voice::notice::KeptRecording;
 
 /// Everything the notice center can show. Exhaustive, so adding a notice makes every surface decide about it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -51,9 +52,12 @@ pub enum Notice {
     InterruptedUpload(Rc<InterruptedUploads>),
     /// The helm refused an explicit Don't show again after the highlights dialog closed.
     UpgradeHighlightsOptOutFailed,
-    /// Picker errors, unconfirmed microphone shutdown and the reason
-    /// a recording was discarded can outlive the recording. The text
-    /// identifies the notice to withdraw when the host confirms a
+    /// A dictated recording that waits where the user can't see it. `voice::notice` decides which ones do and
+    /// [`show_recordings`] posts, updates and withdraws them together, so nothing posts one by itself.
+    KeptRecording(Rc<KeptRecording>),
+    /// Picker errors, unconfirmed microphone shutdown and the reason a
+    /// recording ended before any audio arrived can outlive the recording.
+    /// The text identifies the notice to withdraw when the host confirms a
     /// suspension after the session disconnected.
     VoiceInputFailed(SharedString),
 }
@@ -96,6 +100,7 @@ impl Notice {
                     .into()
             }
             Notice::InterruptedUpload(upload) => upload.sentence().accessible_name(),
+            Notice::KeptRecording(kept) => kept.sentence().accessible_name(),
             Notice::VoiceInputFailed(message) => message.clone(),
             Notice::UpgradeHighlightsOptOutFailed => {
                 "Couldn't turn off What's new popups. Try again under Settings → App.".into()
@@ -209,6 +214,43 @@ pub fn withdraw(notice: Notice, cx: &mut App) {
             }
         });
     }
+}
+
+/// Show a notice for exactly these recordings, `wanted` being in the order to post new ones. One that is already
+/// showing changes in place. It keeps its position and doesn't count as a new post, so a change of its text or
+/// buttons never scrolls the banners away from what the user is reading.
+pub(crate) fn show_recordings(wanted: Vec<KeptRecording>, cx: &mut App) {
+    let Some(notices) = entity(cx) else {
+        return;
+    };
+    notices.update(cx, |notices, cx| {
+        let mut wanted = wanted;
+        let mut changed = false;
+        notices.posted.retain_mut(|(_, notice)| {
+            let Notice::KeptRecording(shown) = notice else {
+                return true;
+            };
+            let Some(index) = wanted.iter().position(|next| next.id == shown.id) else {
+                changed = true;
+                return false;
+            };
+            let next = wanted.remove(index);
+            if **shown != next {
+                *shown = Rc::new(next);
+                changed = true;
+            }
+            true
+        });
+        for new in wanted {
+            notices.post_sequence += 1;
+            let notice = Notice::KeptRecording(Rc::new(new));
+            notices.posted.push((notices.post_sequence, notice));
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
+    });
 }
 
 /// What is showing now, oldest first.

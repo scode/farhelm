@@ -222,6 +222,11 @@ mod saved {
             ("null", Stopped::Closed),
             (r#"{"why":"not_ready"}"#, Stopped::NotReady),
             (r#"{"why":"closed"}"#, Stopped::Closed),
+            (r#"{"why":"switched"}"#, Stopped::Switched),
+            (r#"{"why":"left"}"#, Stopped::Left),
+            (r#"{"why":"agent_ended"}"#, Stopped::AgentEnded),
+            (r#"{"why":"disconnected"}"#, Stopped::Disconnected),
+            (r#"{"why":"suspended"}"#, Stopped::Suspended),
             (
                 r#"{"why":"microphone","detail":"Unplugged."}"#,
                 Stopped::Microphone("Unplugged.".into()),
@@ -245,6 +250,11 @@ mod saved {
             description.stopped = Some(expected);
             assert_eq!(found.description, description);
         }
+        let gone: Description = serde_json::from_str(
+            r#"{"version":1,"session":"0b0c:7","title":"","preamble":"","started_at":3,"stopped":null,"gone":true}"#,
+        )
+        .unwrap();
+        assert!(gone.gone);
     }
 
     /// A crash can stop a write halfway through a sample. Reading drops the

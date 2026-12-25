@@ -289,6 +289,7 @@ use crate::host_text::HostText;
 use crate::layers::{self, Anchor, LayerId, Popover};
 use crate::render_count;
 use crate::session::{self, UiSession};
+use crate::voice::files::Stopped;
 use crate::{theme, ticker};
 #[cfg(test)]
 use farhelm_helm_client::terminal::{ReconnectPhase, TerminalLadder};
@@ -678,7 +679,7 @@ impl AttachedTerminal {
             // Selection writes notify only on an actual switch. A view can still be alive when the selection
             // has already moved on, e.g. while the last frame still holds it.
             _selection: cx.observe_global::<crate::local_state::LocalState>(|owner, cx| {
-                owner.leave_voice_target(cx);
+                owner.leave_voice_target(Stopped::Switched, cx);
             }),
             hold: None,
             metrics,
@@ -785,7 +786,7 @@ impl AttachedTerminal {
             return;
         }
         if inert {
-            self.leave_voice_target(cx);
+            self.leave_voice_target(Stopped::Disconnected, cx);
             self.select = None;
             self.link_press = None;
             self.refusal_target = None;
@@ -1162,7 +1163,7 @@ impl AttachedTerminal {
                 .state
                 .is_some_and(|state| state.exit.is_some())
             {
-                self.leave_voice_target(cx);
+                self.leave_voice_target(Stopped::AgentEnded, cx);
             }
             cx.notify();
             // Not left to the redraw: a hidden window draws no frame, and a program that starts asking for focus
@@ -1255,7 +1256,7 @@ impl AttachedTerminal {
         // An attachment going live starts a new one, because its replay rebuilds the grid from nothing.
         self.staging = None;
         self.live = false;
-        self.leave_voice_target(cx);
+        self.leave_voice_target(Stopped::Disconnected, cx);
         if let StreamState::Attached(attachment) = state {
             self.attachment = Some(attachment);
             // A new attachment's program has heard nothing from this one, so it gets the current focus state again
@@ -1337,7 +1338,7 @@ impl AttachedTerminal {
         }
         self.staging = None;
         self.live = false;
-        self.leave_voice_target(cx);
+        self.leave_voice_target(Stopped::Disconnected, cx);
         // A paste still reading the clipboard is stamped with this stream's attachment, and the next stream counts its
         // stamps from 1 again, so it could match the restart's attachment: drop it, as going inert does. Only review
         // checks this line so far; `simulate_foreign_clipboard` can now hold a test's read while the stream faults.
@@ -1781,7 +1782,7 @@ impl AttachedTerminal {
         if let Some(view) = &self.committed {
             view.read(cx).painted_grid.set(None);
         }
-        self.leave_voice_target(cx);
+        self.leave_voice_target(Stopped::Switched, cx);
     }
 
     /// Forget a primary press that hasn't been released: its link click, its selection and the drag-copy notice it may
@@ -1834,11 +1835,12 @@ impl AttachedTerminal {
         )
     }
 
-    /// A tab switch, outage or lost session ends capture and permanently disqualifies uploads already in
-    /// progress. Those still go through the ordinary landed-path or interruption notice.
-    pub(super) fn leave_voice_target(&mut self, cx: &mut Context<Self>) {
+    /// A tab switch, outage or lost session ends capture, keeping what was said with the reason `why`, and permanently
+    /// disqualifies uploads already in progress. Those still go through the ordinary landed-path or interruption
+    /// notice.
+    pub(super) fn leave_voice_target(&mut self, why: Stopped, cx: &mut Context<Self>) {
         self.voice_destination += 1;
-        crate::voice::controller::cancel_target(cx.entity_id(), cx);
+        crate::voice::controller::interrupt_target(cx.entity_id(), why, cx);
     }
 
     /// Start watching for input and dialogs that would make an automatic Enter unsafe. Call this as soon as the

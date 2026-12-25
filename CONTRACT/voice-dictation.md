@@ -29,17 +29,18 @@ connection for dictation.
   elapsed time without resizing the terminal. Expose both states to assistive technology. While a lone modifier is held
   to record, show and expose to assistive technology that pressing another key cancels the recording. Show this hint
   only during that hold. Follow the placement, controls and motion limits below, including reduced motion.
-- R-2P4J5: An open recording prevents idle auto-suspend. If the host suspends, discard the recording and say why. Cancel
-  discards it too, as does plain Escape while recording, after keyboard capture, focus-taking layers and the half-second
-  guard (also cancel any sidebar drag or Shift sweep). Losing the target, UI reset and displacement discard an open
-  recording, as does window deactivation during a hold. A failed microphone, quit and ten minutes opening any microphone
-  (including a live switch) close the microphone, release the hold (R-AM9XZ) and keep what was recorded (R-3J7J9). The
-  ten-minute limit also shows a persistent, actionable error even in an inactive window. Warn if macOS cannot confirm
-  the mic stopped.
+- R-2P4J5: An open recording prevents idle auto-suspend. Only Cancel, plain Escape while recording (after keyboard
+  capture, focus-taking layers and the half-second guard; also cancel any sidebar drag or Shift sweep) and Discard throw
+  speech away, with one exception, the cancel gesture of a held modifier (R-6VHWT). Everything else that ends a
+  recording closes the microphone, releases the hold (R-AM9XZ) and keeps what was recorded (R-3J7J9): a failed
+  microphone, a suspended host, a lost target, a UI reset, displacement, quit, window deactivation during a hold, and
+  ten minutes opening any microphone (including a live switch), which also shows a persistent, actionable error even in
+  an inactive window. Warn if macOS cannot confirm the mic stopped.
 - R-3J7J9: A recording kept after it stopped stays, across switching, quitting and crashes, until it is sent or the user
-  discards it. Continue reopens it, so whatever discards an open recording discards the earlier part too (R-2P4J5). Its
-  session shows why it stopped, its length, Send, Continue and Discard. A kept recording is never sent unasked; one that
-  is recording again still sends itself at ten minutes (R-MC1DX). It is saved privately on this computer until then.
+  discards it. Its session shows why it stopped, its length, Send, Continue and Discard. While that isn't shown, a
+  window notice names it; if the session is gone, the notice offers to send it to the open session. A kept recording is
+  never sent unasked; one that is recording again still sends itself at ten minutes (R-MC1DX). It is saved privately on
+  this computer until then.
 - R-MC1DX: Send closes the microphone and uploads an in-memory WAV as a session attachment. At ten minutes of audio send
   automatically and tell the user. Never upload empty audio.
 - R-D30DP: Type nothing for a reported Waiting status at delivery or after a switch, detach or inert state. Show the
@@ -163,16 +164,20 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hold_waits_for_pcm_
 ### R-2P4J5: Stopping, keeping and discarding
 
 Cancel, or plain Escape while recording, discards the recording without uploading and closes the microphone. For a
-continued recording that includes what was kept before. Discard throws away a kept one (R-3J7J9). Armed keyboard
-capture, open focus-taking layers and the half-second Escape guard take precedence (R-ZTWH0, R-Y35VV, R-REG31). When
-Escape discards a recording, it also cancels any sidebar drag or Shift sweep. While a recording is open, switching
-sessions or tabs, closing the target tab, UI-session reset and displacement all cancel it immediately. Losing window
-activation during a hold cancels too, since the release might go to another window. None of these touches a recording
-that is already kept.
+continued recording that includes what was kept before. Discard throws away a kept one (R-3J7J9), and the cancel gesture
+of a held modifier an open one (R-6VHWT). Armed keyboard capture, open focus-taking layers and the half-second Escape
+guard take precedence (R-ZTWH0, R-Y35VV, R-REG31). When Escape discards a recording, it also cancels any sidebar drag or
+Shift sweep.
 
-When the microphone fails or Farhelm quits, close the microphone and keep what was recorded. R-3J7J9 says what a quit
-can cost. Late permission or audio callbacks cannot revive a cancelled capture or affect a later one. If macOS cannot
-confirm that the microphone stopped, warn the user even after cancellation.
+Anything else that ends an open recording closes the microphone at once and keeps what was recorded: a failed
+microphone, switching sessions or tabs, an agent that ends, a lost connection, UI-session reset, displacement and Quit.
+So does losing window activation during a hold, since the release might go to another window. A hands-free recording
+continues then. An interruption after Send, while the recorder still delivers its last audio, keeps the recording too.
+Stopping a working microphone this way can cost about the last tenth of a second. R-3J7J9 says what a quit can cost. If
+nothing was heard yet, there is nothing to keep. None of these touches a recording that is already kept.
+
+Late permission or audio callbacks cannot revive a stopped capture or affect a later one. If macOS cannot confirm that
+the microphone stopped, warn the user even after cancellation.
 
 Each attempt to open a microphone, including a live switch, has ten minutes to get the first nonempty buffer. Time spent
 waiting for macOS permission counts. If it times out, stop immediately, keep the earlier audio and release the hold
@@ -182,8 +187,10 @@ wait uses up none of the ten minutes of audio (R-MC1DX).
 The desktop app tells the helm to keep the target's sandbox awake while opening the microphone or listening. Ending,
 keeping or cancelling the recording, disconnecting from the helm or quitting releases the hold and restarts the full
 idle interval (R-AM9XZ). This only prevents idle auto-suspend. If the target host suspends during recording, including
-by the user's own Suspend or outside Farhelm, stop immediately and show a notice saying the recording was discarded
-because the host was suspended.
+by the user's own Suspend or outside Farhelm, stop immediately, keep the recording and give the suspension as its
+reason. The connection can break before the helm reports the suspension. Say at once that the session disconnected, and
+correct the reason if the suspension is confirmed during that outage while the session is still open and the window
+hasn't been rebuilt. If nothing was heard yet, show a window notice with the reason instead.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::voice_recording_blocks_idle_until_stop_or_disconnect,
@@ -191,6 +198,14 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_cancels_a_si
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancellation_drops_pending_streams,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_opening_times_out_in_an_inactive_window,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_lost_microphone_keeps_the_audio_to_send,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_agent_exit_keeps_the_speech_for_a_restart,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_chat_agent_exit_keeps_the_speech_for_a_restart,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_suspension_keeps_recording,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_late_suspension_corrects_the_kept_reason,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_switching_sessions_keeps_the_speech_where_it_belongs,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_switching_tabs_keeps_the_speech,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_leaving_the_window_during_a_hold_keeps_the_speech,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_recording_survives_a_rebuilt_window,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_live_switch_opening_times_out,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_listening_outlasts_the_opening_deadline,
 test:crates/gui/farhelm-gui/src/voice/tests.rs::shutdown_warning_outlives_cancelled_capture,
@@ -198,22 +213,30 @@ test:crates/gui/farhelm-gui/src/bootstrap.rs::quit_stops_recording_before_host_c
 
 ### R-3J7J9: Keeping a recording
 
-A microphone that fails, disconnects or doesn't open in time leaves a kept recording if anything was heard before
-(R-PPJJJ, R-2P4J5). So does quitting or a crash while recording. The next start offers it and sends nothing by itself.
+Whatever ends a recording other than Send or the user throwing it away leaves a kept one if anything was heard before
+(R-PPJJJ, R-2P4J5). After quitting or a crash the next start offers it and sends nothing by itself.
 
 Show it on its session's main surface where the recording status goes (R-EF4P7), without taking focus. Say why it was
 kept, how long it is and that it is saved on this computer. Offer Discard, a microphone choice, Continue and Send. Only
 Discard deletes it. Escape leaves it alone, since the user is not dictating (R-Y35VV). A session can have several. Show
 the oldest first, with how many there are. A new dictation starts another one.
 
-Once Continue or a microphone choice reopens it, it is an open recording again, and what discards one (R-2P4J5) discards
-all of it. While a card stands in for the session's surface, or once the session is deleted, nothing shows a kept
-recording (known gap).
-
 Send and Continue need a running agent on a connected host. Until then disable them and say what to do. Continue adds to
 the same recording within its ten minutes. Choosing a microphone continues it too, but only if a microphone problem
 stopped it (R-PPJJJ). Otherwise only Continue opens a microphone. At the limit there is nothing left to add, so offer
 neither Continue nor the microphone choice.
+
+While another session or tab is open, a card stands in for the agent, or the recording indicator (R-EF4P7) or a message
+about recording has its place, that status isn't shown. A window notice then names the session and gives the length and
+the reason, with Open session, Discard and Dismiss. Open session shows the session's main tab. Leave it out when that is
+already open, as behind an unavailable card. Dismiss discards nothing. It hides the notice until the recording stops
+again or Farhelm restarts.
+
+If the session is gone, nothing else can show the recording. The notice says so, comes back even after a Dismiss, and
+can't be dismissed. It offers Discard and to send the recording to the open session, by name. With no running agent
+open, disable that and say what to do. Send only to the session named on the button. A session is gone only when a
+complete, unfiltered list lacks it (R-YAEY1, R-CTQCG). Remember that: a list that is filtered later proves nothing, but
+it doesn't bring the session back.
 
 Keep the copy private to the user, without an expiry or a total limit. An automatic limit would throw speech away.
 Quitting or a crash may lose about the last second, and a power loss more (accepted). If the disk can't take the
@@ -228,6 +251,12 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_press_on_one_reco
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_kept_audio_waits_without_a_limit,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_kept_buttons_wait_for_the_connection,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_start_offers_what_a_crash_cut_off,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_switching_sessions_keeps_the_speech_where_it_belongs,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_recovery_card_leaves_a_notice,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_set_returns_on_the_main_tab_once_its_choice_is_forgotten,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_recording_of_a_deleted_session_goes_to_the_open_one,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_recording_without_any_session_waits_for_one,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_recording_of_a_hidden_session_still_belongs_to_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_form_opens_beside_a_kept_recording,
 test:crates/gui/farhelm-gui/src/voice/tests.rs::a_refused_write_keeps_the_recording_in_memory, review
 

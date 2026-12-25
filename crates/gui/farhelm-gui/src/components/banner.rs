@@ -19,7 +19,7 @@ use crate::theme::{self, metrics};
 #[derive(IntoElement)]
 pub struct Banner {
     content: AnyElement,
-    lead: Option<Button>,
+    leads: Vec<Button>,
     action: Option<Button>,
     flush_wrapped_actions: bool,
 }
@@ -29,7 +29,7 @@ impl Banner {
     pub fn new(content: impl IntoElement) -> Self {
         Banner {
             content: content.into_any_element(),
-            lead: None,
+            leads: Vec::new(),
             action: None,
             flush_wrapped_actions: false,
         }
@@ -44,8 +44,9 @@ impl Banner {
 
     /// A button before the band's [`Banner::action`], for a band that offers something besides its one action: a
     /// notice whose Dismiss follows what it offers (Open launcher). Drawn in [`Tier::OnBanner`] for the same reason.
+    /// Several keep the order they were added in.
     pub fn lead_action(mut self, button: Button) -> Self {
-        self.lead = Some(button.tier(Tier::OnBanner).help_below());
+        self.leads.push(button.tier(Tier::OnBanner).help_below());
         self
     }
 
@@ -78,7 +79,7 @@ impl RenderOnce for Banner {
             .text_color(theme::color(palette.on_fill))
             .text_size(metrics::TEXT_MD)
             .child(div().min_w_0().child(self.content))
-            .when_some(self.lead, |band, button| band.child(action(button)))
+            .children(self.leads.into_iter().map(action))
             .when_some(self.action, |band, button| band.child(action(button)))
     }
 }

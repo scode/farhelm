@@ -492,6 +492,7 @@ use crate::terminal::chrome::{self, Hold, NoticeHold, StatusLine};
 use crate::terminal::disclosure::LineLook;
 use crate::terminal::tunnels::{self, TunnelPill, Tunnels};
 use crate::terminal::{CellMetrics, TextSize, text_size};
+use crate::voice::files::Stopped;
 use crate::{local_time, render_count, theme, ticker};
 
 // ---- Words and ids -------------------------------------------------------------------------------------------------
@@ -2549,7 +2550,7 @@ impl DirectAgentView {
         // Coming back to the tab is not typing in it, so a form found waiting then may open at once.
         self.last_editor_activity = None;
         self.escape_frame.clear();
-        self.cancel_voice(cx);
+        self.interrupt_voice(Stopped::Switched, cx);
         self.cancel_gesture(cx);
         self.tables.let_go();
         self.table_wake = None;
@@ -2581,7 +2582,7 @@ impl DirectAgentView {
         // ran out underneath, or the first key would answer before the uncovered bar is shown (R-K1HWE).
         self.disarm_guards();
         if inert {
-            self.cancel_voice(cx);
+            self.interrupt_voice(Stopped::Disconnected, cx);
             self.cancel_on_start = false;
             // An inert surface takes no paste, as an inert terminal takes none: a read still in flight goes nowhere.
             self.paste = None;
@@ -3232,7 +3233,7 @@ impl DirectAgentView {
         let was_open = self.closed().is_none();
         self.transcript.apply(output);
         if was_open && self.closed().is_some() {
-            self.cancel_voice(cx);
+            self.interrupt_voice(Stopped::AgentEnded, cx);
         }
         self.release_rendered_ask();
         if let Some(retracted) = queue_update {
@@ -3687,7 +3688,7 @@ impl DirectAgentView {
     /// The stream moved to `state`. The recovery bookkeeping is the attached terminal's (`stream_changed` there).
     fn stream_changed(&mut self, state: StreamState, cx: &mut Context<Self>) {
         if self.live {
-            self.cancel_voice(cx);
+            self.interrupt_voice(Stopped::Disconnected, cx);
         }
         self.live = false;
         self.cancel_on_start = false;
@@ -3742,7 +3743,7 @@ impl DirectAgentView {
     /// error with Reconnect, as the terminal does for a message its grid model refused (R-48NJ4). The transcript stays
     /// as it was until the restart's snapshot replaces it.
     fn fail(&mut self, error: &str, cx: &mut Context<Self>) {
-        self.cancel_voice(cx);
+        self.interrupt_voice(Stopped::Disconnected, cx);
         let failed = self.recovery.is_some();
         if let Some(handle) = self.handle.take() {
             handle.close();
@@ -3800,7 +3801,7 @@ impl DirectAgentView {
             return;
         }
         self.retired = true;
-        self.cancel_voice(cx);
+        self.interrupt_voice(Stopped::Disconnected, cx);
         self.cancel_on_start = false;
         self.opener = None;
         if let Some(handle) = self.handle.take() {
@@ -5635,11 +5636,12 @@ impl DirectAgentView {
         cx.notify();
     }
 
-    /// Losing the surface cancels recording immediately. A WAV already handed to Attachments can still land,
-    /// but the resulting chip belongs to the draft even if the user gets back before the upload finishes.
-    fn cancel_voice(&mut self, cx: &mut Context<Self>) {
+    /// Losing the surface stops recording immediately and keeps what was said, with the reason `why`. A WAV already
+    /// handed to Attachments can still land, but the resulting chip belongs to the draft even if the user gets back
+    /// before the upload finishes.
+    fn interrupt_voice(&mut self, why: Stopped, cx: &mut Context<Self>) {
         self.voice_generation = self.voice_generation.wrapping_add(1);
-        crate::voice::controller::cancel_target(cx.entity_id(), cx);
+        crate::voice::controller::interrupt_target(cx.entity_id(), why, cx);
     }
 
     /// Only the editor takes the trigger. The session pane checks composition before routing it here.
