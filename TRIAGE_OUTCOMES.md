@@ -4888,24 +4888,6 @@
   R-ZF97Y. No code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
-## whats-new-over-typing-untested.md
-
-- Outcome: `fix code`
-- Assessment: After an update, Farhelm shows what is new, but not if you have already started working. If a change broke
-  that, the window could pop up over your typing and no test would notice. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. late_answer_after_prompt (whats_new/tests.rs, about 256) presses nothing and asserts
-  that the user has not moved on. The check is wired from welcome.rs:209 and :217 through whats_new.rs:33 and :82.
-  a_layer_does_not_open_once_the_user_moved_on covers only the general refusal, not this window's use of it. R-8863Y
-  promises "If the user starts working ... the app does not show the dialog over it". Paths under
-  crates/gui/farhelm-gui/src/. Bucket: `other`. `other` is right: a missing test over code that reads as correct.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Add a variant of the late-answer test that types first and expects no window. About 30 lines,
-  tests included.
-- Execution: planned in `plans/queue/tests-installer-and-app.md`
-
 ## announcement-wait-rules-contradict.md
 
 - Outcome: `fix spec`

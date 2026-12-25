@@ -2146,10 +2146,6 @@ consequences.
   title bar the Linux window draws for itself (`desktop/linux_title_bar.rs`), and `R-ZF97Y` read literally forbids its
   drag and zoom; only a migration record has the decision.
 
-- [`whats-new-over-typing-untested.md`](whats-new-over-typing-untested.md) — Test gap: both tests cited by `R-8863Y`
-  (`whats_new/tests.rs:256`) require that there was no input, so nothing checks that What's new stays closed once the
-  user types or clicks.
-
 - [`announcement-wait-rules-contradict.md`](announcement-wait-rules-contradict.md) — Spec text: `R-QKS1Y` says a ready
   announcement batch waits for another modal to close, `R-6MZVY` that it stays pending until a later start or reset; the
   code (`welcome.rs:177`) does only the latter.
