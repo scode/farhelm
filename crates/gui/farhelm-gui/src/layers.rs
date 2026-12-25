@@ -2074,26 +2074,46 @@ pub(crate) fn tab_through(window: &Window, cx: &App) -> Option<TabThrough> {
     })
 }
 
-/// Whether focus is inside the topmost dialog, a layer above it (a menu opened from inside the dialog) or the approval
-/// region: where R-XBPQ5 lets focus be while a dialog is open. `true` when no dialog is open.
-pub fn focus_is_where_dialogs_allow(window: &Window, cx: &App) -> bool {
+/// Whether the open layers let focus be on `handle` (R-XBPQ5): inside the topmost layer that keeps Tab in ([`trap`]), a
+/// layer above it (a menu opened from a dialog, a list floating over it) or the approval region. `true` for any handle
+/// while no layer keeps Tab in, and otherwise `false` for one the frame on screen does not draw there.
+///
+/// A menu and its submenus count as one, so an entered submenu leaves its parent menu's items allowed: focus may rest
+/// on the item the submenu opened from (R-714H9).
+pub(crate) fn focus_allowed_on(handle: &FocusHandle, window: &Window, cx: &App) -> bool {
     let Some(stack) = stack(window, cx) else {
         return true;
     };
     let stack = stack.read(cx);
-    let Some(top_dialog) = stack
+    let Some(mut first) = stack
         .layers
         .iter()
-        .rposition(|layer| matches!(layer.kind, Kind::Dialog(_)))
+        .rposition(|layer| layer.takes_focus && layer.traps_tab)
     else {
         return true;
     };
+    while stack.layers[first].kind.is_submenu()
+        && let Some(parent) = stack.layers[first].parent
+        && let Some(menu) = stack.layers.iter().position(|layer| layer.id == parent)
+    {
+        first = menu;
+    }
     // R-1Q5TH: approval cards "stay usable" while a dialog is open, so focus on one of their
     // controls is allowed too ([`install_approval_region`]).
-    stack.layers[top_dialog..]
+    stack.layers[first..]
         .iter()
-        .any(|layer| layer.container.contains_focused(window, cx))
-        || stack.focus_in_region(window, cx)
+        .map(|layer| &layer.container)
+        .chain(stack.region.as_ref().map(|region| &region.container))
+        .any(|container| container.contains(handle, window))
+}
+
+/// Whether focus is somewhere the open layers let it be ([`focus_allowed_on`]): always while none of them keeps Tab in,
+/// and never while one does and nothing holds focus.
+pub fn focus_is_where_layers_allow(window: &Window, cx: &App) -> bool {
+    match window.focused(cx) {
+        Some(focused) => focus_allowed_on(&focused, window, cx),
+        None => trap(window, cx).is_none(),
+    }
 }
 
 /// The container of the topmost layer that holds focus, where focus recovers to when its holder disappears inside an
@@ -2419,7 +2439,7 @@ pub fn pill_shown(id: PillId, window: &Window, cx: &App) -> bool {
 // ---- The approval region ---------------------------------------------------------------------------------------------
 
 /// The approval region a window has: its feature's view, and the focus handle of the wrapper around it, which tells
-/// whether focus is on one of its controls ([`focus_is_where_dialogs_allow`]).
+/// whether focus is on one of its controls ([`focus_allowed_on`]).
 struct Region {
     view: AnyView,
     container: FocusHandle,

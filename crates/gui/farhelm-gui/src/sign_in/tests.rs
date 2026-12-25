@@ -17,8 +17,8 @@ use crate::session_list::host_rail::tests::{answer_everything, hover_help};
 use crate::session_list::menu::LAUNCH_PENDING;
 use crate::session_list::tests::{Fixture, listing, preferences_state, session as listed};
 use crate::test_support::{
-    MainWindow, any_open, click, focused_id, frame, keys, label, last_label, meta, open_main,
-    settle, terminal_focused,
+    MainWindow, any_open, click, focused_handle, focused_id, frame, keys, label, last_label, meta,
+    open_main, request_focus, settle, terminal_focused,
 };
 
 const FIRST: &str = "question-one";
@@ -427,6 +427,35 @@ fn an_ssh_question_mid_work_waits_without_taking_terminal_input(cx: &mut TestApp
         .unwrap();
     assert_eq!(command.path, format!("/api/ssh-questions/{FIRST}"));
     assert_eq!(command.body, Some(json!({ "action": "cancel" })));
+}
+
+/// Why this matters: the question's popup lies over the page, and a screen reader's request for the terminal behind it
+/// would send the rest of a password to the agent (R-XBPQ5).
+///
+/// Specified: with the terminal live and the answer field open, a request for the terminal leaves focus in the field,
+/// and what is typed then is the answer; the program gets none of it.
+#[gpui::test]
+fn a_focus_request_for_the_terminal_leaves_the_answer_in_its_field(cx: &mut TestAppContext) {
+    let mut app = open(cx, &[], connected());
+    app.terminal_live();
+    let terminal = focused_handle(app.cx);
+    let asked = startup_question(FIRST, 2, "Verification code:", false);
+    publish(&mut app.helm, &[asked], &[], app.cx);
+    click(app.cx, ANSWER);
+    keys(app.cx, "1");
+    request_focus(app.cx, &terminal);
+    keys(app.cx, "2 enter");
+    let command = app
+        .helm
+        .commands()
+        .into_iter()
+        .find(|command| command.path.contains("/ssh-questions/"))
+        .expect("Enter sent the answer");
+    assert_eq!(
+        command.body,
+        Some(json!({ "action": "send", "answer": "12" }))
+    );
+    assert_eq!(app.program_input(), 0);
 }
 
 /// A window left untouched since launch can still receive a later Sessions question. The next key

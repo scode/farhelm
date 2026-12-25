@@ -571,7 +571,7 @@ impl TemplatesDialog {
         {
             if layers::top_layer(window, cx) == Some(*layer)
                 && !start.is_focused(window)
-                && !layers::focus_is_where_dialogs_allow(window, cx)
+                && !layers::focus_is_where_layers_allow(window, cx)
             {
                 focus::enter_layer(start, window, cx);
             }

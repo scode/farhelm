@@ -32,7 +32,7 @@ use crate::render_count;
 use crate::test_support::{
     Panel, Thing, anchor_element, bounds, button, center, check, click, focused, follow, frame,
     handle, is_open, keys, linux_content_area, linux_window, open, open_dialog, open_menu,
-    question, rect, redraw, settle,
+    question, rect, redraw, request_focus, settle,
 };
 
 // ---- Layers: a dialog is modal --------------------------------------------------------------------------------------
@@ -627,29 +627,20 @@ struct Source(String);
 /// notifies only the root (R-KDK16). A cached view on the page is the witness: a
 /// whole-window refresh would re-render it.
 ///
-/// A focus move refreshes the whole window in GPUI whatever the layer manager does (R-J71VR), so the
-/// dialog here starts on the page control that already has focus: opening and closing it then moves no focus, and any
-/// redraw of the cached view could only come from the layer stack. (Focus outside an open dialog breaks the focus
-/// invariant, so this one step is not checked; the invariant holds again once the dialog is closed.)
+/// A focus move refreshes the whole window in GPUI whatever the layer manager does (R-J71VR), so the dialog here starts
+/// on a control that already has focus: opening and closing it then moves no focus, and any redraw of the cached view
+/// could only come from the layer stack. That control is on an approval card, the one place outside an open dialog
+/// where focus may stay (R-XBPQ5); from the page it would be moved into the dialog.
 #[gpui::test]
 fn opening_and_closing_a_layer_redraws_only_the_root(cx: &mut TestAppContext) {
     type Row = Cached<Source, String>;
     let row: Rc<RefCell<Option<Entity<Row>>>> = Rc::new(RefCell::new(None));
-    let page = Rc::new(RefCell::new(None::<FocusHandle>));
-    let (drawn_row, drawn_page) = (row.clone(), page.clone());
+    let drawn_row = row.clone();
     let cx = open(cx, move |_, _| {
         let mut size = gpui::StyleRefinement::default();
         size.size.width = Some(px(200.).into());
         size.size.height = Some(px(20.).into());
         div()
-            .flex()
-            .flex_col()
-            .children(
-                drawn_page
-                    .borrow()
-                    .clone()
-                    .map(|focus| button("page", &focus)),
-            )
             .children(
                 drawn_row
                     .borrow()
@@ -671,17 +662,15 @@ fn opening_and_closing_a_layer_redraws_only_the_root(cx: &mut TestAppContext) {
         })
     });
     row.replace(Some(made));
-    let on_page = handle(cx);
-    page.replace(Some(on_page.clone()));
-    redraw(cx);
-    keys(cx, "tab");
+    let on_card = install_card(cx, top_right()).allow;
+    request_focus(cx, &on_card);
     assert!(
-        focused(cx, &on_page),
-        "the premise: the page control has focus"
+        focused(cx, &on_card),
+        "the premise: the card's button has focus"
     );
 
     cx.update(|_, cx| render_count::reset(cx));
-    let start = on_page.clone();
+    let start = on_card.clone();
     let id = cx.update(move |window, cx| {
         let view = cx.new(|_| Panel {
             controls: Vec::new(),
@@ -706,11 +695,11 @@ fn opening_and_closing_a_layer_redraws_only_the_root(cx: &mut TestAppContext) {
             cx,
         )
     });
-    cx.run_until_parked();
+    settle(cx);
     let Some(id) = id else {
         panic!("the dialog did not open")
     };
-    assert!(focused(cx, &on_page), "the premise: opening moved no focus");
+    assert!(focused(cx, &on_card), "the premise: opening moved no focus");
     assert!(
         cx.update(|_, cx| render_count::count("scene", cx)) > 0,
         "the premise: the root redrew to draw the dialog"
@@ -719,7 +708,7 @@ fn opening_and_closing_a_layer_redraws_only_the_root(cx: &mut TestAppContext) {
     cx.run_until_parked();
     check(cx);
     assert!(!is_open(cx, id));
-    assert!(focused(cx, &on_page), "the premise: closing moved no focus");
+    assert!(focused(cx, &on_card), "the premise: closing moved no focus");
     assert_eq!(
         cx.update(|_, cx| render_count::count("row", cx)),
         0,
@@ -5009,6 +4998,28 @@ fn an_approval_card_stays_usable_over_a_dialog(cx: &mut TestAppContext) {
     card.shown.set(false);
     redraw(cx);
     assert!(in_dialog(cx), "the card going sent focus into the dialog");
+}
+
+/// Why this matters: a screen reader can put focus on a card's button over a dialog, where Tab does not go, and focus
+/// there is allowed (R-EN4P4). What it must not reach from there either is the page behind the dialog.
+///
+/// Specified: with a dialog open, a request for Allow leaves focus there; a request for a page button from there
+/// returns to Allow; once the card has gone, focus is in the dialog.
+#[gpui::test]
+fn a_focus_request_may_reach_a_card_over_a_dialog_but_not_the_page(cx: &mut TestAppContext) {
+    let page = cx.update(|cx| cx.focus_handle().tab_stop(true));
+    let drawn = page.clone();
+    let cx = open(cx, move |_, _| button("page", &drawn).into_any_element());
+    let card = install_card(cx, top_right());
+    let save = handle(cx);
+    open_dialog(cx, vec![("save", save.clone())], &save);
+    request_focus(cx, &card.allow);
+    assert!(focused(cx, &card.allow), "focus may be on a card");
+    request_focus(cx, &page);
+    assert!(focused(cx, &card.allow), "and returns to it from the page");
+    card.shown.set(false);
+    redraw(cx);
+    assert!(focused(cx, &save));
 }
 
 /// Why this matters: the old "host retirement releases before removal and preserves approval focus", "SSH command

@@ -27,8 +27,9 @@ use crate::focus::{self, Mark, OnPress};
 use crate::layers::{self, Anchor, Dialog};
 use crate::prompt::{self, Presentation};
 use crate::test_support::{
-    Panel, advance, anchor_element, bounds, button, center, check, click, focused, follow, handle,
-    is_open, keys, open, open_dialog, open_dialog_returning, open_menu, question, redraw, settle,
+    Panel, advance, anchor_element, bounds, button, center, check, click, focused, focused_id,
+    follow, handle, is_open, keys, open, open_dialog, open_dialog_returning, open_menu, question,
+    redraw, request_focus, settle,
 };
 
 // ---- Helpers on top of the shared harness ----------------------------------------------------------------------------
@@ -4412,4 +4413,161 @@ fn a_menu_naming_a_vanished_toggle_that_was_its_opener_recovers_focus(cx: &mut T
         "focus recovered rather than landing on the toggle nobody draws"
     );
     check(scene.cx);
+}
+
+// ---- A screen reader's focus requests -------------------------------------------------------------------------------
+
+/// Open a window with one page button drawn at `at`, `page` its selector, that counts its presses. Returns its handle.
+fn open_page_button(
+    cx: &mut TestAppContext,
+    at: Rc<Cell<gpui::Point<gpui::Pixels>>>,
+) -> (&mut VisualTestContext, FocusHandle, Rc<Cell<u32>>) {
+    let page = cx.update(|cx| cx.focus_handle().tab_stop(true));
+    let presses = Rc::new(Cell::new(0));
+    let (drawn, count) = (page.clone(), presses.clone());
+    let cx = open(cx, move |_, _| {
+        let count = count.clone();
+        let page = button("page", &drawn).on_click(move |_, _, _| count.set(count.get() + 1));
+        div()
+            .child(
+                div()
+                    .absolute()
+                    .left(at.get().x)
+                    .top(at.get().y)
+                    .child(page),
+            )
+            .into_any_element()
+    });
+    (cx, page, presses)
+}
+
+/// Why this matters: a screen reader can focus any control in the window, one behind an open dialog included, and what
+/// the user typed next went to that control instead of the dialog (R-KR9GC, R-XBPQ5).
+///
+/// Specification: with a dialog open and focus in its text field, a request for a button on the page leaves focus in
+/// the field, and what is typed before and after it lands there.
+#[gpui::test]
+fn a_request_for_a_control_behind_a_dialog_leaves_typing_in_the_dialog(cx: &mut TestAppContext) {
+    let (cx, page, _) = open_page_button(cx, Rc::default());
+    let start = handle(cx);
+    let controls = vec![
+        ("start", 10., PlacedKind::Button(start.clone())),
+        ("field", 200., PlacedKind::Field),
+        ("last", 400., PlacedKind::Button(handle(cx))),
+    ];
+    let (_, _, field) = open_placed_dialog(cx, controls, &start);
+    keys(cx, "tab a");
+    assert_eq!(
+        field_text(cx, &field).as_deref(),
+        Some("a"),
+        "the premise: the field has focus"
+    );
+    request_focus(cx, &page);
+    keys(cx, "b");
+    assert_eq!(field_text(cx, &field).as_deref(), Some("ab"));
+}
+
+/// Why this matters: undoing the request by moving to the dialog's closest control could put focus on the destructive
+/// answer, where a following Enter would act, although the user was on Cancel.
+///
+/// Specification: with a question open and focus on Cancel, a request for a page button lying under the destructive
+/// answer leaves focus on Cancel.
+#[gpui::test]
+fn a_request_behind_a_question_never_moves_focus_to_another_answer(cx: &mut TestAppContext) {
+    let at = Rc::default();
+    let (cx, page, _) = open_page_button(cx, Rc::clone(&at));
+    cx.update(|window, cx| {
+        let mark = Mark::take(cx);
+        prompt::ask(question("alpha"), None, &mark, |_, _, _| {}, window, cx)
+    })
+    .expect("the question opened");
+    settle(cx);
+    at.set(bounds(cx, "prompt-confirm").origin);
+    redraw(cx);
+    if focused_id(cx).as_deref() != Some("prompt-cancel") {
+        keys(cx, "tab");
+    }
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("prompt-cancel"),
+        "the premise: focus is on Cancel"
+    );
+    request_focus(cx, &page);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+}
+
+/// Why this matters: a key can arrive before focus is back, and Enter then pressed the page's button behind the dialog,
+/// a command the user never chose (R-2J825). The key's repeats belong to that same press, so they must not act in the
+/// dialog either (R-TJPYT).
+///
+/// Specification: Enter in the same update as a request for a page button behind a dialog presses nothing, and focus is
+/// back on the dialog's control; the held Enter goes no further. With the dialog closed, the same request and Enter do
+/// press the page's button.
+#[gpui::test]
+fn a_key_right_after_a_request_behind_a_dialog_presses_nothing(cx: &mut TestAppContext) {
+    let (cx, page, presses) = open_page_button(cx, Rc::default());
+    let inside = handle(cx);
+    let (dialog, _, _) = open_dialog(cx, vec![("inside", inside.clone())], &inside);
+    let request_and_enter = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            focus::force_focus(&page, window, cx);
+            let enter = gpui::PlatformInput::KeyDown(KeyDownEvent {
+                native_key: None,
+                keystroke: Keystroke::parse("enter").unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            window.dispatch_event(enter, cx);
+        });
+        settle(cx);
+    };
+    request_and_enter(cx);
+    assert_eq!(presses.get(), 0, "Enter pressed nothing behind the dialog");
+    assert!(focused(cx, &inside), "focus is back in the dialog");
+    assert!(!held(cx, "enter"), "nor do the key's repeats go on");
+
+    cx.update(|window, cx| layers::close(dialog, window, cx));
+    settle(cx);
+    request_and_enter(cx);
+    assert_eq!(presses.get(), 1, "the premise: such an Enter can press it");
+}
+
+/// Why this matters: a menu keeps the keyboard as a dialog does (R-KR9GC), over the page and over a dialog alike, while
+/// a list floating over a field never holds it (R-X9JFN), so there the request is the user's to make.
+///
+/// Specification: with a menu open over a dialog, requests for a page button and for the dialog's own control leave
+/// focus on the menu's item; with only the dialog left, a request for the page returns to the dialog's control. With
+/// nothing open but a popover that never takes focus, a requested page button keeps focus through a frame and a key.
+#[gpui::test]
+fn a_menu_holds_focus_against_a_request_and_a_floating_list_does_not(cx: &mut TestAppContext) {
+    let (cx, row, terminal, anchor) = open_menu_over_terminal(cx);
+    let (inside, item) = (handle(cx), handle(cx));
+    let (dialog, _, _) = open_dialog(cx, vec![("inside", inside.clone())], &inside);
+    let menu = open_menu(cx, anchor.clone(), vec![("item", item.clone())]);
+    for behind in [&terminal, &inside] {
+        request_focus(cx, behind);
+        assert!(focused(cx, &item), "the menu kept focus");
+    }
+    cx.update(|window, cx| layers::close(menu, window, cx));
+    settle(cx);
+    request_focus(cx, &terminal);
+    assert!(focused(cx, &inside), "and so did the dialog");
+    cx.update(|window, cx| layers::close(dialog, window, cx));
+    settle(cx);
+
+    let list = cx.update(|window, cx| {
+        let shown = Rc::new(Cell::new(true));
+        let view = cx.new(|_| Panel {
+            controls: Vec::new(),
+            shown,
+        });
+        let list = layers::Popover::floating(view, cx.focus_handle(), anchor);
+        layers::open_popover(list, &Mark::take(cx), window, cx)
+    });
+    settle(cx);
+    let list = list.expect("the list opened");
+    request_focus(cx, &row);
+    keys(cx, "x");
+    assert!(focused(cx, &row), "focus may leave what never held it");
+    assert!(is_open(cx, list), "the premise: the list is still open");
 }

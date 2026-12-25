@@ -7,10 +7,11 @@
 //! [`headless`] gives a real text system with the bundled fonts and a real (software, on Linux) renderer, the same
 //! setup the screenshot goldens use.
 //!
-//! [`check_invariants`] is the hook every test step calls: the focus coordinator's rules (with a dialog open, focus is
-//! inside the topmost one; with a home set, something holds focus) and the layer manager's (every open popover's anchor
-//! was drawn, and a popover that never takes focus does not hold it). GPUI cannot hold two focused elements in one
-//! window, so "exactly one" needs only the "at least one" half, which the rules give wherever R-8GH0R requires it.
+//! [`check_invariants`] is the hook every test step calls: the focus coordinator's rules (with a layer open that keeps
+//! Tab in, focus is inside the topmost one; with a home set, something holds focus) and the layer manager's (every open
+//! popover's anchor was drawn, and a popover that never takes focus does not hold it). GPUI cannot hold two focused
+//! elements in one window, so "exactly one" needs only the "at least one" half, which the rules give wherever R-8GH0R
+//! requires it.
 //!
 //! For behavior tests, [`open`] is the harness: a window built the way the app builds its own, and step helpers
 //! ([`keys`], [`press`], [`release`], [`click`], [`redraw`], [`advance`], [`settle`]) that each end with [`check`],
@@ -427,6 +428,22 @@ pub(crate) fn handle(cx: &mut VisualTestContext) -> FocusHandle {
 /// Whether `handle` holds the window's focus now.
 pub(crate) fn focused(cx: &mut VisualTestContext, handle: &FocusHandle) -> bool {
     cx.update(|window, _| handle.is_focused(window))
+}
+
+/// A screen reader asks to focus `target`, and what follows has settled. GPUI grants such a request itself, without
+/// asking the focus coordinator; the test platform cannot send one, so [`focus::force_focus`] stands in for it.
+pub(crate) fn request_focus(cx: &mut VisualTestContext, target: &FocusHandle) {
+    cx.update(|window, cx| focus::force_focus(target, window, cx));
+    settle(cx);
+}
+
+/// What holds the window's focus now, for a test that needs the handle of a control only the app holds (a terminal's).
+/// Panics when nothing does.
+pub(crate) fn focused_handle(cx: &mut VisualTestContext) -> FocusHandle {
+    match cx.update(|window, cx| window.focused(cx)) {
+        Some(focused) => focused,
+        None => panic!("the premise: something holds focus"),
+    }
 }
 
 /// A button the test can find (`id` is its selector) and whose focus handle it holds.

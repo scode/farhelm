@@ -35,9 +35,9 @@ guards around closing layers, how the keystroke interceptor orders its work, and
 
 - R-QG05J: The interceptor drops a held repeat when the binding GPUI would try first runs a listed action.
 - R-N4AK9: A physical-key row matches a key position and exact modifiers by the key's native identity.
-- R-DYCFS: For keys left by the after-close guards, capture and dictation, the interceptor matches physical-key rows
-  before any binding or listener and stops the key; R-TJPYT's check for a key first pressed elsewhere comes after the
-  rows.
+- R-DYCFS: For keys left by the after-close guards, capture, dictation and R-XBPQ5's check, the interceptor matches
+  physical-key rows before any binding or listener and stops the key; R-TJPYT's check for a key first pressed elsewhere
+  comes after the rows.
 - R-QDSMJ: Only a key event with no native identity is matched by its unshifted US key.
 - R-D2K6J: Refusing a physical-key chord typed mid-composition is the action handler's job.
 - R-CVHG3: On Linux the shortcuts overview can open for a press that began during composition (known gap).
@@ -259,11 +259,12 @@ test:crates/gui/farhelm-gui/src/actions_tests.rs::keypad_digits_and_extra_modifi
 
 ### R-DYCFS: Rows run before bindings
 
-For keys left by the after-close guards, capture and dictation, the keystroke interceptor matches the rows before any
-binding or listener: it dispatches the row's action and stops the key, so no terminal program or text field receives it,
-whether or not a feature handles the action yet. The check that drops the repeats of a key first pressed elsewhere
-(R-TJPYT) comes after the rows, so a chord that repeats across tabs (R-T9ZRX) keeps repeating. A held repeat of a row
-whose action ignores repeat is stopped without dispatching.
+For keys left by the after-close guards, capture, dictation and the check for focus outside a layer that keeps Tab
+inside it (R-XBPQ5), the keystroke interceptor matches the rows before any binding or listener: it dispatches the row's
+action and stops the key, so no terminal program or text field receives it, whether or not a feature handles the action
+yet. The check that drops the repeats of a key first pressed elsewhere (R-TJPYT) comes after the rows, so a chord that
+repeats across tabs (R-T9ZRX) keeps repeating. A held repeat of a row whose action ignores repeat is stopped without
+dispatching.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/actions_tests.rs::every_physical_shortcut_runs_from_a_focused_terminal_and_never_reaches_it,
