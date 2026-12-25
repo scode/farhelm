@@ -221,9 +221,12 @@ pub const CONVERSATION_IN_CHECKOUT: &str =
     "You can't resume a conversation in a new managed checkout. Choose an existing folder instead.";
 const CONVERSATION_WITH_PROMPT: &str =
     "This agent can't take an initial prompt when resuming a conversation.";
-/// Why a managed checkout waits for its preview, the old launcher's words; a failed preview says this too, while its
-/// own words show beside the preview.
+/// Why a managed checkout waits for its preview, the old launcher's words.
 pub const WAIT_FOR_PREVIEW: &str = "Wait for the checkout folder path to load before launching";
+/// Why a managed checkout whose preview failed cannot launch. The failure is kept until something the preview answers
+/// for changes, so waiting alone does not help. This names two changes the user can always make: another name, or
+/// choosing the repository again, the same one included. The host's own words show by Folder.
+pub const PREVIEW_FAILED: &str = "The checkout folder isn't ready. See the error by Folder. Change the name or choose the repository again to retry.";
 /// Why New waits for the chosen host's launch history before launching into its untouched default folder, the old
 /// launcher's words: the history decides which folder that default is (`LaunchDraft::folder_default`).
 pub const FOLDER_DEFAULT_WAITING: &str =
@@ -513,7 +516,8 @@ impl LaunchDraft {
         }
         match target.preview {
             Preview::Ready(_) => None,
-            Preview::Waiting | Preview::Failed => Some(WAIT_FOR_PREVIEW),
+            Preview::Waiting => Some(WAIT_FOR_PREVIEW),
+            Preview::Failed => Some(PREVIEW_FAILED),
         }
     }
 

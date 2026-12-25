@@ -2383,10 +2383,6 @@ consequences.
   guarded answer to the launcher's YOLO question launches an unnamed managed checkout on any ready preview
   (launcher/view/checkout.rs:479), so it can start in a folder the user never saw (R-3AJV4, R-2FHV4).
 
-- [`failed-checkout-preview-says-wait.md`](failed-checkout-preview-says-wait.md) — launcher/request.rs:465 gives a
-  failed checkout preview the same 'Wait for the checkout folder path to load' refusal as a pending one, though nothing
-  asks again and there is no Retry (R-0GZCQ).
-
 - [`dropped-checkout-launch-gives-no-reason.md`](dropped-checkout-launch-gives-no-reason.md) — settle_waiting_launch
   (launcher/view/checkout.rs:474) drops a waiting checkout launch without words when the host reconnects, the name moves
   on or a guarded answer's preview fails (R-Q8HQG, R-QHP63, R-12PKE).

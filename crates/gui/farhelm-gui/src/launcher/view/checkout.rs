@@ -1136,8 +1136,9 @@ impl Launcher {
     }
 
     /// The footer's and main action's words for the destination while a managed checkout is chosen, in the old
-    /// footer's words: what to do while no repository is chosen, the repository while its preview is not in, and the
-    /// previewed folder once it is. `None` for a folder destination.
+    /// footer's words except for a failed preview: what to do while no repository is chosen, the repository while its
+    /// preview is not in, the repository with its folder called unavailable once the preview failed (the old footer
+    /// called that pending too), and the previewed folder once it is ready. `None` for a folder destination.
     pub(super) fn checkout_summary(&self, cx: &App) -> Option<HostText> {
         let checkout = self.draft.checkout.as_ref()?;
         let words = match (&checkout.repo, self.checkout_preview(cx)) {
@@ -1152,8 +1153,11 @@ impl Launcher {
                 checkout_label(repo)
             }
             (Some(_), Preview::Ready(preview)) => preview.binding.cwd.clone(),
-            (Some(repo), Preview::Waiting | Preview::Failed) => {
+            (Some(repo), Preview::Waiting) => {
                 format!("{} (preview pending)", checkout_label(repo))
+            }
+            (Some(repo), Preview::Failed) => {
+                format!("{} (folder unavailable)", checkout_label(repo))
             }
         };
         Some(HostText::from_host(words))
