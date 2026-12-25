@@ -1800,8 +1800,8 @@ consequences.
   edge, several `hosts/terminal` `implements` parts, and `SHARED/running-sessions` participation.
 
 - [`trailing-hosts-terminal-split-leaves-stale-path-citations.md`](trailing-hosts-terminal-split-leaves-stale-path-citations.md)
-  — Spec text: six spec citations (plus `agent-host/CONTRACT.md:188`) still name `hosts/CONTRACT.md` or
-  `hosts/INTERNALS.md` for rules moved into `hosts/terminal` in `#5461`.
+  — Spec text: five spec citations (plus `agent-host/CONTRACT.md:188`) still name `hosts/CONTRACT.md` for a rule moved
+  into `hosts/terminal` in `#5461`.
 
 - [`trailing-service-core-vendor-manifest-underdeclares.md`](trailing-service-core-vendor-manifest-underdeclares.md) —
   Spec manifest: `service/core/vendor/CONTRACT.md` under-declares `implements`, `depends`, and `SHARED/running-sessions`
@@ -4088,10 +4088,6 @@ consequences.
 - [`reload-first-stage-test-stand-in-unsignalable.md`](reload-first-stage-test-stand-in-unsignalable.md) — Test gap:
   `a_reload_leaves_an_unconfirmed_launch_whose_first_stage_still_runs` (`service/core/tests/direct_agents.rs:7032`) uses
   a `sleep` that `terminate_verified` never signals, so it passes even if a start ends launches.
-
-- [`failed-terminal-restart-sweeps-without-root.md`](failed-terminal-restart-sweeps-without-root.md) —
-  `unwind_failed_host_relaunch` (`service/core/host_restart.rs:797`) ends the new host without pinning its agent, so
-  without systemd containment an unmarked agent that ignores hangup survives; no shipped agent was shown to do both.
 
 - [`agent-protocol-version-not-checked.md`](agent-protocol-version-not-checked.md) — `on_response` opens the session
   without reading the `protocolVersion` the agent answered (`direct_agent/acp.rs:3509`), so an incompatible agent is

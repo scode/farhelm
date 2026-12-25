@@ -30,8 +30,9 @@
 //!   it leaves a first stage that sees its stdin end without a spec and
 //!   starts nothing.
 //! - **What a failed start may have left** ([`HostLeft`]), from the first
-//!   stage's exit status and the adoption, and how such a host is ended
-//!   ([`Supervisor::end_launch_host`]).
+//!   stage's exit status and the adoption, and how such a host is ended,
+//!   its child read first for the rollback's process sweep
+//!   ([`Supervisor::end_host_tagged_for`]).
 //!
 //! The host's child stays in the supervisor's own control group: a host gets
 //! no systemd scope of its own. Its lifetime is the unit's (`KillMode=process` keeps it
@@ -50,11 +51,12 @@ use super::{
     FarhelmArgsMode, LaunchEvidence, LaunchesClosed, PreparedLaunch, ShellSource, Supervisor,
 };
 use crate::agent_kind::IntegrationSnapshot;
+use crate::hosts::terminal::{Child, pin_child};
 use crate::hosts::{
     AdoptError, Adoption, ChildSpec, ClientDeadlines, ClientError, ConnectError,
     DEFAULT_JOURNAL_CAP, GoneHost, HostConnection, HostName, HostOutcome, HostProcess, HostRole,
-    HostTag, HostTerminal, HostTerminalOptions, Liveness, SpawnError, StopLimits, Termination,
-    terminate_verified,
+    HostTag, HostTerminal, HostTerminalOptions, Liveness, ProcessRoot, SpawnError, StopLimits,
+    Termination, terminate_verified,
 };
 use crate::launch::LaunchArtifacts;
 
@@ -355,6 +357,35 @@ pub(super) enum HostLeft {
     /// Whatever answers there is this launch's own, since its socket name
     /// was drawn fresh for it.
     MayRemain { socket: PathBuf },
+}
+
+/// What ending the host a failed start may have left came to
+/// ([`Supervisor::end_host_tagged_for`]). The two are independent: a child
+/// can outlive a host confirmed ended, and can be known although its host's
+/// end is not confirmed.
+pub(super) struct EndedStart {
+    /// `Err` with why the host may still run.
+    pub(super) ended: Result<(), String>,
+    /// The host's child as pinned just before the end, not rechecked since,
+    /// for the caller's process sweep to start from. `Ok(None)` when it had
+    /// ended, or when no host of this session answered for one; `Err` with
+    /// why when the host said it runs and it could not be read.
+    pub(super) child: Result<Option<ProcessRoot>, String>,
+}
+
+/// End a host that answers nothing useful, for the reason `why`: the
+/// verified signal to `peer`, the process the connection to `socket` named.
+/// Unconfirmed when the platform named none.
+async fn signal_connected(
+    peer: Option<HostProcess>,
+    socket: &Path,
+    why: String,
+    limits: StopLimits,
+) -> HostOutcome {
+    match peer {
+        Some(peer) => crate::hosts::stop::signal(&peer, socket, &why, limits.client).await,
+        None => HostOutcome::Unconfirmed(format!("{why}, and its process is unknown")),
+    }
 }
 
 impl Supervisor {
@@ -770,7 +801,7 @@ impl Supervisor {
                 return self.end_adopted_process(adopted, socket).await;
             }
         }
-        self.end_host_tagged_for(socket, session_id).await
+        self.end_host_tagged_for(socket, session_id).await.ended
     }
 
     /// End `adopted`, the process a runtime adopted as the host on `socket`,
@@ -804,27 +835,68 @@ impl Supervisor {
     /// names `session_id`, over the connection that read the tag; the
     /// verified signal to the connection's process for one that cannot be
     /// read; gone when nothing serves the socket.
-    async fn end_host_tagged_for(&self, socket: &Path, session_id: &str) -> Result<(), String> {
+    ///
+    /// The host's child is pinned over the same connection before the
+    /// `Shutdown`, for a caller whose process sweep comes after the end (the
+    /// rollback of a create or a Restart whose start failed). Ending the
+    /// host only hangs its child up, and a launch with no scope whose agent
+    /// ignores that, and hides its marker, is reachable only from this root
+    /// (R-KQHJK, R-SB991).
+    ///
+    /// Unlike [`Self::end_agent_host_rooted`], a child that runs but cannot
+    /// be read does not keep the host running. A failed start leaves no
+    /// terminal host behind it (R-FPGPW, R-RZQAY), so the host is ended
+    /// anyway and [`EndedStart::child`] says that the cleanup cannot be
+    /// confirmed (R-TMNM3).
+    pub(super) async fn end_host_tagged_for(&self, socket: &Path, session_id: &str) -> EndedStart {
         let limits = StopLimits::default();
+        let mut child = Ok(None);
         let outcome = match HostConnection::connect_with(socket, limits.client).await {
             Err(ConnectError::Gone(gone)) => {
                 HostOutcome::Stopped(crate::hosts::Stopped::Gone(gone))
             }
             Err(error @ (ConnectError::Busy { peer } | ConnectError::Unavailable { peer, .. })) => {
-                match peer {
-                    Some(peer) => {
-                        crate::hosts::stop::signal(&peer, socket, &error.to_string(), limits.client)
-                            .await
-                    }
-                    None => {
-                        HostOutcome::Unconfirmed(format!("{error}, and its process is unknown"))
-                    }
-                }
+                signal_connected(peer, socket, error.to_string(), limits).await
             }
             Ok(mut connection) => match connection.info().await {
                 Ok(info) => match HostTag::decode(&info.tag) {
                     Ok(tag) if tag.session_id == session_id => {
-                        crate::hosts::stop::shut_down(connection, socket, limits).await
+                        match pin_child(&mut connection).await {
+                            Ok((found, info)) => {
+                                child = match found {
+                                    Child::Running(root) => Ok(Some(root)),
+                                    Child::Reaped => Ok(None),
+                                    Child::Unpinned => Err(format!(
+                                        "the terminal host at {} said its child {} runs, but the \
+                                         child could not be read",
+                                        socket.display(),
+                                        info.child_pid
+                                    )),
+                                };
+                                crate::hosts::stop::shut_down(connection, socket, limits).await
+                            }
+                            // The reply that named its tag also said whether
+                            // its child runs. If it does, the child is unread
+                            // rather than absent, and it can outlive the
+                            // signal that ends the host.
+                            Err(error) => {
+                                if info.child_exit.is_none() {
+                                    child = Err(format!(
+                                        "the terminal host at {} said its child {} runs, then \
+                                         stopped answering ({error})",
+                                        socket.display(),
+                                        info.child_pid
+                                    ));
+                                }
+                                signal_connected(
+                                    connection.peer(),
+                                    socket,
+                                    format!("it stopped answering ({error})"),
+                                    limits,
+                                )
+                                .await
+                            }
+                        }
                     }
                     Ok(tag) => HostOutcome::Unconfirmed(format!(
                         "it is served by a host for another terminal ({tag:?}), which was left \
@@ -835,24 +907,31 @@ impl Supervisor {
                          was left alone"
                     )),
                 },
-                Err(error) => match connection.peer() {
-                    Some(peer) => {
-                        crate::hosts::stop::signal(&peer, socket, &error.to_string(), limits.client)
-                            .await
-                    }
-                    None => HostOutcome::Unconfirmed(format!(
-                        "it did not report itself ({error}), and its process is unknown"
-                    )),
-                },
+                Err(error) => {
+                    signal_connected(
+                        connection.peer(),
+                        socket,
+                        format!("it did not report itself ({error})"),
+                        limits,
+                    )
+                    .await
+                }
             },
         };
-        match outcome {
+        let ended = match outcome {
             HostOutcome::Stopped(_) => {
                 self.remove_ended_socket(socket).await;
                 Ok(())
             }
             HostOutcome::Unconfirmed(why) => Err(why),
+        };
+        if matches!(child, Ok(Some(_)))
+            && let Some(fault) = self.seams.faults.failed_start_child_fault()
+            && let Err(why) = fault()
+        {
+            child = Err(why);
         }
+        EndedStart { ended, child }
     }
 
     /// Remove the socket file of a host just confirmed ended, if one is left

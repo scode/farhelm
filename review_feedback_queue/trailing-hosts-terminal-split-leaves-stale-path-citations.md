@@ -1,13 +1,16 @@
-# Spec text: six spec citations still point to hosts/{CONTRACT,INTERNALS}.md for rules moved to hosts/terminal
+# Spec text: five spec citations still point to hosts/{CONTRACT,INTERNALS}.md for rules moved to hosts/terminal
 
 Reviewed commit: 9341d19e04200aec635069311525e008c6272875
 
 ## TLDR
 
-No runtime bug, but six prose cross-references in the spec tree still point to `hosts/CONTRACT.md` or
+No runtime bug, but five prose cross-references in the spec tree still point to `hosts/CONTRACT.md` or
 `hosts/INTERNALS.md` for rules that moved to `hosts/terminal`.
 
 ## Details
+
+The review found six. The one in `crates/farhelm-supervisor/src/service/sweep/INTERNALS.md` (R-E9QT5) has since been
+corrected and is left out of the list below; the reviewer's own words still count six.
 
 Bucket: `other`. From the trailing review of
 `fca597bcf592c2bdb32b49cc7ac4c7c090312381..ed4d8a9e425a8ac22f1a643d9286606d8dddab8b` (run
@@ -41,8 +44,6 @@ left six explicit file-path citations pointing at the old files:
   ``(`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-KQHJK)``
 - `crates/farhelm-supervisor/src/direct_agent/INTERNALS.md:321`:
   ``(`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-KQHJK)``
-- `crates/farhelm-supervisor/src/service/sweep/INTERNALS.md:98-99` (`R-E9QT5`):
-  ``(`crates/farhelm-supervisor/src/hosts/INTERNALS.md`, R-4TBST)``
 
 (Additionally, `crates/agent-host/CONTRACT.md:187-188` refers readers to
 `crates/farhelm-supervisor/src/hosts/CONTRACT.md` for how the supervisor verifies/signals a child; verified signalling
@@ -51,8 +52,8 @@ stays in `hosts/CONTRACT.md` while child pinning `R-KQHJK` moved to `hosts/termi
 How to verify: Run `git grep -n 'hosts/CONTRACT.md\|hosts/INTERNALS.md' -- CONTRACT/ SHARED/ crates/` and compare the
 cited rule IDs against `hosts/terminal/CONTRACT.md` and `hosts/terminal/INTERNALS.md`.
 
-Fix: Update the six citations above to point to `crates/farhelm-supervisor/src/hosts/terminal/CONTRACT.md` (for
-`R-KQHJK`) and `crates/farhelm-supervisor/src/hosts/terminal/INTERNALS.md` (for `R-4TBST`).
+Fix: Update the five citations above to point to `crates/farhelm-supervisor/src/hosts/terminal/CONTRACT.md` (for
+`R-KQHJK`).
 
 ### Provenance
 

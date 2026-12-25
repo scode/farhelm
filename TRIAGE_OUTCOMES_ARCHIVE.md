@@ -66561,3 +66561,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `rxnrruntosyx`, bookmark
   `plan/deletes-finish-or-say-why/04-stopped-containers`,
   [#6211](https://github.com/scode/farhelm/pull/6211/changes).
+
+## failed-terminal-restart-sweeps-without-root.md
+
+- Outcome: `fix code`
+- Assessment: Restarting a terminal session fails partway on a Mac, and Farhelm goes back to the previous run. If the
+  new agent had started and ignored being closed, it could keep running in your project unseen. Partly correct. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced. Confirmed that the failed restart ends the new host with no
+  pinned process (service/core/host_restart.rs:797-798) and sweeps with no root (822-829), then may restore the old run.
+  The direct agent route pins the process first (direct_agents.rs:3751-3795). Narrowed: Linux launches require a systemd
+  scope (d448a7cae, #6104), so only macOS or older launches are exposed, and the leftover must also lack its Farhelm
+  marker. Not verified: Whether any shipped agent both hides its marker and survives its terminal closing. Not run.
+  Bucket: `other`. `other` fits while the harm is unproven. It would be `highest` if a shipped agent were shown to
+  survive this cleanup.
+- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
+  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
+  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
+  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
+  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
+  harmless twice in November. For this finding that means `fix code`.
+- Completion criteria: Pin the new agent's process before ending its host in the failed restart, and sweep from it, as
+  the direct agent route does. One change can cover failed creates too. About 60 lines, tests included.
+- Execution: Fixed as decided. Change `ozknlolzxrto`, bookmark
+  `plan/deletes-finish-or-say-why/05-root-failed-starts`,
+  [#6212](https://github.com/scode/farhelm/pull/6212/changes).

@@ -91,6 +91,8 @@ pub(crate) struct TestHost {
     /// Whether the host answers every connection with a protocol version no
     /// supervisor speaks; shared with its task.
     unreadable: Arc<AtomicBool>,
+    /// Whether the host ends a connection once it answered one `Info` there.
+    one_info: Arc<AtomicBool>,
     /// How many connections the host has accepted.
     accepted: Arc<AtomicUsize>,
     /// Shutdown reaches the protocol before the stand-in sends Goodbye.
@@ -221,6 +223,12 @@ impl TestHost {
     pub(crate) fn become_unreadable(&self) {
         self.unreadable.store(true, Ordering::SeqCst);
         let _ = self.commands.send(Command::BecomeUnreadable);
+    }
+
+    /// Have the host end every connection right after its first `Info`
+    /// reply, as one that dies between two questions of the same caller.
+    pub(crate) fn answer_one_info(&self) {
+        self.one_info.store(true, Ordering::SeqCst);
     }
 
     /// How many connections the host has accepted so far: what shows that
@@ -474,6 +482,7 @@ fn start_with(
     let (received_len_tx, received_len) = watch::channel(0);
     let (held_tx, held) = watch::channel(0);
     let unreadable = Arc::new(AtomicBool::new(unreadable));
+    let one_info = Arc::new(AtomicBool::new(false));
     let accepted = Arc::new(AtomicUsize::new(0));
     let shutdown_seen = Arc::new(AtomicBool::new(false));
     let (answering, answers) = watch::channel(true);
@@ -481,6 +490,7 @@ fn start_with(
         child_pid,
         tag,
         unreadable: Arc::clone(&unreadable),
+        one_info: Arc::clone(&one_info),
         end: journaled.len() as u64,
         journaled,
         exit: exited.map(ChildExit::Code),
@@ -508,6 +518,7 @@ fn start_with(
         held,
         commands,
         unreadable,
+        one_info,
         accepted,
         shutdown_seen,
         answering,
@@ -564,6 +575,8 @@ struct Journal {
     /// Shared with the [`TestHost`], so the test can make the host
     /// unreadable while no connection is being served.
     unreadable: Arc<AtomicBool>,
+    /// Shared with the [`TestHost`] ([`TestHost::answer_one_info`]).
+    one_info: Arc<AtomicBool>,
     /// The client tag `Info` reports.
     tag: Vec<u8>,
     /// Input bytes acknowledged as written on the current connection:
@@ -591,6 +604,7 @@ impl Default for Journal {
             end: 0,
             exit: None,
             unreadable: Arc::default(),
+            one_info: Arc::default(),
             tag: Vec::new(),
             written: 0,
             journaled: Vec::new(),
@@ -690,10 +704,12 @@ async fn serve_one(
                 // (`Command::Replay`).
                 _ => None,
             };
-            if let Some(reply) = reply
-                && stream.write_all(&encode_host(&reply)).await.is_err()
-            {
-                return Ok(());
+            if let Some(reply) = reply {
+                let last = matches!(reply, HostMessage::InfoReply(_))
+                    && journal.one_info.load(Ordering::SeqCst);
+                if stream.write_all(&encode_host(&reply)).await.is_err() || last {
+                    return Ok(());
+                }
             }
         }
         tokio::select! {

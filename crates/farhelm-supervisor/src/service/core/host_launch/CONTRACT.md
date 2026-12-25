@@ -150,8 +150,8 @@ create is unwound, and how the next start converges after a crash are in this mo
 - R-9A5TQ: A terminal Restart that finds its row deleted at confirmation sweeps the replacement's tree, ends both hosts
   and reports unconfirmed cleanup. For either kind of Restart, record pending cleanup only for a proven deletion with a
   recorded replacement Linux scope. A failed lookup proves no deletion. Given both conditions, record it if the
-  process-tree sweep fails or, for terminals only, if uncertainty about the host or launcher prevents the sweep. Keep
-  any replacement launch record with the obligation.
+  process-tree sweep fails or, for a failed terminal start only, if the host or launcher could not be confirmed ended,
+  even when a sweep from the pinned child succeeded. Keep any replacement launch record with the obligation.
 
 **Accepted gaps**
 
@@ -539,13 +539,15 @@ Record the session ID and replacement generation in `supervisor.db` for the star
 replacement launch record with the obligation. The record can go once the host is confirmed ended and the tree was
 swept.
 
-During a failed terminal start, a launcher that could still start a host makes an empty scope inconclusive. At terminal
-confirmation the sweep comes first, so a host that fails to end after a successful sweep adds no obligation. A directly
-integrated agent's failed start still gets a sweep even if the launcher could still start a host. A successful sweep in
-that case leaves the outcome ambiguous without adding an obligation (R-BQ832).
+During a failed terminal start, a launcher that could still start a host makes an empty scope inconclusive. The sweep
+still runs when the new host's child was pinned, and the obligation stays. At terminal confirmation the sweep comes
+first, so a host that fails to end after a successful sweep adds no obligation. A directly integrated agent's failed
+start still gets a sweep even if the launcher could still start a host. A successful sweep in that case leaves the
+outcome ambiguous without adding an obligation (R-BQ832).
 
 enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_that_loses_to_delete_ends_both_hosts,
-test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_failed_replacement_keeps_scope_cleanup_when_its_row_is_deleted
+test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_failed_replacement_keeps_scope_cleanup_when_its_row_is_deleted,
+test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_deleted_sessions_failed_replacement_ends_its_agent_and_keeps_its_scope_cleanup
 
 ### R-SBF9G: An unconfirmed replacement that died
 
