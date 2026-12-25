@@ -75,7 +75,7 @@ use crate::session::{self, PerSession};
 // ---- What a Delete of a row asks and sends ---------------------------------------------------------------------------
 
 /// An ended agent with no terminal tabs needs no warning about stopping a program. A batch can Replace it
-/// even when confirmations are on.
+/// unasked even when confirmations are on.
 pub(super) fn shows_nothing_alive(row: &SessionRow) -> bool {
     guard(row) == DeleteGuard::NothingAlive
 }
@@ -306,8 +306,9 @@ pub(super) fn asks_row(
 /// tab with, so skipping the question would let one keystroke meant for a tab end the session and every tab with it.
 /// It applies to every way to delete a session (header, its shortcut, row menu, and a bulk Delete of marked sessions)
 /// so that they keep agreeing (R-PAD9D). The header's hover help reads it too, so that it does not promise a Delete
-/// without a question. A single Replace follows it because the tabs can be out of sight where Replace is pressed: the
-/// recovery card hides them ([`super::replace::begin`], R-CR7XB, R-3VXG8).
+/// without a question. A Replace follows it because the tabs can be out of sight where Replace is pressed: the recovery
+/// card hides them ([`super::replace::begin`], R-CR7XB, R-3VXG8), and the list shows none of the marked sessions'
+/// (`super::bulk`, R-4B1FS).
 ///
 /// A tab can open between the last frame and the press. Even when the question is skipped, [`guard`] uses
 /// the row that supplied this decision, so seeing no tabs still gives the request a tab precondition (R-9BG71).

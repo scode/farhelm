@@ -417,11 +417,11 @@ fn send_as(
 
 /// The plain Replace a bulk Restart/Replace of the marked sessions (`super::bulk`) sends `key` with `guard`, settling
 /// in `window` as the row's own Replace does: asked on the row ([`Surface::Row`], where a YOLO question for it shows)
-/// and counting "moved on" from `mark`, the press of the bar's button. A row queued behind others on its host is sent
-/// well after that press, so the mark must be the press's rather than one taken here: otherwise a replacement would
-/// take focus, or its YOLO question would, after the user had moved on (R-V4P1S). Says why
-/// nothing was sent, and otherwise runs `then` once the Replace has settled, so the batch can move its host's queue on;
-/// a reset drops `then` with the Replace's own waiting.
+/// and counting "moved on" from `mark`, the press that let the batch run (the bar's button, or the question's answer).
+/// A row queued behind others on its host is sent well after that press, so the mark must be the press's rather than
+/// one taken here: otherwise a replacement would take focus, or its YOLO question would, after the user had moved on
+/// (R-V4P1S). Says why nothing was sent, and otherwise runs `then` once the Replace has settled, so the batch can move
+/// its host's queue on; a reset drops `then` with the Replace's own waiting.
 ///
 /// Unlike the row's own send it does not check for a host change in flight: the caller does, with
 /// [`menu::refuse_for_host_change`], since that refusal leaves its own line on the row and must not be mistaken for the

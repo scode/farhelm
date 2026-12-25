@@ -5,9 +5,9 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 ## TLDR
 
 A Linux host has rebooted, so the containers the user's sessions ran in are stopped. The user marks those sessions and
-points at the greyed Restart/Replace. The help says that they either still have something running or their host isn't
-ready. Nothing is running, and "isn't ready" sounds like waiting. What the user has to do is press Resume, and the help
-doesn't say so.
+points at the greyed Restart/Replace. The help says that either they may still be running or their host isn't ready.
+Nothing is running, and "isn't ready" sounds like waiting. What the user has to do is press Resume, and the help doesn't
+say so.
 
 A second text of the same button is wrong in another way. With a mixed selection it says that older or retired sessions
 need "Replace with…". The rows the app labels "Retired container" have no such command. They can only be deleted.

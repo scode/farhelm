@@ -387,8 +387,9 @@ fn asks(row: &SessionRow, skipped: bool) -> bool {
 /// The consent a Restart that asked nothing carries: it stops a working agent only when the question was skipped by the
 /// preference and the click showed the agent working, as the old `direct_restart_stops_agent` decided. With
 /// confirmations on, a click that asked nothing showed an idle, waiting or unknown agent, which the supervisor stops
-/// without consent anyway. A bulk Restart/Replace of the marked sessions (`super::bulk`) never asks either, so it sends
-/// each Restart this consent too.
+/// without consent anyway. A bulk Restart/Replace of the marked sessions (`super::bulk`) sends each Restart this
+/// consent too, also when the press asked: its question is about the tabs its Replaces close, and [`bulk_consequence`]
+/// says what this consent does to the row's agent.
 pub(super) fn direct_consent(row: &SessionRow, skipped: bool) -> bool {
     skipped && row.info.status == SessionStatus::Running
 }
@@ -398,6 +399,31 @@ pub(super) fn direct_consent(row: &SessionRow, skipped: bool) -> bool {
 /// question it redrew as the status moved, which the prompt never does.
 const CONSEQUENCE: &str =
     "Still running — restarting stops the agent and its whole process tree first:";
+
+/// What a bulk Restart/Replace question says of a row it restarts with `stop_if_running` ([`direct_consent`]), in the
+/// shape of [`super::replace::consequence`], which its Replace rows use. A row reaches the question only once it ended
+/// or lost its terminal, so an agent named here is one that may have outlived its terminal, or a directly integrated
+/// agent that failed. Without consent a Restart of a working agent is refused (R-2AHS7), so the row must not promise
+/// one.
+pub(super) fn bulk_consequence(row: &SessionRow, stop_if_running: bool) -> &'static str {
+    if super::stop::shows_agent_ended(row) {
+        return "Restarting resumes the conversation:";
+    }
+    match row.info.status {
+        SessionStatus::Running if !stop_if_running => {
+            "Still working — restarting resumes the conversation, but only if the agent has stopped working by then:"
+        }
+        SessionStatus::Running | SessionStatus::Waiting | SessionStatus::Idle => {
+            "Still running — restarting stops the agent, then resumes the conversation:"
+        }
+        SessionStatus::Unknown => {
+            "Status unknown — the agent may still be running. Restarting stops it, then resumes the conversation:"
+        }
+        SessionStatus::Error { .. } | SessionStatus::Exited { .. } | SessionStatus::Interrupted => {
+            "The agent failed and may still be running. Restarting stops it, then resumes the conversation:"
+        }
+    }
+}
 
 /// What a confirmed Restart acts on: the session, by the key the helm files it under. Its consent is always to stop
 /// the working agent first, since that is what the only sentence it asks with says.
@@ -616,6 +642,40 @@ mod tests {
             "Resume conversation — interrupted by a host reboot or a Farhelm update — restarting resumes this \
              conversation."
         );
+    }
+
+    /// Why this matters: the question over marked sessions is the only warning that a Restart in it stops an agent, and
+    /// a promise to stop a working agent without the consent for it would be false (R-2AHS7).
+    /// Specified: [`bulk_consequence`] for an agent working without and with consent, one idle, one whose status is
+    /// unknown, a directly integrated agent's failed run that may still run, the same run ended, and an exited agent.
+    #[test]
+    fn a_bulk_restart_row_says_whether_it_stops_the_agent() {
+        let says = |status: Value, agent: &str, stop: bool| {
+            bulk_consequence(&row(status, "resume", agent), stop)
+        };
+        let working = json!({"state": "running"});
+        assert_eq!(
+            says(working.clone(), "claude", false),
+            "Still working — restarting resumes the conversation, but only if the agent has stopped working by then:"
+        );
+        let running = "Still running — restarting stops the agent, then resumes the conversation:";
+        assert_eq!(says(working, "claude", true), running);
+        assert_eq!(says(json!({"state": "idle"}), "claude", false), running);
+        assert_eq!(
+            says(json!({"state": "unknown"}), "claude", false),
+            "Status unknown — the agent may still be running. Restarting stops it, then resumes the conversation:"
+        );
+        let mut failed =
+            json!({"state": "error", "detail": "protocol failed", "failed_run": "ab".repeat(16)});
+        assert_eq!(
+            says(failed.clone(), "antigravity-acp", false),
+            "The agent failed and may still be running. Restarting stops it, then resumes the conversation:"
+        );
+        let ended = "Restarting resumes the conversation:";
+        failed["agent_ended"] = json!(true);
+        assert_eq!(says(failed, "antigravity-acp", false), ended);
+        let exited = json!({"state": "exited", "exit_code": 0});
+        assert_eq!(says(exited, "claude", false), ended);
     }
 
     /// The words [`restart_with_pointer`] puts before Replace, as they read inside the explanation.

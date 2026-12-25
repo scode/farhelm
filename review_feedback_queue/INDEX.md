@@ -26,10 +26,6 @@ consequences.
   After a helm restart or a redialed host link, input on the old connection is accepted after the new snapshot is taken
   (`service/handlers.rs:1891`): a prompt runs after being handed back as not received, and a take-back loses its text.
 
-- [`trailing-bulk-replace-skipped-confirm-closes-tabs.md`](trailing-bulk-replace-skipped-confirm-closes-tabs.md) — With
-  Skip session confirmations on, the marked bar's Restart/Replace ends open terminal tabs on one click
-  (`session_list/bulk.rs:488`), while Delete now always asks; `R-HEN3Y` and `R-CR7XB` describe this without a reason.
-
 - [`trailing-bind-run-clears-retracting-on-replacement.md`](trailing-bind-run-clears-retracting-on-replacement.md) —
   `DirectAgentView::bind_run` unconditionally clears `self.retracting = None` on replacement runs, silently losing a
   prompt if the host retracted it before Restart (so Restart emits no dropped-prompt warning).
@@ -283,8 +279,8 @@ consequences.
   no longer suspend or delete the user's sandboxes (`settings/tensorlake_key.rs:501`).
 
 - [`restart-replace-discards-sessions-unasked.md`](restart-replace-discards-sessions-unasked.md) — One click on
-  Restart/Replace deletes every marked session that can't resume and starts an empty one in its place. Nothing asks, and
-  nothing says which ones, though a single session's Replace asks first.
+  Restart/Replace deletes every marked session that can't resume and starts an empty one in its place. Unless one of
+  them has an open terminal tab, nothing asks or says which ones, though a single session's Replace asks first.
 
 - [`bulk-delete-keeps-stale-sandbox-delete.md`](bulk-delete-keeps-stale-sandbox-delete.md) — A Delete question, for one
   session or several, that was opened while a sandbox was reconnecting still says Farhelm can't reach it once it is

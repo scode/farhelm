@@ -67196,3 +67196,21 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `wpwpqwmnyqpn`, bookmark
   `plan/always-ask-before-hidden-loss/01-replace-with-tabs`,
   [#6253](https://github.com/scode/farhelm/pull/6253/changes).
+
+## trailing-bulk-replace-skipped-confirm-closes-tabs.md
+
+- Outcome: `fix spec+code`
+- Assessment: You mark several finished sessions and press Restart/Replace. Those that can't resume are replaced, and a
+  dev server or build in their terminal tabs is killed. Confirmed. Plausible with the setting on. The setting's help
+  does name Replace. Checked on main (`c755f4a1f`) by source inspection, not reproduced.
+- Decision: One question settled 4 findings: "With confirmations turned off, should Farhelm still ask before the most
+  damaging actions?" The maintainer chose "Ask in all four" on 2026-12-24: Replace asks when tabs are open, as Delete
+  does. Cmd+W asks once right after a tab vanishes. Deleting a credential asks, like deleting a recipe does. Roughly 350
+  lines. On the council's opinion they wrote: "as long as the circumstances under which we still require confirmation
+  are sufficiently rare, justified, not unreasonable, and not annoying, exceptions are acceptable." Rules to change:
+  R-HEN3Y, R-CR7XB, R-0CP42 and R-3VXG8.
+- Completion criteria: Replace with open tabs always asks; about 100–150 lines, shared with the next one. Covered by a
+  test. The rule states the behavior. The added question must stay rare: ask only in the case described.
+- Execution: Fixed as decided. Change `zqypqknswpss`, bookmark
+  `plan/always-ask-before-hidden-loss/02-bulk-replace`,
+  [#6254](https://github.com/scode/farhelm/pull/6254/changes).

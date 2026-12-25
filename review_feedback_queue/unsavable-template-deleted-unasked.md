@@ -20,9 +20,9 @@ R-GAE06 (`CONTRACT/templates.md`) says that a template saved before the characte
 only broken templates.
 
 To verify, press the button on a template with a zero-width space in its command and see that the delete is sent at
-once. A fix asks in place, naming the template, with focus on Cancel. The queued plan `always-ask-before-hidden-loss`
-does this for saved credentials after the maintainer agreed, and its pattern fits here. Allowing Undo to restore the
-stored value unchecked would also do.
+once. A fix asks in place, naming the template, with focus on Cancel. The plan `always-ask-before-hidden-loss` did this
+for saved credentials after the maintainer agreed, and its pattern fits here. Allowing Undo to restore the stored value
+unchecked would also do.
 
 Confidence: confirmed from source. Suggested bucket: `highest`, with doubt. A saved template is the user's own work and
 it is gone after one press. The label does say "permanently", and few templates are affected, so `other` can be argued.

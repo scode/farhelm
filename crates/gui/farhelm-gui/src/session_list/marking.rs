@@ -612,7 +612,7 @@ pub(super) struct Kept {
     /// rule), and otherwise wherever focus already was.
     stop_focus: FocusHandle,
     delete_focus: FocusHandle,
-    /// Restart/Replace's tab stop. It asks no question, so nothing returns focus to it.
+    /// Restart/Replace's tab stop, which the question it may ask returns focus to as Stop's and Delete's does.
     start_focus: FocusHandle,
     /// Each destructive control admits presses only after its own targets and availability have been presented.
     stop_frame: ActionFrame<bulk::DrawnAction, bool>,
@@ -962,7 +962,7 @@ impl SessionList {
         })
         .map(IntoElement::into_any_element)
         .collect::<Vec<_>>();
-        // Restart/Replace sits beside Stop, before Delete, and asks nothing (`SessionList::bulk_start`). While a
+        // Restart/Replace sits beside Stop, before Delete (`SessionList::bulk_start`). While a
         // host change is in flight it is busy, still focusable, with the reason as its help, as the open session's
         // header's Restart and Replace wait for one; a press that beats that frame leaves each row the same reason.
         // While no marked session could start from here, it is drawn unavailable and says why, as Stop and Delete do
