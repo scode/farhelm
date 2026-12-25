@@ -136,9 +136,15 @@ Some recipes, each after `lease`:
 - Lints: `exec ... -- cargo clippy --locked --workspace --all-targets -- -D warnings`.
 - A narrow test selection, with evidence:
   `exec ... -- python3 scripts/record-test-run.py --kind development --runner nextest --selection '<what>' --concurrency '<how>' -- cargo nextest run --locked -p <crate> [<filter>]`.
-- The workspace suite, built on the boat: the same, with `--workspace --exclude farhelm-desktop`. The bootstrap installs
-  what the Podman test payload builder needs. The recorder refuses nextest's `--partition`, so spreading one run over
-  several boats remains `rust`'s job.
+- The workspace's tests, built only: `exec ... -- scripts/boat/sandbox/build-workspace-tests.sh`. A cold build of them
+  all at once can run out of memory on a `large` boat, so this compiles the helm's unit tests in a step of their own
+  (`efforts/compile-memory.md`). When the boat won't rebuild after an edit, put `env CARGO_INCREMENTAL=0` in front, here
+  and in front of any later cargo command on the same tree: that roughly halves `target/`, and mixing the two settings
+  recompiles the workspace's crates.
+- The workspace suite, built on the boat: build it as above first, then the narrow selection's command with
+  `--workspace --exclude farhelm-desktop`, which reuses that build. The bootstrap installs what the Podman test payload
+  builder needs. The recorder refuses nextest's `--partition`, so spreading one run over several boats remains `rust`'s
+  job.
 
 The `rust`, `gui` and `docs` workloads never take a leased member, but they do take a free member holding a warm tree,
 which they replace; a lease is the way to keep one.

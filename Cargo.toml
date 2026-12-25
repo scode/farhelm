@@ -296,6 +296,13 @@ gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
 gpui_platform_macos = { path = "vendor/gpui_platform_macos" }
 gpui_renderer_wgpu = { path = "vendor/gpui_renderer_wgpu" }
 
+# Debug builds, tests included, keep file and line numbers for backtraces but not the types and variables a debugger
+# needs. Full debug info makes the compiler and above all the linker need much more memory, and the workspace's tests
+# grew until building them no longer reliably fit a 16 GB machine (efforts/compile-memory.md has the measurements). To
+# step through code in a debugger, build with `CARGO_PROFILE_DEV_DEBUG=full`, which recompiles everything once.
+[profile.dev]
+debug = "line-tables-only"
+
 # SHA-256 is compiled optimized even in debug builds. Tests hash real debug
 # binaries, which are hundreds of megabytes, and unoptimized `sha2` takes
 # seconds per pass over one: `farhelm uninstall` verifies every file it is
@@ -404,17 +411,18 @@ opt-level = 3
 [profile.dev.package.zeno]
 opt-level = 3
 
-# Build scripts and proc macros get full debug info in test builds. Cargo
-# builds them without debug info by default, but one that the test build also
-# links into a test binary (`syn`, `proc-macro2` and the like) is built just
-# once, with the test binary's full debug info. A doctest build links none of
+# Build scripts and proc macros get the test binaries' own debug info setting
+# (`[profile.dev]` above; keep the two the same). Cargo builds them without
+# debug info by default, but one that the test build also links into a test
+# binary (`syn`, `proc-macro2` and the like) is built just once, with the test
+# binary's setting. A doctest build links none of
 # them into a test binary, so it got the default instead and compiled a second
 # copy of the whole proc-macro chain and everything above it (about a hundred
 # crates) right after the release gate's test build. With every host build at
 # the same setting, `cargo test --doc` reuses the test build. Shipped binaries
 # use the release profiles and are not affected.
 [profile.test.build-override]
-debug = true
+debug = "line-tables-only"
 
 # The profile that 'dist' will build with
 #
