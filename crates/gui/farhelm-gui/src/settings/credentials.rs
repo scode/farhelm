@@ -707,10 +707,12 @@ impl Credentials {
                 .into_any_element(),
         );
         if self.catalog.is_none() && self.unreadable.is_none() {
+            const LOADING: &str = "Loading credentials…";
             parts.push(
-                choices::help("Loading credentials…", cx)
+                choices::help(LOADING, cx)
                     .id("credentials-loading")
                     .role(Role::Status)
+                    .aria_label(LOADING)
                     // The old line was a bare paragraph whose default margin stood between it and the first rule.
                     .mb(px(GROUP_GAP))
                     .into_any_element(),

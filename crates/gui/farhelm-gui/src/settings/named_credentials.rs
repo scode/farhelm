@@ -193,10 +193,12 @@ impl Catalog {
             return choices::failure_with_retry(line, button).into();
         }
         if self.listed.is_none() {
+            const LOADING: &str = "Loading credentials…";
             return vec![
-                choices::help("Loading credentials…", cx)
+                choices::help(LOADING, cx)
                     .id(ids.loading)
                     .role(Role::Status)
+                    .aria_label(LOADING)
                     .into_any_element(),
             ];
         }

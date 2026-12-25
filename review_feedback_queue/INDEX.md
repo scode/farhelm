@@ -2408,10 +2408,6 @@ consequences.
   under a dialog's title (`components/dialog.rs:453`) and a failed answer's reason in the app's own words (`reason` in
   `prompt.rs`) are bare text, so a screen reader doesn't get them (`R-R6TZG`).
 
-- [`template-hint-and-loading-lines-silent.md`](template-hint-and-loading-lines-silent.md) — The Templates dialog's
-  shortcut hint and the recipes, credentials and credential-picker loading lines are statuses with no text for screen
-  readers (`templates/dialog.rs:1457`; `R-R6TZG`).
-
 - [`reconnect-card-details-silent.md`](reconnect-card-details-silent.md) — A dropped session's reconnect card exposes
   its heading but not that it retries by itself, the attempt count or the wait; 'Loading sessions…' lines are silent too
   (`terminal/chrome.rs:289`; `R-R6TZG`).

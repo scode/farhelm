@@ -781,13 +781,13 @@ fn a_delivery_report_already_seen_does_not_hold_a_later_close(cx: &mut TestAppCo
 
 /// The catalog is helm state the helm does not push, so the section reads it each time it shows (coming back from
 /// another section must show current recipe use), and must not offer Add before it knows the names already taken (the
-/// old Add was unavailable until the list loaded). R-8C32M: the section holds GitHub tokens and API endpoint tokens "in
-/// two lists showing name, recipe use and time". Specified: showing Credentials sends the section's reads,
-/// one catalog read among them; before the catalog answers, Add GitHub token is unavailable and "Loading credentials…"
-/// shows; once answered, each entry is drawn as a row in its kind's list with its use and its time to the minute in the
-/// viewer's local time (the app's zone pinned five and a half hours east of UTC here, with no zone named), Saved for a
-/// first revision and Replaced for a later one; a list with no entries says "None saved."; showing Sessions and
-/// Credentials again reads the catalog once more and nothing else.
+/// old Add was unavailable until the list loaded). What the section's two lists hold is R-8C32M's. Specified: showing
+/// Credentials sends the section's reads, one catalog read among them; before the catalog answers, Add GitHub token is
+/// unavailable and "Loading credentials…" shows, to a screen reader too (R-R6TZG); once answered, each entry is drawn
+/// as a row in its kind's list with its use and its time to the minute in the viewer's local time (the app's zone
+/// pinned five and a half hours east of UTC here, with no zone named), Saved for a first revision and Replaced for a
+/// later one; a list with no entries says "None saved."; showing Sessions and Credentials again reads the catalog once
+/// more and nothing else.
 #[gpui::test]
 fn credentials_reads_its_catalog_whenever_shown_and_lists_each_entry_in_its_kinds_list(
     cx: &mut TestAppContext,
@@ -807,7 +807,11 @@ fn credentials_reads_its_catalog_whenever_shown_and_lists_each_entry_in_its_kind
         Some(false),
         "Add waits for the list"
     );
-    assert!(drawn(cx, "credentials-loading"));
+    assert!(painted(cx).contains("Loading credentials…"));
+    assert_eq!(
+        label_of(cx, "credentials-loading").as_deref(),
+        Some("Loading credentials…")
+    );
     let catalog = json!([
         entry("ci-token", "github_token", 1, &["build"]),
         entry("work-endpoint", "endpoint_token", 2, &[]),

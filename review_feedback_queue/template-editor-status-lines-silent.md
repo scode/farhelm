@@ -17,9 +17,9 @@ Found while planning the triage outcomes and recorded at the maintainer's reques
 reading only; nothing was executed.
 
 Coverage check when recorded: not covered. The plans `screen-readers-hear-changes` and `screen-readers-reach-controls`
-and their findings name neither line. `template-hint-and-loading-lines-silent.md` is the same defect in other places:
-the hint above the Templates dialog and three loading lines. The plan `template-editor-refuses-bad-values` fixes only
-those four and says that it doesn't add names to other status lines. `templates-apply-what-they-show` and
+and their findings name neither line. `template-hint-and-loading-lines-silent.md` was the same defect in other places,
+now fixed: the hint above the Templates dialog and three loading lines. The plan `template-editor-refuses-bad-values`
+fixes only those four and says that it doesn't add names to other status lines. `templates-apply-what-they-show` and
 `trailing-template-shortcut-help-drops-uniqueness.md` change the words of the quick-launch line, not whether it is
 exposed. These lines are not among R-R42A3's named gaps, and no TODO.md or BUGS.md entry covers them.
 

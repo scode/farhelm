@@ -6523,25 +6523,6 @@
   rule and the two stale comments. No code change.
 - Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
-## template-hint-and-loading-lines-silent.md
-
-- Outcome: `fix code`
-- Assessment: You use a screen reader and open Templates from a key that has no template yet, or open a Settings page
-  that is still loading. The line on screen explaining this is not read to you, so the dialog seems to have opened for
-  no reason or to be empty. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  templates/dialog.rs:1453-1459, settings/recipes.rs:761, settings/credentials.rs:712 and settings/named_credentials.rs
-  about 196 give the line a status role but no label, and the words are a plain text child.
-  vendor/gpui/src/elements/text.rs:183-189 exposes text only when it has an id. R-R42A3's list of known gaps does not
-  name these lines. Not verified: No screen reader was run. Bucket: `other`. `other` fits: status text, not a consent or
-  a security warning. What settles it: R-R6TZG: "All consent, warning and status text shown in the desktop app is
-  exposed to assistive technology".
-- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": the text quoted above states the required behavior, and main contradicts it.
-- Completion criteria: Label each line with the words it shows, and test one in each place. About 40 lines, tests
-  included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`,
-  the queue removal or the changelog fragment), execution blocks and brings the item back to the maintainer.
-- Execution: planned in `plans/queue/template-editor-refuses-bad-values.md`
-
 ## reconnect-card-details-silent.md
 
 - Outcome: `fix code`
