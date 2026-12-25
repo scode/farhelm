@@ -70,7 +70,10 @@ pub enum Notice {
     /// A dictated recording that waits where the user can't see it. `voice::notice` decides which ones do and
     /// [`show_recordings`] posts, updates and withdraws them together, so nothing posts one by itself.
     KeptRecording(Rc<KeptRecording>),
-    /// Picker errors, unconfirmed microphone shutdown and the reason a
+    /// The microphones couldn't be listed or changed. The app's words say which, and the reason can quote macOS or
+    /// the helm, so it stays host text until the banner draws [`microphone_sentence`].
+    MicrophoneNotChanged(&'static str, HostText),
+    /// Unconfirmed microphone shutdown and the reason a
     /// recording ended before any audio arrived can outlive the recording.
     /// The text identifies the notice to withdraw when the host confirms a
     /// suspension after the session disconnected.
@@ -164,6 +167,9 @@ impl Notice {
             Notice::DownloadEnded(download) => download.sentence().accessible_name(),
             Notice::KeptRecording(kept) => kept.sentence().accessible_name(),
             Notice::TabCloseRefused(refused) => refused.sentence().accessible_name(),
+            Notice::MicrophoneNotChanged(action, reason) => {
+                microphone_sentence(action, reason).accessible_name()
+            }
             Notice::VoiceInputFailed(message) => message.clone(),
             Notice::TransferDropped(dropped) => dropped.text().into(),
             Notice::UpgradeHighlightsOptOutFailed => {
@@ -172,6 +178,13 @@ impl Notice {
             Notice::SessionsSkipped(skipped) => skipped.text(),
         }
     }
+}
+
+/// The words of [`Notice::MicrophoneNotChanged`], under an id of their own so that two such banners stay apart.
+pub(crate) fn microphone_sentence(action: &'static str, reason: &HostText) -> HostSentence {
+    HostSentence::new(SharedString::from(format!("{action} {reason:?}")))
+        .text(format!("{action} "))
+        .host(reason)
 }
 
 /// One interruption of files with the same outcome from one session. Each occurrence has its own identity so a

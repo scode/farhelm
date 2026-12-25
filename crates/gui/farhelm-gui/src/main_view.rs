@@ -585,6 +585,7 @@ fn is_banner(notice: &Notice) -> bool {
         | Notice::EnvironmentLaunchUnknown
         | Notice::UpgradeHighlightsOptOutFailed
         | Notice::VoiceInputFailed(_)
+        | Notice::MicrophoneNotChanged(..)
         | Notice::KeptRecording(_)
         | Notice::TransferDropped(_)
         | Notice::SessionsSkipped(_)
@@ -695,6 +696,9 @@ pub(crate) fn banner(notice: Notice) -> AnyElement {
             SharedString::from(format!("voice-notice-{message}")).into(),
             message.clone(),
         )),
+        Notice::MicrophoneNotChanged(action, reason) => {
+            Banner::new(notices::microphone_sentence(action, reason))
+        }
         // Its page may be out of view or gone, so the words are a screen-reader node of their own (R-R6TZG).
         Notice::TransferDropped(dropped) => Banner::new(gpui::Text::new(
             SharedString::from(format!("transfer-notice-{dropped:?}")).into(),

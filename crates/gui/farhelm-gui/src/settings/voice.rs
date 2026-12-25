@@ -5,6 +5,7 @@
 use super::{Refused, Section, SettingsDialog, Target, card, choices, editing};
 use crate::components::{Button, HoverHelp, Select, SelectOption, TextInput, TextInputState};
 use crate::drafts::{Draft, DraftInput};
+use crate::host_text::{HostSentence, HostText};
 use crate::operations::OpKey;
 use crate::voice::{ModifierEdge, ModifierTracker, overlay};
 use crate::{actions, session, theme};
@@ -35,7 +36,7 @@ pub(super) struct Controls {
     pub(super) device: Draft<Option<String>>,
     pub(super) shortcut_focus: FocusHandle,
     pub(super) device_focus: FocusHandle,
-    devices: Result<Vec<(String, String)>, String>,
+    devices: Result<Vec<(String, HostText)>, String>,
     capture: Option<ModifierTracker>,
     invalid: Option<&'static str>,
     _activation: Subscription,
@@ -275,9 +276,9 @@ impl SettingsDialog {
         )];
         if let Ok(devices) = &controls.devices {
             options.extend(devices.iter().map(|(uid, name)| {
-                SelectOption::new(
+                SelectOption::sentence(
                     uid.clone(),
-                    name.clone(),
+                    HostSentence::new("voice-device").host(name),
                     HoverHelp::tooltip("Use this microphone"),
                 )
             }));

@@ -18,7 +18,7 @@ use super::recordings::{self, Kept};
 use crate::assets::Icon;
 use crate::components::{Button, HoverHelp, MenuItem, Role, ScrollBox, Tier};
 use crate::focus::{self, Mark};
-use crate::host_text::{HostSentence, HostText};
+use crate::host_text::{HostSentence, HostText, Line};
 use crate::layers::{self, Anchor, LayerId, Popover};
 use crate::notices::{self, Notice};
 use crate::operations::{NotStarted, OpKey, Outcome};
@@ -205,8 +205,8 @@ pub(crate) fn indicator(
     // selection (e.g. a shell tab), or on an unsupported desktop.
     let picker = match status.phase {
         Phase::Note(_) => None,
-        Phase::Error(_) if status.label.is_empty() || !cfg!(target_os = "macos") => None,
-        _ => Some(status.label),
+        Phase::Error(_) if !cfg!(target_os = "macos") => None,
+        _ => status.label,
     };
     draw(
         &status.phase,
@@ -224,7 +224,7 @@ pub(crate) fn indicator(
 pub(crate) fn draw(
     phase: &Phase,
     controls: Controls,
-    picker: Option<String>,
+    picker: Option<Line>,
     placement: Placement<'_>,
     opacity: f32,
     audio: Option<(u64, f32)>,
@@ -619,8 +619,8 @@ pub(crate) fn kept_bar(
 pub(crate) enum Picker {
     /// The compact opener in the session details bar.
     Details,
-    /// The chip on a live recording's pill, with the escaped name saved when the input opened.
-    Recording { label: String, on_dark: bool },
+    /// The chip on a live recording's pill, with the name saved when the input opened.
+    Recording { label: Line, on_dark: bool },
     /// The button on a kept recording's bar. No input is open, so it names none. `refused` says why the agent can't
     /// take the recording, since choosing a microphone may start one. `continues` says whether this choice will
     /// ([`Stopped::microphone`]), which the user has to hear before a microphone opens.
@@ -647,8 +647,8 @@ impl RenderOnce for Picker {
             });
         let opened = state.read(cx).filter(|id| layers::is_open(*id, window, cx));
         let name = match &self {
-            Self::Recording { label, .. } => format!("Microphone: {label}"),
-            Self::Details | Self::Kept { .. } => "Choose microphone".to_string(),
+            Self::Recording { label, .. } => Line::from("Microphone: ").followed_by(label),
+            Self::Details | Self::Kept { .. } => "Choose microphone".into(),
         };
         let (refused, continues) = match &self {
             Self::Kept {
@@ -657,24 +657,26 @@ impl RenderOnce for Picker {
             Self::Details | Self::Recording { .. } => (None, false),
         };
         let disabled = refused.is_some();
-        let help = HoverHelp::tooltip(match refused {
-            Some(refused) => refused,
-            None if continues => "Choose a microphone and continue recording".to_owned(),
+        let help = HoverHelp::line(match refused {
+            Some(refused) => refused.into(),
+            None if continues => "Choose a microphone and continue recording".into(),
             None => name.clone(),
         });
         let mut button = Button::new(id, "Mic", help, Role::Button)
             .icon(Icon::Microphone)
-            .accessible_name(name)
+            .accessible_name(name.accessible_text())
             .expanded(opened.is_some())
             .focus(&opener)
             .compact();
         match self {
             Self::Details => {}
             Self::Recording { label, on_dark } => {
-                button = button
-                    .on_dark(on_dark)
-                    .tier(Tier::Chip)
-                    .content(div().max_w(px(134.)).truncate().child(label));
+                button = button.on_dark(on_dark).tier(Tier::Chip).content(
+                    div()
+                        .max_w(px(134.))
+                        .truncate()
+                        .child(label.label_element("voice-input-name")),
+                );
             }
             Self::Kept { on_dark, .. } => {
                 button = button
@@ -701,24 +703,19 @@ impl RenderOnce for Picker {
 
 /// Settings and both menus keep UIDs out of the display text. A name can
 /// contain invisible characters or be shared by several devices.
-pub(crate) fn devices(cx: &App) -> Result<Vec<(String, String)>, String> {
+pub(crate) fn devices(cx: &App) -> Result<Vec<(String, HostText)>, String> {
     let recorder = super::recorder(cx).ok_or("Voice dictation is unavailable.")?;
     Ok(recorder
         .devices()?
         .into_iter()
-        .map(|device| {
-            let label = HostSentence::new("voice-device")
-                .host(&HostText::from_host(device.name))
-                .accessible_name();
-            (device.uid, label.to_string())
-        })
+        .map(|device| (device.uid, HostText::from_host(device.name)))
         .collect())
 }
 
 /// Each open snapshots the available inputs. The current selection still
 /// follows the helm while this list is open, including a pending save.
 struct Menu {
-    items: Vec<(Option<String>, String, FocusHandle)>,
+    items: Vec<(Option<String>, Option<HostSentence>, FocusHandle)>,
     layer: Option<LayerId>,
     scroll: ScrollHandle,
 }
@@ -744,13 +741,12 @@ fn open_menu(
 ) -> Option<LayerId> {
     let mark = Mark::take(cx);
     let first = cx.focus_handle().tab_stop(true);
-    let mut items = vec![(None, "System Default".to_owned(), first.clone())];
+    let mut items = vec![(None, None, first.clone())];
     match devices(cx) {
-        Ok(devices) => items.extend(
-            devices
-                .into_iter()
-                .map(|(uid, label)| (Some(uid), label, cx.focus_handle().tab_stop(true))),
-        ),
+        Ok(devices) => items.extend(devices.into_iter().map(|(uid, name)| {
+            let name = HostSentence::new("voice-device").host(&name);
+            (Some(uid), Some(name), cx.focus_handle().tab_stop(true))
+        })),
         Err(reason) => picker_error("Only System Default is available here.", reason, cx),
     }
     let menu = cx.new(|_| Menu {
@@ -773,19 +769,23 @@ impl Render for Menu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let selected = selected(cx);
         let layer = self.layer;
-        let items = self.items.iter().map(|(uid, label, handle)| {
+        let items = self.items.iter().map(|(uid, name, handle)| {
             let id = uid.as_ref().map_or_else(
                 || "voice-default".to_string(),
                 |uid| format!("voice-device-{uid}"),
             );
             let uid = uid.clone();
+            let label = name
+                .clone()
+                .map_or_else(|| "System Default".into(), Line::from);
             MenuItem::choice(
                 id,
-                label.clone(),
-                HoverHelp::tooltip(label.clone()),
+                label.accessible_text(),
+                HoverHelp::line(label),
                 Role::MenuListOption,
                 uid == selected,
             )
+            .when_some(name.clone(), MenuItem::drawn_label)
             .focus(handle)
             .on_click(move |_, window, cx| {
                 if let Some(layer) = layer {
@@ -813,14 +813,9 @@ fn failed(reason: String, cx: &mut App) {
 }
 
 /// The reason can include host text. Keep it separate from the action that failed.
-fn picker_error(action: &str, reason: String, cx: &mut App) {
-    let reason = HostSentence::new("voice-failure")
-        .host(&HostText::from_host(reason))
-        .accessible_name();
-    notices::post(
-        Notice::VoiceInputFailed(format!("{action} {reason}").into()),
-        cx,
-    );
+fn picker_error(action: &'static str, reason: String, cx: &mut App) {
+    let reason = HostText::from_host(reason);
+    notices::post(Notice::MicrophoneNotChanged(action, reason), cx);
 }
 
 /// Save through the same exclusion key as Settings. Nothing changes until

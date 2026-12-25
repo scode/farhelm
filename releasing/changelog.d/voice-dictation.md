@@ -19,6 +19,9 @@ start. If you were using the modifier for a character or shortcut, the message g
 Settings refuses Farhelm's fixed shortcuts for dictation, including those for Copy, Paste, Undo and Redo. It accepts
 keys that move the cursor in text, such as Cmd+Left, and dictation then takes them over in the prompt editor.
 
+For the curator: a microphone's name or an error in Hebrew or Arabic is now drawn apart from Farhelm's own words. No
+wrong order was observed before, so this probably needs no mention.
+
 Automatic submission depends on the terminal agent's reported status when the upload finishes. If its status reads
 **Waiting** or says that the agent has ended, Farhelm types nothing and keeps the recording for you to send again. That
 needs no second upload. If the status is unknown, Farhelm pastes the prompt and leaves Enter to you. It also leaves
