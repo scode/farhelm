@@ -25,9 +25,9 @@ is disconnected or suspended: saving checks the path's shape, and the host check
 either setting affects new checkouts, not existing ones. The default is read at launch, not copied when you add a host.
 
 The command above sets the default. Add `--host <id>` to configure a registered host's override from the command line.
-The root and hook inherit independently. `clear-root --host <id>` removes that override and restores the global root;
-`clear-root` without a host removes the global setting. `show --host <id>` shows the selected host's stored and
-effective values.
+If the number isn't registered, the command changes nothing and lists every host's number and name. The root and hook
+inherit independently. `clear-root --host <id>` removes that override and restores the global root; `clear-root` without
+a host removes the global setting. `show --host <id>` shows the selected host's stored and effective values.
 
 An optional post-clone shell command runs inside each new checkout, on its host, after cloning and before the agent. Set
 the all-hosts **post-clone command** in Settings and save it, or use the command line. For example, if `jj` is installed

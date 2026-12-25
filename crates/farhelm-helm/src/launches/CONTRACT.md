@@ -3,6 +3,7 @@ summary = "Turning launch intent into a launch: the release-owned model catalog 
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/launch"]
 implements = ["launcher-flow","launch-agent-options","templates","templates-quick-launch","session-creation","sessions-lifecycle","sessions-restart","agent-integration","checkouts","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","agent-cli-core","agent-cli-launch","durability-and-upgrades","direct-agents","agent-cli-approvals"]
+implements_rules = ["R-SD8RV","R-3YMM2"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/agent_hook_setup.rs"

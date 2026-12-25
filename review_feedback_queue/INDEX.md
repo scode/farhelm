@@ -1247,10 +1247,6 @@ consequences.
   app, the approval card for a remote agent's localhost link says that the link points to the user's own machine, and
   Allow opens whatever runs there.
 
-- [`checkout-config-host-number-not-shown.md`](checkout-config-host-number-not-shown.md) —
-  `farhelm helm checkout-config --host` takes an internal number (`farhelm/src/main.rs:1349`) that no listing shows, and
-  refusals and confirmations name no host, so a post-clone command can be saved for the wrong machine.
-
 - [`uninstall-leaves-grok-and-antigravity-hooks.md`](uninstall-leaves-grok-and-antigravity-hooks.md) — The consent text
   for Farhelm's Grok and Antigravity hooks (`farhelm-gui/src/hook_setup.rs`, `consent()`) says that they quietly do
   nothing outside Farhelm, which stops being true once Farhelm is uninstalled.

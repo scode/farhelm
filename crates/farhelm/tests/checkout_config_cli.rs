@@ -110,8 +110,10 @@ fn checkout_config_refuses_older_schema_without_migrating() {
 /// Spec: the full CLI round trip against a CURRENT-schema database —
 /// global set/clear for both fields, a per-host override and its
 /// clear-to-inherit, and `show` reflecting every step including the
-/// revision. Writes go through the real binary; the host row comes from
-/// the helm's own store API, since this slice adds no host-management CLI.
+/// revision. A host's name stands beside its id in `show` and in the
+/// confirmation of a write (R-BBSA6). Writes go through the real binary; the
+/// host row comes from the helm's own store API, since this slice adds no
+/// host-management CLI.
 #[tokio::test]
 async fn checkout_config_set_show_clear_round_trip_through_the_binary() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -149,15 +151,21 @@ async fn checkout_config_set_show_clear_round_trip_through_the_binary() {
 
     // A host override wins per field; the other field inherits.
     let host_arg = host.to_string();
-    let (ok, _stdout, stderr) =
+    let (ok, stdout, stderr) =
         checkout_config(&state_dir, &["set-root", "/host/root", "--host", &host_arg]);
     assert!(ok, "{stderr}");
+    assert!(
+        stdout.starts_with(&format!(
+            "host {host} (checkout.example): set checkout root: /host/root\n"
+        )),
+        "{stdout}"
+    );
     let (ok, stdout, stderr) = checkout_config(&state_dir, &["show", "--host", &host_arg]);
     assert!(ok, "{stderr}");
     assert_eq!(
         stdout,
         format!(
-            "scope: host {host}\nroot: /host/root (host override)\n\
+            "scope: host {host} (checkout.example)\nroot: /host/root (host override)\n\
              post-clone: make sync (inherited from global)\nrevision: 3\n"
         )
     );
