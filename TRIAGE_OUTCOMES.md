@@ -10458,25 +10458,6 @@
   12 lines, tests included.
 - Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
-## older-supervisor-says-database-needs-upgrade.md
-
-- Outcome: `fix code`
-- Assessment: An older version of Farhelm finds data that a newer version has already converted. It refuses to touch it,
-  which is right, but it says that the data needs upgrading to the older version. That points you in the wrong
-  direction: what you need is the newer Farhelm. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. crates/farhelm-supervisor/src/store.rs:1835 tests `version != SCHEMA_VERSION && !may_migrate` and says the
-  database needs upgrading, also when it is newer. The right message exists at 2858-2861 but isn't reached on this path.
-  The tests at 9070 and 13422 don't cover the combination. R-BPV4V, R-K25S1 and R-0GZCQ apply. Not verified: How a
-  normal user would get here wasn't established; it takes an older version starting after a newer one. Bucket: `other`.
-  `other` is right: a wrong message on a refusal that is itself correct.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Say that upgrading is needed only when the data is older, so that the existing message for newer
-  data is used otherwise. About 15 lines, tests included.
-- Execution: planned in `plans/queue/hosts-reconnect-with-reasons.md`
-
 ## session-outcome-policy-test-not-exhaustive.md
 
 - Outcome: `fix code`

@@ -3274,10 +3274,6 @@ consequences.
   `the_report_file_shape_is_pinned` (`hook_report.rs:1017`) never sets `transcript_path`, `agent_id` or
   `ancestry_ended`, so renaming one passes and older reports would silently lose it (`R-HP63B`, `R-1Q22S`).
 
-- [`older-supervisor-says-database-needs-upgrade.md`](older-supervisor-says-database-needs-upgrade.md) — `apply_schema`
-  (`supervisor/src/store.rs:1825`) checks the missing right to migrate before the direction, so an older supervisor
-  beside a newer one says the newer database 'needs upgrading' to the older version.
-
 - [`session-outcome-policy-test-not-exhaustive.md`](session-outcome-policy-test-not-exhaustive.md) — Test gap:
   `transition_policy_covers_every_state_and_transition` (`supervisor/src/store.rs:8248`) claims to be exhaustive but is
   a hand-written list missing 12 of 36 pairs, and a new variant would still compile.
