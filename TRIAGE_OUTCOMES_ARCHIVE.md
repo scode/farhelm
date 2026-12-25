@@ -69308,3 +69308,74 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qsulvsoz`, bookmark
   `plan/direct-transcript-reads-right/03-indented-tables`,
   [#6252](https://github.com/scode/farhelm/pull/6252/changes).
+
+## trailing-links-linked-adjacent-label-touching-skips-path.md
+
+- Outcome: `fix code`
+- Assessment: When an agent writes two links directly against each other with nothing between them, and the second one's
+  text is a long file path, Farhelm shows the whole path. Elsewhere it shortens such paths in the middle. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/direct_agent/links.rs
+  `linked()` (about 218-232) takes the first label that touches the path; the previous, merely adjacent label matches,
+  the containment check then fails and the path is skipped. R-Z6HX9 requires a long path in a reply to keep its start
+  and file name with an ellipsis, "including within a label". Not verified: Read from source, not run. Bucket: `other`.
+  other is right: cosmetic. What settles it: R-Z6HX9: "A long path in a reply ... keeps its start and its whole file
+  name, with ... in the middle ... Use the same printed paths the terminal recognizes, including within a label." The
+  code skips such a path when another label touches it.
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Look for any label that contains the path instead of the first that touches it, with one test.
+  About 15 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
+  `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
+  maintainer.
+- Execution: Fixed as decided. Change `msuykoml`, bookmark
+  `plan/direct-transcript-reads-right/04-links-and-clicks`,
+  [#6269](https://github.com/scode/farhelm/pull/6269/changes).
+
+## trailing-wider-pane-moves-panned-table-links.md
+
+- Outcome: `fix code`
+- Assessment: In an agent's chat you have scrolled a wide table sideways to its end. The window gets wider without the
+  mouse moving, say by a keyboard shortcut, and the table's text slides. A click right then can open a different link
+  than the one you were pointing at. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  direct_agent/grid.rs `columns_moved` compares only column widths, while the drawn sideways offset comes from
+  `Pans::offset` (pan.rs), which pulls the view back when the pane gets wider. The table code was rewritten after the
+  review, so I checked it again: in columns.rs `Growth::new` starts every column at its narrowest and `towards` adds
+  nothing while the spare room is negative, so an overflowing table still keeps its widths. view.rs then never calls
+  `table_moved`, and no other call site covers a resize. Not verified: Not run. Bucket: `other`. `other` is right: at
+  worst an unintended link opens or a file is saved. What settles it: R-Z6HX9 (CONTRACT/direct-agents.md): "A link moved
+  under the pointer by table layout or panning waits for pointer movement too." R-NFHM0: "Discard stale hits, checks and
+  presses on pan or reflow. Apply the toggle hold to links moved under the pointer by table layout or pan".
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Remember the drawn sideways offset beside the widths and report the table as moved when either
+  changes, with a test that widens the pane over a scrolled table. About 45 lines, tests included. Size gate: if the
+  diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the
+  changelog fragment), execution blocks and brings the item back to the maintainer.
+- Execution: Fixed as decided. Change `msuykoml`, bookmark
+  `plan/direct-transcript-reads-right/04-links-and-clicks`,
+  [#6269](https://github.com/scode/farhelm/pull/6269/changes).
+
+## trailing-direct-agent-second-click-refused-file-silent.md
+
+- Outcome: `fix code`
+- Assessment: In a Farhelm-interface session you click a file path whose preview is partly hidden, and Farhelm says why
+  it will not download. If you click again without moving the mouse, the message disappears and nothing happens, so the
+  link looks broken. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/gui/farhelm-gui/src/direct_agent/links.rs: the file arm of `released()` refuses through `self.refuse(...)` but
+  never sets `held_back_file` (only `left()` does). The next press clears the refusal in `capture_press`, `pressed()`
+  records no held file and no disclosure, and `released()` returns silently. R-NFHM0 in direct_agent/INTERNALS.md says a
+  refused click holds its link back, web or file, so a second click with the pointer still in place is refused again.
+  Not verified: Read from source, not run. Bucket: `other`. other is right: nothing is lost and moving the pointer
+  recovers. What settles it: R-NFHM0: "A refused click holds its link back, web or file: ... so a second click with the
+  pointer still in place is refused again rather than borrowing a display that reopened under it." The code goes silent
+  for files.
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: When a file click is refused, mark the hold as belonging to a downloadable file and keep the
+  first refusal's reason, so the repeat shows the same words. Add one test beside the web-link one. About 30 lines,
+  tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
+  `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
+  maintainer.
+- Execution: Fixed as decided. Change `msuykoml`, bookmark
+  `plan/direct-transcript-reads-right/04-links-and-clicks`,
+  [#6269](https://github.com/scode/farhelm/pull/6269/changes).

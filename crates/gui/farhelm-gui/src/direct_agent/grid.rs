@@ -108,13 +108,31 @@ pub(super) struct Tables {
     pub(super) shown: Rc<Shown>,
     /// The table whose thumb is being dragged. Its columns must not move under the hand.
     pub(super) dragged: Option<TableId>,
-    /// What the last frame drew, to tell when a table's text has moved sideways: how far in the table was, and its
-    /// columns' widths.
-    drawn: HashMap<TableId, (Pixels, Rc<[Pixels]>)>,
+    /// What the last frame drew, to tell when a table's text has moved sideways.
+    drawn: HashMap<TableId, Drawn>,
     /// Whether a table in the last layout has columns that only wait for the user to let go.
     waits_for_hand: bool,
     /// How long until the first of the other tables that wait may move its columns, by the last layout.
     wake: Option<Duration>,
+}
+
+/// All that decides where a table's text is from left to right.
+#[derive(PartialEq)]
+struct Drawn {
+    indent: Pixels,
+    /// It also changes without the user panning: a pane that gets wider pulls the view back from the table's end.
+    pan: Pixels,
+    widths: Rc<[Pixels]>,
+}
+
+impl Drawn {
+    fn new(grid: &Grid) -> Self {
+        Self {
+            indent: grid.indent,
+            pan: grid.pan,
+            widths: grid.widths.clone(),
+        }
+    }
 }
 
 /// What the frame on screen says about its wide tables. Each frame starts it afresh.
@@ -480,20 +498,18 @@ impl Tables {
         Some(self.held.get(&id)?.most)
     }
 
-    /// The rows of every table whose columns or indentation are other than in the last frame, a new table's included.
-    /// Their text has then moved, maybe under a pointer that is resting there.
-    pub(super) fn columns_moved(&mut self, grids: &[Grid]) -> Vec<Range<usize>> {
+    /// The rows of every table whose text is elsewhere from left to right than in the last frame, a new table's
+    /// included, maybe under a pointer that is resting there. A pan of the user's is among them, which the view has
+    /// usually acted on already. Hearing of it again matters only if the pointer moved or pressed since.
+    pub(super) fn moved_sideways(&mut self, grids: &[Grid]) -> Vec<Range<usize>> {
         let now = grids
             .iter()
-            .map(|grid| (grid.id, (grid.indent, grid.widths.clone())))
+            .map(|grid| (grid.id, Drawn::new(grid)))
             .collect();
         let last = std::mem::replace(&mut self.drawn, now);
         grids
             .iter()
-            .filter(|grid| {
-                last.get(&grid.id)
-                    .is_none_or(|(indent, widths)| (*indent, widths) != (grid.indent, &grid.widths))
-            })
+            .filter(|grid| last.get(&grid.id) != Some(&Drawn::new(grid)))
             .map(|grid| grid.rows.clone())
             .collect()
     }

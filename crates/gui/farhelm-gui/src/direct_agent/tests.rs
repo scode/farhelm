@@ -15867,6 +15867,57 @@ fn a_refused_loopback_address_stays_held_back_under_a_still_pointer(cx: &mut Tes
     assert_eq!(h.cx.opened_url().as_deref(), Some(LOOPBACK_URL));
 }
 
+/// Why: R-NFHM0: a refused click on a file holds its link back as a web link's does, so its display stays closed while
+/// the pointer rests. The next press takes the explanation away. The click used to end there, with nothing downloaded
+/// and nothing said, as if the link were broken.
+///
+/// Spec: with the quick-launch pill over part of a file's display, a click is refused as covered. The press ends the
+/// sequence and its pill, but with the pointer still in place another click is refused with the same words, and the
+/// chord that copies (Shift-Cmd on a Mac) for the same reason in the words for a copy. None of them asks the host for
+/// the file.
+#[gpui::test]
+fn a_refused_file_click_is_refused_again_for_the_same_reason(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    let lines: Vec<String> = (1..=12)
+        .map(|line| format!("{line} notes/plan.md"))
+        .collect();
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: lines.join("\n\n"),
+        }],
+        None,
+        Vec::new(),
+    ));
+    let (_, on) = h.arm_below_a_link();
+    h.rest_on(on);
+    h.disclose_file("/work/notes/plan.md");
+    assert_eq!(
+        h.hover_visibility(),
+        Err(crate::terminal::disclosure::Hidden::Covered),
+        "the premise: the pill covers part of the file's display"
+    );
+    let covered = "Can't download file: the file preview is covered by another panel. Move the pointer and hover again.";
+    h.click_at(on);
+    assert_eq!(h.refusal().as_deref(), Some(covered));
+    assert!(
+        !test_support::drawn(h.cx, "sequence-pill"),
+        "the press ended the sequence"
+    );
+    h.assert_repeat_click_refused(on, Modifiers::none(), covered);
+    let copy = Modifiers {
+        shift: true,
+        ..cmd()
+    };
+    h.assert_repeat_click_refused(
+        on,
+        copy,
+        "Can't copy file: the file preview is covered by another panel. Move the pointer and hover again.",
+    );
+    assert!(h.transfers.take().is_empty(), "nothing was asked for");
+}
+
 /// Why: R-9XT34, R-NY7J3 and R-0GZCQ: a refused click's explanation and the file links' status line share one place, as
 /// in a terminal, and the newer of the two must show. A save that finishes or fails after a refusal used to stay hidden
 /// behind the refusal and went with it at the next press, so the user never learned where the file went or why it
@@ -16369,17 +16420,24 @@ impl Harness<'_> {
         self.cx.update(|_, cx| read(pane.read(cx)))
     }
 
-    /// Arm the sequence and rest the pointer on the lowest of the reply's links above the pill's capsule, so the
-    /// pointer is clear of the pill and the display, opening below and to the right of it, reaches the capsule. Checks
-    /// that premise: the display is drawn with its tunnel offer, presented, overlapping the capsule, and the pill is
-    /// drawn over it. Returns the point on the link.
-    fn rest_under_the_armed_pill(&mut self) -> gpui::Point<gpui::Pixels> {
+    /// Arm the sequence. Returns its pill's capsule and a point on the lowest of the reply's links above it, whose
+    /// display opens far enough down to reach the capsule.
+    fn arm_below_a_link(&mut self) -> (gpui::Bounds<gpui::Pixels>, gpui::Point<gpui::Pixels>) {
         let capsule = self.arm_sequence();
         let on = (0..256)
             .filter_map(|row| self.read(|view, _| view.links.link_point(row, 0)))
             .filter(|on| on.y < capsule.top())
             .last()
             .expect("the premise: a link sits above the pill");
+        (capsule, on)
+    }
+
+    /// Arm the sequence and rest the pointer on the lowest of the reply's links above the pill's capsule, so the
+    /// pointer is clear of the pill and the display, opening below and to the right of it, reaches the capsule. Checks
+    /// that premise: the display is drawn with its tunnel offer, presented, overlapping the capsule, and the pill is
+    /// drawn over it. Returns the point on the link.
+    fn rest_under_the_armed_pill(&mut self) -> gpui::Point<gpui::Pixels> {
+        let (capsule, on) = self.arm_below_a_link();
         self.rest_on(on);
         // The first hover reads the session's tunnels; a later one may find them read already.
         let pending = self.helm.commands();

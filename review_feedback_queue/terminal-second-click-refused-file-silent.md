@@ -11,15 +11,15 @@ the link looks broken. Moving the pointer a little brings it back to life.
 ## Details
 
 Bucket: `other`. Nothing is transferred or lost, and moving the pointer recovers it. The same problem in chat sessions
-is `other` too.
+was `other` too.
 
 Found while planning the triage outcomes and recorded at the maintainer's request on 2026-12-24. Source and contract
 reading only; nothing was executed.
 
-Coverage check when recorded: not covered. `trailing-direct-agent-second-click-refused-file-silent.md` (`fix code`) is
-the same problem in chat sessions. Its outcome names only that code, and its plan `direct-transcript-reads-right` lists
-the terminal as not built. The plan `link-preview-refusal-advice` changes refused web links and leaves file links as
-they are. No accepted gap, TODO.md entry or BUGS.md entry covers it.
+Coverage check when recorded: not covered. The same problem in chat sessions was
+`trailing-direct-agent-second-click-refused-file-silent.md`, which is fixed (its entry is in
+`TRIAGE_OUTCOMES_ARCHIVE.md`). That outcome named only the chat's code. The plan `link-preview-refusal-advice` changes
+refused web links and leaves file links as they are. No accepted gap, TODO.md entry or BUGS.md entry covers it.
 
 Location: `crates/gui/farhelm-gui/src/terminal/attached.rs:2890` (`link_released`)
 
@@ -42,8 +42,9 @@ Verify: extend `a_click_whose_file_details_are_not_fully_visible_is_refused` (`t
 click at the same place, and expect the same words.
 
 Fix: when a file click is refused, set `held_back_file` for that link beside the call to `refuse`, and keep the first
-refusal's reason so the repeat shows the same words. The chat session's outcome asks for the same. `held_back_file` also
-ends the hold when output replaces the link, which should be right here too, but needs a look.
+refusal's reason so the repeat shows the same words. The chat does this now (`direct_agent/links.rs`), and
+`FileLinks::clicked` already returns the reason. `held_back_file` also ends the hold when output replaces the link,
+which should be right here too, but needs a look.
 
 Confidence: confirmed from source; not executed.
 

@@ -496,6 +496,39 @@ fn a_panned_link_waits_for_the_pointer(cx: &mut TestAppContext) {
     assert_eq!(h.cx.opened_url().as_deref(), Some("https://example.com/2"));
 }
 
+/// Why this matters: a table panned to its end moves when its pane gets wider, as a window does by a keyboard shortcut,
+/// with the pointer at rest. A click right after that would open a link the user wasn't pointing at (R-NFHM0).
+///
+/// Specified: with a table at its end and still too wide, the pane gets one column wider, which brings the link one
+/// column further left under the pointer. A click there does nothing until the pointer has moved.
+#[gpui::test]
+fn a_link_a_wider_pane_moves_waits_for_the_pointer(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.pane_width(520.);
+    let cells: Vec<String> = (0..14)
+        .map(|column| format!("https://example.com/{column}"))
+        .collect();
+    let table = format!("{}\n| {} |", wide(0), cells.join(" | "));
+    h.attach(snapshot(
+        vec![reply(&table), notice("after")],
+        None,
+        Vec::new(),
+    ));
+    let step = h.place("Title 2").left() - h.place("Title 1").left();
+    let on = h.link_point(1, 1);
+    h.swipe(on, -10_000., 0.);
+    let on = h.link_point(1, 12);
+    h.rest_on(on);
+    h.pane_width(520. + f32::from(step));
+    assert_eq!(h.link_point(1, 11), on, "the premise: another link came");
+    h.click_at(on);
+    assert_eq!(h.cx.opened_url(), None, "held back");
+    let near = on + gpui::point(px(2.), px(0.));
+    h.rest_on(near);
+    h.click_at(near);
+    assert_eq!(h.cx.opened_url().as_deref(), Some("https://example.com/11"));
+}
+
 /// Why this matters: a wheel or trackpad can move a table while the mouse button is down. The release then lands on
 /// something the user never pressed.
 ///

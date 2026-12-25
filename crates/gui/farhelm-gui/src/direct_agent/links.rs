@@ -205,14 +205,17 @@ pub(super) fn linked(
                 .map(|(kind, _)| kind);
             // A path inside a label can be drawn short, but the label still owns
             // the entire hit. Never make a second control or link inside it.
-            if let Some(label) = labels
+            // Two labels can touch each other, so the first one that touches the
+            // path need not be the one that holds it.
+            if labels
                 .iter()
-                .find(|label| label.start <= range.end && range.start <= label.end)
+                .any(|label| label.start <= range.end && range.start <= label.end)
             {
                 if limit.is_some()
                     && matches!(kind, Some(LinkKind::Path))
-                    && label.start <= range.start
-                    && range.end <= label.end
+                    && labels
+                        .iter()
+                        .any(|label| label.start <= range.start && range.end <= label.end)
                 {
                     label_paths.push(range);
                 }
@@ -362,9 +365,9 @@ struct Press {
     /// The file disclosure the press was about ([`disclosure::file_press_counts`]), by generation; a later disclosure
     /// cannot borrow it.
     disclosure: Option<u64>,
-    /// A downloadable file's display was held back over this link at the press ([`TranscriptLinks::held_back_file`]):
-    /// it can explain a refusal but cannot transfer.
-    file_held_back: bool,
+    /// Why this link, a downloadable file's, was held back at the press ([`TranscriptLinks::held_back_file`]): it can
+    /// explain a refusal but cannot transfer.
+    file_held_back: Option<Hidden>,
 }
 
 /// The link a hold is on ([`TranscriptLinks::refused`]): its row, its number within the row, and what it points at.
@@ -444,10 +447,12 @@ pub(super) struct TranscriptLinks {
     /// a hold, so this is what lets a click on that link still advise a larger window
     /// ([`TranscriptLinks::click_visibility`]). Set whenever `refused` is and read only with it, so nothing clears it.
     refused_too_large: bool,
-    /// The held-back link was a path whose check had found a downloadable file when its display was held back over the
-    /// pointer, so a click on it is refused as "not visible". A file over the download limit is held back the same way,
-    /// but its click stays silent, as nothing could act on it (R-8CCXS). Ends with the hold.
-    held_back_file: bool,
+    /// The held-back link is a path whose check had found a downloadable file, and this is what was wrong with its
+    /// display when the hold began: it was drawn over its own pointer ("not visible"), or a click was refused for this
+    /// reason. No display is open during the hold, so a click there is refused for the same reason again (R-NFHM0). The
+    /// reason and not its words, since the next click may ask for something else. A file over the download limit is held
+    /// back too, but its click stays silent, as nothing could act on it (R-8CCXS). Ends with the hold.
+    held_back_file: Option<Hidden>,
     /// The explanation may be raised above the approval cards while the hold lasts (R-FV5SS). Set with a refusal,
     /// cleared by a press, a newer file status line, the surface going inert, and the raised copy's anchor leaving the
     /// frame.
@@ -513,7 +518,7 @@ impl TranscriptLinks {
             refusal: None,
             refused: None,
             refused_too_large: false,
-            held_back_file: false,
+            held_back_file: None,
             raise_refusal: false,
             refusal_line: RefusalLine::default(),
             tunnels,
@@ -915,7 +920,7 @@ impl TranscriptLinks {
     fn file_status_shown(&mut self, cx: &mut Context<DirectAgentView>) {
         let refused = self.refusal.take().is_some();
         let held = self.refused.take().is_some();
-        self.held_back_file = false;
+        self.held_back_file = None;
         self.raise_refusal = false;
         if refused || held {
             cx.notify();
@@ -1094,8 +1099,8 @@ impl TranscriptLinks {
                 .is_some_and(|panel| panel.bounds.contains(&pointer));
         if let Some(hover) = self.hover.as_ref().filter(|_| covered) {
             self.held_back_file = match &hover.target {
-                LinkTarget::File(link) => self.file_ready(link, cx),
-                LinkTarget::Web(_) | LinkTarget::Label => false,
+                LinkTarget::File(link) => self.file_ready(link, cx).then_some(Hidden::NotVisible),
+                LinkTarget::Web(_) | LinkTarget::Label => None,
             };
             self.refused = Some((hover.row, hover.link, hover.target.clone()));
             self.refused_too_large = self
@@ -1183,11 +1188,11 @@ impl TranscriptLinks {
         cx.notify();
     }
 
-    /// End the hold and what lasts only with it: a held-back file's readiness and the raised explanation, which drops
-    /// back to its ordinary line.
+    /// End the hold and what lasts only with it: why a file's link was held back, and the raised explanation, which
+    /// drops back to its ordinary line.
     fn end_hold(&mut self) {
         self.refused = None;
-        self.held_back_file = false;
+        self.held_back_file = None;
         self.raise_refusal = false;
     }
 
@@ -1293,11 +1298,11 @@ impl TranscriptLinks {
         self.press = Some(Press {
             destination,
             visibility,
-            file_held_back: self.held_back_file
-                && self
-                    .refused
+            file_held_back: self.held_back_file.filter(|_| {
+                self.refused
                     .as_ref()
-                    .is_some_and(|held| *held == (row, link, target.clone())),
+                    .is_some_and(|held| *held == (row, link, target.clone()))
+            }),
             disclosure: match &target {
                 LinkTarget::File(file) => self
                     .disclosure
@@ -1443,12 +1448,11 @@ impl TranscriptLinks {
                 }
             }
             LinkTarget::File(link) => {
-                let refusal = if press.file_held_back {
-                    // The display was held back over the pointer: no display could vouch for the click, and the
-                    // file links' own judgement needs one, so the refusal is given here, in the file links' words.
+                let refusal = if let Some(reason) = press.file_held_back {
+                    // The link was held back: no display could vouch for the click, and the file links' own judgement
+                    // needs one, so the refusal is given here, for the reason the hold began.
                     self.files.update(cx, |files, cx| files.clear_status(cx));
-                    let action = ClickAction::of(modifiers, self.platform);
-                    Hidden::NotVisible.file_words(action)
+                    Some(reason)
                 } else {
                     let Some(shown) = self
                         .disclosure
@@ -1462,8 +1466,12 @@ impl TranscriptLinks {
                         files.clicked(&link, press.visibility, released, modifiers, cx)
                     })
                 };
-                if let Some(refusal) = refusal {
-                    self.refuse(refusal, held, press.visibility, cx);
+                let action = ClickAction::of(modifiers, self.platform);
+                if let Some(reason) = refusal
+                    && let Some(words) = reason.file_words(action)
+                {
+                    self.refuse(words, held, press.visibility, cx);
+                    self.held_back_file = Some(reason);
                 }
             }
         }
