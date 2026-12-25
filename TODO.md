@@ -57,6 +57,19 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   streaming separately from redraws. Effort: `efforts/direct-agent-experience.md`. Plan:
   `plans/queue/direct-agent-viewport-rendering.md`.
 
+- **Let an agent create a host with "Start YOLO sessions without asking" already on.** Support agents being able to
+  create a host with the YOLO allow setting turned on immediately on creation. This does not bypass the approval shown
+  to the user for the creation. It only lets that approval and that creation have the YOLO flag set from day one.
+  Circumstances that prompted this: an agent was asked to add four new worker hosts and start a Claude Code session in
+  YOLO mode, with a fresh checkout of the Farhelm repository, on each. It added the first host (Farhelm accepted it
+  through the host-add dialog, installed it, and the agent waited for it to connect), then tried to create the session.
+  Farhelm refused the YOLO launch and started nothing: the new host "asks before YOLO launches, so an agent may not
+  start a YOLO launch … To let agents do this, turn on 'Start YOLO sessions without asking' in [the host]'s settings".
+  The agent noted this is a per-host setting it cannot override, so it had to stop and ask the user to turn the setting
+  on for that host and then tell it to retry, and to do the same for each of the other three hosts once added, or it
+  would hit the same refusal on each. Its only other option was guarded mode (Claude's auto mode), which it can start
+  without the setting, but the user had asked for YOLO and the existing executors run that way, so it waited.
+
 ## Plan follow-ups
 
 - **Migrate Antigravity (ACP) system instructions to standard ACP `systemPrompt` once Antigravity supports it.** Gated
@@ -116,18 +129,6 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   deletes the session (killing all shell tabs) while Restart is only available for resumable conversations, and closing
   the last tab needs clear session-deletion vs. recovery-card semantics (including managed checkouts and disposable
   sandboxes).
-
-- **Let an agent that adds a host start YOLO sessions on it.** We need to make it practical for an agent that adds a
-  host to be granted permissions to then start YOLO sessions on it. Details TBD. Circumstances that prompted this: an
-  agent was asked to add four new worker hosts and start a Claude Code session in YOLO mode, with a fresh checkout of
-  the Farhelm repository, on each. It added the first host (Farhelm accepted it through the host-add dialog, installed
-  it, and the agent waited for it to connect), then tried to create the session. Farhelm refused the YOLO launch and
-  started nothing: the new host "asks before YOLO launches, so an agent may not start a YOLO launch … To let agents do
-  this, turn on 'Start YOLO sessions without asking' in [the host]'s settings". The agent noted this is a per-host
-  setting it cannot override, so it had to stop and ask the user to turn the setting on for that host and then tell it
-  to retry, and to do the same for each of the other three hosts once added, or it would hit the same refusal on each.
-  Its only other option was guarded mode (Claude's auto mode), which it can start without the setting, but the user had
-  asked for YOLO and the existing executors run that way, so it waited.
 
 - **A slow host still delays ordered desktop actions.** The desktop app keeps live updates flowing during host waits.
   Session Stop and Delete, environment Suspend, Resume, Stop and suspend, Delete and Retry-delete, and Checkout Trash
