@@ -311,7 +311,7 @@ impl Launcher {
     /// Does nothing and says `false` while an accepted wake holds this launcher out of sight. Its fresh connected
     /// preview reads the effective folder itself, while this history refresh needs a visible launcher.
     pub(super) fn recheck_checkout_root(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.layer.is_none() && super::super::launch::wake_holds_launcher(&cx.entity(), cx) {
+        if self.layer.is_none() && super::super::launch::wake_holds_launcher(cx.entity_id(), cx) {
             return false;
         }
         self.checkout.retry += 1;

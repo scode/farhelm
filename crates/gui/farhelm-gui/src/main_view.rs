@@ -607,18 +607,22 @@ pub(crate) fn notice_banners(
     crate::focus::scroll_region(scroll_from_controls(banners, &scroll), &scroll)
 }
 
-/// A launch notice's banner: its words with Open launcher, which brings back the launcher waiting behind it
-/// (`launcher::launch::open_waiting`), hovering as `help` says.
+/// A launch notice's banner: its words with Open launcher, which brings back the newest form waiting behind it
+/// (`launcher::launch::open_behind`), hovering as `help` says. The banner stays while another form of its kind waits.
+///
+/// The button's id names the notice, as Dismiss's does. Launch notices of different kinds can be up together, and of two
+/// buttons under one id only the first would take a press.
 fn open_launcher_banner(notice: &Notice, help: &'static str) -> Banner {
+    let pressed = notice.clone();
     Banner::new(notice.text()).lead_action(
         Button::new(
-            "notice-open-launcher",
+            SharedString::from(format!("notice-open-launcher-{notice:?}")),
             "Open launcher",
             HoverHelp::tooltip(help),
             Role::Button,
         )
-        .on_click(|_, window, cx| {
-            launcher::launch::open_waiting(window, cx);
+        .on_click(move |_, window, cx| {
+            launcher::launch::open_behind(&pressed, window, cx);
         }),
     )
 }

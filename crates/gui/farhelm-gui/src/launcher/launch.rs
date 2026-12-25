@@ -14,14 +14,16 @@
 //!   can press Launch again or edit the draft it sent.
 //! - **Hidden, not closed.** The launcher's dialog layer closes, which gives the page back to the user (R-CQBAQ: "its
 //!   hidden launcher releases that isolation"), but the launcher itself stays here in the slot, with its draft and
-//!   fields. There is one slot per UI session, so a reset drops whatever it holds, the draft included (decided by the
+//!   fields. There is one slot per UI session, so a reset drops whatever it keeps, the drafts included (decided by the
 //!   maintainer for the migration: drafts do not survive a reset).
 //! - **Success** opens the new session the way the quick switcher opens one, if the user has not moved on since
 //!   pressing Launch; otherwise the row appears, nothing else moves, and the "Started" report says so. A Replace with's
 //!   success is plain Replace's: its replacement opens only while its source is still the open session.
 //! - **A refusal** brings the same launcher back with its draft and the helm's words beside Launch, "Not launched."
 //!   first, if the user has not moved on; otherwise a notice offers it ([`Notice::LaunchNotStarted`]) and the launcher
-//!   waits in the slot until the user opens that notice.
+//!   joins the slot's waiting forms ([`Returned`]) until the user opens that notice or asks for the same action on the
+//!   same session again (R-G2CDR). It no longer keeps the launcher busy, so other launches go ahead beside it and
+//!   several forms can wait at once.
 //! - **The host's timeout** (the helm's bounded create answering 504 without saying the create never reached the host)
 //!   is handled as a refusal, except that it is shown without "Not launched." and offered by its own notice, since the
 //!   create may still happen. Once that reply has come, the window no longer counts the launch as in flight, so New,
@@ -42,17 +44,17 @@
 //!   Hosts rather than that nothing launched ([`Notice::EnvironmentLaunchUnknown`]).
 //! - **A quick launch being prepared** (`view::prepare_unseen`): a launcher made out of sight on New's prefill waits
 //!   here while its catalog read is out, before its templates are applied. It counts as busy, as a pending launch does
-//!   ([`busy`]): New, Clone, the template shortcuts and the sequence prefix wait. Then it is started through [`start`]
-//!   like any other, or shown ([`reveal_prepared`]) under the same moved-on rule as a refusal, behind the notice if
-//!   the user moved on; one that would create a billed sandbox is shown that way to ask about it first. Its progress
-//!   pill only arms once it is started.
+//!   ([`busy`]): New, Clone and, on the page, the template shortcuts and the sequence prefix wait (R-2TKVM). Then it is
+//!   started through [`start`] like any other, or shown ([`reveal_prepared`]) under the same moved-on rule as a
+//!   refusal, behind the notice if the user moved on; one that would create a billed sandbox is shown that way to ask
+//!   about it first. Its progress pill only arms once it is started.
 //!
 //! The slot's "waiting for the reply" is the hidden launcher's own lifetime, not a copy of the operation store's busy
-//! state: the store still says whether the create is in flight, and the launcher reads the refusal it shows from the
-//! store, by the launch's key. An accepted environment create is the one exception: the store lets go of its key at
-//! the 202, and from then on the slot's wait for the run ([`RunWait`]) is the only record that the launch goes on
-//! ([`environment_create_running`]). Dismissing the notice withdraws only the notice; the launcher stays in the slot,
-//! and New (or Clone) brings it back.
+//! state: the store still says whether the create is in flight. The refusal the launcher shows is its own copy
+//! ([`RefusedLaunch`]), since a waiting form outlives the store's. An accepted environment create is the one exception:
+//! the store lets go of its key at the 202, and from then on the slot's wait for the run ([`RunWait`]) is the only
+//! record that the launch goes on ([`environment_create_running`]). Dismissing a notice withdraws only the notice; the
+//! forms behind it stay, and each still comes back through its own action.
 //!
 //! **Reports while hidden.** A create that waits two seconds shows the progress pill (`super::pill`) until its reply,
 //! armed by a ticker deadline the held launcher keeps, so the deadline goes with it on a reply or a reset. A success
@@ -66,9 +68,9 @@ use farhelm_proto::session_requests::{
 };
 use farhelm_proto::ui_channel::{Availability, Collection, HostStateView, HostView, SessionList};
 use farhelm_proto::{FailedRun, SessionInfo};
-use gpui::{AnyWindowHandle, App, AppContext as _, Entity, Global, Window};
+use gpui::{AnyWindowHandle, App, AppContext as _, Entity, EntityId, Global, Window};
 
-use super::draft::Install;
+use super::draft::{Install, Mode};
 use super::pill::{self, ProgressPill, StartedReport};
 use super::view::{Launcher, show};
 use crate::focus::{self, Mark};
@@ -83,23 +85,39 @@ use crate::ticker;
 pub(super) mod wake;
 mod wake_state;
 
-/// Where a launcher that is not drawn waits (one submitted, refused behind its notice, or a quick launch's being
-/// prepared): one per UI session, so a reset drops it.
+/// Where launchers that are not drawn are kept, per UI session, so a reset drops them all.
+///
+/// The two fields keep apart what may happen beside them. `held` is the one launch that is being prepared or waits for
+/// its reply: nothing else can launch meanwhile (R-S5F31). `returned` holds the forms whose launch is over and that
+/// only wait for the user, which stop nothing but a second form of their own kind ([`blocks_quick_launch`] has the one
+/// exception). Keeping a waiting form in `held` would let the next launch replace it, and its draft would be gone.
 pub(crate) struct LaunchSlot {
     held: PerSession<Option<Held>>,
+    /// Oldest first. There is at most one per action and session, with no cap needed: asking for the same action on the
+    /// same session brings its form back instead of opening another ([`open_returned`]).
+    returned: PerSession<Vec<Returned>>,
     /// The "Started" report's expiry, which takes it down four seconds after it shows. Kept apart from `held`, since
     /// the report outlives the launcher that launched it.
     started: Option<ticker::Deadline>,
-    /// Withdraws the launch notice once the UI session that owed its launcher is gone.
+    /// Withdraws the launch notices once the UI session that owed their launchers is gone.
     _following: ObservingCurrent,
 }
 
-/// A launcher that is not drawn, and what it waits for.
+/// A form waiting for the user: its launch was refused, questioned, or prepared out of sight and not started, after the
+/// user had moved on (R-1ZYR9). It keeps its draft and what it has to say until it is opened or a reset drops it, even
+/// if its notice is dismissed.
+struct Returned {
+    launcher: Entity<Launcher>,
+    /// The notice that offers it. Forms of one kind share one notice, which stays while any of them waits
+    /// ([`withdraw_idle_notices`]).
+    notice: Notice,
+}
+
+/// The busy launcher, which is not drawn, and what it waits for.
 struct Held {
     launcher: Entity<Launcher>,
     waiting: Waiting,
-    /// The progress pill of the create it waits on: `None` while it waits for the user, and while a quick launch is
-    /// being prepared, before any create.
+    /// The progress pill of the create it waits on: `None` while a quick launch is being prepared, before any create.
     progress: Option<Progress>,
     /// The run an accepted environment create's outcome lands on, from its 202 until that run ends; `None` for every
     /// other wait. While it is set the launcher still waits for its "reply" ([`Waiting::Reply`]): the launch is not
@@ -170,17 +188,15 @@ const RUN_LOST: &str =
 /// failure.
 const RUN_FAILED: &str = "Not launched. Something went wrong starting the session.";
 
-/// What a hidden launcher waits for before it is drawn again or dropped.
+/// What the busy launcher waits for before it is drawn again, joins the waiting forms ([`Returned`]) or is dropped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Waiting {
     /// A quick launch being prepared out of sight: the launcher's catalog read, before its templates are applied and
-    /// it is started or shown (`view::prepare_unseen`). New, other shortcuts and the sequence prefix wait meanwhile, as
-    /// for a launch in flight.
+    /// it is started or shown (`view::prepare_unseen`). New and, on the page, other shortcuts and the sequence prefix
+    /// wait meanwhile, as for a launch in flight.
     Preparing,
     /// The helm's reply to its create.
     Reply,
-    /// The user, after a refusal that arrived once they had moved on: the notice offers it.
-    User,
 }
 
 /// The slot's entity, made the first time a launcher is held: a submit, or a quick launch's preparation.
@@ -189,7 +205,7 @@ struct Slot(Entity<LaunchSlot>);
 impl Global for Slot {}
 
 /// The slot, made on first need. It is an entity rather than plain global state so it can follow the UI session: when a
-/// reset drops what it held, the notice offering that launcher has nothing left to open, and goes too. It follows the
+/// reset drops the forms it kept, the notices offering them have nothing left to open, and go too. It follows the
 /// store for an accepted environment create as well, whose outcome arrives as a store change ([`follow_run`]).
 fn slot(cx: &mut App) -> Entity<LaunchSlot> {
     if let Some(slot) = cx.try_global::<Slot>() {
@@ -197,12 +213,10 @@ fn slot(cx: &mut App) -> Entity<LaunchSlot> {
     }
     let slot = cx.new(|cx| LaunchSlot {
         held: PerSession::default(),
+        returned: PerSession::default(),
         started: None,
         _following: session::observe_current(cx, |slot: &mut LaunchSlot, cx| {
-            if slot.held.current(cx).is_none() {
-                withdraw_notices(cx);
-                return;
-            }
+            withdraw_idle_notices(slot.returned.current(cx), cx);
             wake::follow(slot, cx);
             follow_run(slot, cx);
         }),
@@ -211,7 +225,8 @@ fn slot(cx: &mut App) -> Entity<LaunchSlot> {
     slot
 }
 
-/// What the slot holds for the current UI session, without making the slot.
+/// What `launcher` waits for as the current UI session's busy launcher, or `None` if it is not that; without making the
+/// slot.
 fn waiting(launcher: &Entity<Launcher>, cx: &mut App) -> Option<Waiting> {
     let slot = cx.try_global::<Slot>()?.0.clone();
     slot.update(cx, |slot, cx| {
@@ -227,7 +242,15 @@ fn waiting(launcher: &Entity<Launcher>, cx: &mut App) -> Option<Waiting> {
 /// launch is being prepared (R-S5F31: the launcher stays busy and "cannot accept a second launch or be replaced with
 /// another draft"). An environment create stays busy after its 202, until its run ends.
 pub(super) fn busy(cx: &App) -> bool {
-    matches!(held(cx), Some(Waiting::Reply | Waiting::Preparing))
+    current_held(cx).is_some()
+}
+
+/// Whether a launch other than `launcher`'s own is busy ([`busy`]). A waiting form can be opened from its notice then,
+/// and its Launch waits: sending it would take the slot from the busy launcher, whose reply would find nothing to come
+/// back to (R-S5F31). Its own launch does not count, since the same check runs for a hidden launcher that is already in
+/// the slot.
+pub(super) fn another_busy(launcher: EntityId, cx: &App) -> bool {
+    current_held(cx).is_some_and(|held| held.launcher.entity_id() != launcher)
 }
 
 /// The reason a host's Suspend and Resume controls wait while this window's launch targets that host.
@@ -239,7 +262,7 @@ pub(crate) fn host_lifecycle_refusal(host: i64, cx: &App) -> Option<&'static str
 }
 
 /// Whether the hidden launcher is still submitting a launch to the existing host `host`.
-/// A draft waiting for the user behind its notice has released the destination.
+/// A form waiting for the user has released the destination.
 fn targets_host(host: i64, cx: &App) -> bool {
     let Some(held) = current_held(cx) else {
         return false;
@@ -265,9 +288,11 @@ pub(crate) fn waking(cx: &App) -> bool {
     current_held(cx).is_some_and(|held| held.wake.is_some())
 }
 
-/// Only the launcher held for this wake must ignore visible-only setup refreshes while it is hidden.
-pub(super) fn wake_holds_launcher(launcher: &Entity<Launcher>, cx: &App) -> bool {
-    current_held(cx).is_some_and(|held| held.launcher == *launcher && held.wake.is_some())
+/// Whether `launcher`'s own launch is the one waking a host. What a wake holds still (visible-only setup refreshes, the
+/// folder its press settled on) is held for that launcher alone, since a waiting form can be open meanwhile.
+pub(super) fn wake_holds_launcher(launcher: EntityId, cx: &App) -> bool {
+    current_held(cx)
+        .is_some_and(|held| held.launcher.entity_id() == launcher && held.wake.is_some())
 }
 
 /// A Replace with or Restart with owns its source before it can put the create on that session's operation key.
@@ -303,11 +328,22 @@ pub(crate) fn environment_create_running(cx: &App) -> bool {
     followed_run(cx).is_some()
 }
 
-/// Whether the slot holds a launcher for the current UI session at all: one being prepared, one whose create is out,
-/// or one a refusal left waiting for the user behind its notice. A quick launch is refused while any is
-/// (`entry::quick_launch_available`).
-pub(super) fn holding(cx: &App) -> bool {
-    held(cx).is_some()
+/// Whether a quick launch must wait (`entry::quick_launch_available`): while the launcher is busy ([`busy`]), or while
+/// a New form waits for the user. New would bring that form back, but a quick launch starts unseen and cannot show it,
+/// so it would go past a refusal the user has not read. The notice may have been dismissed; New still says why.
+///
+/// A waiting Clone, Replace with or Restart with form does not count (R-BSNBS). New does not bring those back, so once
+/// their notice was dismissed nothing would tell the user what holds quick launches up.
+pub(super) fn blocks_quick_launch(cx: &App) -> bool {
+    busy(cx)
+        || cx
+            .try_global::<Slot>()
+            .and_then(|slot| slot.0.read(cx).returned.read(cx))
+            .is_some_and(|returned| {
+                returned
+                    .iter()
+                    .any(|form| form.launcher.read(cx).draft.mode == Mode::New)
+            })
 }
 
 /// Hold `launcher`, a quick launch's that is not drawn, in the slot while it is prepared (`view::prepare_unseen`).
@@ -341,8 +377,8 @@ pub(super) fn abandon_prepared(launcher: &Entity<Launcher>, cx: &mut App) {
 
 /// Bring back `launcher`, a quick launch's prepared out of sight that did not start (its templates need more choices,
 /// were refused, or its draft's own check refused it), as a refused launch comes back: shown in `window` if the user
-/// has not moved on since the press (`mark`), otherwise kept behind the notice that offers it. Nothing happens for a
-/// launcher the slot no longer holds as being prepared.
+/// has not moved on since the press (`mark`), otherwise kept as a New form behind the notice that offers it. Nothing
+/// happens for a launcher the slot no longer holds as being prepared.
 pub(super) fn reveal_prepared(
     launcher: Entity<Launcher>,
     window: AnyWindowHandle,
@@ -361,13 +397,6 @@ pub(super) fn reveal_prepared(
         Notice::LaunchNotStarted,
         cx,
     );
-}
-
-/// What the slot's launcher for the current UI session waits for, if it holds one, without making the slot. Reads the
-/// slot rather than updating it, so it answers from a plain `&App`.
-fn held(cx: &App) -> Option<Waiting> {
-    let slot = cx.try_global::<Slot>()?.0.read(cx);
-    slot.held.read(cx)?.as_ref().map(|held| held.waiting)
 }
 
 /// Whether the launch whose reply the window waits for is a quick launch that never showed the launcher
@@ -869,19 +898,20 @@ fn settle(
                     .as_ref()
                     .map(YoloTarget::installation)
                     .is_some_and(|sent| install_of(sent.host, cx).as_ref() != Some(sent));
+            let words = if !moved {
+                refusal.words.clone()
+            } else if may_still_start {
+                HostText::from_host(EARLIER_SETUP_TIMED_OUT)
+            } else {
+                HostText::from_host(EARLIER_SETUP_REFUSED)
+            };
             if moved && let Some(operations) = session::current_operations(cx) {
                 operations.update(cx, |operations, cx| {
-                    let words = if may_still_start {
-                        EARLIER_SETUP_TIMED_OUT
-                    } else {
-                        EARLIER_SETUP_REFUSED
-                    };
-                    operations.note(&key, work, HostText::from_host(words), cx)
+                    operations.note(&key, work, words.clone(), cx)
                 });
             }
             let refused_launch = RefusedLaunch {
-                key,
-                work,
+                words,
                 may_still_start,
                 unaccepted: refusal.has(HelmMarker::CreateUnaccepted),
                 complete: false,
@@ -1107,9 +1137,8 @@ fn completed(
 /// launcher back with `words` as a refused create comes back ([`refused`]), keeping its draft, recipe and place
 /// included. The words are shown as they are, with no lead of the launcher's: the helm's failed run already starts with
 /// "Not launched.", and the launcher's own words for a lost run say what is known. When the outcome is `unknown`, the
-/// notice offering the launcher says to check Hosts ([`Notice::EnvironmentLaunchUnknown`]). The words go on the
-/// create's key as the store's partial result ([`operations::Operations::note`]), the place a refused create's words
-/// are kept, so the launcher reads them back as it reads any refusal.
+/// notice offering the launcher says to check Hosts ([`Notice::EnvironmentLaunchUnknown`]). The words also go on the
+/// create's key as the store's partial result ([`operations::Operations::note`]), where a refused create's words are.
 fn run_failed(
     launcher: Entity<Launcher>,
     sent: Sent,
@@ -1125,13 +1154,12 @@ fn run_failed(
     hide_progress(window, cx);
     if let Some(operations) = session::current_operations(cx) {
         operations.update(cx, |operations, cx| {
-            operations.note(&sent.key, sent.work, words, cx)
+            operations.note(&sent.key, sent.work, words.clone(), cx)
         });
     }
     let user_moved_on = focus::has_moved_on(&mark, cx);
     let refused_launch = RefusedLaunch {
-        key: sent.key,
-        work: sent.work,
+        words,
         may_still_start: false,
         unaccepted: false,
         complete: true,
@@ -1184,9 +1212,9 @@ fn opened(
     slot(cx).update(cx, |slot, _| slot.started = Some(expiry));
 }
 
-/// A create was refused ([`RefusedLaunch`]); the operation store keeps the helm's words under its key. Bring `launcher`
-/// back showing them if the user has not moved on; otherwise keep it, and post the notice that offers it, the one
-/// that does not say "Not launched." when the create may still happen.
+/// A create was refused ([`RefusedLaunch`]). Bring `launcher` back showing the words if the user has not moved on;
+/// otherwise keep it, and post the notice that offers it, the one that does not say "Not launched." when the create may
+/// still happen.
 fn refused(
     launcher: Entity<Launcher>,
     refused_launch: RefusedLaunch,
@@ -1208,7 +1236,8 @@ fn refused(
 
 /// Bring `launcher` back for a reply the user must see (a refusal, a follow-up question), or a quick launch prepared
 /// out of sight that did not start ([`reveal_prepared`]): shown in `window` if the user has not moved on since the
-/// press (`mark`), otherwise kept in the slot with `notice` offering it.
+/// press (`mark`), otherwise kept among the waiting forms with `notice` offering it. Either way it stops being the
+/// busy launcher.
 fn come_back(
     launcher: Entity<Launcher>,
     window: AnyWindowHandle,
@@ -1223,33 +1252,29 @@ fn come_back(
                 show(&launcher, &mark, window, cx).is_some()
             })
             .unwrap_or(false);
-    if shown {
-        hold(None, cx);
-    } else {
-        hold(
-            Some(Held {
+    if !shown {
+        slot(cx).update(cx, |slot, cx| {
+            slot.returned.current(cx).push(Returned {
                 launcher,
-                waiting: Waiting::User,
-                progress: None,
-                run: None,
-                wake: None,
-            }),
-            cx,
-        );
+                notice: notice.clone(),
+            });
+        });
         notices::post(notice, cx);
     }
+    hold(None, cx);
 }
 
-/// A refused launch as the launcher shows it: the key the operation store keeps the helm's words under and the work
-/// they must be for (a Replace with's key is its source's, where a later Stop or Rename of the source records its own
-/// words, which are not this launch's), and whether the reply was the helm's timeout, which says the create may still
-/// happen (R-JEEEJ: a bounded command answers "that the host timed out while the work continues").
-/// The launcher drops the "Not launched." lead for that one: saying the launch failed would invite launching the same
-/// draft again while the first create may still start a session.
+/// A refused launch as the launcher shows it.
 #[derive(Clone, Debug)]
 pub(super) struct RefusedLaunch {
-    pub(super) key: OpKey,
-    pub(super) work: Work,
+    /// Why, in the helm's words or the app's own. The launcher keeps its own copy rather than read the operation store,
+    /// which has room for one failure per session. A form can wait long after its refusal, and anything started on its
+    /// session meanwhile, the other of Replace with and Restart with included, clears the store's words.
+    pub(super) words: HostText,
+    /// The reply was the helm's timeout, which says the create may still happen (R-JEEEJ: a bounded command answers
+    /// "that the host timed out while the work continues"). The launcher drops the "Not launched." lead for that one:
+    /// saying the launch failed would invite launching the same draft again while the first create may still start a
+    /// session.
     pub(super) may_still_start: bool,
     /// The helm proved this create was never accepted ([`HelmMarker::CreateUnaccepted`]), whatever it was for: nothing
     /// was created. For a managed checkout that means the folder it previewed was taken by another create meanwhile, or
@@ -1267,33 +1292,73 @@ pub(super) struct RefusedLaunch {
     pub(super) outcome_unknown: bool,
 }
 
-/// Withdraw every notice that offers a waiting launcher; at most one is up, and any has nothing left to open once it
-/// comes back or goes.
-fn withdraw_notices(cx: &mut App) {
-    notices::withdraw(Notice::LaunchNotStarted, cx);
-    notices::withdraw(Notice::LaunchMayStillStart, cx);
-    notices::withdraw(Notice::EnvironmentLaunchUnknown, cx);
+/// Withdraw each launch notice that no form in `returned` waits behind. The notices are per kind, not per form: one that
+/// still has a form to open stays, and opens the next newest.
+fn withdraw_idle_notices(returned: &[Returned], cx: &mut App) {
+    for notice in [
+        Notice::LaunchNotStarted,
+        Notice::LaunchMayStillStart,
+        Notice::EnvironmentLaunchUnknown,
+    ] {
+        if !returned.iter().any(|form| form.notice == notice) {
+            notices::withdraw(notice, cx);
+        }
+    }
 }
 
-/// Bring back the launcher a refusal left waiting for the user, in `window`, and withdraw the notice offering it.
-/// Call it from the handler of the user's action (the notice's Open launcher). Returns whether one came back; the
-/// notice goes either way, since it has nothing else to open. Without a UI session nothing can show, and the launcher
-/// goes too, as a reset drops it.
-pub(crate) fn open_waiting(window: &mut Window, cx: &mut App) -> bool {
-    withdraw_notices(cx);
+/// Bring back, in `window`, the newest form waiting behind `notice`: the notice's Open launcher, in whose handler this
+/// runs. Returns whether one came back.
+///
+/// It works while another launch is busy too, since the user asked for this very form. Its Launch waits then
+/// ([`another_busy`]).
+pub(crate) fn open_behind(notice: &Notice, window: &mut Window, cx: &mut App) -> bool {
+    bring_back(|form, _| form.notice == *notice, window, cx)
+}
+
+/// Bring back, in `window`, the form waiting for the same action on the same session as `asked` accepts (R-G2CDR), in
+/// the handler of that action. Returns `false` when none waits, and the caller then opens a fresh form.
+///
+/// The match has to be exact. Bringing back whatever waits once let "Replace with…" on one session open another
+/// session's form, whose Launch then deleted that other session.
+pub(super) fn open_returned(
+    asked: impl Fn(&Mode) -> bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    bring_back(
+        |form, cx| asked(&form.launcher.read(cx).draft.mode),
+        window,
+        cx,
+    )
+}
+
+/// Show the newest waiting form `wanted` accepts, take it out of the waiting forms and withdraw its notice if nothing
+/// else waits behind it. A form that cannot be shown keeps its place, so its draft is not lost.
+fn bring_back(wanted: impl Fn(&Returned, &App) -> bool, window: &mut Window, cx: &mut App) -> bool {
     let Some(slot) = cx.try_global::<Slot>().map(|slot| slot.0.clone()) else {
         return false;
     };
     let launcher = slot.update(cx, |slot, cx| {
-        let held = slot.held.current(cx);
-        if held.as_ref().map(|held| held.waiting) != Some(Waiting::User) {
-            return None;
-        }
-        held.take().map(|held| held.launcher)
+        let returned = slot.returned.current(cx);
+        returned
+            .iter()
+            .rev()
+            .find(|form| wanted(form, cx))
+            .map(|form| form.launcher.clone())
     });
     let Some(launcher) = launcher else {
         return false;
     };
     let mark = Mark::take(cx);
-    show(&launcher, &mark, window, cx).is_some()
+    if show(&launcher, &mark, window, cx).is_none() {
+        return false;
+    }
+    slot.update(cx, |slot, cx| {
+        let returned = slot.returned.current(cx);
+        returned.retain(|form| form.launcher != launcher);
+        withdraw_idle_notices(returned, cx);
+        // Quick launches and the Cmd+J list read whether a New form waits.
+        cx.notify();
+    });
+    true
 }

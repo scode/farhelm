@@ -51,6 +51,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   question judges "before the question opened" by where focus was as the press began, as R-1AB5B's approved example (a
   macOS click from Model or Command) requires; judging by the focus the question finds would have sent every Mac click
   to the Name field; source: the executor of the `settings-dialogs-and-focus` plan, keeping the approved wording.
+- 2026-12-24 (R-BSNBS, R-QC80N): of the forms waiting for the user, only a New form still holds back the Cmd+J list and
+  quick launches. Until then any did. It follows from the maintainer's decision of the same date that New no longer
+  brings back another action's form (R-G2CDR): a dismissed "Replace with…" form would otherwise have blocked quick
+  launches with nothing on screen to say why; source: triage outcome `replace-with-opens-other-sessions-launch.md`,
+  worked out by plan `menus-act-on-what-you-chose`.
 
 ## Retired old-app rules
 

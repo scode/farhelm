@@ -1,13 +1,17 @@
-# Dismissing 'Session didn't start' leaves the launch waiting and silently blocks quick launches
+# Dismissing 'Session didn't start' for a New launch silently blocks quick launches
 
 Reviewed commit: 4e37eb7dfda23b360aa77897bab84c00336c7631
 
 ## TLDR
 
-A launch fails after the user has moved on, and a banner offers to reopen it. If the user presses Dismiss, the banner
-goes but Farhelm still holds the failed launch. From then on the quick-launch shortcut, the number keys, template
-sequences and the template list do nothing and give no reason. Opening New, Clone, Replace with or Restart with brings
-up the old failed launch instead of what was asked for.
+A launch from New fails after the user has moved on, and a banner offers to reopen it. If the user presses Dismiss, the
+banner goes but Farhelm still holds the failed launch. From then on the quick-launch shortcut, the number keys, template
+sequences and the template list do nothing and give no reason, until New is opened and brings the failed launch back.
+
+NOTE: Narrowed on 2026-12-24 by the plan `menus-act-on-what-you-chose`. A failed Clone, Replace with or Restart with
+used to block quick launches too, and each of those actions brought back whatever launch was waiting. Both are fixed.
+That a waiting New form still holds quick launches back is now stated in R-BSNBS; that nothing says so after Dismiss is
+what is left. The details below describe the code before that change.
 
 ## Details
 

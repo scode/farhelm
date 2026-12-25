@@ -66174,3 +66174,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   turns out to need a lot of complexity for a tiny consequence, block and bring it back.
 - Execution: Fixed as decided. Change `uskslyxw`, bookmark `plan/menus-act-on-what-you-chose/03-bulk-unmarked`,
   [#6177](https://github.com/scode/farhelm/pull/6177/changes).
+
+## replace-with-opens-other-sessions-launch.md
+
+- Outcome: `fix spec+code`
+- Assessment: A “Replace with…” on session A was refused and you moved on. Later you choose it on session B, and A's old
+  form opens without naming A. Launching deletes A and leaves B. Confirmed. Ordinary steps, no timing needed, but it
+  takes that earlier refusal. Checked on main (`c755f4a1f`) by source inspection, not reproduced.
+- Decision: One question settled 21 findings: "When a click or key lands on something other than what you aimed at,
+  should Farhelm ignore it?" The maintainer chose "Ignore stray input everywhere" on 2026-12-24: Fix all 21 with a
+  handful of small shared guards: a press counts only for what it began on, the second half of a double-click never
+  answers a question, a menu closes if its items change, and a held key counts only where it was first pressed. About 12
+  small changes, roughly 1,300 lines with tests. On the council's opinion they wrote: "As a principle, it is clearly
+  correct. The only reason we would not fix something like this is if the consequences are tiny and it's a ton of
+  complexity to actually make it completely correct." Rules to change: R-G2CDR.
+- Completion criteria: Bring back a waiting form only for the same session and action; about 80–130 lines. Covered by a
+  test. The rule states the behavior. If this turns out to need a lot of complexity for a tiny consequence, block and
+  bring it back.
+- Execution: Fixed as decided. Change `moxytvpp`, bookmark `plan/menus-act-on-what-you-chose/04-waiting-forms`,
+  [#6178](https://github.com/scode/farhelm/pull/6178/changes).

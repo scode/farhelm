@@ -162,7 +162,9 @@ impl Input {
     /// Keep the display, edit decoding and resync on the same field policy.
     fn spelling(self, draft: &LaunchDraft, opened: &Opened) -> Spelling {
         match self {
-            Self::Folder | Self::Name if matches!(draft.mode, Mode::Clone) => Spelling::Editable,
+            Self::Folder | Self::Name if matches!(draft.mode, Mode::Clone { .. }) => {
+                Spelling::Editable
+            }
             Self::Flags => Spelling::Editable,
             Self::Command if opened.command.as_deref() == Some(&draft.command.command) => {
                 Spelling::Lock { multiline: false }

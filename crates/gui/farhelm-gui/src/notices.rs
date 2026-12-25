@@ -28,8 +28,8 @@ pub enum Notice {
     ConnectionLost,
     /// A launch the user had moved on from was refused, and its launcher waits with the draft and the refusal
     /// (R-1ZYR9, R-JEQ5E: otherwise a notice offers it, and the launcher returns when the user opens that notice).
-    /// The banner's Open launcher brings it back (`launcher::launch`). The launcher withdraws it when it returns or a
-    /// reset drops it.
+    /// The banner's Open launcher brings back the newest such launcher (`launcher::launch`), which withdraws the notice
+    /// once none is left waiting behind it, a reset included.
     LaunchNotStarted,
     /// An answer to an agent's approval card arrived after its request had stopped waiting (answered elsewhere,
     /// expired, or its session gone), so it did not take effect. `always` is set after an Always allow, whose host

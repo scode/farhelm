@@ -366,7 +366,7 @@ impl Launcher {
         let install = Install::of(view);
         // A hidden wake already accepted what the selection meant at its press. Later navigation can move focus,
         // but cannot change the launch's working directory.
-        let selected = (!super::super::launch::waking(cx))
+        let selected = (!super::super::launch::wake_holds_launcher(self.id, cx))
             .then(|| local_state::selected(cx))
             .flatten();
         let collections = self.store.read(cx).collections();

@@ -162,7 +162,7 @@ pub(crate) fn search_text(cx: &mut VisualTestContext) -> String {
 }
 
 /// The draft of the launcher the window shows now, found as the dispatcher finds it (`entry::open_launcher`) rather
-/// than through the test global [`draft`] reads, which a launcher a quick launch prepared out of sight never sets.
+/// than through the test global [`draft`] reads, which names the launcher shown last whether or not it still shows.
 pub(crate) fn shown_draft(cx: &mut VisualTestContext) -> LaunchDraft {
     cx.update(|window, cx| {
         super::entry::open_launcher(window, cx)
@@ -187,8 +187,8 @@ pub(crate) fn shown_name_focus_and_selection(cx: &mut VisualTestContext) -> (boo
 }
 
 /// Whether the shown launcher's search box holds focus, and the text it holds, found as [`shown_draft`] finds the
-/// launcher. [`search_focused`] and [`search_text`] cannot answer for a launcher a quick launch revealed, which the
-/// test global they read never records.
+/// launcher, so it fails when none shows; [`search_focused`] and [`search_text`] would answer from the launcher shown
+/// last.
 pub(crate) fn shown_search_focus_and_text(cx: &mut VisualTestContext) -> (bool, String) {
     cx.update(|window, cx| {
         let launcher = super::entry::open_launcher(window, cx).expect("a launcher is shown");

@@ -172,7 +172,11 @@ pub(super) fn press(helm: &mut FakeHelm, cx: &mut VisualTestContext, path: &str)
     test_support::click(cx, "launcher-launch");
     let sent = sent_to(helm, cx, path);
     let [request] = &sent[..] else {
-        panic!("one press sent one request to {path}, not {}", sent.len());
+        panic!(
+            "one press sent one request to {path}, not {} (the launcher says {:?})",
+            sent.len(),
+            super::view_tests::name_of(cx, "launcher-refusal")
+        );
     };
     assert!(!any_open(cx), "the launcher hid while its request is out");
     request.clone()
@@ -409,10 +413,10 @@ fn a_refusal_the_user_moved_on_from_waits_behind_a_notice(cx: &mut gpui::TestApp
     );
     assert!(notice_posted(cx), "the notice offers the launcher");
     assert_eq!(
-        name_of(cx, "notice-open-launcher").as_deref(),
+        name_of(cx, "notice-open-launcher-LaunchNotStarted").as_deref(),
         Some("Open launcher")
     );
-    test_support::click(cx, "notice-open-launcher");
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
     assert!(any_open(cx), "Open launcher brought it back");
     assert_eq!(
         shown_refusal(cx).as_deref(),
@@ -722,7 +726,7 @@ pub(super) fn times_out_after_moving_on(
     let line = cx.update(|_, cx| crate::session_list::outcome::current_line(key, cx));
     let line = line.expect("the row has a line while the launcher waits");
     assert_eq!((line.work, line.message.raw()), (work, TIMED_OUT));
-    test_support::click(cx, "notice-open-launcher");
+    test_support::click(cx, "notice-open-launcher-LaunchMayStillStart");
     assert!(any_open(cx), "the notice brought the launcher back");
     assert_eq!(shown_refusal(cx).as_deref(), Some(TIMED_OUT));
 }
@@ -776,11 +780,11 @@ fn a_timed_out_create_the_user_moved_on_from_has_its_own_notice(cx: &mut gpui::T
     let posted = cx.update(|_, cx| notices::posted(cx));
     assert_eq!(posted, vec![Notice::LaunchMayStillStart]);
     assert_eq!(
-        name_of(cx, "notice-open-launcher").as_deref(),
+        name_of(cx, "notice-open-launcher-LaunchMayStillStart").as_deref(),
         Some("Open launcher"),
         "its banner offers the launcher"
     );
-    test_support::click(cx, "notice-open-launcher");
+    test_support::click(cx, "notice-open-launcher-LaunchMayStillStart");
     assert_eq!(shown_refusal(cx).as_deref(), Some(TIMED_OUT));
     assert!(
         cx.update(|_, cx| notices::posted(cx)).is_empty(),

@@ -377,10 +377,10 @@ pub(crate) enum Mode {
 /// never takes focus, such as a terminal link's destination display, is not a modal), while the window is inert, or
 /// before the snapshot has brought the helm's preferences. For the template list R-4TAWW names the modals: "New, Clone,
 /// Replace with and hidden quick-launch preparation". The first three are dialogs. The last is asked of the launcher
-/// ([`entry::quick_launch_available`]), which refuses whenever its slot holds a launcher out of sight: a quick launch
-/// being prepared, a launch waiting for its reply, or a refused launch waiting behind its notice. That is the old key
-/// listener's "preparing" context, which kept Cmd+J from opening in all three. The same answer also refuses during a
-/// host change in flight, which is new: the old list opened then and only its pick was refused.
+/// ([`entry::quick_launch_available`]), which refuses while a quick launch is being prepared, a launch the launcher
+/// sent waits for its reply, or a New form waits for the user (R-BSNBS). That is the old key listener's "preparing"
+/// context, which kept Cmd+J from opening in all three. The same answer also refuses during a host change in flight,
+/// which is new: the old list opened then and only its pick was refused.
 pub(crate) fn open(
     list: WeakEntity<super::SessionList>,
     mode: Mode,

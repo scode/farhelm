@@ -868,12 +868,11 @@ fn a_suspend_answered_after_the_phase_changed_still_suspends(cx: &mut TestAppCon
     one(&mut fake, Method::Post, "/api/hosts/2/suspend");
 }
 
-/// R-0762X: "Suspend and Resume are not host-registry changes", and (R-X9EF2) launches on other hosts and host
-/// changes elsewhere proceed while one is pending (the old `tensorlake-sandbox-sessions.spec.ts`, "a held sandbox
-/// Suspend and a launch on another host proceed side by side"). A provider can take a while to freeze a sandbox, and a
-/// Suspend counted as a launch-excluding change would block New or Launch for all of it. A typed folder lets this
-/// draft proceed without waiting for the ordinary folder default. The test observes the create while the Suspend
-/// reply is still held.
+/// R-0762X: "Suspend and Resume are not host-registry changes", so a launch on another host proceeds while one is
+/// pending (the old `tensorlake-sandbox-sessions.spec.ts`, "a held sandbox Suspend and a launch on another host proceed
+/// side by side"). A provider can take a while to freeze a sandbox, and a Suspend counted as a launch-excluding change
+/// would block New or Launch for all of it. A typed folder lets this draft proceed without waiting for the ordinary
+/// folder default. The test observes the create while the Suspend reply is still held.
 #[gpui::test]
 fn a_suspend_in_flight_leaves_new_available(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());

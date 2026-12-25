@@ -19,7 +19,9 @@ use serde_json::json;
 use super::draft::Mode;
 use super::draft::{LaunchDraft, Tab};
 use super::entry::HOST_NOT_CARRIED;
-use super::entry::{new_available, open_clone, open_new, open_new_named, open_replace_with};
+use super::entry::{
+    new_available, open_clone, open_new, open_new_named, open_replace_with, quick_launch_available,
+};
 use super::environment_launch_tests::{answer_except, catalog};
 use super::launch_tests::{HostChange, created, creates, start_host_change};
 use super::view_tests::{
@@ -404,7 +406,7 @@ fn clone_prefills_the_sources_host_folder_title_and_launch(cx: &mut TestAppConte
     let (_helm, cx) = window_with(cx, Some("a"));
     assert!(clone(cx, "e"), "Clone opened");
     let draft = draft(cx);
-    assert_eq!(draft.mode, Mode::Clone);
+    assert_eq!(draft.mode, Mode::Clone { source: "e".into() });
     assert_eq!(draft.tab, Tab::Command);
     assert_eq!(destination(cx), (Some(9), "/home/user/src/e".to_owned()));
     assert_eq!(draft.name.value(), "fix login");
@@ -619,60 +621,107 @@ fn clone_opens_nothing_over_a_dialog_or_for_an_unknown_session(cx: &mut TestAppC
     assert_eq!(opened(cx), first);
 }
 
-/// A refused launch waiting behind its notice arrived after the user moved on, so they have not seen it; replacing its
-/// draft with a Clone would lose it unseen (R-JEQ5E: the notice "brings back the launcher with
-/// its draft and error"). So Clone brings it back as New does, and Clone works again once it is closed. Before the
-/// refusal, Clone waits for the pending launch like New. Specified: while a create is out Clone opens nothing; once
-/// the helm refuses it after the user moved on, Clone of e brings back that launcher with its refusal and withdraws the
-/// notice; after Escape, Clone of e opens e's copy.
+/// Whether the notice offering a refused launch is showing.
+fn notice_posted(cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| {
+        crate::notices::posted(cx).contains(&crate::notices::Notice::LaunchNotStarted)
+    })
+}
+
+/// Launch the open launcher, move on, and have the helm refuse the create with `reason`, so that the form waits for
+/// the user behind its notice.
+fn refused_behind_notice(helm: &mut FakeHelm, cx: &mut VisualTestContext, reason: &str) {
+    let create = super::launch_tests::press(helm, cx, "/api/sessions");
+    test_support::keys(cx, "x");
+    helm.reply(create.id, 409, Some(json!(reason)));
+    settle(cx);
+    assert!(
+        notice_posted(cx) && !any_open(cx),
+        "the premise: the refusal waits behind its notice"
+    );
+}
+
+/// A refused Clone arrived after the user moved on, so they have not seen it, and a fresh Clone of the same session
+/// would hide it (R-G2CDR). A Clone of another session is a different question and gets its own form. Before the
+/// refusal, Clone waits for the pending launch like New. Specified: while the create of e's Clone is out, Clone of e
+/// opens nothing; once it is refused, Clone of a opens a's copy and leaves the notice up; after Escape, Clone of e
+/// brings back the refused form with its edited name and refusal and withdraws the notice; after another Escape, Clone
+/// of e opens a fresh copy.
 #[gpui::test]
 fn clone_brings_back_a_refused_launch_waiting_behind_its_notice(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));
-    assert!(new(cx));
-    cx.update(|_, cx| {
-        let launcher = layers::last_opened::<super::view::Launcher>(cx);
-        launcher
-            .expect("New opened a launcher")
-            .update(cx, |launcher, cx| {
-                launcher.draft.choose_tab(Tab::Command);
-                launcher.draft.edit_command("true".into());
-                launcher.draft.choose_command_yolo(false);
-                cx.notify();
-            });
-    });
-    settle(cx);
-    test_support::click(cx, "launcher-launch");
-    let sent = creates(&mut helm, cx);
-    let [create] = &sent[..] else {
-        panic!("the press sent one create, not {}", sent.len());
+    let of = |source: &str| Mode::Clone {
+        source: source.into(),
     };
-    let create = create.id;
+    assert!(clone(cx, "e"));
+    super::folder_default_tests::edit_draft(cx, |draft| draft.edit_name("kept".into()));
+    let create = super::launch_tests::press(&mut helm, cx, "/api/sessions");
     assert!(!clone(cx, "e"), "Clone waits while the create is out");
     assert!(!any_open(cx));
     test_support::keys(cx, "x");
-    helm.reply(create, 409, Some(json!("host9 is not connected")));
+    helm.reply(create.id, 409, Some(json!("host9 is not connected")));
     settle(cx);
-    let notice_up = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| {
-            crate::notices::posted(cx).contains(&crate::notices::Notice::LaunchNotStarted)
-        })
-    };
     assert!(
-        notice_up(cx),
+        notice_posted(cx),
         "the premise: the refusal waits behind its notice"
     );
-    assert!(clone(cx, "e"), "Clone opened a launcher");
-    assert_eq!(draft(cx).mode, Mode::New, "the refused New, not a Clone");
+
+    assert!(clone(cx, "a"));
+    assert_eq!((draft(cx).mode, shown_refusal(cx)), (of("a"), None));
+    assert!(notice_posted(cx), "e's form still waits");
+    test_support::keys(cx, "escape");
+    assert!(!any_open(cx), "the premise: Escape closed a's copy");
+
+    assert!(clone(cx, "e"));
+    let returned = draft(cx);
+    assert_eq!(returned.mode, of("e"));
+    assert_eq!(returned.name.value(), "kept", "with its own draft");
     assert_eq!(
         shown_refusal(cx).as_deref(),
         Some("Not launched. host9 is not connected")
     );
-    assert!(!notice_up(cx), "the notice has nothing left to offer");
+    assert!(!notice_posted(cx), "the notice has nothing left to offer");
     test_support::keys(cx, "escape");
     assert!(!any_open(cx), "the premise: Escape closed it");
     assert!(clone(cx, "e"));
-    assert_eq!(draft(cx).mode, Mode::Clone);
+    assert_eq!((draft(cx).mode, shown_refusal(cx)), (of("e"), None));
+}
+
+/// A New form that waits for the user comes back through New and through nothing else (R-G2CDR). A quick launch cannot
+/// show it, so quick launches wait until the user has seen it, whether or not they dismissed its notice (R-BSNBS).
+/// Specified: with a refused New waiting, Replace with of a opens a's form; Escape and Dismiss later, quick launches are
+/// still unavailable; New then brings the refused form back, and quick launches are available again.
+#[gpui::test]
+fn a_waiting_new_form_comes_back_only_through_new(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(new(cx));
+    super::folder_default_tests::edit_draft(cx, |draft| {
+        draft.choose_tab(Tab::Command);
+        draft.edit_command("true".into());
+        draft.choose_command_yolo(false);
+    });
+    refused_behind_notice(&mut helm, cx, "host9 is not connected");
+    let quick = |cx: &mut VisualTestContext| cx.update(|_, cx| quick_launch_available(cx));
+
+    assert!(cx.update(|window, cx| open_replace_with("a", window, cx)));
+    settle(cx);
+    assert_eq!(draft(cx).mode, Mode::ReplaceWith { source: "a".into() });
     assert_eq!(shown_refusal(cx), None);
+    test_support::keys(cx, "escape");
+    test_support::click(cx, "notice-dismiss-LaunchNotStarted");
+    assert!(
+        !notice_posted(cx) && !any_open(cx),
+        "the premise: dismissed"
+    );
+    assert!(!quick(cx), "a quick launch would go past the unseen form");
+
+    assert!(new(cx));
+    assert_eq!(draft(cx).mode, Mode::New);
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some("Not launched. host9 is not connected")
+    );
+    assert!(quick(cx));
 }
 
 /// Each opening of Clone starts from its source again, and leaves nothing behind for the next New (the old
@@ -755,7 +804,7 @@ fn a_clone_launch_sends_the_copied_launch(cx: &mut TestAppContext) {
 fn a_clones_success_leaves_the_keyboard_in_the_session_switched_to(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));
     assert!(clone(cx, "e"));
-    assert_eq!(draft(cx).mode, Mode::Clone);
+    assert_eq!(draft(cx).mode, Mode::Clone { source: "e".into() });
     let create = super::launch_tests::press(&mut helm, cx, "/api/sessions");
     test_support::click(cx, "session-row-c");
     assert_eq!(selected(cx).as_deref(), Some("c"), "the premise: c opened");
@@ -846,7 +895,7 @@ fn clone_of_an_environment_session_starts_a_fresh_one_from_its_recipe(cx: &mut T
     let (_helm, cx) = environment_window(cx, "c", "web");
     assert!(clone(cx, "c"), "Clone opened");
     let opened = draft(cx);
-    assert_eq!(opened.mode, Mode::Clone);
+    assert_eq!(opened.mode, Mode::Clone { source: "c".into() });
     assert_eq!(opened.target, Some(sandbox("web")));
     assert!(!opened.environment_chosen, "copied, not chosen (R-VB8K5)");
     assert_eq!(destination(cx), (Some(1), "~".to_owned()));

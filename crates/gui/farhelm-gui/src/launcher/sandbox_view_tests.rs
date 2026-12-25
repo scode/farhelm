@@ -939,7 +939,8 @@ fn clone_asks_when_the_proposal_withdraws_the_opening_skip(cx: &mut TestAppConte
     let mut skipping = usable();
     skipping.create_without_asking = true;
     let mut cloned = command_draft();
-    cloned.mode = super::draft::Mode::Clone;
+    let clone = super::draft::Mode::Clone { source: "a".into() };
+    cloned.mode = clone.clone();
     cloned.choose_runs_on(
         RunsOn::New(ProviderKind::Tensorlake),
         Some(sandbox("ready")),
@@ -954,7 +955,7 @@ fn clone_asks_when_the_proposal_withdraws_the_opening_skip(cx: &mut TestAppConte
     answer_with(&mut helm, cx, Some(&skipping), |_| false);
     refresh_proposal(&mut helm, 2, false);
     settle(cx);
-    assert_eq!(draft(cx).mode, super::draft::Mode::Clone);
+    assert_eq!(draft(cx).mode, clone);
     assert_eq!(draft(cx).target, Some(sandbox("ready")));
     cx.update(|_, cx| {
         let store = crate::session::current_store(cx).unwrap();
@@ -984,7 +985,7 @@ fn clone_asks_when_the_proposal_withdraws_the_opening_skip(cx: &mut TestAppConte
         shown_refusal(cx).as_deref(),
         Some(format!("Not launched. {refusal}").as_str())
     );
-    assert_eq!(draft(cx).mode, super::draft::Mode::Clone);
+    assert_eq!(draft(cx).mode, clone);
     assert_eq!(draft(cx).target, Some(sandbox("ready")));
     cx.update(|_, cx| {
         let store = crate::session::current_store(cx).unwrap();
@@ -1666,7 +1667,7 @@ fn a_launcher_behind_its_notice_keeps_the_refusal_through_settings(cx: &mut Test
     answer_with(&mut helm, cx, Some(&account), |_| false);
     assert!(waits(cx), "the notice still offers the launcher");
 
-    test_support::click(cx, "notice-open-launcher");
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
     settle(cx);
     assert_eq!(shown_refusal(cx).as_deref(), Some(NO_DETAILS));
     assert_eq!(name_of(cx, FIX).as_deref(), Some("Open Settings → Recipes"));

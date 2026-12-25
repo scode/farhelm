@@ -546,7 +546,7 @@ impl LaunchDraft {
                 "This session's host is unavailable. Wait for it to reconnect before restarting."
                     .to_owned(),
             ),
-            (Mode::New | Mode::Clone | Mode::ReplaceWith { .. }, _) => {
+            (Mode::New | Mode::Clone { .. } | Mode::ReplaceWith { .. }, _) => {
                 Some("Choose a connected host before launching".to_owned())
             }
         };

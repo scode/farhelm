@@ -13,8 +13,8 @@ use farhelm_proto::{FailedRun, LaunchHarness};
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::json;
 
-use super::draft::Mode;
-use super::entry::open_replace_with;
+use super::draft::{Mode, Tab};
+use super::entry::{open_clone, open_new, open_replace_with, quick_launch_available};
 use super::entry_tests::{destination, window_with};
 use super::folder_default_tests::edit_draft;
 use super::view_tests::{answer_catalog, draft, launch_help, name_of, shown_refusal};
@@ -41,18 +41,27 @@ fn replaces(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> Vec<FakeCommand>
     for command in helm.commands() {
         if command.path.ends_with("/replace") {
             sent.push(command);
-        } else if command.path.ends_with("launch-catalog") {
-            helm.reply(
-                command.id,
-                503,
-                Some(json!("catalog unavailable in this test")),
-            );
         } else {
-            helm.reply(command.id, 200, None);
+            answer_read(helm, &command);
         }
     }
     settle(cx);
     sent
+}
+
+/// Answer a command that is not a Replace, as [`replaces`] describes. The fake helm takes replies in the order the
+/// commands came, so a test that holds a Replace back has to hold the reads sent after it too, and call this once the
+/// Replace is answered.
+fn answer_read(helm: &mut FakeHelm, command: &FakeCommand) {
+    if command.path.ends_with("launch-catalog") {
+        helm.reply(
+            command.id,
+            503,
+            Some(json!("catalog unavailable in this test")),
+        );
+    } else {
+        helm.reply(command.id, 200, None);
+    }
 }
 
 /// Press Launch on the open Replace with and return the one Replace it sent, checking that it sent exactly one and hid.
@@ -1366,4 +1375,315 @@ fn launch_beside_a_yolo_question_submits_for_the_listed_failed_run(cx: &mut Test
     let body = pressed(&mut helm, cx).body.expect("a body");
     assert_stops_only(&body, 2);
     assert_eq!(body["confirm_yolo"], json!(false), "{body}");
+}
+
+// ---- Forms waiting for the user --------------------------------------------------------------------------------------
+
+/// The refusal the helm gives in these tests, naming the session so that two waiting forms can be told apart.
+fn refusal_of(key: &str) -> String {
+    format!("Not launched. {key} was refused")
+}
+
+/// Open Replace with of `key`, name the replacement "`key` kept", launch it, move on, and have the helm refuse it: its
+/// form then waits for the user behind the notice.
+fn refused_replace_with(helm: &mut FakeHelm, cx: &mut VisualTestContext, key: &str) {
+    assert!(replace_with(cx, key));
+    edit_draft(cx, |draft| draft.edit_name(format!("{key} kept")));
+    let replace = pressed(helm, cx);
+    assert_eq!(replace.path, format!("/api/sessions/{key}/replace"));
+    keys(cx, "x");
+    helm.reply(replace.id, 409, Some(json!(format!("{key} was refused"))));
+    settle(cx);
+    assert!(
+        !any_open(cx) && notice_posted(cx),
+        "the premise: {key}'s refused form waits behind the notice"
+    );
+}
+
+/// Check that the open launcher is `key`'s waiting form: its own source, its edited name and its own refusal. Then
+/// close it.
+fn assert_waiting_form(cx: &mut VisualTestContext, key: &str) {
+    let draft = draft(cx);
+    assert_eq!(draft.mode, Mode::ReplaceWith { source: key.into() });
+    assert_eq!(draft.name.value(), &format!("{key} kept"));
+    assert_eq!(shown_refusal(cx), Some(refusal_of(key)));
+    keys(cx, "escape");
+    assert!(!any_open(cx), "Escape closed {key}'s form");
+}
+
+/// Whether the notice offering a refused launch is showing.
+fn notice_posted(cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| {
+        crate::notices::posted(cx).contains(&crate::notices::Notice::LaunchNotStarted)
+    })
+}
+
+/// Launching Replace with deletes the session its form was opened for, and nothing in the form names that session. So
+/// "Replace with…" on e must never open the form left waiting for a, or the user who fills it in for e loses a
+/// (R-G2CDR). Specified: with a's refused form waiting, Replace with of e opens a fresh form for e and the notice stays;
+/// after Escape, Replace with of a brings back a's form with its edited name and refusal, and the notice goes.
+#[gpui::test]
+fn replace_with_never_opens_another_sessions_waiting_form(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    refused_replace_with(&mut helm, cx, "a");
+
+    assert!(replace_with(cx, "e"));
+    let fresh = draft(cx);
+    assert_eq!(fresh.mode, Mode::ReplaceWith { source: "e".into() });
+    assert_eq!(fresh.name.value(), "fix login");
+    assert_eq!(shown_refusal(cx), None);
+    keys(cx, "escape");
+    assert!(notice_posted(cx), "a's form still waits");
+
+    assert!(replace_with(cx, "a"));
+    assert!(!notice_posted(cx), "nothing waits behind the notice now");
+    assert_waiting_form(cx, "a");
+}
+
+/// Two refused forms share one notice, so opening one must not take away the way to the other. Specified: with a's form
+/// refused first and e's after it, Replace with of a brings back a's and leaves the notice up, and Open launcher then
+/// brings back e's and takes the notice down.
+#[gpui::test]
+fn two_refused_forms_can_both_be_reached(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    refused_replace_with(&mut helm, cx, "a");
+    refused_replace_with(&mut helm, cx, "e");
+    assert!(replace_with(cx, "a"));
+    assert!(notice_posted(cx), "e's form still waits");
+    assert_waiting_form(cx, "a");
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    assert!(!notice_posted(cx));
+    assert_waiting_form(cx, "e");
+}
+
+/// Open launcher goes through the waiting forms newest first, since the newest is the one the user was last told about.
+/// Specified: with a's form refused first and e's after it, the first press opens e's, the second a's, and the notice
+/// goes with the last.
+#[gpui::test]
+fn open_launcher_takes_the_newest_waiting_form_first(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    refused_replace_with(&mut helm, cx, "a");
+    refused_replace_with(&mut helm, cx, "e");
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    assert_waiting_form(cx, "e");
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    assert!(!notice_posted(cx));
+    assert_waiting_form(cx, "a");
+}
+
+/// A refused launch and one that may still start have different notices, so two can be up together, each with its own
+/// Open launcher. Each order below guards something else: the second button must work beside the first, and the first
+/// must open the older form, which is not the newest one waiting. Specified: with a's Replace refused and e's timed out
+/// after it, both notices show. The second one's button opens e's form and leaves a's notice up. With e's timed out
+/// once more, the first one's button opens a's form and leaves e's notice up.
+#[gpui::test]
+fn two_kinds_of_launch_notice_each_open_their_own_form(cx: &mut TestAppContext) {
+    use crate::notices::Notice::{LaunchMayStillStart, LaunchNotStarted};
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    let time_out_e = |cx: &mut VisualTestContext, helm: &mut FakeHelm| {
+        assert!(replace_with(cx, "e"));
+        let replace = pressed(helm, cx);
+        keys(cx, "x");
+        helm.reply(replace.id, 504, Some(json!("e timed out")));
+        settle(cx);
+        assert_eq!(
+            cx.update(|_, cx| crate::notices::posted(cx)),
+            [LaunchNotStarted, LaunchMayStillStart],
+            "the premise: both notices are up"
+        );
+    };
+    refused_replace_with(&mut helm, cx, "a");
+    time_out_e(cx, &mut helm);
+    test_support::click(cx, "notice-open-launcher-LaunchMayStillStart");
+    assert_eq!(draft(cx).mode, Mode::ReplaceWith { source: "e".into() });
+    assert_eq!(shown_refusal(cx).as_deref(), Some("e timed out"));
+    keys(cx, "escape");
+    assert_eq!(
+        cx.update(|_, cx| crate::notices::posted(cx)),
+        [LaunchNotStarted],
+        "a's form still waits"
+    );
+
+    time_out_e(cx, &mut helm);
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    assert_waiting_form(cx, "a");
+    assert_eq!(
+        cx.update(|_, cx| crate::notices::posted(cx)),
+        [LaunchMayStillStart],
+        "e's form still waits"
+    );
+}
+
+/// Dismissing the notice says "not now", not "throw my draft away" (R-G2CDR). It must not leave New or quick launches
+/// waiting for a form they cannot bring back either, since nothing on screen would say why (R-BSNBS). Specified: with
+/// a's refused form waiting and its notice dismissed, a quick launch is available, New opens a fresh New form, and
+/// Replace with of a still brings back a's.
+#[gpui::test]
+fn a_dismissed_replace_with_form_stays_and_blocks_nothing(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    refused_replace_with(&mut helm, cx, "a");
+    test_support::click(cx, "notice-dismiss-LaunchNotStarted");
+    assert!(!notice_posted(cx), "the premise: dismissed");
+    assert!(cx.update(|_, cx| quick_launch_available(cx)));
+    assert!(cx.update(open_new));
+    settle(cx);
+    assert_eq!((draft(cx).mode, shown_refusal(cx)), (Mode::New, None));
+    keys(cx, "escape");
+    assert!(replace_with(cx, "a"));
+    assert_waiting_form(cx, "a");
+}
+
+/// One launch is out at a time (R-S5F31). A waiting form opened from its notice meanwhile must not take that launch's
+/// place, or its refusal would come back to nothing and its draft would be lost. Specified: with a's form waiting and
+/// e's Replace out, Open launcher brings back a's form; Launch names the pending launch as its reason, on hover and
+/// after a press, and sends nothing; once e's Replace is refused, a's Launch is available again, and after Escape e's
+/// form comes back through the notice.
+#[gpui::test]
+fn a_waiting_form_cannot_launch_over_a_busy_one(cx: &mut TestAppContext) {
+    const PENDING: &str = "Wait for the pending launch to finish";
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    refused_replace_with(&mut helm, cx, "a");
+    assert!(replace_with(cx, "e"));
+    edit_draft(cx, |draft| draft.edit_name("e kept".into()));
+    let busy = pressed(&mut helm, cx);
+
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    settle(cx);
+    assert_eq!(draft(cx).mode, Mode::ReplaceWith { source: "a".into() });
+    assert_eq!(launch_help(cx).as_deref(), Some(PENDING));
+    test_support::click(cx, "launcher-launch");
+    let queued = helm.commands();
+    assert!(
+        queued
+            .iter()
+            .all(|command| !command.path.ends_with("/replace")),
+        "no Replace was sent, saw {queued:?}"
+    );
+    assert_eq!(
+        shown_refusal(cx),
+        Some(format!("Not launched. {PENDING}")),
+        "and the press says why"
+    );
+
+    helm.reply(busy.id, 409, Some(json!("e was refused")));
+    for read in &queued {
+        answer_read(&mut helm, read);
+    }
+    settle(cx);
+    assert_eq!(
+        draft(cx).mode,
+        Mode::ReplaceWith { source: "a".into() },
+        "e's refusal opened nothing over a's form"
+    );
+    cx.simulate_mouse_move(
+        gpui::point(gpui::px(0.), gpui::px(0.)),
+        None,
+        gpui::Modifiers::none(),
+    );
+    assert_eq!(
+        launch_help(cx).as_deref(),
+        Some("Start this session, then delete the old one and its state"),
+        "a's Launch is available again"
+    );
+    keys(cx, "escape");
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    assert_waiting_form(cx, "e");
+}
+
+/// Until launchers could wait for the user one per form, no form was open while a launch was out, so the template
+/// shortcut had nothing to change then. A waiting form opened meanwhile is an ordinary open launcher and takes it
+/// (R-Y78T9), but must still not launch (R-S5F31). Specified: with a's Replace with form waiting and the create of a's
+/// Clone out, Open launcher brings back a's form; the chord of a Bash template turns its harness from Codex to Bash and
+/// keeps its name; Launch still names the pending launch, and a press on it sends nothing.
+#[gpui::test]
+fn the_template_chord_changes_a_waiting_form_while_a_launch_is_out(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with_marked_template(
+        cx,
+        session("a").unmanaged().not_launched_as_checkout(),
+        TemplateFields {
+            agent: Some(LaunchHarness::Bash),
+            ..Default::default()
+        },
+    );
+    refused_replace_with(&mut helm, cx, "a");
+    assert!(cx.update(|window, cx| open_clone("a", window, cx)));
+    settle(cx);
+    // A command launches without a model, which the empty catalog that `press` answers with would refuse. And a is a
+    // plain folder above, since the Clone of a managed checkout waits for the preview of its folder first.
+    edit_draft(cx, |draft| {
+        draft.choose_tab(Tab::Command);
+        draft.edit_command("true".into());
+        draft.choose_command_yolo(false);
+    });
+    super::launch_tests::press(&mut helm, cx, "/api/sessions");
+
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    settle(cx);
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Codex));
+    keys(cx, crate::actions::QUICK_LAUNCH_CHORD);
+    settle(cx);
+    let changed = draft(cx);
+    assert_eq!(changed.mode, Mode::ReplaceWith { source: "a".into() });
+    assert_eq!(changed.agent.harness, Some(LaunchHarness::Bash));
+    assert_eq!(changed.name.value(), "a kept");
+
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some("Not launched. Wait for the pending launch to finish")
+    );
+    let queued = helm.commands();
+    assert!(
+        queued
+            .iter()
+            .all(|command| command.path != "/api/sessions" && !command.path.ends_with("/replace")),
+        "nothing was launched, saw {queued:?}"
+    );
+}
+
+/// The YOLO question's answer launches without going through the Launch button, so it needs the same check
+/// (R-S5F31). Specified: with a's form waiting on the question and e's Replace out, answering the question asked in a's
+/// form sends nothing and names the pending launch, and e's refusal still comes back.
+#[gpui::test]
+fn a_waiting_forms_yolo_answer_does_not_launch_over_a_busy_one(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    let asked = pressed(&mut helm, cx);
+    keys(cx, "x");
+    super::yolo_tests::refuse_for_yolo(&mut helm, cx, asked.id);
+    assert!(notice_posted(cx), "the premise: a's question waits");
+    assert!(replace_with(cx, "e"));
+    edit_draft(cx, |draft| draft.edit_name("e kept".into()));
+    let busy = pressed(&mut helm, cx);
+
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    settle(cx);
+    test_support::click(cx, "prompt-confirm");
+    assert!(replaces(&mut helm, cx).is_empty(), "nothing was sent");
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some("Not launched. Wait for the pending launch to finish")
+    );
+    helm.reply(busy.id, 409, Some(json!("e was refused")));
+    settle(cx);
+    keys(cx, "escape");
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
+    assert_waiting_form(cx, "e");
+}
+
+/// Drafts end at a reset of the connection (R-J76YW), however many wait. A form that outlived one would launch from what
+/// the old connection knew. Specified: with a's and e's refused forms waiting, a reset withdraws their notice, and
+/// Replace with of a then opens a fresh form.
+#[gpui::test]
+fn a_reset_drops_every_waiting_form(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    refused_replace_with(&mut helm, cx, "a");
+    refused_replace_with(&mut helm, cx, "e");
+    helm.break_channel();
+    helm.connect(vec![listing(&["a"], &[session("a").host(9)])]);
+    settle(cx);
+    assert!(!notice_posted(cx));
+    assert!(replace_with(cx, "a"));
+    assert_eq!(draft(cx).name.value(), "a");
+    assert_eq!(shown_refusal(cx), None);
 }

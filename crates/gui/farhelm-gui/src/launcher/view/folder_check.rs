@@ -207,7 +207,7 @@ impl Launcher {
             .current_folder_check(cx)
             .and_then(|answer| answer.as_ref().err().copied());
         checked.or_else(|| {
-            self.refusal_words(cx)
+            self.refusal_words()
                 .and_then(|words| FolderProblem::recognize(words.raw()))
         })
     }

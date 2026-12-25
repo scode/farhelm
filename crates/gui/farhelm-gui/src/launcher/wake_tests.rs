@@ -235,7 +235,7 @@ fn new_stop_asking_carries_through_wake(cx: &mut TestAppContext) {
 /// Clone uses the same destination pipeline, so the permanent answer carries through its wake the same way.
 #[gpui::test]
 fn clone_stop_asking_carries_through_wake(cx: &mut TestAppContext) {
-    answer_stop_asking_during_suspension(cx, Mode::Clone);
+    answer_stop_asking_during_suspension(cx, Mode::Clone { source: "a".into() });
 }
 
 /// Press the permanent answer beside a suspended verified host, change the host with `change` (which returns the
@@ -314,7 +314,7 @@ fn new_keeps_one_yolo_confirmation_through_wake(cx: &mut TestAppContext) {
 /// to bypass the destination host's confirmation.
 #[gpui::test]
 fn clone_keeps_one_yolo_confirmation_through_wake(cx: &mut TestAppContext) {
-    answer_yolo_during_suspension(cx, Mode::Clone);
+    answer_yolo_during_suspension(cx, Mode::Clone { source: "a".into() });
 }
 
 /// The refusal names the previous installation even if its registry row kept
