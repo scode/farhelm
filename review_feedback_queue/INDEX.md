@@ -1629,12 +1629,6 @@ consequences.
   Spec manifest: `crates/farhelm-proto/src/direct_agent/CONTRACT.md` omits `implements_rules = ["R-MC1DX"]` despite
   enforcing the 10-minute (`600_000` ms) voice recording cap (`DIRECT_AGENT_MAX_RECORDING_MS`).
 
-- [`trailing-ensure-snapshot-passes-build-intent-always.md`](trailing-ensure-snapshot-passes-build-intent-always.md) —
-  `RecipeBuilds::ensure_snapshot` (`tensorlake/build.rs:559-574`) passes `BuildIntent::Always` with `Some(frozen)` after
-  checking `is_building` and `state.snapshot` outside the registry lock, allowing a concurrent finished build or rebuild
-  to trigger a second billed snapshot build and overwrite a freshly rebuilt snapshot with the older frozen Add-host
-  definition (`R-AM4NQ`).
-
 - [`trailing-hidden-launcher-retains-recipe-build-pulse.md`](trailing-hidden-launcher-retains-recipe-build-pulse.md) —
   Hidden launcher retains `self.recipe_builds.pulse` (`launcher/view/recipe_build.rs:162-166`,
   `launcher/view.rs:1704-1710,3426-3428`) while `LaunchSlot::held` keeps the entity alive during a pending launch or
@@ -1651,10 +1645,6 @@ consequences.
 - [`trailing-restart-with-wakes-host-shown-connected.md`](trailing-restart-with-wakes-host-shown-connected.md) —
   `SourceAction` (`launcher/view.rs:627`) omits the wake offer, so Restart with or Replace with pressed just as a
   sandbox is suspended starts it again, billed, although the screen still showed it as connected (`R-XRNS6`).
-
-- [`trailing-registered-sandbox-disk-advice-cannot-work.md`](trailing-registered-sandbox-disk-advice-cannot-work.md) —
-  `RecipeBuilds::ensure_snapshot` (`tensorlake/build.rs:568,614`) tells the user to increase the recipe's disk size even
-  for a registered host, whose fixed size no recipe edit changes.
 
 - [`trailing-recipe-label-truncates-sandbox-size.md`](trailing-recipe-label-truncates-sandbox-size.md) — The launcher's
   closed Recipe control truncates "name (label) · size" from the end and keeps the general help, so a label of about 28

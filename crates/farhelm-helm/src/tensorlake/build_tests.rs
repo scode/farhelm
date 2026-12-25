@@ -433,7 +433,7 @@ async fn a_rebuild_on_a_smaller_disk_is_joined_and_then_used() {
         })
         .await
         .unwrap_err();
-    assert!(refusal.to_string().contains("larger disk"), "{refusal:#}");
+    assert!(refusal.to_string().contains("can't change"), "{refusal:#}");
     assert_eq!(f.builder_ids().len(), 1);
 
     let already_started = *f.shell.started.borrow();
@@ -496,7 +496,7 @@ async fn a_joined_build_too_large_for_the_new_disk_is_refused() {
         .unwrap();
     f.shell.hold.send_replace(false);
     let refusal = waiting.await.unwrap().unwrap_err();
-    assert!(refusal.to_string().contains("larger disk"), "{refusal:#}");
+    assert!(refusal.to_string().contains("can't change"), "{refusal:#}");
     f.finish().await;
     let built = f
         .state()
@@ -544,10 +544,49 @@ async fn a_failed_smaller_rebuild_keeps_the_old_snapshot_and_the_refusal() {
             .await
     };
     let refusal = ensure(&smaller).await.unwrap_err();
-    assert!(refusal.to_string().contains("larger disk"), "{refusal:#}");
+    assert!(refusal.to_string().contains("can't change"), "{refusal:#}");
     let restored = f.resize(20).await;
     assert_eq!(ensure(&restored).await.unwrap(), old.id);
     assert_eq!(f.builder_ids().len(), 2, "only the failed rebuild ran");
+}
+
+/// Spec: setup that found no usable snapshot, and meets one when it comes to
+/// start the build, uses it and creates no builder. That holds too when a
+/// Rebuild failed meanwhile and kept the old snapshot: its failure is not this
+/// setup's.
+///
+/// Why: another build of the recipe can finish between setup's read and its
+/// start. Setup used to answer that with a second billed build. The test starts
+/// at the step after the read, which is where the other build has then ended.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_snapshot_that_appears_before_setup_starts_its_build_is_used() {
+    for rebuild_fails in [false, true] {
+        let f = fixture().await;
+        f.build().await;
+        if rebuild_fails {
+            f.shell.answer(
+                "packages",
+                Err(ShellFailure::Exited {
+                    code: 1,
+                    stderr: "No space left on device".into(),
+                }),
+            );
+            f.build().await;
+        }
+        let state = f.state().await;
+        assert_eq!(state.last_failure.is_some(), rebuild_fails);
+        let builders = f.api.count("create_sandbox");
+        let recipe = f.resize(20).await;
+        let used = f
+            .builds
+            .join_or_build_missing(RECIPE, &recipe, Arc::clone(&f.events), &mut |_| async {
+                panic!("nothing is built, so there is no progress")
+            })
+            .await
+            .unwrap();
+        assert_eq!(used, state.snapshot.unwrap().id);
+        assert_eq!(f.api.count("create_sandbox"), builders);
+    }
 }
 
 struct Fixture {

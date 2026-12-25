@@ -426,12 +426,15 @@ enforced_by: test:crates/farhelm-helm/src/tensorlake/build_tests.rs::ensure_snap
 ### R-AM4NQ: Reusing a ready snapshot
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/build_tests.rs::ensure_snapshot_joins_a_build_and_then_reuses_it,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_snapshot_that_appears_before_setup_starts_its_build_is_used,
 review
 
 ### R-V9QJ4: Snapshot disk versus host disk
 
 enforced_by:
-test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_joined_build_too_large_for_the_new_disk_is_refused, review
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_joined_build_too_large_for_the_new_disk_is_refused,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::a_rerun_on_a_disk_too_small_for_the_snapshot_says_what_works,
+review
 
 ### R-GD1VE: When setup builds
 

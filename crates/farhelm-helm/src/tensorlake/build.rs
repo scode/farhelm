@@ -266,8 +266,9 @@ pub(crate) struct ActiveBuild {
 enum BuildIntent {
     /// Build even if that replaces the current snapshot.
     Always,
-    /// Never replace a snapshot. The user pressed Build on a view that showed
-    /// none, which can be out of date by the time the request arrives.
+    /// Never replace a snapshot. For a Build pressed on a view that showed none,
+    /// and for a host's setup that found none. Either can be out of date by the
+    /// time the build would start.
     OnlyMissing,
 }
 
@@ -278,6 +279,37 @@ pub(crate) enum BuildStart {
     Running,
     /// The recipe already had the snapshot that was asked for. Nothing started.
     AlreadyBuilt,
+}
+
+/// Setup's host has a smaller disk than the recipe's snapshot needs (R-V9QJ4).
+///
+/// Only setup compares the two this way, and it does so after the host is
+/// registered, when its size can no longer change (R-1Q83D). So the text never
+/// suggests a larger recipe disk or host alone, also not in a first setup. A
+/// size that is wrong from the start is refused before that, with words of its
+/// own.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "This host's disk is {host_gb} GB and can't change, but the recipe's snapshot needs {snapshot_gb} GB. \
+     Rebuild the recipe's snapshot with a disk of at most {host_gb} GB and run setup again, or delete \
+     this host and add it again with a recipe disk of at least {snapshot_gb} GB"
+)]
+pub(crate) struct SnapshotTooLarge {
+    pub(crate) snapshot_gb: u32,
+    pub(crate) host_gb: u32,
+}
+
+/// The ID of a built snapshot, or a refusal if `host`'s disk is too small.
+fn usable(snapshot: BuiltSnapshot, host: &StoredRecipe) -> anyhow::Result<String> {
+    let host_gb = host.sandbox_size()?.disk_gb;
+    if snapshot.disk_gb > host_gb {
+        return Err(SnapshotTooLarge {
+            snapshot_gb: snapshot.disk_gb,
+            host_gb,
+        }
+        .into());
+    }
+    Ok(snapshot.id)
 }
 
 /// Why a build did not start.
@@ -573,13 +605,33 @@ impl RecipeBuilds {
         if !self.is_building(name)
             && let Some(snapshot) = state.snapshot
         {
-            anyhow::ensure!(
-                snapshot.disk_gb <= frozen.sandbox_size()?.disk_gb,
-                "the recipe's snapshot needs a larger disk; increase the recipe's disk size or rebuild its snapshot"
-            );
-            return Ok(snapshot.id);
+            return usable(snapshot, frozen);
         }
-        self.start_definition(name, events, Some(frozen.clone()), BuildIntent::Always)
+        self.join_or_build_missing(name, frozen, events, &mut progress)
+            .await
+    }
+
+    /// The part of [`Self::ensure_snapshot`] after it found no snapshot to use,
+    /// or a build running.
+    ///
+    /// Other builds go on between that read and this start. One that finished
+    /// may have left the snapshot this setup needs, and one that failed may
+    /// have been a Rebuild that kept the old snapshot. So this asks only for a
+    /// missing snapshot: replacing one is an explicit Rebuild's business
+    /// (R-AM4NQ), and it is billed.
+    async fn join_or_build_missing<F, Fut>(
+        self: &Arc<Self>,
+        name: &str,
+        frozen: &StoredRecipe,
+        events: Arc<FleetEvents>,
+        progress: &mut F,
+    ) -> anyhow::Result<String>
+    where
+        F: FnMut(String) -> Fut,
+        Fut: Future<Output = ()>,
+    {
+        let started = self
+            .start_definition(name, events, Some(frozen.clone()), BuildIntent::OnlyMissing)
             .await
             .map_err(|reason| {
                 anyhow::anyhow!(match reason {
@@ -617,17 +669,17 @@ impl RecipeBuilds {
             .tensorlake_recipe_row(name)
             .await?
             .ok_or_else(|| anyhow::anyhow!("the recipe no longer exists"))?;
-        if let Some(failure) = state.last_failure {
+        // Only a build that this setup waited for speaks for it. With the
+        // snapshot already there, a recorded failure is some earlier Rebuild's.
+        if started == BuildStart::Running
+            && let Some(failure) = state.last_failure
+        {
             anyhow::bail!("{}", failure.message);
         }
         let snapshot = state.snapshot.ok_or_else(|| {
             anyhow::anyhow!("the snapshot build ended without a snapshot; run setup again")
         })?;
-        anyhow::ensure!(
-            snapshot.disk_gb <= frozen.sandbox_size()?.disk_gb,
-            "the recipe's snapshot needs a larger disk; increase the recipe's disk size or rebuild its snapshot"
-        );
-        Ok(snapshot.id)
+        usable(snapshot, frozen)
     }
 
     /// Farhelm's ssh access, or why it has none. The key is never created
