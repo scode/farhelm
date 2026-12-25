@@ -190,7 +190,8 @@ const ADD_SIZE: f32 = 24.;
 /// "Remove <host>: ", "Update <host>: ", "Update all: ", "Uninstall <host>: ", "Retry <host>: ", "Adopt <host>: " on
 /// the Hosts panel's line, "Destination: " in the host settings): the old app's form for an action refused while
 /// another runs ("<action>: not started, another operation is in progress; try again", `list/lifecycle.rs` at the
-/// reference commit), naming the launch.
+/// reference commit), naming the launch. After "Uninstall " it is also the whole reason in the refusal dialog of a
+/// confirmed uninstall ([`uninstall`]).
 pub(crate) const LAUNCH_IN_FLIGHT: &str =
     "can't start while a session is launching. Try again once it finishes.";
 

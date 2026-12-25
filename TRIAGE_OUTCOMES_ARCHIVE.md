@@ -72460,3 +72460,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   when a change is refused after closing. About 60 lines, tests included. The rule states the behavior.
 - Execution: Fixed as decided. Change `rpwnsunk`, bookmark `plan/host-settings-keep-edits/05-close-waits-for-switches`,
   [#6420](https://github.com/scode/farhelm/pull/6420/changes).
+
+## confirmed-uninstall-dropped-by-quick-launch.md
+
+- Outcome: `fix code`
+- Assessment: You confirm uninstalling Farhelm from a host while a quick launch there is still being prepared. The
+  question closes as though it worked, but nothing is uninstalled, and the reason appears only in the Hosts panel, which
+  may be closed. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. hosts/uninstall.rs
+  `submit` calls `refuse_during_launch` (:156), which writes only the Hosts panel line through `setup::not_started`,
+  after `prompt::ask` has closed the question. The check before the question does not count "A quick launch still being
+  prepared" (launch.rs:302 `environment_create_running`; hosts.rs:1316 `launch_in_flight`). Remove uses
+  `prompt::ask_fallible` (hosts/remove.rs:321), so its question can show a failure. uninstall/tests.rs:719
+  `a_launch_in_flight_refuses_uninstall_before_sending` checks only that nothing is sent. R-0762X covers the refusal,
+  not where it is told. Not verified: The helm-side ordering that lets the launch start under the open question is taken
+  from the finding. Nothing was run. Bucket: `other`. `other` is right: the timing is very rare and nothing is
+  destroyed.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Either ask with the fallible question that Remove uses, so the refusal appears in it, or open a
+  refusal dialog when the late check fails. About 60 lines, tests included.
+- Execution: Fixed as decided. Change `tqlsxzty`, bookmark `plan/host-settings-keep-edits/06-uninstall-refusal-dialog`,
+  [#6422](https://github.com/scode/farhelm/pull/6422/changes).

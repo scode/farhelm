@@ -1,9 +1,13 @@
-//! The host refusal dialog: the helm's reason for refusing an action on a host, in a dialog keyed to that host, with
-//! Close, and Remove when the helm says removing the host is the remedy.
+//! The host refusal dialog: why an action on a host was refused, in a dialog keyed to that host, with Close, and Remove
+//! when the helm says removing the host is the remedy.
+//!
+//! The reason is nearly always the helm's. The app has one of its own ([`Refusal::own`]): it doesn't send a confirmed
+//! uninstall while a session is being launched. To the user that is the same thing, an action that was asked for and
+//! did not happen, so it looks the same (R-KJ5VF), without a Remove.
 //!
 //! Ported from the old app's `HostRefusalDialog` (`hosts.rs`, reference commit `24bc0580`): "<action> · <name>" with
-//! the host's mark, "Farhelm refused this action" in red under it, then the host's full destination in the monospace
-//! face and the helm's reason, both at the old dialog's 16 pixels, and Close, where focus starts and which Enter on the
+//! the host's mark, "Couldn't complete this action" in red under it, then the host's full destination in the monospace
+//! face and the reason, both at the old dialog's 16 pixels, and Close, where focus starts and which Enter on the
 //! dialog presses. When the helm marked the refusal "remove instead" ([`HelmMarker::RemoveHostInstead`]), Remove
 //! follows Close: it closes the dialog and starts Remove host's flow ([`super::remove`]), its confirmation or, with
 //! "Remove hosts without asking" on, the removal itself. The helm sets that marker only on an uninstall plan's
@@ -61,7 +65,7 @@ const REMOVE_HELP: &str =
 /// What the dialog shows, frozen when it opens.
 #[derive(Clone)]
 pub(crate) struct Refusal {
-    /// The action the helm refused, as the title names it ("Update host").
+    /// The refused action, as the title names it ("Update host").
     action: &'static str,
     /// The registry entry whose identity the dialog shows and whose removal it offers.
     host: HostView,
@@ -72,7 +76,7 @@ pub(crate) struct Refusal {
     destination: HostText,
     icon: HostIcon,
     color: HostColor,
-    /// The helm's words.
+    /// The helm's words, or the app's own.
     reason: HostText,
     /// Whether the helm marked the refusal "remove instead", which draws Remove.
     remove_instead: bool,
@@ -86,14 +90,23 @@ impl Refusal {
         refusal: &crate::operations::Refusal,
     ) -> Refusal {
         Refusal {
+            remove_instead: refusal.has(HelmMarker::RemoveHostInstead),
+            ..Refusal::own(action, view, refusal.words.clone())
+        }
+    }
+
+    /// `action` on `view` refused for `reason`, without a Remove: only the helm can say that removing the host is the
+    /// remedy. For a reason of the app's own, of an action it did not send.
+    pub(super) fn own(action: &'static str, view: &HostView, reason: HostText) -> Refusal {
+        Refusal {
             action,
             host: view.clone(),
             name: display_name(view),
             destination: HostText::from_host(view.destination.as_deref().unwrap_or(&view.name)),
             icon: view.icon,
             color: view.color,
-            reason: refusal.words.clone(),
-            remove_instead: refusal.has(HelmMarker::RemoveHostInstead),
+            reason,
+            remove_instead: false,
         }
     }
 }
