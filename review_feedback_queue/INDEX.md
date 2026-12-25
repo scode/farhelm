@@ -1673,10 +1673,6 @@ consequences.
   (when a hover may replace a submenu) cites `submenu_help_leaves_the_parent_menu_clear`, a placement test that never
   opens a layer (`layers/CONTRACT.md:495`).
 
-- [`sidebar-help-covers-open-menu.md`](sidebar-help-covers-open-menu.md) — With a row's menu open beside the sidebar,
-  resting the pointer on a row draws its 310-pixel summary card over the menu (`layers/beside.rs:177`; `R-3Q60E`,
-  `R-N5WFK`).
-
 - [`recovery-preference-moved-on-test-cannot-fail.md`](recovery-preference-moved-on-test-cannot-fail.md) — Test gap:
   `a_recovery_preference_is_refused_once_the_user_moved_on` draws a frame that ends the preference first, so it passes
   without the `has_moved_on` check (`focus_tests.rs:3327`; `R-RW94D`).

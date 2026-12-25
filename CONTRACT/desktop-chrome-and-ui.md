@@ -185,7 +185,9 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 - R-04M12: Menu, dropdown, notification-list and tunnel-list help shows just outside the panel (right, else left) with a
   notch; else above or below.
 - R-TNW54: An open submenu takes priority over its trigger's help.
-- R-WN3S5: Help for group headers, attention rows, host rows and Show all links is placed at the sidebar's right edge.
+- R-WN3S5: Help for group headers, attention rows, host rows and Show all links is placed at the sidebar's right edge;
+  without room there, or where it would cover an open menu, anchored question or pop-up panel, it moves above or below,
+  and stays hidden only while that would cover an open one too.
 - R-PFT7C: Help for rail avatars and rail footer controls uses the rail's own right edge, tracking it as the rail
   expands and collapses.
 - R-8NA14: This edge-placed help has a notch to the target and a thin ring on the control; status marks get the notch
@@ -793,11 +795,13 @@ test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::mute_help_leaves_the
 
 ### R-WN3S5: Help at the sidebar's edge
 
-The help appears just beyond the sidebar's right edge.
+The help appears just beyond the sidebar's right edge. Without room there, or where it would cover an open menu,
+anchored question or pop-up panel, it follows R-2XVX8's fallback.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/sidebar/tests.rs::help_beside_the_sidebar_sits_six_pixels_past_the_columns_outer_edge,
-test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::beside_help_clears_the_sidebar_and_centers_on_its_control_inside_the_window
+test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::beside_help_clears_the_sidebar_and_centers_on_its_control_inside_the_window,
+review
 
 ### R-PFT7C: Help at the rail's edge
 

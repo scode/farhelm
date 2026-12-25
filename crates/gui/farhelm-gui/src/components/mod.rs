@@ -291,7 +291,8 @@ impl HoverHelp {
 
     /// Use the enclosing help edge for sidebar and list controls. The card sits 6 pixels to its right
     /// with a notch and a ring inside the control's bounds. Ordinary placement takes over if the edge or the room
-    /// beside it is missing. The ring takes the accent and square corners by default.
+    /// beside it is missing. An open popover keeps its space (R-3Q60E). The ring takes the accent and square corners by
+    /// default.
     pub fn beside(mut self) -> Self {
         self.beside_cues();
         self
