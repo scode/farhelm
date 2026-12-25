@@ -2422,14 +2422,6 @@ consequences.
   `terminal-host/SPEC.md` says the host reads at most `MAX_SPEC + 4` bytes from stdin, but `start()` (`spawn.rs:55`)
   reads up to `MAX_SPEC + 5`, as the agent host's `R-B3W16` correctly says.
 
-- [`stale-installer-lock-cleanup-untested.md`](stale-installer-lock-cleanup-untested.md) — Test gap:
-  `locks_held_by_others_refuse_before_anything_changes` (`installation/install/tests.rs:864`) never creates a marked
-  lock folder, and the one test that does can skip itself (`R-3WG6J`, `R-1172X`).
-
-- [`installer-trash-folder-cleanup-untested.md`](installer-trash-folder-cleanup-untested.md) — Test gap:
-  `cleanup_touches_only_this_modules_own_leftovers` (`installation/install/tests.rs:724`) checks only trash folders that
-  must stay, so nothing shows that a real one is deleted (`R-1172X`).
-
 - [`installer-recovery-order-rules-contradict.md`](installer-recovery-order-rules-contradict.md) — Spec text: `R-7G5AM`
   clears a killed run's staging and trash folders after writing the "installing" record, while `R-3BARK` and `run()`
   (`installation/install.rs:301`) do so before inspecting anything.
@@ -2437,10 +2429,6 @@ consequences.
 - [`installer-follows-linked-applications-folder.md`](installer-follows-linked-applications-folder.md) — Spec text:
   `R-792JG` says the installer opens `~/Applications` without following links, but `lock_installation`
   (`installation/mod.rs:197`) opens it by path without `NOFOLLOW` (no harm found).
-
-- [`version-lock-busy-retry-untested.md`](version-lock-busy-retry-untested.md) — Test gap:
-  `the_helper_asks_for_a_retry_when_the_version_is_gone` (`version_lock.rs:430`) claims the held-version case (status
-  75), but only the renamed and bad-descriptor cases run (`R-7340V`).
 
 - [`linux-uninstall-ownership-tests-too-loose.md`](linux-uninstall-ownership-tests-too-loose.md) — Test gap: four tests
   in `farhelm/src/uninstall/ownership.rs` (`:541`, `:597`, `:618`, `:664`) would pass without the program type check,
