@@ -76,8 +76,9 @@ enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::exactly_the_d
 Every agent host is started with an initial checkpoint, so a fresh start and a re-adoption take the same path, and a
 host with no checkpoint is one this supervisor did not start. The host's tag must name this session's agent at the row's
 launch generation or an earlier one: after a Restart that failed definitively, the row keeps the generation it claimed
-while its address names the previous host (R-BQ832), as terminal rows adopt such a host. The runtime does not rely on
-the host answering two `Info`s around a `Read`.
+while its address names the previous host (R-BQ832), as terminal rows adopt such a host. When that undo could not be
+saved, the row has no address, and the running supervisor's runtime reads the previous host all the same (R-BQ832). The
+runtime does not rely on the host answering two `Info`s around a `Read`.
 
 Before the `Read`, the runtime pins the host's child: it reads the child's process between two `Info`s that both say the
 child runs, and holds that identity as the root Stop, Restart and Delete sweep from
@@ -99,6 +100,7 @@ That new connection is a contact like any other: a runtime already closed when t
 the socket directory is checked first (R-9K9QQ), a refusal ending the connection as any refused reconnect does.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_whose_undo_cannot_be_saved_leaves_the_session_usable,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_close_after_the_run_was_dropped_still_compares_the_run_it_showed,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_flooding_agent_is_read_again_once_it_reads_its_input,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_fresh_run_starts_its_protocol_and_serves_viewers,
@@ -353,11 +355,23 @@ with a fresh runtime under the claimed generation, which the store keeps, so its
 writes land; that runtime, and a later supervisor's, adopts the host although its tag names the earlier generation
 (R-KMFRF). Otherwise the session stays on the new generation as launching, read through the new host when that host
 could not be ended, fenced or read (it is left running), and with no runtime when only the sweep could not be confirmed;
-the Restart's error names what could not be confirmed. A failed Restart records no pending cleanup while the session
-exists; its launch record stays for the next Restart or Delete (R-SQ6T4). The separator and the choice between resume
-and load are R-TK73X's.
+the Restart's error names what could not be confirmed. If the failure is definitive but the store refuses to restore the
+previous run, the session stays on the claimed generation as launching, with the fresh runtime on the previous host all
+the same if the session had one, and the Restart's error says the undo was not saved. After a Restart with, the row
+keeps the replacement launch, so what the previous run says of its own does not count for it, in that runtime or any
+later one reopened on that host: its model and effort choices are not saved
+(`crates/farhelm-supervisor/src/store/CONTRACT.md`, R-ZRWZT), and its agent being unable to continue a conversation does
+not withdraw Restart (R-A6JEC). A supervisor that starts later has no address to follow and starts no runtime
+(`crates/farhelm-supervisor/src/service/core/host_launch/INTERNALS.md`, R-HQJ57): the session then cannot be opened or
+stopped (it lists as unknown, or as exited if it was stopped before), and the next Restart settles and reads the
+previous host as above. A failed Restart records no pending cleanup while the session exists; its launch record stays
+for the next Restart or Delete (R-SQ6T4). The separator and the choice between resume and load are R-TK73X's.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_whose_undo_cannot_be_saved_leaves_the_session_usable,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unsaved_undo_does_not_hold_the_old_agents_limits_against_the_new_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unsaved_undo_is_reported_as_the_failed_start_it_follows,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unsaved_undo_leaves_the_replacement_launchs_model_alone,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_read_during_a_load_gives_the_history_set_aside,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_conversation_survives_restarts_that_fail,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_carries_the_newest_old_hosts_last_words_and_waiting_prompts,
@@ -481,10 +495,12 @@ core with the driver in `Phase::Ready` and no unsaved conversation opening can s
 before a clear remains available through setup and failure, even if the last tick missed it. The pair a published core
 could supply when its host went, or was refused for good, stays available too. A runtime reopened on the same host after
 a failed Delete, or after a Restart that did not complete, also offers the closed runtime's pair until it adopts the
-host. A new launch's runtime never gets it. If saving the pair fails, Restart returns the error before stopping the
-agent so the next attempt can retry. If the runtime reports none, the stored value stays put. The pair stays out of the
-listing, so its changes alone send no `SessionsChanged` (R-MQYER). An OS crash or power loss can lose the newest choice
-just as it can lose a conversation (R-0DVA3, R-GC9N8).
+host. A new launch's runtime never gets it. After a Restart with whose undo could not be saved, the previous run's pair
+is not written, before or after a runtime adopts the previous host, since the row keeps the replacement launch
+(R-BQ832). If saving the pair fails, Restart returns the error before stopping the agent so the next attempt can retry.
+If the runtime reports none, the stored value stays put. The pair stays out of the listing, so its changes alone send no
+`SessionsChanged` (R-MQYER). An OS crash or power loss can lose the newest choice just as it can lose a conversation
+(R-0DVA3, R-GC9N8).
 
 Even a caught-up core can hold an older pair. The ticker can save a switch before the next checkpoint and the host can
 then trim the reply. Replay retires the request (R-2G0T3), and even the next checkpoint can still hold the earlier pair.
@@ -497,6 +513,7 @@ that matches both. Retry on store errors. A later acceptance of the same choices
 seen a switch the runtime missed.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unsaved_undo_leaves_the_replacement_launchs_model_alone,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reopened_runtime_offers_the_closed_ones_choice_until_it_adopts_the_host,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last_did,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_retired_run_keeps_its_unsaved_model_choice,

@@ -290,6 +290,12 @@ retired: R-KCWCF
   healthy-filesystem allowance extended to a full disk, including the loss of durable state such as a Resume offer,
   amending the 2026-09-19 decision) as confirmed with the maintainer on this date (the section was confirmed as a whole
   on 2026-09-07); source: P0590
+- 2026-12-24 (R-DCCV6): the maintainer decided on 2026-12-24 that a failed restart keeps the old conversation, and made
+  that the one exception to the healthy-filesystem allowance confirmed on 2026-09-19 and 2026-11-04 (R-4DGJ9): a
+  directly integrated agent's failed Restart whose undo cannot be saved leaves the session usable. The maintainer
+  accepted two limits on the same date: Stop and Restart work again only once the database accepts writes, and after a
+  restart of the supervisor the session cannot be opened until the user restarts it; source: triage outcome
+  `refused-restart-undo-wedges-session.md`, plan failed-restart-keeps-conversation, PR 02.
 - 2026-10-14 (R-45469, R-4884P, R-5BT61, R-5Z6TC): the text records the decisions under "Power-loss durability of
   terminal file downloads and checkouts" as confirmed with the maintainer on this date (the section was confirmed as a
   whole on 2026-09-07); source: P0593

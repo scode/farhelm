@@ -3169,7 +3169,8 @@ async fn a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_genera
     stored
         .sup
         .restore_after_failed_direct_restart(&entry, claim.generation, &claim.prior)
-        .await;
+        .await
+        .expect("the undo is saved");
 
     let entry = stored.sup.sessions.lock().await[&stored.id].clone();
     assert_eq!(
@@ -9948,6 +9949,25 @@ async fn shown_after_restart(sup: &Arc<Supervisor>, id: &str) -> Vec<DirectAgent
     transcript
 }
 
+/// Programs whose new agent hosts run [`resuming_agent`], and fail to start
+/// while a file exists at `broken`.
+#[cfg(target_os = "linux")]
+fn breakable_programs(state: &StateDir, broken: &Path) -> RestartPrograms {
+    let real = RestartPrograms::running(state, &resuming_agent());
+    RestartPrograms {
+        host: executable(
+            state,
+            "breakable-host",
+            &format!(
+                "[ -e '{}' ] && exit 1\nexec '{}' \"$@\"\n",
+                broken.display(),
+                real.host.display()
+            ),
+        ),
+        shim: real.shim,
+    }
+}
+
 /// What a transcript says above the Restart separator, which it must hold
 /// exactly once.
 fn above_the_separator(transcript: &[DirectAgentOutput]) -> &[DirectAgentOutput] {
@@ -10006,21 +10026,7 @@ async fn check_conversation_survives_failed_restarts(supervisor_restarts: bool) 
     let state = StateDir::new();
     // New agent hosts start only while this file is missing.
     let broken = state.path().join("hosts-broken");
-    let programs = || {
-        let real = RestartPrograms::running(&state, &resuming_agent());
-        RestartPrograms {
-            host: executable(
-                &state,
-                "breakable-host",
-                &format!(
-                    "[ -e '{}' ] && exit 1\nexec '{}' \"$@\"\n",
-                    broken.display(),
-                    real.host.display()
-                ),
-            ),
-            shim: real.shim,
-        }
-    };
+    let programs = || breakable_programs(&state, &broken);
     let faults = || FaultHooks {
         failed_direct_restart_sweep_fault: Some(Arc::new(|| {
             Err("injected: the failed launch's scope would not empty".to_string())
@@ -10435,4 +10441,402 @@ async fn only_an_unconfirmed_launch_nothing_followed_reads_an_older_host() {
             assert!(named[0].contains("waiting") && named[1].contains("held here"));
         }
     }
+}
+
+// ---- A failed Restart whose undo cannot be saved ---------------------------------
+
+/// Make the database refuse to put a running session's previous run back
+/// after a Restart that failed, and nothing the Restart writes before that.
+/// Also refuses a new launch's confirmation, so a Restart that is meant to
+/// work needs [`accept_writes`] first.
+#[cfg(target_os = "linux")]
+fn refuse_the_undo(state: &StateDir) {
+    rusqlite::Connection::open(state.path().join("supervisor.db"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_undo BEFORE UPDATE OF outcome_state ON sessions \
+             WHEN NEW.outcome_state = 'running' \
+             BEGIN SELECT RAISE(ABORT, 'injected undo failure'); END;",
+        )
+        .unwrap();
+}
+
+/// Take back [`refuse_the_undo`].
+#[cfg(target_os = "linux")]
+fn accept_writes(state: &StateDir) {
+    rusqlite::Connection::open(state.path().join("supervisor.db"))
+        .unwrap()
+        .execute_batch("DROP TRIGGER refuse_undo;")
+        .unwrap();
+}
+
+/// Why: a caller decides by the kind whether a failed Restart is worth
+/// another try, and the unsaved undo says nothing about that. The reasons
+/// themselves have to reach the user in an order that reads as a sentence,
+/// with the advice last (R-0GZCQ, R-BQ832).
+///
+/// Specified: the reply has the kind of the failed start, also when that
+/// error sits under added context, and "internal" when the start named none.
+/// Its text gives the failed start with its context, then the undo.
+#[farhelm_testtrace::test]
+fn an_unsaved_undo_is_reported_as_the_failed_start_it_follows() {
+    use super::super::direct_agents::unsaved_undo_error;
+
+    let refused = anyhow::Error::from(RequestError::new(ErrorKind::Unavailable, "no manager"))
+        .context("preparing the start");
+    let undo = anyhow::anyhow!("disk full").context("saving the session");
+    let reply = unsaved_undo_error(&refused, &undo);
+    assert_eq!(reply.kind, ErrorKind::Unavailable);
+    assert_eq!(
+        reply.message,
+        "Farhelm couldn't start the agent again (preparing the start: no manager) and couldn't \
+         save that the restart was undone (saving the session: disk full). Restart the session \
+         again once Farhelm can save on this host."
+    );
+    assert_eq!(
+        unsaved_undo_error(&anyhow::anyhow!("no such file"), &undo).kind,
+        ErrorKind::Internal
+    );
+}
+
+/// What happens between a failed Restart whose undo could not be saved and
+/// the next Restart, for [`check_restart_after_unsaved_undo`].
+#[cfg(target_os = "linux")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AfterUnsavedUndo {
+    Stop,
+    SupervisorRestart,
+    StopThenSupervisorRestart,
+}
+
+/// Why: when the new agent did not start and the database then refused to put
+/// the old run back, the session was left on the runtime the Restart had
+/// closed. It could not be opened, stopped or restarted until Farhelm
+/// restarted on that host, and the Restart after that lost the history
+/// (R-BQ832, R-DCCV6).
+///
+/// Specified: a session whose agent answered a prompt is restarted while new
+/// agent hosts cannot start and the undo is refused. The error names the
+/// failed start and the unsaved undo. The session stays on the claimed
+/// launch as launching, and opens with its conversation, read from the
+/// old host. Once the database accepts writes, a Restart shows the prompt and
+/// the answer above the separator and ends the old host, whether the session
+/// was stopped first, the supervisor restarted first (the session then has no
+/// runtime), or both.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_whose_undo_cannot_be_saved_leaves_the_session_usable() {
+    for after in [
+        AfterUnsavedUndo::Stop,
+        AfterUnsavedUndo::SupervisorRestart,
+        AfterUnsavedUndo::StopThenSupervisorRestart,
+    ] {
+        check_restart_after_unsaved_undo(after).await;
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn check_restart_after_unsaved_undo(after: AfterUnsavedUndo) {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::{agent_host_answers, agent_host_ended};
+
+    let state = StateDir::new();
+    let broken = state.path().join("hosts-broken");
+    let stored = stored_direct_session_shaped(
+        &state,
+        SH_AGENT,
+        launch(None),
+        Some("s1"),
+        FaultHooks::default(),
+        true,
+        Some(breakable_programs(&state, &broken)),
+        || {},
+    )
+    .await;
+    let record = write_agent_launch_record(&state, &stored.id, 1, &stored.socket);
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until_caught_up(&runtime, "the session to open").await;
+    runtime
+        .input(DirectAgentInput::SendPrompt {
+            text: "hello".to_string(),
+            attachments: Vec::new(),
+            recordings: Vec::new(),
+            prompt_id: "prompt-1".to_string(),
+        })
+        .expect("prompt");
+    super::host_terminals::poll_until("the agent's answer", || {
+        said(&runtime.carried_run().transcript).starts_with("echo")
+    })
+    .await;
+
+    std::fs::write(&broken, "").unwrap();
+    refuse_the_undo(&state);
+    let error = stored
+        .sup
+        .restart_session(&stored.id, true, None, None)
+        .await
+        .expect_err("the new host cannot start");
+    let shown = format!("{error:#}");
+    let (start, undo) = shown
+        .strip_prefix("Farhelm couldn't start the agent again (")
+        .and_then(|rest| rest.split_once(") and couldn't save that the restart was undone ("))
+        .unwrap_or_else(|| panic!("{after:?}: one sentence names both failures: {shown}"));
+    assert!(
+        start.contains("starting the session's agent host"),
+        "{after:?}: the start's reason comes first: {shown}"
+    );
+    assert!(
+        undo.contains("injected undo failure")
+            && undo.ends_with("). Restart the session again once Farhelm can save on this host."),
+        "{after:?}: the undo's reason, then the advice: {shown}"
+    );
+
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!((row.generation, &row.outcome), (2, &LastOutcome::Launching));
+    assert!(row.terminal_address.is_empty(), "{after:?}: {row:?}");
+    let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+    assert_eq!(entry.generation, 2, "{after:?}: as the row has it");
+    assert_eq!(*entry.run.outcome.lock().unwrap(), LastOutcome::Launching);
+    let reopened = entry.direct.clone().expect("a runtime is published");
+    drop(entry);
+    assert_eq!(reopened.socket(), stored.socket, "on the old host");
+    until(&reopened, "the old host to be read", |status| {
+        status.link == Link::Connected
+            && status.core.as_ref().is_some_and(|core| core.exit.is_some())
+    })
+    .await;
+    let shown = transcript_of(&reopened.attach().expect("the session opens").0);
+    assert_eq!(prompts_in(&shown), 1, "{after:?}: {shown:?}");
+    assert!(said(&shown).starts_with("echo"), "{after:?}: {shown:?}");
+
+    accept_writes(&state);
+    std::fs::remove_file(&broken).unwrap();
+    if after != AfterUnsavedUndo::SupervisorRestart {
+        let outcome = stop_an_exited_direct_agent(&stored).await;
+        assert!(
+            matches!(outcome, LastOutcome::Exited { .. }),
+            "{after:?}: Stop records the end: {outcome:?}"
+        );
+    }
+    let StoredDirect {
+        sup, id, socket, ..
+    } = stored;
+    let sup = if after == AfterUnsavedUndo::Stop {
+        sup
+    } else {
+        reopened.close();
+        drop(sup);
+        let programs = breakable_programs(&state, &broken);
+        let sup = restarting_supervisor(&state, programs, FaultHooks::default())
+            .await
+            .0;
+        assert!(
+            sup.sessions.lock().await[&id].direct.is_none(),
+            "{after:?}: premise: the next supervisor does not follow an earlier launch's host"
+        );
+        assert!(agent_host_answers(&socket).await, "which still runs");
+        sup
+    };
+
+    sup.restart_session(&id, true, None, None)
+        .await
+        .expect("the session restarts");
+    let transcript = shown_after_restart(&sup, &id).await;
+    let above = above_the_separator(&transcript);
+    assert_eq!(prompts_in(above), 1, "{after:?}: {transcript:?}");
+    assert!(said(above).starts_with("echo"), "{after:?}: {transcript:?}");
+    assert!(agent_host_ended(&socket).await, "{after:?}: the old host");
+    assert!(!record.exists(), "{after:?}: and its record");
+}
+
+/// Why: after a Restart with other settings whose undo could not be saved,
+/// the session holds the new settings but reads the old agent's host, which
+/// still says which model was picked there. Saved for the session, that pick
+/// would override the settings the user just chose at the next Restart
+/// (R-K32D7, R-ZRWZT, R-RXD4A).
+///
+/// Specified: an agent accepts a switch to "pro", and the session is then
+/// restarted, plainly or with a launch on "flash", with a start that fails
+/// and an undo that is refused. A tick right away, one after the reopened
+/// runtime has read "pro" from the old host again, and one after another
+/// Restart that the database refused, which reopens the runtime once more,
+/// leave the row with no choice after the Restart with. After the plain one
+/// the row keeps "pro".
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn an_unsaved_undo_leaves_the_replacement_launchs_model_alone() {
+    for replaced in [false, true] {
+        let state = StateDir::new();
+        // This supervisor has no host program, so no new host can start.
+        let stored = stored_direct_session_running(
+            &state,
+            &agent_offering_models(),
+            launch(None),
+            Some("s1"),
+        )
+        .await;
+        let runtime = published_runtime(&stored.sup, &stored.id).await;
+        until_caught_up(&runtime, "the session to open").await;
+        switch_before_restart(&stored.sup, &stored.id, &runtime).await;
+        let accepted = runtime.settled_config_overrides();
+        let mut other = stored.sup.sessions.lock().await[&stored.id]
+            .info
+            .launch
+            .clone();
+        let SessionLaunch::Agent { selection, .. } = &mut other else {
+            panic!("an agent launch");
+        };
+        selection.model = Some("flash".to_string());
+
+        refuse_the_undo(&state);
+        let error = stored
+            .sup
+            .restart_session(&stored.id, true, replaced.then(|| other.clone()), None)
+            .await
+            .expect_err("the new host cannot start");
+        assert!(
+            format!("{error:#}").contains("injected undo failure"),
+            "premise: the undo was refused: {error:#}"
+        );
+        accept_writes(&state);
+
+        let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+        assert_eq!(entry.info.launch == other, replaced, "as the row has it");
+        let reopened = entry.direct.clone().expect("a runtime is published");
+        let expected = accepted.clone().filter(|_| !replaced);
+        let tick = async |when: &str| {
+            let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+            stored
+                .sup
+                .commit_direct_config_overrides(&entry, None)
+                .await
+                .expect("tick");
+            assert_eq!(
+                stored.sup.saved_direct_config_for_test(&stored.id),
+                expected,
+                "replaced {replaced}, {when}"
+            );
+        };
+        let read_again = async |runtime: &DirectAgentHandle| {
+            until(runtime, "the old agent's exit", |status| {
+                status.core.as_ref().is_some_and(|core| core.exit.is_some())
+            })
+            .await;
+            assert_eq!(
+                runtime.known_run().config_overrides,
+                accepted,
+                "premise: the old host still says which model was picked"
+            );
+        };
+        tick("before the old host is read").await;
+        read_again(&reopened).await;
+        tick("after the old host is read").await;
+
+        let db = rusqlite::Connection::open(state.path().join("supervisor.db")).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER refuse_claim BEFORE UPDATE OF generation ON sessions \
+             BEGIN SELECT RAISE(ABORT, 'injected claim failure'); END;",
+        )
+        .unwrap();
+        let refused = stored
+            .sup
+            .restart_session(&stored.id, true, None, None)
+            .await
+            .expect_err("the database refuses the next Restart");
+        assert!(
+            format!("{refused:#}").contains("injected claim failure"),
+            "premise: refused after the runtime was closed: {refused:#}"
+        );
+        db.execute_batch("DROP TRIGGER refuse_claim;").unwrap();
+        let again = published_runtime(&stored.sup, &stored.id).await;
+        assert_ne!(again, reopened, "premise: the runtime was reopened");
+        read_again(&again).await;
+        tick("after another refused Restart").await;
+
+        again.close();
+        stored
+            .sup
+            .end_agent_host(&stored.socket, &stored.id)
+            .await
+            .expect("end the old host");
+    }
+}
+
+/// Why: when an agent can continue no conversation, every Restart of its
+/// launch is refused, and the way on is a Restart with another launch
+/// (R-A6JEC). If that one fails and cannot be undone, the session has the new
+/// launch but reads the old agent's host. Taking the old agent's answer for
+/// the new launch's would refuse every further Restart, for a reason that is
+/// not true, until Farhelm restarted on that host (R-BQ832, R-DCCV6).
+///
+/// Specified: a session keeps conversation `c-1`, which its agent cannot
+/// continue, and is not offered Restart. A Restart with another launch fails
+/// to start and its undo is refused. Once the old host has been read again
+/// the session is offered Restart, and a plain one works as soon as hosts
+/// start and the database accepts writes.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn an_unsaved_undo_does_not_hold_the_old_agents_limits_against_the_new_launch() {
+    use crate::direct_agent::driver::DriverPhase;
+    let state = StateDir::new();
+    let broken = state.path().join("hosts-broken");
+    let stored = stored_direct_session_shaped(
+        &state,
+        AGENT_CONTINUING_NOTHING,
+        restart_of_c1(),
+        Some("c-1"),
+        FaultHooks::default(),
+        true,
+        Some(breakable_programs(&state, &broken)),
+        || {},
+    )
+    .await;
+    let run_failed = |status: &crate::direct_agent::DirectStatus| {
+        (status.core.as_ref()).is_some_and(|core| matches!(core.phase, DriverPhase::Failed(_)))
+    };
+    let offer = async || {
+        let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+        crate::service::status::session_restart_offer(&entry)
+    };
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the agent's start to fail", run_failed).await;
+    assert_eq!(offer().await, RestartOffer::NotCaptured, "premise");
+
+    let mut other = stored.sup.sessions.lock().await[&stored.id]
+        .info
+        .launch
+        .clone();
+    let SessionLaunch::Agent { selection, .. } = &mut other else {
+        panic!("an agent launch");
+    };
+    selection.model = Some("flash".to_string());
+    std::fs::write(&broken, "").unwrap();
+    refuse_the_undo(&state);
+    let error = stored
+        .sup
+        .restart_session(&stored.id, true, Some(other), None)
+        .await
+        .expect_err("the new host cannot start");
+    assert!(
+        format!("{error:#}").contains("injected undo failure"),
+        "premise: the undo was refused: {error:#}"
+    );
+
+    let reopened = published_runtime(&stored.sup, &stored.id).await;
+    until(&reopened, "the old host to be read again", run_failed).await;
+    assert!(
+        reopened.known_run().continues_none,
+        "premise: the old agent still says it can continue nothing"
+    );
+    assert_eq!(offer().await, RestartOffer::Resume);
+    assert!(!reopened.reading().continues_none);
+
+    accept_writes(&state);
+    std::fs::remove_file(&broken).unwrap();
+    stored
+        .sup
+        .restart_session(&stored.id, true, None, None)
+        .await
+        .expect("the new launch restarts");
+    shown_after_restart(&stored.sup, &stored.id).await;
 }

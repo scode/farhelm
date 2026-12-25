@@ -161,10 +161,6 @@ consequences.
   After `supervisor.db` is restored from an older copy or goes missing, the next start deletes the attachments of every
   session it lacks (`attachments.rs:472`), even while their agents run; the app's own message advises such a restore.
 
-- [`refused-restart-undo-wedges-session.md`](refused-restart-undo-wedges-session.md) — When `abort_relaunch` fails after
-  a failed direct Restart (`service/core/direct_agents.rs:3923`), the session keeps a closed runtime: attach, Stop and
-  Restart refuse until the supervisor restarts, and the transcript is then lost.
-
 - [`restart-stops-hidden-working-agent-unasked.md`](restart-stops-hidden-working-agent-unasked.md) — After an older
   `supervisor.db` is restored, Restart on a session shown as ended stops its still-working agent without asking
   (`service/core.rs:13644`), although `R-9BG71` requires consent for a working agent.

@@ -34,6 +34,10 @@ admission. Read before changing or removing a cited rule; nothing here is a curr
   (`CONTRACT/sessions-restart.md`, R-BPTZ2; direct_agent INTERNALS, R-BQ832) rely on this comparison to stop a relaunch
   after a clear's conversation was recorded, and a dependency's INTERNALS is not routed to reviewers of those rules;
   source: spec-compliance review of plan clear-and-restart, PR 02.
+- 2026-12-24 (R-C0AHZ): the maintainer decided on 2026-12-24 that a failed restart keeps the old conversation. Which
+  launch survives is unchanged; what is new is that a directly integrated agent's session still reads its previous host
+  when the database refuses the undo; source: triage outcome `refused-restart-undo-wedges-session.md`, plan
+  failed-restart-keeps-conversation, PR 02.
 
 ## Session info
 

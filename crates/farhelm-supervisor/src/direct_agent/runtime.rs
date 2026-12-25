@@ -2818,6 +2818,9 @@ struct SharedState {
     /// back an older host's history, which would lack that run without
     /// saying so ([`DirectAgentHandle::followed_a_run`]).
     followed: bool,
+    /// Whether this runtime reads the run of a launch the session no longer
+    /// has ([`KnownRun::replaced_launch`]). Set at the start and for good.
+    replaced_launch: bool,
     /// The model and effort the core this runtime dropped ([`retire`])
     /// would have offered for saving, with the position its agent accepted
     /// them at. A switch can be accepted and its host die before a tick has
@@ -2909,7 +2912,10 @@ pub(crate) struct RuntimeConfig {
 ///
 /// It must describe the run on the very host the runtime is started for. A
 /// new launch gets none: an old run's model choice saved for it would undo
-/// the clearing a Restart with another launch makes (R-RXD4A).
+/// the clearing a Restart with another launch makes (R-RXD4A). When undoing
+/// such a Restart could not be saved, the runtime does read the old run's
+/// host while the row holds the new launch, and
+/// [`Self::replaced_launch`] says so.
 ///
 /// The closed runtime's last error output is left out
 /// (`SharedState::dropped_stderr_tail` says why), and so is the status it
@@ -2941,6 +2947,14 @@ pub(crate) struct KnownRun {
     /// never read its host, and carry an older host's history in place of
     /// the run that was lost (R-BQ832).
     pub(crate) followed: bool,
+    /// Whether the run belongs to launch settings the session no longer has:
+    /// a Restart with replaced them, its start failed, and undoing it could
+    /// not be saved (R-BQ832). What the run says of its own launch must then
+    /// not be taken for the new one's: its model and effort are not offered
+    /// for saving (R-ZRWZT), and an agent that can continue no conversation
+    /// does not withdraw Restart (R-A6JEC). It stays so in every runtime
+    /// reopened on that host, since none of them is the new launch's.
+    pub(crate) replaced_launch: bool,
     /// Whether the agent is known to continue no conversation (R-3XDE5).
     pub(crate) continues_none: bool,
     /// Whether the host was refused for good. Without it the exit in the
@@ -3029,6 +3043,7 @@ impl DirectAgentHandle {
                 continues_none: known.continues_none,
                 dropped_queue: known.queued,
                 followed: known.followed,
+                replaced_launch: known.replaced_launch,
                 dropped_config_overrides: known.config_overrides,
                 dropped_stderr_tail: None,
                 host: known.adopted_host,
@@ -3067,6 +3082,7 @@ impl DirectAgentHandle {
                 continues_none: false,
                 dropped_queue: Vec::new(),
                 followed: false,
+                replaced_launch: false,
                 dropped_config_overrides: None,
                 dropped_stderr_tail: None,
                 host: None,
@@ -3102,9 +3118,14 @@ impl DirectAgentHandle {
     /// checkpoint can be behind a switch already committed to the store, so
     /// `serve` keeps the recovering core private until catch-up. A gap can
     /// still hide that switch, so the store also compares acceptance
-    /// positions. A missing value leaves any stored settings in place.
+    /// positions. A missing value leaves any stored settings in place. The
+    /// run of a launch that was replaced has none to save
+    /// ([`KnownRun::replaced_launch`]).
     pub(crate) fn settled_config_overrides(&self) -> Option<DirectConfigOverrides> {
         let state = self.shared.state.lock().expect("direct agent state lock");
+        if state.replaced_launch {
+            return None;
+        }
         match state.core.as_ref() {
             Some(core) => core.offered_config_overrides(),
             None => state.dropped_config_overrides.clone(),
@@ -3255,6 +3276,7 @@ impl DirectAgentHandle {
             config_overrides,
             queued,
             followed: state.followed,
+            replaced_launch: state.replaced_launch,
             continues_none,
             refused: self.shared.status.borrow().refused_for_good(),
         }
@@ -3554,13 +3576,16 @@ impl DirectAgentHandle {
     /// A runtime whose host is gone, or that found it unusable for good,
     /// keeps what its dropped core knew (`SharedState::continues_none`).
     /// Read here rather than in [`DirectStatus`], whose core status the
-    /// format 1 golden views pin as they are.
+    /// format 1 golden views pin as they are. `false` too for the run of a
+    /// launch that was replaced: another agent would run at the next Restart
+    /// ([`KnownRun::replaced_launch`]).
     pub(crate) fn continues_no_conversation(&self) -> bool {
         let state = self.shared.state.lock().expect("direct agent state lock");
-        state
-            .core
-            .as_ref()
-            .map_or(state.continues_none, Core::continues_no_conversation)
+        !state.replaced_launch
+            && state
+                .core
+                .as_ref()
+                .map_or(state.continues_none, Core::continues_no_conversation)
     }
 
     /// The run's status, conversation and Restart flag, read together: bulk
@@ -3574,8 +3599,10 @@ impl DirectAgentHandle {
         let (status, core) = (self.status(), state.core.as_ref());
         let view = core.map(|core| core.driver.view());
         DirectReading {
-            continues_none: (view.as_ref())
-                .map_or(state.continues_none, |view| view.continues_no_conversation),
+            // As [`Self::continues_no_conversation`] answers.
+            continues_none: !state.replaced_launch
+                && (view.as_ref())
+                    .map_or(state.continues_none, |view| view.continues_no_conversation),
             conversation: match core {
                 Some(_) => view.and_then(|view| view.conversation),
                 None => (status.core.as_ref()).and_then(|core| core.conversation.clone()),

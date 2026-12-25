@@ -1217,6 +1217,7 @@ fn a_transcript_replay_ends_the_viewers_attached_before_it() {
         continues_none: false,
         dropped_queue: Vec::new(),
         followed: true,
+        replaced_launch: false,
         dropped_config_overrides: None,
         dropped_stderr_tail: None,
     };
@@ -3405,6 +3406,7 @@ fn shared_with_history() -> SharedState {
         continues_none: false,
         dropped_queue: Vec::new(),
         followed: true,
+        replaced_launch: false,
         dropped_config_overrides: None,
         dropped_stderr_tail: None,
     };
@@ -9670,6 +9672,7 @@ async fn a_carried_pin_roots_a_runtime_whose_host_is_gone_until_the_identity_cha
                 config_overrides: Some(choice.clone()),
                 queued: vec![held.clone()],
                 followed: true,
+                replaced_launch: false,
                 continues_none: true,
                 refused: false,
             },
