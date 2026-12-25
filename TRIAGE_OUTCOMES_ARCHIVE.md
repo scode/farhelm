@@ -67021,3 +67021,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `kutpsqtwzuos`, bookmark
   `plan/host-updates-land-safely/03-identity-refusals`,
   [#6198](https://github.com/scode/farhelm/pull/6198/changes).
+
+## helm-errors-quoted-as-host-stderr.md
+
+- Outcome: `fix code`
+- Assessment: A host setup or update fails because of something on your side, such as a local file problem or Farhelm
+  giving up waiting. The message presents the reason as if the host had said it. You go looking for the problem on the
+  wrong computer. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. BackendFailure's second
+  half is shown as quoted host output (crates/farhelm-helm/src/provisioning/backend.rs, new about 382, rendered
+  431-447), and a neighbouring comment reserves it for that. Farhelm's own text goes in there too: "the registered host
+  actor disappeared" and "timed out" (service.rs:4121, 4155), the identity refusals (3705-3737), registration errors
+  (about 3330, 3360, 3530), local upload errors (backend.rs, about 1797-1860), and a nested cleanup message (about
+  1766). http.rs (about 361) also answers all of them as a gateway error. Bucket: `other`. `other` is right: wording
+  only.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Give Farhelm's own failures a separate form without the quoted host part, and move these call
+  sites to it. identity-refusal-shown-as-host-error.md is one case of this. About 80 lines, tests included.
+- Execution: Fixed as decided. Change `rxtqwvqyyywk`, bookmark
+  `plan/host-updates-land-safely/04-own-failures`,
+  [#6199](https://github.com/scode/farhelm/pull/6199/changes).

@@ -5098,6 +5098,50 @@ mod tests {
         }
     }
 
+    /// An attach that Farhelm gives up on says so itself, without quoting the
+    /// reason as output of the host, which printed nothing.
+    ///
+    /// Specified for both ways of giving up: a host that stays silent past
+    /// the attach step's limit, and a host whose entry is gone.
+    #[farhelm_testtrace::test]
+    async fn an_attach_given_up_on_is_not_quoted_as_host_output() {
+        let (builder, host) = FleetBuilder::new()
+            .await
+            .ssh("silent.example", HostScript::default())
+            .await;
+        let harness = builder.start().await;
+        harness
+            .await_state(host, |state| matches!(state, HostState::Connected { .. }))
+            .await;
+        let root = tempfile::tempdir().unwrap();
+        let service = service(
+            &harness,
+            FakeBackend::absent(root.path().to_path_buf()),
+            root.path(),
+        );
+        let target = ProvisioningTarget::ssh("silent.example");
+        let missing = service
+            .attach_supervisor(host + 1000, &target)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            missing.rendered(),
+            "stopped waiting for the supervisor because this host is no longer in your list of hosts"
+        );
+
+        harness.fleet.take_down(host);
+        harness
+            .await_state(host, |state| !matches!(state, HostState::Connected { .. }))
+            .await;
+        // The clock jumps ahead whenever every task waits, so the step's thirty seconds take none here.
+        tokio::time::pause();
+        let silent = service.attach_supervisor(host, &target).await.unwrap_err();
+        assert_eq!(
+            silent.rendered(),
+            "timed out waiting for the supervisor to connect"
+        );
+    }
+
     /// ADD discovery of a skewed supervisor registers the host instead of
     /// erroring or installing over it: something live owns that state
     /// directory, and once registered the host carries the manager's

@@ -422,7 +422,7 @@ impl SetupSignIn {
                 let _guard = if let Some((host, entry)) = &route.entry {
                     let lookup = || async {
                         service.host_row(*host).await.map_err(|error| {
-                            BackendFailure::new(
+                            BackendFailure::own(
                                 "Could not read the host for SSH sign-in",
                                 error.to_string(),
                             )

@@ -320,7 +320,11 @@ pub(crate) enum ActionOutcome {
 #[derive(Debug)]
 pub(crate) struct BackendFailure {
     pub(crate) context: String,
+    /// What the host printed, or with `own_detail` Farhelm's own reason.
     stderr: String,
+    /// Set by [`Self::own`], so that [`Self::rendered`] doesn't present the
+    /// detail as the host's words.
+    own_detail: bool,
     incomplete_stderr: bool,
     safe_refusal: Option<crate::transport::SessionLimitRefusal>,
 }
@@ -383,8 +387,24 @@ impl BackendFailure {
         Self {
             context: context.into(),
             stderr: stderr.into(),
+            own_detail: false,
             incomplete_stderr: false,
             safe_refusal: None,
+        }
+    }
+
+    /// A failure on Farhelm's side: `detail` is a local error's text or
+    /// Farhelm's own reason, not something the host printed.
+    ///
+    /// The detail stays out of `context` even so. Podman setup passes the
+    /// context on as a public reason, while the detail goes through the same
+    /// masking, bounding and escaping as host output. A reason that needs none
+    /// of that because Farhelm wrote all of it is a [`Self::new`] with the
+    /// whole sentence as context and no second part.
+    pub(super) fn own(context: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self {
+            own_detail: true,
+            ..Self::new(context, detail)
         }
     }
 
@@ -415,6 +435,7 @@ impl BackendFailure {
         Self {
             context: reason.to_string(),
             stderr,
+            own_detail: false,
             incomplete_stderr: false,
             safe_refusal: Some(reason),
         }
@@ -430,7 +451,8 @@ impl BackendFailure {
         }
     }
 
-    /// Bound and escape host stderr for progress and delivery warnings.
+    /// Bound and escape host stderr for progress and delivery warnings, and
+    /// say that it is the host's, unless it isn't ([`Self::own`]).
     /// Stderr must already be safe to show. Podman masks proxy secrets
     /// first with `map_stderr`. Credential uploads use `redacted_reason`.
     pub(crate) fn rendered(&self) -> String {
@@ -442,8 +464,9 @@ impl BackendFailure {
         if self.stderr.is_empty() {
             format!("{}{status}", self.context)
         } else {
+            let source = if self.own_detail { "" } else { "host stderr " };
             format!(
-                "{}{status}: host stderr {}",
+                "{}{status}: {source}{}",
                 self.context,
                 peer_text(&self.stderr)
             )
@@ -1228,7 +1251,7 @@ impl SystemBackend {
                 .await
                 .map(|(command, tag)| (command, Some((route, tag))))
                 .map_err(|error| {
-                    BackendFailure::new("building the remote command", error.to_string())
+                    BackendFailure::own("building the remote command", error.to_string())
                 })?,
         };
         command
@@ -1240,7 +1263,7 @@ impl SystemBackend {
         let child = self
             .launcher
             .spawn(&mut command)
-            .map_err(|error| BackendFailure::new("spawning the host command", error.to_string()))?;
+            .map_err(|error| BackendFailure::own("spawning the host command", error.to_string()))?;
         let output = capture_child_with_status(
             child,
             timeout,
@@ -1278,14 +1301,11 @@ impl SystemBackend {
         if output.code == Some(0) {
             Ok(output)
         } else {
-            let status = output.failure_status();
+            // How the command ended is this helm's own finding, so it goes
+            // beside the context and only the host's text is quoted.
             Err(BackendFailure::new(
-                context,
-                if output.stderr.is_empty() {
-                    status
-                } else {
-                    format!("{status}; {}", output.stderr)
-                },
+                format!("{context} ({})", output.failure_status()),
+                output.stderr,
             ))
         }
     }
@@ -1302,7 +1322,7 @@ impl SystemBackend {
                 Ok(mut file) => {
                     use std::os::unix::fs::PermissionsExt;
                     let metadata = file.metadata().await.map_err(|error| {
-                        BackendFailure::new(
+                        BackendFailure::own(
                             format!("reading metadata for {}", path.display()),
                             error.to_string(),
                         )
@@ -1311,7 +1331,7 @@ impl SystemBackend {
                     let mut buffer = vec![0_u8; PAYLOAD_COPY_BUFFER];
                     loop {
                         let read = file.read(&mut buffer).await.map_err(|error| {
-                            BackendFailure::new(
+                            BackendFailure::own(
                                 format!("reading {} for its hash", path.display()),
                                 error.to_string(),
                             )
@@ -1327,7 +1347,7 @@ impl SystemBackend {
                     }))
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(BackendFailure::new(
+                Err(error) => Err(BackendFailure::own(
                     format!("reading {} for its hash", path.display()),
                     error.to_string(),
                 )),
@@ -1371,12 +1391,12 @@ impl SystemBackend {
                     ));
                 }
                 let text = String::from_utf8(output.stdout).map_err(|error| {
-                    BackendFailure::new("reading remote artifact metadata", error.to_string())
+                    BackendFailure::own("reading remote artifact metadata", error.to_string())
                 })?;
                 let mut fields = text.split_whitespace();
                 let hash = fields.next().unwrap_or_default();
                 if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                    return Err(BackendFailure::new(
+                    return Err(BackendFailure::own(
                         "reading the remote hash",
                         format!("sha256sum returned malformed output {text:?}"),
                     ));
@@ -1385,7 +1405,7 @@ impl SystemBackend {
                     .last()
                     .and_then(|mode| u32::from_str_radix(mode, 8).ok())
                     .ok_or_else(|| {
-                        BackendFailure::new(
+                        BackendFailure::own(
                             "reading the remote mode",
                             format!("stat returned malformed output {text:?}"),
                         )
@@ -1433,7 +1453,7 @@ impl SystemBackend {
             ProvisioningTarget::Local => match tokio::fs::remove_file(path).await {
                 Ok(()) => Ok(()),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                Err(error) => Err(BackendFailure::new(
+                Err(error) => Err(BackendFailure::own(
                     format!("removing file {}", path.display()),
                     error.to_string(),
                 )),
@@ -1493,7 +1513,7 @@ impl SystemBackend {
             ProvisioningTarget::Local => {
                 async {
                     let mut input = tokio::fs::File::open(source).await.map_err(|error| {
-                        BackendFailure::new(
+                        BackendFailure::own(
                             format!("opening staged {description} {}", source.display()),
                             error.to_string(),
                         )
@@ -1505,7 +1525,7 @@ impl SystemBackend {
                         options.custom_flags(libc::O_NOFOLLOW).mode(mode);
                     }
                     let mut output = options.open(temporary).await.map_err(|error| {
-                        BackendFailure::new(
+                        BackendFailure::own(
                             format!("creating temporary {description} {}", temporary.display()),
                             error.to_string(),
                         )
@@ -1513,13 +1533,13 @@ impl SystemBackend {
                     tokio::io::copy(&mut input, &mut output)
                         .await
                         .map_err(|error| {
-                            BackendFailure::new(
+                            BackendFailure::own(
                                 format!("copying {description} to {}", temporary.display()),
                                 error.to_string(),
                             )
                         })?;
                     output.flush().await.map_err(|error| {
-                        BackendFailure::new(
+                        BackendFailure::own(
                             format!("flushing temporary {description} {}", temporary.display()),
                             error.to_string(),
                         )
@@ -1541,7 +1561,7 @@ impl SystemBackend {
                             Ok(_) => true,
                             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
                             Err(error) => {
-                                return Err(BackendFailure::new(
+                                return Err(BackendFailure::own(
                                     "inspecting settings destination",
                                     error.to_string(),
                                 ));
@@ -1557,7 +1577,7 @@ impl SystemBackend {
                     tokio::fs::rename(temporary, destination)
                         .await
                         .map_err(|error| {
-                            BackendFailure::new(
+                            BackendFailure::own(
                                 format!("atomically installing {}", destination.display()),
                                 error.to_string(),
                             )
@@ -1650,7 +1670,7 @@ impl SystemBackend {
         temporary: &Path,
     ) -> Result<ActionOutcome, BackendFailure> {
         let ProvisioningTarget::Remote { route, .. } = target else {
-            return Err(BackendFailure::new(
+            return Err(BackendFailure::own(
                 "uploading a local payload",
                 "local plans have no upload action",
             ));
@@ -1773,6 +1793,9 @@ impl SystemBackend {
     }
 
     /// Preserve the first failure while reporting a failed nonce cleanup too.
+    ///
+    /// The cleanup's own reason is left out: the first failure is the one to
+    /// act on, and a later upload sweeps abandoned temporaries.
     async fn cleanup_temporary_failure(
         &self,
         target: &ProvisioningTarget,
@@ -1781,10 +1804,10 @@ impl SystemBackend {
     ) -> BackendFailure {
         match self.remove_owned_file(target, temporary).await {
             Ok(()) => primary,
-            Err(cleanup) => BackendFailure::new(
-                format!("{}{CLEANUP_FAILED}", primary.context),
-                format!("{}; {}", primary.stderr, cleanup.rendered()),
-            ),
+            Err(_) => BackendFailure {
+                context: format!("{}{CLEANUP_FAILED}", primary.context),
+                ..primary
+            },
         }
     }
 
@@ -1816,13 +1839,13 @@ impl SystemBackend {
     ) -> Result<(), BackendFailure> {
         let source_bytes = tokio::fs::metadata(source)
             .await
-            .map_err(|error| BackendFailure::new("reading staged payload size", error.to_string()))?
+            .map_err(|error| BackendFailure::own("reading staged payload size", error.to_string()))?
             .len();
         let (mut command, status_tag) = self
             .remote_command(route, upload_script(remote)?, None)
             .await
             .map_err(|error| {
-                BackendFailure::new("building the payload transfer command", error.to_string())
+                BackendFailure::own("building the payload transfer command", error.to_string())
             })?;
         command
             .stdin(Stdio::piped())
@@ -1831,10 +1854,10 @@ impl SystemBackend {
             .kill_on_drop(true);
         isolate_process_group(&mut command);
         let mut input = tokio::fs::File::open(source).await.map_err(|error| {
-            BackendFailure::new("opening the staged payload", error.to_string())
+            BackendFailure::own("opening the staged payload", error.to_string())
         })?;
         let mut child = self.launcher.spawn(&mut command).map_err(|error| {
-            BackendFailure::new("spawning the payload transfer", error.to_string())
+            BackendFailure::own("spawning the payload transfer", error.to_string())
         })?;
         let mut stdin = child.stdin.take().expect("piped transfer stdin");
         // Feed stdin from its own task so the supervision loop below can watch
@@ -1877,11 +1900,11 @@ impl SystemBackend {
         }
         match fed {
             Ok(Ok(_)) => Ok(()),
-            Ok(Err(error)) => Err(BackendFailure::new(
+            Ok(Err(error)) => Err(BackendFailure::own(
                 format!("streaming {} to the host", source.display()),
                 error.to_string(),
             )),
-            Err(error) => Err(BackendFailure::new(
+            Err(error) => Err(BackendFailure::own(
                 "joining the payload transfer feeder",
                 error.to_string(),
             )),
@@ -1952,7 +1975,7 @@ impl SystemBackend {
                     .await
                     .map(|(command, tag)| (command, Some(tag)))
                     .map_err(|error| {
-                        BackendFailure::new("building the remote probe", error.to_string())
+                        BackendFailure::own("building the remote probe", error.to_string())
                     })?
             }
         };
@@ -1963,7 +1986,7 @@ impl SystemBackend {
             .kill_on_drop(true);
         isolate_process_group(&mut command);
         let child = self.launcher.spawn(&mut command).map_err(|error| {
-            BackendFailure::new("spawning the supervisor probe", error.to_string())
+            BackendFailure::own("spawning the supervisor probe", error.to_string())
         })?;
         Ok((child, status_tag))
     }
@@ -2124,13 +2147,13 @@ impl PreparedPayload {
 /// so replacing the source path cannot change what the plan installs.
 pub(super) async fn stage_payload(source: &Path) -> Result<PreparedPayload, BackendFailure> {
     let mut input = tokio::fs::File::open(source).await.map_err(|error| {
-        BackendFailure::new(
+        BackendFailure::own(
             format!("opening provisioning payload {}", source.display()),
             error.to_string(),
         )
     })?;
     let file = tempfile::NamedTempFile::new().map_err(|error| {
-        BackendFailure::new("creating the validated payload snapshot", error.to_string())
+        BackendFailure::own("creating the validated payload snapshot", error.to_string())
     })?;
     let mut output = tokio::fs::OpenOptions::new()
         .write(true)
@@ -2138,13 +2161,13 @@ pub(super) async fn stage_payload(source: &Path) -> Result<PreparedPayload, Back
         .open(file.path())
         .await
         .map_err(|error| {
-            BackendFailure::new("opening the validated payload snapshot", error.to_string())
+            BackendFailure::own("opening the validated payload snapshot", error.to_string())
         })?;
     let mut digest = Sha256::new();
     let mut buffer = vec![0_u8; PAYLOAD_COPY_BUFFER];
     loop {
         let read = input.read(&mut buffer).await.map_err(|error| {
-            BackendFailure::new(
+            BackendFailure::own(
                 format!("reading provisioning payload {}", source.display()),
                 error.to_string(),
             )
@@ -2154,11 +2177,11 @@ pub(super) async fn stage_payload(source: &Path) -> Result<PreparedPayload, Back
         }
         digest.update(&buffer[..read]);
         output.write_all(&buffer[..read]).await.map_err(|error| {
-            BackendFailure::new("staging the validated payload bytes", error.to_string())
+            BackendFailure::own("staging the validated payload bytes", error.to_string())
         })?;
     }
     output.flush().await.map_err(|error| {
-        BackendFailure::new("flushing the validated payload snapshot", error.to_string())
+        BackendFailure::own("flushing the validated payload snapshot", error.to_string())
     })?;
     Ok(PreparedPayload {
         file,
@@ -2586,7 +2609,7 @@ pub(super) async fn capture_transfer_child(
             Ok(None) => {}
             Err(error) => {
                 stop_transfer(&mut child, stdout_task, stderr_task, input.as_ref()).await;
-                return Err(BackendFailure::new(
+                return Err(BackendFailure::own(
                     format!("waiting for {context}"),
                     error.to_string(),
                 ));
@@ -2601,7 +2624,7 @@ pub(super) async fn capture_transfer_child(
                 Ok(status) => break status,
                 Err(error) => {
                     stop_transfer(&mut child, stdout_task, stderr_task, input.as_ref()).await;
-                    return Err(BackendFailure::new(format!("waiting for {context}"), error.to_string()));
+                    return Err(BackendFailure::own(format!("waiting for {context}"), error.to_string()));
                 }
             },
             failure = signal_rx.recv() => {
@@ -2807,7 +2830,7 @@ impl ProvisioningBackend for SystemBackend {
         // could not be removed makes no difference to what the user does next.
         let context = "removing the file on the host";
         let script = orphan_cleanup_script(directory, prefix)
-            .map_err(|error| BackendFailure::new(context, error.to_string()))?;
+            .map_err(|error| BackendFailure::own(context, error.to_string()))?;
         self.require_shell(target, &script, context).await?;
         Ok(())
     }
@@ -2888,7 +2911,7 @@ impl ProvisioningBackend for SystemBackend {
     async fn probe(&self, target: &ProbeTarget) -> Result<ProbeObservation, BackendFailure> {
         let identity = match &self.helm_store {
             Some(store) => Some(store.helm_identity().await.map_err(|error| {
-                BackendFailure::new("reading the helm's identity", error.to_string())
+                BackendFailure::own("reading the helm's identity", error.to_string())
             })?),
             None => None,
         };
@@ -2975,7 +2998,7 @@ impl ProvisioningBackend for SystemBackend {
                         .map(bytes_path)
                         .transpose()
                         .map_err(|error| {
-                            BackendFailure::new(
+                            BackendFailure::own(
                                 "the remote probe reported an unusable resolved binary",
                                 error.to_string(),
                             )
@@ -3046,7 +3069,7 @@ impl ProvisioningBackend for SystemBackend {
                         .map(bytes_path)
                         .transpose()
                         .map_err(|error| {
-                            BackendFailure::new(
+                            BackendFailure::own(
                                 "the remote probe reported an unusable resolved binary",
                                 error.to_string(),
                             )
@@ -3074,14 +3097,12 @@ impl ProvisioningBackend for SystemBackend {
                         Ok(status) => status,
                         Err(wait_error) => {
                             let stderr = stop_probe(&mut child, stderr_task).await;
-                            return Err(BackendFailure::new(
-                                "waiting for the failed supervisor probe",
-                                if stderr.prefix.is_empty() {
-                                    wait_error.to_string()
-                                } else {
-                                    stderr.diagnostic()
-                                },
-                            ));
+                            let context = "waiting for the failed supervisor probe";
+                            return Err(if stderr.prefix.is_empty() {
+                                BackendFailure::own(context, wait_error.to_string())
+                            } else {
+                                BackendFailure::new(context, stderr.diagnostic())
+                            });
                         }
                     },
                     failure = stderr_signal_rx.recv() => {
@@ -3292,7 +3313,7 @@ impl ProvisioningBackend for SystemBackend {
                     tokio::fs::create_dir_all(&directory.path)
                         .await
                         .map_err(|error| {
-                            BackendFailure::new(
+                            BackendFailure::own(
                                 format!("creating folder {}", directory.path.display()),
                                 error.to_string(),
                             )
@@ -3384,10 +3405,10 @@ impl ProvisioningBackend for SystemBackend {
     ) -> Result<ActionOutcome, BackendFailure> {
         use std::io::Write;
         let mut file = tempfile::NamedTempFile::new().map_err(|error| {
-            BackendFailure::new("creating the local unit transfer file", error.to_string())
+            BackendFailure::own("creating the local unit transfer file", error.to_string())
         })?;
         file.write_all(content).map_err(|error| {
-            BackendFailure::new("writing the local unit transfer file", error.to_string())
+            BackendFailure::own("writing the local unit transfer file", error.to_string())
         })?;
         self.install_source(
             target,
@@ -4075,7 +4096,7 @@ pub(super) async fn set_mode(path: &Path, mode: u32) -> Result<(), BackendFailur
     tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
         .await
         .map_err(|error| {
-            BackendFailure::new(
+            BackendFailure::own(
                 format!("setting permissions on {}", path.display()),
                 error.to_string(),
             )
@@ -4304,7 +4325,7 @@ pub(super) enum ManagerUnitDir {
 pub(super) fn manager_unit_dir_from_probe(output: &[u8]) -> Result<ManagerUnitDir, BackendFailure> {
     use crate::units::{ManagerEnvironment, ManagerValue};
     let malformed = |detail: &str| {
-        BackendFailure::new(
+        BackendFailure::own(
             "reading the systemd user manager's environment returned malformed output",
             detail.to_string(),
         )
@@ -4397,10 +4418,10 @@ pub(super) fn parse_reach_output(output: &[u8]) -> Result<ReachOutcome, BackendF
         }
     }
     let home = bytes_path(fields[2]).map_err(|error| {
-        BackendFailure::new("the host reported an unusable HOME", error.to_string())
+        BackendFailure::own("the host reported an unusable HOME", error.to_string())
     })?;
     if home.as_os_str().is_empty() || !home.is_absolute() {
-        return Err(BackendFailure::new(
+        return Err(BackendFailure::own(
             "the host reported an unusable HOME",
             format!("expected an absolute path, got {}", home.display()),
         ));
@@ -4411,7 +4432,7 @@ pub(super) fn parse_reach_output(output: &[u8]) -> Result<ReachOutcome, BackendF
         )));
     }
     let user_unit_dir = bytes_path(fields[5]).map_err(|error| {
-        BackendFailure::new(
+        BackendFailure::own(
             "the host reported an unusable systemd user unit directory",
             error.to_string(),
         )
@@ -4646,6 +4667,109 @@ mod tests {
         assert!(!probe.contains("--stdin-idle-limit-secs"));
     }
 
+    /// Only what the host printed is introduced as its words. The same quoted
+    /// form for a local reason sent people to look for the problem on the
+    /// wrong computer. Farhelm's own detail is still escaped, bounded and
+    /// masked like host output: it can repeat a path or a command's
+    /// arguments.
+    #[test]
+    fn rendered_says_host_stderr_only_for_host_output() {
+        let host = BackendFailure::new("checking the host", "denied\n");
+        assert_eq!(
+            host.rendered(),
+            "checking the host: host stderr \"denied\\n\""
+        );
+        let own = |detail: &str| BackendFailure::own("opening the staged payload", detail);
+        assert_eq!(
+            own("no such\u{1b} file").rendered(),
+            "opening the staged payload: \"no such\\u{1b} file\""
+        );
+        assert!(own(&"x".repeat(5000)).rendered().ends_with("(truncated)"));
+        assert_eq!(
+            own("proxy secret")
+                .map_stderr(|detail| detail.replace("secret", "***"))
+                .rendered(),
+            "opening the staged payload: \"proxy ***\""
+        );
+        assert_eq!(BackendFailure::new("whole", "").rendered(), "whole");
+    }
+
+    /// Real failures from both sides of an upload read as what they are.
+    ///
+    /// Specified: a payload file missing on this computer fails without
+    /// "host stderr", and so does a host command that failed without printing
+    /// anything, since only its exit status is known. A command that printed
+    /// something keeps the label, for its own text and not for the status.
+    #[farhelm_testtrace::test]
+    async fn an_upload_failure_names_the_side_it_came_from() {
+        let control = control_root();
+        let mut backend = SystemBackend::new(control.path().to_owned());
+        backend.launcher = Arc::new(LyingSsh { omit_record: false });
+        let target = ProvisioningTarget::ssh("fixture.example");
+        let local = backend
+            .remote_put(
+                target.route().unwrap(),
+                &control.path().join("missing-payload"),
+                &control.path().join("remote"),
+            )
+            .await
+            .unwrap_err()
+            .rendered();
+        assert!(
+            local.starts_with("reading staged payload size: ") && !local.contains("host stderr"),
+            "{local}"
+        );
+        for (script, expected) in [
+            ("exit 3", "fixture (exit status 3)"),
+            (
+                "echo denied >&2; exit 3",
+                "fixture (exit status 3): host stderr \"denied\\n\"",
+            ),
+        ] {
+            let failure = backend
+                .require_shell(&target, script, "fixture")
+                .await
+                .unwrap_err();
+            assert_eq!(failure.rendered(), expected);
+        }
+    }
+
+    /// When removing the temporary file fails too, the message is still about
+    /// the first failure, quoted once.
+    ///
+    /// Why it matters: the finished cleanup message used to be nested inside
+    /// the quoted host output, so the user read a quote within a quote and the
+    /// first reason was hard to find. The install guard must still recognize
+    /// its own refusal behind the suffix.
+    #[farhelm_testtrace::test]
+    async fn a_failed_cleanup_keeps_the_first_reason_once() {
+        let control = control_root();
+        let backend = SystemBackend::new(control.path().to_owned());
+        // Removing a file refuses a directory, which is the failing cleanup.
+        let temporary = control.path().join("temporary");
+        std::fs::create_dir(&temporary).unwrap();
+        for (primary, expected) in [
+            (
+                BackendFailure::new(DESTINATION_CHANGED, "denied"),
+                "host stderr \"denied\"",
+            ),
+            (
+                BackendFailure::own(DESTINATION_CHANGED, "denied"),
+                "\"denied\"",
+            ),
+        ] {
+            let failure = backend
+                .cleanup_temporary_failure(&ProvisioningTarget::Local, &temporary, primary)
+                .await;
+            assert!(failure.install_refused(DESTINATION_CHANGED));
+            assert_eq!(
+                failure.rendered(),
+                format!("{DESTINATION_CHANGED}{CLEANUP_FAILED}: {expected}")
+            );
+        }
+        assert!(temporary.is_dir(), "premise: the cleanup failed");
+    }
+
     /// Canonical path parsing must refuse ambiguous bytes before containment
     /// checks use them. A terminating newline in the path survives capture too.
     #[test]
@@ -4841,7 +4965,8 @@ mod tests {
             .require_shell(&target, "exit 42", "fixture command")
             .await
             .unwrap_err();
-        assert_eq!(error.stderr, "exit status 42");
+        assert_eq!(error.context, "fixture command (exit status 42)");
+        assert_eq!(error.stderr, "");
 
         backend.launcher = Arc::new(LyingSsh { omit_record: true });
         let error = backend
