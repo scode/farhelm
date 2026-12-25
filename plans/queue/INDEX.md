@@ -25,7 +25,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 0f4bf7] `containers-leave-nothing-behind.md` — Let users forget a container host that is gone or give it a new address, and fix wrong or missing container and image messages.
 - [in-flight 9e7704] `host-updates-land-safely.md` — Keep host updates from downgrading a stopped host, undoing a failed uninstall or reporting a success that didn't happen.
 - [pending] `launch-answers-tell-the-truth.md` — Make a launch use the model and template chosen last, and say truthfully when it fails, is dropped or may still start. (after `menus-act-on-what-you-chose.md`)
-- [pending] `folders-stay-with-their-machine.md` — Keep a launcher folder tied to the machine it came from, restore it after a new environment, and refuse unusable templates.
+- [in-flight 310440] `folders-stay-with-their-machine.md` — Keep a launcher folder tied to the machine it came from, restore it after a new environment, and refuse unusable templates.
 - [pending] `tab-closes-ask-and-report.md` — Keep terminal tabs usable beside the recovery card, ask once before closing one, and always show why a close failed. (after `always-ask-before-hidden-loss.md`)
 - [pending] `files-arrive-whole.md` — Finish downloads after a session switch, and make every failed or withheld upload say truthfully what happened to the file.
 - [pending] `config-transfer-is-safe.md` — Make settings export and import report every outcome, leave no secrets behind, and refuse an import that would keep old trust.
