@@ -13,14 +13,13 @@ path by hand.
 `detail_entry` (`crates/gui/farhelm-gui/src/rail_notices.rs:660-682`) draws the text as a plain element and offers no
 control. The band above the session list (`session_list/delete_notice.rs`) shows the same kind of path the same way.
 
-A fix adds a Copy path button to both. In the panel this also gives the entry a place for keyboard focus.
+A fix adds a Copy path button to both.
 
 Confidence: confirmed from source.
 
 Suggested bucket: `other`. The path is readable and can be typed.
 
-Possible cover: `R-BBMQG` specifies that the path is shown. The related problem that a keyboard user cannot scroll to
-such an entry is recorded in `notifications-panel-not-keyboard-scrollable.md`.
+Possible cover: `R-BBMQG` specifies that the path is shown.
 
 This came from the whole-product user-experience review, by reading source. Nothing was run. The defect is still there
 on main at f3cacd97a.

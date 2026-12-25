@@ -471,6 +471,48 @@ pub(crate) fn focused_handle(cx: &mut VisualTestContext) -> FocusHandle {
     }
 }
 
+/// Check that the keyboard scrolls the entries of the notification list just opened: Tab reaches a region named
+/// "Notification list", End shows the end of `scrolled`, the element that scrolls them, and Page Up moves back.
+///
+/// The end is read from the last thing painted inside the list, not from an entry's id, so that the session bell's list
+/// and the sidebar's panel share the check.
+pub(crate) fn entries_scroll_by_keyboard(cx: &mut VisualTestContext, scrolled: &str) {
+    // The lowest edge of what the scrolling element holds, and its own bottom edge.
+    let edges = |cx: &mut VisualTestContext| {
+        let nodes = frame(cx);
+        let list = nodes
+            .iter()
+            .position(|node| node.element_id.as_deref() == Some(scrolled))
+            .expect("the entries are drawn");
+        let lowest = nodes
+            .iter()
+            .filter(|node| node.parent == Some(list))
+            .map(|node| node.bounds.bottom())
+            .max_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
+            .expect("the list holds entries");
+        (lowest, nodes[list].bounds.bottom())
+    };
+    let (start, bottom) = edges(cx);
+    assert!(start > bottom, "the premise: the entries overflow the list");
+    keys(cx, "tab");
+    let stop = frame(cx)
+        .into_iter()
+        .find(|node| node.flags.focused)
+        .map(|node| (node.role, node.label));
+    assert_eq!(
+        stop,
+        Some((Some(gpui::Role::Region), Some("Notification list".into())))
+    );
+    keys(cx, "end");
+    let (end, bottom) = edges(cx);
+    assert!(
+        end <= bottom,
+        "End shows the last entry: {end:?} {bottom:?}"
+    );
+    keys(cx, "pageup");
+    assert!(edges(cx).0 > end, "Page Up scrolls back");
+}
+
 /// A button the test can find (`id` is its selector) and whose focus handle it holds.
 pub(crate) fn button(id: &'static str, focus: &FocusHandle) -> Button {
     Button::new(id, id, HoverHelp::tooltip("A test control"), Role::Button).focus(focus)

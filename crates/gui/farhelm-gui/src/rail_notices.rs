@@ -18,11 +18,12 @@
 //!   quiet whether or not anyone opened the panel. What the open panel keeps of its own is only what its close and its
 //!   Clear resolved need: the ids the last frame drew ([`NoticesPanel`]).
 //! - **The panel is a popover beside the bell.** It opens through the layer manager with the mark the click took, 360
-//!   pixels wide, newest first, in the row menus' surface with their header. Focus starts on the panel itself; Tab walks
-//!   its controls as if they stood right after the bell and goes on out of it. Escape, a press outside it, the bell
-//!   again, its Close, and keyboard focus leaving it each close it (the layer manager's popover that lets Tab through
-//!   closes when focus leaves it, R-K4XZ4's "leaving the panel with keyboard focus"); Escape, the bell and Close return
-//!   focus to where it was before the panel opened (R-DK175): the bell only if it held focus then.
+//!   pixels wide, newest first, in the row menus' surface with their header. Focus starts on the panel itself; Tab
+//!   walks its entries ([`entries_stop`], which the scroll keys then scroll) and its controls as if they stood right
+//!   after the bell and goes on out of it. Escape, a press outside it, the bell again, its Close, and keyboard focus
+//!   leaving it each close it (the layer manager's popover that lets Tab through closes when focus leaves it, R-K4XZ4's
+//!   "leaving the panel with keyboard focus"); Escape, the bell and Close return focus to where it was before the panel
+//!   opened (R-DK175): the bell only if it held focus then.
 //! - **Every close sends at most one read mark** (R-J9MZ8). The panel's view goes with its layer, and if the last frame
 //!   drew any unread notices, its release sends `POST /api/notices/marks` marking read those notices, and nothing else,
 //!   so a notice that arrived after that frame stays unread. It is a keyless send and best effort, as the session
@@ -61,11 +62,11 @@ use serde_json::json;
 
 use crate::assets::Icon;
 use crate::components::{Button, HoverHelp, MenuHeader, Role, Tier, rail_entry};
-use crate::focus::{self, Mark, ReturnTo};
+use crate::focus::{Mark, ReturnTo};
 use crate::host_text::{self, HostSentence, HostText};
 use crate::layers::{self, Anchor, LayerId, Popover};
 use crate::local_time::{self, Zone};
-use crate::notices_bell::{entry_frame, hairline, list_panel};
+use crate::notices_bell::{entries_stop, entry_frame, hairline, list_panel};
 use crate::session_list::host_rail::expansion::Expansion;
 use crate::theme::{self, Palette, Token};
 use crate::trash::{TrashButton, listing};
@@ -551,6 +552,7 @@ impl Render for NoticesPanel {
             .flex_col()
             .min_h_0()
             .overflow_y_scroll();
+        let any = !notices.is_empty();
         for (at, (notice, host)) in notices.into_iter().enumerate() {
             if at > 0 {
                 body = body.child(hairline(palette));
@@ -606,7 +608,13 @@ impl Render for NoticesPanel {
                             .child(sentence)
                     }),
             )
-            .child(focus::scroll_region(body, &self.scroll))
+            // Without entries there is nothing to scroll, and the stop would be an empty one: the line that says there
+            // are none stands above it.
+            .children(
+                any.then(|| {
+                    entries_stop(body, "rail-notices-entries-stop", &self.scroll, window, cx)
+                }),
+            )
             // `.rail-notices-footer`: Clear resolved and Close at the two ends, under a hairline.
             .child(
                 div()

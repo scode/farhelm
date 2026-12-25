@@ -1040,25 +1040,6 @@
   search it, and decide whether the generated name should stay searchable. About 90 lines, tests included.
 - Execution: planned in `plans/queue/replies-match-session-changes.md`
 
-## notifications-panel-not-keyboard-scrollable.md
-
-- Outcome: `fix code`
-- Assessment: You use Farhelm by keyboard and open a long list of notifications. Entries that have no button cannot be
-  brought into view, so you may be unable to read them without a mouse. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. rail_notices.rs (about 597) only wraps the body in a scroll region; it adds no
-  keyboard stop and no scrolling from its controls. The panel's own buttons are outside the scrolling body, and entries
-  for a deleted session or a resolved announcement have no control to focus. R-W4PPP: "Every scrollable region can be
-  reached and scrolled by keyboard alone". R-R42A3 lists only the session bell's list as a known gap and calls a gap "a
-  known drift to fix toward the rule". Paths under crates/gui/farhelm-gui/src/. Bucket: `other`. `other` is right: a
-  real accessibility gap, but only with a long list.
-- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
-  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
-  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
-  `fix code`.
-- Completion criteria: Give the panel the shared keyboard scrolling keys, ideally together with the session bell's list.
-  Alternatively make its body a keyboard stop. About 40 lines, tests included.
-- Execution: planned in `plans/queue/screen-readers-reach-controls.md`
-
 ## held-interaction-signal-drop-untested.md
 
 - Outcome: `fix code`

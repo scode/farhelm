@@ -1393,10 +1393,6 @@ consequences.
   reads as a lost connection, and nothing names the update (what is left of a finding fixed on the host rail;
   `R-9ZQ3Y`).
 
-- [`notifications-panel-not-keyboard-scrollable.md`](notifications-panel-not-keyboard-scrollable.md) — The sidebar's
-  notifications panel (`rail_notices.rs:597`) has no scroll keys, so a keyboard user can't reach notices without a
-  button; closing still marks them read (`R-W4PPP`; `R-R42A3` names only the session bell).
-
 - [`trash-delete-warning-never-clears.md`](trash-delete-warning-never-clears.md) — A trash delete that got no answer
   says "Rechecking Trash" also when nothing is read (`trash/dialog.rs`, `notice_block`) and names no folder, and the
   notifications panel shows an earlier failure in red under a resolved entry (`rail_notices.rs`, `Actions::of`).

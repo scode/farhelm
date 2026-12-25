@@ -1588,6 +1588,9 @@ retired: R-976QA
   are unavailable, everywhere, and they approved that on Linux the word goes into the name of the controls whose state
   the accessibility system is not told. This widens the 2026-11-10 confirmation; source: the triage outcome
   `unavailable-controls-read-as-available.md` and the `screen-readers-reach-controls` plan.
+- 2026-12-24 (R-R42A3, R-W4PPP): the session bell's list left the known gaps, because its entries and the sidebar
+  panel's are now a scroll stop of their own; source: the triage outcome
+  `notifications-panel-not-keyboard-scrollable.md`.
 
 ## Input that arrives before the screen catches up
 

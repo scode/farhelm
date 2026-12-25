@@ -642,9 +642,10 @@ Where the port does not match the old app, and why. Each stays until the work na
 - **An entry's text wraps by parts when it holds a docs link.** Each run of host text and the link are elements of their
   own (host text stays direction-isolated), so the link starts a new line when it does not fit after the words before
   it, where the old text flowed inline. Text without a link wraps as before.
-- **An overflowing list scrolls only with the pointer.** Ten long entries can be taller than a short window; the list
-  then scrolls its entries, but the keyboard reaches only its links and Clear all, so an entry without a link cannot be
-  scrolled to by keyboard, where the old list's focused panel scrolled with the arrow keys.
+- **The entries are a keyboard stop of their own.** Ten long entries can be taller than a short window, and the list
+  then scrolls them. Tab from the opened list reaches the entries first, and the scroll keys (the arrows, Page Up, Page
+  Down, Home and End) scroll them, where the old list's focused panel scrolled with the arrow keys. The sidebar's
+  notices panel does the same.
 
 ### Rail notices
 
