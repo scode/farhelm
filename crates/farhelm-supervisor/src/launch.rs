@@ -338,9 +338,12 @@ pub struct LaunchProfile {
 /// but never the session's credentials (it is not the agent and authorizes
 /// nothing), leads its own process group, has its stderr sampled and its
 /// stdout read up to [`HOME_PROBE_STDOUT_CAP`] until it answers, and has
-/// its group killed once it has answered and exited (or
-/// [`HOME_PROBE_EXIT_GRACE`] after the answer), or at [`HOME_PROBE_DEADLINE`]
-/// without an answer.
+/// its group killed however it ends: once it has answered and exited (or
+/// [`HOME_PROBE_EXIT_GRACE`] after the answer), once it exits without an
+/// answer, past the stdout cap, or at [`HOME_PROBE_DEADLINE`]. A process of
+/// another user in that group, such as a `sudo` that waits for a password,
+/// refuses the kill; it is left running, and the launch waits at most two
+/// more seconds for it.
 ///
 /// Any failure refuses the launch through the launch failure sentinel
 /// ([`launch_profile_path`]), and nothing is written. Without the agent's
@@ -1883,8 +1886,13 @@ fn home_probe_command(probe: &HomeProbe, spec: &LaunchSpec) -> std::process::Com
 /// the program's stdin, which stays open until a stdout line answers it
 /// ([`run_until_answered`] says why Codex needs that) and is closed then, so
 /// a program that serves until the end of its input exits on its own. The
-/// program runs as its own process group, which is killed and reaped
-/// however the probe ends, so nothing it started outlives the probe. Its
+/// program runs as its own process group, which is killed however the probe
+/// ends, so nothing in that group outlives the probe, except a process of
+/// another user that Farhelm may not signal, such as `sudo`; the probe ends
+/// without it, a moment after the kill, and has no exit status to report
+/// then. The group is not the
+/// terminal's, and nothing hands it the terminal, so a wrapper can't ask for
+/// input there (the integration's advice says so). The program's
 /// exit status matters only without an answer. The answer line is self-identifying
 /// (matching `id`, absolute path), and a program that printed one and then
 /// exited unhappily still answered.
@@ -1918,11 +1926,12 @@ async fn ask_profile_home(
                     output.status
                 ),
                 ProbeEnd::TimedOut(status) => format!(
-                    "it did not answer within {} seconds, so Farhelm stopped the check — {status}",
-                    HOME_PROBE_DEADLINE.as_secs()
+                    "it did not answer within {} seconds, {}",
+                    HOME_PROBE_DEADLINE.as_secs(),
+                    stopped_check(status)
                 ),
                 ProbeEnd::OutputOverCap(status) => {
-                    format!("it printed too much output, so Farhelm stopped the check — {status}")
+                    format!("it printed too much output, {}", stopped_check(status))
                 }
             };
             if !stderr.is_empty() {
@@ -1935,6 +1944,19 @@ async fn ask_profile_home(
             Err(HomeProbeFailure::NotStarted(error.to_string()))
         }
         Err(error) => Err(HomeProbeFailure::Failed(error.to_string())),
+    }
+}
+
+/// How a refusal says that Farhelm ended a probe: with the program's exit
+/// status, or, when the program outlived the kill, that it may still run. The
+/// user has to end that one (a `sudo` that waits for a password, say), so a
+/// bare "stopped" would hide something they can act on.
+fn stopped_check(status: Option<std::process::ExitStatus>) -> String {
+    match status {
+        Some(status) => format!("so Farhelm stopped the check — {status}"),
+        None => "so Farhelm stopped the check, but could not end the program, which may still be \
+                 running"
+            .to_owned(),
     }
 }
 
@@ -10144,6 +10166,26 @@ esac
         let stat = String::from_utf8_lossy(&out.stdout);
         let stat = stat.trim();
         stat.is_empty() || stat.starts_with('Z')
+    }
+
+    /// Spec: the refusal says how Farhelm ended the check: with the program's
+    /// status, or that the program may still be running when it outlived the
+    /// kill.
+    ///
+    /// Why: a `sudo` that waits for a password can't be killed, and only the
+    /// user can end it, so the message must not suggest that nothing is left.
+    #[test]
+    fn a_stopped_check_says_when_the_program_outlived_it() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let killed = std::process::ExitStatus::from_raw(libc::SIGKILL);
+        assert_eq!(
+            stopped_check(Some(killed)),
+            format!("so Farhelm stopped the check — {killed}")
+        );
+        assert_eq!(
+            stopped_check(None),
+            "so Farhelm stopped the check, but could not end the program, which may still be running"
+        );
     }
 
     /// Spec: a probe still running at its deadline fails as timed out, and

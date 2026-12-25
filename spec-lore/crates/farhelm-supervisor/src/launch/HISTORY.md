@@ -29,3 +29,17 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   BROWSER as one executable to an argv-based child helper, not as a template, so automatic forwarding does not work
   there; the explicit Farhelm verb (`farhelm agent open-url`) remains usable. This is a vendor version observation and
   will age; source: I0903.3
+
+## The home probe
+
+- 2026-12-24 (R-JNRYZ): a probe that exited without an answer was the one that kept its process group, so a helper that
+  a wrapper had started in the background ran on after the failed launch. The rule promised the kill only at the
+  deadline, past the output limit and after an answer. Asked whether to close the remaining gaps where something is left
+  running, the maintainer chose "Close them all"; the rule now names this case too. The same change says that the probe
+  is not given the terminal (R-ERPMS). Source: triage outcomes `trailing-bounded-cmd-ended-skips-kill-group.md` and
+  `codex-wrapper-prompt-blocks-launch.md`, plan `agents-start-behind-wrappers`.
+
+- 2026-12-25 (R-JNRYZ): the rule names one exception to "nothing in its process group outlives the probe": a process of
+  another user, such as a `sudo` that waits for a password. The kernel refuses Farhelm's signal there, and the shim
+  waited for that process without a limit, so the launch hung and never showed the refusal. It now waits 2 seconds. The
+  exception follows from R-VWAAM, which already says that Farhelm may not be able to end such a process.

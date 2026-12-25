@@ -82,10 +82,11 @@ the environment a launch hands the agent, and checkout preparation in the sessio
   no absolute `HOME`; for any profile: unwritable), an unwritable record or a non-regular file at the destination
   refuses the launch through the sentinel (detail), and a failed exec unlinks the file again.
 - R-JNRYZ: A profile's home probe runs the given argv with one request line on stdin, in the agent's directory and
-  environment minus the session token and supervisor socket, as its own process group with stdout and stderr capped and
-  one deadline; no usable answer refuses the launch through the sentinel, naming the agent, the reason, exit status when
-  available, bounded control-escaped stderr (never stdout) and the probe's advice, and writes no profile and no record
-  (detail).
+  environment minus the session token and supervisor socket, as its own process group, killed however the probe ends
+  (except what Farhelm may not signal, such as `sudo`, which it waits for only briefly), with stdout and stderr capped,
+  one deadline and no use of the terminal to ask for input; no usable answer refuses the launch through the sentinel,
+  naming the agent, the reason, exit status when available, bounded control-escaped stderr (never stdout) and the
+  probe's advice, and writes no profile and no record (detail).
 - R-1C96D: The startup sweep keeps every profile record (`.codex-profile`); unwind once nothing of the launch runs, a
   superseding Restart and Delete unlink the file it names (regular `farhelm-` files only) best-effort.
 
@@ -321,29 +322,36 @@ stdin open until a stdout line answers, then closes it. It captures a bounded pr
 noisy wrapper can still answer. It reads at most 64 KiB of stdout before the answer, and gives it 30 seconds to answer
 (a wrapper may start a container or fetch Codex first); at the deadline or past the stdout cap it kills the probe's
 process group. An answered probe gets up to 2 seconds more (never past the 30) to exit at the end of its input, and its
-process group is then killed whether or not it did, so nothing it started outlives the probe. The answer is the first
-stdout line that parses as JSON, carries the request's `id` when the request has one, and holds a nonempty absolute path
-at the pointer. With an answer the exit status is ignored. A relative or empty path, other output, a probe that cannot
-be started, a timeout and a flood are no answer.
+process group is then killed whether or not it did. The group of a probe that exits without an answer is killed right
+after the probe is reaped (R-AZJV7). So nothing in its process group outlives the probe, except a process of another
+user that Farhelm may not signal, such as `sudo`; the launch waits at most 2 more seconds for that one. The answer is
+the first stdout line that parses as JSON, carries the request's `id` when the request has one, and holds a nonempty
+absolute path at the pointer. With an answer the exit status is ignored. A relative or empty path, other output, a probe
+that cannot be started, a timeout and a flood are no answer. The probe is not given the terminal, so a wrapper that asks
+for input there gets none; one that can't go on without it leaves the probe without an answer.
 
 With no answer, the shim refuses the launch through the sentinel before it records or writes anything, so no profile and
 no profile record are left behind. The sentinel's text is the error the session shows: Farhelm could not ask the agent
 where its configuration folder is, the reason, any observed exit status and bounded control-escaped stderr (never
-stdout), that the session was not started without its settings, then the probe's advice (Codex's names `app-server`).
-With an answer, the home is used as reported: a write there that fails refuses the launch like any other unwritable home
-(R-R2YMX). The shim never falls back to the login shell's home for a profile with a probe. Codex's use of it is R-T7RS3.
+stdout), that the session was not started without its settings, then the probe's advice (Codex's names `app-server`,
+says that a wrapper can't ask for input in the terminal here, and points to a custom command that has to set permissions
+and effort itself). With an answer, the home is used as reported: a write there that fails refuses the launch like any
+other unwritable home (R-R2YMX). The shim never falls back to the login shell's home for a profile with a probe. Codex's
+use of it is R-T7RS3.
 
 Why: an agent's command can change its home after the login shell (a wrapper prefix, a wrapper program on `PATH`), and
 an agent that ignores a profile it cannot find makes a file in the wrong home a silent loss. Running the command itself
-is the only way to see the home it will use; the bounds keep a wrapper that cannot answer from holding up or outliving
-the launch. A probe without an answer leaves the home unknown, and the login shell's home is right only when the command
-does not move it, which is what the shim cannot tell; writing there would start the session silently without its
-settings exactly when they matter, so the launch fails visibly instead (the maintainer's call, `spec-lore/HISTORY.md`).
-Stdin stays open until the answer because a server may take the end of its input as a request to shut down and race that
-against its reply: Codex 0.177.4's app server exited without answering in 7 of 25 measured runs when stdin closed right
-after the request, and answered every time when it stayed open.
+is the only way to see the home it will use; the bounds keep a wrapper that cannot answer from holding up the launch or,
+as far as Farhelm may signal it, outliving it. A probe without an answer leaves the home unknown, and the login shell's
+home is right only when the command does not move it, which is what the shim cannot tell; writing there would start the
+session silently without its settings exactly when they matter, so the launch fails visibly instead (the maintainer's
+call, `spec-lore/HISTORY.md`). Stdin stays open until the answer because a server may take the end of its input as a
+request to shut down and race that against its reply: Codex 0.177.4's app server exited without answering in 7 of 25
+measured runs when stdin closed right after the request, and answered every time when it stayed open.
 
-enforced_by: test:crates/farhelm-supervisor/src/launch.rs::a_home_probe_sends_one_request_and_reads_its_answer,
+enforced_by: test:crates/farhelm-supervisor/src/bounded_command.rs::an_exit_without_an_answer_leaves_no_descendant,
+test:crates/farhelm-supervisor/src/service/core.rs::codex_profiles_carry_a_home_probe_of_the_launchs_own_program,
+test:crates/farhelm-supervisor/src/launch.rs::a_home_probe_sends_one_request_and_reads_its_answer,
 test:crates/farhelm-supervisor/src/launch.rs::a_home_probe_follows_a_wrapper_that_moves_the_home,
 test:crates/farhelm-supervisor/src/launch.rs::a_home_probe_without_a_usable_answer_says_why,
 test:crates/farhelm-supervisor/src/launch.rs::a_hung_home_probe_times_out_and_leaves_nothing_running,
@@ -353,6 +361,7 @@ test:crates/farhelm-supervisor/src/launch.rs::a_home_probe_answers_a_program_tha
 test:crates/farhelm-supervisor/src/bounded_command.rs::stdin_stays_open_until_the_answer_and_closes_after_it,
 test:crates/farhelm-supervisor/src/bounded_command.rs::an_answer_ends_the_run_however_the_program_carries_on,
 test:crates/farhelm-supervisor/src/bounded_command.rs::an_unanswered_run_reports_how_it_ended,
+test:crates/farhelm-supervisor/src/bounded_command.rs::a_leader_the_kill_cannot_reach_does_not_hold_the_run,
 test:crates/farhelm/tests/e2e/structured_launches.rs::a_wrapper_prefix_that_moves_codex_home_gets_the_profile_there,
 test:crates/farhelm/tests/e2e/structured_launches.rs::a_codex_that_cannot_be_asked_fails_to_start_and_says_why
 

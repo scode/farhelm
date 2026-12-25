@@ -2918,6 +2918,11 @@ retired: R-0TFT7
   maintainer chose to hold the columns of every table in the transcript rather than of the one pressed, while dragging
   or panning a table holds only its own. Source: `efforts/direct-agent-experience.md` ("Adaptive table widths") and the
   planning questions of the `direct-agent-adaptive-table-widths` plan
+- 2026-12-24 (R-ERPMS): asked whether one slow or failed thing should be kept from blocking everything around it, the
+  maintainer chose "Fix all". For a Codex wrapper that asks for a password while Farhelm asks Codex for its folder, the
+  rule and the error now say that it can't, and point to a command launch, which is not asked first. Giving the check
+  the terminal was not taken: it needs careful terminal handling, and the user would be asked twice. Source: triage
+  outcome `codex-wrapper-prompt-blocks-launch.md`, plan `agents-start-behind-wrappers`.
 
 ## Agent CLI
 

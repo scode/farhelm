@@ -439,10 +439,12 @@ pub(super) fn profile(
 /// as the session about to start would anyway, and any wrapper runs twice per launch.
 ///
 /// When Codex cannot be asked on a structured launch (a wrapper or `codex` script that does not pass `app-server`
-/// through, a missing program, no answer within the shim's deadline), the launch fails with the shim's refusal, which
-/// ends with `advice` below. Guessing the login shell's home instead would be right only when nothing moved the home,
-/// which is exactly what the shim cannot tell, and wrong silently otherwise, a Guarded session's later
-/// conversations included (the maintainer's call, `spec-lore/HISTORY.md`).
+/// through, a wrapper that waits for input in the terminal, which the probe is not given, a missing program, no answer
+/// within the shim's deadline), the launch fails with the shim's refusal, which ends with `advice` below. The advice
+/// names the prompting wrapper because the rest of the refusal may not: one that waits for input in the terminal looks
+/// to the shim like any other program that did not answer in time. Guessing the login shell's home instead would be
+/// right only when nothing moved the home, which is exactly what the shim cannot tell, and wrong silently otherwise, a
+/// Guarded session's later conversations included (the maintainer's call, `spec-lore/HISTORY.md`).
 ///
 /// Only structured launches use this recipe. A custom command declared as Codex is never probed: its text is never
 /// read (R-V7NRR), so a probe could only guess plain `codex`, and that guess failed every command that runs Codex by
@@ -474,7 +476,9 @@ pub(super) fn home_probe() -> super::HomeProbeRecipe {
             .unwrap_or("Codex")
             .to_string(),
         advice: "Check that any wrapper prefix and the `codex` program pass `app-server --listen stdio://` through to \
-                 Codex and let it answer."
+                 Codex and let it answer. A wrapper can't ask for a password or other input in the terminal during this \
+                 check. If yours does, start Codex with a custom command instead, and set permissions and effort in \
+                 that command."
             .to_string(),
     }
 }
