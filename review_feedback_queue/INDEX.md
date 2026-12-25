@@ -3610,10 +3610,6 @@ consequences.
   size-limit tests for the release checksum files (`provisioning/release_payloads.rs:2798`, `:3704`) still pass when the
   early length checks they name are removed.
 
-- [`release-download-shows-no-progress.md`](release-download-shows-no-progress.md) — `execute_actions` awaits the
-  release download (`provisioning/service.rs:3867`) before marking any step Running, so on a cold cache a host row shows
-  zero steps and no current step, for minutes on a slow link (`R-0JGEP`, `R-ZCG2R`).
-
 - [`unreadable-cached-binary-test-never-reads.md`](unreadable-cached-binary-test-never-reads.md) — Test gap:
   `an_unhashable_cached_binary_is_discarded_and_refetched` (`provisioning/release_payloads.rs:2943`) plants a directory,
   which an earlier check refuses, so a read failure turned into a permanent setup error would pass.

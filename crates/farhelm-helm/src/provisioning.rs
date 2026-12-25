@@ -162,6 +162,10 @@ mod tests {
         /// download at once.
         requests: tokio::sync::Semaphore,
         held: tokio::sync::watch::Sender<bool>,
+        /// What [`PayloadSource::installs_own_release`] answers.
+        own_release: std::sync::atomic::AtomicBool,
+        /// Whether a request fails once it is let through.
+        broken: std::sync::atomic::AtomicBool,
     }
 
     impl HeldPayloads {
@@ -186,9 +190,17 @@ mod tests {
 
     #[async_trait]
     impl PayloadSource for HeldPayloads {
+        fn installs_own_release(&self) -> bool {
+            self.own_release.load(std::sync::atomic::Ordering::SeqCst)
+        }
+
         async fn path(&self, _target: PayloadTarget) -> anyhow::Result<PathBuf> {
             self.requests.add_permits(1);
             self.held.subscribe().wait_for(|held| !held).await?;
+            anyhow::ensure!(
+                !self.broken.load(std::sync::atomic::Ordering::SeqCst),
+                "the download broke off"
+            );
             Ok(self.path.clone())
         }
     }
@@ -1527,6 +1539,8 @@ mod tests {
             path,
             requests: tokio::sync::Semaphore::new(0),
             held: tokio::sync::watch::Sender::new(false),
+            own_release: std::sync::atomic::AtomicBool::new(false),
+            broken: std::sync::atomic::AtomicBool::new(false),
         });
         let service = service_with_payloads(harness, backend, root, payloads.clone());
         (service, payloads)
@@ -3880,6 +3894,10 @@ mod tests {
             }));
             assert_eq!(failed.steps[0].status, StepStatus::Pending);
             assert_eq!(failed.steps[1].status, StepStatus::Failed);
+            assert_eq!(
+                failed.steps[1].message, failed.message,
+                "the step names the reason"
+            );
             assert!(backend.operations.lock().unwrap().is_empty());
             assert!(service.memory.lock().await.busy.is_empty());
         }
@@ -6330,6 +6348,110 @@ mod tests {
             row.remote_farhelm.as_deref(),
             Some(root.path().join("late/farhelm").to_str().unwrap())
         );
+    }
+
+    /// While a run gets its files, the step that needs them shows as running,
+    /// and says so when they are being downloaded.
+    ///
+    /// Why it matters: the first setup or update after a new release can
+    /// spend minutes downloading. With no step running the list looked stuck.
+    /// Specified: during the download only the payload's step is running, with
+    /// "Downloading Farhelm" when the source is this helm's own release and no
+    /// text for staged files, which aren't downloaded; once the files are
+    /// there the first step runs and the payload's step waits again, without
+    /// the text; and a download that fails leaves that step failed with the
+    /// reason instead.
+    #[farhelm_testtrace::test]
+    async fn a_download_shows_on_the_step_that_needs_the_files() {
+        for (own_release, broken) in [(true, false), (false, false), (true, true)] {
+            let harness = harness().await;
+            let root = tempfile::tempdir().unwrap();
+            let backend = FakeBackend::absent(root.path().to_path_buf());
+            backend
+                .block_first
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            // Ends the run at the step under test without scripting a whole installation.
+            *backend.fail.lock().unwrap() = Some("upload-farhelm".into());
+            let (service, payloads) =
+                service_with_held_payloads(&harness, backend.clone(), root.path());
+            payloads
+                .own_release
+                .store(own_release, std::sync::atomic::Ordering::SeqCst);
+            payloads
+                .broken
+                .store(broken, std::sync::atomic::Ordering::SeqCst);
+            payloads.hold();
+            let ProbeResponse::Provisionable { probe_id, .. } = service
+                .probe(ProbeRequest {
+                    target: ProbeDestination::Ssh {
+                        destination: "download.example".into(),
+                        tailscale: None,
+                    },
+                    remote_farhelm: None,
+                    remote_state_dir: None,
+                    new_entry: None,
+                })
+                .await
+                .unwrap()
+            else {
+                panic!("setup of an empty host must return a plan");
+            };
+            let host = service
+                .start_add(ordinary_add(probe_id))
+                .await
+                .unwrap()
+                .host_id;
+            // Everything but the pending steps, by index.
+            let steps = async || {
+                let view = service.view(host).await.unwrap();
+                view.steps
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(_, step)| {
+                        step.status != StepStatus::Pending || step.message.is_some()
+                    })
+                    .map(|(index, step)| (index, step.step, step.status, step.message))
+                    .collect::<Vec<_>>()
+            };
+
+            payloads.downloading(1).await;
+            let text = own_release.then(|| "Downloading Farhelm".to_string());
+            assert_eq!(
+                steps().await,
+                [(1, "upload-farhelm".into(), StepStatus::Running, text)]
+            );
+            payloads.release();
+            if broken {
+                let failed = wait_finished(&service, host).await;
+                assert_eq!(failed.status, RunStatus::Failed);
+                assert!(
+                    failed
+                        .message
+                        .as_deref()
+                        .is_some_and(|message| message.contains("the download broke off")),
+                    "{failed:?}"
+                );
+                assert_eq!(
+                    steps().await,
+                    [(
+                        1,
+                        "upload-farhelm".into(),
+                        StepStatus::Failed,
+                        failed.message
+                    )]
+                );
+                continue;
+            }
+            tokio::time::timeout(Duration::from_secs(5), backend.entered.notified())
+                .await
+                .expect("the first step runs once the files are there");
+            assert_eq!(
+                steps().await,
+                [(0, "create-directories".into(), StepStatus::Running, None)]
+            );
+            backend.release.notify_one();
+            wait_finished(&service, host).await;
+        }
     }
 
     /// An Update checks the host after its files have arrived, so a newer
@@ -17200,6 +17322,10 @@ if gate.exists():
     /// One more leg drives `production_payloads` itself and expects
     /// whichever outcome this build's own version calls for.
     ///
+    /// Only a source that downloads a release says that it installs this
+    /// helm's own one (`installs_own_release`), which is what shows the
+    /// download to the user (R-CTVMY).
+    ///
     /// This wiring is the one place D13's policy is expressed, and getting
     /// it wrong is silent: a release build that fell back to `NoPayloads`
     /// would look like a working helm right up until somebody added a host.
@@ -17262,6 +17388,7 @@ if gate.exists():
             described.contains(&format!("https://get.farhelm.io/v{real}/")),
             "the default source must name THIS build's release: {described}"
         );
+        assert!(payloads.installs_own_release());
 
         // A release-shaped build of main has no release to download: it
         // refuses before any request, naming FARHELM_HELM_PAYLOAD_DIR and payloads
@@ -17329,6 +17456,7 @@ if gate.exists():
                 "an explicit Directory selection must win regardless of \
                  release_build={release_build}"
             );
+            assert!(!payloads.installs_own_release());
         }
 
         for release_build in [false, true] {
@@ -17351,6 +17479,7 @@ if gate.exists():
                 described.contains("http://127.0.0.1:1/"),
                 "the explicit base URL must win over the default: {described}"
             );
+            assert!(payloads.installs_own_release());
         }
     }
 

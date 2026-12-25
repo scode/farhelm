@@ -802,6 +802,10 @@ impl ReleasePayloadSource {
 
 #[async_trait]
 impl PayloadSource for ReleasePayloadSource {
+    fn installs_own_release(&self) -> bool {
+        true
+    }
+
     async fn path(&self, target: PayloadTarget) -> anyhow::Result<PathBuf> {
         let archive = assets::farhelm_archive_for(target);
         let asset = assets::archive_name(archive);
