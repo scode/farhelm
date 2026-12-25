@@ -619,10 +619,6 @@ consequences.
   `fetch --prune --prune-tags` (`spare_take.rs:88`) does not force tags, so a moved `nightly` or `v1` tag likely fails
   the launch with no fallback clone (Git behavior read, not run).
 
-- [`codex-wrapper-prompt-blocks-launch.md`](codex-wrapper-prompt-blocks-launch.md) — The Codex home probe runs the
-  wrapper in a background process group (`bounded_command.rs:85`), so one that prompts on the terminal is stopped and
-  every launch is refused after 30 s (job control assumed; `high`/`other`).
-
 - [`refused-create-retry-deletes-used-session.md`](refused-create-retry-deletes-used-session.md) — `rollback_delete`
   (`supervisor/src/store.rs:7078`) checks only the pending key and generation 0, so a refused create retry can delete a
   session that ran and was stopped (several faults; `R-XJFA6` may accept it).
@@ -1590,9 +1586,6 @@ consequences.
 
 - [`trailing-boat-tests-renew-toctou-usable-members.md`](trailing-boat-tests-renew-toctou-usable-members.md) —
   boat-tests.ts runRenew does not re-check usable members under the second pool lock.
-
-- [`trailing-bounded-cmd-ended-skips-kill-group.md`](trailing-bounded-cmd-ended-skips-kill-group.md) —
-  run_until_answered leaves same-group descendants running when the probe exits without answering.
 
 - [`trailing-config-replaced-stale-refusals.md`](trailing-config-replaced-stale-refusals.md) —
   `SettingsDialog::configuration_replaced` leaves stale switch/radio and `idle_auto_suspend` (`#5840`) refusals and

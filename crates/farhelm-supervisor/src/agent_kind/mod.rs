@@ -3856,7 +3856,7 @@ mod tests {
     /// workspace trust exactly when the launch has them to add, as
     /// `model_reasoning_effort` and a `projects` entry for the resolved
     /// directory, with the recipe for asking Codex its home beside it (whose
-    /// advice speaks only to structured launches, the only ones probed); a
+    /// advice blames nothing about a custom command); a
     /// launch that is not Guarded carries none of Guarded's approval and
     /// sandbox keys; and a launch with nothing to carry (hooks off, no
     /// override, no endpoint) names no profile and has no probe at all.
@@ -3865,9 +3865,11 @@ mod tests {
     /// 0.177 deprecated. A profile that dropped one would silently change how
     /// the agent runs, and one written for nothing would leave a file in the
     /// user's Codex home with no reason to be there. The advice ends the
-    /// refusal a user sees when the probe gets no answer, and a command launch
-    /// is never probed (R-3E2NR), so advice about a custom command's `codex`
-    /// would point at something that cannot be the cause.
+    /// refusal a user sees when the probe gets no answer. A command launch is
+    /// never probed (R-3E2NR), so the advice may offer one as the way out for
+    /// a wrapper that asks for input, but advice to check the `codex` on a
+    /// custom command's `PATH` would point at something that cannot be the
+    /// cause.
     #[test]
     fn codex_profile_carries_each_override_only_when_present() {
         let directory = "/work/\"quoted\" dir";
@@ -3895,13 +3897,7 @@ mod tests {
                 // command's user looking at a `codex` on their `PATH`.
                 let probe = expansion.home_probe.expect("a home probe recipe");
                 assert_eq!(probe.arguments, ["app-server", "--listen", "stdio://"]);
-                for word in ["custom command", "PATH"] {
-                    assert!(
-                        !probe.advice.contains(word),
-                        "the advice mentions {word:?}: {}",
-                        probe.advice
-                    );
-                }
+                assert!(!probe.advice.contains("PATH"), "{}", probe.advice);
                 assert_eq!(probe.home_pointer, "/result/codexHome");
                 let profile = expansion.profile.expect("a profile");
                 assert_eq!(profile.home_env, "CODEX_HOME");

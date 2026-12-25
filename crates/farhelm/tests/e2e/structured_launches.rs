@@ -1631,7 +1631,8 @@ async fn a_wrapper_prefix_that_moves_codex_home_gets_the_profile_there() {
 /// Spec: when Codex cannot be asked for its home (here a stand-in that takes
 /// the probe's request and exits without answering), the launch fails
 /// before Codex starts: the session ends in error, the error says which
-/// agent could not be asked, why, and what to check (`app-server`), and
+/// agent could not be asked, why, and what to check (`app-server`), that a
+/// wrapper can't ask for input here and what to use instead, and
 /// the session's hook log gets nothing. That no profile is written at all
 /// is for the shim's unit test (named below) to show: here the failed
 /// launch's cleanup would remove one that had been, so its absence proves
@@ -1678,8 +1679,10 @@ async fn a_codex_that_cannot_be_asked_fails_to_start_and_says_why() {
     assert!(
         detail.contains(PROBE_REFUSAL)
             && detail.contains("it exited without naming a usable folder")
-            && detail.contains("app-server"),
-        "the error names the agent, the reason and what to check: {detail}"
+            && detail.contains("app-server")
+            && detail.contains("A wrapper can't ask for a password or other input")
+            && detail.contains("start Codex with a custom command instead"),
+        "the error names the agent, the reason, what to check and the way out: {detail}"
     );
     // The fake's generation counter only moves when it runs as the agent,
     // so its absence shows Codex itself never started.

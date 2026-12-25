@@ -1739,31 +1739,6 @@
   `spare-checkout-dirty-file-fails-launch.md`, `spare-checkout-signature-setting-fails-launch.md`.)
 - Execution: planned in `plans/queue/checkout-spares-never-block.md`
 
-## codex-wrapper-prompt-blocks-launch.md
-
-- Outcome: `fix spec+code`
-- Assessment: You start Codex through a wrapper that asks something in the terminal, such as sudo or a tool that unlocks
-  secrets. Farhelm pauses for 30 seconds and then says that it could not ask Codex where its configuration folder is.
-  You never get to answer the question, so the session doesn't start. Partly correct. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. Before a Codex launch that carries settings, Farhelm runs the wrapper and program
-  once in a process group of its own, with captured output and a 30-second limit
-  (crates/farhelm-supervisor/src/bounded_command.rs:74-97; launch.rs:1811-1940), and refuses the launch without an
-  answer. Nothing hands that group the terminal or notices a stopped child, so a prompt can't be answered. The error
-  does say that it did not answer within 30 seconds and gives advice, but not that a prompt may be the cause.
-  Corrections to 'can never start': a custom command launch is not asked (R-T7RS3), and a wrapper that no longer needs
-  to prompt works. Not verified: That sudo and similar tools stop when they prompt from a background process group; this
-  is standard terminal behaviour, not tried here. Bucket: `high`. other fits better: the launch fails visibly, nothing
-  is lost and there are workarounds. high only if prompting wrappers are common among Codex users.
-- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
-  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
-  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
-  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
-  `fix spec+code`. Rules to change: R-ERPMS, R-JNRYZ.
-- Completion criteria: State in the wrapper rule and in the error's advice that a Codex wrapper must not ask for input,
-  and point to a command launch instead. Giving the check the terminal would allow prompts but needs careful terminal
-  handling, and the user would be asked twice. About 30 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
-
 ## refused-create-retry-deletes-used-session.md
 
 - Outcome: `fix code`
@@ -2450,29 +2425,6 @@
 - Completion criteria: Recompute the usable machines inside the second lock, with one test. About 12 lines, tests
   included.
 - Execution: planned in `plans/queue/tools-release-checks.md`
-
-## trailing-bounded-cmd-ended-skips-kill-group.md
-
-- Outcome: `fix code`
-- Assessment: Before starting Codex, Farhelm briefly runs it to ask where its settings live. If that quits without
-  answering but had started a background helper, the start fails with an error and the helper may keep running on the
-  host. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. bounded_command.rs
-  `exchange_request`: the timeout, too-much-output and answered cases call `kill_and_reap()`. The case where output
-  ended without an answer waits for the leader, sets `reaped = true` and never kills the group, and `Drop` skips a
-  reaped child. The code moved in 7b76da7b3 (2026-12-19), but the gap is still there. The comment on `ask_profile_home`
-  promises that the group "is killed and reaped however the probe ends"; R-JNRYZ promises a kill at the deadline, past
-  the output limit and after an answer, and doesn't mention this case. Not verified: Whether ending the failed session's
-  process scope on Linux removes the helper anyway; that was not traced. Bucket: `other`. `other` is right: a stray
-  helper after a visible failure, with no loss.
-- Decision: One question settled 16 findings: "Should Farhelm close the remaining gaps where something of yours is lost,
-  exposed, left running or left billing?" The maintainer chose "Close them all, and remember which key each sandbox
-  belongs to" on 2026-12-24: “Not found” counts as deleted only under a key that is known to reach the sandbox, build or
-  snapshot. Existing ones are checked once with the saved key. Saving a key that can't see some of them names those and
-  asks first. If the old key is gone for good, you can choose to forget an entry, after a warning that it may still cost
-  money. The size is a rough guess. For this finding that means `fix code`.
-- Completion criteria: Kill the process group right after the leader is reaped in that case too; R-AZJV7 accepts the
-  short window. Add a test with a background child. About 35 lines, tests included.
-- Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
 
 ## trailing-config-replaced-stale-refusals.md
 

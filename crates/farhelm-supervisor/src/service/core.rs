@@ -19034,7 +19034,8 @@ pub(crate) mod tests {
     /// through `bash -c` for a wrapped one; the agent's own flags, the prompt
     /// and `{farhelm_args}` never reach it, the request is Codex's
     /// `initialize` naming Farhelm, and the advice for a failed probe names
-    /// `app-server`. A command launch declared as Codex still gets its
+    /// `app-server`, input in the terminal and the custom command that a
+    /// prompting wrapper needs. A command launch declared as Codex still gets its
     /// profile but no probe, and a launch without a profile gets neither.
     ///
     /// Why: the probe exists to learn the home the session's own command
@@ -19180,11 +19181,14 @@ pub(crate) mod tests {
             assert_eq!(request["params"]["clientInfo"]["name"], "farhelm", "{id}");
             assert_eq!(probe.home_pointer, "/result/codexHome", "{id}");
             assert_eq!(probe.agent_name, "Codex", "{id}");
-            assert!(
-                probe.advice.contains("app-server"),
-                "{id}: {}",
-                probe.advice
-            );
+            for part in [
+                "app-server",
+                "can't ask for a password or other input in the terminal",
+                "a custom command instead",
+                "set permissions and effort in that command",
+            ] {
+                assert!(probe.advice.contains(part), "{id}: {}", probe.advice);
+            }
         }
     }
 

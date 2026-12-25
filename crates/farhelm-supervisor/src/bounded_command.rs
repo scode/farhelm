@@ -298,8 +298,28 @@ impl GroupChild {
         Ok(status)
     }
 
+    /// [`Self::kill_and_reap`] for a leader that may be out of reach: `None`
+    /// when `stop.kill` did not end it within `stop.reap_within`.
+    ///
+    /// A leader that runs as another user, such as a `sudo` that waits for a
+    /// password, refuses the signal, and waiting for it would hold the caller
+    /// for as long as that program likes. It then stays unreaped, and what
+    /// becomes of it is out of this process's hands.
+    async fn stop(&mut self, stop: &Stop) -> io::Result<Option<ExitStatus>> {
+        (stop.kill)(self);
+        match tokio::time::timeout(stop.reap_within, self.child.wait()).await {
+            Err(_) => Ok(None),
+            Ok(status) => {
+                let status = status?;
+                self.reaped = true;
+                Ok(Some(status))
+            }
+        }
+    }
+
     /// Send SIGKILL to the group, and to the leader directly in case it has
-    /// already left the group. Harmless if they are gone.
+    /// already left the group. Harmless if they are gone, and without effect
+    /// on a process of another user that this one may not signal.
     pub fn kill_group(&mut self) {
         if let Some(group) = self.group {
             // SAFETY: `kill` with a negative pid signals a process group and
@@ -327,13 +347,32 @@ pub async fn run(command: &mut Command, deadline: Instant, caps: OutputCaps) -> 
         .await
 }
 
+/// How a probe's leader is ended, and how long the run then waits for it.
+///
+/// [`Stop::PROBE`] is the only one in production. It is a parameter of
+/// [`exchange_request`] so that a test can stand in for a leader Farhelm may
+/// not signal, which takes a second user to make for real.
+struct Stop {
+    kill: fn(&mut GroupChild),
+    /// From the signal. A killed process is normally gone within moments, so
+    /// running out usually means that the signal did not reach the leader.
+    reap_within: Duration,
+}
+
+impl Stop {
+    const PROBE: Stop = Stop {
+        kill: GroupChild::kill_group,
+        reap_within: Duration::from_secs(2),
+    };
+}
+
 /// How a [`run_until_answered`] run ended.
 #[derive(Debug)]
 pub enum Asked<T> {
     /// Stdout answered the request: the caller's test returned this for the
     /// complete lines read so far (or for all of stdout, once it ended). By
-    /// the time this is returned, stdin has been closed and the group killed
-    /// and reaped.
+    /// the time this is returned, stdin has been closed and the group killed,
+    /// and the leader reaped unless the signal could not reach it.
     Answered(T),
     /// Keep the diagnostic prefix even on a timeout or stdout overflow.
     Unanswered(ProbeEnd, Vec<u8>),
@@ -341,12 +380,14 @@ pub enum Asked<T> {
 
 /// Unlike [`Ended`], a probe reports the leader's status even when the
 /// group needed killing. The leader may have failed independently long
-/// before a descendant holding stdout caused the timeout.
+/// before a descendant holding stdout caused the timeout. `None` is a leader
+/// that was still running after the kill, usually because it belongs to
+/// another user and this process may not signal it.
 #[derive(Debug)]
 pub enum ProbeEnd {
     Exited(Output),
-    TimedOut(ExitStatus),
-    OutputOverCap(ExitStatus),
+    TimedOut(Option<ExitStatus>),
+    OutputOverCap(Option<ExitStatus>),
 }
 
 /// The caller may display this much of an unanswered probe's stderr.
@@ -386,7 +427,22 @@ pub(crate) const PROBE_STDERR_PREFIX: usize = 1024;
 /// keeps it from being reused). Waiting first, rather than killing at once,
 /// lets a program that exits at the end of its input finish its own
 /// shutdown instead of being cut off mid-write, while one that keeps
-/// printing, or leaves a descendant holding stdout, costs at most the grace.
+/// printing, or leaves a descendant holding stdout, costs at most the grace
+/// (and the short wait below, when it can't be killed).
+///
+/// Every end without an answer kills the group as well. When the program
+/// exited by itself, that happens right after the reap, because the caller
+/// wants its exit status and a kill before the wait could replace it. The
+/// group id is no longer reserved then: if the group is empty and the id was
+/// reused in between, the signal reaches a stranger, a window this accepts
+/// for being that short (R-AZJV7). A program that left the group on purpose
+/// is out of reach either way.
+///
+/// So is a program of another user, such as `sudo`: the kernel refuses the
+/// signal. A leader like that is waited for only briefly after the kill
+/// ([`Stop::PROBE`]) and is then left running, because the caller needs the
+/// answer, or the reason for its absence, more than it needs that process
+/// gone. The run therefore ends at most that long after `deadline`.
 ///
 /// A program that exits, or closes its stdin, without reading all of
 /// `request` is not an error here (the broken pipe is ignored): what it
@@ -415,6 +471,7 @@ pub async fn run_until_answered<T>(
         deadline,
         exit_grace,
         stdout_cap,
+        &Stop::PROBE,
         &mut answer,
     );
     let result = {
@@ -455,6 +512,7 @@ async fn exchange_request<T>(
     deadline: Instant,
     exit_grace: Duration,
     stdout_cap: usize,
+    stop: &Stop,
     answer: &mut impl FnMut(&[u8]) -> Option<T>,
 ) -> io::Result<Result<T, ProbeEnd>> {
     use tokio::io::AsyncWriteExt as _;
@@ -491,10 +549,10 @@ async fn exchange_request<T>(
     };
     let (reading, written) = match tokio::time::timeout_at(deadline, exchange).await {
         Err(_) => {
-            return Ok(Err(ProbeEnd::TimedOut(child.kill_and_reap().await?)));
+            return Ok(Err(ProbeEnd::TimedOut(child.stop(stop).await?)));
         }
         Ok((Err(error), _)) if is_over_cap(&error) => {
-            return Ok(Err(ProbeEnd::OutputOverCap(child.kill_and_reap().await?)));
+            return Ok(Err(ProbeEnd::OutputOverCap(child.stop(stop).await?)));
         }
         Ok((Err(error), _)) => {
             child.kill_group();
@@ -506,7 +564,7 @@ async fn exchange_request<T>(
         Reading::Answered(found) => {
             let settle = deadline.min(Instant::now() + exit_grace);
             let _ = tokio::time::timeout_at(settle, discard(&mut stdout)).await;
-            child.kill_and_reap().await?;
+            child.stop(stop).await?;
             Ok(Ok(found))
         }
         Reading::Ended(output) => {
@@ -514,11 +572,16 @@ async fn exchange_request<T>(
             // still bounds a leader that closed stdout and lingers.
             let status = match tokio::time::timeout_at(deadline, child.child.wait()).await {
                 Err(_) => {
-                    return Ok(Err(ProbeEnd::TimedOut(child.kill_and_reap().await?)));
+                    return Ok(Err(ProbeEnd::TimedOut(child.stop(stop).await?)));
                 }
                 Ok(status) => status?,
             };
             child.reaped = true;
+            // The leader is gone, but what it started in the background may
+            // not be, and dropping a reaped child signals nothing. Before the
+            // write's result is looked at, so that a failed write leaves
+            // nothing behind either.
+            child.kill_group();
             if let Some(Err(error)) = written {
                 return Err(error);
             }
@@ -764,6 +827,19 @@ mod tests {
         stat.is_empty() || stat.starts_with('Z')
     }
 
+    /// Wait until `pid` has [`terminated`], for a few seconds at most.
+    async fn wait_terminated(pid: i32) {
+        let gone_by = std::time::Instant::now() + Duration::from_secs(5);
+        while !terminated(pid) {
+            assert!(
+                std::time::Instant::now() < gone_by,
+                "descendant {pid} survived the run"
+            );
+            // sleep-ok: polling interval while the signalled descendant dies.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     /// Spec: a deadline ends the run even when a forked descendant holds
     /// the output pipe open, and the kill reaches that descendant.
     ///
@@ -810,15 +886,7 @@ mod tests {
             .unwrap();
         assert!(matches!(ended, Ended::TimedOut), "{ended:?}");
         assert!(started.elapsed() < Duration::from_secs(5));
-        let gone_by = std::time::Instant::now() + Duration::from_secs(5);
-        while !terminated(pid) {
-            assert!(
-                std::time::Instant::now() < gone_by,
-                "descendant {pid} survived the group kill"
-            );
-            // sleep-ok: polling interval while the signalled descendant dies.
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        wait_terminated(pid).await;
     }
 
     /// Spec: only what follows the marker counts. It is returned whole when
@@ -980,15 +1048,46 @@ mod tests {
             .trim()
             .parse()
             .expect("a whole pid");
-        let gone_by = std::time::Instant::now() + Duration::from_secs(5);
-        while !terminated(pid) {
-            assert!(
-                std::time::Instant::now() < gone_by,
-                "descendant {pid} survived the answered run"
-            );
-            // sleep-ok: polling interval while the signalled descendant dies.
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        wait_terminated(pid).await;
+    }
+
+    /// Spec: a program that exits without an answer leaves nothing it started
+    /// in the background running, and its own exit status is still reported.
+    ///
+    /// Why: this is the one end of a run where the program was not killed, so
+    /// what it left in its group used to go on: a wrapper that starts a helper
+    /// and then fails left that helper on the host after every failed launch.
+    /// The helper redirects its output; one that held stdout would keep the
+    /// run waiting instead and end as a timeout, which always killed it.
+    #[farhelm_testtrace::test]
+    async fn an_exit_without_an_answer_leaves_no_descendant() {
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("descendant.pid");
+        let script = format!(
+            "sleep 300 >/dev/null 2>&1 & echo $! > '{}'; exit 3",
+            pidfile.display()
+        );
+        let asked = run_until_answered(
+            &mut sh(&script),
+            b"request\n",
+            soon(),
+            Duration::from_secs(5),
+            64,
+            answer_line,
+        )
+        .await
+        .unwrap();
+        assert!(
+            matches!(asked, Asked::Unanswered(ProbeEnd::Exited(ref output), _)
+                if output.status.code() == Some(3)),
+            "{asked:?}"
+        );
+        let pid: i32 = std::fs::read_to_string(&pidfile)
+            .expect("the descendant's pid was published before the exit")
+            .trim()
+            .parse()
+            .expect("a whole pid");
+        wait_terminated(pid).await;
     }
 
     /// Spec: a `run_until_answered` run with no answer reports how it ended:
@@ -1048,7 +1147,7 @@ mod tests {
             let started = Instant::now();
             let asked = ask(script, b"request\n").await;
             assert!(
-                matches!(asked, Asked::Unanswered(ProbeEnd::OutputOverCap(status), _) if !status.success()),
+                matches!(asked, Asked::Unanswered(ProbeEnd::OutputOverCap(Some(status)), _) if !status.success()),
                 "{script}: {asked:?}"
             );
             assert!(
@@ -1056,6 +1155,80 @@ mod tests {
                 "{script}: the flood waited for the deadline"
             );
         }
+    }
+
+    /// Spec: a leader that the kill can't reach does not hold the run, at any
+    /// of its ends: a timeout and a flood come back without a status, and an
+    /// answer is still the answer.
+    ///
+    /// Why: `sudo codex` that waits for a password runs as root, so the kill
+    /// at the deadline is refused. Waiting for it without a limit left the
+    /// launch hanging instead of showing why it failed. Another user's
+    /// process can't be made in a test, so the kill here does nothing, which
+    /// looks the same from the outside. The leaders are ended for real when
+    /// `child` is dropped.
+    #[farhelm_testtrace::test]
+    async fn a_leader_the_kill_cannot_reach_does_not_hold_the_run() {
+        let refused = Stop {
+            kill: |_| {},
+            reap_within: Duration::from_millis(100),
+        };
+        let ask = async |script: &str, deadline: Instant| {
+            let mut command = sh(script);
+            let mut child =
+                GroupChild::spawn_with_stdin(&mut command, CAPS, Stdio::piped()).unwrap();
+            let end = tokio::time::timeout(
+                Duration::from_secs(30),
+                exchange_request(
+                    &mut child,
+                    b"request\n",
+                    deadline,
+                    Duration::from_millis(100),
+                    16,
+                    &refused,
+                    &mut answer_line,
+                ),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("{script}: the run waited for the leader"))
+            .unwrap();
+            assert!(!child.is_reaped(), "{script}: the leader is still running");
+            end
+        };
+
+        let silent = ask(
+            "exec sleep 300",
+            Instant::now() + Duration::from_millis(100),
+        )
+        .await;
+        assert!(
+            matches!(silent, Err(ProbeEnd::TimedOut(None))),
+            "{silent:?}"
+        );
+
+        // The deadline has to outlast the shell's start: until stdout is
+        // closed, a timeout ends the run the way the case above does.
+        let lingering = ask(
+            "exec sleep 300 >&-",
+            Instant::now() + Duration::from_secs(2),
+        )
+        .await;
+        assert!(
+            matches!(lingering, Err(ProbeEnd::TimedOut(None))),
+            "{lingering:?}"
+        );
+
+        let flood = ask("printf 0123456789abcdefX; exec sleep 300", soon()).await;
+        assert!(
+            matches!(flood, Err(ProbeEnd::OutputOverCap(None))),
+            "{flood:?}"
+        );
+
+        let answered = ask("printf 'ANSWER\\n'; exec sleep 300", soon()).await;
+        assert!(
+            matches!(answered, Ok(ref line) if line == b"ANSWER"),
+            "{answered:?}"
+        );
     }
 
     /// Spec: with stderr discarded, a program writing to it still runs to

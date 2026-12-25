@@ -39,7 +39,7 @@ then try again."
 
 Rules that might seem to cover it: R-JNRYZ specifies the 30 seconds and explains why the check is bounded, R-T7RS3 says
 that no answer in time fails the launch, and R-ERPMS says that the wrapper runs twice. None accepts the silent wait or
-the advice. A wrapper that asks for a password during the check is a separate, already planned item
-(`codex-wrapper-prompt-blocks-launch.md`); its plan changes the same advice text and builds nothing for slow wrappers.
+the advice. A wrapper that asks for a password during the check was a separate finding, settled by triage outcome
+`codex-wrapper-prompt-blocks-launch.md`; its fix changed the same advice text and built nothing for slow wrappers.
 
 From the whole-product user-experience review at the reviewed commit. Source analysis only; nothing was run.
