@@ -71326,3 +71326,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `prxxqlsnrlym`, bookmark
   `plan/launch-answers-tell-the-truth/08-second-press`,
   [#6371](https://github.com/scode/farhelm/pull/6371/changes).
+
+## guarded-answer-launches-in-unseen-checkout-folder.md
+
+- Outcome: `fix code`
+- Assessment: You launch into a new checkout, are asked about YOLO, and answer with the guarded option. If the planned
+  folder was taken in the meantime, the session starts in a different new folder than the one you were shown, without
+  telling you. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  launcher/view/yolo_question.rs (about 305-319) sends the guarded answer through submit_or_wait_for_preview
+  (launcher/view/checkout.rs:417) without the folder it had shown. The wait then starts on any successful preview
+  (checkout.rs, about 479). The path comparison in submit runs only for the YOLO answer. The question already stores the
+  folder it showed, unused here. checkout_tests.rs:2258 covers the wait and launch but not a changed folder; 2284 covers
+  only a taken base name. Bucket: `other`. `other` fits: the folder is new and empty of the user's work, so nothing is
+  lost. What settles it: R-JKVMN: "A connected checkout retry uses the first request's directory; only an answer that
+  starts a wake from a frame offering allocation after wake may use another." R-3AJV4: "never auto-submitting or picking
+  another directory".
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Carry the folder shown with the question into the wait. If the new preview names another folder,
+  do not launch and show the existing message that the checkout folder changed. About 45 lines, tests included. Size
+  gate: if the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue
+  removal or the changelog fragment), execution blocks and brings the item back to the maintainer.
+- Execution: Fixed as decided. On 2026-12-25 the size gate was raised to about 150 lines, because the tests of the
+  sleeping and the connected host take the room. Change `kzlulqmnmtzn`, bookmark
+  `plan/launch-answers-tell-the-truth/09-guarded-folder`,
+  [#6440](https://github.com/scode/farhelm/pull/6440/changes).

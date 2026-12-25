@@ -163,6 +163,10 @@ review
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::checkout_yolo_consent_expires_when_the_awaited_preview_changes_the_path,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::checkout_yolo_consent_expires_when_a_ready_preview_changes_the_path,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::the_guarded_answer_does_not_launch_in_another_folder,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_guarded_checkout_answer_keeps_its_folder_once_the_host_connected,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_guarded_checkout_answer_may_change_folder_through_its_own_wake,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_guarded_checkout_answer_before_the_wake_notice_cannot_resume,
 review
 
 ### R-397JH: Guards travel with the launch

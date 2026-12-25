@@ -149,7 +149,7 @@ struct Armed {
     /// practice; it is kept so that the waiting launch submits exactly what its press would have.
     source: SourceConsent,
     /// A wake can refresh the preview on another connection to this same installation.
-    yolo_consent: Option<super::YoloConsent>,
+    yolo_answer: Option<super::YoloAnswer>,
     mark: Mark,
     key: PreviewKey,
     window: AnyWindowHandle,
@@ -421,15 +421,16 @@ impl Launcher {
     /// checks and return `false`. Quick launch and host wake can wait out of sight.
     pub(super) fn submit_or_wait_for_preview(
         &mut self,
-        yolo_consent: Option<super::YoloConsent>,
+        yolo_answer: Option<super::YoloAnswer>,
         source: SourceConsent,
         mark: Mark,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if yolo_consent
+        if yolo_answer
             .as_ref()
-            .is_some_and(|consent| !self.matches_yolo_target(&consent.target, cx))
+            .and_then(|answer| answer.consent.as_ref())
+            .is_some_and(|target| !self.matches_yolo_target(target, cx))
         {
             self.yolo_installation_changed(cx);
             return false;
@@ -443,7 +444,7 @@ impl Launcher {
             self.checkout.armed = Some(Armed {
                 draft: Box::new(self.draft.clone()),
                 source,
-                yolo_consent,
+                yolo_answer,
                 mark,
                 key,
                 window: window.window_handle(),
@@ -452,7 +453,7 @@ impl Launcher {
             cx.notify();
             return true;
         }
-        self.submit(yolo_consent, None, source, mark, window, cx);
+        self.submit(yolo_answer, None, source, mark, window, cx);
         false
     }
 
@@ -554,7 +555,7 @@ impl Launcher {
             let _ = cx.update_window(armed.window, |_, window, cx| {
                 entity.update(cx, |launcher, cx| {
                     launcher.submit(
-                        armed.yolo_consent,
+                        armed.yolo_answer,
                         None,
                         armed.source,
                         armed.mark,
