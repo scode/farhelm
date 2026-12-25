@@ -61,6 +61,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   screen. The plan chose to show Export & import again, because that also puts the result in view, and to say in a
   notice that nothing was imported. Source: triage outcome `trailing-config-import-modeless-open-panel.md`, plan
   `config-transfer-is-safe`.
+- 2026-12-24 (R-4NRBB): the maintainer decided that files saved on a Mac get the normal warning for downloads. This
+  reverses the choice confirmed on 2026-09-07, when the app left the quarantine flag off on purpose. The maintainer also
+  confirmed (R-SMCM7) that a save whose file can't be marked is refused and says why, so every save to a drive that
+  can't hold the mark fails. The mark's value follows published descriptions, since Apple documents none, and neither
+  the mark nor the warning had been seen on a Mac when this was written. Source: triage outcome
+  `saved-files-lack-macos-quarantine.md`, plan `files-arrive-whole`.
 - 2026-12-24 (R-M10FN, R-SH24Q, R-KE4A4, R-ESSR9): the maintainer decided that a save works when Downloads is on a drive
   without hard links. It takes the free name with an empty file and renames the finished file over it. An exclusive
   rename was the other way; this one works on every filesystem, while others' tests report that exFAT on macOS refuses
@@ -2089,6 +2095,11 @@ retired: R-M5WZD
   counted, so a link whose disclosure had been on screen only under an approval card could open as soon as the card was
   gone from a frame not yet shown; source: the triage decision on outcome
   `trailing-tunnel-hint-presentation-clears-while-covered.md`.
+- 2026-12-25 (R-4NRBB): a drive that has hard links but keeps the mark in a separate file counts as one that can't hold
+  it. This is the executor's reading, not a decision of the maintainer's. By Apple's published sources a hard link
+  leaves that file behind; no such drive was seen. Marking the saved file a moment after it appeared would break the
+  rule. Taking the name with an empty file, as on a drive without hard links, would keep the mark but spread R-SH24Q's
+  accepted gap, which the maintainer confirmed only for drives without hard links. Source: plan `files-arrive-whole`.
 
 ## Notifications and alerts
 

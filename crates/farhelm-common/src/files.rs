@@ -262,8 +262,8 @@ pub trait FaultSeam {
     /// Remove a staged temp file this call owns, on the failure path (or,
     /// for [`StagedStream`], on the abort path — an abandoned upload's
     /// temp is debris the moment the transfer gives up, not at the next
-    /// startup sweep). The empty file a [`StagedStream`] reserved for a rename
-    /// that then failed goes the same way.
+    /// startup sweep). The empty file a [`StagedStream`] reserved goes the same
+    /// way when what follows the reservation fails.
     ///
     /// Mediated like the others so a test can prove the CLEANUP half
     /// of the contract as well as the publish half: that a failed write is
@@ -640,6 +640,10 @@ pub struct StagedStream {
     finished: bool,
 }
 
+/// What [`StagedStream::publish_on_any_drive`] does to a name it has taken with
+/// an empty file, before the contents replace that file.
+type Prepare<'a> = &'a dyn Fn(&Path) -> io::Result<()>;
+
 impl StagedStream {
     /// Stage a temp file in `staging_dir`, to be published later into
     /// `publish_dir`.
@@ -681,7 +685,11 @@ impl StagedStream {
     }
 
     /// Where this stream is staging, for a caller that needs to prove the
-    /// temp file's existence (or absence) independently.
+    /// temp file's existence (or absence) independently, or that sets something
+    /// on the file itself (the desktop app's download mark). A hard link and a
+    /// rename both publish that same file. What the system keeps in another
+    /// file beside it, as macOS keeps extended attributes on some drives, need
+    /// not come along.
     pub fn temp_path(&self) -> &Path {
         &self.temp_path
     }
@@ -750,7 +758,7 @@ impl StagedStream {
     where
         I: IntoIterator<Item = String>,
     {
-        self.publish(seam, candidates, false)
+        self.publish(seam, candidates, None)
     }
 
     /// [`publish_no_clobber`](Self::publish_no_clobber) for a folder on
@@ -763,24 +771,34 @@ impl StagedStream {
     /// is weaker. For a moment the name holds an empty file, which a crash can
     /// leave behind. No file that was there before the reservation is touched,
     /// but one that another program puts at that name between the two steps is
-    /// replaced, or removed when the rename fails (R-SH24Q's accepted gap).
+    /// replaced, or removed when `prepare` or the rename fails (R-SH24Q's
+    /// accepted gap).
     /// Attachments promise never to show an empty file (R-8QVF2) and don't use
     /// this. A drive that is really broken fails this way too, and that failure
     /// is the one reported.
-    pub fn publish_on_any_drive<I>(self, seam: &dyn FaultSeam, candidates: I) -> io::Result<PathBuf>
+    ///
+    /// `prepare` gets the empty file before the rename, for what has to be true
+    /// of the name before the contents are there. When it fails, the empty file
+    /// is removed and its error is reported. A hard link never calls it.
+    pub fn publish_on_any_drive<I>(
+        self,
+        seam: &dyn FaultSeam,
+        candidates: I,
+        prepare: Prepare<'_>,
+    ) -> io::Result<PathBuf>
     where
         I: IntoIterator<Item = String>,
     {
-        self.publish(seam, candidates, true)
+        self.publish(seam, candidates, Some(prepare))
     }
 
-    /// The body of both ways to publish. `any_drive` allows the reservation
-    /// and the rename where the hard link fails.
+    /// The body of both ways to publish. With `prepare`, a name whose hard link
+    /// fails is reserved, prepared and renamed over.
     fn publish<I>(
         mut self,
         seam: &dyn FaultSeam,
         candidates: I,
-        any_drive: bool,
+        prepare: Option<Prepare<'_>>,
     ) -> io::Result<PathBuf>
     where
         I: IntoIterator<Item = String>,
@@ -796,7 +814,7 @@ impl StagedStream {
 
         for candidate in candidates {
             let destination = self.publish_dir.join(&candidate);
-            match seam.link(&self.temp_path, &destination) {
+            let prepare = match seam.link(&self.temp_path, &destination) {
                 Ok(()) => {
                     self.finished = true;
                     // The destination already holds the complete content
@@ -808,16 +826,20 @@ impl StagedStream {
                     return Ok(destination);
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) if !any_drive => return Err(self.fail(seam, e)),
-                Err(_) => {}
-            }
+                Err(e) => match prepare {
+                    Some(prepare) => prepare,
+                    None => return Err(self.fail(seam, e)),
+                },
+            };
             // No hard links here: take the name, then rename over it.
             match seam.reserve(&destination) {
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(self.fail(seam, e)),
             }
-            return match seam.rename(&self.temp_path, &destination) {
+            let renamed =
+                prepare(&destination).and_then(|()| seam.rename(&self.temp_path, &destination));
+            return match renamed {
                 Ok(()) => {
                     self.finished = true;
                     Ok(destination)
@@ -1946,7 +1968,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let seam = PlainDrive { fails: &[] };
         let stream = beside_a_taken_name(tmp.path(), &seam);
-        let published = stream.publish_on_any_drive(&seam, shots()).unwrap();
+        let published = stream
+            .publish_on_any_drive(&seam, shots(), &|_| Ok(()))
+            .unwrap();
         assert_eq!(published, tmp.path().join("shot-1.png"));
         assert_eq!(std::fs::read(&published).unwrap(), b"mine");
         assert_eq!(
@@ -1970,7 +1994,9 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             let seam = PlainDrive { fails };
             let stream = beside_a_taken_name(tmp.path(), &seam);
-            let error = stream.publish_on_any_drive(&seam, shots()).unwrap_err();
+            let error = stream
+                .publish_on_any_drive(&seam, shots(), &|_| Ok(()))
+                .unwrap_err();
             assert!(error.to_string().contains(fails[0]), "{error}");
             assert!(!tmp.path().join("shot-1.png").exists(), "{fails:?}");
             assert_eq!(
@@ -1985,7 +2011,9 @@ mod tests {
             fails: &["rename", "remove"],
         };
         let stream = beside_a_taken_name(tmp.path(), &seam);
-        let error = stream.publish_on_any_drive(&seam, shots()).unwrap_err();
+        let error = stream
+            .publish_on_any_drive(&seam, shots(), &|_| Ok(()))
+            .unwrap_err();
         let error = error.to_string();
         assert!(
             error.contains("failure at rename")

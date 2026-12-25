@@ -570,7 +570,7 @@ review
 Beyond R-M10FN (saves go into Downloads under a unique name). Where the Downloads filesystem refuses hard links, the
 save creates the free name as an empty file, going on to the next name if it is taken, and renames the complete file
 over it. Quit never falls between the two steps. Accepted gap: a file that another program puts at that name between
-them is replaced, or removed if the rename fails.
+them is replaced, or removed if the rename or, on a Mac, marking the name as downloaded (R-4NRBB) fails.
 
 enforced_by: test:crates/farhelm-helm/src/downloads.rs::numbered_names_keep_the_existing_convention,
 test:crates/farhelm-helm/src/downloads.rs::long_numbered_names_publish_without_overwriting_the_original,

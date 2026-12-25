@@ -1,6 +1,6 @@
 +++
 kind = "spanning"
-scope = "Printed file paths become download links: detection and joining, hover disclosure, save/open/copy gestures, Cmd-click file types and warnings, no quarantine, power-loss allowance for downloads"
+scope = "Printed file paths become download links: detection and joining, hover disclosure, save/open/copy gestures, Cmd-click file types and warnings, the Mac downloaded-file mark, power-loss allowance for downloads"
 +++
 
 # File links
@@ -75,7 +75,8 @@ of them can break it. Program hyperlinks and web addresses are in the terminal-l
 - R-1JGRX: Any later clipboard write inside Farhelm (a selection, a copy shortcut or button, a program's clipboard
   write) or starting another file-contents copy that begins reading cancels a pending contents copy at the click, even
   if that newer copy later fails; copies in other apps are not seen.
-- R-4NRBB: The desktop app deliberately does not set the macOS quarantine flag on files it downloads.
+- R-4NRBB: On a Mac, the desktop app sets the macOS quarantine flag on every file it saves, before the file's contents
+  appear under its saved name; a save whose file can't be marked fails and says why.
 
 **File types to open with Cmd-click**
 
@@ -414,11 +415,16 @@ test:crates/gui/farhelm-gui/src/components/tests/copy_button.rs::a_copy_button_c
 test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::a_fields_copy_and_cut_count_as_clipboard_writes_only_when_they_write,
 review
 
-### R-4NRBB: No quarantine flag
+### R-4NRBB: Saved files are marked as downloaded
 
-Files the desktop app saves do not carry the "downloaded from the internet" prompt a browser save would carry.
+macOS then treats a saved file as it treats a browser download, its warnings included, whoever opens it. A contents copy
+(R-6WGM2) saves no file and has no mark. A drive that has hard links but keeps the mark in a file beside the saved one
+counts as one that can't hold it, since a link leaves that file behind, so every save there fails.
 
-enforced_by: review
+enforced_by: test:crates/farhelm-helm/src/downloads.rs::a_saved_file_carries_the_download_mark_from_the_start,
+test:crates/farhelm-helm/src/downloads.rs::a_save_that_cannot_be_marked_fails_and_leaves_no_file,
+test:crates/farhelm-helm/src/downloads.rs::a_mark_kept_apart_from_the_file_is_never_left_behind,
+test:crates/farhelm-helm/src/downloads.rs::the_download_mark_has_the_usual_form, review
 
 ### R-BTDV3: The file types field
 

@@ -350,25 +350,56 @@ impl NativeSave {
     /// renames the save over it (R-SH24Q). Quit exits without running
     /// destructors, so one that came between the two would leave that file.
     /// Holding the lock Quit's cleanup takes puts Quit before both, which fails
-    /// the save, or after both and the removal that follows a failed rename.
-    /// The flush can take long and comes before the lock, so Quit stays prompt
-    /// (R-WP6AH).
+    /// the save, or after both and the removal that follows a failed mark or
+    /// rename. The flush can take long and comes before the lock, so Quit stays
+    /// prompt (R-WP6AH).
+    ///
+    /// `mark` is [`mark_as_downloaded`] outside tests. It gets the staged file,
+    /// so the contents never appear under the saved name without the mark, and
+    /// a file it can't mark is not published (R-4NRBB).
+    ///
+    /// That is enough where the drive stores the mark in the file. Elsewhere
+    /// macOS keeps it in a [second file](companion), and as far as Apple's
+    /// published sources show, a hard link leaves that one behind and a rename
+    /// moves it only afterwards. So a name taken without hard links gets a mark
+    /// of its own before the contents, and a drive that has hard links but
+    /// keeps the mark apart can't save at all. None of this was seen on a Mac.
     fn publish(
         mut self,
         name: String,
         registry: &NativeStaging,
         seam: &dyn FaultSeam,
+        mark: impl Fn(&Path) -> std::io::Result<()>,
     ) -> anyhow::Result<PathBuf> {
         // Bindings drop in reverse, so an early return still ends the file before its directory.
         let SaveFiles {
             directory,
             mut file,
         } = self.0.take().unwrap();
+        let refused = |error: std::io::Error| {
+            std::io::Error::new(
+                error.kind(),
+                format!("couldn't mark the file as downloaded, so it wasn't saved — {error}"),
+            )
+        };
+        let mark = |file: &Path| mark(file).map_err(refused);
+        mark(file.temp_path())?;
+        // Whether the drive has hard links shows only when one is tried, and in Downloads that would already publish.
+        if companion(file.temp_path()).exists()
+            && seam
+                .link(file.temp_path(), &directory.path().join("link"))
+                .is_ok()
+        {
+            return Err(refused(std::io::Error::other(
+                "the drive with your Downloads folder keeps the mark in a separate file that would be left behind",
+            ))
+            .into());
+        }
         file.flush(seam)?;
         let owners = registry.0.lock().unwrap();
         let result = match *owners {
             Some(_) => file
-                .publish_on_any_drive(seam, candidates(name))
+                .publish_on_any_drive(seam, candidates(name), &mark)
                 .map_err(Into::into),
             None => {
                 drop(file);
@@ -429,7 +460,56 @@ async fn save_download(mut download: DownloadGuard, directory: PathBuf) -> anyho
             }
         }
     }
-    tokio::task::spawn_blocking(move || save.publish(name, &NATIVE_STAGING, &RealFs)).await?
+    tokio::task::spawn_blocking(move || {
+        save.publish(name, &NATIVE_STAGING, &RealFs, mark_as_downloaded)
+    })
+    .await?
+}
+
+/// Give a file the mark that browsers give their downloads on a Mac, so that
+/// macOS warns before it runs a program that came from a host, whoever opens
+/// it (R-4NRBB). Other systems have no such mark.
+#[cfg(target_os = "macos")]
+fn mark_as_downloaded(file: &Path) -> std::io::Result<()> {
+    let value = quarantine_value(std::time::SystemTime::now());
+    rustix::fs::setxattr(
+        file,
+        QUARANTINE,
+        value.as_bytes(),
+        rustix::fs::XattrFlags::empty(),
+    )?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn mark_as_downloaded(_: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Where macOS keeps the attributes of `file` on a drive that can't store them
+/// in the file itself, such as one formatted as exFAT or FAT.
+fn companion(file: &Path) -> PathBuf {
+    let mut name = std::ffi::OsString::from("._");
+    name.push(file.file_name().unwrap_or_default());
+    file.with_file_name(name)
+}
+
+/// The extended attribute that holds the mark.
+#[cfg(target_os = "macos")]
+const QUARANTINE: &str = "com.apple.quarantine";
+
+/// The mark's value: flags, the time in hexadecimal seconds and the app that
+/// saved the file, then an event ID that may be empty.
+///
+/// Apple documents none of this. Published descriptions read `0081` as
+/// "downloaded, check still due", and browsers write the same form. Nobody has
+/// seen on a Mac yet that this value brings the usual warning.
+#[cfg(any(target_os = "macos", test))]
+fn quarantine_value(now: std::time::SystemTime) -> String {
+    let seconds = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    format!("0081;{seconds:08x};Farhelm;")
 }
 
 #[cfg(test)]
@@ -456,7 +536,7 @@ mod tests {
         let published = create(&registry)
             .write_chunk(b"complete".to_vec())
             .unwrap()
-            .publish("saved.txt".into(), &registry, &RealFs)
+            .publish("saved.txt".into(), &registry, &RealFs, mark_as_downloaded)
             .unwrap();
         registry.cleanup();
         assert!(!staging.exists());
@@ -538,7 +618,7 @@ mod tests {
                     .unwrap()
             };
             let (save, late) = (create(), create());
-            let saved = save.publish("saved.txt".into(), &registry, &seam);
+            let saved = save.publish("saved.txt".into(), &registry, &seam, mark_as_downloaded);
             let quit = seam.quit.lock().unwrap().take();
             quit.expect("the premise: Quit came during the rename")
                 .join()
@@ -552,10 +632,197 @@ mod tests {
                 assert_eq!(std::fs::read(&name).unwrap(), b"complete");
             }
 
-            let refused = late.publish("late.txt".into(), &registry, &RealFs);
+            let refused = late.publish("late.txt".into(), &registry, &RealFs, mark_as_downloaded);
             assert!(refused.unwrap_err().to_string().contains("quitting"));
             let left = std::fs::read_dir(downloads.path()).unwrap().count();
             assert_eq!(left, usize::from(!fail), "nothing but a whole save is left");
+        }
+    }
+
+    /// macOS reads the mark's fields by position, so a malformed value could
+    /// silently mean no warning. Specified: four fields, the flags, the time in
+    /// hexadecimal of at least eight digits, the app's name and an empty ID.
+    #[farhelm_testtrace::test]
+    fn the_download_mark_has_the_usual_form() {
+        let at = |seconds| std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        assert_eq!(quarantine_value(at(0x694d_0a2f)), "0081;694d0a2f;Farhelm;");
+        assert_eq!(quarantine_value(at(1)), "0081;00000001;Farhelm;");
+    }
+
+    /// The maintainer decided that a save whose file can't be marked is
+    /// refused: a file saved without the mark would open without the warning,
+    /// and nobody would know (R-4NRBB).
+    ///
+    /// Specified: on a drive without hard links, the mark goes on the complete
+    /// staged file before anything appears in Downloads, and on the name taken
+    /// there while it is still empty. When either fails, the save fails with
+    /// the reason and leaves neither a file nor its staging folder.
+    #[farhelm_testtrace::test]
+    async fn a_save_that_cannot_be_marked_fails_and_leaves_no_file() {
+        for fails_at in [1, 2] {
+            let downloads = tempfile::tempdir().unwrap();
+            let saved = downloads.path().join("saved.txt");
+            let registry = NativeStaging(Mutex::new(Some(Vec::new())));
+            let marked = std::cell::Cell::new(0);
+            let error = NativeSave::create(downloads.path().into(), &registry)
+                .unwrap()
+                .write_chunk(b"complete".to_vec())
+                .unwrap()
+                .publish(
+                    "saved.txt".into(),
+                    &registry,
+                    &Drive { links: false },
+                    |file| {
+                        marked.set(marked.get() + 1);
+                        let content: &[u8] = [b"complete" as &[u8], b""][marked.get() - 1];
+                        assert_eq!(std::fs::read(file).unwrap(), content);
+                        assert_eq!(file == saved, marked.get() == 2);
+                        assert_eq!(saved.exists(), marked.get() == 2);
+                        if marked.get() == fails_at {
+                            return Err(std::io::Error::other("no attributes here"));
+                        }
+                        Ok(())
+                    },
+                )
+                .unwrap_err()
+                .to_string();
+            assert_eq!(marked.get(), fails_at, "nothing goes on after a failure");
+            assert!(
+                error.contains("mark the file as downloaded")
+                    && error.contains("no attributes here"),
+                "{error}"
+            );
+            assert_eq!(std::fs::read_dir(downloads.path()).unwrap().count(), 0);
+        }
+    }
+
+    /// A drive with or without hard links.
+    struct Drive {
+        links: bool,
+    }
+
+    impl FaultSeam for Drive {
+        fn link(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+            if !self.links {
+                return Err(std::io::ErrorKind::Unsupported.into());
+            }
+            RealFs.link(from, to)
+        }
+    }
+
+    /// Where a drive can't store the mark in the file, macOS keeps it in a
+    /// second file that a hard link leaves behind. Such a save would open
+    /// without the warning, so it has to be refused (R-4NRBB).
+    ///
+    /// Specified: with the mark in a companion file, a save on a drive that has
+    /// hard links fails with the reason and never links into Downloads itself.
+    /// On one that has none, the contents replace a name that already has its
+    /// own companion file. The companion files here are made by the test; no
+    /// drive that makes them was tried.
+    #[farhelm_testtrace::test]
+    async fn a_mark_kept_apart_from_the_file_is_never_left_behind() {
+        struct NoLinkToTheSavedName {
+            saved: PathBuf,
+            drive: Drive,
+        }
+        impl FaultSeam for NoLinkToTheSavedName {
+            fn link(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+                let linked = self.drive.link(from, to);
+                assert!(
+                    linked.is_err() || to != self.saved,
+                    "the mark is left behind"
+                );
+                linked
+            }
+        }
+        for links in [true, false] {
+            let downloads = tempfile::tempdir().unwrap();
+            let saved = downloads.path().join("saved.txt");
+            let registry = NativeStaging(Mutex::new(Some(Vec::new())));
+            let drive = NoLinkToTheSavedName {
+                saved: saved.clone(),
+                drive: Drive { links },
+            };
+            let result = NativeSave::create(downloads.path().into(), &registry)
+                .unwrap()
+                .write_chunk(b"complete".to_vec())
+                .unwrap()
+                .publish("saved.txt".into(), &registry, &drive, |file| {
+                    assert!(!saved.exists() || std::fs::read(&saved).unwrap().is_empty());
+                    std::fs::write(companion(file), b"mark")
+                });
+            if links {
+                let error = result.unwrap_err().to_string();
+                assert!(
+                    error.contains("keeps the mark in a separate file"),
+                    "{error}"
+                );
+                assert_eq!(std::fs::read_dir(downloads.path()).unwrap().count(), 0);
+            } else {
+                assert_eq!(result.unwrap(), saved);
+                assert_eq!(std::fs::read(&saved).unwrap(), b"complete");
+                assert_eq!(std::fs::read(companion(&saved)).unwrap(), b"mark");
+            }
+        }
+    }
+
+    /// Fail unless `file` has the download mark.
+    #[cfg(target_os = "macos")]
+    fn assert_marked(file: &Path) {
+        let mut value = [0u8; 64];
+        let length = rustix::fs::getxattr(file, QUARANTINE, &mut value[..])
+            .unwrap_or_else(|error| panic!("{} has no mark: {error}", file.display()));
+        let value = std::str::from_utf8(&value[..length]).unwrap();
+        assert!(
+            value.starts_with("0081;") && value.ends_with(";Farhelm;"),
+            "{value}"
+        );
+    }
+
+    /// The mark has to be there from the moment the contents have their saved
+    /// name: a file opened in between would open without the warning
+    /// (R-4NRBB).
+    ///
+    /// Specified: with hard links and without, the staged file already has the
+    /// mark when it is published, a name taken without hard links has it before
+    /// the contents, and the saved file has it afterwards.
+    #[cfg(target_os = "macos")]
+    #[farhelm_testtrace::test]
+    async fn a_saved_file_carries_the_download_mark_from_the_start() {
+        struct Publishing {
+            links: bool,
+        }
+        impl FaultSeam for Publishing {
+            fn link(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+                assert_marked(from);
+                if !self.links {
+                    return Err(std::io::ErrorKind::Unsupported.into());
+                }
+                RealFs.link(from, to)
+            }
+            fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+                assert!(!self.links, "a drive with hard links needs no rename");
+                assert_marked(from);
+                assert_marked(to);
+                RealFs.rename(from, to)
+            }
+        }
+        for links in [true, false] {
+            let downloads = tempfile::tempdir().unwrap();
+            let registry = NativeStaging(Mutex::new(Some(Vec::new())));
+            let saved = NativeSave::create(downloads.path().into(), &registry)
+                .unwrap()
+                .write_chunk(b"complete".to_vec())
+                .unwrap()
+                .publish(
+                    "saved.txt".into(),
+                    &registry,
+                    &Publishing { links },
+                    mark_as_downloaded,
+                )
+                .unwrap();
+            assert_eq!(std::fs::read(&saved).unwrap(), b"complete");
+            assert_marked(&saved);
         }
     }
 
@@ -623,7 +890,7 @@ mod tests {
                     .unwrap();
             stream.write_chunk(&RealFs, b"second copy").unwrap();
             let saved = stream
-                .publish_on_any_drive(&RealFs, candidates(name))
+                .publish_on_any_drive(&RealFs, candidates(name), &|_| Ok(()))
                 .unwrap();
             assert_eq!(saved, downloads.path().join(format!("{shortened} (1).pdf")));
             assert!(saved.file_name().unwrap().to_str().unwrap().len() <= 255);
@@ -1233,6 +1500,8 @@ mod tests {
                     format!(r#"{{"path":{}}}"#, serde_json::to_string(saved).unwrap())
                 );
                 assert_eq!(std::fs::read(saved).unwrap(), b"report-body");
+                #[cfg(target_os = "macos")]
+                assert_marked(Path::new(saved));
             }
             peer.await.unwrap();
         }
