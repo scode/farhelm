@@ -658,6 +658,12 @@ retired: R-KCWCF
   accepted two limits on the same date: Stop and Restart work again only once the database accepts writes, and after a
   restart of the supervisor the session cannot be opened until the user restarts it; source: triage outcome
   `refused-restart-undo-wedges-session.md`, plan failed-restart-keeps-conversation, PR 02.
+- 2026-12-24 (R-DCCV6): the maintainer accepted that a network drive used for checkouts that stops responding is treated
+  like a local filesystem that hangs, so a supervisor that starts then may keep its whole host unreachable until the
+  drive responds. Asked whether Farhelm itself may refuse to open when such a drive holds checkouts on the machine the
+  app runs on, the maintainer accepted that too: Farhelm adds no complexity for slow or failing filesystems and gives
+  network drives no special support. This extends the entries of 2026-09-19 and 2026-11-04; source: triage outcome
+  `hung-checkout-mount-blocks-host-startup.md`, plan `rules-hosts-and-app` and its planning question.
 - 2026-10-14 (R-45469, R-4884P, R-5BT61, R-5Z6TC): the text records the decisions under "Power-loss durability of
   terminal file downloads and checkouts" as confirmed with the maintainer on this date (the section was confirmed as a
   whole on 2026-09-07); source: P0593
