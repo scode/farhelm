@@ -37,6 +37,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   a host reports. The old reason, that a skewed peer can never transmit an identity, was wrong: its hello carries one,
   which proves nothing (R-0AYHN). Source: the triage outcome of `older-protocol-host-hides-other-owner.md`, plan
   `hosts-reconnect-with-reasons` and its planning question on updating a host that another Farhelm manages.
+- 2026-12-24 (R-0AYHN): the maintainer accepted that Update of a host where nothing answers acts on whatever machine the
+  entry's address reaches, within the bounds the rule already had for a wrong-protocol hello. Asked about an entry with
+  no identity recorded, where the run does not fail and the other machine gets the credentials, tunnels and permissions
+  chosen for the host, the maintainer accepted that too; source: triage outcome
+  `update-installs-on-unverified-silent-host.md`, plan `rules-hosts-and-app` and its planning question.
 
 ## The Linux supervisor unit
 

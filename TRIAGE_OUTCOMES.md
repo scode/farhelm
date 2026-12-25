@@ -580,27 +580,6 @@
   the item back to the maintainer.
 - Execution: planned in `plans/queue/screen-readers-hear-changes.md`
 
-## update-installs-on-unverified-silent-host.md
-
-- Outcome: `fix spec`
-- Assessment: You press Update for a host where Farhelm isn't answering, and its address now leads to a different
-  machine. Farhelm installs itself there without saying that it couldn't recognize the machine. Only at the end does it
-  fail and explain that this is not the host it knew. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. With no answering supervisor, planning goes on with the original target
-  (crates/farhelm-helm/src/provisioning/service.rs:2077), and confirmation re-inspects only a Mac
-  (service.rs:3507-3545). Neither compares an identity, while the answering arms do. What limits it: the user's normal
-  SSH host-key check, only Farhelm's own files are written, and the final attach fails on a different identity. Not
-  verified: Not run. Bucket: `high`. `other` fits better: SSH normally stops an unknown machine, and only Farhelm's own
-  files are added.
-- Decision: One question settled 18 findings: "Is this behavior fine, so that Farhelm's written rules should just say
-  so?" The maintainer chose "Change two in the app, accept the rest" on 2026-12-24: The unread mark survives a restart
-  (about 80 lines), and files saved on a Mac get the normal warning for downloads (about 40 lines). The other 16 are
-  written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-0AYHN.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Say in the
-  rules that Update of a host where nothing answers acts on whatever machine the entry reaches, with the bounds R-0AYHN
-  already lists. No code change.
-- Execution: planned in `plans/queue/rules-hosts-and-app.md`
-
 ## echoed-prompt-lost-at-supervisor-stop.md
 
 - Outcome: `fix spec+code`
