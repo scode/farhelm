@@ -15,14 +15,15 @@
 //!   ([`crate::operations::Operations::failure`]): a refusal, or a partial result a success carried (a Stop that could
 //!   not close a tab), which the operation's completion records there with [`crate::operations::Operations::note`]. The
 //!   store keeps either until the key's next start or a reset, whoever starts that work, so an editor or a later header
-//!   needs no call here. A Stop and suspend deadline and a successful Stop whose sibling failed use the same slot
-//!   in neutral ink, without a prefix. Both clear once the host is suspended or deleting. A failed Suspend or
-//!   incomplete cleanup when every Stop succeeded has the same lifetime and no prefix, but keeps the failure ink.
-//!   Its Suspend button belongs on the row and header banner. The menu already has Suspend. Refusals and
-//!   partial results are drawn in the danger ink. A Stop,
-//!   Replace, Restart, seen-toggle, pin or move line carries its operation's name in front of the words, as that slot
-//!   did, and a Rename or Delete refusal shows the words alone, as before. The open session's header shows the same
-//!   line below its top row ([`pane_line`]), as the old header's error lines did.
+//!   needs no call here. A Stop and suspend deadline and a successful Stop whose sibling failed use the same slot in
+//!   neutral ink, without a prefix. Both clear once the host is suspended or deleting. A failed Suspend or incomplete
+//!   cleanup when every Stop succeeded has the same lifetime and no prefix, but keeps the failure ink. Its Suspend
+//!   button belongs on the row and in the open session's pane: below the header's top row, or on the recovery card
+//!   while that draws the line instead. The menu already has Suspend. Refusals and partial results are drawn in the
+//!   danger ink. A Stop, Replace, Restart, seen-toggle, pin or move line carries its operation's name in front of the
+//!   words, as that slot did, and a Rename or Delete refusal shows the words alone, as before. The open session's
+//!   header shows the same line below its top row ([`pane_line`]), as the old header's error lines did, or on the
+//!   recovery card while that is drawn.
 //! - **A not-started line is one of them.** A marked row a bulk action skipped because its commands were refused says
 //!   so ("Pin: not started, …", "Delete: not started, …"), and so does a session whose own confirmed action found it
 //!   busy. [`super::bulk`] records that line in the same slot with [`crate::operations::Operations::note`], so it lasts

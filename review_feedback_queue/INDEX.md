@@ -1432,10 +1432,6 @@ consequences.
   deleted-row cleanup to match code without a recorded decision and cited `R-BQ832` for an exemption `R-BQ832` does not
   state.
 
-- [`trailing-recovery-card-omits-suspend-button.md`](trailing-recovery-card-omits-suspend-button.md) — Recovery card
-  (`session_pane/card.rs:444`) renders `outcome::pane_line` without `outcome::recovery`, omitting the post-Stop Suspend
-  recovery button when `header_lines` defers to the recovery card (`R-CCZG5`, `R-VFSWX`).
-
 - [`trailing-proto-direct-agent-manifest-omits-r-mc1dx.md`](trailing-proto-direct-agent-manifest-omits-r-mc1dx.md) —
   Spec manifest: `crates/farhelm-proto/src/direct_agent/CONTRACT.md` omits `implements_rules = ["R-MC1DX"]` despite
   enforcing the 10-minute (`600_000` ms) voice recording cap (`DIRECT_AGENT_MAX_RECORDING_MS`).

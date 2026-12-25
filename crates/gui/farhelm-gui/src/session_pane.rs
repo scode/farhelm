@@ -1263,6 +1263,7 @@ impl Render for SessionPane {
             .update(cx, |band, cx| band.tick_while(trust_shown, cx));
         let area: Option<AnyElement> = match row.as_ref() {
             Some(row) if draws_card => {
+                let recovery = outcome::recovery(&key, "session-card", window, cx);
                 let card = card::draw(
                     card::Drawn {
                         key: &key,
@@ -1271,6 +1272,7 @@ impl Render for SessionPane {
                         focus: &card_focus,
                         question: card::question(&key, cx),
                         launcher_wait: session_list::menu::launcher_wait(cx),
+                        recovery,
                         step,
                     },
                     cx.weak_entity(),
