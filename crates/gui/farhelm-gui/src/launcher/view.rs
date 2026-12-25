@@ -691,6 +691,10 @@ pub(crate) struct Launcher {
     /// This launcher's last launch, once the helm refused it: why, and what else its reply said. Shown beside the main
     /// action until the draft changes or Launch is pressed again (`launch`).
     refused: Option<launch::RefusedLaunch>,
+    /// What the folder check was about when the last launch went out: the folder, the host and the connection a refusal
+    /// of that launch speaks of. The refusal marks the folder only while the form still names the same three
+    /// (`folder_check`). `None` when there was no folder to check then, which marks nothing.
+    launched_folder: Option<folder_check::CheckKey>,
     pub(super) folder: TextInputState,
     pub(super) name: TextInputState,
     pub(super) conversation: TextInputState,
@@ -1038,6 +1042,7 @@ impl Launcher {
             default_folder_frame: ActionFrame::default(),
             custom_chips_frame: ActionFrame::default(),
             refused: None,
+            launched_folder: None,
             folder,
             name,
             conversation,
@@ -1760,6 +1765,8 @@ impl Launcher {
             );
             return;
         }
+        // Taken only here, where the launch goes out: a press that wakes the host launches on a later connection.
+        self.launched_folder = self.check_key(cx);
         if launch::start(cx.entity(), request, host, target, mark, window, cx) {
             // Template batches still waiting for the catalog spoke of the draft just sent.
             self.waiting_batches.clear();

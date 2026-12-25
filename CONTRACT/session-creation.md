@@ -773,4 +773,5 @@ enforced_by: review
 
 This applies when the refusal says the folder does not exist, is not a directory or is not usable.
 
-enforced_by: test:crates/gui/farhelm-gui/src/launcher/folder_check_tests.rs::a_folder_refusal_marks_the_field
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/folder_check_tests.rs::a_folder_refusal_marks_the_field,
+test:crates/gui/farhelm-gui/src/launcher/folder_check_tests.rs::a_folder_refusals_mark_ends_with_the_connection

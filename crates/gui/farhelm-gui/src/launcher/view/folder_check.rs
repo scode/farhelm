@@ -26,8 +26,10 @@
 //!   field. Matching words is acceptable here, unlike for consent, because the marking only
 //!   points at the field and authorizes nothing; if the words ever change, the launcher falls back to showing no mark.
 //! - **Advisory.** Nothing here refuses Launch; the supervisor still validates the folder at launch time, and a launch
-//!   it refuses for the folder is marked the same way (from the refusal's words) while the draft still names it, which
-//!   [`Launcher::changed`](super::Launcher) ensures by dropping the refusal on any edit.
+//!   it refuses for the folder is marked the same way (from the refusal's words) while the form still names the folder,
+//!   host and connection that launch went out on (R-6F1W6). Any edit drops the refusal
+//!   ([`Launcher::changed`](super::Launcher)); a reconnect keeps it beside Launch, but only a new check can mark the
+//!   folder then, since the refusal says nothing about the machine as it is now.
 //!
 //! Only a folder destination is checked: a managed checkout's folder does not exist until the launch makes it, and the
 //! helm's preview names it instead (`checkout`).
@@ -101,7 +103,7 @@ pub(super) type FolderCheck = Latest<CheckKey, Result<String, FolderProblem>>;
 impl Launcher {
     /// What the folder check is about now: the chosen host on its current connection and the folder as it stands, or
     /// `None` when there is nothing to check (no host, a host that is not connected, an empty folder).
-    fn check_key(&self, cx: &gpui::App) -> Option<CheckKey> {
+    pub(super) fn check_key(&self, cx: &gpui::App) -> Option<CheckKey> {
         // A managed checkout's folder does not exist yet, and the helm previews it instead (`checkout`); nor does a new
         // environment's home, which is fixed.
         if self.draft.checkout.is_some() || self.draft.target.is_some() {
@@ -201,12 +203,17 @@ impl Launcher {
     }
 
     /// What is wrong with the folder as the launcher now names it, if anything is known to be: the last check's answer
-    /// while it is about the current host, connection and folder, else a refused launch's words naming its folder.
+    /// while it is about the current host, connection and folder, else a refused launch's words naming its folder,
+    /// while that launch was about the same three.
     pub(super) fn folder_problem(&self, cx: &gpui::App) -> Option<FolderProblem> {
         let checked = self
             .current_folder_check(cx)
             .and_then(|answer| answer.as_ref().err().copied());
         checked.or_else(|| {
+            let launched = self.launched_folder.as_ref()?;
+            if self.check_key(cx).as_ref() != Some(launched) {
+                return None;
+            }
             self.refusal_words()
                 .and_then(|words| FolderProblem::recognize(words.raw()))
         })

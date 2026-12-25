@@ -11,7 +11,8 @@ use gpui::{TestAppContext, VisualTestContext};
 use serde_json::json;
 
 use super::draft::{LaunchDraft, Tab};
-use super::view_tests::{answer_catalog, launcher_on, name_of};
+use super::folder_default_tests::push_host;
+use super::view_tests::{answer_catalog, launcher_on, name_of, shown_refusal};
 use crate::layers;
 use crate::test_support::{self, settle};
 
@@ -197,17 +198,55 @@ fn an_inconclusive_answer_says_nothing(cx: &mut TestAppContext) {
 /// said), a create the helm refuses as "is not a directory" brings the launcher back with the line naming host1.
 #[gpui::test]
 fn a_folder_refusal_marks_the_field(cx: &mut TestAppContext) {
+    let (_helm, cx) = refused_for_its_folder(cx);
+    assert_eq!(
+        problem(cx).as_deref(),
+        Some("⚠ This path is not a folder on host1.")
+    );
+}
+
+/// A folder refusal marks the folder only on the connection the launch went out on (R-6F1W6: "for as long as the form
+/// names that host, connection and folder"). Why: a reconnect can bring the same folder back in order, for
+/// example after a restart mounted it, and the old mark would then stay over a folder the new check found usable,
+/// until the user edited the form or pressed Launch again. Specified: host1 reconnects after the refusal; the mark goes
+/// at once and stays away once the new check finds the folder; the refusal beside Launch stays (R-Q8HQG).
+#[gpui::test]
+fn a_folder_refusals_mark_ends_with_the_connection(cx: &mut TestAppContext) {
+    let (mut helm, cx) = refused_for_its_folder(cx);
+    let refusal = shown_refusal(cx);
+    assert!(refusal.is_some(), "the premise: the refusal shows");
+    push_host(&mut helm, cx, &[0], "1", false);
+    assert_eq!(problem(cx), None, "nothing is known on the new connection");
+    assert_eq!(shown_refusal(cx), refusal, "beside Launch it stays");
+    test_support::advance(cx, Duration::from_millis(160));
+    answer_usable(&mut helm, cx);
+    assert_eq!(problem(cx), None, "the folder is usable now");
+    assert_eq!(shown_refusal(cx), refusal);
+}
+
+/// Answer the one folder check that is out: `/etc/hosts` is a usable directory. A reconnect reads the host's history
+/// again before the check, and the helm answers in order, so whatever else is out gets an empty answer on the way.
+fn answer_usable(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    let mut answered = 0;
+    for command in helm.commands() {
+        let body = (command.path == "/api/browse-directory").then(
+            || json!({"cwd": "/etc/hosts", "parent": "/etc", "children": [], "truncated": false}),
+        );
+        answered += usize::from(body.is_some());
+        helm.reply(command.id, 200, body);
+    }
+    assert_eq!(answered, 1, "the premise: the check was out");
+    settle(cx);
+}
+
+/// A launcher on host1 whose check found `/etc/hosts` usable and whose launch the helm then refused because it is not a
+/// directory, with the field marked for it.
+fn refused_for_its_folder(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
     let (mut helm, cx) = launcher_on(cx, draft_in("/etc/hosts"));
     answer_catalog(&mut helm, cx, Some(json!([])));
     test_support::advance(cx, Duration::from_millis(160));
-    let sent = checks(&mut helm, cx);
-    assert_eq!(sent.len(), 1, "the premise: the check is out");
-    helm.reply(
-        sent[0].id,
-        200,
-        Some(json!({"cwd": "/etc/hosts", "parent": "/etc", "children": [], "truncated": false})),
-    );
-    settle(cx);
+    answer_usable(&mut helm, cx);
     assert_eq!(problem(cx), None, "the premise: the check found it usable");
     test_support::click(cx, "launcher-launch");
     cx.run_until_parked();
@@ -227,8 +266,6 @@ fn a_folder_refusal_marks_the_field(cx: &mut TestAppContext) {
         )),
     );
     settle(cx);
-    assert_eq!(
-        problem(cx).as_deref(),
-        Some("⚠ This path is not a folder on host1.")
-    );
+    assert!(problem(cx).is_some(), "the premise: the field is marked");
+    (helm, cx)
 }
