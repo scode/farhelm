@@ -95,6 +95,7 @@ pub(crate) use key_chip::{key_chip, return_key_content};
 pub use list_row::ListRow;
 pub use mark_toggle::MarkToggle;
 pub use menu_header::MenuHeader;
+pub(crate) use menu_item::MenuFace;
 pub use menu_item::MenuItem;
 pub use menu_keys::{MenuStart, home_end_keys, is_context_menu_key, toggle_arrow_keys};
 pub use menu_separator::menu_separator;

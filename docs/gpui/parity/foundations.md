@@ -434,9 +434,9 @@ closing, is ported by the tests listed at the top of this file
   crates/gui/farhelm-gui/src/layers_tests.rs `a_popover_follows_its_anchor_and_closes_when_the_anchor_is_gone` (content
   above a row growing, as a wrapping pinned title or a growing activity track does, moves an open row menu with its
   button and leaves it open)
-- crates/gui/farhelm-gui/src/session_list/seen_tests.rs
-  `the_menu_item_follows_the_seen_state_and_sends_the_stamp_or_null` (pin wrapping preserves its own actions menu: a
-  push to the menu's own row keeps the menu open and relabels its command)
+- crates/gui/farhelm-gui/src/session_list/menu_tests.rs `a_menu_closes_only_when_what_it_offers_changes` (pin wrapping
+  preserves its own actions menu: a push to the menu's own row keeps the menu open while its items stay the same, and
+  closes it when one is relabelled, as R-2805S says now)
 - crates/gui/farhelm-gui/src/session_list/attention/tests.rs
   `menus_below_close_when_the_list_moves_and_stay_through_progress` and
   crates/gui/farhelm-gui/src/session_list/menu_tests.rs `an_open_menu_follows_its_button_through_what_the_helm_pushes`

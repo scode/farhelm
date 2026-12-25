@@ -109,14 +109,16 @@ fn help_after_crossing(
 // ---- The menu item -------------------------------------------------------------------------------------------------
 
 /// R-X848T: a row's menu offers a Mark read / Mark unread toggle that "sets or clears the seen stamp directly", and the
-/// old menu's label followed the row's current seen state on every render. The body is the route's contract: a stamp to
-/// record, or `null` to clear it (a missing key would be refused, never read as unread). The old `sidebar.spec.ts` case
+/// label follows the row's seen state each time the menu opens. A menu that is open when the state changes closes
+/// instead of relabelling the item (R-2805S), or a click on Mark unread would mark the new output read. The body is the
+/// route's contract: a stamp to record, or `null` to clear it (a missing key would be refused, never read as unread).
+/// The old `sidebar.spec.ts` case
 /// "the mark-seen item is reachable and operable by role and keyboard" is the first half. Specified: with a open and b
 /// idle with unseen output, b's menu offers "Mark read" right after Rename (Tab from Rename reaches it) with its
 /// description; Enter on it closes the menu, leaves focus on b's button and sends `PUT /api/sessions/b/seen` with b's
-/// latest activity; once the helm pushes b seen, b's menu offers "Mark unread", relabels itself "Mark read" when new
-/// output arrives while it is open and "Mark unread" again once that is seen, and choosing it sends `null`; a stays
-/// open throughout; an ended row's menu offers neither.
+/// latest activity; once the helm pushes b seen, b's menu offers "Mark unread"; new output while it is open closes it,
+/// and opened again it offers "Mark read"; that output being seen closes it too, and the next one offers "Mark unread",
+/// which sends `null`; a stays open throughout; an ended row's menu offers neither.
 #[gpui::test]
 fn the_menu_item_follows_the_seen_state_and_sends_the_stamp_or_null(cx: &mut TestAppContext) {
     let rows = [(session("a"), 0), (unseen("b"), 0), (ended("c"), 0)];
@@ -159,10 +161,11 @@ fn the_menu_item_follows_the_seen_state_and_sends_the_stamp_or_null(cx: &mut Tes
         &[(unseen("b").activity(300).seen(Some(250)), 0)],
         cx,
     );
+    assert!(!any_layer(cx), "new output closes the open menu");
+    test_support::click(cx, "session-menu-b");
     assert_eq!(
         label_of(cx, "session-menu-seen").as_deref(),
-        Some("Mark read"),
-        "the open menu follows new output"
+        Some("Mark read")
     );
     push(
         &mut fake,
@@ -170,6 +173,8 @@ fn the_menu_item_follows_the_seen_state_and_sends_the_stamp_or_null(cx: &mut Tes
         &[(unseen("b").activity(300).seen(Some(300)), 0)],
         cx,
     );
+    assert!(!any_layer(cx), "and so does its being seen elsewhere");
+    test_support::click(cx, "session-menu-b");
     assert_eq!(
         label_of(cx, "session-menu-seen").as_deref(),
         Some("Mark unread")

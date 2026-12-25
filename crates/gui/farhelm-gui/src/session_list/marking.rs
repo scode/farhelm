@@ -1529,7 +1529,8 @@ impl Render for MarkedMenu {
                 let id = action.item_id();
                 if action == MetadataAction::MoveGroup {
                     let keys = targets.iter().map(|target| target.key.clone()).collect();
-                    return Some(super::groups::move_menu(
+                    // This menu compares its offers rather than its drawn items (`marks_projected`).
+                    let entry = super::groups::move_menu(
                         id,
                         focus,
                         super::groups::MoveTargets::Marked(keys),
@@ -1546,7 +1547,8 @@ impl Render for MarkedMenu {
                         },
                         window,
                         cx,
-                    ));
+                    );
+                    return Some(entry.element);
                 }
                 let item = MenuItem::new(
                     id,
