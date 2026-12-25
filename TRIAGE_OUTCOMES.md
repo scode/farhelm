@@ -2807,25 +2807,6 @@
   that only its row is marked. Correct the end-to-end test's description. About 30 lines, tests included.
 - Execution: planned in `plans/queue/tests-agent-requests.md`
 
-## upload-slot-test-never-fills-connection.md
-
-- Outcome: `fix code`
-- Assessment: Farhelm limits how many files one connection can upload at once, and a file still being saved counts. That
-  works today. If saving files stopped counting, a connection could pile up unlimited unfinished uploads on the host,
-  and the test that claims to prevent it would pass. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. a_commit_frees_neither_the_channel_nor_the_slot_until_the_transfer_ends (attachment_uploads.rs:1914-1983)
-  opens one transfer and tests only channel reuse and a second commit. The limit is live_uploads
-  (crates/farhelm-supervisor/src/service/channels.rs:146-151). The ninth-upload tests, such as
-  the_upload_admission_bound_is_per_connection (1993), use only uncommitted transfers. Not verified: No mutation was
-  run. Bucket: `other`. other is right: test gap over correct code.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Fill the connection with eight uploads, commit one while its save is held by the existing gated
-  file system stand-in, and require that a ninth is refused until that save finishes. About 45 lines, tests included.
-- Execution: planned in `plans/queue/tests-supervisor-sessions.md`
-
 ## drift-refusal-after-turn-could-not-run.md
 
 - Outcome: `fix code`

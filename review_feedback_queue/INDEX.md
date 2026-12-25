@@ -1703,10 +1703,6 @@ consequences.
   (`agent_listing_real_stack.rs:1712`, `agent_requests.rs:7129`) ask from the local, first-listed host, so always
   marking the first row would pass.
 
-- [`upload-slot-test-never-fills-connection.md`](upload-slot-test-never-fills-connection.md) — Test gap:
-  `a_commit_frees_neither_the_channel_nor_the_slot_until_the_transfer_ends` (`attachment_uploads.rs:1911`) opens one
-  transfer and never tries a ninth, so freeing the slot at commit would pass.
-
 - [`drift-refusal-after-turn-could-not-run.md`](drift-refusal-after-turn-could-not-run.md) — Maintainer tooling: the
   Codex base probes (`drift/base.rs:347`) and the hooks-off half of `capture_timing_hooks.rs` pass `turned=false`, so a
   refusal after a successful turn is not reported as FAILED.
