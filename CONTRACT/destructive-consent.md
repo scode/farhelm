@@ -75,10 +75,10 @@ bulk bar and marks in the session-list part.
 
 **Configuration import**
 
-- R-D49ES: Configuration import always asks for confirmation (never skipped by Skip session confirmations), summarizes
-  the inspected bundle (including SSH host tunnel access or clearing) and any version mismatch or discarded Settings
-  drafts, warns that importing replaces active configuration, and authorizes only that exact inspected bundle SHA-256
-  digest.
+- R-D49ES: Configuration import always asks (Skip session confirmations never skips it), summarizes the inspected bundle
+  (with SSH tunnel access or clearing) and any version mismatch or discarded Settings drafts, warns that it replaces
+  active configuration, including folder trust, what agents on imported SSH hosts may do without asking and the commands
+  run in new checkouts, and authorizes only that exact bundle SHA-256 digest.
 
 ## Rules
 
@@ -370,6 +370,10 @@ whether it includes credentials, and the Farhelm version it was exported from), 
 one, says which unsaved Settings drafts the import would discard, and warns that the import replaces the active
 configuration.
 
+The warning says in a fixed sentence, whatever the file holds, that the import also replaces folder trust, what agents
+on imported SSH hosts may do without asking, and the commands run in new checkouts. It doesn't list which of these the
+file turns on.
+
 If the import installs outbound tunnels on ordinary SSH hosts (never one with this machine's identity, R-YQD2C), the
 question counts the tunnels and hosts and explains that those hosts can reach those local services once connected.
 Otherwise it warns that importing clears any outbound tunnels on this Farhelm's ordinary SSH hosts.
@@ -386,4 +390,5 @@ enforced_by:
 test:crates/farhelm-helm/src/config_routes_tests.rs::an_import_of_a_file_other_than_the_inspected_one_is_refused_before_any_lock,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_import_question_counts_ssh_tunnels_and_warns_about_local_access,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_import_question_warns_when_ssh_tunnels_will_be_cleared,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_import_question_names_trust_permissions_and_commands,
 test:crates/farhelm-helm/src/config_routes_tests.rs::a_version_mismatch_imports_only_when_the_request_accepts_it, review

@@ -822,10 +822,14 @@ const SAME_VERSION_TITLE: &str = "Replace this Farhelm's configuration?";
 const SAME_VERSION_CONFIRM: &str = "Replace configuration";
 const MISMATCH_TITLE: &str = "Import configuration from a different version?";
 const MISMATCH_CONFIRM: &str = "Import anyway";
-/// The full-replacement banner both questions carry.
+/// The full-replacement banner both questions carry. It names folder trust, permissions and commands on their own,
+/// because they decide what runs without asking and "checkout settings" doesn't say so (R-D49ES). The sentence is the
+/// same for every file: an import replaces these whatever the file holds, and it doesn't say which ones the file turns
+/// on. It says "imported SSH hosts" because this machine keeps its own permissions (R-CC2S1).
 const REPLACES_ALL: &str = "This replaces your entire configuration on this Farhelm — preferences, remote SSH hosts, \
      launch templates, checkout settings, custom agents, recipes, alert settings, and saved credentials will all be \
-     overwritten. This cannot be undone.";
+     overwritten. It also replaces folder trust, what agents on imported SSH hosts may do without asking, and the \
+     commands run in new checkouts. This cannot be undone.";
 /// What stays, and what the user may still have to do.
 const KEEPS: &str = "This machine's host identity and any running local sessions stay as they are. Remote SSH hosts \
      still managed by your old machine will show Take over in Hosts.";
@@ -1052,7 +1056,7 @@ impl Render for ImportSummary {
                     .role(Role::Note)
                     .aria_label(sentence.accessible_name())
                     .text_color(theme::color(palette.warn_bright))
-                    .child(sentence)
+                    .child(sentence.named_by_parent())
             }))
     }
 }
@@ -1109,7 +1113,8 @@ fn blocker_line(blocker: &ConfigImportBlocker) -> HostSentence {
 }
 
 /// A danger banner: an optional bold lead, then `sentence`, on the danger fill, as Tensorlake's experimental warning
-/// draws. The banners are why the import question needs a body rather than plain lines.
+/// draws. The banners are why the import question needs a body rather than plain lines. The banner's own name holds the
+/// whole warning, so the sentence inside adds none that a screen reader would read again.
 fn banner(id: &'static str, lead: &'static str, sentence: HostSentence, cx: &App) -> Stateful<Div> {
     let palette = theme::palette(cx);
     let name = if lead.is_empty() {
@@ -1119,6 +1124,7 @@ fn banner(id: &'static str, lead: &'static str, sentence: HostSentence, cx: &App
     };
     div()
         .id(id)
+        .debug_selector(|| id.to_owned())
         .role(Role::Note)
         .aria_label(name)
         .flex()
@@ -1134,7 +1140,7 @@ fn banner(id: &'static str, lead: &'static str, sentence: HostSentence, cx: &App
         .text_size(metrics::TEXT_SM)
         .line_height(px(18.))
         .children((!lead.is_empty()).then(|| div().font_weight(FontWeight::BOLD).child(lead)))
-        .child(sentence)
+        .child(sentence.named_by_parent())
 }
 
 // ---- Drawing the page ----------------------------------------------------------------------------------------------

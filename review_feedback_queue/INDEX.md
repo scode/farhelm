@@ -204,10 +204,6 @@ consequences.
   guarded instead sends the listed row's settings as the user's own (`replace_yolo.rs:275`, `sessions.rs:5174`), so a
   wrapper command a remote host or an agent chose becomes the helm-wide default (`R-0S4WZ`).
 
-- [`import-question-omits-trust-and-commands.md`](import-question-omits-trust-and-commands.md) — The import question
-  (`settings/transfer.rs:937`) doesn't say that the file turns on folder trust, 'without asking' host permissions, agent
-  hook setup or post-clone commands (`R-D49ES` may accept it; borderline).
-
 - [`folder-trust-off-lost-on-power-loss.md`](folder-trust-off-lost-on-power-loss.md) — `set_agent_trust`
   (`checkout_config.rs:1361`) saves at NORMAL sync, unlike the other trust revocations, so a power loss can turn folder
   trust back on after it was turned off (`R-7D4YH`; `R-ZVRRD` may accept it).

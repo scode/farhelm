@@ -24,7 +24,7 @@ use gpui::{PathPrompt, TestAppContext, VisualTestContext, px, size};
 use super::Section;
 use super::choices::Choice;
 use super::tests::{
-    DIALOG_BODY, click_section, heading, label_of, open_rail_serving, open_settings, sent,
+    DIALOG_BODY, click_section, heading, label_of, open_rail_serving, open_settings, reach, sent,
     shows_whole,
 };
 use super::transfer::{CREDENTIALS_ID, EXPORT_ID, IMPORT_ID, OUTCOME_ID, TUNNELS_ID};
@@ -606,6 +606,57 @@ fn the_import_question_warns_when_ssh_tunnels_will_be_cleared(cx: &mut TestAppCo
     );
 }
 
+/// R-D49ES: an import can turn on folder trust, let agents on the imported hosts act without asking, and add commands
+/// that run in every new checkout. Someone importing a file they didn't write agrees to code running on their hosts, so
+/// the question has to say it, and saying it below the fold of a small window helps only if the keyboard can get there.
+/// Specified, for a file from this version and for one from another, in the smallest window, with sandboxes to delete
+/// first so that the question is long: a screen reader gets the replacement banner with the whole sentence; Tab reaches
+/// the question's text, and from there the keys bring the banner wholly into view.
+/// Where the banner starts depends on how the text wraps, so this runs on the real text system (R-VE9DD).
+#[test]
+fn the_import_question_names_trust_permissions_and_commands() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        for (exported, current) in [("1.2.3", "1.2.3"), ("1.1.0", "1.2.3")] {
+            let (mut fake, cx) = open_transfer(cx);
+            let mut inspected = inspection(exported, current);
+            inspected.blockers = ["one", "two", "three", "four"]
+                .map(|name| ConfigImportBlocker::EnvironmentHost { name: name.into() })
+                .into();
+            import_and_inspect(&mut fake, cx, inspected);
+            cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+            settle(cx);
+            let banner = label_of(cx, "settings-import-replaces").expect("the replacement banner");
+            assert_eq!(
+                labels(cx).iter().filter(|words| **words == banner).count(),
+                1,
+                "{exported}: a screen reader gets the banner once"
+            );
+            assert!(
+            banner.contains(
+                "It also replaces folder trust, what agents on imported SSH hosts may do without asking, and the \
+                 commands run in new checkouts."
+            ),
+            "{exported}: {banner}"
+        );
+            assert!(
+                !shows_whole(cx, "settings-import-replaces", "prompt-body"),
+                "{exported}: the premise: the banner starts partly below the question's text area"
+            );
+            reach(cx, "prompt-body-stop");
+            for _ in 0..40 {
+                if shows_whole(cx, "settings-import-replaces", "prompt-body") {
+                    break;
+                }
+                keys(cx, "down");
+            }
+            assert!(
+                shows_whole(cx, "settings-import-replaces", "prompt-body"),
+                "{exported}: the keys bring the whole banner into view"
+            );
+        }
+    });
+}
+
 /// R-D49ES and R-4PAGG: the answer must authorize exactly the file the helm inspected, and a stray Enter must keep the
 /// configuration, because the import cannot be undone. Specified: Import configuration… asks the Open panel; once the
 /// helm's inspection answers with the same version on both sides, the question "Replace this Farhelm's configuration?"
@@ -779,7 +830,7 @@ fn the_import_question_names_unsaved_drafts_it_discards(cx: &mut TestAppContext)
     super::tests::fill(cx, "custom-agent-name", "Fixture Agent");
     click_section(cx, Section::Transfer);
     import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
-    let line = label_of(cx, "settings-import-unsaved").expect("the unsaved drafts line");
+    let line = label_of(cx, "settings-import-unsaved-line").expect("the unsaved drafts line");
     assert!(line.contains("Add custom agent"), "{line}");
 }
 
@@ -1051,7 +1102,7 @@ fn an_import_that_may_have_replaced_the_configuration_says_so_and_closes_the_que
         import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
         if index == 0 {
             assert!(
-                label_of(cx, "settings-import-unsaved").is_some(),
+                label_of(cx, "settings-import-unsaved-line").is_some(),
                 "the premise: the question names the draft the import would drop"
             );
         }
