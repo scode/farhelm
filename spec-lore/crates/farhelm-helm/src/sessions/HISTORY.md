@@ -27,3 +27,7 @@ current rule.
   unchanged; this reconciles the same day's decision above (kind and mouse fields only) with the new stream rather than
   reopening it; source: maintainer decision 2026-12-08, on the planning questions page of the
   `directly-integrated-harnesses-acp` plan
+- 2026-12-24 (R-2ET33, R-TN5FC, R-5KF5P, R-0S4WZ): the maintainer decided that Replace as guarded instead records no
+  launch history and no remembered default ("Remember nothing from a copied session"). This replaces the earlier rule,
+  under which the guarded answer recorded both as any Replace with does; source: triage outcome
+  `guarded-replace-remembers-host-chosen-wrapper.md`

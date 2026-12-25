@@ -100,7 +100,8 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
   finishing after its agent was deleted remembers nothing.
 - R-KQFHG: Switching agent types or custom agents loads the new agent's remembered prefix over the old one, typed or
   not; reselecting the same agent keeps the prefix.
-- R-TN5FC: Agent-origin launches and command launches do not change the remembered prefix.
+- R-TN5FC: Agent-origin launches, command launches and Replace answers that copy a listed session (plain Replace,
+  Replace as guarded instead) do not change the remembered prefix.
 - R-QGM1Z: Reset choices returns permissions and the wrapper prefix to their remembered values; a recent setup's saved
   choices override them when used, but its historical trust value is ignored.
 

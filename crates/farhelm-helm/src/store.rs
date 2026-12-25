@@ -208,8 +208,9 @@ fn upsert_folder_history(
 /// The selection comes from the caller, never from `create.entry.launch`:
 /// that field is the supervisor's reply, which a remote host controls, and
 /// R-0S4WZ's rule is that only what the user explicitly selects in the GUI
-/// may shape GUI defaults and suggestions. Agent-originated creates and a
-/// plain Replace (whose settings come from the source row) pass none.
+/// may shape GUI defaults and suggestions. Agent-originated creates, a plain
+/// Replace and its guarded answer (whose settings come from the source row)
+/// pass none.
 ///
 /// A custom agent's wrapper is remembered on the registration
 /// `custom_registration` names, the one the launch was compiled from, and
@@ -10833,7 +10834,7 @@ impl HelmStore {
     ///
     /// `explicit_selection` is the launch the user explicitly selected in
     /// the GUI for this create, or `None` (an agent-originated create, a
-    /// plain Replace, a raw create). It alone decides the
+    /// plain Replace or its guarded answer, a raw create). It alone decides the
     /// `launch_history` row and, from the same selection, the helm-wide
     /// `preferences.remembered_permissions` memory. Workspace trust remains
     /// on the stored selection for compatibility, but never seeds GUI defaults.

@@ -111,10 +111,6 @@ consequences.
   Uninstall's mount check (`provisioning/macos.rs:407`) silently skips a volume whose mount line has a second `on` or
   ` (`, so `rm -rf` deletes the files on it when it sits in Farhelm's folder (`R-KKKEH`).
 
-- [`guarded-replace-remembers-host-chosen-wrapper.md`](guarded-replace-remembers-host-chosen-wrapper.md) — Replace as
-  guarded instead sends the listed row's settings as the user's own (`replace_yolo.rs:275`, `sessions.rs:5174`), so a
-  wrapper command a remote host or an agent chose becomes the helm-wide default (`R-0S4WZ`).
-
 - [`folder-trust-off-lost-on-power-loss.md`](folder-trust-off-lost-on-power-loss.md) — `set_agent_trust`
   (`checkout_config.rs:1361`) saves at NORMAL sync, unlike the other trust revocations, so a power loss can turn folder
   trust back on after it was turned off (`R-7D4YH`; `R-ZVRRD` may accept it).

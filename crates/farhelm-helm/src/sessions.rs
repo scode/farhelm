@@ -2406,7 +2406,8 @@ pub(crate) struct CreateSpec {
     /// `yolo_guard`.
     pub(crate) confirm_yolo: bool,
     /// The mode and settings were copied from a listed session row (a plain
-    /// Replace) rather than chosen in the GUI for this create.
+    /// Replace, or the guarded answer to its YOLO question) rather than chosen
+    /// in the GUI for this create.
     ///
     /// Such a create is user-initiated but expresses no choice of launch
     /// settings: they came from what the owning host listed, which a remote
@@ -4875,6 +4876,11 @@ pub(crate) struct ReplaceReq {
     ///   create is describing an ambiguity this route will not silently
     ///   resolve by picking one.
     with: Option<CreateReq>,
+    /// The app copied `with`'s settings from the source's listed row instead
+    /// of taking them from a form the user reviewed; see
+    /// [`ReplaceWith::settings_from_source`]. Means nothing without `with`.
+    #[serde(default)]
+    settings_from_source: bool,
     /// The same preconditions as [`DeleteQuery`]'s, applied to the source
     /// delete that ends a successful replace. The desktop app sends the guard
     /// of the row its Replace question (or, with session confirmations
@@ -4897,6 +4903,21 @@ pub(crate) struct ReplaceReq {
     /// Keep the displayed failure through both the live source check
     /// and the later Delete. The run can change during creation (R-QT4W7).
     failed_run: Option<farhelm_proto::FailedRun>,
+}
+
+/// The launch that overrides a plain Replace's copy of the source, with where
+/// its settings came from.
+///
+/// The two travel together because the create body cannot say it: the
+/// launcher's Replace with and the guarded answer to a plain Replace's YOLO
+/// question send the same shape, but only the first is the user's own choice.
+pub(crate) struct ReplaceWith {
+    pub(crate) body: CreateReq,
+    /// The app filled `body` from the source's listed row (the guarded answer).
+    /// The launch still compiles like any Replace with, but teaches no defaults
+    /// and no recent setup: its wrapper and other settings are what the owning
+    /// host listed (R-2ET33, R-0S4WZ).
+    pub(crate) settings_from_source: bool,
 }
 
 /// One replace: a fresh session with the source's cwd, title, and agent
@@ -4963,7 +4984,7 @@ pub(crate) async fn do_replace_session(
     state: &AppState,
     key: &store::SessionKey,
     intent_key: Option<String>,
-    with: Option<CreateReq>,
+    with: Option<ReplaceWith>,
     guard: farhelm_proto::DeleteGuard,
     confirm_yolo: bool,
     bulk: bool,
@@ -5009,12 +5030,15 @@ async fn replace_session_inner(
     state: &AppState,
     key: &store::SessionKey,
     intent_key: Option<String>,
-    with: Option<CreateReq>,
+    with: Option<ReplaceWith>,
     guard: farhelm_proto::DeleteGuard,
     confirm_yolo: bool,
     bulk: bool,
 ) -> anyhow::Result<Replaced> {
     let id = key.session_id.as_str();
+    // A plain Replace always copies the listed row; a body says for itself.
+    let settings_from_source = with.as_ref().is_none_or(|with| with.settings_from_source);
+    let with = with.map(|with| with.body);
     // A replace-with body may carry the confirmation itself (it is an
     // ordinary create body); either place counts.
     let confirm_yolo = confirm_yolo || with.as_ref().is_some_and(|with| with.confirm_yolo);
@@ -5157,7 +5181,8 @@ async fn replace_session_inner(
     // A plain Replace copies the source's listed settings, including stored
     // trust and historical words. Only "replace with" composes for a destination
     // under current Settings; the two arms choose those distinct trust policies.
-    let settings_from_source = with.is_none();
+    // `settings_from_source` is a separate question: the guarded answer takes
+    // the "replace with" arm although its settings were copied.
     let conversation = with.as_mut().and_then(|body| body.conversation.take());
     // An initial prompt is only ever the user's explicit entry in a "replace
     // with" body, sent in the same body an ordinary create sends
@@ -5431,7 +5456,10 @@ pub(crate) async fn replace_session(
             &request_state,
             &key,
             req.intent_key,
-            req.with,
+            req.with.map(|body| ReplaceWith {
+                body,
+                settings_from_source: req.settings_from_source,
+            }),
             guard,
             req.confirm_yolo,
             req.bulk,

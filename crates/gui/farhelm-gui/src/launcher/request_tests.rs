@@ -686,7 +686,8 @@ fn a_command_launch_leaves_the_agent_draft_dormant() {
 }
 
 /// Replace with sends this draft's create and the delete precondition matching what the launcher showed about the
-/// source (R-2PHC8); an incomplete draft sends nothing.
+/// source (R-2PHC8); an incomplete draft sends nothing. The body never says its settings were copied from the source:
+/// the user reviewed them here, and that mark would make the helm forget the choice (R-0S4WZ).
 #[test]
 fn a_replace_with_body_carries_the_create_and_the_shown_guard() {
     let hosts = hosts();
@@ -696,6 +697,7 @@ fn a_replace_with_body_carries_the_create_and_the_shown_guard() {
         .replace_body(target(&hosts, None), DeleteGuard::AgentEnded)
         .unwrap();
     assert!(body.only_if_agent_ended && !body.only_if_nothing_alive);
+    assert!(!body.settings_from_source);
     let nothing_alive = draft
         .replace_body(target(&hosts, None), DeleteGuard::NothingAlive)
         .unwrap();

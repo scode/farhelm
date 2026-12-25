@@ -588,11 +588,12 @@ review
 
 Only what the user explicitly selects in the GUI may affect the GUI's future defaults and suggestions: the remembered
 permission mode and the recent setups the New dialog offers. Each is recorded from the user's own selection in the
-request that succeeded, never from what a host replies or lists. A supervisor's create reply, the settings a plain
-Replace copies from a listed row, and anything an agent creates do not qualify, because none of them is a choice the
-user made in the GUI.
+request that succeeded, never from what a host replies or lists. A supervisor's create reply, the settings plain Replace
+or Replace as guarded instead copies from a listed row, and anything an agent creates do not qualify, because none of
+them is a choice the user made in the GUI.
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::only_an_explicit_selection_shapes_history_and_remembered_defaults,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_settings_copied_from_the_source_remembers_nothing,
 test:crates/farhelm-helm/src/sessions_tests.rs::remembered_defaults_follow_the_submitted_launch_not_the_reply,
 test:crates/farhelm-helm/src/sessions_tests.rs::an_agent_environment_create_updates_the_cache_without_teaching_history
 
