@@ -4308,6 +4308,7 @@ mod tests {
     use super::super::connection::CONNECTION_WRITER_QUEUE;
     use super::super::core::tests::{
         StateDir, declared_command, dummy_exe, entry_with, host_seams, host_supervisor,
+        refusable_host_program, scopeless_seams,
     };
     use super::super::core::{HANDLER_ADMISSION_PERMITS, LIST_ADMISSION_PERMITS};
     use super::super::core::{RunCells, SessionCells};
@@ -8337,16 +8338,37 @@ mod tests {
     }
 
     /// Restricted callers cannot preview, discover, reconcile or request fresh
-    /// checkouts. Full-authority requests still need configured roots and valid
-    /// create inputs; those local refusals must leave no owned checkout behind.
-    #[farhelm_testtrace::test]
+    /// checkouts. A full-authority preview still needs a configured root, and a
+    /// full-authority create goes to the checkout route: the dispatcher must
+    /// hand on the checkout payload rather than create an ordinary session.
+    ///
+    /// The create here is refused by its host, which happens after the checkout
+    /// was allocated, so it keeps the session and its checkout (R-GQ3YZ). Only
+    /// the checkout route says so in its refusal and records the checkout, and
+    /// that is how this test recognizes the route. What such a refusal leaves
+    /// behind is pinned below the dispatcher, by
+    /// `a_host_start_failure_after_allocation_retains_the_error_session_and_ownership`.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
     async fn github_checkout_dispatch_paths_preserve_authority_and_require_configuration() {
         use farhelm_proto::{CheckoutPreviewBinding, GithubPreviewRequest, ResolvedGithubCheckout};
 
         let state = StateDir::new();
-        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
-            .await
-            .expect("supervisor");
+        // The create gets as far as starting a host. A started host would make
+        // the create succeed, so the start is refused: the refusal is where the
+        // checkout route names itself.
+        let (host_program, starts) = refusable_host_program(&state);
+        starts.refuse();
+        let sup = Supervisor::new_with_seams(
+            state.path(),
+            dummy_exe(),
+            SupervisorTimeouts::default(),
+            SupervisorSeams {
+                host_program: Some(host_program),
+                ..scopeless_seams()
+            },
+        )
+        .await
+        .expect("supervisor");
         let auth = authenticated_parent(&sup, state.path(), "checkout-parent").await;
         let (tx, mut rx) = mpsc::channel(CONNECTION_WRITER_QUEUE);
 
@@ -8483,8 +8505,8 @@ mod tests {
             "the refusal must precede any idempotency reservation"
         );
 
-        // Ordinary path: correlated "not supported yet" errors, and a
-        // create with the payload refused before any side effect.
+        // Ordinary path: a preview without a root is refused with its own
+        // request id, and a create with the payload reaches the checkout route.
         let mut channels = ConnectionChannels::default();
         let mut tasks = tokio::task::JoinSet::new();
         handle_control(
@@ -8517,7 +8539,12 @@ mod tests {
         assert!(message.contains("needs a checkout folder"));
         assert!(!message.contains("not supported yet"));
 
-        let missing_root = state.path().join("missing-checkout-root");
+        // The root does not exist yet, which is no refusal: the create makes
+        // it (R-JRGQJ). It is spelled from the canonical state path because
+        // the binding must equal the root the supervisor resolves.
+        let missing_root = std::fs::canonicalize(state.path())
+            .expect("canonical state path")
+            .join("missing-checkout-root");
         assert!(!missing_root.exists());
         handle_control(
             &sup,
@@ -8551,8 +8578,9 @@ mod tests {
                     keep_spare: false,
                     preview: CheckoutPreviewBinding {
                         canonical_root: missing_root.to_string_lossy().into_owned(),
-                        basename: "bar".to_string(),
-                        cwd: missing_root.join("bar").to_string_lossy().into_owned(),
+                        // The name an untitled checkout gets in an empty root.
+                        basename: "bar-1".to_string(),
+                        cwd: missing_root.join("bar-1").to_string_lossy().into_owned(),
                         config_revision: 1,
                     },
                 }),
@@ -8571,22 +8599,29 @@ mod tests {
         let reply: ControlMsg =
             serde_json::from_slice(&rx.recv().await.expect("ordinary payload handling").body)
                 .unwrap();
-        // Unit 2 enabled the real create path for fresh checkouts: the
-        // payload is no longer refused as unsupported. It proceeds through
-        // the ordered create admission into validation, which must FAIL
-        // CLOSED on this fixture's nonexistent root before anything is
-        // launched or durably claimed. (The real end-to-end create is
-        // covered by the C1/C2 tests in service::core.)
-        let ControlMsg::Error { message, .. } = reply else {
-            panic!("expected an error reply");
+        let ControlMsg::Error {
+            req_id, message, ..
+        } = reply
+        else {
+            panic!("expected an error reply, got: {reply:?}");
         };
+        assert_eq!(req_id, 66);
         assert!(
-            !message.contains("not supported yet"),
-            "the backend exists now; failures come from validation: {message}"
+            message.contains("allocated and is kept for inspection"),
+            "only the checkout route adds this to a refusal: {message}"
         );
         assert!(
-            sup.sessions.lock().await.is_empty(),
-            "validation failure must launch nothing"
+            message.contains("refused by the test"),
+            "the host's refusal is what failed the create: {message}"
+        );
+        assert_eq!(
+            sup.store
+                .working_copy_rows()
+                .await
+                .expect("registry read")
+                .len(),
+            1,
+            "the checkout route records the one checkout it allocated"
         );
         // The failed create settles its intent reservation as Failed —
         // durably, under the typed fresh fingerprint encoding —
@@ -8597,7 +8632,7 @@ mod tests {
             .reservation("ordinary-checkout-key")
             .await
             .unwrap()
-            .expect("a validation-failed fresh create settles its reservation");
+            .expect("a failed fresh create settles its reservation");
         let fingerprint: serde_json::Value =
             serde_json::from_str(&reservation.fingerprint).unwrap();
         assert_eq!(fingerprint["kind"], "github_checkout_v4");
