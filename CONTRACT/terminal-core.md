@@ -18,9 +18,9 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
 - R-G77EW: In v1 the agent's real TUI is the primary interaction surface: typing goes straight to its terminal, and what
   it renders is what the user sees. An experimental directly integrated agent's session is drawn by Farhelm instead
   (R-GB343).
-- R-E29QB: A terminal session has no composer, no message abstraction and no send button (the transient toggle-to-talk
-  voice pill's Send control aside); only an experimental directly integrated agent's surface has a prompt editor
-  (R-P2FZ3).
+- R-E29QB: A terminal session has no composer, no message abstraction and no send button (Send on the toggle-to-talk
+  voice pill and on a kept recording aside); only an experimental directly integrated agent's surface has a prompt
+  editor (R-P2FZ3).
 - R-6GBV1: Terminal hosts and agent hosts (the processes that keep terminals and directly integrated agents) and their
   sockets are an implementation detail, not an interface, kept out of the user's way as far as practical.
 - R-EQ4P1: Interacting with a terminal host or agent host directly (talking to it, signalling it, removing its socket)
@@ -194,8 +194,9 @@ A raw terminal session's input is the program's own. The direct-agent surface's 
 and never appears in a terminal or a shell tab.
 
 The transient voice pill in toggle mode has a Send control. It ends recording and uploads `voice-<n>.wav`. The voice
-delivery rule (R-D30DP) determines whether Farhelm pastes the preamble and host path into the live terminal. The program
-still owns the input line.
+delivery rule (R-D30DP) determines whether Farhelm pastes the preamble and host path into the live terminal. A kept
+recording's bar (R-3J7J9) has a Send control too. It delivers the recording under the same rule. The program still owns
+the input line.
 
 enforced_by: review
 

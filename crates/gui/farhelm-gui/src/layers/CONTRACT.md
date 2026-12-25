@@ -259,8 +259,8 @@ cancelling dictation, or cancels shortcut rebinding without dismissing Settings.
 open (a dialog, a menu such as the microphone picker, or the tab-through tunnel list, R-HW2AY), Escape closes only the
 topmost layer, which may be a never-focus popover over it that closes alone (R-RWZ0K, R-NE0C2), one layer per press
 (R-RPNXY). Once clear of capture, focus-taking layers and the after-close guard, plain Escape while dictation is active
-(including a pending microphone retry) cancels dictation and arms the 500 ms guard, leaving any never-focus popover open
-(R-Y35VV, R-B6QNX, R-QHC43). Otherwise a focused terminal keeps Escape unless dictation consumes the key under R-6VHWT.
+(opening or listening) cancels dictation and arms the 500 ms guard, leaving any never-focus popover open (R-Y35VV,
+R-B6QNX, R-QHC43). Otherwise a focused terminal keeps Escape unless dictation consumes the key under R-6VHWT.
 
 Exceptions: while a mode the product says captures the keyboard (the quick-launch sequence) is armed, or while the
 topmost layer's dismissal hook keeps it open, Escape closes nothing, not even a tooltip. Escape also passes over the

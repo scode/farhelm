@@ -1,15 +1,19 @@
 //! The terminal draws the recording over its grid. A direct agent can give
 //! the same controls a row without changing a remote program's screen size.
 //! Both surfaces leave menus, keyboard focus and hover help to the usual owners.
+//!
+//! A kept recording's bar takes the same place whenever no recording pill is there. The pill follows the surface that
+//! took the gesture. The bar follows the session, because a Restart replaces the surface and must not hide it.
 
 use farhelm_proto::ui_channel::{PREFERENCES_KEY, Preferences};
 use gpui::{
     App, AppContext as _, Context, Div, EntityId, FocusHandle, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Render, RenderOnce, ScrollHandle, SharedString,
+    IntoElement, ParentElement, Render, RenderOnce, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px, relative,
 };
 
 use super::controller::{self, Phase, Status};
+use super::recordings::{self, Kept};
 use crate::assets::Icon;
 use crate::components::{Button, HoverHelp, MenuItem, Role, ScrollBox, Tier};
 use crate::focus::{self, Mark};
@@ -89,11 +93,30 @@ pub(crate) fn composer_room(status: &Status, asking: bool) -> f32 {
     }
 }
 
+/// Room for a kept bar in its tallest form at the pane's 320 px floor: the message box, one row of buttons (they need
+/// 260 of the 304 px), and the regular bar's gap, padding and border. Unlike a refusal, this bar stays until the user
+/// deals with it, so beside a question it has to leave the same room as a compact hold.
+pub(crate) fn kept_room(asking: bool) -> f32 {
+    if asking {
+        3. + KEPT_TEXT_COMPACT + 27.
+    } else {
+        13. + KEPT_TEXT + 8. + 27.
+    }
+}
+
+/// Four lines, or two beside a question. Longer text scrolls inside the box.
+const KEPT_TEXT: f32 = 4. * HINT_LINE;
+const KEPT_TEXT_COMPACT: f32 = 2. * HINT_LINE;
+
+/// Help on a kept bar's disabled buttons. Both surfaces use these words (`voice_accepts_kept`).
+pub(crate) const RESTART_FIRST: &str = "Restart the agent first";
+pub(crate) const RECONNECT_FIRST: &str = "Wait for Farhelm to reconnect, or resume the host";
+
 const CANCEL_HINT: &str = "Keep holding and press any other key to cancel.";
 const HINT_LINE: f32 = 17.;
 
 /// A held modifier and the hands-free buttons are mutually exclusive.
-/// Other triggers need neither. A paused recording can still offer Cancel.
+/// Other triggers need neither.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Controls {
     Hint,
@@ -144,8 +167,6 @@ pub(crate) fn indicator(
     let controls = match &status.phase {
         _ if status.cancel_hint() => Controls::Hint,
         Phase::Opening | Phase::Listening { .. } if status.toggle => Controls::Buttons,
-        // A failed switch can leave earlier audio waiting for a retry.
-        Phase::Error(_) if controller::active(cx) => Controls::Buttons,
         _ => Controls::Neither,
     };
     // Changing microphones can't help with a refusal before device
@@ -204,39 +225,8 @@ pub(crate) fn draw(
         .aria_label(announcement)
         .font_weight(FontWeight::SEMIBOLD)
         .child(text.to_owned());
-    let mut pill = div()
-        .id("voice-status")
-        .debug_selector(|| "voice-status".into())
-        .occlude()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.))
-        .max_w(relative(1.))
-        .min_w_0()
-        .py(px(6.))
-        .px(px(10.))
-        // The terminal floats the controls over text. Above a composer they have their own line,
-        // with readiness in the same column as the prompt mark and the picker at the other end.
-        .when(terminal, |pill| {
-            pill.justify_center()
-                .bg(theme::color(palette.card))
-                .rounded(px(16.))
-                .border_2()
-                .border_color(theme::color(ink))
-        })
-        .when(!terminal, |bar| {
-            bar.w_full()
-                .px(px(8.))
-                .bg(theme::color(ink).opacity(0.08))
-                .border_t_1()
-                .border_color(theme::color(palette.border))
-        })
-        .when(compact, |pill| pill.py(px(1.)).gap_x(px(4.)).gap_y(px(0.)))
-        .text_size(metrics::TEXT_MD)
-        .text_color(theme::color(ink));
-    // A failed switch can include both the device error and instructions for
-    // recovering earlier audio. Keep the whole message reachable by keyboard.
+    let mut pill = shell("voice-status", terminal, compact, ink, palette);
+    // A refusal can take several sentences. Keep the whole message reachable by keyboard.
     pill = if !terminal && frame.is_none() {
         pill.child(
             div().w_full().child(
@@ -284,7 +274,10 @@ pub(crate) fn draw(
             );
     }
     if let Some(label) = picker {
-        let picker = Picker(Some((label, !terminal)));
+        let picker = Picker::Recording {
+            label,
+            on_dark: !terminal,
+        };
         pill = if terminal {
             pill.child(picker)
         } else {
@@ -319,23 +312,65 @@ pub(crate) fn draw(
         .tier(Tier::Neutral)
         .on_click(|_, _, cx| controller::cancel(cx));
         pill = pill.child(cancel);
-        // Only a hands-free recording has both Cancel and a live frame.
-        // Paused audio must never be sent as a partial prompt.
-        if frame.is_some() {
-            pill = pill.child(
-                Button::new(
-                    "voice-send",
-                    "Send",
-                    HoverHelp::tooltip("Stop recording and send the voice prompt"),
-                    Role::Button,
-                )
-                .compact()
-                .on_dark(!terminal)
-                .tier(Tier::Primary)
-                .on_click(|_, window, cx| controller::send(window, cx)),
-            );
-        }
+        pill = pill.child(
+            Button::new(
+                "voice-send",
+                "Send",
+                HoverHelp::tooltip("Stop recording and send the voice prompt"),
+                Role::Button,
+            )
+            .compact()
+            .on_dark(!terminal)
+            .tier(Tier::Primary)
+            .on_click(|_, window, cx| controller::send(window, cx)),
+        );
     }
+    place(pill, terminal, frame, opacity)
+}
+
+/// The box around a recording's controls. The terminal floats it over text. Above a composer it has its own line,
+/// with the words in the same column as the prompt mark.
+fn shell(
+    id: &'static str,
+    terminal: bool,
+    compact: bool,
+    ink: theme::Token,
+    palette: &theme::Palette,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .occlude()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.))
+        .max_w(relative(1.))
+        .min_w_0()
+        .py(px(6.))
+        .px(px(10.))
+        .when(terminal, |pill| {
+            pill.justify_center()
+                .bg(theme::color(palette.card))
+                .rounded(px(16.))
+                .border_2()
+                .border_color(theme::color(ink))
+        })
+        .when(!terminal, |bar| {
+            bar.w_full()
+                .px(px(8.))
+                .bg(theme::color(ink).opacity(0.08))
+                .border_t_1()
+                .border_color(theme::color(palette.border))
+        })
+        .when(compact, |pill| pill.py(px(1.)).gap_x(px(4.)).gap_y(px(0.)))
+        .text_size(metrics::TEXT_MD)
+        .text_color(theme::color(ink))
+}
+
+/// Center the controls at the bottom of a terminal, inside the glowing `frame` of an open microphone if there is one,
+/// or give them a row of their own above a composer.
+fn place(pill: Stateful<Div>, terminal: bool, frame: Option<theme::Token>, opacity: f32) -> Div {
     let row = div()
         .flex()
         .justify_center()
@@ -373,18 +408,173 @@ pub(crate) fn draw(
         .child(row)
 }
 
-/// None is the compact details-bar opener. The recording bar supplies the escaped
-/// name saved at open time and whether the opener sits on dark ground. Drawing
-/// never queries CoreAudio, and the menu always follows the window appearance.
+/// What a kept recording is waiting for, and what the user can do about it. `accepts` is the surface's own answer to
+/// whether its agent can take the recording now. Every button acts on the recording drawn here, even if another one has
+/// become the oldest by the time of the press.
+///
+/// It takes no key and never focus by itself: the user has stopped dictating and is back at the agent.
+pub(crate) fn kept_bar(
+    kept: Kept,
+    accepts: Result<(), String>,
+    placement: &Placement<'_>,
+    cx: &App,
+) -> Stateful<Div> {
+    let terminal = matches!(placement, Placement::Terminal);
+    let compact = matches!(placement, Placement::AboveComposer { asking: true, .. });
+    let palette = if terminal {
+        theme::palette(cx)
+    } else {
+        &theme::DARK
+    };
+    let reason = kept.reason.line().to_owned();
+    let seconds = kept.length.as_secs();
+    let which = if kept.count > 1 {
+        format!("1 of {} recordings", kept.count)
+    } else {
+        "Voice recording".to_owned()
+    };
+    let (place_saved, ink_saved) = if kept.saved {
+        ("Saved on this computer", palette.fg_1)
+    } else {
+        ("Not saved: it will be lost if Farhelm quits", palette.warn)
+    };
+    let detail = format!(
+        "{which} · {}:{:02} · {place_saved}",
+        seconds / 60,
+        seconds % 60
+    );
+    let words = format!("{reason} {detail}");
+    let text = div()
+        .id("voice-kept-status")
+        .role(Role::Status)
+        .aria_label(words.clone())
+        .min_w_0()
+        .line_height(px(HINT_LINE))
+        .when(terminal, |text| text.text_center())
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(reason))
+        .child(
+            div()
+                .text_size(metrics::TEXT_SM)
+                .text_color(theme::color(ink_saved))
+                .child(detail),
+        );
+    let id = kept.id;
+    // A button that can't work now explains what to do instead of what it would have done.
+    let button = |name: &'static str,
+                  label: &'static str,
+                  help: &str,
+                  tier: Tier,
+                  allowed: &Result<(), String>| {
+        let help = allowed.as_ref().err().map_or(help, String::as_str);
+        Button::new(
+            name,
+            label,
+            HoverHelp::tooltip(help.to_owned()),
+            Role::Button,
+        )
+        .compact()
+        .on_dark(!terminal)
+        .tier(tier)
+        .disabled(allowed.is_err())
+    };
+    // The microphone may still be finishing an earlier prompt that the user has already sent.
+    let records = match &accepts {
+        Ok(()) if controller::draining(cx) => {
+            Err("Wait for the previous recording to finish".to_owned())
+        }
+        accepts => accepts.clone(),
+    };
+    let ink = palette.fg_0;
+    // The next recording's bar can take this one's place while a button is held down. A press counts only if it began
+    // and ended on the same element, parents included, so with the recording in a parent's ID the release then does
+    // nothing. Otherwise a press on this Discard would throw away the other recording (R-G9KB0).
+    let whole = SharedString::from(format!("voice-kept-bar-{}", kept.id));
+    let bar = shell("voice-kept", terminal, compact, ink, palette)
+        .child(div().w_full().min_w_0().child(if terminal {
+            text.into_any_element()
+        } else {
+            ScrollBox::new(
+                "voice-kept-message",
+                words.clone(),
+                HoverHelp::tooltip(words),
+                Role::Region,
+                text,
+            )
+            .on_dark(true)
+            .max_height(px(if compact {
+                KEPT_TEXT_COMPACT
+            } else {
+                KEPT_TEXT
+            }))
+            .into_any_element()
+        }))
+        .child(
+            button(
+                "voice-discard",
+                "Discard",
+                "Delete this recording permanently",
+                Tier::Neutral,
+                &Ok(()),
+            )
+            .on_click(move |_, _, cx| {
+                recordings::take(id, cx);
+            }),
+        )
+        // At ten minutes there is nothing left to record.
+        .when(!kept.full, |bar| {
+            bar.child(Picker::Kept {
+                on_dark: !terminal,
+                refused: records.clone().err(),
+                continues: kept.reason.microphone(),
+            })
+            .child(
+                button(
+                    "voice-continue",
+                    "Continue",
+                    "Record more and add it to this recording",
+                    Tier::Neutral,
+                    &records,
+                )
+                .on_click(move |_, _, cx| controller::resume(id, cx)),
+            )
+        })
+        .child(
+            button(
+                "voice-kept-send",
+                "Send",
+                "Send this recording as a voice prompt",
+                Tier::Primary,
+                &accepts,
+            )
+            .on_click(move |_, window, cx| controller::send_kept(id, window, cx)),
+        );
+    place(bar, terminal, None, 1.).id(whole)
+}
+
+/// One microphone menu, opened from three places. Drawing never queries CoreAudio, and the menu always follows the
+/// window appearance.
 #[derive(IntoElement)]
-pub(crate) struct Picker(pub(crate) Option<(String, bool)>);
+pub(crate) enum Picker {
+    /// The compact opener in the session details bar.
+    Details,
+    /// The chip on a live recording's pill, with the escaped name saved when the input opened.
+    Recording { label: String, on_dark: bool },
+    /// The button on a kept recording's bar. No input is open, so it names none. `refused` says why the agent can't
+    /// take the recording, since choosing a microphone may start one. `continues` says whether this choice will
+    /// ([`super::files::Stopped::microphone`]), which the user has to hear before a microphone opens.
+    Kept {
+        on_dark: bool,
+        refused: Option<String>,
+        continues: bool,
+    },
+}
 
 impl RenderOnce for Picker {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let id = if self.0.is_some() {
-            "voice-input"
-        } else {
-            DETAILS_ID
+        let id = match &self {
+            Self::Details => DETAILS_ID,
+            Self::Recording { .. } => "voice-input",
+            Self::Kept { .. } => "voice-kept-input",
         };
         let anchor =
             Anchor::for_element(SharedString::from(format!("{id}-anchor")), window, cx).above();
@@ -394,21 +584,42 @@ impl RenderOnce for Picker {
                 None::<LayerId>
             });
         let opened = state.read(cx).filter(|id| layers::is_open(*id, window, cx));
-        let name = self.0.as_ref().map_or_else(
-            || "Choose microphone".to_string(),
-            |(label, _)| format!("Microphone: {label}"),
-        );
-        let mut button = Button::new(id, "Mic", HoverHelp::tooltip(name.clone()), Role::Button)
+        let name = match &self {
+            Self::Recording { label, .. } => format!("Microphone: {label}"),
+            Self::Details | Self::Kept { .. } => "Choose microphone".to_string(),
+        };
+        let (refused, continues) = match &self {
+            Self::Kept {
+                refused, continues, ..
+            } => (refused.clone(), *continues),
+            Self::Details | Self::Recording { .. } => (None, false),
+        };
+        let disabled = refused.is_some();
+        let help = HoverHelp::tooltip(match refused {
+            Some(refused) => refused,
+            None if continues => "Choose a microphone and continue recording".to_owned(),
+            None => name.clone(),
+        });
+        let mut button = Button::new(id, "Mic", help, Role::Button)
             .icon(Icon::Microphone)
             .accessible_name(name)
             .expanded(opened.is_some())
             .focus(&opener)
             .compact();
-        if let Some((label, on_dark)) = self.0 {
-            button = button
-                .on_dark(on_dark)
-                .tier(Tier::Chip)
-                .content(div().max_w(px(134.)).truncate().child(label));
+        match self {
+            Self::Details => {}
+            Self::Recording { label, on_dark } => {
+                button = button
+                    .on_dark(on_dark)
+                    .tier(Tier::Chip)
+                    .content(div().max_w(px(134.)).truncate().child(label));
+            }
+            Self::Kept { on_dark, .. } => {
+                button = button
+                    .on_dark(on_dark)
+                    .tier(Tier::Neutral)
+                    .disabled(disabled);
+            }
         }
         let tracked = anchor.track();
         div()
@@ -563,6 +774,7 @@ fn save(uid: Option<String>, cx: &mut App) {
         failed("Try again.".into(), cx);
         return;
     };
+    let about = controller::choosing_for(cx);
     let result = operations.update(cx, |operations, cx| {
         operations.start(
             &OpKey::preferences(),
@@ -570,7 +782,7 @@ fn save(uid: Option<String>, cx: &mut App) {
             cx,
             move |settled, cx| match &settled.outcome {
                 Outcome::Refused(reason) => failed(reason.words.raw().to_owned(), cx),
-                Outcome::Done(_) => controller::switch(uid.clone(), cx),
+                Outcome::Done(_) => controller::switch(uid.clone(), about, cx),
                 // Keep the input until the change is confirmed (R-JC44E, R-2SENP).
                 Outcome::Accepted(_) => picker_error(
                     "Couldn’t confirm the microphone change.",

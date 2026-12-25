@@ -45,9 +45,9 @@ the test in R-8E0C9.
   announces itself and which shortcuts reach it is not settled).
 - R-Y35VV: While a terminal has focus, Tab, Escape, Enter and ordinary keys go to its program, even while an item waits,
   except the configured voice shortcut, the key that cancels a held recording and its repeats (R-6VHWT), plain Escape
-  during active dictation, and the repeats of a key first pressed elsewhere (detail). During opening, listening or a
-  pending microphone retry, Escape cancels dictation and arms the half-second guard. A waiting item takes none of a
-  directly integrated agent's prompt editor's keys either. Its open slash-command menu and active dictation still take
+  during active dictation, and the repeats of a key first pressed elsewhere (detail). During opening or listening,
+  Escape cancels dictation and arms the half-second guard. A kept recording takes no keys. A waiting item takes none of
+  a directly integrated agent's prompt editor's keys either. Its open slash-command menu and active dictation still take
   their keys, while its own ask bar takes answer keys only when uncovered (not while an approval card waits, R-N40W8;
   R-QHC43, R-6VHWT). A form open in the editor's place takes the keys R-YC4WY names.
 - R-2A0B1: An SSH question from a host's first connection attempt at startup may open its popover on the answer field,
@@ -310,9 +310,9 @@ key's repeats never reach it, whatever the key. A fresh press counts at once, an
 
 The terminal and the direct-agent editor give the configured voice shortcut to dictation (R-6VHWT). Dictation also takes
 the key that cancels a lone-modifier recording and its repeats before any app shortcut, permission answer, terminal or
-editor action (R-6VHWT). While dictation is opening, listening or waiting for a replacement input (R-PPJJJ), plain
-Escape cancels dictation and arms the half-second guard (R-REG31). An open focus-taking dialog or menu still gets first
-refusal (R-RPNXY). Ordinary typing stays live in toggle mode.
+editor action (R-6VHWT). While dictation is opening or listening, plain Escape cancels dictation and arms the
+half-second guard (R-REG31). A kept recording (R-3J7J9) takes no keys. An open focus-taking dialog or menu still gets
+first refusal (R-RPNXY). Ordinary typing stays live in toggle mode.
 
 A directly integrated agent's surface stands where the agent's terminal would: it is the session's home surface for
 global and session shortcuts and for R-REG31's Escape guard, and its prompt editor, a text field, keeps Escape, Enter

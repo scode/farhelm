@@ -327,8 +327,8 @@ enforced_by: review
 ### R-R3P45: The terminal pass-through table
 
 The table applies to keys that reach the keymap. Dictation takes its shortcut, the key that cancels a held recording and
-its repeats (R-6VHWT) and can take plain Escape while opening, listening or waiting for a replacement input (R-2P4J5).
-Ordinary typing still reaches the terminal in hands-free mode.
+its repeats (R-6VHWT) and can take plain Escape while opening or listening (R-2P4J5). Ordinary typing still reaches the
+terminal in hands-free mode.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/actions_tests.rs::every_key_the_terminal_or_its_program_owns_reaches_the_terminal

@@ -18,7 +18,8 @@
 //! clock times follow the host's time zone if it hands one in (so the window's first frame already writes local times),
 //! the desktop integration keeps the host's source of the license notices and the host's updater (so the window's first
 //! frame already knows whether an updater runs), the host's status-sound player is installed if it has one (before any
-//! window exists to decide a sound), and the microphone backend is installed without opening any input. The UI channel
+//! window exists to decide a sound), and the microphone backend is installed without opening any input. Dictated
+//! recordings an earlier run left are read in the background and offered at their sessions. The UI channel
 //! to the helm opens so the first frame already reflects where the connection stands. Only then does a window open
 //! at the frame the host restored if it restored one. Once
 //! it is open, the window is handed to the desktop integration, which makes its close quit the app, tells the host
@@ -38,6 +39,7 @@
 //! returned, and [`run`] hands them to the host's [`Host::on_startup_failure`], which owns how the process reports them.
 
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::rc::Rc;
 
@@ -108,6 +110,7 @@ pub(crate) fn install_app_state(cx: &mut App) -> anyhow::Result<()> {
     notices::install(cx);
     local_state::install(cx);
     cx.set_global(voice::Recorder::default());
+    voice::recordings::install(cx);
     crate::terminal::install_carried(cx);
     render_count::install(cx);
     // Last: see the module docs.
@@ -308,6 +311,9 @@ pub struct Host {
     pub player: Option<Rc<dyn sounds::Player>>,
     /// Installed before any window opens and asked to stop before `on_quit`, even when the platform skips destructors.
     pub recorder: Rc<dyn voice::VoiceRecorder>,
+    /// Where dictated speech is saved until it's delivered, private to the user. The GUI creates the folder with the
+    /// first recording. `None` keeps recordings in memory only, and the bar of a kept one says so.
+    pub voice_recordings: Option<PathBuf>,
     /// The platform's time zone, which every clock time the app shows is written in ([`local_time`]). `None` writes
     /// them in UTC (tests, and a host that cannot read one). Followed before the main window opens, so its first frame
     /// already shows local times.
@@ -326,6 +332,7 @@ struct Startup {
     activations: Option<desktop::Activations>,
     player: Option<Rc<dyn sounds::Player>>,
     recorder: Option<Rc<dyn voice::VoiceRecorder>>,
+    voice_recordings: Option<PathBuf>,
     time_zone: Option<&'static dyn local_time::TimeZone>,
 }
 
@@ -344,6 +351,7 @@ fn start(startup: Startup, cx: &mut App) -> anyhow::Result<Task<anyhow::Result<A
         activations,
         player,
         recorder,
+        voice_recordings,
         time_zone,
     } = startup;
     install(cx)?;
@@ -362,6 +370,9 @@ fn start(startup: Startup, cx: &mut App) -> anyhow::Result<Task<anyhow::Result<A
     desktop::keep_updater(updater, cx);
     if let Some(recorder) = recorder {
         voice::install(recorder, cx);
+    }
+    if let Some(folder) = voice_recordings {
+        voice::recordings::open(folder, cx);
     }
     if let Some(player) = player {
         sounds::install_player(player, cx);
@@ -434,6 +445,7 @@ pub fn run(host: Host) {
         activations,
         player,
         recorder,
+        voice_recordings,
         time_zone,
     } = host;
     let startup = Startup {
@@ -446,6 +458,7 @@ pub fn run(host: Host) {
         activations,
         player,
         recorder: Some(recorder.clone()),
+        voice_recordings,
         time_zone,
     };
     gpui_platform::application()
@@ -614,6 +627,7 @@ mod tests {
             activations: None,
             player: None,
             recorder: None,
+            voice_recordings: None,
             time_zone: None,
         }
     }

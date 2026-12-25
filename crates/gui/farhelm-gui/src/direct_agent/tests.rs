@@ -7888,12 +7888,13 @@ pub(crate) fn overflowing_ask() -> PermissionRequest {
     request
 }
 
-/// The two listening layouts compete for vertical space in different ways.
-/// The buttons can wrap, whereas the hint always needs a line of its own.
+/// The layouts compete for vertical space in different ways. The buttons can wrap,
+/// the hint always needs a line of its own, and a kept recording explains itself.
 #[derive(Clone, Copy)]
 enum Recording {
     Held,
     HandsFree,
+    Kept,
 }
 
 impl Harness<'_> {
@@ -7928,6 +7929,10 @@ impl Harness<'_> {
     /// Draw the listening state in the real view. This harness has no session pane to
     /// route a trigger through, so supply the status at the controller boundary.
     fn show_recording(&mut self, recording: Recording) {
+        if matches!(recording, Recording::Kept) {
+            self.keep_recording();
+            return;
+        }
         let held = matches!(recording, Recording::Held);
         self.cx.update(|_, cx| {
             crate::voice::controller::show_listening(self.view.entity_id(), held, cx);
@@ -7941,8 +7946,44 @@ impl Harness<'_> {
         assert_eq!(self.has_element("voice-send"), !held);
     }
 
+    /// Leave a recording at this session with a message as long as the recorder's own can be.
+    fn keep_recording(&mut self) {
+        use crate::voice::{files::Stopped, recordings};
+        self.cx.update(|_, cx| {
+            let subject = recordings::Subject {
+                session: "s1".into(),
+                title: "fix login".into(),
+                preamble: "Listen".into(),
+            };
+            let id = recordings::begin(subject, vec![1; 16_000], cx).unwrap();
+            let reason =
+                "The microphone stopped delivering audio. Reconnect it or choose another input.";
+            recordings::keep(id, Stopped::Microphone(reason.into()), cx);
+        });
+        self.present();
+        assert!(self.has_element("voice-kept-status"));
+    }
+
     /// Every control has to fit in the space the editor sets aside, even with the longest picker label.
     fn assert_recording_fits(&mut self, nodes: &[gpui::DriverNode], asking: bool) {
+        if self.has_element("voice-kept") {
+            let bar = node_bounds(nodes, "voice-kept");
+            let room = px(crate::voice::overlay::kept_room(asking));
+            assert!(bar.size.height <= room, "{:?} exceeds {room:?}", bar.size);
+            for id in [
+                "voice-discard",
+                "voice-kept-input",
+                "voice-continue",
+                "voice-kept-send",
+            ] {
+                let item = node_bounds(nodes, id);
+                assert!(
+                    !item.is_empty() && bar.intersect(&item) == item,
+                    "{id} {item:?} in {bar:?}"
+                );
+            }
+            return;
+        }
         let (room, held) = self.read(|_, cx| {
             let status = crate::voice::controller::status(cx).unwrap();
             (
@@ -8011,7 +8052,32 @@ fn ask_details_shrink_before_wrapped_buttons_during_a_voice_hold() {
     wrapped_ask(Some(Recording::Held));
 }
 
-/// Check the same wrapped answers without the bar or with either listening layout.
+/// A kept recording stays until the user deals with it, which can be long after the question came.
+/// It has to leave the answers and the menu as much room as a live one.
+#[test]
+fn ask_details_shrink_before_wrapped_buttons_beside_a_kept_recording() {
+    wrapped_ask(Some(Recording::Kept));
+}
+
+/// The editor sets aside room for the bar, so a bar taller than that would push the draft out of the
+/// pane. Its long message scrolls instead, and no button may be cut off even in the narrowest pane.
+#[test]
+fn a_kept_recording_fits_the_narrowest_pane() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut h = harness(cx);
+        h.attach(snapshot(Vec::new(), None, Vec::new()));
+        h.choose();
+        h.minimum_pane();
+        h.keep_recording();
+        let nodes = test_support::frame(h.cx);
+        h.assert_recording_fits(&nodes, false);
+        assert!(
+            node_bounds(&nodes, "voice-kept").bottom() <= node_bounds(&nodes, COMPOSER_ID).top()
+        );
+    });
+}
+
+/// Check the same wrapped answers without the bar or with any of its layouts.
 fn wrapped_ask(recording: Option<Recording>) {
     crate::launcher::view_tests::with_real_text_system(|cx| {
         let mut h = harness(cx);
@@ -8047,7 +8113,11 @@ fn wrapped_ask(recording: Option<Recording>) {
             assert!(!line.is_empty() && bounds(VIEW_ID).intersect(&line) == line);
             assert!(line.bottom() <= details.top());
             if recording.is_some() {
-                let bar = bounds("voice-status");
+                let bar = bounds(if matches!(recording, Some(Recording::Kept)) {
+                    "voice-kept"
+                } else {
+                    "voice-status"
+                });
                 assert!(line.bottom() <= bar.top());
                 assert!(bar.bottom() <= details.top());
                 h.assert_recording_fits(&nodes, true);

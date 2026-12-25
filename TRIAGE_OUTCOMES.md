@@ -15,21 +15,6 @@
   the host keeping undelivered prompts is the same work: schedule them as one plan and remove both.
 - Execution: planned in `plans/queue/keep-typed-messages.md`
 
-## lost-microphone-discards-dictation.md
-
-- Outcome: `fix spec+code`
-- Assessment: Your wireless microphone dies after minutes of dictation. Everything recorded on it is discarded, although
-  it is still intact in the app. Confirmed. Plausible: batteries and Bluetooth. Checked on main (`c755f4a1f`) by source
-  inspection, not reproduced.
-- Decision: One question settled 4 findings: "What should happen to dictated speech when something interrupts it?" The
-  maintainer chose "Keep it, even if you switch away or quit" on 2026-12-24: Only Escape, Cancel or Discard throws
-  speech away. Switching sessions while talking stops the microphone but keeps what you said. The recording is saved
-  privately on your computer until it's delivered, so quitting or a crash doesn't lose it. More than 600 lines, not
-  estimated further; it would go through a plan. Rules to change: R-PPJJJ and R-2P4J5.
-- Completion criteria: Keep what was recorded and offer Send; about 120–180 lines. Covered by a test. The rule states
-  the behavior.
-- Execution: planned in `plans/queue/keep-dictated-speech.md`
-
 ## dictation-lost-when-agent-exits.md
 
 - Outcome: `fix spec+code`

@@ -278,6 +278,14 @@ retired: R-KCWCF
   sandbox sessions trust their folder. Restart with and sandboxes created with Add host follow the switch, so both were
   wrong. The rewrite had also dropped the Command exclusion and the warning that an automatically approved agent can
   choose any folder; source: triage outcome `trailing-agent-trust-scope-disclosure-inaccurate.md`
+- 2026-12-24 (R-PPJJJ, R-2P4J5, R-3J7J9, R-EF4P7, R-E29QB, R-YC4WY, R-D30DP, R-TQH4R, R-AM9XZ, R-Y35VV, R-X7RG1,
+  R-B6QNX, R-DBDAA, R-R3P45): asked what should happen to dictated speech when something interrupts it, the maintainer
+  chose "Keep it, even if you switch away or quit". Only Escape, Cancel or Discard throws speech away. The recording is
+  saved privately on the user's computer until it's delivered. This replaces their choice of 2026-12-21 that a
+  ten-minute timeout discards the recording. The limit on opening a microphone remains, and with it the limit on how
+  long that keeps a sandbox awake. A failed microphone no longer leaves an open recording that waits for a replacement,
+  so that wait, its own ten minutes and its Escape are gone. Source: triage outcome
+  `lost-microphone-discards-dictation.md`, executed by the `keep-dictated-speech` plan.
 - 2026-12-22 (R-D30DP): on the second planning page of the `terminal-dictation-and-links` plan the maintainer chose that
   composed text at the handover also leaves Enter to the user, since abandoning it sends no input that a later check
   could see.

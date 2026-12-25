@@ -11,7 +11,7 @@ The crate map, one line each (`scripts/spec-for --map` prints the full module tr
 - `crates/farhelm-helm`: the host registry (the helm's record of registered hosts and their SSH destinations), SSH
   transport, aggregation and the HTTP API.
 - `crates/farhelm-common`: the local-machine plumbing the helm and the supervisor share without linking each other
-  (R-8F135).
+  (R-8F135), and the private-file helpers the GUI's voice module uses.
 - `crates/farhelm-helm-client`: the GUI's network I/O and its one async runtime.
 - `crates/farhelm-proto`: wire types and protocol version shared by both ends and by tests, plus the few HTTP tokens the
   GUI branches on and the bodies of HTTP routes it calls outside the UI channel.

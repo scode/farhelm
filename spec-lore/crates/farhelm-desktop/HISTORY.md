@@ -4,6 +4,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## The desktop binary
 
+- 2026-12-24 (R-WDP2K): the maintainer chose to keep dictated speech, saved privately on the user's computer, until it
+  is delivered or discarded (R-3J7J9). Keeping it in a folder in the app's state directory, without a lock, is the
+  planner's design. Source: triage outcome `lost-microphone-discards-dictation.md`, executed by the
+  `keep-dictated-speech` plan.
+
 - 2026-12-19 (R-H3HCV): the maintainer confirmed that a login PATH refusal should show the shell path, exit status, OS
   spawn error when applicable and a bounded, escaped single-line excerpt of stderr (redaction-audit plan, decision 5).
 

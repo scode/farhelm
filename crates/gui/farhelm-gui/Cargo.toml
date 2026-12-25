@@ -24,6 +24,9 @@ agent = ["dep:gpui-agent", "gpui/test-support", "gpui_platform/test-support"]
 anyhow.workspace = true
 # One readiness event and one completion per microphone capture, polled by GPUI.
 async-channel = "2.5"
+# The private-file writer for dictated recordings (`voice::files`). Only its synchronous file helpers, on GPUI's
+# background executor: this crate runs nothing on the async runtime they share a crate with (R-MMSW3).
+farhelm-common.workspace = true
 # The terminal's grid protocol model, one of its two framework-free halves (key and pointer encoding,
 # `farhelm-input-mapping`, is the other). Both carry code ported from xterm.js and VS Code, so linking them obliges the
 # app to carry their notices (`PORTED_CODE_NOTICES` in `src/lib.rs`).
@@ -75,6 +78,8 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # The CPU time a thread has used, for the transcript's benchmarks. The system clock is out (R-8MRC4), and would count
 # what other work on a shared machine does too. Already built for GPUI's platform crates, so naming it adds no crate.
 rustix = { workspace = true, features = ["time"] }
+# A folder for dictated recordings, the one thing this crate writes to disk.
+tempfile.workspace = true
 
 # macOS's own text system (CoreText through GPUI's Mac text system), for the host-sentence tests that must see how a Mac
 # shapes isolates: the Linux engine above is not what a Mac user's text goes through, and the platform object that owns

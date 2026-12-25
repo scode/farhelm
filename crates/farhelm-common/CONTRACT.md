@@ -11,6 +11,8 @@ and the helm also dials, provisions and uninstalls the supervisor on its own mac
 supervisor's local plumbing is needed on the helm's side too. The two may not link each other outside tests (R-8F135 in
 `crates/INTERNALS.md`), so that plumbing lives here.
 
+The GUI's voice module uses the private-file helpers too, for the recordings it keeps (R-37E83).
+
 The behavior of each piece is in its module docs. The SQLite journal and sync rules are in this module's `INTERNALS.md`;
 the other rules about this code stay with the module whose policy it is, and hold wherever the code is used: the state
 directory's mode is R-55NEN in the supervisor's `CONTRACT.md`, private files follow R-2CQ24 in `CONTRACT/security.md`,

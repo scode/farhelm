@@ -496,16 +496,15 @@ remains eligible. Traffic through outbound or localhost tunnels and file downloa
 sandbox used only through them can be suspended; its tunnel listeners stay and work again after Resume (R-8K2DW).
 
 An open voice recording counts on the target host just like an upload (R-2P4J5). The desktop app tells the helm when the
-recording opens and ends. Opening the microphone, listening and waiting for a replacement input all block idle
-suspension. The full idle interval starts over when the recording ends or is cancelled. If the window disconnects from
-the helm, is displaced by a newer connection or the app quits, the recording stops counting even if the helm never got
-the end message.
+recording opens and ends. Opening the microphone and listening block idle suspension. A kept recording (R-3J7J9) does
+not. The full idle interval starts over when the recording ends or is cancelled. If the window disconnects from the
+helm, is displaced by a newer connection or the app quits, the recording stops counting even if the helm never got the
+end message.
 
-The desktop app cancels the recording after ten minutes opening a microphone (including during a live switch) or ten
-minutes paused waiting for a replacement input. This releases the hold and restarts the full idle interval (R-2P4J5).
-Once the first buffer arrives, the recording limit counts audio samples. If the stream then stops delivering buffers
-without reporting an error, the sandbox can stay awake and billing indefinitely until the recording ends or the window
-disconnects (accepted).
+The desktop app stops the recording after ten minutes opening a microphone (including during a live switch) and keeps
+earlier audio. This releases the hold and restarts the full idle interval (R-2P4J5). Once the first buffer arrives, the
+recording limit counts audio samples. If the stream then stops delivering buffers without reporting an error, the
+sandbox can stay awake and billing indefinitely until the recording ends or the window disconnects (accepted).
 
 When the helm goes away the two-minute silence limit still applies (R-G76VW). Tensorlake's disconnected fallback is 30
 minutes for session sandboxes (R-KGN2Y) and 24 hours on Usage Credits for standalone hosts (R-5NZCP, R-V9CHH), even with
@@ -519,7 +518,7 @@ test:crates/farhelm-helm/src/ui_channel_tests.rs::voice_recording_blocks_idle_un
 test:crates/farhelm-helm/src/sessions_tests.rs::a_trash_delete_on_a_slow_host_answers_at_the_bound_and_its_late_result_shows,
 test:crates/farhelm-helm/src/environment/auto_suspend.rs::late_activity_or_disabling_cancels_a_clean_listing,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_opening_times_out_in_an_inactive_window,
-test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_paused_retry_times_out,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_lost_microphone_keeps_the_audio_to_send,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_live_switch_opening_times_out, review
 
 ### R-G76VW: A leaked connection cannot keep a sandbox running

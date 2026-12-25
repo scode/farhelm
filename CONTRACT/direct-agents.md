@@ -510,9 +510,9 @@ Whether a form opens by itself is decided once, the first time its pane shows it
 again when the user comes back to the session, unless they took the form up or put it away with Escape or Minimize
 before leaving. It opens if focus is in the prompt editor, the editor holds nothing, and the user has left it alone for
 400 ms. A session the user switches to while its form already waits opens it at once if its editor is empty.
-Attachments, uploads, a voice recording, marked text, a history walk and an open command menu all count as the editor
-holding something. In every other case the form waits on the activity line with an Answer button, and nothing the user
-clears or finishes while they stay in the session opens it.
+Attachments, uploads, an open voice recording, marked text, a history walk and an open command menu all count as the
+editor holding something. A kept recording (R-3J7J9) does not. In every other case the form waits on the activity line
+with an Answer button, and nothing the user clears or finishes while they stay in the session opens it.
 
 Opening takes no focus. Until the user acts on the form, with an arrow, Tab, a click, or Enter, Space or a number once
 the guard is over, what they type, paste or drop goes to the editor and puts the form away. Digits typed within the

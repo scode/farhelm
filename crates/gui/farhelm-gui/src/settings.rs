@@ -1496,6 +1496,7 @@ impl SettingsDialog {
         cx: &mut Context<Self>,
     ) {
         if field(self).edit(value) {
+            let about = crate::voice::controller::choosing_for(cx);
             let started = drafts::save(
                 self,
                 field,
@@ -1510,7 +1511,11 @@ impl SettingsDialog {
                         && control == voice::DEVICE
                         && matches!(settled.outcome, Outcome::Done(_))
                     {
-                        crate::voice::controller::switch(dialog.voice.device.value().clone(), cx);
+                        crate::voice::controller::switch(
+                            dialog.voice.device.value().clone(),
+                            about,
+                            cx,
+                        );
                     }
                     dialog.switch_settled(section, target, &settled.outcome, cx)
                 },

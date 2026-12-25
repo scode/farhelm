@@ -1,9 +1,14 @@
 //! Microphone capture belongs to the desktop host. The GUI owns the gesture,
 //! the audio format, and the decision to turn a recording into an attachment.
 //! A device switch ends one capture and starts another within the same prompt.
+//!
+//! [`controller`] turns gestures into captures. [`recordings`] owns what was said until it's delivered or thrown away,
+//! and [`files`] is its private copy on disk. [`overlay`] draws the recording pill and the bar of a kept recording.
 
 pub(crate) mod controller;
+pub(crate) mod files;
 pub(crate) mod overlay;
+pub(crate) mod recordings;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -58,10 +63,11 @@ impl VoiceEvents {
     }
 }
 
-/// The worker must be able to report both readiness and completion without
-/// blocking on the GUI, including when the user stops immediately.
+/// The worker must be able to report readiness, audio and completion without
+/// blocking on the GUI, or losing any of it while the GUI is busy. The
+/// ten-minute limit already bounds what can pile up here.
 pub fn events(cx: &App) -> (VoiceEvents, async_channel::Receiver<VoiceEvent>) {
-    let (capture, rx) = async_channel::bounded(2);
+    let (capture, rx) = async_channel::unbounded();
     let warnings = crate::bootstrap::installed::<Recorder>(cx)
         .and_then(|slot| slot.warnings.as_ref())
         .map(|warnings| warnings.sender.clone());
@@ -72,19 +78,26 @@ pub fn events(cx: &App) -> (VoiceEvents, async_channel::Receiver<VoiceEvent>) {
 /// can fail or be stopped before that happens.
 pub enum VoiceEvent {
     Ready,
-    /// A stop during opening can return no samples. A device switch may
+    /// Audio since the last delivery, about every 100 ms while recording.
+    /// Whatever arrived this way is safe from a later failure or crash.
+    Samples(Vec<i16>),
+    /// `samples` is only what [VoiceEvent::Samples] hasn't delivered yet.
+    /// A stop during opening can return none at all. A device switch may
     /// continue from there, but an empty prompt has nothing to upload.
     Finished {
         samples: Vec<i16>,
         capped: bool,
     },
+    /// Deliver any audio still held as [VoiceEvent::Samples] first. The
+    /// message says what to do about the microphone, not what happened to
+    /// the recording, which only the GUI knows.
     Failed(String),
 }
 
 /// Dropping the handle cancels capture, including a pending permission request.
 /// Discard the receiver with it so already queued events can't reach a new prompt.
 pub trait Recording {
-    /// Ask for the samples and keep the handle alive until Finished or Failed.
+    /// Ask for the last samples and keep the handle alive until Finished or Failed.
     fn stop(&self);
 }
 
@@ -99,7 +112,7 @@ pub trait VoiceRecorder {
     /// Success means opening has started. Wait for [VoiceEvent::Ready] before
     /// telling the user to speak.
     ///
-    /// Starting again discards an unfinished capture. To keep the samples
+    /// Starting again cuts off an unfinished capture. To get its last samples
     /// across a device switch, stop and wait for [VoiceEvent::Finished]
     /// first. A channel closing without a terminal event means capture failed.
     fn start(
@@ -110,7 +123,8 @@ pub trait VoiceRecorder {
         events: VoiceEvents,
     ) -> Result<Box<dyn Recording>, String>;
 
-    /// Cancel without waiting for audio teardown. GPUI may exit without
+    /// Stop without waiting for audio teardown. What was already delivered is
+    /// saved, and the next start offers it. GPUI may exit without
     /// dropping the recording handle and gives all quit handlers 200 ms total.
     fn quit(&self);
 }

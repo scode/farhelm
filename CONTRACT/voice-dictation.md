@@ -1,6 +1,6 @@
 +++
 kind = "area"
-scope = "Voice prompts on macOS, hold or tap to talk, microphone choice and readiness, cancellation, WAV upload and safe submission"
+scope = "Voice prompts on macOS, hold or tap to talk, microphone choice and readiness, cancellation, kept recordings, WAV upload and safe submission"
 +++
 
 # Voice dictation
@@ -20,9 +20,9 @@ connection for dictation.
 - R-AM5N4: Rebind in Settings to a side-specific modifier, modifier chord or F5–F12, excluding fixed shortcuts. Escape
   cancels rebinding without closing Settings. Keyboard shortcuts shows the current binding on macOS.
 - R-PPJJJ: Choose the system default or pin a microphone from the recording pill, session bar or Settings. Switching
-  works live. Report a missing input without falling back. After a failed switch keep earlier segments for an explicit
-  hands-free retry until cancellation, including loss of window activation. If a pause or an attempt to open a
-  replacement lasts ten minutes, discard the saved audio with an error (R-2P4J5).
+  works live. Report a missing input without falling back. When a microphone fails, disconnects or can't be replaced,
+  keep what was recorded (R-3J7J9). Choosing a microphone then continues it hands-free. An attempt to open one ends
+  after ten minutes with an error and keeps earlier audio (R-2P4J5).
 - R-CTAZT: You can edit or reset the preamble. The configuration bundle carries the shortcut and preamble and leaves the
   microphone choice local. Apply the same validation on import, including the 2,000-character ASCII allowlist.
 - R-EF4P7: Only the first real audio buffer turns amber Opening microphone into green Listening. Show the live level and
@@ -30,18 +30,23 @@ connection for dictation.
   to record, show and expose to assistive technology that pressing another key cancels the recording. Show this hint
   only during that hold. Follow the placement, controls and motion limits below, including reduced motion.
 - R-2P4J5: An open recording prevents idle auto-suspend. If the host suspends, discard the recording and say why. Cancel
-  discards it too, as does plain Escape after keyboard capture, focus-taking layers and the half-second guard (also
-  cancel any sidebar drag or Shift sweep). Losing the target, UI reset, displacement and quit discard it, as does window
-  deactivation during a hold or while waiting to retry an input. After ten minutes opening any microphone (including a
-  live switch) or paused waiting for a replacement, discard all segments, release the hold (R-AM9XZ) and show a
-  persistent, actionable error even in an inactive window. Warn if macOS cannot confirm the mic stopped.
+  discards it too, as does plain Escape while recording, after keyboard capture, focus-taking layers and the half-second
+  guard (also cancel any sidebar drag or Shift sweep). Losing the target, UI reset and displacement discard an open
+  recording, as does window deactivation during a hold. A failed microphone, quit and ten minutes opening any microphone
+  (including a live switch) close the microphone, release the hold (R-AM9XZ) and keep what was recorded (R-3J7J9). The
+  ten-minute limit also shows a persistent, actionable error even in an inactive window. Warn if macOS cannot confirm
+  the mic stopped.
+- R-3J7J9: A recording kept after it stopped stays, across switching, quitting and crashes, until it is sent or the user
+  discards it. Continue reopens it, so whatever discards an open recording discards the earlier part too (R-2P4J5). Its
+  session shows why it stopped, its length, Send, Continue and Discard. A kept recording is never sent unasked; one that
+  is recording again still sends itself at ten minutes (R-MC1DX). It is saved privately on this computer until then.
 - R-MC1DX: Send closes the microphone and uploads an in-memory WAV as a session attachment. At ten minutes of audio send
   automatically and tell the user. Never upload empty audio.
 - R-D30DP: Type nothing for a reported Waiting status at delivery or after a switch, detach or inert state. Show the
-  uploaded path or report the interruption. Otherwise paste the preamble and shell-safe path into the original live
-  terminal. Skip Enter for unknown status, or if from when Send stops capture (or automatic send hands off) through
-  upload any terminal input arrives, a focus-taking layer is open at any point, or marked text is present at either end
-  or when the audio is handed over for upload. A missed permission prompt can still receive Enter.
+  uploaded path or report the interruption. Otherwise paste the preamble and shell-safe path into the live terminal it
+  was sent to. Skip Enter for unknown status, or if from Send (or the automatic send's handoff) through upload any
+  terminal input arrives, a focus-taking layer is open at any point, or marked text is present at either end or when the
+  audio is handed over for upload. A missed permission prompt can still receive Enter.
 - R-27FD6: For a directly integrated agent, check the attachment limit before recording. Preserve drafts and IME
   composition. Attach the WAV as a removable chip. Insert the preamble literally even for a later Enter, except during
   composition (explain the omission). Auto-send only into an otherwise empty draft on the same visible live surface with
@@ -102,20 +107,19 @@ The recording pill's device chip, the compact button in the session details bar 
 during capture switches microphones without restarting the app. Omit the resting button on Linux.
 
 If the pinned device is missing or disconnects, report it in the recording pill and offer System Default and the other
-connected microphones right there. Never substitute another input silently. If opening a replacement device fails, keep
-the earlier completed segments and show that recording is paused. Only an explicit input choice can resume that prompt
-hands-free. Escape, losing window activation or losing the target discards the saved segments while paused. The pause
-and each attempt to open a replacement have separate ten-minute limits. If either expires, discard the saved segments
-and report the error (R-2P4J5). A switch that times out never starts another pause.
+connected microphones right there. Never substitute another input silently. If the microphone fails while recording, or
+opening a replacement fails, keep everything recorded until then and show it as a kept recording (R-3J7J9). Only
+choosing a microphone or pressing Continue resumes it, hands-free. Each attempt to open a microphone has a ten-minute
+limit. If it expires, keep the earlier audio and report the error (R-2P4J5).
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_switch_keeps_the_audio_and_the_limit,
 test:crates/gui/farhelm-gui/src/settings/voice_tests.rs::opening_the_list_refreshes_inputs_and_a_refusal_restores_the_pin,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_switches_the_live_microphone_after_save,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_settings_switches_the_live_microphone_after_save,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_failed_switch_waits_for_a_device_before_resuming,
-test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_paused_retry_times_out,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_lost_microphone_keeps_the_audio_to_send,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_live_switch_opening_times_out,
-test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_paused_audio_is_discarded_on_escape_blur_or_switch, review
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_continue_adds_to_a_kept_recording, review
 
 ### R-CTAZT: What goes with the audio
 
@@ -147,46 +151,85 @@ hint when needed.
 In a terminal, pulse an inset amber glow inside any host frame, then show steady green. Float the interactive pill at
 bottom center inside the pane, below dialogs, menus and link disclosures. Neither the grid nor the PTY changes size. In
 a directly integrated agent show the status above the composer in normal flow. Show the input, elapsed seconds and RMS
-level, plus Send and Cancel in hands-free mode. Use the shared one-second clock for elapsed time. Animate only in active
-windows, at most ten times a second, and stay static under reduced motion.
+level, plus Send and Cancel in hands-free mode. A kept recording takes the same place with its own controls (R-3J7J9),
+without taking focus. Use the shared one-second clock for elapsed time. Animate only in active windows, at most ten
+times a second, and stay static under reduced motion.
 
 enforced_by: check:scripts/test-install-sh.sh,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_hint_follows_the_hold,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_waits_for_ready_and_keeps_the_mic_after_refusal,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hold_waits_for_pcm_then_hands_off_one_wav, review
 
-### R-2P4J5: Discarding a recording
+### R-2P4J5: Stopping, keeping and discarding
 
-Cancel or plain Escape discards the recording without uploading. This includes waiting for a replacement input after a
-failed switch (R-PPJJJ). Close the microphone if open. Armed keyboard capture, open focus-taking layers and the
-half-second Escape guard take precedence (R-ZTWH0, R-Y35VV, R-REG31). When Escape discards a recording, it also cancels
-any sidebar drag or Shift sweep. Switching sessions or tabs, closing the target tab, UI-session reset, displacement and
-Quit all cancel immediately. Losing window activation during a hold cancels too, since the release might go to another
-window. Late permission or audio callbacks cannot revive a cancelled capture or affect a later one. If macOS cannot
+Cancel, or plain Escape while recording, discards the recording without uploading and closes the microphone. For a
+continued recording that includes what was kept before. Discard throws away a kept one (R-3J7J9). Armed keyboard
+capture, open focus-taking layers and the half-second Escape guard take precedence (R-ZTWH0, R-Y35VV, R-REG31). When
+Escape discards a recording, it also cancels any sidebar drag or Shift sweep. While a recording is open, switching
+sessions or tabs, closing the target tab, UI-session reset and displacement all cancel it immediately. Losing window
+activation during a hold cancels too, since the release might go to another window. None of these touches a recording
+that is already kept.
+
+When the microphone fails or Farhelm quits, close the microphone and keep what was recorded. R-3J7J9 says what a quit
+can cost. Late permission or audio callbacks cannot revive a cancelled capture or affect a later one. If macOS cannot
 confirm that the microphone stopped, warn the user even after cancellation.
 
 Each attempt to open a microphone, including a live switch, has ten minutes to get the first nonempty buffer. Time spent
-waiting for macOS permission counts. Each pause waiting for a replacement input after a microphone error gets its own
-ten minutes. If either wait times out, cancel immediately, discard all earlier segments and release the hold (R-AM9XZ).
-Leave a window notice explaining what timed out and how to try again, even if the window was inactive. Neither wait uses
-up any of the ten minutes of audio (R-MC1DX).
+waiting for macOS permission counts. If it times out, stop immediately, keep the earlier audio and release the hold
+(R-AM9XZ). Leave a window notice explaining what timed out and how to try again, even if the window was inactive. The
+wait uses up none of the ten minutes of audio (R-MC1DX).
 
-The desktop app tells the helm to keep the target's sandbox awake while opening the microphone, listening or waiting for
-a replacement input. Ending or cancelling the recording, disconnecting from the helm or quitting releases the hold and
-restarts the full idle interval (R-AM9XZ). This only prevents idle auto-suspend. If the target host suspends during
-recording, including by the user's own Suspend or outside Farhelm, stop immediately and show a notice saying the
-recording was discarded because the host was suspended.
+The desktop app tells the helm to keep the target's sandbox awake while opening the microphone or listening. Ending,
+keeping or cancelling the recording, disconnecting from the helm or quitting releases the hold and restarts the full
+idle interval (R-AM9XZ). This only prevents idle auto-suspend. If the target host suspends during recording, including
+by the user's own Suspend or outside Farhelm, stop immediately and show a notice saying the recording was discarded
+because the host was suspended.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_after_the_open_menu,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::voice_recording_blocks_idle_until_stop_or_disconnect,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_escape_cancels_a_sidebar_sweep_and_recording,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancellation_drops_pending_streams,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_opening_times_out_in_an_inactive_window,
-test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_paused_retry_times_out,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_lost_microphone_keeps_the_audio_to_send,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_live_switch_opening_times_out,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_listening_outlasts_the_opening_deadline,
 test:crates/gui/farhelm-gui/src/voice/tests.rs::shutdown_warning_outlives_cancelled_capture,
 test:crates/gui/farhelm-gui/src/bootstrap.rs::quit_stops_recording_before_host_cleanup, review
+
+### R-3J7J9: Keeping a recording
+
+A microphone that fails, disconnects or doesn't open in time leaves a kept recording if anything was heard before
+(R-PPJJJ, R-2P4J5). So does quitting or a crash while recording. The next start offers it and sends nothing by itself.
+
+Show it on its session's main surface where the recording status goes (R-EF4P7), without taking focus. Say why it was
+kept, how long it is and that it is saved on this computer. Offer Discard, a microphone choice, Continue and Send. Only
+Discard deletes it. Escape leaves it alone, since the user is not dictating (R-Y35VV). A session can have several. Show
+the oldest first, with how many there are. A new dictation starts another one.
+
+Once Continue or a microphone choice reopens it, it is an open recording again, and what discards one (R-2P4J5) discards
+all of it. While a card stands in for the session's surface, or once the session is deleted, nothing shows a kept
+recording (known gap).
+
+Send and Continue need a running agent on a connected host. Until then disable them and say what to do. Continue adds to
+the same recording within its ten minutes. Choosing a microphone continues it too, but only if a microphone problem
+stopped it (R-PPJJJ). Otherwise only Continue opens a microphone. At the limit there is nothing left to add, so offer
+neither Continue nor the microphone choice.
+
+Keep the copy private to the user, without an expiry or a total limit. An automatic limit would throw speech away.
+Quitting or a crash may lose about the last second, and a power loss more (accepted). If the disk can't take the
+recording, go on in memory and say that quitting loses it. Uninstall keeps recordings with other user data (R-S2GM6). A
+settings export never includes them (R-GTD84).
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_lost_microphone_keeps_the_audio_to_send,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_continue_adds_to_a_kept_recording,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_discarding_deletes_the_recording_from_disk,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_new_dictation_leaves_a_kept_recording_alone,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_a_press_on_one_recordings_bar_spares_the_next,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_kept_audio_waits_without_a_limit,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_kept_buttons_wait_for_the_connection,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_start_offers_what_a_crash_cut_off,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_form_opens_beside_a_kept_recording,
+test:crates/gui/farhelm-gui/src/voice/tests.rs::a_refused_write_keeps_the_recording_in_memory, review
 
 ### R-MC1DX: From microphone to attachment
 
@@ -209,9 +252,9 @@ Otherwise paste the preamble, a space, the shell-safe host path and a trailing s
 bracketed when enabled. If the status is unknown, stop there. Follow the paste with Enter (`\r`) only if the status is
 known, and from when Send stops capture (including draining the final audio buffer, or from handoff on the ten-minute
 automatic send) through upload completion, no terminal input arrived, no focus-taking layer was open or opened and no
-marked text was present at either end or when the audio was handed over for upload. If the microphone fails after Send
-and the user resumes the saved recording (R-PPJJJ), only the next Send counts, or the handoff if it reaches the
-ten-minute limit.
+marked text was present at either end or when the audio was handed over for upload. Send on a kept recording (R-3J7J9)
+starts the same checks. If the microphone fails after Send, nothing is sent and the recording is kept. Only the next
+Send counts, or the handoff if a continued recording reaches the ten-minute limit.
 
 Status detection is heuristic (R-4MQ7F). After a supervisor restart the helm keeps the last known status, if any, while
 the supervisor reports unknown (R-PR742). An agent last seen idle can still get Enter during that interval. If Farhelm

@@ -279,6 +279,8 @@ pub unsafe fn run() -> anyhow::Result<()> {
         // The platform's status-sound player (`sound`): AppKit on a Mac, PipeWire's `pw-play` on Linux.
         player: sound::player(),
         recorder: voice::recorder(),
+        // Beside the app's other private state, so uninstalling leaves it like the rest. The GUI creates it.
+        voice_recordings: Some(desktop.state_dir().join("voice-recordings")),
         // The C library's local time zone (`time_zone`), which every clock time the window shows is written in.
         time_zone: time_zone::platform(),
     });

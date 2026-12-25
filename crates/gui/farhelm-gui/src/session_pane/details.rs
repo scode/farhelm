@@ -437,7 +437,7 @@ pub(crate) fn bar(details: Details, copies: &Copies, pulse: u64, cx: &App) -> Di
         )
         .child(copy_fields(details.directory, details.command, copies))
         .when(cfg!(target_os = "macos"), |row| {
-            row.child(crate::voice::overlay::Picker(None))
+            row.child(crate::voice::overlay::Picker::Details)
         });
     div()
         .relative()

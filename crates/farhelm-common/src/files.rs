@@ -41,7 +41,11 @@
 //!
 //! **Best-effort atomic** ([`overwrite_private_file_sync`]). Write a fresh 0600
 //! temp file, `fsync` it, `rename` it over the destination; no fsync of
-//! the parent directory. One file class: the Running record
+//! the parent directory. Launch profiles and persistent agent hooks use
+//! it, and so does the description beside each dictated recording
+//! (`farhelm_gui`'s `voice::files`): a power loss may cost dictated
+//! speech, and the description that was there before is still a valid
+//! one. The Running record uses it too
 //! (`farhelm_supervisor::app_bundle::publish_running_record`). Losing a
 //! Running-record update to a power loss is acceptable: the supervisor
 //! that wrote it died with the machine, and the next one to serve rewrites
@@ -539,8 +543,9 @@ pub fn write_private_file_sync(path: &Path, bytes: &[u8], seam: &dyn FaultSeam) 
 /// constructed INSIDE the closure so only that trivially-`Send`
 /// zero-sized type, not a `dyn FaultSeam`, crosses the thread boundary
 /// (see [`FaultSeam`]'s own docs on why it need not be `Send + Sync`).
-/// The best-effort tier has no async twin: its one writer, the Running
-/// record (`farhelm_supervisor::app_bundle`), wraps it in `spawn_blocking` itself.
+/// The best-effort tier has no async twin: the Running record's writer
+/// (`farhelm_supervisor::app_bundle`) wraps it in `spawn_blocking` itself, and
+/// the GUI's voice module calls it from the background executor.
 pub async fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let path = path.to_path_buf();
     let bytes = bytes.to_vec();
