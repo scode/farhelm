@@ -1693,11 +1693,6 @@ consequences.
   `SettingsDialog::configuration_replaced` leaves stale switch/radio and `idle_auto_suspend` (`#5840`) refusals and
   lacks a generation guard for in-flight spare/trust/hook reads.
 
-- [`trailing-config-update-clears-deferred-effort-unknown.md`](trailing-config-update-clears-deferred-effort-unknown.md)
-  — `reported_config_options` during startup (both async `config_option_update` and `#5860`'s mandatory Guarded
-  `session/set_config_option` reply, plus Guarded `/clear` omitting `configOptions`) clears `unknown` on deferred effort
-  before the model change answers, letting effort be skipped (`R-A6JEC`).
-
 - [`trailing-custom-agent-discard-while-busy.md`](trailing-custom-agent-discard-while-busy.md) — Custom agent footer
   Discard runs restore() while a save or delete is in flight.
 
@@ -1892,10 +1887,6 @@ consequences.
   `line.strip() == ""` and checks `text[plan.end():]` without `.strip()`, rejecting a valid `Plan:` assignment followed
   by a whitespace-only indented line.
 
-- [`trailing-clear-bare-model-skips-effort.md`](trailing-clear-bare-model-skips-effort.md) — `next_startup_step`
-  (`direct_agent/acp.rs:2159`) gates `*unknown = true` on `Phase::Configuring` only, so `/clear` skips re-applying a
-  carried effort after a bare `{}` model-switch reply.
-
 - [`trailing-acp-drift-outer-timeout-preempts-inner.md`](trailing-acp-drift-outer-timeout-preempts-inner.md) —
   Maintainer drift test: outer `START_LIMIT` timeout in `drift/acp_base.rs:346-371` preempts inner `START_LIMIT` viewer
   waits, discarding startup diagnostics and `COULD NOT RUN` refusal classification.
@@ -1961,10 +1952,6 @@ consequences.
 - [`trailing-direct-agent-clear-allows-voice-autosubmit.md`](trailing-direct-agent-clear-allows-voice-autosubmit.md) —
   `DirectAgentView` `/clear` (`direct_agent/view.rs:4238-4269,4488-4559`) empties the editor without bumping
   `voice_generation`, letting pre-`/clear` voice uploads auto-submit into the new conversation or cleared queue.
-
-- [`trailing-acp-bare-mode-reply-omits-warning.md`](trailing-acp-bare-mode-reply-omits-warning.md) — `None if is_mode`
-  in `Call::SetConfig` (`direct_agent/acp.rs:3421`) emits no warning when a user mode switch gets a bare `{}` reply
-  omitting `configOptions` (`R-A6JEC`, `R-0GZCQ`).
 
 - [`trailing-acp-drift-test-requires-deprecated-modes.md`](trailing-acp-drift-test-requires-deprecated-modes.md) —
   Maintainer drift test: `Wire::record` (`crates/farhelm/tests/e2e/real_agent_capture/drift/acp_base.rs:119`) still

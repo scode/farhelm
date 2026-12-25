@@ -68347,3 +68347,79 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `wpxvonlo`, bookmark
   `plan/direct-approvals-show-the-action/02-refuse-wrong-opening`,
   [#6249](https://github.com/scode/farhelm/pull/6249/changes).
+
+## trailing-config-update-clears-deferred-effort-unknown.md
+
+- Outcome: `fix code`
+- Assessment: You start a chat session with a chosen model and reasoning effort, or clear the conversation. If the agent
+  resets the effort when the model changes and does not say so, Farhelm assumes the effort is still set and does not
+  send it. The session then runs at another effort than you picked, without a warning. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. A launch queues its effort behind the model step, marked uncertain
+  so that it is sent even if it looks current (direct_agent/acp.rs:2308-2331). Any settings report clears that mark on
+  every queued setting (acp.rs:2729-2733). In a Guarded launch the permission-mode step is answered first, and that
+  answer clears the mark. The plain model step sent next (acp.rs:2533-2535) does not set it again; only the branch for a
+  saved or carried model does (acp.rs:2563-2569). If the model's answer is then a bare success, an effort that looked
+  current is skipped. A settings update arriving between the model request and its answer does the same. The test
+  a_launch_effort_is_chosen_after_its_model (acp/tests.rs:9322) covers only a launch with no mode step or report in
+  between. Not verified: Needs an agent that answers a model change without listing its settings.
+  efforts/direct-agent-experience.md (review of antigravity-acp-mode-config) records that Antigravity 1.6.1 returns the
+  full list, so today's agent should not trigger it. Not run. Bucket: `other`. `other` is right.
+- Decision: One question settled 14 findings: "Should Restart always bring back the right conversation with the right
+  settings, or say why it can't?" The maintainer chose "Fix all" on 2026-12-24: Restart resumes a conversation it once
+  saw. If it has to start fresh, it says so and names the conversation it dropped. A read that fails once is tried
+  again. This covers Grok, Pi and OMP too. For this finding that means `fix code`. In their feedback on the council's
+  opinion, which doesn't change the scope, they added: "I will say that the only caveat is if certain rare cases here
+  require extreme complexity, that would be a reason to decide otherwise."
+- Completion criteria: Mark the waiting effort uncertain whenever a model step is sent, and keep it so until the model's
+  own answer lists the settings. Fix together with trailing-clear-bare-model-skips-effort.md. About 50 lines, tests
+  included. Fix these together. (With `trailing-clear-bare-model-skips-effort.md`.)
+- Execution: Fixed as decided. Change `tonrwmsm`, bookmark `plan/direct-approvals-show-the-action/03-setting-answers`,
+  [#6250](https://github.com/scode/farhelm/pull/6250/changes).
+
+## trailing-clear-bare-model-skips-effort.md
+
+- Outcome: `fix spec+code`
+- Assessment: You clear a chat conversation and Farhelm sets your model again in the new one. If the agent resets the
+  reasoning effort with the model and does not say so, Farhelm assumes the effort is unchanged and does not set it. The
+  new conversation then runs at another effort than before, without a warning. Confirmed. Checked on main (`230cbcdb1`)
+  by reading the code, not reproduced. The uncertainty mark on the waiting effort is set again only while the session
+  starts, not during a clear (direct_agent/acp.rs:2563). During a clear an effort that looks current is therefore
+  skipped (acp.rs:2554, 2560) even when the model's answer listed no settings. The code follows R-A6JEC's text for a
+  clear, which differs from its text for a launch without giving a reason, so this is a gap in the rule as much as in
+  the code. Not verified: Needs an agent that answers a model change without listing its settings. Antigravity 1.6.1 was
+  recorded returning the full list (efforts/direct-agent-experience.md). Bucket: `other`. `other` is right.
+- Decision: One question settled 14 findings: "Should Restart always bring back the right conversation with the right
+  settings, or say why it can't?" The maintainer chose "Fix all" on 2026-12-24: Restart resumes a conversation it once
+  saw. If it has to start fresh, it says so and names the conversation it dropped. A read that fails once is tried
+  again. This covers Grok, Pi and OMP too. For this finding that means `fix spec+code`. In their feedback on the
+  council's opinion, which doesn't change the scope, they added: "I will say that the only caveat is if certain rare
+  cases here require extreme complexity, that would be a reason to decide otherwise." Rules to change: R-A6JEC.
+- Completion criteria: Apply the launch behavior during a clear too: after sending the model, send the effort unless the
+  model's answer lists the settings. One change with trailing-config-update-clears-deferred-effort-unknown.md. About 35
+  lines, tests included. The rule states the behavior. Fix these together. (With
+  `trailing-config-update-clears-deferred-effort-unknown.md`.)
+- Execution: Fixed as decided. Change `tonrwmsm`, bookmark `plan/direct-approvals-show-the-action/03-setting-answers`,
+  [#6250](https://github.com/scode/farhelm/pull/6250/changes).
+
+## trailing-acp-bare-mode-reply-omits-warning.md
+
+- Outcome: `fix code`
+- Assessment: You switch the agent's permission mode in a chat session. If the agent only answers "done" without saying
+  which mode is active, Farhelm keeps showing the old mode and says nothing, so you cannot tell whether the switch
+  worked. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. For a mode change answered with
+  no settings list, the code only handles switches to a mode that stops asking (direct_agent/acp.rs:3808-3816); any
+  other switch leaves the shown mode as it was and gives no warning. An answer that lists the mode without its current
+  value does warn (missing_mode_warning, acp.rs:2423). The test bare_user_mode_replies_do_not_guess_other_switches
+  (acp/tests.rs:1853) checks that the mode stays, but not whether a warning appears. Not verified: Antigravity 1.6.1 was
+  recorded returning full settings in these answers (efforts/direct-agent-experience.md), so today's agent should not
+  trigger it. Bucket: `other`. `other` is right; the mode shown is the last one confirmed.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Show the existing "didn't confirm which mode is active" warning in this case too. About 20 lines,
+  tests included.
+- Execution: Fixed as decided. Change `tonrwmsm`, bookmark `plan/direct-approvals-show-the-action/03-setting-answers`,
+  [#6250](https://github.com/scode/farhelm/pull/6250/changes).
