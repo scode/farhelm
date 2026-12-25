@@ -16,8 +16,9 @@
 //!   the keyboard, a dialog or a menu with focus, it does nothing (R-SNQ66: "visible dialogs other than the launcher
 //!   keep the keyboard"); a list that never takes focus, as the launcher's Host and Folder lists, does not stop it,
 //!   which is the old app's rule too (its shortcuts yielded only to a modal dialog). And on the page, while the
-//!   launcher is busy (a quick launch being prepared, a launch pending, a New form waiting for the user, a host change
-//!   in flight), it is taken and changes nothing.
+//!   launcher is busy (a quick launch being prepared, a launch pending, a host change in flight), it is taken and
+//!   changes nothing; and while a New form waits for the user, the press brings that form back with its draft and error
+//!   and applies nothing (R-G2CDR), since the user may have dismissed the only notice that says it waits.
 //! - **Resolving.** Each reference becomes the template the store holds under that name now. On the page, a ⚡ or number
 //!   key with nothing usable bound opens Templates with its hint, and a name the store no longer has opens New with a
 //!   refusal saying so; in the launcher both are refusals shown there, and nothing opens. While the helm reports its
@@ -134,7 +135,7 @@ pub fn dispatch(origin: Origin, references: &[Reference], window: &mut Window, c
 /// [`Refusal::launcher_sentence`] (R-Y78T9: "A missing mark or failed read shows its refusal where `tl:` does, without
 /// opening Templates"); on the page, Templates with the binding hint when [`Refusal::hint`] names one, otherwise New
 /// on its prefill with "Not launched." and [`Refusal::sentence`]. Call it from the press's handler. Nothing happens
-/// where [`dispatch`] would do nothing.
+/// where [`dispatch`] would do nothing, and a New form waiting for the user comes back in place of the refusal.
 pub(super) fn refused(refusal: &Refusal, window: &mut Window, cx: &mut App) {
     if let Some(launcher) = entry::open_launcher(window, cx) {
         if launcher.read(cx).save_panel_open() {
@@ -305,8 +306,8 @@ fn apply_in_launcher(
 /// not apply says why in [`apply::apply`]'s words alone, changing nothing.
 ///
 /// Like [`dispatch`] it does nothing while a dialog or menu holds the keyboard or the launcher is busy (a launch
-/// pending, a quick launch being prepared, a New form waiting for the user, a host change in flight); so the switcher
-/// closes itself first and calls this from the handler of the user's pick.
+/// pending, a quick launch being prepared, a host change in flight), so the switcher closes itself first and calls this
+/// from the handler of the user's pick; and a New form waiting for the user comes back without the template.
 pub fn pick_from_switcher(name: &str, window: &mut Window, cx: &mut App) {
     if !on_page(window, cx) {
         return;
@@ -321,8 +322,8 @@ pub fn pick_from_switcher(name: &str, window: &mut Window, cx: &mut App) {
             return;
         }
     };
-    // `on_page` above is all that keeps a pick off a New form waiting for the user: `open_with` would bring that one
-    // back instead of opening this draft.
+    // `on_page` above is all that keeps the template off a New form waiting for the user: `open_with` would bring that
+    // one back instead of opening this draft, and the template would then be applied to it.
     if !entry::open_with(draft, None, window, cx) {
         return;
     }
@@ -400,12 +401,13 @@ const LAUNCHER_REFUSAL: &str = "launcher-shortcut-refusal";
 // ---- The page --------------------------------------------------------------------------------------------------------
 
 /// Whether a quick launch pressed now may act on the page: a UI session is connected, no dialog or menu keeps the
-/// keyboard, and the launcher is free ([`entry::quick_launch_available`]). A refused press is still taken by its
-/// handler; it only changes nothing.
-fn on_page(window: &Window, cx: &mut App) -> bool {
+/// keyboard, and the launcher is free. Asking also answers the one press that is refused with something to show: a New
+/// form waiting for the user comes back here ([`entry::quick_launch_or_waiting_new`]), so ask only from the handler of
+/// the press, and do nothing on `false`. Any other refused press is still taken by its handler and changes nothing.
+fn on_page(window: &mut Window, cx: &mut App) -> bool {
     session::current_store(cx).is_some()
         && !layers::focus_layer_open(window, cx)
-        && entry::quick_launch_available(cx)
+        && entry::quick_launch_or_waiting_new(window, cx)
 }
 
 /// The page's half of [`dispatch`]: resolve, then prepare New's prefill out of sight, apply once the catalog is read,

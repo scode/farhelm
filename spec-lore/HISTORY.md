@@ -48,6 +48,14 @@ where a later entry describes one of those decisions at more length, it repeats 
   and a launch on such a sandbox stays refused. Farhelm may use the saved Tensorlake API key to check its status while
   it is listed. The maintainer accepted that a sandbox suspended later in the same app run, after a setup that failed
   for another reason, is not noticed by itself.
+- 2026-12-24 (R-G2CDR, R-QAPWR, R-Y78T9, R-2F5EB, R-NJ651, R-5Q8F9): the maintainer decided that whatever was dropped or
+  refused is reported where the user acted, or in the notifications if they have moved on. So a quick launch, sequence
+  prefix or Cmd+J held back by a New form waiting for the user brings that form back. Before, it did nothing, and once
+  the form's notice was dismissed nothing on screen said why. This adds a case to the other R-G2CDR decision of that
+  date, by which a waiting form comes back only for the same action on the same session. That Dismiss keeps the form,
+  that template and Quick launch row picks in the quick switcher bring it back too, and that no template is applied were
+  the plan's choices. Source: triage outcome `dismissed-launch-notice-blocks-quick-launch.md`, plan
+  `launch-answers-tell-the-truth`.
 - 2026-12-24 (R-QHP63, R-Q8HQG, R-EZ7S8): the maintainer decided that whatever was dropped or refused is reported where
   the user acted, or in the notifications if they have moved on. So a launch that Farhelm drops while it waits for its
   checkout folder always says why. Before, only one that had just woken its host did, and only when the lookup failed.

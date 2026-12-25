@@ -314,6 +314,23 @@ fn the_chord_does_nothing_during_a_hidden_preparation(cx: &mut TestAppContext) {
     assert_eq!(launched(&mut main), "deploy-cmd", "the launch went ahead");
 }
 
+/// While a refused New form waits for the user, every pick in the list would only bring that form back, so the list
+/// stays closed (R-BSNBS). The chord did nothing then, even once the only notice that says why was dismissed (R-G2CDR).
+/// Specified: with the notice dismissed the chord opens no list and brings the form back with its draft and error; once
+/// that is closed, the chord opens the list.
+#[gpui::test]
+fn the_chord_brings_back_a_waiting_new_form(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, fleet());
+    crate::launcher::entry_tests::a_new_form_waits(&mut main.helm, main.cx);
+    click(main.cx, "notice-dismiss-LaunchNotStarted");
+    keys(main.cx, CHORD);
+    assert!(!switcher_drawn(main.cx), "no list");
+    crate::launcher::entry_tests::assert_new_form_is_back(main.cx);
+    keys(main.cx, "escape");
+    main.session_reads();
+    main.open_list();
+}
+
 // ---- Choosing and starting -----------------------------------------------------------------------------------------
 
 /// The old spec's first case: "The row shown as selected must be the one Enter starts, even when another saved name is

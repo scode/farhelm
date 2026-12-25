@@ -734,26 +734,73 @@ fn clone_brings_back_a_refused_launch_waiting_behind_its_notice(cx: &mut TestApp
     assert_eq!((draft(cx).mode, shown_refusal(cx)), (of("e"), None));
 }
 
-/// A New form that waits for the user comes back through New and through nothing else (R-G2CDR). A quick launch cannot
-/// show it, so quick launches wait until the user has seen it, whether or not they dismissed its notice (R-BSNBS).
-/// Specified: with a refused New waiting, Replace with of a opens a's form; Escape and Dismiss later, quick launches are
-/// still unavailable; New then brings the refused form back, and quick launches are available again.
-#[gpui::test]
-fn a_waiting_new_form_comes_back_only_through_new(cx: &mut TestAppContext) {
-    let (mut helm, cx) = window_with(cx, Some("a"));
+/// Open New, launch it and have the helm refuse it with "host1 is not connected" after the user moved on, so that a New
+/// form waits for them behind its notice. Its command is `true`, for a test to see that its draft is untouched.
+pub(crate) fn a_new_form_waits(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
     assert!(new(cx));
     super::folder_default_tests::edit_draft(cx, |draft| {
         draft.choose_tab(Tab::Command);
         draft.edit_command("true".into());
         draft.choose_command_yolo(false);
     });
-    refused_behind_notice(&mut helm, cx, "host9 is not connected");
+    refused_behind_notice(helm, cx, "host1 is not connected");
+}
+
+/// Assert that the form [`a_new_form_waits`] left has come back as it was: its command, its error, no notice, and no
+/// line of its own from a template.
+pub(crate) fn assert_new_form_is_back(cx: &mut VisualTestContext) {
+    let draft = draft(cx);
+    assert_eq!(
+        (draft.mode, draft.command.command),
+        (Mode::New, "true".into())
+    );
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some("Not launched. host1 is not connected")
+    );
+    for line in ["launcher-banner", "launcher-note"] {
+        assert_eq!(test_support::label(cx, line), None, "a template's line");
+    }
+    assert!(!notice_posted(cx), "the notice has nothing left to offer");
+}
+
+/// A host change makes New unavailable (R-0762X), and a held-back quick launch, which stands in for New, must not get
+/// past that (R-G2CDR). Specified: with a refused New waiting and a host probe in flight, a press brings nothing back.
+#[gpui::test]
+fn a_host_change_keeps_a_waiting_new_form_from_a_quick_launch(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, None);
+    a_new_form_waits(&mut helm, cx);
+    start_host_change(cx, HostChange::Probe);
+    assert!(
+        !cx.update(|_, cx| new_available(cx)),
+        "the premise: a change"
+    );
+    assert!(!cx.update(super::entry::bring_back_waiting_new) && !any_open(cx));
+}
+
+/// A New form that waits for the user is not another action's (R-G2CDR), and it holds quick launches back until the
+/// user has seen it, whether or not they dismissed its notice (R-BSNBS). That a held-back quick launch brings it back is
+/// tested with each of them, in `templates::dispatch_tests` first. Specified: with a refused New waiting, Replace with
+/// of a opens a's form, and while its launch is out a held-back quick launch brings nothing back; Escape and Dismiss
+/// later, quick launches are still unavailable; New then brings the refused form back, and they are available again.
+#[gpui::test]
+fn a_waiting_new_form_holds_quick_launches_until_it_is_back(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    a_new_form_waits(&mut helm, cx);
     let quick = |cx: &mut VisualTestContext| cx.update(|_, cx| quick_launch_available(cx));
 
     assert!(cx.update(|window, cx| open_replace_with("a", window, cx)));
     settle(cx);
     assert_eq!(draft(cx).mode, Mode::ReplaceWith { source: "a".into() });
     assert_eq!(shown_refusal(cx), None);
+    let replace = super::replace_with_tests::pressed(&mut helm, cx);
+    assert!(
+        !cx.update(super::entry::bring_back_waiting_new) && !any_open(cx),
+        "a press does nothing while a launch is out"
+    );
+    helm.reply(replace.id, 409, Some(json!("a is busy")));
+    settle(cx);
+    assert!(any_open(cx), "the premise: that launch came back");
     test_support::keys(cx, "escape");
     test_support::click(cx, "notice-dismiss-LaunchNotStarted");
     assert!(
@@ -763,11 +810,7 @@ fn a_waiting_new_form_comes_back_only_through_new(cx: &mut TestAppContext) {
     assert!(!quick(cx), "a quick launch would go past the unseen form");
 
     assert!(new(cx));
-    assert_eq!(draft(cx).mode, Mode::New);
-    assert_eq!(
-        shown_refusal(cx).as_deref(),
-        Some("Not launched. host9 is not connected")
-    );
+    assert_new_form_is_back(cx);
     assert!(quick(cx));
 }
 

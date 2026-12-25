@@ -13,7 +13,8 @@ in the root parts `templates` and `templates-quick-launch`.
 - R-8WRYM: Direct shortcuts read the mark, number keys and templates from the helm-pushed store at the press; that store
   is the fresh read R-NRZS2 asks for.
 - R-QC80N: On the page a template press acts only while no dialog or menu holds the keyboard and the launcher is free
-  (busy states in detail); otherwise it is taken without effect.
+  (busy states in detail); a waiting New form comes back instead (R-G2CDR), and otherwise the press is taken without
+  effect.
 - R-2TKVM: Otherwise New's prefill goes into an unseen launcher held in the launch slot while it reads its model
   catalog; New and, on the page, the shortcuts and the sequence prefix treat it as busy; the page's pointer input is not
   blocked yet (the known gap of R-QSX65).
@@ -44,7 +45,7 @@ in the root parts `templates` and `templates-quick-launch`.
   select a different template.
 - R-66PF9: The sequence prefix is an app key-context action: text fields keep the chord (launcher fields with nothing
   selected excepted, R-V68XJ), a focused terminal hands it on, and it is refused under another dialog or, on the page,
-  while the launcher is not free (R-QC80N).
+  while the launcher is not free (R-QC80N); a waiting New form comes back instead (R-G2CDR).
 - R-V68XJ: Launcher text fields begin a sequence on the chord only with nothing selected; with a selection a Mac field
   keeps Cut and a Linux field leaves the chord to the field (per-platform details in detail).
 - R-RQRZR: While a sequence is armed, every key-down goes to it first: sequence keys feed it, Escape and a second prefix
@@ -68,15 +69,16 @@ in the root parts `templates` and `templates-quick-launch`.
 - R-N1B4X: Cmd+J rows also draw the ⚡, the number key and a tag when `stacked_quick_launch_eligible` says New must
   complete the template, the same synchronous rule dispatch uses.
 - R-NBMCM: A pick from the switcher's templates section opens New on its prefill at once and applies the template as a
-  launcher press, never launching; a Launch press before it applies is refused (R-TZDNA).
-- R-SETXJ: Switcher section picks, the Quick launch row and Cmd+J picks act only once the switcher has closed, and do
-  nothing while the launcher is not free (R-QC80N).
+  launcher press, never launching; a Launch press before it applies is refused (R-TZDNA). A waiting New form comes back
+  instead (R-G2CDR).
+- R-SETXJ: Switcher section picks, the Quick launch row and Cmd+J picks act only once the switcher has closed; they do
+  nothing while the launcher is busy, and bring back a waiting New form instead of acting (R-G2CDR).
 - R-9356G: A quick launch that starts from the page or shows New there also returns the sidebar from its Hosts panel to
   Sessions.
 - R-WN9TW: The Cmd+J list keeps its choice as a template name, so a pushed change never hands Enter to another template.
 - R-BSNBS: The Cmd+J list does not open while a quick launch is being prepared, while a launch the launcher sent is
   pending, while a New form waits for the user (refused, questioned or prepared by a template, whether or not its notice
-  still shows), or during a host change in flight.
+  still shows), or during a host change in flight; a waiting New form comes back instead (R-G2CDR).
 
 **Presses in the open launcher**
 
@@ -162,12 +164,13 @@ enforced_by: review
 
 Beyond R-Y78T9: In the open launcher a press applies there (R-0QTCA). On the page it acts only while no dialog or menu
 holds the keyboard and the launcher is free: no quick launch being prepared, no launch the launcher sent pending (a
-plain Replace or Restart does not count), no New form waiting for the user (R-BSNBS), no host change in flight.
+plain Replace or Restart does not count), no New form waiting for the user (R-BSNBS), no host change in flight. If only
+a waiting New form holds it back, the press, or the sequence prefix, brings that form back without applying a template.
 Otherwise it is taken without effect.
 
 enforced_by: test:dispatch_tests.rs::the_chord_and_number_keys_do_nothing_under_another_dialog,
-test:dispatch_tests.rs::a_press_waits_while_a_refused_launch_waits_behind_its_notice,
-test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::a_waiting_new_form_comes_back_only_through_new,
+test:dispatch_tests.rs::a_press_brings_back_a_waiting_new_form,
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::a_waiting_new_form_holds_quick_launches_until_it_is_back,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_dismissed_replace_with_form_stays_and_blocks_nothing
 
 ### R-2TKVM: Quick launches are prepared in an unseen launcher
@@ -272,12 +275,14 @@ test:sequence_tests.rs::a_completed_name_is_exact_at_enter
 Beyond R-NJ651: The prefix is an action bound in the app's key context. A text field keeps the chord (on Linux through a
 `NoAction` row in GPUI Kit's input context, on a Mac through Kit's own Cut binding); a focused terminal hands it on as
 an app shortcut. The prefix is refused while a dialog other than the launcher holds the keyboard and, on the page, while
-the launcher is not free (R-QC80N lists the states). In the open launcher none of those states stops it, since the
-sequence only edits that draft (`armed.rs`).
+the launcher is not free (R-QC80N lists the states). While only a New form waiting for the user holds it back, it brings
+that form back and arms nothing. In the open launcher none of those states stops it, since the sequence only edits that
+draft (`armed.rs`).
 
 enforced_by: test:armed_tests.rs::a_text_field_keeps_the_prefix,
 test:armed_tests.rs::the_prefix_from_a_terminal_arms_a_sequence_that_takes_every_key,
-test:armed_tests.rs::a_dialog_keeps_the_keyboard_from_the_prefix_and_an_armed_sequence
+test:armed_tests.rs::a_dialog_keeps_the_keyboard_from_the_prefix_and_an_armed_sequence,
+test:armed_tests.rs::the_prefix_brings_back_a_waiting_new_form
 
 ### R-V68XJ: Launcher fields start a sequence only with nothing selected
 
@@ -373,7 +378,8 @@ enforced_by: review
 
 A pick from the switcher's section (`dispatch::pick_from_switcher`) opens New on its prefill at once and applies the
 template to it as a press in the open launcher does, so it waits for New's catalog read. It never launches, and a press
-of Launch before it has applied is refused, as for any waiting batch (R-TZDNA).
+of Launch before it has applied is refused, as for any waiting batch (R-TZDNA). While a New form waits for the user, the
+pick brings that form back and applies no template (R-G2CDR).
 
 enforced_by: test:rows_tests.rs::a_switcher_pick_opens_new_with_the_template_and_never_launches,
 test:rows_tests.rs::a_pick_applies_its_template_once_the_catalog_is_read,
@@ -382,9 +388,10 @@ test:rows_tests.rs::a_launch_right_after_a_pick_keeps_the_pick
 ### R-SETXJ: Switcher picks act once the switcher has closed
 
 All three (section pick, Quick launch row, Cmd+J pick) act only once the switcher has closed, since the page path
-refuses while a dialog holds the keyboard, and do nothing while the launcher is not free (R-QC80N).
+refuses while a dialog holds the keyboard. They do nothing while the launcher is busy (R-QC80N), and bring back a
+waiting New form instead of acting (R-G2CDR).
 
-enforced_by: review
+enforced_by: test:rows_tests.rs::a_switcher_pick_brings_back_a_waiting_new_form, review
 
 ### R-9356G: A page quick launch returns the sidebar to Sessions
 
@@ -401,12 +408,14 @@ enforced_by: review
 
 The Cmd+J list does not open while a quick launch is being prepared, while a launch the launcher sent is pending, while
 a New form waits for the user (refused, questioned or prepared by a template, whether or not its notice still shows),
-nor during a host change in flight. A waiting Clone, Replace with or Restart with form does not hold it, since New does
-not bring that form back.
+nor during a host change in flight. When only a New form waiting for the user holds the list back, the chord brings that
+form back instead (R-G2CDR). A waiting Clone, Replace with or Restart with form does not hold it, since New does not
+bring that form back.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::the_chord_does_nothing_during_a_hidden_preparation,
-test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::a_waiting_new_form_comes_back_only_through_new,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::the_chord_brings_back_a_waiting_new_form,
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::a_waiting_new_form_holds_quick_launches_until_it_is_back,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_dismissed_replace_with_form_stays_and_blocks_nothing
 
 ### R-0QTCA: Presses in the launcher apply to its draft

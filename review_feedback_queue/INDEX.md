@@ -486,10 +486,6 @@ consequences.
   (launcher/view/shown_text.rs:173) and the template editor (templates/editor.rs:495) lock an initial prompt the user is
   writing once it holds a pasted \r, a joined emoji or a ZWNJ; clearing it is the only way to edit.
 
-- [`dismissed-launch-notice-blocks-quick-launch.md`](dismissed-launch-notice-blocks-quick-launch.md) — The launch
-  notice's Dismiss (main_view.rs) withdraws only the banner; a failed New form stays held, so quick-launch chords and
-  Cmd+J do nothing without a word until New brings it back.
-
 - [`fractional-scaling-refuses-links-at-edge.md`](fractional-scaling-refuses-links-at-edge.md) — On Linux at 125% or
   150% scaling, a link preview pushed against the right edge rounds a pixel past it, so the click is refused every time
   as 'preview isn't visible' (`layers.rs:2990`; not observed running).

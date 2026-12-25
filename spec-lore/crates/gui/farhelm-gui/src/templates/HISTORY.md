@@ -82,6 +82,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   taken before the screen updates act: a template can change the folder, the agent and the permissions of a real launch.
   It follows from the maintainer's decision of the same date on ignoring stray input; source: triage outcome
   `launch-sends-template-applied-after-frame.md`, worked out by plan `launch-answers-tell-the-truth`.
+- 2026-12-24 (R-QC80N, R-BSNBS, R-66PF9, R-SETXJ, R-NBMCM): a template press, sequence prefix, switcher pick or Cmd+J
+  that only a waiting New form holds back now brings that form back and applies no template. Until then it did nothing,
+  also after the form's notice was dismissed. It follows from the maintainer's decision of the same date that whatever
+  was dropped or refused is reported where the user acted (R-G2CDR); source: triage outcome
+  `dismissed-launch-notice-blocks-quick-launch.md`, worked out by plan `launch-answers-tell-the-truth`.
 
 ## Retired old-app rules
 

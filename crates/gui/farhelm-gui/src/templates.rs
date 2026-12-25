@@ -246,7 +246,8 @@ pub fn number_key(digit: u8, window: &mut Window, cx: &mut App) {
 
 /// Begin a quick-launch sequence for the prefix (R-NJ651), its pill centered over `anchor`,
 /// the main pane as last drawn: the main view's handler of `BeginSequence`. Nothing happens while a dialog keeps the
-/// keyboard, while the window is inert, or before the pane was drawn ([`armed::begin`]).
+/// keyboard, while the window is inert, or before the pane was drawn, and a waiting New form comes back instead
+/// ([`armed::begin`]).
 pub fn begin_sequence(anchor: Option<Anchor>, window: &mut Window, cx: &mut App) {
     armed::begin(anchor, window, cx);
 }

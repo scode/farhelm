@@ -138,7 +138,8 @@ keyboard-focus part; the session list's own rows and filters are in the session-
   launcher's template search; `tl:` alone lists all.
 - R-5Q8F9: Picking a template in the switcher opens New immediately on its default prefill and applies the template once
   the launcher's catalog finishes loading, without using the switcher query as the session name; until then Launch is
-  refused with a reason, and an edit drops the template and says so (R-4VP47).
+  refused with a reason, and an edit drops the template and says so (R-4VP47); a waiting New form comes back instead
+  (R-G2CDR).
 - R-C13SA: Neither a name pick nor a template pick in the quick switcher launches a session; Launch remains the user's
   action.
 - R-DMFYA: With no query, a final "Quick launch: <template>" row uses the direct quick-launch path (or opens Templates
@@ -616,11 +617,13 @@ test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_template
 ### R-5Q8F9: Picking a template
 
 Picking a template in the quick switcher opens New on its ordinary prefill right away and applies the template's edits
-as soon as the launcher's local catalog read finishes; the switcher query is not used as the session name.
+as soon as the launcher's local catalog read finishes; the switcher query is not used as the session name. While a New
+form waits for the user, the pick brings that form back with its draft and error and applies no template (R-QAPWR).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::enter_on_a_template_opens_new_with_it_applied_and_closing_returns_focus,
-test:crates/gui/farhelm-gui/src/templates/rows_tests.rs::a_launch_right_after_a_pick_keeps_the_pick, review
+test:crates/gui/farhelm-gui/src/templates/rows_tests.rs::a_launch_right_after_a_pick_keeps_the_pick,
+test:crates/gui/farhelm-gui/src/templates/rows_tests.rs::a_switcher_pick_brings_back_a_waiting_new_form, review
 
 ### R-C13SA: A pick never launches
 

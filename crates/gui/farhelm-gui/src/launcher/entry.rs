@@ -19,8 +19,9 @@
 //! `crate::hosts::host_change_in_flight` says which work counts), as the old token's host changes disabled it. A form
 //! waiting for the user after its launch was refused is different, and refuses nothing. The same action on the same
 //! session brings it back, with its draft and refusal, because a fresh form would hide an error the user has not seen.
-//! Any other action opens a fresh form and leaves the waiting one where it is (R-G2CDR). It used to bring back whatever
-//! waited, so "Replace with…" on one session could open another session's form and delete that other session.
+//! Any other of these actions opens a fresh form and leaves the waiting one where it is (R-G2CDR). It used to bring back
+//! whatever waited, so "Replace with…" on one session could open another session's form and delete that other session.
+//! A quick launch, which can start unseen, brings back a waiting New form too ([`quick_launch_or_waiting_new`]).
 //!
 //! New's prefill takes the open session's host and folder, else the helm's own host with `~` standing in until that
 //! host's launch history names its folder; the host picker re-seeds an untouched folder from the same per-host default
@@ -83,11 +84,35 @@ pub fn new_available(cx: &mut App) -> bool {
 }
 
 /// Whether a quick launch may start now: as [`new_available`], and not while a New form waits for the user either
-/// (R-QC80N, R-BSNBS). The old app's shortcuts did nothing while its returned launcher stayed mounted behind the
-/// notice. New differs because it can bring that form back, which a shortcut that starts a launch unseen cannot. A
-/// waiting Clone, Replace with or Restart with form does not count.
-pub fn quick_launch_available(cx: &mut App) -> bool {
+/// (R-QC80N, R-BSNBS), since a launch started unseen would go past an error the user has not read. A waiting Clone,
+/// Replace with or Restart with form does not count. The handler of a press asks [`quick_launch_or_waiting_new`]
+/// instead, so that a press held back by a New form shows that form rather than doing nothing.
+pub(super) fn quick_launch_available(cx: &mut App) -> bool {
     !launch::blocks_quick_launch(cx) && !crate::hosts::host_change_in_flight(cx)
+}
+
+/// Whether the press being handled, a quick launch, template pick, sequence prefix or Cmd+J, may go ahead on the page
+/// ([`quick_launch_available`]). On `false` the caller does nothing: the launcher is busy, or a New form waiting for the
+/// user was brought back in place of the press ([`bring_back_waiting_new`], with what the caller must check first).
+pub fn quick_launch_or_waiting_new(window: &mut Window, cx: &mut App) -> bool {
+    !bring_back_waiting_new(window, cx) && quick_launch_available(cx)
+}
+
+/// Bring back a New form waiting for the user in place of the quick launch, template pick, sequence prefix or Cmd+J
+/// list it holds back (R-G2CDR), and return whether one came back. The caller then does nothing else: a template would
+/// overwrite the draft the error is about. The form can wait with nothing on screen saying so, once its notice was
+/// dismissed, and a press that did nothing then left the user to guess that opening New was the way out.
+///
+/// It comes back as New brings it back, and the sidebar returns from its Hosts panel as for any quick launch that shows
+/// New (R-9356G). While New is unavailable ([`new_available`]) nothing comes back, and the press stays without effect.
+/// The caller checks first that no dialog or menu holds the keyboard. Never call it while the main view or the session
+/// list is being updated (`session_list::show_sessions`).
+pub(super) fn bring_back_waiting_new(window: &mut Window, cx: &mut App) -> bool {
+    let back = new_available(cx) && launch::open_returned(|mode| *mode == Mode::New, window, cx);
+    if back {
+        crate::session_list::show_sessions(window, cx);
+    }
+    back
 }
 
 /// Open New in `window` with New's prefill and, beside an open environment session, that environment's recipe and place

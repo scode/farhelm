@@ -67,7 +67,7 @@ fn answer_read(helm: &mut FakeHelm, command: &FakeCommand) {
 }
 
 /// Press Launch on the open Replace with and return the one Replace it sent, checking that it sent exactly one and hid.
-fn pressed(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> FakeCommand {
+pub(super) fn pressed(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> FakeCommand {
     pressed_by(helm, cx, |cx| test_support::click(cx, "launcher-launch"))
 }
 
@@ -1699,14 +1699,15 @@ fn two_kinds_of_launch_notice_each_open_their_own_form(cx: &mut TestAppContext) 
 
 /// Dismissing the notice says "not now", not "throw my draft away" (R-G2CDR). It must not leave New or quick launches
 /// waiting for a form they cannot bring back either, since nothing on screen would say why (R-BSNBS). Specified: with
-/// a's refused form waiting and its notice dismissed, a quick launch is available, New opens a fresh New form, and
-/// Replace with of a still brings back a's.
+/// a's refused form waiting and its notice dismissed, a quick launch is available and brings nothing back, New opens a
+/// fresh New form, and Replace with of a still brings back a's.
 #[gpui::test]
 fn a_dismissed_replace_with_form_stays_and_blocks_nothing(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));
     refused_replace_with(&mut helm, cx, "a");
     test_support::click(cx, "notice-dismiss-LaunchNotStarted");
     assert!(!notice_posted(cx), "the premise: dismissed");
+    assert!(!cx.update(super::entry::bring_back_waiting_new));
     assert!(cx.update(|_, cx| quick_launch_available(cx)));
     assert!(cx.update(open_new));
     settle(cx);

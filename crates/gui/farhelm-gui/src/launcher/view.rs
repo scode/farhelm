@@ -380,7 +380,7 @@ pub enum Prepared {
 /// Refused, returning `false`, without a UI session, while a dialog or menu holds the keyboard (an open launcher is
 /// not in the slot, so a second one would go live beside it), or while a quick launch may not start
 /// (`super::entry::quick_launch_available`: the launcher is busy, a New form waits for the user, or a host change is in
-/// flight).
+/// flight). The caller brings a waiting New form back itself (`super::entry::quick_launch_or_waiting_new`).
 pub fn prepare_unseen(
     draft: LaunchDraft,
     mark: Mark,
