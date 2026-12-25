@@ -1201,6 +1201,13 @@ fn the_position_decides_whatever_the_layout_prints(_: &mut TestAppContext) {
             .is_some_and(|row| row.action.partial_eq(&ShowKeyboardShortcuts)),
         "the key at the US slash's position opens Keyboard shortcuts though it prints a minus"
     );
+    // The terminal sends Ctrl+/ to the program, and German / is Shift+7. On Linux that chord stays template key 7.
+    let german_seven = native_down(identity(Platform::Linux, "7"), "/", control, true, false);
+    assert!(
+        physical_on(Platform::Linux, &german_seven)
+            .is_some_and(|row| row.action.partial_eq(&TemplateNumberKey { digit: 7 })),
+        "Ctrl+Shift+7 runs template key 7 though the key prints a slash"
+    );
 }
 
 /// R-1SFYJ: "the numeric keypad is excluded", and Keyboard shortcuts match "with no extra modifiers" (R-NV6YA). A

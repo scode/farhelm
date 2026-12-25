@@ -1468,9 +1468,9 @@ fn guess_ascii(keycode: Keycode, shift: bool) -> Option<char> {
         (57, _) => 'n',
         (58, _) => 'm',
         (59, false) => ',',
-        (59, true) => '>',
+        (59, true) => '<',
         (60, false) => '.',
-        (60, true) => '<',
+        (60, true) => '>',
         (61, false) => '/',
         (61, true) => '?',
 
@@ -1882,6 +1882,33 @@ mod tests {
         assert!(!logical.modifiers.shift);
         assert!(native_key_from_xkb(&state, modifiers, equal).unwrap().shift);
         assert!(native_key_from_xkb(&state, modifiers, Keycode::new(u32::MAX)).is_none());
+    }
+
+    /// A key that types a non-Latin letter is labeled with what a US keyboard has at its position, and an Alt chord
+    /// goes to a terminal by that label. Upstream had the shifted comma and period keys the wrong way round.
+    #[cfg(any(feature = "wayland", feature = "x11"))]
+    #[test]
+    fn native_key_metadata_goes_with_the_us_label_on_a_russian_layout() {
+        let context = xkb::Context::new(xkb::CONTEXT_NO_ENVIRONMENT_NAMES);
+        let keymap = xkb::Keymap::new_from_names(
+            &context,
+            "evdev",
+            "pc105",
+            "ru",
+            "",
+            Some(String::new()),
+            xkb::KEYMAP_COMPILE_NO_FLAGS,
+        )
+        .unwrap();
+        let mut state = xkb::State::new(&keymap);
+        state.update_mask(1 << keymap.mod_get_index("Shift"), 0, 0, 0, 0, 0);
+        let modifiers = modifiers_from_xkb(&state);
+        for (position, text, label) in [("AB08", "Б", "<"), ("AB09", "Ю", ">")] {
+            let key = keymap.key_by_name(position).unwrap();
+            let logical = keystroke_from_xkb(&state, modifiers, key);
+            assert_eq!(logical.key_char.as_deref(), Some(text), "{position}");
+            assert_eq!(logical.key, label, "{position}");
+        }
     }
 
     #[cfg(any(feature = "wayland", feature = "x11"))]

@@ -113,6 +113,11 @@ pub enum Decision {
 /// Without native metadata `code` stays empty and symbol Shift uses the tested
 /// US inference. Native metadata restores original Shift and printable keypad
 /// routes only; it does not turn arbitrary layout labels into DOM physical codes.
+///
+/// The supervisor turns a key message into bytes by the US layout, so on another layout the message has to name the US
+/// key and Shift that type the character the viewer's key typed. Alt is where that matters on Linux, since Alt chords
+/// go out as Escape and a character: see [`alt_text`] and the Shift handling in the body. A character no US key types
+/// goes out as text instead.
 pub fn map_key(
     mut event: KeyDown<'_>,
     platform: Platform,
@@ -148,20 +153,62 @@ pub fn map_key(
         composition.dead_pending = true;
         return Decision::Text { cancel: false };
     }
+    // Alt as Meta: on Linux, Alt alone means Escape and the character. On a Mac, Option types characters instead.
+    let alt_is_meta = platform == Platform::Linux
+        && event.modifiers.alt
+        && !event.modifiers.control
+        && !event.modifiers.platform;
+    // Before `infer`, which gives up on the labels these keys can carry, such as French `eacute`.
+    if alt_is_meta
+        && !event.prefer_character_input
+        && let Some(data) = alt_text(event)
+    {
+        // Like any other key, the first one after a dead key only ends it.
+        if std::mem::take(&mut composition.dead_pending) {
+            return Decision::Text { cancel: false };
+        }
+        return Decision::Send(GridInput::Text { data });
+    }
     let Some(mut key) = infer(event) else {
         return Decision::Text { cancel: false };
     };
     if let Some(native) = event.native {
-        // The actual event's Shift supersedes the old US-symbol assumption.
-        key.mods = 0;
-        if let Some((kc, code)) = keypad(native.identity, event.key) {
+        let keypad = keypad(native.identity, event.key);
+        let symbol = event.key.len() == 1 && !event.key.as_bytes()[0].is_ascii_alphabetic();
+        if alt_is_meta && symbol && keypad.is_none() {
+            // Keep the Shift `infer` found, which types this symbol on a US keyboard, and drop the one held to type it
+            // on the viewer's: French Alt+& is US Alt+Shift+7, and French Alt+Shift+1 is US Alt+1.
+            event.modifiers.shift = false;
+        } else {
+            // The actual event's Shift supersedes the old US-symbol assumption.
+            key.mods = 0;
+        }
+        if let Some((kc, code)) = keypad {
             key.kc = kc;
             key.code = code;
         }
     }
+    // Where / takes Shift (Shift+7 on a German keyboard), holding it is the only way to press Ctrl+/. A US keyboard's
+    // Ctrl+Shift+/ is labeled `?`, so it isn't caught here.
+    if event.key == "/"
+        && event.modifiers.control
+        && !event.modifiers.alt
+        && !event.modifiers.platform
+    {
+        event.modifiers.shift = false;
+    }
+    // A real key press that should type a character but carries no text is a step of a Compose sequence, on Linux
+    // without an input method. Text input types nothing for it, and the composed character arrives with the last key.
+    let compose_step = event.native.is_some()
+        && event.key_char.is_none()
+        && key.key.chars().count() == 1
+        && !event.modifiers.control
+        && !event.modifiers.alt
+        && !event.modifiers.platform;
     // Option is character input on macOS. Linux Level3 can arrive without an
     // Alt bit, so a differing committed character must survive the key label.
     if event.prefer_character_input
+        || compose_step
         || (platform == Platform::Mac
             && event.modifiers.alt
             && !event.modifiers.control
@@ -170,11 +217,14 @@ pub fn map_key(
         || (event
             .key_char
             .is_some_and(|text| text != key.key && !text.is_ascii())
+            && !alt_is_meta
             && !event.modifiers.control
             && !event.modifiers.platform)
-        || (event
-            .key_char
-            .is_some_and(|text| text != key.key && text != event.key.to_ascii_uppercase())
+        // Printable keys only: AppKit gives Enter and Tab a character whatever is held, and they are keys all the same.
+        || (key.kc >= 48
+            && event
+                .key_char
+                .is_some_and(|text| text != key.key && text != event.key.to_ascii_uppercase())
             && event.modifiers.control
             && event.modifiers.alt)
         || (key.kc >= 48
@@ -211,6 +261,28 @@ pub fn map_key(
         Action::PageDown => Decision::PageDown,
         Action::SelectAll => Decision::SelectAll,
     }
+}
+
+/// What Alt with a key types when no US key stands for its character: Escape and the character itself, as text, since a
+/// key message can only name US keys. `None` when the key goes out as a key instead.
+///
+/// A character of a non-Latin script goes by the US label GPUI guesses from the key's position, so that Alt+B works on a
+/// Russian layout as it does with Ctrl. The label doesn't stand for an accented Latin letter or a sign: German ö sits
+/// where a US keyboard has `;`.
+fn alt_text(event: KeyDown<'_>) -> Option<String> {
+    let text = event.key_char.filter(|text| !text.is_ascii())?;
+    let mut chars = text.chars();
+    // Greek through the Indic, Thai and other scripts goes by range, because a Hindi or Thai letter key can type a
+    // combining mark on its own, which is no letter to Unicode. Between that range and Greek Extended lie more Latin
+    // letters (ọ, ṣ), and from there on (kana, Hangul) only a letter counts, so € and № go out as themselves.
+    let other_script = chars.next().is_some_and(|c| {
+        ('\u{370}'..'\u{1d00}').contains(&c) || (c >= '\u{1f00}' && c.is_alphabetic())
+    });
+    let labeled = event.key.len() == 1 && event.key.is_ascii();
+    if other_script && chars.next().is_none() && labeled {
+        return None;
+    }
+    Some(format!("\x1b{text}"))
 }
 
 /// Return the digit (0 through 9) identified by a native keypad key position.
@@ -382,7 +454,7 @@ pub(crate) struct Outcome {
     pub pending: bool,
 }
 
-/// Port of pinned grid-input.js keydownAction and its sequence-existence checks.
+/// Port of pinned grid-input.js keydownAction and its sequence-existence checks, plus Ctrl+/.
 /// This computes ownership only; it does not encode even one terminal byte.
 /// The broad fixture Cartesian space is useful here even when no native event
 /// could have the fixture's simultaneous keyCode, key, and physical code.
@@ -444,7 +516,8 @@ pub(crate) fn client_action(
             !shift
         }
         _ if ctrl && !shift && !alt && !meta => {
-            (65..=90).contains(kc) || matches!(*kc, 32 | 51..=56 | 219..=221)
+            // 191 (Ctrl+/) is Farhelm's addition: xterm.js sends nothing for it, terminals commonly send 0x1f.
+            (65..=90).contains(kc) || matches!(*kc, 32 | 51..=56 | 191 | 219..=221)
         }
         _ if !mac && alt && !meta => {
             let dead = key == "Dead" && code.starts_with("Key");

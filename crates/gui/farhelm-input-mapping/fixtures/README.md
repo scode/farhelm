@@ -9,9 +9,10 @@ against the tables the supervisor's encoder is checked against:
 - `crates/farhelm-supervisor/tests/fixtures/grid-keys.jsonl`: 1,578 key rows (plus header lines).
 - `crates/farhelm-supervisor/tests/fixtures/grid-mouse.jsonl`: 768 mouse rows.
 
-The old web client's two tables are copied unchanged from reference commit `24bc058066fd57848e788b465719b0e6da2f98f7`,
-because their original directory goes away with the old GUI. Only their header comments changed since, to stop naming
-the deleted generator:
+The old web client's two tables are copied from reference commit `24bc058066fd57848e788b465719b0e6da2f98f7`, because
+their original directory goes away with the old GUI. Two things changed since: their header comments no longer name the
+deleted generator, and `keydown-actions.jsonl` sends Ctrl+/ (key code 191), which the old client left alone. Its six
+rows for that key take the patterns of key code 220:
 
 | File                    | Original path                                                     |
 | ----------------------- | ----------------------------------------------------------------- |

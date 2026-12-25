@@ -17,11 +17,10 @@ reading only; not reproduced.
 
 Coverage check when recorded: not covered.
 
-- `alt-letters-dead-on-non-latin-layouts.md` is the same loss for Alt without Ctrl. PR 1 of its plan,
-  `plans/queue/keyboards-type-their-letters.md`, fixes only that case, and has the module docs name Ctrl+Alt as what is
-  left.
-- `mac-ctrl-option-enter-not-sent.md` is about the same rule in the code, but for Enter and Tab on a Mac. Its fix limits
-  the rule to printable keys, which these are.
+- `alt-letters-dead-on-non-latin-layouts.md` was the same loss for Alt without Ctrl. The plan
+  `keyboards-type-their-letters` fixed only that case, and the module docs name Ctrl+Alt as what is left.
+- `mac-ctrl-option-enter-not-sent.md` was about the same rule in the code, but for Enter and Tab on a Mac. The same plan
+  fixed it by limiting the rule to printable keys, which these are.
 - No TODO.md, BUGS.md or `TRIAGE_OUTCOMES.md` entry covers it.
 
 Location: `crates/gui/farhelm-input-mapping/src/keys.rs:175` (`map_key`)
@@ -44,10 +43,10 @@ What the rules say: R-CAP7W has what works over plain SSH work here, apart from 
 Verify: `map_key` on `Platform::Linux` with key "b", `key_char` Some("и"), and control and alt set returns
 `Text { cancel: false }`. It should return Send with key code 66.
 
-Fix: extend what PR 1 of the plan does for Alt to Ctrl plus Alt on Linux. When the character is a non-Latin letter and
-the label is ASCII, send the key with that label. For é, ö and similar keys there is no obvious byte sequence, so either
-choose one or add the case to R-PT2FR's list, which needs the maintainer. Text that a layout produces on purpose with
-Ctrl+Alt must still not become a shortcut. Best done after that PR.
+Fix: extend what that plan did for Alt to Ctrl plus Alt on Linux. When the character is a non-Latin letter and the label
+is ASCII, send the key with that label. For é, ö and similar keys there is no obvious byte sequence, so either choose
+one or add the case to R-PT2FR's list, which needs the maintainer. Text that a layout produces on purpose with Ctrl+Alt
+must still not become a shortcut.
 
 Confidence: likely. The path is confirmed from source. Not confirmed: that the keyboard library reports the non-Latin
 letter while Ctrl is held. As far as I know it falls back to a Latin layout when the user has one configured as well, in

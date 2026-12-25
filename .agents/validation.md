@@ -671,12 +671,13 @@ systemd or SSH substrate ran.
   changes. It takes minutes, since it builds GPUI on its own.
 - `python3 scripts/record-test-run.py --kind development --selection 'vendored gpui_platform_linux clipboard, native keys and drop position' --concurrency 'libtest default threads' -- cargo test --locked -p gpui_platform_linux --lib -- attachment_clipboard native_key_metadata motion_during_uri_read`
   — the vendored Linux tree's tests of Farhelm's patch layers (`vendor/README.md`, "GPUI"): the physical identity native
-  key events carry, the drag position kept while the file list is still being read, and the Wayland clipboard: which
-  flavors the text read and the payload read ask a selection offer for and in what order, the local files a file list
-  yields, fallback after an empty list and none after a failed pipe, and a read cancelled when the offer expires. They
-  exercise the flavor choice against stand-in offers, never a compositor or a real pipe. Run from the checkout root, as
-  a package of the workspace's graph, so that the tree builds against the patched core. Run it when anything under
-  `vendor/gpui_platform_linux/` or its patches changes; a few minutes the first time.
+  key events carry and the US label of a key that types a non-Latin letter, the drag position kept while the file list
+  is still being read, and the Wayland clipboard: which flavors the text read and the payload read ask a selection offer
+  for and in what order, the local files a file list yields, fallback after an empty list and none after a failed pipe,
+  and a read cancelled when the offer expires. They exercise the flavor choice against stand-in offers, never a
+  compositor or a real pipe. Run from the checkout root, as a package of the workspace's graph, so that the tree builds
+  against the patched core. Run it when anything under `vendor/gpui_platform_linux/` or its patches changes; a few
+  minutes the first time.
 - `python3 scripts/record-test-run.py --runner nextest --kind development --selection 'helm terminal relay' --concurrency '4 nextest slots; retries 0' -- cargo nextest run -p farhelm-helm --lib -E 'test(/^terminal::tests::/) | test(/^client::tests::/)'`
   — the helm's terminal WebSocket (`crates/farhelm-helm/src/terminal.rs`) and its supervisor client
   (`crates/farhelm-helm/src/client.rs`), in-process against stand-in supervisors: attach, takeover, refusals, data that
