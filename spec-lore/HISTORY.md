@@ -1083,6 +1083,10 @@ retired: R-976QA
 - 2026-12-22 (R-XRNS6): the maintainer decided that Restart with, like Replace with, ignores a press aimed at an action
   the user has not been shown; source: `lore/2026-12-22-structural-improvement-assessment.md`, "Maintainer decisions,
   2026-12-22"
+- 2026-12-24 (R-G9KB0): the maintainer decided "Ignore stray input everywhere" and, for a screen reader's press, to
+  "Press only if the chosen control is really on top", in the vendored GPUI. Until then the press went to whatever was
+  drawn at the middle of the chosen control. Scrolling the control into view first was left out as a new behavior;
+  source: triage outcome `screen-reader-press-hits-control-on-top.md` and the `card-presses-hit-their-target` plan
 
 ## Helm and topology
 

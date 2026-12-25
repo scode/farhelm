@@ -503,6 +503,7 @@ usable (R-PB8A8).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::the_page_behind_a_dialog_takes_no_clicks_and_empty_space_keeps_focus,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_screen_readers_press_on_the_page_behind_a_dialog_does_nothing,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::an_approval_card_stays_usable_over_a_dialog
 
 ### R-QSX65: Hidden quick-launch preparation isolates the page

@@ -657,15 +657,16 @@ systemd or SSH substrate ran.
   from the workspace, so no workspace test run, clippy, `cargo fmt` or dprint (beyond `vendor/README.md` and
   `vendor/pair-tests/Cargo.toml`) reaches them, and CI does not run them. Run all three when anything under `vendor/`
   changes; seconds, plus a first download of the crates' own locked dependencies.
-- `python3 scripts/record-test-run.py --kind development --selection 'vendored gpui native keys, driver record, hitbox occlusion, motion preference, activation token and ellipsis' --concurrency 'libtest default threads' -- cargo test --locked --manifest-path vendor/gpui/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test reduce_motion --test activation_token --test mixed_font_ellipsis`
+- `python3 scripts/record-test-run.py --kind development --selection 'vendored gpui native keys, driver record, hitbox occlusion, accessibility press, motion preference, activation token and ellipsis' --concurrency 'libtest default threads' -- cargo test --locked --manifest-path vendor/gpui/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test accessibility_press --test reduce_motion --test activation_token --test mixed_font_ellipsis`
   — the vendored GPUI core's tests of Farhelm's patch layers (`vendor/README.md`, "GPUI"): original repeat, Down and Up
   propagation, consumption before logical key matching, unchanged binding selection, and no native identity on synthetic
   keys or replayed prefixes; a list item's selected, not-selected and unmarked states in the bridge's driver record; and
   a plain label's accessible value defaulting to its name, with no value given to other roles. The occlusion test covers
-  the order and clipped bounds of mouse-blocking hitboxes in the rendered frame. The motion preference test checks that
-  subscribers see each new value until their subscription is dropped. The last two check that activating a window with a
-  token still activates it on a platform without tokens, and where a line that mixes fonts is cut for its ellipsis. The
-  GPUI trees are excluded from the workspace. Run this selection when anything under `vendor/gpui`,
+  the order and clipped bounds of mouse-blocking hitboxes in the rendered frame. The accessibility press test checks
+  that a screen reader's press on a covered or scrolled away control does nothing. The motion preference test checks
+  that subscribers see each new value until their subscription is dropped. The last two check that activating a window
+  with a token still activates it on a platform without tokens, and where a line that mixes fonts is cut for its
+  ellipsis. The GPUI trees are excluded from the workspace. Run this selection when anything under `vendor/gpui`,
   `vendor/gpui_platform_linux`, `vendor/gpui_platform_macos`, `vendor/gpui_renderer_wgpu` or `vendor/patches/gpui/`
   changes. It takes minutes, since it builds GPUI on its own.
 - `python3 scripts/record-test-run.py --kind development --selection 'vendored gpui_platform_linux clipboard, native keys and drop position' --concurrency 'libtest default threads' -- cargo test --locked -p gpui_platform_linux --lib -- attachment_clipboard native_key_metadata motion_during_uri_read`

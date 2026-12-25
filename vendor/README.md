@@ -1299,10 +1299,11 @@ The GPUI crates and gpui-agent are Apache-2.0 only; each tree keeps its license 
 `Modified for Farhelm` comment at the top of every file an earlier layer changed or added (39 files; the bridge's
 `gpui/Cargo.lock` is left without one, because cargo rewrites lockfiles), the same marker the terminal crates use, so
 one search finds every modified vendored file. The later `hitbox-occlusion` layer marks its own new test,
-`mixed-font-ellipsis` the two files it changes and its new test, and `zoomed-open` and `reduce-motion-observer` their
-new tests. Unlike the terminal crates' patches, these layers do not mark each patched spot with a `Farhelm patch`
-comment: the first of them were carried over from the prototype that way, and the patch files themselves are the record
-of what changed. `THIRD_PARTY_NOTICES.md` has the entries, including one for the Lucide icons GPUI Kit bundles.
+`mixed-font-ellipsis` the two files it changes and its new test, `zoomed-open` and `reduce-motion-observer` their new
+tests, and `accessibility-press` its new test and the three files it is the first to change. Unlike the terminal crates'
+patches, these layers do not mark each patched spot with a `Farhelm patch` comment: the first of them were carried over
+from the prototype that way, and the patch files themselves are the record of what changed. `THIRD_PARTY_NOTICES.md` has
+the entries, including one for the Lucide icons GPUI Kit bundles.
 
 Zed's crates other than GPUI and the utility crates published with it are treated as GPL unless checked; none of their
 code is here, and none may be copied in. Every GPUI, Kit and `gpui_*` utility crate in this graph (`gpui_sum_tree`,
@@ -1327,6 +1328,7 @@ Here's what each layer changes and why, in application order. Sizes are `git app
 | `zoomed-open`            | gpui 45 / 1, gpui_platform_macos 15 / 5                                                   | Restore maximized Mac windows before they appear            |
 | `reduce-motion-observer` | gpui 54 / 0                                                                               | Notify animation drivers when the motion preference changes |
 | `label-value`            | gpui 84 / 0                                                                               | Give a plain label its name as the text screen readers read |
+| `accessibility-press`    | gpui 205 / 1                                                                              | Ignore a screen reader's press on a covered control         |
 
 Each layer was checked against the 0.3.0 source before it was ported, and only what 0.3.0 still lacks is here.
 `capture-alpha` was not carried over. It made screenshot capture use the surface's premultiplied-alpha mode: 0.3.0's
@@ -1429,6 +1431,12 @@ renderer keeps that mode with its pipelines and applies it to every frame it dra
   The basis is the source of the accessibility library and its Linux and macOS adapters; nobody has checked it by
   listening to a screen reader. `tests/driver_record.rs` covers the default and its limits. Drop the layer if upstream
   does the same.
+- **accessibility-press.** GPUI carries out a screen reader's press as a mouse press at the middle of the control. It
+  did not check what was there, so a press on a control behind a dialog, or scrolled out of view, pressed whatever was
+  drawn at that spot. The layer keeps the hitbox each accessible element inserted in the last frame, and presses only if
+  a mouse at that point would hit it. An element without a hitbox gets no press. `tests/accessibility_press.rs` sends
+  such requests through GPUI's test window, for which the layer adds a test helper (`simulate_accessibility_press`);
+  nobody has tried it with a screen reader. Drop the layer if upstream checks the same.
 
 Two Linux hunks are carried but never compiled by the workspace: the bridge's capture hook in `src/linux/x11/window.rs`
 and native-key's event conversion in `src/linux/x11/client.rs`. The workspace builds `gpui_platform` without its `x11`
@@ -1533,6 +1541,7 @@ git apply --directory=vendor/gpui patches/gpui/zoomed-open/gpui-0.3.0.patch
 git apply --directory=vendor/gpui_platform_macos patches/gpui/zoomed-open/gpui_platform_macos-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/reduce-motion-observer/gpui-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/label-value/gpui-0.3.0.patch
+git apply --directory=vendor/gpui patches/gpui/accessibility-press/gpui-0.3.0.patch
 ```
 
 - Remove `vendor/gpui-agent/docs/`, `vendor/gpui-agent/scripts/`, `vendor/gpui-agent/patches/` and
@@ -1574,12 +1583,12 @@ dependency, so the lockfile now lists it, at 1.53.3 or newer; no build of ours u
 
 ### Running their tests
 
-The native-key, bridge, label value, hitbox-occlusion, motion preference, activation-token and mixed-font-ellipsis tests
-of the core, outside the workspace like the terminal crates' tests (minutes, since it builds GPUI on its own;
-`.agents/validation.md` has the recorded form):
+The native-key, bridge, label value, hitbox-occlusion, accessibility-press, motion preference, activation-token and
+mixed-font-ellipsis tests of the core, outside the workspace like the terminal crates' tests (minutes, since it builds
+GPUI on its own; `.agents/validation.md` has the recorded form):
 
 ```sh
-cargo test --locked --manifest-path vendor/gpui/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test reduce_motion --test activation_token --test mixed_font_ellipsis
+cargo test --locked --manifest-path vendor/gpui/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test accessibility_press --test reduce_motion --test activation_token --test mixed_font_ellipsis
 ```
 
 The attachment-clipboard layer's Wayland tests (flavor order of the text and payload reads, file lists, fallback and

@@ -66381,3 +66381,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   bring it back.
 - Execution: Fixed as decided. Change `qzxpkosl`, bookmark `plan/card-presses-hit-their-target/02-moving-card-pauses`,
   [#6192](https://github.com/scode/farhelm/pull/6192/changes).
+
+## screen-reader-press-hits-control-on-top.md
+
+- Outcome: `fix code`
+- Assessment: A screen reader user activates a button that is scrolled away or behind a dialog. Farhelm clicks that spot
+  on the screen, which may be Allow, or a permanent delete. The misdirected press is confirmed. The specific harmful
+  overlaps are unproven, and no screen reader was run. Checked on main (`c755f4a1f`) by source inspection, not
+  reproduced.
+- Decision: One question settled 21 findings: "When a click or key lands on something other than what you aimed at,
+  should Farhelm ignore it?" The maintainer chose "Ignore stray input everywhere" on 2026-12-24: Fix all 21 with a
+  handful of small shared guards: a press counts only for what it began on, the second half of a double-click never
+  answers a question, a menu closes if its items change, and a held key counts only where it was first pressed. About 12
+  small changes, roughly 1,300 lines with tests. On the council's opinion they wrote: "As a principle, it is clearly
+  correct. The only reason we would not fix something like this is if the consequences are tiny and it's a ton of
+  complexity to actually make it completely correct."
+- Completion criteria: Press only if the chosen control is really on top; about 60–100 lines in our copy of the UI
+  library. Covered by a test. If this turns out to need a lot of complexity for a tiny consequence, block and bring it
+  back.
+- Execution: Fixed as decided. Change `slmklnvv`, bookmark `plan/card-presses-hit-their-target/03-screen-reader-press`,
+  [#6219](https://github.com/scode/farhelm/pull/6219/changes).
