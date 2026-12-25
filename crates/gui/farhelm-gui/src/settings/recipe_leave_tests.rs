@@ -8,6 +8,7 @@
 
 use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::FakeHelm;
+use farhelm_proto::tensorlake::{MachineRecord, MachineRole, RecordedEntry, UnconfirmedCleanup};
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -485,6 +486,216 @@ fn an_unconfirmed_recipe_capture_requires_delete_anyway(cx: &mut TestAppContext)
     helm.reply(delete.id, 204, None);
     settle(cx);
     assert!(!drawn(cx, "recipe-editor"));
+}
+
+/// The helm's reason in [`unconfirmed`].
+const NOT_SEEN: &str =
+    "The saved Tensorlake API key can't see this recipe's sandboxes and snapshots";
+
+/// What the helm lists when no saved key can confirm part of `rust-dev`'s cleanup: a build machine, a create without an
+/// answer under the same reserved name, and as many snapshots as `snapshots` names.
+fn unconfirmed(snapshots: &[&str]) -> UnconfirmedCleanup {
+    let machine = |role, record| RecordedEntry::Machine {
+        recipe: "rust-dev".into(),
+        role,
+        name: "farhelm-build-ab12-rust-dev".into(),
+        record,
+    };
+    let mut entries = vec![
+        machine(MachineRole::Build, MachineRecord::Id { id: "sbx-1".into() }),
+        machine(
+            MachineRole::Preparation,
+            MachineRecord::Create { sent_at: 42 },
+        ),
+    ];
+    entries.extend(snapshots.iter().map(|id| RecordedEntry::Snapshot {
+        recipe: "rust-dev".into(),
+        id: (*id).into(),
+    }));
+    UnconfirmedCleanup {
+        reason: NOT_SEEN.into(),
+        entries,
+    }
+}
+
+/// Refuse the Delete `request` with `cleanup`, marked as the offer to forget it.
+fn refuse_unconfirmed(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    request: u64,
+    cleanup: &UnconfirmedCleanup,
+) {
+    helm.reply_marked(
+        request,
+        409,
+        vec![HelmMarker::TensorlakeForget],
+        Some(serde_json::to_value(cleanup).unwrap()),
+    );
+    settle(cx);
+}
+
+/// One question has to cover everything the helm could not confirm, and its answer nothing else: a snapshot that turns
+/// up later may still cost money and was never shown (R-MSEN9). The container question before it was answered once and
+/// must not be lost by asking again.
+/// Specified: after "Delete anyway" to the container question, a marked refusal asks again in the footer, starting on
+/// Cancel, naming each machine and snapshot with its recipe, the reason and the way out. Its answer sends both
+/// consents, with exactly the list shown. A refusal with a longer list asks again and sends the new list. Cancel sends
+/// nothing and keeps the editor.
+#[gpui::test]
+fn a_recipe_is_forgotten_only_with_the_entries_the_question_named(cx: &mut TestAppContext) {
+    let (mut helm, cx) = edit_rust_dev(cx);
+    click(cx, "recipe-delete");
+    click(cx, "prompt-confirm");
+    let delete = one_command(&mut helm);
+    assert_eq!(delete.body, None, "a first Delete carries no consent");
+    helm.reply_marked(
+        delete.id,
+        409,
+        vec![HelmMarker::RecipeCaptureConfirmation],
+        Some(json!("the capture outcome is unknown")),
+    );
+    settle(cx);
+    click(cx, "prompt-confirm");
+    let mut delete = one_command(&mut helm);
+    for snapshots in [&["snap-1"][..], &["snap-1", "snap-2"]] {
+        let cleanup = unconfirmed(snapshots);
+        refuse_unconfirmed(&mut helm, cx, delete.id, &cleanup);
+        let (words, answers) = question(cx).expect("the footer asks");
+        let named: Vec<String> = snapshots
+            .iter()
+            .map(|id| format!("snapshot {id} for recipe rust-dev"))
+            .collect();
+        assert_eq!(
+            words,
+            format!(
+                "Delete recipe rust-dev anyway? {NOT_SEEN}. Farhelm can't confirm that these were deleted: build \
+                 sandbox farhelm-build-ab12-rust-dev (sbx-1) for recipe rust-dev, preparation sandbox \
+                 farhelm-build-ab12-rust-dev (may not have been created) for recipe rust-dev, {}. If you save a key \
+                 that can see them, Farhelm can delete them. Delete anyway tries the deletion once more with the \
+                 currently saved key. Anything that still can't be confirmed is forgotten with the recipe, and may \
+                 still exist and cost money. Check your Tensorlake account.",
+                named.join(", ")
+            )
+        );
+        assert_eq!(answers, ["Cancel", "Delete anyway"]);
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        assert_eq!(recipe_key(cx, "rust-dev"), (None, None));
+        click(cx, "prompt-confirm");
+        delete = one_command(&mut helm);
+        assert_eq!(
+            (delete.method, delete.path.as_str()),
+            (
+                Method::Delete,
+                "/api/tensorlake/recipes/rust-dev?forget_missing_captures=true"
+            )
+        );
+        assert_eq!(
+            delete.body,
+            Some(json!({ "forget": serde_json::to_value(&cleanup.entries).unwrap() }))
+        );
+    }
+    refuse_unconfirmed(&mut helm, cx, delete.id, &unconfirmed(&[]));
+    keys(cx, "enter");
+    assert_eq!(sent(&mut helm), [], "Enter keeps the recipe");
+    assert!(drawn(cx, "recipe-editor"));
+}
+
+/// A recipe usually leaves one snapshot, so the question has to read right for one entry too, and a reason in
+/// Tensorlake's own words can end with a period.
+/// Specified: with one entry, the question speaks of it in the singular, and still says that it may exist and cost
+/// money. A reason that ends with a period gets no second one.
+#[gpui::test]
+fn the_recipe_question_reads_right_for_one_entry(cx: &mut TestAppContext) {
+    let (mut helm, cx) = edit_rust_dev(cx);
+    click(cx, "recipe-delete");
+    click(cx, "prompt-confirm");
+    let delete = one_command(&mut helm);
+    let mut cleanup = unconfirmed(&["snap-1"]);
+    cleanup.entries.drain(..2);
+    cleanup.reason = "Tensorlake rejected the API key (HTTP 401): Key revoked.".into();
+    refuse_unconfirmed(&mut helm, cx, delete.id, &cleanup);
+    let (words, _) = question(cx).expect("the footer asks");
+    assert_eq!(
+        words,
+        "Delete recipe rust-dev anyway? Tensorlake rejected the API key (HTTP 401): Key revoked. Farhelm can't confirm \
+         that snapshot snap-1 for recipe rust-dev was deleted. If you save a key that can see it, Farhelm can delete \
+         it. Delete anyway tries the deletion once more with the currently saved key. If deletion still can't be \
+         confirmed, Farhelm forgets it with the recipe, and it may still exist and cost money. Check your Tensorlake account."
+    );
+}
+
+/// The marker alone does not make a question: without a list there is nothing the user could agree to. The open editor
+/// has its own Delete and no Edit, so its words must not send the user to one.
+/// Specified: a marked refusal without a readable list keeps the editor open, asks nothing, and says that the recipe
+/// stays and to try Delete again.
+#[gpui::test]
+fn an_offer_without_a_list_leaves_words_in_the_open_editor(cx: &mut TestAppContext) {
+    let (mut helm, cx) = edit_rust_dev(cx);
+    click(cx, "recipe-delete");
+    click(cx, "prompt-confirm");
+    let delete = one_command(&mut helm);
+    helm.reply_marked(
+        delete.id,
+        409,
+        vec![HelmMarker::TensorlakeForget],
+        Some(json!("not a list")),
+    );
+    settle(cx);
+    assert!(question(cx).is_none(), "nothing to agree to");
+    assert_eq!(
+        label_of(cx, "recipe-editor-error").as_deref(),
+        Some(
+            "Recipe rust-dev was not deleted. Farhelm can't confirm that all of its Tensorlake sandboxes and snapshots \
+             were deleted. Try Delete again."
+        )
+    );
+}
+
+/// The inline question belongs where the user pressed Delete, so it opens there even after they moved on, but it may
+/// not take their focus (R-4F46F).
+/// Specified: Tab while the Delete is out, then the marked refusal: the question is drawn, and focus stays.
+#[gpui::test]
+fn the_recipes_offer_to_forget_takes_no_focus_from_a_user_who_moved_on(cx: &mut TestAppContext) {
+    let (mut helm, cx) = edit_rust_dev(cx);
+    click(cx, "recipe-delete");
+    click(cx, "prompt-confirm");
+    let delete = one_command(&mut helm);
+    keys(cx, "tab");
+    let put = focused_id(cx);
+    refuse_unconfirmed(&mut helm, cx, delete.id, &unconfirmed(&["snap-1"]));
+    assert!(question(cx).is_some(), "the question waits in its place");
+    assert_eq!(focused_id(cx), put);
+}
+
+/// With the editor closed there is nothing to ask in, and the reply's body is a list for the app, not words for the
+/// user. The row must still say what is left and where to go (R-G6YCY).
+/// Specified: Settings closed while the Delete is out, then the marked refusal: the recipe's row names the entries and
+/// Delete in words, and no JSON is drawn.
+#[gpui::test]
+fn an_unconfirmed_recipe_delete_after_the_editor_closed_shows_words_on_the_row(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx) = edit_rust_dev(cx);
+    click(cx, "recipe-delete");
+    click(cx, "prompt-confirm");
+    let delete = one_command(&mut helm);
+    click(cx, "settings-close");
+    assert!(!any_open(cx), "the premise: nothing is left open");
+    let mut cleanup = unconfirmed(&["snap-1"]);
+    cleanup.entries.drain(..2);
+    refuse_unconfirmed(&mut helm, cx, delete.id, &cleanup);
+    open_settings(cx);
+    click(cx, section_button(Section::Recipes));
+    answer_account(&mut helm, cx, true);
+    assert_eq!(
+        label_of(cx, "recipe-rust-dev-build-error").as_deref(),
+        Some(
+            "Recipe rust-dev was not deleted. The saved Tensorlake API key can't see this recipe's sandboxes and \
+             snapshots. Farhelm can't confirm that snapshot snap-1 for recipe rust-dev was deleted. To try again, use \
+             Edit, then Delete."
+        )
+    );
+    assert!(!painted(cx).contains("\"kind\""));
 }
 
 /// The helm refuses a delete at once while the recipe is in use or already being deleted; the user needs its words

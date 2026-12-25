@@ -521,10 +521,6 @@ consequences.
   'Restart error.' or that the session didn't start (`launcher/launch.rs`) when the host link drops after the restart
   was sent, though the host may have restarted the agent (`R-Q8HQG`, `R-9972H`).
 
-- [`replaced-tensorlake-key-forgets-live-sandboxes.md`](replaced-tensorlake-key-forgets-live-sandboxes.md) — After
-  saving another account's Tensorlake key, Delete takes a 404 as proof of deletion (`tensorlake/hosts.rs:675`,
-  `build.rs:1238`) and forgets sandboxes and snapshots that still exist and bill (404 unverified).
-
 - [`cut-diff-shows-untouched-lines-changed.md`](cut-diff-shows-untouched-lines-changed.md) — `fit_body`
   (`direct_agent/transcript.rs`) drops a tool call's parts past the 64th without saying so, and gives every diff the
   same share, so in a call with many files a long diff is cut although the others leave room.

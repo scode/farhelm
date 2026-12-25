@@ -160,10 +160,11 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   offers it if the user has not moved on.
 - R-HE8FA: The whole-sandbox confirmation warns everything in the sandbox (incl. unlisted sessions), except a recipe's
   base snapshot, will be removed and that resuming/updating avoids it.
-- R-9953G: Delete sandbox in Hosts always destroys the whole sandbox after its own confirmation, whether or not its
-  Farhelm answers.
-- R-XTYXT: Sandbox and snapshot cleanup finish before the host and its session entries are forgotten; a failure within
-  20 s shows a reason and allows retry.
+- R-9953G: Delete sandbox in Hosts always acts on the whole sandbox after its own confirmation, whether or not its
+  Farhelm answers; it destroys the sandbox or, when no saved key can confirm that, may forget it after a second question
+  (R-ZSN74).
+- R-XTYXT: Sandbox and snapshot cleanup finish before the host and its session entries are forgotten, unless the user
+  chooses to forget a sandbox no saved key can confirm (R-ZSN74); a failure within 20 s shows a reason and allows retry.
 - R-GEPV5: A sandbox sealed then suspended or unreachable before the helm read the seal shows no sessions until reached;
   Delete sandbox in Hosts is the way out (known gap).
 
@@ -797,15 +798,19 @@ Host Delete sandbox always uses the whole-sandbox removal path and its own confi
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::delete_sandbox_always_asks_naming_the_sandbox_and_what_goes_with_it,
-test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::a_sandbox_hosts_menu_offers_delete_sandbox_and_no_remove
+test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::a_sandbox_hosts_menu_offers_delete_sandbox_and_no_remove,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_sandbox_no_key_can_confirm_is_forgotten_only_after_a_second_question
 
 ### R-XTYXT: Cleanup before forgetting
 
-A later failure is covered by the bounded-reply rules (R-AJ1SR).
+A later failure is covered by the bounded-reply rules (R-AJ1SR). Only **Delete sandbox** in Hosts offers to forget a
+sandbox (R-ZSN74). When a session's Delete, a bulk Delete or **Retry** ends because no saved key can confirm the
+deletion, the sandbox stays listed and the reason names **Delete sandbox** in Hosts.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::the_rest_removal_deletes_the_sandbox_before_forgetting_the_host,
-test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::failed_session_sandbox_cleanup_stays_visible_for_explicit_retry
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::failed_session_sandbox_cleanup_stays_visible_for_explicit_retry,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::deletions_from_elsewhere_send_the_user_to_hosts
 
 ### R-GEPV5: A seal the helm has not read
 

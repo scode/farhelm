@@ -830,6 +830,7 @@ fn a_key_saved_in_credentials_makes_build_available_with_no_read(cx: &mut TestAp
     settle(cx);
     fill(cx, "tensorlake-key", "fictional-tensorlake-key");
     click(cx, super::tests::CREDENTIALS_SAVE);
+    super::tensorlake_tests::pass_key_check(&mut helm, cx);
     let saves = sent(&mut helm);
     assert_eq!(
         saves

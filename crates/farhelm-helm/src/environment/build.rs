@@ -27,7 +27,8 @@ use std::{
 use tokio::sync::watch;
 
 /// Both providers retain unanswered creates for this long before accepting
-/// a missing name as proof of absence. Tensorlake's create can wait ten
+/// a missing name as proof of absence. At Tensorlake that also takes the key
+/// that sent the create (R-689P5). Tensorlake's create can wait ten
 /// minutes for capacity, with the name visible before that wait starts.
 pub(crate) const CREATE_SETTLE_SECS: i64 = 15 * 60;
 
@@ -241,7 +242,9 @@ impl RecipeBuilds {
             || (preparing.is_none()
                 && (state.preparer_sandbox_id.is_some()
                     || state.prepare_pending_create_at.is_some()))
-            || (live.is_none() && preparing.is_none() && !state.retired_snapshots.is_empty());
+            || (live.is_none() && preparing.is_none() && !state.retired_snapshots.is_empty())
+            // No running job owns these: each was set aside to let one start.
+            || !state.set_aside.is_empty();
         let snapshot = state.snapshot.as_ref().map(|snapshot| SnapshotView {
             id: snapshot.id.clone(),
             built_at: snapshot.built_at,
@@ -403,6 +406,7 @@ impl RecipeBuilds {
             builds: Arc::clone(self),
             name: name.to_owned(),
             forget_missing_captures: false,
+            forget_unconfirmed: Vec::new(),
         })
     }
 
@@ -904,6 +908,7 @@ pub(crate) struct DeleteGuard {
     builds: Arc<RecipeBuilds>,
     name: String,
     forget_missing_captures: bool,
+    forget_unconfirmed: Vec<farhelm_proto::tensorlake::RecordedEntry>,
 }
 
 impl DeleteGuard {
@@ -913,6 +918,28 @@ impl DeleteGuard {
     pub(crate) fn with_missing_capture_consent(mut self, confirmed: bool) -> Self {
         self.forget_missing_captures = confirmed;
         self
+    }
+
+    /// Apply the user's choice to forget these entries if the deletion again
+    /// cannot confirm them. They are what the question named, and the consent
+    /// covers nothing else (R-MSEN9).
+    pub(crate) fn with_forget_consent(
+        mut self,
+        entries: Vec<farhelm_proto::tensorlake::RecordedEntry>,
+    ) -> Self {
+        self.forget_unconfirmed = entries;
+        self
+    }
+
+    /// Take back the choice to forget. The recipe is about to stay for another
+    /// reason, and what it records must then stay with it.
+    pub(crate) fn withdraw_forget_consent(&mut self) {
+        self.forget_unconfirmed.clear();
+    }
+
+    /// The entries the user agreed to forget, empty without a question.
+    pub(crate) fn may_forget(&self) -> &[farhelm_proto::tensorlake::RecordedEntry] {
+        &self.forget_unconfirmed
     }
 
     /// Consent applies only to a positively observed absent capture tag.

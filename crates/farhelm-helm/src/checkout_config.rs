@@ -3699,6 +3699,7 @@ mod tests {
                  ALTER TABLE hosts DROP COLUMN tensorlake_resources;
                  ALTER TABLE hosts DROP COLUMN environment_suspended_at;
                  ALTER TABLE hosts DROP COLUMN tensorlake_pending_create_at;
+                 ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
                  -- Schema 77 added the Tensorlake credential-delivery record.
                  ALTER TABLE hosts DROP COLUMN tensorlake_credential_delivery;
                  -- Schema 79 added the prepared-snapshot installation facts.

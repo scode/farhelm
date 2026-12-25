@@ -271,6 +271,12 @@ impl fmt::Debug for HostText {
     }
 }
 
+/// What follows `reason` before another sentence: a full stop unless the helm's words already end with one, so a
+/// message like "Could not reconnect." does not read "reconnect..".
+pub(crate) fn sentence_gap(reason: &HostText) -> &'static str {
+    farhelm_proto::text::sentence_gap(reason.raw())
+}
+
 /// Draw `text` on its own: its escaped presentation in a text element of its own, so its direction stays inside it.
 /// It inherits the surrounding text style (font, size, color), as any label does.
 pub fn element(text: &HostText) -> Div {

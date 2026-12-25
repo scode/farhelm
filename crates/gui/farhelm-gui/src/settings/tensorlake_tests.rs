@@ -78,7 +78,7 @@ pub(super) fn show_tensorlake(helm: &mut FakeHelm, cx: &mut VisualTestContext) -
 }
 
 /// The one command sent since the last call, which must be a `PUT /api/tensorlake`: its id and body.
-fn one_account_save(helm: &mut FakeHelm) -> (u64, Value) {
+pub(super) fn one_account_save(helm: &mut FakeHelm) -> (u64, Value) {
     let sent = sent(helm);
     assert_eq!(sent.len(), 1, "one command was sent: {sent:?}");
     assert_eq!(
@@ -86,6 +86,33 @@ fn one_account_save(helm: &mut FakeHelm) -> (u64, Value) {
         (Method::Put, "/api/tensorlake")
     );
     (sent[0].id, sent[0].body.clone().unwrap_or_default())
+}
+
+/// Answer the check of the typed key that every Save sends first, as the helm does for a key that sees everything it has
+/// recorded. The save then goes out. Returns the key that was checked.
+pub(super) fn pass_key_check(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> String {
+    let (id, key) = one_key_check(helm);
+    helm.reply(id, 200, Some(json!({ "unconfirmed": [] })));
+    settle(cx);
+    key
+}
+
+/// The one command sent since the last call, which must be the check of a typed key: its id and the key it names.
+pub(super) fn one_key_check(helm: &mut FakeHelm) -> (u64, String) {
+    let sent = sent(helm);
+    assert_eq!(sent.len(), 1, "only the check was sent: {sent:?}");
+    assert_eq!(
+        (sent[0].method, sent[0].path.as_str()),
+        (Method::Post, "/api/tensorlake/check-key")
+    );
+    let body = sent[0].body.clone().unwrap_or_default();
+    let key = body["api_key"].as_str().unwrap_or_default().to_owned();
+    assert_eq!(
+        body,
+        json!({ "api_key": key }),
+        "the check names nothing but the key"
+    );
+    (sent[0].id, key)
 }
 
 /// Press the control with element id `id` the way a keyboard user does: Tab to it, which scrolls it into the dialog's
@@ -232,6 +259,7 @@ fn a_save_in_either_key_form_shows_in_both_and_each_keeps_its_own_typed_key(
     assert!(painted(cx).contains("No key saved"));
     fill(cx, "tensorlake-key", "fictional-key-saved-there");
     click(cx, super::tests::CREDENTIALS_SAVE);
+    pass_key_check(&mut helm, cx);
     let (id, body) = one_account_save(&mut helm);
     assert_eq!(body, json!({ "api_key": "fictional-key-saved-there" }));
     helm.reply(id, 200, Some(account(true, false)));
@@ -282,6 +310,7 @@ fn a_save_in_either_key_form_shows_in_both_and_each_keeps_its_own_typed_key(
 
     fill(cx, "tensorlake-key", "fictional-key-typed-here");
     click(cx, super::tests::TENSORLAKE_SAVE);
+    pass_key_check(&mut helm, cx);
     let (_, body) = one_account_save(&mut helm);
     assert_eq!(body, json!({ "api_key": "fictional-key-typed-here" }));
 }
@@ -319,6 +348,7 @@ fn assert_closing_with_two_different_key_drafts(cx: &mut TestAppContext, saving_
     assert_eq!(typed_here(cx), "fictional-first-key");
     let pending = saving_first.then(|| {
         click(cx, super::tests::TENSORLAKE_SAVE);
+        pass_key_check(&mut helm, cx);
         let (id, body) = one_account_save(&mut helm);
         assert_eq!(body, json!({ "api_key": "fictional-first-key" }));
         assert_eq!(preference_work(cx), Some(Work::Save));

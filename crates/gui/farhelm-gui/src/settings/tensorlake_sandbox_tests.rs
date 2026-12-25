@@ -105,6 +105,7 @@ fn a_saved_key_reads_the_list_which_says_when_it_found_none(cx: &mut TestAppCont
 
     fill(cx, "tensorlake-key", "fictional-tensorlake-key");
     click(cx, super::tests::TENSORLAKE_SAVE);
+    super::tensorlake_tests::pass_key_check(&mut helm, cx);
     let save = sent(&mut helm);
     assert_eq!(save.len(), 1, "{save:?}");
     helm.reply(save[0].id, 200, Some(account(true, false)));
@@ -136,6 +137,7 @@ fn a_saved_key_reads_the_list_which_says_when_it_found_none(cx: &mut TestAppCont
 
     fill(cx, "tensorlake-key", "fictional-replacement-key");
     click(cx, super::tests::TENSORLAKE_SAVE);
+    super::tensorlake_tests::pass_key_check(&mut helm, cx);
     let save = sent(&mut helm);
     assert_eq!(save.len(), 1, "{save:?}");
     helm.reply(save[0].id, 200, Some(account(true, false)));
@@ -746,6 +748,7 @@ fn save_key(
 ) -> FakeCommand {
     fill(cx, "tensorlake-key", key);
     click(cx, save);
+    super::tensorlake_tests::pass_key_check(helm, cx);
     let save = sent(helm);
     assert_eq!(save.len(), 1, "{save:?}");
     assert_eq!(

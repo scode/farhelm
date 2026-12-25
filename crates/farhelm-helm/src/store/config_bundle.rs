@@ -379,6 +379,8 @@ const HOST_COLUMNS: &[(&str, Column)] = &[
     ("environment_suspended_at", Reset("NULL")),
     ("environment_suspend_cause", Reset("NULL")),
     ("tensorlake_pending_create_at", Reset("NULL")),
+    // Tied to the sandbox, and derived from a credential.
+    ("tensorlake_key_fingerprint", Reset("NULL")),
     // What this helm last delivered to the host, not a choice.
     ("tensorlake_credential_delivery", Reset("NULL")),
     ("tensorlake_prepared_install_json", Reset("NULL")),
@@ -504,13 +506,17 @@ fn exported_recipe_state(state: RecipeState) -> &'static str {
         prepared: _,
         preparer_sandbox_id: _,
         prepare_pending_create_at: _,
+        prepare_pending_create_key: _,
         prepare_started_at: _,
         last_prepare_failure: _,
         builder_sandbox_id: _,
         pending_create_at: _,
+        pending_create_key: _,
         build_started_at: _,
         last_failure: _,
         retired_snapshots: _,
+        tensorlake_keys: _,
+        set_aside: _,
     } = state;
     "{}"
 }
@@ -3798,9 +3804,10 @@ mod tests {
                      '{{\"claude\":{{\"base_url\":\"https://proxy.example/v1\",\"token_credential\":\"endpoint-token\"}},\
                        \"github_token_credential\":\"gh-token\"}}',
                      '{{\"delivered\":\"delivery-SENTINEL\"}}', 1, 1, 'this-farhelm');
-                 INSERT INTO hosts (kind, destination, entry_uuid, host_identity, tensorlake_sandbox, tensorlake_sandbox_id)
+                 INSERT INTO hosts (kind, destination, entry_uuid, host_identity, tensorlake_sandbox, tensorlake_sandbox_id,
+                     tensorlake_key_fingerprint)
                  VALUES ('ssh', 'box-SENTINEL@box-SENTINEL.sandbox.tensorlake.ai', '{}', 'env-identity-SENTINEL',
-                     'box-SENTINEL', 'sandbox-id-SENTINEL');",
+                     'box-SENTINEL', 'sandbox-id-SENTINEL', 'host-key-SENTINEL');",
                 uuid::Uuid::new_v4(),
                 uuid::Uuid::new_v4(),
             ),
@@ -3824,7 +3831,8 @@ mod tests {
                        \"packages\":[\"git\"],\"claude\":{{\"base_url\":\"https://proxy.example/v1\",\
                        \"token_credential\":\"endpoint-token\"}},\"codex\":null,\"github_token_credential\":\"gh-token\",\
                        \"tunnels\":[]}}',
-                     '{{\"builder_sandbox_id\":\"builder-SENTINEL\"}}', 5, 6);
+                     '{{\"builder_sandbox_id\":\"builder-SENTINEL\",\
+                       \"tensorlake_keys\":{{\"builder-SENTINEL\":\"recipe-key-SENTINEL\"}}}}', 5, 6);
                  UPDATE ntfy_alerts SET config = '{{\"settings\":{{\"enabled\":true,\"server_url\":\"https://ntfy.example\",\
                      \"topic\":\"topicSECRET3\",\"priority\":\"default\",\"token_set\":true,\"notify_waiting\":true,\
                      \"notify_blocked\":true}},\"token\":\"tk-SECRET-4\"}}' WHERE singleton = 1;
@@ -5901,6 +5909,7 @@ mod tests {
                  ALTER TABLE preferences DROP COLUMN voice_shortcut;
                  ALTER TABLE preferences DROP COLUMN idle_auto_suspend_minutes;
                  ALTER TABLE hosts RENAME COLUMN environment_suspended_at TO tensorlake_suspended_at;
+                 ALTER TABLE hosts DROP COLUMN tensorlake_key_fingerprint;
                  ALTER TABLE hosts DROP COLUMN managed_by;
                  ALTER TABLE hosts DROP COLUMN environment_suspend_cause;
                  ALTER TABLE hosts DROP COLUMN tunnels_json;

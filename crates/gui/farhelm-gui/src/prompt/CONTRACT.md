@@ -94,8 +94,10 @@ never on what is current when the answer arrives.
 - R-GYPW2: An answer that can fail keeps its question open and all answers frozen until it reports (except R-PT006).
   Success closes the question. Failure shows the reason in the question, re-arms Cancel at once and the other answers
   once the reason is on screen (R-45WFZ), except that an answer leaving it unknown whether its action took effect may
-  close it instead (R-D49ES).
-- R-TRBNN: The host remove confirmation stays up through its request and shows the helm's refusal.
+  close it instead (R-D49ES), and a refused sandbox removal that offers to forget the entry (R-ZSN74) is replaced by
+  that question (R-TRBNN).
+- R-TRBNN: The host remove confirmation stays up through its request and shows the helm's refusal; a refusal that offers
+  to forget the entry (R-ZSN74) replaces it with that question, unless the user has moved on.
 - R-VMEW7: A focused answer keeps focus while busy unless moved; after a refusal, inline questions keep focus and
   centered ones move it to Cancel (R-HJR7J); once settled, Escape or fresh Enter on Cancel dismisses immediately, while
   non-Cancel answers wait until a frame showing the refusal is on screen before a fresh press retries or runs them
@@ -429,18 +431,22 @@ success closes the question as any answer does, and failure shows the reason ins
 arms the other answers once the reason is on screen (R-45WFZ) (the product's YOLO question "stays up with the reason"
 when stopping to ask fails). A feature whose failed action may already have taken effect may settle the attempt as
 closing, so its answer cannot act a second time on what the first left: the configuration import question closes on an
-answer that leaves it unknown whether the import committed, and Settings reports that on its page (R-D49ES, R-5YFKT).
+answer that leaves it unknown whether the import committed, and Settings reports that on its page (R-D49ES, R-5YFKT). A
+refused sandbox removal that offers to forget the entry (R-ZSN74) is replaced by that question (R-TRBNN).
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_failing_answer_keeps_its_question_up_with_the_reason,
-test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_failing_confirming_answer_keeps_a_centered_question_up_with_the_reason
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_failing_confirming_answer_keeps_a_centered_question_up_with_the_reason,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_sandbox_no_key_can_confirm_is_forgotten_only_after_a_second_question
 
 ### R-TRBNN: Host remove is fallible
 
 The host remove confirmation is a fallible-answer question: it stays up through its request and shows the helm's
-refusal.
+refusal. If the user has moved on, the first question stays with the reason, and pressing its answer again asks.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_failing_confirming_answer_keeps_a_centered_question_up_with_the_reason
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_failing_confirming_answer_keeps_a_centered_question_up_with_the_reason,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_sandbox_no_key_can_confirm_is_forgotten_only_after_a_second_question,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::the_offer_to_forget_waits_for_a_user_who_moved_on
 
 ### R-VMEW7: Focus during an attempt
 

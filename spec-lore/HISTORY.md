@@ -68,6 +68,30 @@ where a later entry describes one of those decisions at more length, it repeats 
   prompt retry for every retained terminal, so it was narrowed. Watching the hosts of hidden sessions, which would send
   a waiting message without a return, was not built. Source: the triage outcome of
   `parked-session-waits-out-reconnect.md`, plan `hosts-reconnect-with-reasons`.
+- 2026-12-24 (R-ZSN74, R-SQ526, R-BPR6W, R-MB905, R-RHMWC, R-0JKHE, R-G6YCY, R-XTYXT, R-9953G): the maintainer decided
+  that "not found" counts as deleted only under a key known to reach the sandbox, build or snapshot, and that the user
+  can choose to forget an entry no saved key can confirm, after a warning that it may still cost money. Any "not found"
+  used to count, so after a key of another project was saved, Farhelm forgot sandboxes that went on running and billing
+  in the first one. The offer also comes when no key is saved or the saved one is rejected ("Offer it in both cases");
+  the maintainer accepted the warning as the guard for a user who only forgot to paste a key. An unfinished build of
+  another account is kept aside while the recipe goes on building ("Keep it aside and build"), although it may cost
+  money beside the new one. The maintainer approved the wording of these rules (R-SMCM7). Source: triage outcome
+  `replaced-tensorlake-key-forgets-live-sandboxes.md` ("Close them all, and remember which key each sandbox belongs
+  to"), plan `replaced-key-keeps-sandboxes`.
+- 2026-12-24 (R-QAZZH, R-QC2AG, R-4PAGG, R-YNKQ8, R-NR1D5, R-56SP9): the maintainer decided that saving a Tensorlake key
+  that can't see some of what is recorded names those entries and asks first. A save used to replace the key without a
+  word. The helm therefore uses a key the user is still saving for that check. The maintainer approved the wording of
+  these rules (R-SMCM7). Source: triage outcome `replaced-tensorlake-key-forgets-live-sandboxes.md` ("Close them all,
+  and remember which key each sandbox belongs to"), plan `replaced-key-keeps-sandboxes`.
+- 2026-12-24 (R-MBG7X, R-818J3): follows from the decision that saving a Tensorlake key may have to ask first. A close
+  that saves stops at that question, and a configuration import is refused while it is unanswered, because the import
+  drops the page and would dismiss it. Source: triage outcome `replaced-tensorlake-key-forgets-live-sandboxes.md`, plan
+  `replaced-key-keeps-sandboxes`.
+- 2026-12-25 (R-NJ35R, R-42X20): follows from the decision that the user can forget a sandbox no saved key can confirm.
+  Both rules named only the containers dropped by **Forget this host** as left alone on removal. The wording was not
+  submitted to the maintainer, and unlike for those containers, the maintainer has not said that keeping the delivered
+  credentials is accepted for a sandbox. Source: triage outcome `replaced-tensorlake-key-forgets-live-sandboxes.md`,
+  plan `replaced-key-keeps-sandboxes`.
 - 2026-12-24 (R-QC2AG, R-W601X, R-EGQGR, R-6J06Y): the maintainer decided that a sandbox suspended before its setup
   finished shows as Suspended and offers Resume, and that the user then runs setup again. Charges start only on Resume,
   and a launch on such a sandbox stays refused. Farhelm may use the saved Tensorlake API key to check its status while

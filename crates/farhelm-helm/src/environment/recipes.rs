@@ -20,6 +20,7 @@ use farhelm_proto::recipes::{
     CreateRecipe, EndpointSave, EndpointView, RecipeBase, RecipeHost, RecipeInUse, RecipeSave,
     RecipeSize, RecipeView, RecipesView, Tunnel, check_recipe, check_recipe_name, recipe_label,
 };
+use farhelm_proto::tensorlake::{ForgetEntries, RecordedEntry};
 use rusqlite::{Connection, OptionalExtension as _};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -31,6 +32,8 @@ use crate::{
     tensorlake::{
         build::{BuiltSnapshot, FailureRecord, PrepareFailureRecord},
         prepared::PreparedSnapshot,
+        reach::KeyFingerprint,
+        records::SetAside,
     },
 };
 
@@ -49,6 +52,21 @@ pub(crate) struct PreparedInstallFacts {
 #[derive(Debug, thiserror::Error)]
 #[error("couldn't confirm whether a container image finished saving, so Farhelm kept its record")]
 pub(crate) struct UnconfirmedImageCapture;
+
+/// Everything a recipe's deletion could delete is gone, and no saved key can
+/// confirm the rest. Like [`UnconfirmedImageCapture`], this is what may lead to
+/// a question: it carries what the question has to name. Ordinary failures
+/// never have this type.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "{reason}{}Farhelm couldn't confirm that all of this recipe's Tensorlake sandboxes and snapshots were deleted",
+    farhelm_proto::text::sentence_gap(.reason)
+)]
+pub(crate) struct RecipeCleanupUnconfirmed {
+    /// A sentence. It ends with a period only if Tensorlake's own words do.
+    pub(crate) reason: String,
+    pub(crate) entries: Vec<RecordedEntry>,
+}
 
 /// One place host's owned Podman artifacts, stored in the recipe's state_json.
 /// Empty state loads from older records. Resource IDs remain recorded through
@@ -306,6 +324,9 @@ pub(crate) struct RecipeState {
     /// cannot mistake installation work for its own interrupted builder.
     pub(crate) preparer_sandbox_id: Option<String>,
     pub(crate) prepare_pending_create_at: Option<i64>,
+    /// The key that sent that create, as for [`Self::pending_create_key`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) prepare_pending_create_key: Option<KeyFingerprint>,
     pub(crate) prepare_started_at: Option<i64>,
     pub(crate) last_prepare_failure: Option<PrepareFailureRecord>,
     /// The builder sandbox, from right after create (or from when one is
@@ -315,10 +336,15 @@ pub(crate) struct RecipeState {
     /// When a builder create was sent whose outcome Farhelm does not know
     /// yet: written before the request goes out, cleared when the builder's
     /// ID is recorded, when Tensorlake refused the create outright, or when
-    /// a lookup of the builder's name finds nothing at least
-    /// [`crate::environment::build::CREATE_SETTLE_SECS`] after the create was sent. While set, the next
-    /// build and the recipe's deletion must look the name up.
+    /// a lookup of the builder's name under the key that sent the create finds
+    /// nothing at least [`crate::environment::build::CREATE_SETTLE_SECS`]
+    /// later (R-YY269, R-689P5). While set, the next build and the recipe's
+    /// deletion must look the name up.
     pub(crate) pending_create_at: Option<i64>,
+    /// The key that sent that create. `None` when unknown, for a create sent
+    /// before Farhelm recorded keys, which no lookup then settles as absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) pending_create_key: Option<KeyFingerprint>,
     /// Set when a build starts and cleared when it ends either way; set with
     /// no live build means the helm stopped mid-build.
     pub(crate) build_started_at: Option<i64>,
@@ -327,6 +353,16 @@ pub(crate) struct RecipeState {
     /// yet: superseded by a rebuild, or retained from an older helm's
     /// save-time retirement rule.
     pub(crate) retired_snapshots: Vec<String>,
+    /// For each sandbox and snapshot ID recorded here, a key known to reach
+    /// it. An ID without one has an unknown key, and then "not found" does not
+    /// end its record ([`crate::tensorlake::reach`]). Written through the
+    /// methods in [`crate::tensorlake::records`], and pruned on every write.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) tensorlake_keys: BTreeMap<String, KeyFingerprint>,
+    /// Machines and creates that a key could not confirm, moved out of their
+    /// place so that the recipe can go on building.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) set_aside: Vec<SetAside>,
 }
 
 impl RecipeState {
@@ -395,6 +431,7 @@ impl RecipeState {
             || self.pending_create_at.is_some()
             || self.build_started_at.is_some()
             || !self.retired_snapshots.is_empty()
+            || !self.set_aside.is_empty()
     }
 
     /// Recorded places remain available to cleanup even when a probe is
@@ -681,6 +718,7 @@ impl HelmStore {
                 let spec = decode_spec(&name, &spec)?;
                 let mut state = decode_state(&name, &state)?;
                 let result = change(&spec, &mut state);
+                state.prune_tensorlake_keys();
                 let json =
                     serde_json::to_string(&state).context("encoding Tensorlake build state")?;
                 tx.execute(
@@ -1311,11 +1349,36 @@ pub(crate) struct RecipeDeleteQuery {
 /// before admission; the local reads are not bounded themselves and take
 /// milliseconds in practice. An absent image from an unanswered Podman
 /// capture asks for explicit consent before the helm forgets its ownership.
+///
+/// So do leftovers at Tensorlake that no saved key can confirm, with a marker
+/// and a question of their own. That consent is the optional body, because it
+/// names every entry it covers ([`farhelm_proto::tensorlake::ForgetEntries`]).
+/// A request can carry both consents.
 pub(crate) async fn delete_recipe(
     State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
     Query(query): Query<RecipeDeleteQuery>,
+    body: axum::body::Bytes,
 ) -> Response {
+    // Read by hand, because an empty body is the ordinary Delete whatever
+    // content type a client declares for it. Anything else must be a consent
+    // this helm understands: reading a broken one as none would ask the user
+    // a question they have already answered.
+    let forget = if body.is_empty() {
+        Vec::new()
+    } else {
+        match serde_json::from_slice::<ForgetEntries>(&body) {
+            Ok(consent) => consent.forget,
+            Err(error) => {
+                let error = farhelm_proto::text::escaped(&error.to_string());
+                return (
+                    StatusCode::BAD_REQUEST,
+                    format!("the list of what to forget is malformed: {error}"),
+                )
+                    .into_response();
+            }
+        }
+    };
     let timed_out = format!(
         "recipe {name}'s cleanup did not finish within {} seconds; the deletion carries on, and \
          the recipe leaves the recipe list once it is deleted; if it is still listed later, delete \
@@ -1323,7 +1386,7 @@ pub(crate) async fn delete_recipe(
         crate::sessions::HOST_REPLY_BOUND.as_secs()
     );
     crate::sessions::within_host_reply_bound_saying(
-        delete_recipe_owned(state, name, query),
+        delete_recipe_owned(state, name, query, forget),
         timed_out,
     )
     .await
@@ -1336,6 +1399,7 @@ async fn delete_recipe_owned(
     state: Arc<AppState>,
     name: String,
     query: RecipeDeleteQuery,
+    forget: Vec<RecordedEntry>,
 ) -> Response {
     // Admission: refuse what local state already refuses, then take the
     // shared deletion admission. An unknown recipe (404), one a host uses
@@ -1358,8 +1422,10 @@ async fn delete_recipe_owned(
         Ok(Some(refusal)) => return refusal_response(&name, refusal),
         Err(error) => return storage_failure("delete the recipe", error),
     }
-    let guard = match builds.begin_delete(&name, imports_seen, state.manager.events()) {
-        Ok(guard) => guard.with_missing_capture_consent(query.forget_missing_captures),
+    let mut guard = match builds.begin_delete(&name, imports_seen, state.manager.events()) {
+        Ok(guard) => guard
+            .with_missing_capture_consent(query.forget_missing_captures)
+            .with_forget_consent(forget),
         Err(refusal) => {
             state.manager.events().bump();
             return cleanup_refusal_response(&name, refusal);
@@ -1379,13 +1445,24 @@ async fn delete_recipe_owned(
         return capture_confirmation_response();
     }
     // The cleanup: from here on the wait is on Tensorlake and container hosts.
-    if let Err(error) = state.manager.providers().clean_recipe(&name, &guard).await {
+    let cleaned = state
+        .manager
+        .providers()
+        .clean_recipe(&name, &mut guard)
+        .await;
+    if let Err(error) = cleaned {
         // Release admission before the bump, as the success path does: a
         // client reacting to the bump may send the Delete again at once.
         drop(guard);
         state.manager.events().bump();
         if error.is::<UnconfirmedImageCapture>() {
             return capture_confirmation_response();
+        }
+        if let Some(unconfirmed) = error.downcast_ref::<RecipeCleanupUnconfirmed>() {
+            // The reply is data for the app. If it comes after the reply
+            // bound, this line is the only place that says why in words.
+            tracing::warn!(recipe = %name, entries = ?unconfirmed.entries, "recipe not deleted: {unconfirmed}");
+            return forget_offer(unconfirmed);
         }
         return crate::http_error(error);
     }
@@ -1421,6 +1498,22 @@ fn capture_confirmation_response() -> Response {
         StatusCode::CONFLICT,
         [(RECIPE_CAPTURE_CONFIRMATION_HEADER, RECIPE_CAPTURE_CONFIRMATION_REQUIRED)],
         "The outcome of a Podman image capture is unknown. An image could still appear after this recipe is deleted.",
+    )
+        .into_response()
+}
+
+/// The marked 409 that lets the app ask whether to forget what no saved key
+/// can confirm. Its body lists those entries, for the question to name and the
+/// consent to send back.
+fn forget_offer(unconfirmed: &RecipeCleanupUnconfirmed) -> Response {
+    use farhelm_proto::http::{TENSORLAKE_FORGET_HEADER, TENSORLAKE_FORGET_OFFERED};
+    (
+        StatusCode::CONFLICT,
+        [(TENSORLAKE_FORGET_HEADER, TENSORLAKE_FORGET_OFFERED)],
+        Json(farhelm_proto::tensorlake::UnconfirmedCleanup {
+            reason: unconfirmed.reason.clone(),
+            entries: unconfirmed.entries.clone(),
+        }),
     )
         .into_response()
 }

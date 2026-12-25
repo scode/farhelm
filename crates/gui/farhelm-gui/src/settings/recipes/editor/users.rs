@@ -52,9 +52,8 @@ pub(in crate::settings::recipes) struct InUse(Vec<RecipeHost>);
 impl InUse {
     /// The hosts `refusal` lists, or `None` when it refused for another reason.
     ///
-    /// The marker decides, not the words: the route's other refusals are prose, and one of them could quote anything.
-    /// A marked body this build can't read is also `None`, and the caller shows the reply as it came rather than
-    /// dropping the refusal.
+    /// The marker decides, not the words, which could quote anything. A marked body this build can't read is also
+    /// `None`, and the caller shows the reply as it came rather than dropping the refusal.
     pub(super) fn of(refusal: &Refusal) -> Option<InUse> {
         if !refusal.has(HelmMarker::RecipeInUse) {
             return None;

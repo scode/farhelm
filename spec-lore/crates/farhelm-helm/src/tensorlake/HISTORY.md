@@ -20,6 +20,18 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-24 (R-A9HEB, R-VT9RJ, R-V61JM, R-YY269, R-BXWM2, R-HEJ53, R-301NF, R-689P5, R-TBEXT, R-3C4T1, R-1XNN0,
+  R-1R701, R-PEHDG, R-2665F, R-ATE0W, R-MRC22, R-7KD19, R-W601X, R-Z8CBT): the maintainer decided that Farhelm remembers
+  which key each sandbox, build and snapshot belongs to, and that "not found" ends a record only under such a key.
+  Schema 117 added `hosts.tensorlake_key_fingerprint`, and the recipe state gained the fingerprints and the set-aside
+  entries. Entries from before start with an unknown key, because the key saved at the upgrade may already be a
+  replacement. What Tensorlake answers for an ID of another project was not established: neither 404 nor 401 nor 403
+  ends a record under another key. The maintainer approved the wording of these rules (R-SMCM7). Source: triage outcome
+  `replaced-tensorlake-key-forgets-live-sandboxes.md` ("Close them all, and remember which key each sandbox belongs
+  to"), plan `replaced-key-keeps-sandboxes`.
+- 2026-12-24 (R-PXP5W, R-E34X2, R-7X291, R-B0VDK, and the details of R-2665F and R-D6B9J): the wording follows from the
+  decision above and was not submitted for approval; of R-2665F, only the summary was. Source: triage outcome
+  `replaced-tensorlake-key-forgets-live-sandboxes.md`, plan `replaced-key-keeps-sandboxes`.
 - 2026-12-24 (R-D6B9J, R-CBBM5): the maintainer decided that the sweep of a recipe's build or preparation machine waits
   for its termination before it lists the machine's snapshots. It used to list them at once, so a snapshot that the
   shutdown was still writing could be left behind, with nothing recorded that led to it. Source: triage outcome

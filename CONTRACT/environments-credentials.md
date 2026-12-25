@@ -86,7 +86,8 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
   pushes the removal within 20 s, while recipe edits and disconnected hosts reconcile Farhelm-managed credential files
   at their next connection. Removal includes copies an interrupted delivery left; after the update that added this, each
   sandbox and container is checked once. Containers dropped by **Forget this host** (R-S6JK2) keep theirs, and may never
-  be reconciled (accepted).
+  be reconciled (accepted). A sandbox forgotten without a confirmed deletion (R-ZSN74) keeps its files too if it still
+  exists.
 - R-QXX9C: Taking over this machine's local host, where Farhelm delivers no credentials, removes the GitHub token and
   API endpoint files another Farhelm delivered there, so sessions started there afterwards no longer get them. It is
   best effort and tried again at each connection until both removals are confirmed, also after Farhelm restarts. Local
@@ -389,6 +390,9 @@ next write or removal of that file tries again. The check does not resume or sta
 Forgetting a container host (R-S6JK2) sends nothing to it. Its containers keep the credentials Farhelm delivered, and
 agents still running there keep using them until the container is deleted on that machine or the credentials are revoked
 with the vendor. If the machine may be in someone else's hands, revoke them (R-76Y51).
+
+Forgetting a sandbox that no saved key can confirm (R-ZSN74) leaves the credentials delivered to it in place if it still
+exists. Delete it in the Tensorlake account, or revoke them with the vendor (R-76Y51).
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_removal_is_not_done_while_a_leftover_copy_stays,

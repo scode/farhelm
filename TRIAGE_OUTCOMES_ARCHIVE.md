@@ -74232,3 +74232,39 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qssxwkkttskp`, bookmark
   `plan/replaced-key-keeps-sandboxes/07-wait-before-snapshot-cleanup`,
   [#6357](https://github.com/scode/farhelm/pull/6357/changes).
+
+## replaced-tensorlake-key-forgets-live-sandboxes.md
+
+- Outcome: `fix spec+code`
+- Assessment: You have sandboxes and then save an API key that belongs to a different Tensorlake account or project. If
+  Tensorlake answers 'not found' for the old sandboxes, Farhelm tells you they were deleted elsewhere and suggests
+  deleting the entries. Delete then reports success, while the sandbox with your files and agents keeps running and
+  billing in the old account, and Farhelm no longer shows it. Partly correct. Checked on main (`230cbcdb1`) by reading
+  the code, not reproduced. delete_binding uses whatever key is saved now and counts 'not found' as deleted for the
+  terminate, the wait and the snapshots (crates/farhelm-helm/src/tensorlake/hosts.rs:613-705, 747-750). The host's
+  status text for the same answer says it was deleted outside Farhelm and to delete the host (hosts.rs:115-120).
+  Builder, preparer and retired-snapshot cleanup do the same (tensorlake/build.rs:1236-1331). Saving a key has no check
+  against existing sandboxes (tensorlake/config.rs:56-82), and neither the host row nor the recipe records which key
+  made it. Leftover cleanup already guards against exactly this: 'A missing sandbox under another key says nothing about
+  whether the original account's snapshots are gone' (tensorlake/orphans.rs:44-60). A pending create older than 15
+  minutes is looked up by name, so it is forgotten under a new account without the unverified premise. Confirmed as code
+  behaviour; the main consequence rests on the premise below. Not verified: That Tensorlake answers 404, not 401 or 403,
+  for a sandbox ID of another project. With 401 or 403 the entry stays and nothing goes wrong. One read-only request
+  with a second project's key would settle it. Bucket: `high`. Looks like highest if Tensorlake answers 404 for another
+  project's sandbox. high is right only while that is unverified; settle it with one request before triage if possible.
+- Decision: One question settled 16 findings: "Should Farhelm close the remaining gaps where something of yours is lost,
+  exposed, left running or left billing?" The maintainer chose "Close them all, and remember which key each sandbox
+  belongs to" on 2026-12-24: “Not found” counts as deleted only under a key that is known to reach the sandbox, build or
+  snapshot. Existing ones are checked once with the saved key. Saving a key that can't see some of them names those and
+  asks first. If the old key is gone for good, you can choose to forget an entry, after a warning that it may still cost
+  money. The size is a rough guess. For this finding that means `fix spec+code`. Rules to change: R-ZSN74, R-PEHDG,
+  R-2665F, R-BPR6W, R-QAZZH.
+- Completion criteria: Remember which key each sandbox, unfinished build and snapshot belongs to. “Not found” counts as
+  deleted only under a key that is known to reach it, also in the automatic retries and the lookup by name of an
+  unconfirmed creation. Check existing ones once with the saved key and record the key if it reaches them, which also
+  covers a new key for the same account. Saving a key that can't see some of them names those and asks first. When no
+  key can confirm a deletion, offer to forget the entry after a warning that it may still exist and cost money; never
+  forget one unasked. About 300 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `uwrznmuznmus`, bookmark
+  `plan/replaced-key-keeps-sandboxes/08-remember-sandbox-key`,
+  [#6432](https://github.com/scode/farhelm/pull/6432/changes).

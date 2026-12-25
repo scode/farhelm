@@ -424,6 +424,17 @@ impl Edit {
         }
     }
 
+    /// Whether a typed Tensorlake key's check or question, in either key form, holds this form's Save.
+    fn waits_for_key(&self, cx: &App) -> bool {
+        matches!(self, Self::Key(_, view) if view.read(cx).waits_for_key(cx))
+    }
+
+    /// Whether this form's own question is open: its answers are the way on, so neither the footer's Discard nor a
+    /// second Save stands beside them.
+    fn asks(&self, cx: &App) -> bool {
+        matches!(self, Self::Key(_, view) if view.read(cx).question(cx).is_some())
+    }
+
     fn is_form(&self) -> bool {
         !matches!(
             self,
@@ -606,14 +617,29 @@ impl CloseRefusal {
 /// of the page. ntfy's refusal and a failed Send test's line sit at the very bottom of Notifications, so they take the
 /// bottom alone.
 ///
-/// The reveal waits for the frame that lays the page out at its bottom, since only a drawn control has a position to
-/// reveal, so that bottom view is on screen for one frame before the control's.
+/// The Tensorlake key question is the other way round: its words stand above its answers, so the page starts from its
+/// top, and revealing Cancel from there leaves the words on screen above it ([`PageEnd::Top`]).
+///
+/// The reveal waits for the frame that lays the page out at that end, since only a drawn control has a position to
+/// reveal, so that view is on screen for one frame before the control's.
 pub(super) struct CloseScroll {
+    from: PageEnd,
     reveal: Option<Reveal>,
 }
 
+/// The end of the page a [`CloseScroll`] starts from. It decides which side of the revealed control stays on screen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PageEnd {
+    Top,
+    Bottom,
+}
+
 impl CloseScroll {
-    /// The control to reveal after the page is scrolled to its bottom, if any.
+    pub(super) fn from(&self) -> PageEnd {
+        self.from
+    }
+
+    /// The control to reveal after the page is scrolled to the end it starts from, if any.
     pub(super) fn reveal(self) -> Option<Reveal> {
         self.reveal
     }
@@ -772,16 +798,20 @@ impl SettingsDialog {
             return None;
         };
         let saving = edits.iter().any(|edit| edit.state(cx) == EditState::Saving);
-        let busy =
-            self.save_loop.is_some() || saving || edits.iter().any(|edit| edit.holds_save(cx));
+        let busy = self.save_loop.is_some()
+            || saving
+            || edits
+                .iter()
+                .any(|edit| edit.holds_save(cx) || edit.waits_for_key(cx));
+        let discards = !saving && !edits.iter().any(|edit| edit.asks(cx));
         let shown = PageAction {
             section: self.shown.clone(),
             approved: edits.iter().map(|edit| edit.approval(cx)).collect(),
         };
-        let action = self.page_frame.capture(shown, (!saving, busy), window);
+        let action = self.page_frame.capture(shown, (discards, busy), window);
         let key = self.shown.key();
         let mut answers = Vec::new();
-        if !saving {
+        if discards {
             let (dialog, action) = (cx.weak_entity(), action.clone());
             answers.push(
                 Button::new(
@@ -823,8 +853,9 @@ impl SettingsDialog {
 
     // ---- The save loop ----------------------------------------------------------------------------------------------
 
-    /// Send `approved` one at a time, each after the one before it is saved. A close Save first refuses two different
-    /// replacement Tensorlake keys, since it cannot pick one of them for the one account.
+    /// Send `approved` one at a time, each after the one before it is saved. A close Save first stays on an open
+    /// Tensorlake key question, which only its own answers settle, and refuses two different replacement keys, since it
+    /// cannot pick one of them for the one account.
     fn start_loop(
         &mut self,
         approved: Vec<ApprovedEdit>,
@@ -836,6 +867,13 @@ impl SettingsDialog {
             return;
         }
         self.key_conflict = false;
+        if close.is_some()
+            && let Some(edit) = self.loaded(cx).into_iter().find(|edit| edit.asks(cx))
+        {
+            self.reveal_edit_failure(&edit, window, cx);
+            self.scroll_to_close_refusal(&CloseRefusal::edit(&edit), cx);
+            return;
+        }
         if close.is_some() && self.keys_disagree(cx) {
             self.reveal_key_conflict(window, cx);
             return;
@@ -929,7 +967,11 @@ impl SettingsDialog {
         }
         let close = save_loop.close.is_some();
         self.save_loop = None;
-        self.reveal_edit_failure(edit, window, cx);
+        // A key whose save has to ask is not refused: its question waits in its form for the user to come back, so an
+        // ordinary Save switches no page under them (R-EV4ZQ). A closing Save stops at the question.
+        if close || !edit.asks(cx) {
+            self.reveal_edit_failure(edit, window, cx);
+        }
         if close {
             self.scroll_to_close_refusal(&CloseRefusal::edit(edit), cx);
         }
@@ -975,6 +1017,12 @@ impl SettingsDialog {
                 .containers
                 .as_ref()
                 .is_some_and(|section| section.read(cx).delete_active(cx))
+    }
+
+    /// Whether a typed Tensorlake key waits for the user's answer in either form. An import would drop the form and
+    /// the question with it (R-818J3).
+    pub(super) fn key_question_open(&self, cx: &App) -> bool {
+        self.loaded(cx).iter().any(|edit| edit.asks(cx))
     }
 
     /// Both forms write the same key. Refuse the close Save before any writes if the two drafts disagree.
@@ -1064,8 +1112,10 @@ impl SettingsDialog {
         match edit {
             Edit::Alerts(alerts) => {
                 let alerts = alerts.read(cx);
-                (alerts.save_refused() || alerts.test_failed())
-                    .then_some(CloseScroll { reveal: None })
+                (alerts.save_refused() || alerts.test_failed()).then_some(CloseScroll {
+                    from: PageEnd::Bottom,
+                    reveal: None,
+                })
             }
             Edit::FileTypes(_) => self.reveal_scroll(Target::FileTypes, cx),
             Edit::Preamble(_) => self.reveal_scroll(Target::VoicePreamble, cx),
@@ -1081,7 +1131,13 @@ impl SettingsDialog {
                 };
                 self.reveal_scroll(target, cx)
             }
-            Edit::Key(place, _) => self.reveal_scroll(Target::TensorlakeKey(*place), cx),
+            Edit::Key(place, view) => match view.read(cx).question(cx) {
+                Some(question) => Some(CloseScroll {
+                    from: PageEnd::Top,
+                    reveal: Some(Reveal::Control(question.cancel_handle(cx))),
+                }),
+                None => self.reveal_scroll(Target::TensorlakeKey(*place), cx),
+            },
             Edit::Recipe(_) | Edit::Credential(_) | Edit::CustomAgent(..) => None,
         }
     }
@@ -1091,6 +1147,7 @@ impl SettingsDialog {
     /// is.
     fn reveal_scroll(&self, target: Target, cx: &App) -> Option<CloseScroll> {
         self.search_target(target, cx).map(|control| CloseScroll {
+            from: PageEnd::Bottom,
             reveal: Some(Reveal::Control(control)),
         })
     }
@@ -1104,6 +1161,7 @@ impl SettingsDialog {
         match control {
             RefusedControl::Searchable(target) => self.reveal_scroll(target, cx),
             RefusedControl::LinkClick => Some(CloseScroll {
+                from: PageEnd::Bottom,
                 reveal: Some(Reveal::LinkEntry(self.link_click_entry.clone())),
             }),
         }

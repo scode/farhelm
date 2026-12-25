@@ -47,8 +47,8 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 - R-ZXKT0: An SSH entry's destination can be corrected without touching the host's identity or sessions (not for
   Tensorlake sandboxes; a container host in use only to the same machine and account, R-S6JK2).
 - R-NJ35R: Removing a host from the registry merely forgets it, leaving its supervisor and sessions untouched; removing
-  an environment host destroys its resource instead, except containers dropped by forgetting their container host
-  (R-S6JK2).
+  an environment host destroys its resource instead, except a sandbox the user chooses to forget because no saved key
+  can confirm its deletion (R-ZSN74), and containers dropped by forgetting their container host (R-S6JK2).
 - R-5P8XB: The last-known sessions of a permanently gone host are disposed of by removing the host from the registry.
 - R-JM5AR: Pins, group membership, seen stamps, mutes and notification marks belong to the session on its host entry;
   they survive edits to the entry, and re-adding a removed host starts them fresh (known gap in detail).
@@ -358,6 +358,7 @@ test:crates/farhelm-helm/src/provisioning/tests/new_address.rs::a_new_address_of
 
 The supervisor and its sessions reappear on re-registration. Environment hosts (Tensorlake sandboxes and containers) are
 the exception: removing one destroys its resource, as parts `tensorlake-hosts` and `environments-containers` describe.
+Forgetting a sandbox that no saved key can confirm removes its entry without proof that the sandbox is gone (R-ZSN74).
 Forgetting a container host removes its containers' entries without destroying anything on the machine (R-S6JK2). Adding
 the host again does not bring those sessions back; its containers can then only be deleted, from Settings → Containers.
 

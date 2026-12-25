@@ -41,7 +41,8 @@
 //! - [`lifecycle`] owns the provisioning lock, connection hold and suspension
 //!   attribution. Each provider validates the locked row before the hold and
 //!   confirms the transition. Whole-resource removal uses the same provider
-//!   dispatch and the row-specific [`Destroyed`] proof.
+//!   dispatch and the row-specific [`Destroyed`] proof, or [`ForgottenByUser`]
+//!   when the user chose to forget what no key can confirm (R-HMJBJ).
 //! - [`crate::manager`] owns the pure status gate and connection lifetime.
 //!   It never translates vendor states or decides policy by provider identity.
 //!   [`farhelm_proto::ProviderKind::on_stopped`] decides whether the actor may
@@ -585,13 +586,26 @@ pub(crate) enum EnvironmentStatus {
     Unknown(String),
 }
 
+/// What can turn an unanswered status check into an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AskAgain {
+    /// Asking again, as after an outage.
+    Later,
+    /// Only another account key: the saved one is not known to reach the
+    /// machine. Running setup again cannot help either, so its advice gives
+    /// way to the provider's reason.
+    WithAnotherKey,
+}
+
 /// No status answer was obtained. The complete provider-written sentence is
 /// suitable as a refusal or as context after a failed independent dial.
-/// Only the local GUI may see the accompanying command evidence (R-H3RQE).
+/// Only the local GUI may see the accompanying command evidence (R-H3RQE),
+/// which is boxed to keep every status check's result small.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StatusUnanswered(
     pub(crate) String,
-    pub(crate) Option<crate::diagnostic::CommandFailure>,
+    pub(crate) Option<Box<crate::diagnostic::CommandFailure>>,
+    pub(crate) AskAgain,
 );
 
 /// Cached place availability. Reading this never fans out network probes.
@@ -865,7 +879,7 @@ impl Providers {
     pub(crate) async fn clean_recipe(
         &self,
         name: &str,
-        deletion: &build::DeleteGuard,
+        deletion: &mut build::DeleteGuard,
     ) -> anyhow::Result<()> {
         #[cfg(not(test))]
         let Self { tensorlake, podman } = self;
@@ -875,21 +889,36 @@ impl Providers {
             podman,
             tensorlake_test: _,
         } = self;
+        // Tensorlake comes last, because only its cleanup can drop records
+        // that still name something alive. If Podman's work is not done, the
+        // recipe stays, and so must those records: the choice to forget them
+        // is part of deleting the recipe (R-G6YCY).
         let mut failures = Vec::new();
         for (kind, provider) in [
-            (ProviderKind::Tensorlake, tensorlake),
             (ProviderKind::Podman, podman),
+            (ProviderKind::Tensorlake, tensorlake),
         ] {
             if let Some(provider) = provider
                 && let Err(error) = provider.clean_recipe(name, deletion).await
             {
+                deletion.withdraw_forget_consent();
                 failures.push((cleanup_provider_name(kind), error));
             }
         }
+        // The reply and the order of two questions name Tensorlake first.
+        failures.reverse();
         // Keep the first error in the chain so the HTTP layer still sees
         // its status and, for a missing capture, its confirmation marker.
         // A capture blocked behind another provider's failure will ask
         // for confirmation on retry from its saved absence observation.
+        //
+        // An ordinary failure goes before an offer to forget something: the
+        // user would answer that question and then meet the failure anyway.
+        // Two questions keep their order, and the app sends both answers.
+        failures.sort_by_key(|(_, error)| {
+            error.is::<recipes::RecipeCleanupUnconfirmed>()
+                || error.is::<recipes::UnconfirmedImageCapture>()
+        });
         let mut failures = failures.into_iter();
         let Some((first_name, first)) = failures.next() else {
             return Ok(());
@@ -999,10 +1028,10 @@ impl Providers {
     ) -> Result<&dyn EnvironmentProvider, StatusUnanswered> {
         match kind {
             ProviderKind::Tensorlake => self.tensorlake.as_deref().ok_or_else(|| {
-                StatusUnanswered("Farhelm could not ask Tensorlake whether the sandbox is running: this helm has no Tensorlake account to ask".into(), None)
+                StatusUnanswered("Farhelm could not ask Tensorlake whether the sandbox is running: this helm has no Tensorlake account to ask".into(), None, AskAgain::Later)
             }),
             ProviderKind::Podman => self.podman.as_deref().ok_or_else(|| {
-                StatusUnanswered("Farhelm could not ask Podman whether the container is running: this helm has no Podman provider".into(), None)
+                StatusUnanswered("Farhelm could not ask Podman whether the container is running: this helm has no Podman provider".into(), None, AskAgain::Later)
             }),
         }
     }
@@ -1115,6 +1144,47 @@ impl EnvironmentProvider for TestProvider {
     ) -> ConnectedResources {
         self.observations().connected(row, client, events).await
     }
+}
+
+/// What to do when a host's deletion can be neither carried out nor confirmed
+/// with any saved key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OnUnconfirmed {
+    /// Keep the host. Everything but the answer to the Hosts question.
+    Keep,
+    /// Forget it. The user chose that after a warning about its cost.
+    Forget,
+}
+
+/// The user's choice to forget a host whose environment may still exist and
+/// cost money. It permits forgetting the row like a [`Destroyed`] proof, but it
+/// is not one, so that nothing can mistake it for a confirmed deletion.
+///
+/// Only a deletion that just ended unconfirmed can become one, so an outage or
+/// a deletion that works never forgets anything (R-ZSN74).
+#[derive(Debug)]
+pub(crate) struct ForgottenByUser {
+    host: HostId,
+}
+
+impl ForgottenByUser {
+    pub(crate) fn after(unconfirmed: &crate::tensorlake::hosts::DeletionUnconfirmed) -> Self {
+        Self {
+            host: unconfirmed.host(),
+        }
+    }
+
+    /// The one row this choice permits forgetting.
+    pub(crate) fn host(&self) -> HostId {
+        self.host
+    }
+}
+
+/// Why an environment host's row may be forgotten.
+#[derive(Debug)]
+pub(crate) enum Cleared {
+    Destroyed(Destroyed),
+    Forgotten(ForgottenByUser),
 }
 
 /// Provider-owned evidence permits forgetting exactly one resource row.

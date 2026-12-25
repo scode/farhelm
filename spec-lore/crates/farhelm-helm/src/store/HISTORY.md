@@ -34,6 +34,10 @@ rule.
 - 2026-12-24 (R-SQ5AE, R-7D4YH): the maintainer approved a second way for an environment row to leave the store, for a
   container host whose machine is gone (R-S6JK2). It is one transaction that rechecks what the user was shown; source:
   the `containers-leave-nothing-behind` plan.
+- 2026-12-24 (R-SQ5AE): the maintainer decided that the user may forget a Tensorlake sandbox that no saved key can
+  confirm. That choice is another way past the store's check, beside the proof of a deletion. The maintainer approved
+  the wording of these rules (R-SMCM7). Source: triage outcome `replaced-tensorlake-key-forgets-live-sandboxes.md`
+  ("Close them all, and remember which key each sandbox belongs to"), plan `replaced-key-keeps-sandboxes`.
 - 2026-12-22 (R-XQSR9): the maintainer confirmed new limits on a configuration bundle, on export as well as import: 32
   MiB for everything it would push to the app, 4 KiB for each SSH host's destination, `remote_farhelm` and
   `remote_state_dir`, and 16 KiB and 256 words for a wrapper prefix. The 32 MiB is measured as the JSON the app is sent,

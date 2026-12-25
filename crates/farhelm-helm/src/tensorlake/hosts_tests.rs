@@ -21,6 +21,9 @@ use std::sync::{Arc, Mutex};
 
 const KEY: &str = "tl_test_key";
 
+#[path = "hosts_key_tests.rs"]
+mod key_tests;
+
 /// Provider translation preserves every existing dial decision and diagnosis.
 /// Suspending and Suspended both forbid dialing. Only the latter confirms
 /// compute has stopped, which determines whether the host might still bill.
@@ -202,23 +205,20 @@ impl EnvironmentProvider for FakeApi {
         let ProviderHandle::Tensorlake(binding) = &binding.handle else {
             panic!("the Tensorlake fake received another provider's binding");
         };
-        let sandbox = &binding.sandbox;
-        match self.get_sandbox(&ApiKey::new(KEY.into()), sandbox).await {
-            Ok(info) => {
-                let gate = self.0.lock().unwrap().suspended_status_gate.take();
-                if let Some(gate) = gate {
-                    assert!(matches!(
-                        info.status,
-                        SandboxStatus::Suspended | SandboxStatus::ResumeFailed
-                    ));
-                    gate.entered.notify_one();
-                    gate.release.notified().await;
-                }
-                Ok(environment_status(sandbox, info.status, info.error_details))
+        let key = ApiKey::new(KEY.into());
+        let answer = self.get_sandbox(&key, &binding.sandbox).await;
+        if let Ok(info) = &answer {
+            let gate = self.0.lock().unwrap().suspended_status_gate.take();
+            if let Some(gate) = gate {
+                assert!(matches!(
+                    info.status,
+                    SandboxStatus::Suspended | SandboxStatus::ResumeFailed
+                ));
+                gate.entered.notify_one();
+                gate.release.notified().await;
             }
-            Err(TensorlakeError::NotFound { .. }) => Ok(super::not_found(sandbox)),
-            Err(error) => Err(unanswered(error.to_string())),
         }
+        judged_status(binding, &key, answer)
     }
 
     async fn change_lifecycle(
@@ -1060,7 +1060,13 @@ async fn removal_without_a_recorded_id_finds_the_sandbox_by_name() {
     let (_dir, store, tensorlake) = service(&api).await;
     let host = plant(&store, "dev", "farhelm-host-k7q2-dev-m3x9", "rust", None).await;
     store
-        .set_tensorlake_pending_create(host, Some(crate::environment::recipes::now_secs()))
+        .set_tensorlake_pending_create(
+            host,
+            Some((
+                crate::environment::recipes::now_secs(),
+                crate::tensorlake::reach::fingerprint_of(KEY),
+            )),
+        )
         .await
         .unwrap();
     assert!(
@@ -1115,7 +1121,13 @@ async fn a_recovered_id_is_saved_before_terminating_so_a_retry_still_sweeps() {
     let (_dir, store, tensorlake) = service(&api).await;
     let host = plant(&store, "dev", "farhelm-host-k7q2-dev-m3x9", "rust", None).await;
     store
-        .set_tensorlake_pending_create(host, Some(crate::environment::recipes::now_secs()))
+        .set_tensorlake_pending_create(
+            host,
+            Some((
+                crate::environment::recipes::now_secs(),
+                crate::tensorlake::reach::fingerprint_of(KEY),
+            )),
+        )
         .await
         .unwrap();
     assert!(
@@ -1168,9 +1180,9 @@ async fn a_recovered_id_is_saved_before_terminating_so_a_retry_still_sweeps() {
 /// can act on.
 ///
 /// Spec: a snapshot delete Tensorlake refuses fails the removal with a 503
-/// refusal naming the snapshot; a missing API key fails it with a 409
-/// refusal pointing at Settings; in both cases the store still refuses to
-/// forget the row without a proof.
+/// refusal naming the snapshot; a missing API key fails it with the 409 that
+/// says to save one or to forget the sandbox from Hosts; in both cases the
+/// store still refuses to forget the row without a proof.
 #[farhelm_testtrace::test]
 async fn a_removal_that_cannot_finish_keeps_the_row() {
     let api = FakeApi::default()
@@ -1226,10 +1238,8 @@ async fn a_removal_that_cannot_finish_keeps_the_row() {
         .delete_sandbox(&row(&store, host).await)
         .await
         .expect_err("no key, no removal");
-    let refusal = error
-        .downcast_ref::<crate::SupervisorError>()
-        .expect("a helm refusal");
-    assert_eq!(refusal.kind(), ErrorKind::Conflict);
+    assert!(error.is::<DeletionUnconfirmed>(), "{error:#}");
+    assert_eq!(crate::error_kind(&error), ErrorKind::Conflict);
     assert!(
         error.to_string().contains("Settings → Tensorlake"),
         "{error}"
@@ -1338,24 +1348,36 @@ async fn the_status_check_tells_answers_from_unavailability() {
             },
         );
     let (_dir, store, tensorlake) = service(&api).await;
+    // As after a create that got no answer, whose key can also say "gone".
+    let check = async |sandbox: &str| {
+        let binding = crate::store::TensorlakeBinding {
+            sandbox: sandbox.into(),
+            sandbox_id: None,
+            pending_create_at: Some(1),
+            key: Some(crate::tensorlake::reach::fingerprint_of(KEY)),
+            recipe: "rust".into(),
+            resources: None,
+        };
+        tensorlake.check_sandbox(1, &binding).await
+    };
     assert!(matches!(
-        tensorlake.check_sandbox("farhelm-host-a").await,
-        Err(StatusUnanswered(reason, _)) if reason.contains("rejected the API key")
+        check("farhelm-host-a").await,
+        Err(StatusUnanswered(reason, _, AskAgain::Later)) if reason.contains("rejected the API key")
     ));
     assert_eq!(
-        tensorlake.check_sandbox("farhelm-host-a").await,
+        check("farhelm-host-a").await,
         Ok(EnvironmentStatus::Suspended {
             resume_failed: None
         })
     );
     assert_eq!(
-        tensorlake.check_sandbox("farhelm-host-b").await,
+        check("farhelm-host-b").await,
         Ok(EnvironmentStatus::Suspended {
             resume_failed: Some("the snapshot could not be restored".into())
         })
     );
     assert_eq!(
-        tensorlake.check_sandbox("farhelm-host-gone").await,
+        check("farhelm-host-gone").await,
         Ok(super::not_found("farhelm-host-gone"))
     );
     store
@@ -1369,8 +1391,8 @@ async fn the_status_check_tells_answers_from_unavailability() {
         .unwrap();
     let calls = api.calls().len();
     assert!(matches!(
-        tensorlake.check_sandbox("farhelm-host-a").await,
-        Err(StatusUnanswered(reason, _)) if reason.contains("No Tensorlake API key")
+        check("farhelm-host-a").await,
+        Err(StatusUnanswered(reason, _, AskAgain::Later)) if reason.contains("No Tensorlake API key")
     ));
     assert_eq!(api.calls().len(), calls, "no key, no call");
 }
@@ -1470,6 +1492,7 @@ async fn schema_72_leaves_every_existing_host_ordinary() {
         "environment_suspended_at",
         "environment_suspend_cause",
         "tensorlake_pending_create_at",
+        "tensorlake_key_fingerprint",
         "tensorlake_credential_delivery",
         "tensorlake_prepared_install_json",
     ] {
@@ -1499,7 +1522,7 @@ async fn schema_72_leaves_every_existing_host_ordinary() {
     assert_eq!(ssh_row.tensorlake, None);
     drop(store);
     let conn = rusqlite::Connection::open(&path).unwrap();
-    assert_eq!(columns(&conn), 7);
+    assert_eq!(columns(&conn), 8);
     assert_eq!(
         conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
@@ -1584,6 +1607,7 @@ async fn a_tensorlake_host_decodes_with_its_binding() {
             sandbox: "farhelm-host-k7q2-gpu-dev-m3x9".into(),
             sandbox_id: None,
             pending_create_at: None,
+            key: None,
             recipe: "gpu-dev".into(),
             resources: Some(farhelm_proto::tensorlake::recipes::RecipeSize {
                 cpus: 2,
@@ -1611,7 +1635,11 @@ async fn a_tensorlake_host_decodes_with_its_binding() {
 
     assert!(
         store
-            .set_tensorlake_sandbox_id(host, "sbx-7")
+            .set_tensorlake_sandbox_id(
+                host,
+                "sbx-7",
+                &crate::tensorlake::reach::fingerprint_of(KEY)
+            )
             .await
             .unwrap()
     );
@@ -1660,7 +1688,11 @@ async fn a_tensorlake_host_decodes_with_its_binding() {
     let local = store.list_hosts().await.unwrap()[0].id;
     assert!(
         !store
-            .set_tensorlake_sandbox_id(local, "sbx-x")
+            .set_tensorlake_sandbox_id(
+                local,
+                "sbx-x",
+                &crate::tensorlake::reach::fingerprint_of(KEY)
+            )
             .await
             .unwrap(),
         "only a Tensorlake row takes a sandbox id"
@@ -1902,7 +1934,11 @@ async fn a_recipe_in_use_cannot_be_deleted() {
 async fn register_owned_sandbox(store: &HelmStore) -> HostId {
     let host = register_unrequested_session_sandbox(store).await;
     store
-        .set_tensorlake_sandbox_id(host, "sbx-1")
+        .set_tensorlake_sandbox_id(
+            host,
+            "sbx-1",
+            &crate::tensorlake::reach::fingerprint_of(KEY),
+        )
         .await
         .unwrap();
     host
@@ -2459,7 +2495,10 @@ async fn unconfirmed_sandbox_helm(
     assert!(
         harness
             .store
-            .set_tensorlake_pending_create(host, pending_create_at)
+            .set_tensorlake_pending_create(
+                host,
+                pending_create_at.map(|sent| (sent, crate::tensorlake::reach::fingerprint_of(KEY)))
+            )
             .await
             .unwrap()
     );
@@ -4069,7 +4108,11 @@ async fn sandbox_with_sessions(
         .unwrap();
     harness
         .store
-        .set_tensorlake_sandbox_id(host, "sbx-1")
+        .set_tensorlake_sandbox_id(
+            host,
+            "sbx-1",
+            &crate::tensorlake::reach::fingerprint_of(KEY),
+        )
         .await
         .unwrap();
     harness

@@ -20,7 +20,8 @@ the environments-sandbox-sessions part.
 - R-48K13: A Tensorlake host can belong to a sandbox session; it follows these host rules except where the sandbox
   sessions part gives sessions their own controls and consequences.
 - R-ZSN74: Removing a recorded sandbox terminates it and deletes its snapshots, except any that a recipe on this helm
-  uses as its base, forgetting the entry only after both succeed; a refused or keyless removal keeps it listed.
+  uses as its base, forgetting the entry only after both succeed; a refused or keyless removal keeps it listed, unless
+  no saved key can confirm the deletion and the user then chooses to forget it (detail).
 - R-SQ526: With a saved API key, a Tensorlake row with neither a saved sandbox ID nor an outstanding create is removed
   without touching any same-name sandbox; any leftover is the user's to handle (known gap in detail).
 - R-2GEDF: An outstanding Tensorlake create whose sandbox ID is unknown recovers its sandbox by exact recorded name
@@ -43,9 +44,12 @@ the environments-sandbox-sessions part.
   refusal takes precedence (detail).
 - R-JGN2F: Farhelm re-checks a suspended sandbox each re-probe interval and reconnects when it runs again, but never
   resumes a sandbox on its own.
-- R-BPR6W: A sandbox Tensorlake no longer has makes the host unreachable with the advice to delete it.
-- R-MB905: When Tensorlake cannot answer at all (no key, an outage), Farhelm dials the sandbox anyway, unless setup has
-  not yet recorded where Farhelm is installed there (R-W601X).
+- R-BPR6W: A sandbox that Tensorlake no longer has, asked with a key known to reach it, makes the host unreachable with
+  the advice to delete it. Under any other key its status stays unknown (R-MB905), and a failed connection advises
+  saving the key it was created with or deleting the host.
+- R-MB905: When Tensorlake cannot settle the status (no key, an outage, “not found” under a key not known to reach the
+  sandbox, or a different sandbox of the same name), Farhelm dials the sandbox anyway, unless setup has not yet recorded
+  where Farhelm is installed there (R-W601X).
 
 **Suspend and Resume**
 
@@ -138,7 +142,8 @@ the environments-sandbox-sessions part.
 - R-RHMWC: Failed or interrupted sandbox setup keeps host and sandbox listed. Until setup has recorded where Farhelm is
   installed, Hosts offers no Update and offers the setup rerun instead, also after the app restarts, unless work on the
   host is under way or Hosts shows the sandbox as suspended, changing state, being deleted or with a failed deletion; an
-  unknown create outcome keeps the host listed until it settles, and absence settles after 15 minutes.
+  unknown create outcome keeps the host listed until it settles or the user forgets it (R-ZSN74), and absence settles
+  after 15 minutes, only under the key that sent the create.
 
 **The Tensorlake section of Settings**
 
@@ -147,8 +152,9 @@ the environments-sandbox-sessions part.
 - R-RAVMJ: The Tensorlake API key is explicitly saved, shared helm configuration stored unencrypted (and said so); it is
   never returned except in an explicit opt-in configuration export, and settings replies report only whether one is
   saved.
-- R-QAZZH: Tensorlake key Save stores or replaces a pasted key (whitespace trimmed), a blank field keeps the saved key,
-  and **Clear** removes it.
+- R-QAZZH: Tensorlake key Save stores or replaces a pasted key (whitespace trimmed), asking first when Farhelm could not
+  confirm that the new key can see every recorded sandbox, build and snapshot; a blank field keeps the saved key, and
+  **Clear** removes it.
 - R-DHQA5: Tensorlake **Test** lists the account's sandboxes with the saved key, never unsaved text, and reports the
   count or the refusal inline.
 - R-KXZ37: Until Farhelm's Tensorlake SSH key exists, the section offers **Create SSH key**; opening Settings never
@@ -184,9 +190,12 @@ enforced_by: review
 ### R-ZSN74: Removing a recorded sandbox
 
 A removal Tensorlake refuses, or one made without a saved API key, leaves the host listed with the reason, and removing
-it again finishes the job. How the helm waits, sweeps and bounds each call is R-PEHDG.
-
-A kept snapshot still costs money. Farhelm cannot see recipes on other helms, so a base only they use is deleted.
+it again finishes the job once the saved key reaches the sandbox. How the helm waits, sweeps and bounds each call is
+R-PEHDG. A kept snapshot still costs money. Farhelm cannot see recipes on other helms, so a base only they use is
+deleted. “Not found” counts as deleted only under a key known to reach the sandbox or snapshot. When Tensorlake answers
+“not found” to a key not known to reach it or refuses that key access to it, or when the saved key is rejected or
+missing, a second question offers to forget the entry and warns that the sandbox may still exist and cost money. No
+setting skips that question, and an outage never leads to it.
 
 Why: Suspend snapshots outlive their sandbox and keep billing.
 
@@ -195,17 +204,24 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_terminates_then_
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_keeps_the_snapshot_a_recipe_uses_as_its_base,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_removal_that_cannot_read_the_recipes_deletes_no_snapshot,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_removal_that_cannot_finish_keeps_the_row,
-test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_is_idempotent
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_is_idempotent,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::a_deletion_no_saved_key_can_confirm_keeps_the_host,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::an_ordinary_failure_never_offers_to_forget,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::hosts_offers_to_forget_a_sandbox_and_does_it_on_consent,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::consent_forgets_only_what_is_still_unconfirmed,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_sandbox_no_key_can_confirm_is_forgotten_only_after_a_second_question
 
 ### R-SQ526: Rows with nothing to find the sandbox by
 
 Such a removal forgets only the entry (R-QPNYR). The API-key requirement still applies: without a saved API key the
-removal is refused and the host stays listed (R-ZSN74).
+removal is refused and the host stays listed (R-ZSN74). A row like this records nothing at Tensorlake, so the refusal
+does not offer to forget it.
 
 Known gap: when a legacy installation or a power loss lost both records, the entry cannot recover its sandbox by name;
 the user removes the host entry and handles any leftover sandbox explicitly.
 
-enforced_by: review
+enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::an_ordinary_failure_never_offers_to_forget,
+review
 
 ### R-2GEDF: Recovering an outstanding create by name
 
@@ -274,17 +290,20 @@ enforced_by: test:crates/farhelm-helm/src/manager.rs::a_suspended_sandbox_is_nev
 
 ### R-BPR6W: A sandbox Tensorlake no longer has
 
-enforced_by: test:crates/farhelm-helm/src/manager.rs::a_deleted_sandbox_is_unreachable_with_the_remedy
+enforced_by: test:crates/farhelm-helm/src/manager.rs::a_deleted_sandbox_is_unreachable_with_the_remedy,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::the_status_check_reads_not_found_by_the_key,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::a_sandbox_out_of_sight_stays_uncertain
 
 ### R-MB905: Dialing when Tensorlake cannot answer
 
-This is when Tensorlake cannot answer the status question at all. A sandbox whose setup has not recorded where Farhelm
-is installed is not dialed even then (R-DMMTA, R-W601X).
+This is when Tensorlake gives no answer, or one that does not show whether the sandbox still exists. A sandbox whose
+setup has not recorded where Farhelm is installed is not dialed even then (R-DMMTA, R-W601X).
 
 Why: rather than cutting off a sandbox that may be running.
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::the_status_check_tells_answers_from_unavailability,
-test:crates/farhelm-helm/src/manager.rs::an_unfinished_sandbox_is_asked_about_only_with_a_record_of_it, review
+test:crates/farhelm-helm/src/manager.rs::an_unfinished_sandbox_is_asked_about_only_with_a_record_of_it,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::the_status_check_reads_not_found_by_the_key, review
 
 ### R-8HXRD: What Suspend and Resume need
 
@@ -600,8 +619,9 @@ host is under way, in the states where R-C4QBW, R-Y79SG and R-WP8W5 withhold the
 deletion. A setup that fails after the install locations are recorded offers its rerun beside Update until a later setup
 or Update replaces that run or the app restarts. Update also finishes the installation (R-12MHR). When a create's
 outcome is unknown and the sandbox is not yet visible, setup and Delete sandbox keep the host listed until that request
-settles. A later retry finds and cleans up a sandbox that appeared after the failed reply. Absence settles only 15
-minutes after the create request.
+settles or, once 15 minutes have passed, the user forgets the host (R-ZSN74). A later retry finds and cleans up a
+sandbox that appeared after the failed reply. Absence settles only 15 minutes after the create request and only under
+the key that sent it.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::an_unfinished_setup_stays_marked_across_a_restart,
@@ -609,7 +629,9 @@ test:crates/gui/farhelm-gui/src/hosts/offers/tests.rs::an_unfinished_setup_is_of
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::an_unfinished_sandbox_is_set_up_again_without_a_retained_run,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::failed_prepare_keeps_ownership_and_rerun_continues_without_recreate,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::unresolved_create_blocks_delete_across_restart_until_sandbox_appears,
-test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::settled_absence_and_definite_refusal_allow_delete
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::settled_absence_and_definite_refusal_allow_delete,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::only_the_key_that_sent_a_create_settles_it_as_absent,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::rerun_under_another_key_builds_nothing_and_asks_for_the_first_key
 
 ### R-DA67P: The EXPERIMENTAL warning
 
@@ -630,7 +652,10 @@ enforced_by: test:crates/farhelm-helm/src/tensorlake/tests.rs::the_routes_keep_t
 
 ### R-QAZZH: Saving and clearing the key
 
-enforced_by: test:crates/farhelm-helm/src/tensorlake/tests.rs::saves_keep_replace_and_clear_the_key_explicitly
+The question names them.
+
+enforced_by: test:crates/farhelm-helm/src/tensorlake/tests.rs::saves_keep_replace_and_clear_the_key_explicitly,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::a_key_that_may_lose_sandboxes_is_saved_only_after_the_question
 
 ### R-DHQA5: Test
 

@@ -67,8 +67,8 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
   drop a billed resource's record.
 - R-99W16: Changing a recipe's base or packages keeps the current snapshot and its ownership record; only a successful
   build replaces it and retires the old one.
-- R-25N6W: The store refuses to delete a recipe row while `state_json` records a snapshot, builder, retired snapshot or
-  build start; the Delete route cleans those up first.
+- R-25N6W: The store refuses to delete a recipe row while `state_json` records a snapshot, builder, retired snapshot,
+  set-aside machine or build start; the Delete route cleans those up first.
 - R-MB4R4: Per-place recipe state stays in `state_json`, with Podman entries keyed by place-host id.
 - R-PW9YW: Podman artifact records are rechecked with `podman image exists` before they are trusted.
 - R-TPV1Z: Readiness is a synchronous projection over shared recipe state and the one build registry, with one freshness
@@ -379,11 +379,13 @@ test:crates/farhelm-helm/src/tensorlake/build_tests.rs::switching_to_an_image_ke
 
 ### R-25N6W: The store keeps billed resources' records
 
-Why: no path may forget a billed resource.
+Why: no path may forget a billed resource unless the user chose to after a warning (R-G6YCY). That choice drops the
+record first, and this check still applies.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::the_store_refuses_to_forget_a_recipe_with_billed_resources,
-test:crates/farhelm-helm/src/environment/recipes_tests.rs::every_owned_podman_resource_blocks_recipe_removal
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::every_owned_podman_resource_blocks_recipe_removal,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::every_preparation_ownership_record_requires_cleanup
 
 ### R-MB4R4: Per-place state
 
@@ -442,6 +444,9 @@ test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::recipe_deletion_cance
 review
 
 ### R-KHSX4: Every provider is attempted
+
+Podman's cleanup runs before Tensorlake's. If it does not finish, Tensorlake's runs without the user's choice to forget
+entries, because the recipe stays and its records must stay with it.
 
 enforced_by: test:podman/failure_tests.rs::recipe_delete_names_each_failed_provider
 

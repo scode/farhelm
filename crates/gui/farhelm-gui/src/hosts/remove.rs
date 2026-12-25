@@ -23,7 +23,10 @@
 //!   above the answers, in the prompt's amber, with focus moved to Cancel unless the user has moved on since pressing
 //!   the answer (R-HJR7J), where the old dialog's refusal moved it after every one (the parity file's deviation), and
 //!   Remove pressed again retries. The question shows it, so it is dropped from the store's record under the host's
-//!   key, and the row neither shows it again nor opens for it. A removal without asking has no question, so its refusal
+//!   key, and the row neither shows it again nor opens for it. One refusal does not stay: when no saved Tensorlake key
+//!   can confirm the deletion of a sandbox, a second question takes the first one's place and offers to forget it
+//!   ([`ask_forget`], R-ZSN74), unless the user has moved on, when nothing may open and the first question keeps the
+//!   reason (R-TRBNN). A removal without asking has no question, so its refusal
 //!   is the store's record, which the Hosts panel shows under the host's row, opening it.
 //! - **A container host in use.** The helm refuses to remove a host that containers or recipe images need, and marks
 //!   that refusal. It shows like any other, and [`super::forget`] then asks the helm whether the host can be forgotten
@@ -88,8 +91,8 @@ use super::offers;
 use super::setup::UNDO_NOTE;
 use crate::assets;
 use crate::components::{HoverHelp, Tier};
-use crate::environment_ui::ProviderUi;
-use crate::focus::Mark;
+use crate::environment_ui::{ProviderUi, tensorlake_unconfirmed};
+use crate::focus::{self, Mark};
 use crate::host_text::{self, HostSentence, HostText};
 use crate::layers::{LayerId, Subject};
 use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
@@ -133,6 +136,8 @@ struct Removal {
     name: HostText,
     destination: HostText,
     deletes: Option<ProviderKind>,
+    /// The answer to the second question ([`ask_forget`]): forget the entry if the deletion still can't be confirmed.
+    forget: bool,
 }
 
 /// The host menu's Remove (or Delete sandbox, Delete container) for `host`, pressed with `mark` taken in its handler:
@@ -195,6 +200,7 @@ impl Removal {
             name: display_name(view),
             destination: HostText::from_host(destination),
             deletes: offers::HostKind::of(view).provider(),
+            forget: false,
         }
     }
 
@@ -324,6 +330,18 @@ fn ask_shown(view: &HostView, mark: &Mark, window: &mut Window, cx: &mut App) ->
     // The subject going is also how a successful removal closes the question: the helm's reply follows the pushed host
     // list that no longer names the host.
     let subject = Subject::when(store, move |store, _| super::settings::gone(store, &key));
+    ask_removal(question, subject, mark, window, cx)
+}
+
+/// Open either removal question: its answer sends the removal frozen in it and keeps the question up until the helm
+/// answers.
+fn ask_removal(
+    question: Question<Removal>,
+    subject: Subject,
+    mark: &Mark,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<LayerId> {
     prompt::ask_fallible(
         question,
         Some(subject),
@@ -335,6 +353,67 @@ fn ask_shown(view: &HostView, mark: &Mark, window: &mut Window, cx: &mut App) ->
         window,
         cx,
     )
+}
+
+/// The second question, in place of the first: the helm could not confirm the deletion with any saved key, for
+/// `reason`, and offers to forget the sandbox (R-ZSN74). It keeps the first question's layout, with the sandbox's
+/// exact name in the body, since the user has to find it in their Tensorlake account.
+///
+/// Call it once the first question has closed. That close gave focus back to where it was before the first opened, so
+/// this question's Cancel returns there too (R-DK175). Nothing opens if the user has moved on since `mark` or the
+/// host is gone.
+pub(crate) fn ask_forget(
+    host: i64,
+    reason: &HostText,
+    mark: &Mark,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<LayerId> {
+    let view = listed(host, cx)?;
+    let store = session::current_store(cx)?;
+    let removal = Removal {
+        forget: true,
+        ..Removal::of(&view)
+    };
+    let title = HostSentence::new("host-remove-title")
+        .text(format!("{} · ", tensorlake_unconfirmed::FORGET))
+        .host(&removal.name);
+    let explanation = tensorlake_unconfirmed::forget_host(
+        "host-remove-explanation",
+        &removal.destination,
+        reason,
+    );
+    let (icon, color) = (view.icon, view.color);
+    let question = Question::new(
+        title,
+        Answer::new(
+            tensorlake_unconfirmed::FORGET,
+            HoverHelp::tooltip(tensorlake_unconfirmed::FORGET_HELP),
+            Tier::Danger,
+        ),
+        removal,
+    )
+    .summary(phase_summary("host-remove-summary", &view))
+    .body(move |removal: &Removal, _, cx| {
+        let body = RemoveBody {
+            destination: removal.destination.clone(),
+            explanation: explanation.clone(),
+        };
+        cx.new(|_| body)
+    })
+    .cancel_answer(Answer::new(
+        "Cancel",
+        HoverHelp::tooltip(tensorlake_unconfirmed::KEEP_HOST_HELP),
+        Tier::Neutral,
+    ))
+    // A stray Enter as this opens must not forget something that may go on costing money (R-4PAGG).
+    .starts_on_cancel()
+    .tile(move |_, cx| host_mark(icon, color, px(TILE_MARK), theme::palette(cx)))
+    .scroll_stop("Host removal details")
+    .keeps_focus_on_empty_click();
+    let key = HostView::key(host);
+    let subject = Subject::when(store, move |store, _| super::settings::gone(store, &key));
+    ask_removal(question, subject, mark, window, cx)
 }
 
 /// The summary line under a host confirmation's title, the old `HostDialogHeader`'s for a host: `view`'s phase words,
@@ -352,11 +431,18 @@ pub(super) fn phase_summary(id: &'static str, view: &HostView) -> HostSentence {
 
 /// `DELETE /api/hosts/{id}` for host `host`: the helm forgets the entry and answers with an empty object, or refuses
 /// (the helm's own machine, an unknown id, or a host whose setup, update or uninstall is running).
-fn remove_command(host: i64) -> Result<Command, PathError> {
+///
+/// `forget` adds the user's consent to forget a sandbox whose deletion no saved key can confirm (R-ZSN74). The helm
+/// tries the deletion again first.
+fn remove_command(host: i64, forget: bool) -> Result<Command, PathError> {
+    let mut path = ApiPath::api(&["hosts", &HostView::key(host)])?;
+    if forget {
+        path = path.with_query(&[("forget_tensorlake", "true")])?;
+    }
     Ok(Command::new(
         Work::RemoveHost,
         Method::Delete,
-        ApiPath::api(&["hosts", &HostView::key(host)])?,
+        path,
         None,
         "DELETE /api/hosts/[host]",
     ))
@@ -371,8 +457,11 @@ fn remove_command(host: i64) -> Result<Command, PathError> {
 /// the panel's line, and the store's record of a refusal under the host's key is the report, where the Hosts panel
 /// shows it.
 ///
-/// `origin` is the press that sent the removal. A refusal for the host's containers or recipe images makes the app ask
-/// whether the host can be forgotten with them, and that question opens there ([`super::forget`]).
+/// `origin` is the press that sent the removal, and any further question opens there. A refusal that offers to forget
+/// the sandbox replaces this question with that offer ([`ask_forget`]); if the user has moved on since the press,
+/// nothing may open, so this question stays with the reason, and pressing its answer again asks (R-TRBNN). A refusal for
+/// the host's containers or recipe images makes the app ask whether the host can be forgotten with them
+/// ([`super::forget`]).
 fn submit(removal: &Removal, attempt: Option<Attempt>, origin: Origin, cx: &mut App) -> bool {
     if super::launch_in_flight(cx) {
         not_started(removal, Refusal::LaunchInFlight, attempt, cx);
@@ -383,7 +472,7 @@ fn submit(removal: &Removal, attempt: Option<Attempt>, origin: Origin, cx: &mut 
     let Some(operations) = session::current_operations(cx) else {
         return false;
     };
-    let command = match remove_command(removal.host) {
+    let command = match remove_command(removal.host, removal.forget) {
         Ok(command) => command,
         Err(error) => {
             // A registry id always makes a path segment, so this is a bug report. Closing the question keeps it from
@@ -401,7 +490,8 @@ fn submit(removal: &Removal, attempt: Option<Attempt>, origin: Origin, cx: &mut 
     let attempt = Rc::new(Cell::new(attempt));
     let settling = Rc::clone(&attempt);
     let refused_key = key.clone();
-    let host = removal.host;
+    // The second question's own answer never asks again: the helm forgets the sandbox on it or says what else failed.
+    let (host, may_offer) = (removal.host, !removal.forget);
     let started = operations.update(cx, |operations, cx| {
         operations.start(&key, command, cx, move |settled, cx| {
             if let Outcome::Refused(refusal) = &settled.outcome
@@ -414,8 +504,23 @@ fn submit(removal: &Removal, attempt: Option<Attempt>, origin: Origin, cx: &mut 
             };
             match &settled.outcome {
                 Outcome::Refused(refusal) => {
-                    attempt.failed(refused_line(&refusal.words), cx);
-                    // Shown inside the question, which is still up: it closes mid-attempt only when its host is gone,
+                    let offers = may_offer
+                        && refusal.has(HelmMarker::TensorlakeForget)
+                        && !focus::has_moved_on(&origin.mark, cx);
+                    if offers {
+                        // Closing gives focus back first, in its own deferred update, and the new question
+                        // remembers what holds focus as it opens, so it has to come after that.
+                        attempt.succeeded(cx);
+                        let reason = refusal.words.clone();
+                        cx.defer(move |cx| {
+                            let _ = origin.window.update(cx, |_, window, cx| {
+                                ask_forget(host, &reason, &origin.mark, window, cx);
+                            });
+                        });
+                    } else {
+                        attempt.failed(refused_line(&refusal.words), cx);
+                    }
+                    // Shown inside a question, which is still up: it closes mid-attempt only when its host is gone,
                     // and then no row draws the record either, or on a reset, which runs no completion. Dropped from
                     // the store's record so the row does not report the one refusal a second time.
                     if let Some(operations) = session::current_operations(cx) {

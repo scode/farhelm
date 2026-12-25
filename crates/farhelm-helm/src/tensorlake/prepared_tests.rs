@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// A bounded installer stand-in whose held call proves the preparation phase.
 /// Refusing copied state returns before the engine can create a checkpoint.
-struct FakePreparer {
+pub(super) struct FakePreparer {
     started: watch::Sender<usize>,
     hold: watch::Sender<bool>,
     calls: AtomicUsize,
@@ -19,7 +19,7 @@ struct FakePreparer {
 impl FakePreparer {
     /// Start unheld and successful; each test explicitly establishes its failure
     /// or held-install premise before admitting the engine task.
-    fn new() -> Arc<Self> {
+    pub(super) fn new() -> Arc<Self> {
         Arc::new(Self {
             started: watch::channel(0).0,
             hold: watch::channel(false).0,
@@ -69,7 +69,7 @@ fn facts() -> PreparedInstallFacts {
 }
 
 /// A complete persisted checkpoint with controllable age and fixed provenance.
-fn record(at: i64) -> PreparedSnapshot {
+pub(super) fn record(at: i64) -> PreparedSnapshot {
     PreparedSnapshot {
         id: "prepared".into(),
         prepared_at: at,
@@ -511,7 +511,7 @@ async fn interrupted_preparation_requires_pending_create_for_name_recovery() {
         .await;
     let key = ApiKey::new("test-key".into());
     f.builds
-        .reconcile_preparer(RECIPE, &key, &name, None)
+        .reconcile(MachineRole::Preparation, RECIPE, &key, &name, None)
         .await
         .unwrap();
     assert!(
@@ -523,7 +523,7 @@ async fn interrupted_preparation_requires_pending_create_for_name_recovery() {
     f.set_state(|state| state.prepare_pending_create_at = Some(now_secs()))
         .await;
     f.builds
-        .reconcile_preparer(RECIPE, &key, &name, None)
+        .reconcile(MachineRole::Preparation, RECIPE, &key, &name, None)
         .await
         .unwrap();
     assert!(
@@ -624,7 +624,7 @@ async fn prepared_snapshot_is_protected_by_sweeps_and_owned_base_refusal() {
         .await;
     let key = ApiKey::new("test-key".into());
     f.builds
-        .sweep_builder(RECIPE, &key, &builder)
+        .sweep_owned_sandbox(RECIPE, &key, &builder, None)
         .await
         .unwrap();
     assert!(f.snapshot_ids().contains(&id));
@@ -671,7 +671,7 @@ async fn a_sweep_waits_for_a_snapshot_that_appears_at_termination() {
         *f.api.slow_termination.lock().unwrap() = Some(3);
         let preparing = id == LEFT_PREPARER;
         f.builds
-            .sweep_owned_sandbox(RECIPE, &key, id, preparing, None)
+            .sweep_owned_sandbox(RECIPE, &key, id, None)
             .await
             .unwrap();
         assert_eq!(
@@ -706,7 +706,7 @@ async fn a_machine_that_never_terminates_stays_recorded() {
     for id in [LEFT_BUILDER, LEFT_PREPARER] {
         let error = f
             .builds
-            .sweep_owned_sandbox(RECIPE, &key, id, id == LEFT_PREPARER, None)
+            .sweep_owned_sandbox(RECIPE, &key, id, None)
             .await
             .unwrap_err();
         assert_eq!(
@@ -721,7 +721,7 @@ async fn a_machine_that_never_terminates_stays_recorded() {
     let began = tokio::time::Instant::now();
     let error = f
         .builds
-        .sweep_owned_sandbox_with_limit(RECIPE, &key, LEFT_PREPARER, true, Some(limit))
+        .sweep_owned_sandbox_with_limit(RECIPE, &key, LEFT_PREPARER, Some(limit))
         .await
         .unwrap_err();
     assert!(
@@ -817,9 +817,19 @@ async fn every_preparation_ownership_record_requires_cleanup() {
             prepare_started_at: Some(1),
             ..RecipeState::default()
         },
+        // Moved out of its place by a build under another key. It is as much
+        // this recipe's to clean up as the current ones.
+        RecipeState {
+            set_aside: vec![crate::tensorlake::records::SetAside::Machine {
+                role: farhelm_proto::tensorlake::MachineRole::Preparation,
+                id: "id".into(),
+            }],
+            ..RecipeState::default()
+        },
     ] {
         let expected = state.clone();
-        f.set_state(move |stored| *stored = state).await;
+        // As it is, without a key: the row must round-trip unchanged.
+        f.set_state_as_is(move |stored| *stored = state).await;
         assert_eq!(
             f.state().await,
             expected,
@@ -902,15 +912,18 @@ async fn pending_preparation_absence_waits_for_the_settle_boundary() {
         .await;
     assert!(
         f.builds
-            .reconcile_preparer(RECIPE, &key, &name, None)
+            .reconcile(MachineRole::Preparation, RECIPE, &key, &name, None)
             .await
             .is_err()
     );
     assert!(f.state().await.prepare_pending_create_at.is_some());
-    f.set_state(|state| state.prepare_pending_create_at = Some(now_secs() - CREATE_SETTLE_SECS))
-        .await;
+    f.set_state(|state| {
+        state.prepare_pending_create_at =
+            Some(now_secs() - crate::environment::build::CREATE_SETTLE_SECS)
+    })
+    .await;
     f.builds
-        .reconcile_preparer(RECIPE, &key, &name, None)
+        .reconcile(MachineRole::Preparation, RECIPE, &key, &name, None)
         .await
         .unwrap();
     assert!(f.state().await.prepare_pending_create_at.is_none());

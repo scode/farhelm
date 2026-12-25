@@ -57,6 +57,8 @@ struct MemoryApi {
     /// Inspect durable replacement at the actual deletion boundary, not just
     /// after both publication and retirement have already completed.
     verify_prepared_retirement: StdMutex<Option<(String, HelmStore)>>,
+    /// While set, no lookup of a sandbox or snapshot ever answers.
+    hang: std::sync::atomic::AtomicBool,
 }
 
 impl Default for MemoryApi {
@@ -74,6 +76,7 @@ impl Default for MemoryApi {
             hold_create: watch::channel(false).0,
             create_committed: watch::channel(false).0,
             verify_prepared_retirement: StdMutex::new(None),
+            hang: Default::default(),
         }
     }
 }
@@ -101,6 +104,13 @@ impl MemoryApi {
         match self.fail.lock().unwrap().get(&entry) {
             Some(error) => Err(error.clone()),
             None => Ok(()),
+        }
+    }
+
+    /// Never return from a lookup while [`Self::hang`] is set.
+    async fn hang(&self) {
+        if self.hang.load(std::sync::atomic::Ordering::SeqCst) {
+            std::future::pending::<()>().await;
         }
     }
 
@@ -209,6 +219,7 @@ impl TensorlakeApi for MemoryApi {
     }
     async fn get_sandbox(&self, _: &ApiKey, sandbox: &str) -> Result<SandboxInfo, TensorlakeError> {
         self.call("get_sandbox", sandbox)?;
+        self.hang().await;
         self.finish_slow_termination(sandbox);
         let mut info = self.model().get(sandbox)?;
         if info.id == sandbox
@@ -263,6 +274,7 @@ impl TensorlakeApi for MemoryApi {
     }
     async fn get_snapshot(&self, _: &ApiKey, id: &str) -> Result<SnapshotInfo, TensorlakeError> {
         self.call("get_snapshot", id)?;
+        self.hang().await;
         self.model().poll_snapshot(id)
     }
     async fn list_snapshots(&self, _: &ApiKey) -> Result<SnapshotList, TensorlakeError> {
@@ -396,6 +408,9 @@ const RECIPE: &str = "rust-dev";
 
 #[path = "prepared_tests.rs"]
 mod prepared_tests;
+
+#[path = "build_key_tests.rs"]
+mod key_tests;
 
 /// An add must join Settings' active build and use the resulting snapshot;
 /// asking for it again must reuse it without another billed builder. The
@@ -787,7 +802,17 @@ impl Fixture {
             .1
     }
 
+    /// Plant recorded state as if the saved key had made all of it. A test
+    /// about another or an unknown key uses [`Self::set_state_as_is`].
     async fn set_state(&self, change: impl FnOnce(&mut RecipeState) + Send + 'static) {
+        self.set_state_as_is(|state| {
+            change(state);
+            state.record_as_made_with(&crate::tensorlake::reach::fingerprint_of("test-key"));
+        })
+        .await;
+    }
+
+    async fn set_state_as_is(&self, change: impl FnOnce(&mut RecipeState) + Send + 'static) {
         self.store
             .update_tensorlake_recipe_state(RECIPE, move |_, state| change(state))
             .await
@@ -2261,8 +2286,10 @@ async fn a_pending_create_with_nothing_under_its_name_settles_only_after_the_win
         other => panic!("refused: {:?}", other.map(drop)),
     }
     assert!(f.state().await.pending_create_at.is_some());
-    f.set_state(move |state| state.pending_create_at = Some(now - CREATE_SETTLE_SECS - 1))
-        .await;
+    f.set_state(move |state| {
+        state.pending_create_at = Some(now - crate::environment::build::CREATE_SETTLE_SECS - 1)
+    })
+    .await;
     let _guard = f.builds.clean_for_delete(RECIPE).await.expect("settled");
     assert!(!f.state().await.needs_cleanup());
 }

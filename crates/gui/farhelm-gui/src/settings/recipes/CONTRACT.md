@@ -3,7 +3,7 @@ summary = "Settings → Recipes and the recipe editor: recipe list, places, prep
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/settings/containers","crates/gui/farhelm-gui/src/settings/credentials","crates/gui/farhelm-gui/src/settings/tensorlake","crates/gui/farhelm-gui/src/store"]
 wire_depends = ["crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/tensorlake","crates/farhelm-helm/src/ui_channel"]
 implements = ["environments-recipes","environments-credentials","environments-containers","environments-sandbox-sessions","keyboard-focus","settings-and-preferences","desktop-chrome-and-ui"]
-implements_rules = ["R-B0KFE","R-QXVGM","R-5NHH8","R-07RYQ","R-QRKZW"]
+implements_rules = ["R-B0KFE","R-QXVGM","R-5NHH8","R-07RYQ","R-QRKZW","R-MSEN9"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/settings/recipes.rs"

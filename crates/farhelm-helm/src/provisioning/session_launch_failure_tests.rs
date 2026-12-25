@@ -235,7 +235,7 @@ impl Fixture {
     /// providers; no test erases ownership directly to manufacture cleanup.
     pub(crate) async fn clean_recipe(&self) -> anyhow::Result<()> {
         let builds = self.harness.state.recipe_builds();
-        let guard = builds
+        let mut guard = builds
             .begin_delete(
                 "dev",
                 builds.import_generation(),
@@ -245,7 +245,7 @@ impl Fixture {
         self.harness
             .manager
             .providers()
-            .clean_recipe("dev", &guard)
+            .clean_recipe("dev", &mut guard)
             .await
     }
 
@@ -1228,6 +1228,7 @@ async fn a_container_host_removal_answers_at_the_reply_bound_and_finishes_after(
     let response = crate::rest_harness::within_reply_bound(crate::hosts::remove_host(
         axum::extract::State(f.state()),
         axum::extract::Path(host),
+        axum::extract::Query(Default::default()),
     ))
     .await;
     let waited = started.elapsed();

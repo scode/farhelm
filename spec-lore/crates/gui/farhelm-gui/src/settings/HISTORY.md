@@ -29,3 +29,7 @@ retired: R-EDHH3
   to an app-wide owner, so they outlive the page and the UI session. The maintainer decided that whatever was dropped is
   reported, and a wait that goes with the page has nobody left to report it. Holding Settings open while a panel is up
   would have fixed the close but not the reset; source: triage outcome `export-panel-outlives-settings-silently.md`
+- 2026-12-24 (R-FCTN5, R-6Z0H7): follows from the maintainer's decision that saving a Tensorlake key which can't see
+  some of what is recorded asks first. That question keeps Settings open like a refusal, and both key forms share
+  whether a check or its question is open, so that neither changes the key meanwhile. Source: triage outcome
+  `replaced-tensorlake-key-forgets-live-sandboxes.md`, plan `replaced-key-keeps-sandboxes`.

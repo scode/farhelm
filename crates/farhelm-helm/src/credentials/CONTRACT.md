@@ -139,6 +139,7 @@ R-..." adds only what this module does past that product rule.
   old machine after the host's entry adopts another machine's identity) keeps the credential files Farhelm delivered in
   its supervisor's state directory until a helm connects that supervisor again and reconciles them (accepted).
   Containers dropped by **Forget this host** (R-S6JK2) keep theirs too, and no helm may ever reconcile them (accepted).
+  So does a sandbox forgotten without a confirmed deletion (R-ZSN74), if it still exists.
 
 **Warnings**
 
@@ -556,7 +557,8 @@ an ordinary SSH host by its first delivery pass (R-HK5RP), after a take-over by 
 R-VFXDK's removals.
 
 Forgetting a container host sends nothing to it, so its containers keep the credentials delivered to them. A user who
-does not trust whoever holds that machine revokes them with the vendor.
+does not trust whoever holds that machine revokes them with the vendor. The same holds for a sandbox forgotten without a
+confirmed deletion (R-ZSN74).
 
 enforced_by: review
 

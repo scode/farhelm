@@ -763,6 +763,7 @@ async fn moved_container_place_keeps_the_session_and_offers_delete_retry() {
     let whole = crate::hosts::remove_host(
         axum::extract::State(Arc::clone(&harness.state)),
         axum::extract::Path(host),
+        axum::extract::Query(Default::default()),
     )
     .await;
     assert!(!whole.status().is_success());
@@ -784,9 +785,14 @@ async fn moved_container_place_keeps_the_session_and_offers_delete_retry() {
     );
     assert_eq!(store.cached_sessions(host).await.unwrap().len(), 1);
     let provisioning = harness.manager.host_provision_lock(host).await;
-    let error = crate::sessions::finish_seal_locked(&harness.state, host, provisioning)
-        .await
-        .unwrap_err();
+    let error = crate::sessions::finish_seal_locked(
+        &harness.state,
+        host,
+        provisioning,
+        crate::environment::OnUnconfirmed::Keep,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(error.to_string(), ssh_place_unverified());
     assert!(matches!(
         harness.manager.state(host),

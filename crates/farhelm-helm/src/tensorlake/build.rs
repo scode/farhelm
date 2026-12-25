@@ -31,7 +31,12 @@
 //!   one to `retired_snapshots`, so the old one is deleted only after the new
 //!   one is recorded, and a crash between the two leaves both recorded;
 //! - a builder ID or retired snapshot is removed from the state only after
-//!   Tensorlake confirmed the deletion (or answered "not found").
+//!   Tensorlake confirmed the deletion, or answered "not found" to a key known
+//!   to reach it ([`super::reach`]), or the user chose to forget it (R-2665F).
+//!
+//! What the saved key cannot confirm stays recorded. A build or preparation
+//! sets it aside and goes on ([`super::records`]); the recipe's deletion
+//! refuses, and may then offer to forget it.
 //!
 //! Nothing runs at helm start (no reconcile pass). A build the helm's exit
 //! interrupted shows as interrupted (a persisted `build_started_at` with no
@@ -71,6 +76,7 @@ use std::{
 use farhelm_proto::tensorlake::recipes::{
     BuildSnapshot, BuildStep, PrepareStep, RecipeBase, RecipeSize,
 };
+use farhelm_proto::tensorlake::{MachineRecord, MachineRole, RecordedEntry};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
@@ -81,14 +87,17 @@ use super::api::{
 use super::build_script;
 use super::config::helm_tag;
 use super::prepared::{PreparedSnapshot, SnapshotPreparer};
+use super::reach::{Settled, Unconfirmed, Unsettled, may_still_appear, settle};
+use super::records::{SetAside, machine_name};
 use super::shell::{SandboxShell, ShellFailure, ShellOutput};
 use super::ssh::TensorlakeSshAccess;
 use super::ssh_key::SshKeyStore;
 use crate::AppState;
 use crate::environment::{
-    build::{CONFIG_IMPORT_OVERLAP, CREATE_SETTLE_SECS, DeleteGuard, RecipeBuilds},
+    build::{CONFIG_IMPORT_OVERLAP, DeleteGuard, RecipeBuilds},
     recipes::{
-        Recipe as StoredRecipe, Refusal, now_secs, refusal_response, storage_failure, view_response,
+        Recipe as StoredRecipe, RecipeState, Refusal, now_secs, refusal_response, storage_failure,
+        view_response,
     },
 };
 use crate::{feed::FleetEvents, store::HelmStore};
@@ -116,7 +125,19 @@ pub(super) enum CleanupRefusal {
     Missing,
     NoApiKey,
     Tensorlake(String),
+    /// Only what no saved key can confirm is left, and the user has not agreed
+    /// to forget all of it. `reason` is a sentence without its period.
+    Unconfirmed {
+        reason: String,
+        entries: Vec<RecordedEntry>,
+    },
     Storage(anyhow::Error),
+}
+
+/// A recorded entry the key could not confirm, and why.
+struct Doubt {
+    entry: RecordedEntry,
+    why: Unconfirmed,
 }
 
 /// The standard Tensorlake Ubuntu base. The one place its image
@@ -752,7 +773,7 @@ impl RecipeBuilds {
                     // for the next build or the recipe's deletion. `builder`
                     // is only ever a durably recorded ID, so the sweep can
                     // never terminate a sandbox nothing records.
-                    let sweep = self.sweep_builder(&ctx.recipe, &ctx.key, id);
+                    let sweep = self.sweep_owned_sandbox(&ctx.recipe, &ctx.key, id, None);
                     let problem =
                         match tokio::time::timeout(self.snapshots.timings.failure_sweep, sweep)
                             .await
@@ -883,8 +904,10 @@ impl RecipeBuilds {
         // frozen base and packages remain visible if the recipe changed during
         // the build; edits require another explicit rebuild.
         let publication = self.snapshot_mutex(&ctx.recipe).lock_owned().await;
+        let key = ctx.key.fingerprint();
         self.store
             .update_tensorlake_recipe_state(&ctx.recipe, move |_, state| {
+                state.tensorlake_keys.insert(built.id.clone(), key);
                 if let Some(old) = state.snapshot.take() {
                     state.retired_snapshots.push(old.id);
                 }
@@ -898,17 +921,18 @@ impl RecipeBuilds {
         // The snapshot is recorded: from here on the build has succeeded, and
         // a failed deletion only leaves something for the next build.
         if let Err(error) = self
-            .remote(ctx, self.sweep_builder(&ctx.recipe, &ctx.key, &id))
+            .remote(
+                ctx,
+                self.sweep_owned_sandbox(&ctx.recipe, &ctx.key, &id, None),
+            )
             .await?
         {
             tracing::warn!(recipe = %ctx.recipe, "could not delete the build sandbox: {error}");
         }
-        if let Err(error) = self
+        let retired = self
             .remote(ctx, self.delete_retired(&ctx.recipe, &ctx.key))
-            .await?
-        {
-            tracing::warn!(recipe = %ctx.recipe, "could not delete a superseded snapshot: {error}");
-        }
+            .await?;
+        log_leftovers(&ctx.recipe, "delete a superseded snapshot", retired);
         Ok(())
     }
 
@@ -920,24 +944,31 @@ impl RecipeBuilds {
         let step = BuildStep::Cleaning;
         self.remote(
             ctx,
-            self.reconcile_builder(&ctx.recipe, &ctx.key, &ctx.builder, None),
+            self.make_place(MachineRole::Build, &ctx.recipe, &ctx.key, &ctx.builder),
         )
         .await?
         .map_err(|error| failed(step, error))?;
-        // A retired snapshot that still cannot be deleted does not block the
-        // build: it stays listed, and the list says something awaits cleanup.
-        if let Err(error) = self
+        // What still cannot be deleted here does not block the build: it stays
+        // listed, and the list says something awaits cleanup.
+        let retired = self
             .remote(ctx, self.delete_retired(&ctx.recipe, &ctx.key))
-            .await?
-        {
-            tracing::warn!(recipe = %ctx.recipe, "could not delete a retired snapshot: {error}");
-        }
+            .await?;
+        log_leftovers(&ctx.recipe, "delete a retired snapshot", retired);
+        let aside = self
+            .remote(
+                ctx,
+                self.retry_set_aside(&[MachineRole::Build], &ctx.recipe, &ctx.key, None),
+            )
+            .await?;
+        log_leftovers(&ctx.recipe, "delete a machine set aside", aside);
         let deadline = tokio::time::Instant::now() + self.snapshots.timings.name_free;
         loop {
             match self
                 .remote(ctx, self.snapshots.api.get_sandbox(&ctx.key, &ctx.builder))
                 .await?
             {
+                // Nothing recorded is at stake here: this only asks whether the
+                // name is free for the machine this key is about to create.
                 Err(TensorlakeError::NotFound { .. }) => return Ok(()),
                 Ok(found) if found.status == SandboxStatus::Terminated => return Ok(()),
                 Ok(_) => {}
@@ -988,11 +1019,11 @@ impl RecipeBuilds {
                 return Err(failed(step, "this recipe's base cannot run on Tensorlake"));
             }
         };
-        let sent = now_secs();
+        let (sent, key) = (now_secs(), ctx.key.fingerprint());
         match self
             .store
             .update_tensorlake_recipe_state(&ctx.recipe, move |_, state| {
-                state.pending_create_at = Some(sent);
+                state.note_create(MachineRole::Build, sent, key);
             })
             .await
         {
@@ -1020,7 +1051,7 @@ impl RecipeBuilds {
                 let _ = self
                     .store
                     .update_tensorlake_recipe_state(&ctx.recipe, |_, state| {
-                        state.pending_create_at = None;
+                        state.clear_create(MachineRole::Build);
                     })
                     .await;
                 return Err(failed(step, error));
@@ -1030,100 +1061,271 @@ impl RecipeBuilds {
                 _ => return Err(failed(step, error)),
             },
         };
-        self.record_builder(&ctx.recipe, &id)
+        self.record_machine(MachineRole::Build, &ctx.recipe, &id, &ctx.key)
             .await
             .map_err(|error| storage(step, error))?;
         *builder = Some(id.clone());
         Ok(id)
     }
 
-    /// Record `id` as the recipe's builder, which settles a pending create.
-    async fn record_builder(&self, recipe: &str, id: &str) -> anyhow::Result<()> {
+    /// Record `id` as the recipe's machine of this role, which settles a
+    /// pending create, together with the key whose answer named it.
+    async fn record_machine(
+        &self,
+        role: MachineRole,
+        recipe: &str,
+        id: &str,
+        key: &ApiKey,
+    ) -> anyhow::Result<()> {
         #[cfg(test)]
-        if self
-            .snapshots
-            .fail_builder_record
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
         {
-            anyhow::bail!("injected failure recording the builder");
+            let fail = match role {
+                MachineRole::Build => &self.snapshots.fail_builder_record,
+                MachineRole::Preparation => &self.snapshots.fail_preparer_record,
+            };
+            if fail.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                anyhow::bail!("injected failure recording the {}", role_word(role));
+            }
         }
-        let id = id.to_string();
+        let (id, key) = (id.to_string(), key.fingerprint());
         self.store
             .update_tensorlake_recipe_state(recipe, move |_, state| {
-                state.builder_sandbox_id = Some(id);
-                state.pending_create_at = None;
+                state.note_machine(role, id, key);
             })
             .await?
             .ok_or_else(|| anyhow::anyhow!("the recipe was deleted"))
     }
 
-    /// Settle what earlier builds may have left of the recipe's builder,
-    /// for the next build and for the recipe's deletion alike.
+    /// Settle what earlier jobs may have left in this role's place, for the
+    /// next job of that role and for the recipe's deletion alike. Returns what
+    /// the key could not confirm, which stays recorded where it is.
     ///
-    /// A recorded builder is swept first, so its record is never replaced
+    /// A recorded machine is swept first, so its record is never replaced
     /// while its snapshots may remain. Only an outstanding pending-create
-    /// marker then permits looking up the builder's name. A recorded ID
+    /// marker then permits looking up the role's name. A recorded ID
     /// authorizes only that ID, never a different sandbox now at the name;
-    /// build starts alone authorize neither lookup nor adoption.
+    /// job starts alone authorize neither lookup nor adoption.
     ///
     /// A sandbox recovered from that request is recorded BEFORE it is
     /// terminated, because it then no longer answers to its name and only
     /// the recorded ID attributes its snapshots; the record stays until the
     /// whole sweep succeeded. Nothing under the name settles a pending
-    /// create only once [`CREATE_SETTLE_SECS`] have passed since it was
-    /// sent.
+    /// create only once 15 minutes have passed since it was sent, and only
+    /// under the key that sent it ([`may_still_appear`], [`settle`]).
     ///
     /// `sweep_by` is when the recipe's deletion gives up on a sweep
-    /// ([`DELETE_SWEEP_WAIT`]); a build passes none.
-    async fn reconcile_builder(
+    /// ([`DELETE_SWEEP_WAIT`]); a job passes none.
+    async fn reconcile(
         &self,
+        role: MachineRole,
         recipe: &str,
         key: &ApiKey,
-        builder: &str,
+        name: &str,
         sweep_by: Option<tokio::time::Instant>,
-    ) -> Result<(), ReconcileFailure> {
-        let storage = |error| ReconcileFailure::Storage("build", error);
-        let tensorlake = |error| ReconcileFailure::Tensorlake("build", error);
-        let state = self
-            .store
-            .tensorlake_recipe_row(recipe)
-            .await
-            .map_err(storage)?
-            .ok_or_else(|| storage(anyhow::anyhow!("the recipe was deleted")))?
-            .1;
-        if let Some(id) = &state.builder_sandbox_id {
-            self.sweep_owned_sandbox(recipe, key, id, false, sweep_by)
-                .await
-                .map_err(tensorlake)?;
+    ) -> Result<Vec<Doubt>, ReconcileFailure> {
+        let word = role_word(role);
+        let storage = |error| ReconcileFailure::Storage(word, error);
+        let doubt = |record, why| Doubt {
+            entry: RecordedEntry::Machine {
+                recipe: recipe.into(),
+                role,
+                name: name.into(),
+                record,
+            },
+            why,
+        };
+        let state = self.recipe_state(recipe).await.map_err(storage)?;
+        let mut doubts = Vec::new();
+        // Sweeping a sandbox found by name below can end in a doubt of its own,
+        // if Tensorlake refuses the key by then.
+        let sweep = async |id: &str| match self.sweep_owned_sandbox(recipe, key, id, sweep_by).await
+        {
+            Ok(()) => Ok(None),
+            Err(Unsettled::Unconfirmed(why)) => {
+                Ok(Some(doubt(MachineRecord::Id { id: id.into() }, why)))
+            }
+            Err(Unsettled::Failed(error)) => Err(ReconcileFailure::Tensorlake(word, error)),
+        };
+        if let Some(id) = state.machine_id(role) {
+            doubts.extend(sweep(id).await?);
         }
-        if state.pending_create_at.is_none() {
-            return Ok(());
+        let Some(sent_at) = state.create_sent_at(role) else {
+            return Ok(doubts);
+        };
+        let create = MachineRecord::Create { sent_at };
+        let recent = may_still_appear(sent_at);
+        if !state.may_look_up_by_name(role, &key.fingerprint()) {
+            if recent {
+                return Err(ReconcileFailure::StillStarting(word));
+            }
+            doubts.push(doubt(create, Unconfirmed::NotSeen));
+            return Ok(doubts);
         }
-        match self.snapshots.api.get_sandbox(key, builder).await {
-            Ok(found) => {
-                self.record_builder(recipe, &found.id)
+        let answer = self.snapshots.api.get_sandbox(key, name).await;
+        let settled = match answer {
+            Err(TensorlakeError::NotFound { .. }) if recent => {
+                return Err(ReconcileFailure::StillStarting(word));
+            }
+            Err(error) if recent => return Err(ReconcileFailure::Tensorlake(word, error)),
+            answer => settle(state.create_key(role), key, answer),
+        };
+        match settled {
+            Ok(Settled::Reached(found)) => {
+                self.record_machine(role, recipe, &found.id, key)
                     .await
                     .map_err(storage)?;
-                self.sweep_owned_sandbox(recipe, key, &found.id, false, sweep_by)
-                    .await
-                    .map_err(tensorlake)?;
+                doubts.extend(sweep(&found.id).await?);
             }
-            Err(TensorlakeError::NotFound { .. }) => {
-                if let Some(sent) = state.pending_create_at {
-                    if now_secs() < sent + CREATE_SETTLE_SECS {
-                        return Err(ReconcileFailure::StillStarting("build"));
+            Ok(Settled::Gone) => {
+                self.store
+                    .update_tensorlake_recipe_state(recipe, move |_, state| {
+                        state.clear_create(role);
+                    })
+                    .await
+                    .map_err(storage)?;
+            }
+            Err(Unsettled::Unconfirmed(why)) => doubts.push(doubt(create, why)),
+            Err(Unsettled::Failed(error)) => {
+                return Err(ReconcileFailure::Tensorlake(word, error));
+            }
+        }
+        Ok(doubts)
+    }
+
+    /// Clear this role's place for a new machine: delete what is there, and
+    /// set aside what the key cannot confirm (R-BXWM2). Leaving that in place
+    /// would stop the recipe from building for as long as it exists, and a new
+    /// machine would overwrite its only record.
+    async fn make_place(
+        &self,
+        role: MachineRole,
+        recipe: &str,
+        key: &ApiKey,
+        name: &str,
+    ) -> Result<(), ReconcileFailure> {
+        let doubts = self.reconcile(role, recipe, key, name, None).await?;
+        if doubts.is_empty() {
+            return Ok(());
+        }
+        for doubt in &doubts {
+            tracing::warn!(
+                recipe,
+                sandbox = name,
+                "set aside a leftover {} sandbox: {}",
+                role_word(role),
+                doubt.why.reason("it")
+            );
+        }
+        self.store
+            .update_tensorlake_recipe_state(recipe, move |_, state| {
+                for doubt in doubts {
+                    if let RecordedEntry::Machine { record, .. } = doubt.entry {
+                        state.set_machine_aside(role, &record);
                     }
-                    self.store
-                        .update_tensorlake_recipe_state(recipe, |_, state| {
-                            state.pending_create_at = None;
+                }
+            })
+            .await
+            .and_then(|stored| stored.ok_or_else(|| anyhow::anyhow!("the recipe was deleted")))
+            .map_err(|error| ReconcileFailure::Storage(role_word(role), error))
+    }
+
+    /// Try again to delete the machines set aside, of either role. Failures
+    /// stay listed; the first one is returned.
+    ///
+    /// A create without an answer is looked for only if its role is in
+    /// `clear`, the roles whose place the caller has cleared, and only under
+    /// the key that sent it. Otherwise the name could lead to the newer
+    /// machine of a job that runs at the same time, and this would terminate
+    /// it. The recipe's deletion passes both roles, with no job left running.
+    async fn retry_set_aside(
+        &self,
+        clear: &[MachineRole],
+        recipe: &str,
+        key: &ApiKey,
+        sweep_by: Option<tokio::time::Instant>,
+    ) -> Result<Vec<Doubt>, TensorlakeError> {
+        let unreadable = |error: anyhow::Error| {
+            tracing::warn!("Tensorlake machines set aside: storage failed: {error:#}");
+            TensorlakeError::Transport("Farhelm could not read or record its sandboxes".into())
+        };
+        let set_aside = self
+            .recipe_state(recipe)
+            .await
+            .map_err(unreadable)?
+            .set_aside;
+        if set_aside.is_empty() {
+            return Ok(Vec::new());
+        }
+        let tag = helm_tag(&self.store.registry_namespace().await.map_err(unreadable)?);
+        let mut doubts = Vec::new();
+        let mut first_error = None;
+        for entry in set_aside {
+            let role = entry.role();
+            let name = machine_name(role, &tag, recipe);
+            let found = match &entry {
+                SetAside::Machine { id, .. } => Ok(Some(id.clone())),
+                SetAside::Create { .. } if !clear.contains(&role) => continue,
+                SetAside::Create { key: sender, .. } => {
+                    if sender.as_ref() == Some(&key.fingerprint()) {
+                        let answer = self.snapshots.api.get_sandbox(key, &name).await;
+                        settle(sender.as_ref(), key, answer).map(|settled| match settled {
+                            Settled::Reached(found) => Some(found.id),
+                            Settled::Gone => None,
                         })
-                        .await
-                        .map_err(storage)?;
+                    } else {
+                        Err(Unsettled::Unconfirmed(Unconfirmed::NotSeen))
+                    }
+                }
+            };
+            let outcome = match found {
+                Ok(id) => {
+                    if matches!(entry, SetAside::Create { .. }) {
+                        // Known by ID from here on, or settled as absent.
+                        let (was, id, key) = (entry.clone(), id.clone(), key.fingerprint());
+                        self.store
+                            .update_tensorlake_recipe_state(recipe, move |_, state| {
+                                state.set_aside.retain(|other| *other != was);
+                                if let Some(id) = id {
+                                    state.tensorlake_keys.insert(id.clone(), key);
+                                    state.set_aside.push(SetAside::Machine { role, id });
+                                }
+                            })
+                            .await
+                            .map_err(unreadable)?;
+                    }
+                    match id {
+                        Some(id) => self.sweep_owned_sandbox(recipe, key, &id, sweep_by).await,
+                        None => Ok(()),
+                    }
+                }
+                Err(unsettled) => Err(unsettled),
+            };
+            match outcome {
+                Ok(()) => {}
+                Err(Unsettled::Unconfirmed(why)) => doubts.push(Doubt {
+                    entry: RecordedEntry::Machine {
+                        recipe: recipe.into(),
+                        role,
+                        name,
+                        record: entry.record(),
+                    },
+                    why,
+                }),
+                Err(Unsettled::Failed(error)) => {
+                    first_error.get_or_insert(error);
                 }
             }
-            Err(error) => return Err(tensorlake(error)),
         }
-        Ok(())
+        first_error.map_or(Ok(doubts), Err)
+    }
+
+    /// The recipe's recorded state, or an error once it is deleted.
+    async fn recipe_state(&self, recipe: &str) -> anyhow::Result<RecipeState> {
+        self.store
+            .tensorlake_recipe_row(recipe)
+            .await?
+            .map(|(_, state)| state)
+            .ok_or_else(|| anyhow::anyhow!("the recipe was deleted"))
     }
 
     /// Step 3: wait for the builder to run. A read that fails in passing
@@ -1280,33 +1482,24 @@ impl RecipeBuilds {
         }
     }
 
-    /// Terminate builder `id`, wait until that is done, delete every snapshot
-    /// taken from it except the ones a recipe records, then clear the recipe's
-    /// record of the builder. A not-found answer counts as done everywhere. On
-    /// any failure the record stays, so the next build or the delete tries
-    /// again.
-    async fn sweep_builder(
-        &self,
-        recipe: &str,
-        key: &ApiKey,
-        id: &str,
-    ) -> Result<(), TensorlakeError> {
-        self.sweep_owned_sandbox(recipe, key, id, false, None).await
-    }
-
-    /// Both job roles sweep only their own recorded sandbox. The same source
-    /// exclusion used by creates prevents a sweep from retiring a source mid-boot.
-    /// With `sweep_by`, it gives up then, and the machine stays recorded.
+    /// Terminate machine `id`, of either role, wait until that is done, delete
+    /// every snapshot taken from it except the ones a recipe records, then clear
+    /// the recipe's record of it. "Not found" to the termination counts only
+    /// under a key known to reach the machine; after that it counts as done
+    /// everywhere (R-2665F). On any failure the record stays, so the next job
+    /// or the delete tries again.
+    ///
+    /// The same source exclusion used by creates prevents a sweep from retiring
+    /// a source mid-boot. With `sweep_by`, it gives up then.
     async fn sweep_owned_sandbox(
         &self,
         recipe: &str,
         key: &ApiKey,
         id: &str,
-        preparing: bool,
         sweep_by: Option<tokio::time::Instant>,
-    ) -> Result<(), TensorlakeError> {
+    ) -> Result<(), Unsettled> {
         let limit = sweep_by.map(|by| by.saturating_duration_since(tokio::time::Instant::now()));
-        self.sweep_owned_sandbox_with_limit(recipe, key, id, preparing, limit)
+        self.sweep_owned_sandbox_with_limit(recipe, key, id, limit)
             .await
     }
 
@@ -1317,14 +1510,33 @@ impl RecipeBuilds {
         recipe: &str,
         key: &ApiKey,
         id: &str,
-        preparing: bool,
         limit: Option<Duration>,
-    ) -> Result<(), TensorlakeError> {
+    ) -> Result<(), Unsettled> {
+        let unreadable = |error: anyhow::Error| {
+            tracing::warn!("Tensorlake snapshot sweep: storage failed: {error:#}");
+            TensorlakeError::Transport("Farhelm could not read or record its sandboxes".into())
+        };
+        let recorded = self
+            .recipe_state(recipe)
+            .await
+            .map_err(unreadable)?
+            .tensorlake_keys
+            .remove(id);
         let resources = async {
             let source = self.snapshot_mutex(recipe).lock_owned().await;
-            match self.snapshots.api.terminate_sandbox(key, id).await {
-                Ok(()) | Err(TensorlakeError::NotFound { .. }) => {}
-                Err(error) => return Err(error),
+            let terminated = self.snapshots.api.terminate_sandbox(key, id).await;
+            if let Settled::Reached(()) = settle(recorded.as_ref(), key, terminated)?
+                && recorded.as_ref() != Some(&key.fingerprint())
+            {
+                // Recorded before the rest: if a later step fails, the retry
+                // finds the machine gone, and only this makes that count.
+                let (id, key) = (id.to_string(), key.fingerprint());
+                self.store
+                    .update_tensorlake_recipe_state(recipe, move |_, state| {
+                        state.tensorlake_keys.insert(id, key);
+                    })
+                    .await
+                    .map_err(unreadable)?;
             }
             // Terminating only starts here. The machine may have been
             // suspending or taking a snapshot, and one that Tensorlake lists
@@ -1356,9 +1568,9 @@ impl RecipeBuilds {
                 }
             }
             if let Some(error) = first_error {
-                return Err(error);
+                return Err(error.into());
             }
-            Ok(source)
+            Ok::<_, Unsettled>(source)
         };
         let _source = match limit {
             Some(limit) => tokio::time::timeout(limit, resources).await.map_err(|_| {
@@ -1368,14 +1580,7 @@ impl RecipeBuilds {
         };
         let id = id.to_string();
         self.store
-            .update_tensorlake_recipe_state(recipe, move |_, state| {
-                if !preparing && state.builder_sandbox_id.as_deref() == Some(id.as_str()) {
-                    state.builder_sandbox_id = None;
-                }
-                if preparing && state.preparer_sandbox_id.as_deref() == Some(id.as_str()) {
-                    state.preparer_sandbox_id = None;
-                }
-            })
+            .update_tensorlake_recipe_state(recipe, move |_, state| state.forget_machine(&id))
             .await
             .map_err(|error| {
                 tracing::warn!("Tensorlake snapshot sweep: storage failed: {error:#}");
@@ -1385,17 +1590,20 @@ impl RecipeBuilds {
     }
 
     /// Delete the recipe's retired snapshots, removing each from the record
-    /// once Tensorlake confirms (or says it is gone). Failures stay listed
-    /// and are returned, the first one only.
-    pub(crate) async fn delete_retired(
+    /// once Tensorlake confirms, or says that it is gone to a key known to
+    /// reach it (R-2665F). Failures stay listed and the first one is returned,
+    /// or else what the key could not confirm. A deletion that could not be
+    /// recorded is a failure too: the snapshot is still listed, and nobody
+    /// doubts that the key saw it.
+    async fn delete_retired(
         &self,
         recipe: &str,
         key: &ApiKey,
-    ) -> Result<(), TensorlakeError> {
+    ) -> Result<Vec<Doubt>, TensorlakeError> {
         let _source = self.snapshot_mutex(recipe).lock_owned().await;
-        let retired = match self.store.tensorlake_recipe_row(recipe).await {
-            Ok(Some((_, state))) => state.retired_snapshots,
-            Ok(None) => return Ok(()),
+        let state = match self.store.tensorlake_recipe_row(recipe).await {
+            Ok(Some((_, state))) => state,
+            Ok(None) => return Ok(Vec::new()),
             Err(error) => {
                 tracing::warn!("Tensorlake snapshot cleanup: storage failed: {error:#}");
                 return Err(TensorlakeError::Transport(
@@ -1403,23 +1611,38 @@ impl RecipeBuilds {
                 ));
             }
         };
+        let mut doubts = Vec::new();
         let mut first_error = None;
-        for id in retired {
-            match self.snapshots.api.delete_snapshot(key, &id).await {
-                Ok(()) | Err(TensorlakeError::NotFound { .. }) => {
-                    let _ = self
+        for id in state.retired_snapshots {
+            let deleted = self.snapshots.api.delete_snapshot(key, &id).await;
+            match settle(state.tensorlake_keys.get(&id), key, deleted) {
+                Ok(_) => {
+                    let recorded = self
                         .store
                         .update_tensorlake_recipe_state(recipe, move |_, state| {
                             state.retired_snapshots.retain(|retired| *retired != id);
                         })
                         .await;
+                    if let Err(error) = recorded {
+                        tracing::warn!("Tensorlake snapshot cleanup: storage failed: {error:#}");
+                        first_error.get_or_insert(TensorlakeError::Transport(
+                            "Farhelm could not record that a snapshot was deleted".into(),
+                        ));
+                    }
                 }
-                Err(error) => {
+                Err(Unsettled::Unconfirmed(why)) => doubts.push(Doubt {
+                    entry: RecordedEntry::Snapshot {
+                        recipe: recipe.into(),
+                        id,
+                    },
+                    why,
+                }),
+                Err(Unsettled::Failed(error)) => {
                     first_error.get_or_insert(error);
                 }
             }
         }
-        first_error.map_or(Ok(()), Err)
+        first_error.map_or(Ok(doubts), Err)
     }
 
     /// Delete the billed resources recorded for recipe `name`, for the
@@ -1484,11 +1707,9 @@ impl RecipeBuilds {
         if !state.tensorlake_needs_cleanup() {
             return Ok(());
         }
-        let key = self
-            .api_key()
-            .await
-            .map_err(CleanupRefusal::Storage)?
-            .ok_or(CleanupRefusal::NoApiKey)?;
+        // An unreadable account is an ordinary failure, never a missing key:
+        // only a missing key may lead to the offer to forget.
+        let key = self.api_key().await.map_err(CleanupRefusal::Storage)?;
         let tag = helm_tag(
             &self
                 .store
@@ -1496,45 +1717,168 @@ impl RecipeBuilds {
                 .await
                 .map_err(CleanupRefusal::Storage)?,
         );
+        let (doubts, retired) = match &key {
+            Some(key) => self.sweep_for_delete(name, key, &tag).await?,
+            None => {
+                let entries = state.tensorlake_entries(name, &tag);
+                let creating = |role| state.create_sent_at(role).is_some_and(may_still_appear);
+                if entries.is_empty()
+                    || creating(MachineRole::Build)
+                    || creating(MachineRole::Preparation)
+                {
+                    return Err(CleanupRefusal::NoApiKey);
+                }
+                let doubts = entries
+                    .into_iter()
+                    .map(|(entry, _)| Doubt {
+                        entry,
+                        why: Unconfirmed::NoKey,
+                    })
+                    .collect();
+                (doubts, Retired::default())
+            }
+        };
+        // Judged in the write that drops the records, against what is recorded
+        // then. Consent covers only what the question named (R-MSEN9).
+        let consent = deletion.may_forget().to_vec();
+        let (recipe, of_tag) = (name.to_string(), tag.clone());
+        let left = self
+            .store
+            .update_tensorlake_recipe_state(name, move |_, state| {
+                retired.put_back(state);
+                let left: Vec<RecordedEntry> = state
+                    .tensorlake_entries(&recipe, &of_tag)
+                    .into_iter()
+                    .map(|(entry, _)| entry)
+                    .collect();
+                let covered = left.iter().all(|entry| consent.contains(entry));
+                if covered {
+                    state.drop_tensorlake_records();
+                }
+                (covered, left)
+            })
+            .await
+            .map_err(CleanupRefusal::Storage)?
+            .ok_or(CleanupRefusal::Missing)?;
+        match left {
+            (true, forgotten) => {
+                for entry in forgotten {
+                    tracing::warn!(
+                        recipe = name,
+                        ?entry,
+                        "forgot a Tensorlake resource no saved key could confirm, as the user chose"
+                    );
+                }
+                Ok(())
+            }
+            (false, entries) => {
+                let what = recipe_things(&entries);
+                Err(CleanupRefusal::Unconfirmed {
+                    reason: doubts
+                        .first()
+                        .map_or(Unconfirmed::NotSeen, |doubt| doubt.why.clone())
+                        .reason(&what),
+                    entries,
+                })
+            }
+        }
+    }
+
+    /// Delete everything the recipe records with `key`, going on past what the
+    /// key cannot confirm, so that one question can cover all of it. An
+    /// ordinary failure ends the sweep and is what the user sees: trying again
+    /// may still delete everything. Also returns the snapshots that were
+    /// current until now, which the caller puts back if the recipe stays.
+    async fn sweep_for_delete(
+        &self,
+        name: &str,
+        key: &ApiKey,
+        tag: &str,
+    ) -> Result<(Vec<Doubt>, Retired), CleanupRefusal> {
         let tensorlake = |error: TensorlakeError| CleanupRefusal::Tensorlake(error.to_string());
         // The recipe's own snapshot goes to the retired list first, so the
         // sweeps below may delete it too (nothing records it any more) and
         // `delete_retired` removes whatever is left.
         let publication = self.snapshot_mutex(name).lock_owned().await;
-        self.store
-            .update_tensorlake_recipe_state(name, |_, state| {
-                if let Some(snapshot) = state.snapshot.take() {
-                    state.retired_snapshots.push(snapshot.id);
-                }
-                if let Some(snapshot) = state.prepared.take() {
-                    state.retired_snapshots.push(snapshot.id);
-                }
-            })
+        let retired = self
+            .store
+            .update_tensorlake_recipe_state(name, |_, state| Retired::take(state))
             .await
-            .map_err(CleanupRefusal::Storage)?;
+            .map_err(CleanupRefusal::Storage)?
+            .ok_or(CleanupRefusal::Missing)?;
         drop(publication);
         let unsettled = |failure| match failure {
             ReconcileFailure::Storage(_, error) => CleanupRefusal::Storage(error),
             other => CleanupRefusal::Tensorlake(super::shell::shown(&other.to_string())),
         };
-        // One deadline for both machines, so that together they leave time for
+        // One deadline for every machine, so that together they leave time for
         // the reply that says why.
         let sweep_by = Some(tokio::time::Instant::now() + DELETE_SWEEP_WAIT);
-        self.reconcile_builder(name, &key, &builder_name(&tag, name), sweep_by)
-            .await
-            .map_err(unsettled)?;
-        self.reconcile_preparer(name, &key, &preparer_name(&tag, name), sweep_by)
-            .await
-            .map_err(unsettled)?;
-        self.delete_retired(name, &key).await.map_err(tensorlake)?;
-        self.store
-            .update_tensorlake_recipe_state(name, |_, state| {
-                state.build_started_at = None;
-                state.prepare_started_at = None;
-            })
-            .await
-            .map_err(CleanupRefusal::Storage)?;
-        Ok(())
+        let mut doubts = Vec::new();
+        for role in [MachineRole::Build, MachineRole::Preparation] {
+            let machine = machine_name(role, tag, name);
+            doubts.extend(
+                self.reconcile(role, name, key, &machine, sweep_by)
+                    .await
+                    .map_err(unsettled)?,
+            );
+        }
+        let both = [MachineRole::Build, MachineRole::Preparation];
+        doubts.extend(
+            self.retry_set_aside(&both, name, key, sweep_by)
+                .await
+                .map_err(tensorlake)?,
+        );
+        doubts.extend(self.delete_retired(name, key).await.map_err(tensorlake)?);
+        Ok((doubts, retired))
+    }
+}
+
+/// A recipe's current snapshots while its deletion tries to delete them.
+///
+/// The deletion may end in the question whether to forget what no key can
+/// confirm. If the user cancels, the recipe has to be as usable as before:
+/// left on the retired list, a good snapshot would be deleted by the next
+/// build under a working key, and rebuilt at the user's cost.
+#[derive(Default)]
+struct Retired {
+    snapshot: Option<BuiltSnapshot>,
+    prepared: Option<PreparedSnapshot>,
+}
+
+impl Retired {
+    /// Move the current snapshots to the retired list.
+    fn take(state: &mut RecipeState) -> Self {
+        let taken = Self {
+            snapshot: state.snapshot.take(),
+            prepared: state.prepared.take(),
+        };
+        let ids = [
+            taken.snapshot.as_ref().map(|snapshot| snapshot.id.clone()),
+            taken.prepared.as_ref().map(|snapshot| snapshot.id.clone()),
+        ];
+        state.retired_snapshots.extend(ids.into_iter().flatten());
+        taken
+    }
+
+    /// Make those current again that were not deleted. The installed snapshot
+    /// is of use only with the built one it came from, so it stays retired if
+    /// that one is gone.
+    fn put_back(self, state: &mut RecipeState) {
+        let mut unretire = |id: &str| {
+            let at = state.retired_snapshots.iter().position(|old| old == id);
+            at.map(|at| state.retired_snapshots.remove(at)).is_some()
+        };
+        if let Some(snapshot) = self.snapshot
+            && unretire(&snapshot.id)
+        {
+            if let Some(prepared) = self.prepared
+                && unretire(&prepared.id)
+            {
+                state.prepared = Some(prepared);
+            }
+            state.snapshot = Some(snapshot);
+        }
     }
 }
 
@@ -1834,7 +2178,6 @@ impl RecipeBuilds {
                             &ctx.recipe,
                             &ctx.key,
                             &id,
-                            true,
                             Some(self.snapshots.timings.failure_sweep),
                         )
                         .await;
@@ -1878,10 +2221,16 @@ impl RecipeBuilds {
         let creating = PrepareStep::Creating;
         // These helpers include durable ownership writes. Await them whole:
         // cancellation must never drop a record after an observed vendor change.
-        self.reconcile_preparer(&ctx.recipe, &ctx.key, &ctx.sandbox, None)
+        let role = MachineRole::Preparation;
+        self.make_place(role, &ctx.recipe, &ctx.key, &ctx.sandbox)
             .await
             .map_err(|error| prepare_failed(creating, error))?;
-        let _ = self.delete_retired(&ctx.recipe, &ctx.key).await;
+        let retired = self.delete_retired(&ctx.recipe, &ctx.key).await;
+        log_leftovers(&ctx.recipe, "delete a retired snapshot", retired);
+        let aside = self
+            .retry_set_aside(&[role], &ctx.recipe, &ctx.key, None)
+            .await;
+        log_leftovers(&ctx.recipe, "delete a machine set aside", aside);
         let deadline = tokio::time::Instant::now() + self.snapshots.timings.name_free;
         loop {
             match self
@@ -2038,8 +2387,10 @@ impl RecipeBuilds {
         let publication = self
             .prepare_remote(ctx, self.snapshot_mutex(&ctx.recipe).lock_owned())
             .await?;
+        let key = ctx.key.fingerprint();
         self.store
             .update_tensorlake_recipe_state(&ctx.recipe, move |_, state| {
+                state.tensorlake_keys.insert(prepared.id.clone(), key);
                 if let Some(old) = state.prepared.replace(prepared) {
                     state.retired_snapshots.push(old.id);
                 }
@@ -2058,14 +2409,13 @@ impl RecipeBuilds {
         // The preparation has already succeeded, and both records stay for the
         // next one to retry, so a failure here is only logged.
         if let Err(error) = self
-            .sweep_owned_sandbox(&ctx.recipe, &ctx.key, &id, true, None)
+            .sweep_owned_sandbox(&ctx.recipe, &ctx.key, &id, None)
             .await
         {
             tracing::warn!(recipe = %ctx.recipe, "could not delete the preparation sandbox: {error}");
         }
-        if let Err(error) = self.delete_retired(&ctx.recipe, &ctx.key).await {
-            tracing::warn!(recipe = %ctx.recipe, "could not delete a superseded snapshot: {error}");
-        }
+        let retired = self.delete_retired(&ctx.recipe, &ctx.key).await;
+        log_leftovers(&ctx.recipe, "delete a superseded snapshot", retired);
         Ok(())
     }
 
@@ -2090,10 +2440,10 @@ impl RecipeBuilds {
                 ),
             ));
         }
-        let sent = now_secs();
+        let (sent, key) = (now_secs(), ctx.key.fingerprint());
         self.store
             .update_tensorlake_recipe_state(&ctx.recipe, move |_, state| {
-                state.prepare_pending_create_at = Some(sent);
+                state.note_create(MachineRole::Preparation, sent, key);
             })
             .await
             .map_err(|_| prepare_failed(step, "Farhelm could not record the preparation create"))?
@@ -2116,7 +2466,7 @@ impl RecipeBuilds {
                 let _ = self
                     .store
                     .update_tensorlake_recipe_state(&ctx.recipe, |_, state| {
-                        state.prepare_pending_create_at = None;
+                        state.clear_create(MachineRole::Preparation);
                     })
                     .await;
                 return Err(prepare_failed(step, error));
@@ -2126,84 +2476,54 @@ impl RecipeBuilds {
                 _ => return Err(prepare_failed(step, error)),
             },
         };
-        self.record_preparer(&ctx.recipe, &id).await.map_err(|_| {
-            prepare_failed(step, "Farhelm could not record the preparation sandbox")
-        })?;
+        self.record_machine(MachineRole::Preparation, &ctx.recipe, &id, &ctx.key)
+            .await
+            .map_err(|_| {
+                prepare_failed(step, "Farhelm could not record the preparation sandbox")
+            })?;
         *sandbox = Some(id.clone());
         Ok(id)
     }
+}
 
-    /// Recording an observed owner settles the pending request in the same write.
-    async fn record_preparer(&self, recipe: &str, id: &str) -> anyhow::Result<()> {
-        #[cfg(test)]
-        if self
-            .snapshots
-            .fail_preparer_record
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
-        {
-            anyhow::bail!("injected failure recording the preparer");
-        }
-        let id = id.to_string();
-        self.store
-            .update_tensorlake_recipe_state(recipe, move |_, state| {
-                state.preparer_sandbox_id = Some(id);
-                state.prepare_pending_create_at = None;
-            })
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("the recipe was deleted"))
+/// The word for a role in logs and messages.
+fn role_word(role: MachineRole) -> &'static str {
+    match role {
+        MachineRole::Build => "build",
+        MachineRole::Preparation => "preparation",
     }
+}
 
-    /// Reconcile only a recorded ID or outstanding create; a preparation start
-    /// alone is never evidence that a same-name sandbox belongs to this helm.
-    /// `sweep_by` is as for [`Self::reconcile_builder`].
-    async fn reconcile_preparer(
-        &self,
-        recipe: &str,
-        key: &ApiKey,
-        name: &str,
-        sweep_by: Option<tokio::time::Instant>,
-    ) -> Result<(), ReconcileFailure> {
-        let storage = |error| ReconcileFailure::Storage("preparation", error);
-        let tensorlake = |error| ReconcileFailure::Tensorlake("preparation", error);
-        let state = self
-            .store
-            .tensorlake_recipe_row(recipe)
-            .await
-            .map_err(storage)?
-            .ok_or_else(|| storage(anyhow::anyhow!("the recipe was deleted")))?
-            .1;
-        if let Some(id) = state.preparer_sandbox_id {
-            self.sweep_owned_sandbox(recipe, key, &id, true, sweep_by)
-                .await
-                .map_err(tensorlake)?;
-        }
-        if let Some(sent) = state.prepare_pending_create_at {
-            match self.snapshots.api.get_sandbox(key, name).await {
-                Ok(found) => {
-                    self.record_preparer(recipe, &found.id)
-                        .await
-                        .map_err(storage)?;
-                    self.sweep_owned_sandbox(recipe, key, &found.id, true, sweep_by)
-                        .await
-                        .map_err(tensorlake)?;
-                }
-                Err(TensorlakeError::NotFound { .. })
-                    if now_secs().saturating_sub(sent) >= CREATE_SETTLE_SECS =>
-                {
-                    self.store
-                        .update_tensorlake_recipe_state(recipe, |_, state| {
-                            state.prepare_pending_create_at = None;
-                        })
-                        .await
-                        .map_err(storage)?;
-                }
-                Err(TensorlakeError::NotFound { .. }) => {
-                    return Err(ReconcileFailure::StillStarting("preparation"));
-                }
-                Err(error) => return Err(tensorlake(error)),
+/// What a recipe's leftovers are called in the reason that comes before their
+/// names: "this recipe's sandbox", "this recipe's sandboxes and snapshot".
+fn recipe_things(entries: &[RecordedEntry]) -> String {
+    let snapshots = entries
+        .iter()
+        .filter(|entry| matches!(entry, RecordedEntry::Snapshot { .. }))
+        .count();
+    let counted = [
+        (entries.len() - snapshots, "sandbox", "sandboxes"),
+        (snapshots, "snapshot", "snapshots"),
+    ];
+    let named: Vec<&str> = counted
+        .into_iter()
+        .filter(|(count, ..)| *count > 0)
+        .map(|(count, one, several)| if count == 1 { one } else { several })
+        .collect();
+    format!("this recipe's {}", named.join(" and "))
+}
+
+/// Log what a job could not clean up and goes on without. All of it stays
+/// recorded, and the recipe's row says that something awaits deletion.
+fn log_leftovers(recipe: &str, doing: &str, outcome: Result<Vec<Doubt>, TensorlakeError>) {
+    match outcome {
+        Ok(doubts) => {
+            for doubt in doubts {
+                tracing::warn!(recipe, entry = ?doubt.entry, "could not {doing}: {}",
+                    doubt.why.reason("it"));
             }
         }
-        Ok(())
+        Err(error) => tracing::warn!(recipe, "could not {doing}: {error}"),
     }
 }
 

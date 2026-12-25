@@ -1928,6 +1928,7 @@ async fn recipe_delete_drops_failure_only_state_for_a_removed_host() {
         State(f.state()),
         Path("dev".into()),
         Query::try_from_uri(&Uri::from_static("/api/tensorlake/recipes/dev")).unwrap(),
+        axum::body::Bytes::new(),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -1947,12 +1948,13 @@ async fn recipe_delete_drops_failure_only_state_for_a_removed_host() {
 
 /// The first refusal (no account key) must not hide a second failed
 /// cleanup. An absent capture still needs consent on retry. Once confirmed,
-/// that cleanup must succeed independently of the missing account key.
+/// that cleanup must succeed independently of the missing account key. While the
+/// container host fails, the choice to forget the snapshot changes nothing.
 #[farhelm_testtrace::test]
 async fn recipe_delete_names_each_failed_provider() {
     use axum::extract::{Path, Query, State};
     use axum::http::{StatusCode, Uri};
-    use farhelm_proto::http::RECIPE_CAPTURE_CONFIRMATION_HEADER;
+    use farhelm_proto::http::{RECIPE_CAPTURE_CONFIRMATION_HEADER, TENSORLAKE_FORGET_HEADER};
 
     let f = Fixture::new().await;
     let tag = format!(
@@ -1989,22 +1991,32 @@ async fn recipe_delete_names_each_failed_provider() {
         std::slice::from_ref(&tag)
     );
     assert!(f.commands.image(&tag).is_none());
-    let delete = |uri: &'static str| {
+    let delete_with = |uri: &'static str, body: &'static str| {
         crate::environment::recipes::delete_recipe(
             State(f.state()),
             Path("dev".into()),
             Query::try_from_uri(&Uri::from_static(uri)).unwrap(),
+            axum::body::Bytes::from_static(body.as_bytes()),
         )
     };
+    let delete = |uri| delete_with(uri, "");
     const RECIPE: &str = "/api/tensorlake/recipes/dev";
     f.commands.state.lock().unwrap().fail_image_absence = true;
+    // The user already agreed to forget the snapshot, but the recipe stays
+    // because of the container host, so the snapshot stays recorded too.
+    let agreed = r#"{"forget":[{"kind":"snapshot","recipe":"dev","id":"old"}]}"#;
+    let reply = delete_with(RECIPE, agreed).await;
+    assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let (_, kept) = f.store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
+    assert_eq!(kept, saved);
+
     let reply = delete(RECIPE).await;
-    assert_eq!(reply.status(), StatusCode::BAD_REQUEST);
-    assert!(
-        !reply
-            .headers()
-            .contains_key(RECIPE_CAPTURE_CONFIRMATION_HEADER)
-    );
+    // The container host's failure decides the answer: an offer to forget
+    // the Tensorlake snapshot would only lead the user back to it.
+    assert_eq!(reply.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    for question in [RECIPE_CAPTURE_CONFIRMATION_HEADER, TENSORLAKE_FORGET_HEADER] {
+        assert!(!reply.headers().contains_key(question), "{question}");
+    }
     let bytes = axum::body::to_bytes(reply.into_body(), 64 * 1024)
         .await
         .unwrap();
@@ -2028,10 +2040,13 @@ async fn recipe_delete_names_each_failed_provider() {
         saved
     );
 
-    // The first observed absence coincides with another account failure.
-    // The saved observation must survive that failure and ask on retry.
+    // The first observed absence coincides with a Tensorlake snapshot that
+    // no saved key can confirm. That question comes first, and the saved
+    // observation must survive it and ask on retry.
     f.commands.state.lock().unwrap().fail_image_absence = false;
-    assert_eq!(delete(RECIPE).await.status(), StatusCode::BAD_REQUEST);
+    let offer = delete(RECIPE).await;
+    assert_eq!(offer.status(), StatusCode::CONFLICT);
+    assert!(offer.headers().contains_key(TENSORLAKE_FORGET_HEADER));
     assert_eq!(f.recipe_state().await.absent_capture, Some(tag));
     let prompt = delete(RECIPE).await;
     assert_eq!(prompt.status(), StatusCode::CONFLICT);
@@ -2040,12 +2055,17 @@ async fn recipe_delete_names_each_failed_provider() {
         "confirmation-required"
     );
     let reply = delete("/api/tensorlake/recipes/dev?forget_missing_captures=true").await;
-    assert_eq!(reply.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(reply.status(), StatusCode::CONFLICT);
+    assert!(reply.headers().contains_key(TENSORLAKE_FORGET_HEADER));
     let bytes = axum::body::to_bytes(reply.into_body(), 1024).await.unwrap();
-    let text = std::str::from_utf8(&bytes).unwrap();
-    assert!(
-        text.starts_with("Recipe cleanup failed on Tensorlake:"),
-        "{text}"
+    let offer: farhelm_proto::tensorlake::UnconfirmedCleanup =
+        serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        offer.entries,
+        [farhelm_proto::tensorlake::RecordedEntry::Snapshot {
+            recipe: "dev".into(),
+            id: "old".into()
+        }]
     );
     let (_, remaining) = f.store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
     assert_eq!(remaining.retired_snapshots, ["old"]);
@@ -2091,6 +2111,7 @@ async fn check_capture_consent(hold_first_answer: bool) {
             State(f.state()),
             Path("dev".into()),
             Query::try_from_uri(&Uri::from_static(uri)).unwrap(),
+            axum::body::Bytes::new(),
         )
     };
     const RECIPE: &str = "/api/tensorlake/recipes/dev";

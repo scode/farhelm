@@ -2532,6 +2532,7 @@ async fn removing_a_host_withdraws_its_held_alerts() {
     let response = crate::hosts::remove_host(
         axum::extract::State(Arc::clone(&harness.state)),
         axum::extract::Path(remote),
+        axum::extract::Query(Default::default()),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);

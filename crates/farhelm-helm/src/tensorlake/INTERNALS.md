@@ -76,7 +76,7 @@ their own records.
 - R-D7QJJ: An observed sandbox id settles the outstanding create in the same write that saves the id; a definite API
   refusal clears it.
 - R-689P5: After an ambiguous failure or restart, setup and deletion reconcile by name; a 404 settles absence only after
-  the 15-minute settle window, and before that both refuse.
+  the 15-minute settle window and under the key that sent the create, and otherwise both refuse.
 - R-9FJHP: Deletion saves an observed sandbox id before terminating, so snapshot cleanup stays retryable after the name
   stops resolving.
 - R-7X291: A row with neither saved ID nor outstanding create is removed without looking up its name or deleting any
@@ -90,8 +90,8 @@ their own records.
 - R-PEHDG: Removing a recorded sandbox waits up to 30 seconds for termination, deletes its snapshots that no recipe uses
   as its base, then forgets the row; each call is bounded at 20 seconds and every step is idempotent.
 - R-YER9T: The `SandboxDeleted` proof does not show that the account has no legacy or power-loss leftover sandbox.
-- R-1R701: Bounded sandbox termination and snapshot cleanup finish before the actor and host-owned rows are forgotten; a
-  failure keeps the resource and reason.
+- R-1R701: Bounded sandbox termination and snapshot cleanup finish before the actor and host-owned rows are forgotten,
+  unless the user chooses to forget the sandbox (R-ZSN74); a failure keeps the resource and reason.
 
 **Sandbox sessions**
 
@@ -136,8 +136,8 @@ their own records.
   publish distinct states without dialing, release both shared SSH masters on first entry and recheck on the re-probe
   cadence. Other transient states retry, and gone states advise deletion. An existing ownership refusal takes precedence
   (Retry and teardown in detail).
-- R-Z8CBT: When the Tensorlake API cannot answer, the actor dials anyway once setup has recorded the install locations
-  (R-W601X) and adds the reason to a failed dial's text.
+- R-Z8CBT: When Tensorlake cannot settle the sandbox's status (R-MB905), the actor dials anyway once setup has recorded
+  the install locations (R-W601X) and adds the reason to a failed dial's text.
 - R-W1SVV: The status check runs per attempt and never while connected: a connected host costs no API traffic, a
   suspended one one call per 45 s re-probe.
 - R-A45XP: Hosts reads observation time, completion time and cause from the actor. The saved pair survives restart.
@@ -168,13 +168,15 @@ their own records.
   the builder's ID right after create returns.
 - R-7VB51: The builder create and the write recording its ID are not cancellable, so a recipe delete waits for them.
 - R-1XNN0: An ambiguous builder create answer leaves the outcome open: the builder is adopted by name if found, else the
-  pending record stays and blocks row deletion.
+  pending record stays and blocks row deletion until it settles or the user forgets it with the recipe (R-G6YCY).
 - R-BXWM2: Reconciliation first sweeps a recorded builder by ID; only an outstanding pending create permits a name
-  lookup, recording the sandbox found before terminating it.
+  lookup, recording the sandbox found before terminating it. A build sets aside what the saved key cannot confirm, with
+  its key's fingerprint, and goes on (detail).
 - R-HEJ53: A saved builder ID authorizes only that sandbox; a build start never authorizes adopting another by name, and
   without a pending create a name occupant is left alone.
 - R-2665F: A new snapshot ID is written in the same write that retires the old one; a builder ID or retired snapshot is
-  dropped only after Tensorlake confirms deletion or 404.
+  dropped only after Tensorlake confirms deletion, or answers 404 under a key known to reach it, or the user chooses to
+  forget it with the recipe.
 - R-B0VDK: A snapshot build runs fixed steps with fixed bounds: cleaning, creating, starting, connecting, packages,
   agents, snapshotting, finishing (list in detail).
 - R-D6B9J: Sweeping a builder terminates it, waits for the termination and deletes the snapshots sourced from it, except
@@ -182,7 +184,7 @@ their own records.
 - R-DKE2D: After a failed build step a recorded builder is swept (two-minute bound), an unrecorded one is left under its
   pending create, the failure is recorded and the old snapshot kept.
 - R-3C4T1: Deleting a recipe marks it deleting, cancels and awaits its build, reconciles, deletes current and retired
-  snapshots, and only then deletes the row.
+  snapshots, and only then deletes the row; what no saved key can confirm needs the user's consent to forget (R-G6YCY).
 - R-A4JWA: Build cancellation is cooperative: only waits on Tensorlake, the sandbox and poll sleeps are cancelled, never
   the create or a state write.
 - R-K9DPW: Build script output is bounded: 64 KiB capture, logs kept on the sandbox, an 8 KiB tail returned on failure,
@@ -222,7 +224,7 @@ their own records.
 - R-CBBM5: Preparer cleanup terminates it, waits for the termination, deletes its other snapshots and retries retired
   deletions; failures keep ownership recorded.
 - R-TBEXT: Recipe deletion cancels and awaits both build and preparation, without holding their source mutex, cleans
-  both resource roles, then forgets the row.
+  both resource roles, then forgets the row; what no saved key can confirm needs the user's consent to forget (R-G6YCY).
 - R-2AHN9: A per-recipe async mutex keeps source selection and create, up to first Running, apart from snapshot
   publication and deletion; installation runs outside it.
 - R-7VEFW: Consumers reread freshness while holding the source mutex and release it before waiting for a build or
@@ -471,10 +473,14 @@ enforced_by: review
 
 ### R-ATE0W: The outstanding create is recorded first
 
-The column holds unix seconds.
+The column holds unix seconds. The same write records the fingerprint of the key that sends the create, in a nullable
+`hosts` column, `tensorlake_key_fingerprint` (schema 117). The write that saves the sandbox ID sets it too. NULL means
+that the key is unknown, so “not found” settles nothing.
 
 enforced_by:
-test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::unresolved_create_blocks_delete_across_restart_until_sandbox_appears
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::unresolved_create_blocks_delete_across_restart_until_sandbox_appears,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::an_unknown_key_is_recorded_by_the_first_answer,
+test:crates/farhelm-helm/src/store.rs::schema_117_leaves_the_key_of_existing_sandboxes_unknown
 
 ### R-D7QJJ: Settling the outstanding create
 
@@ -483,13 +489,15 @@ test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::settled_absen
 
 ### R-689P5: Reconciling an ambiguous create
 
-Beyond R-RHMWC (absence settles after 15 minutes): the window is the snapshot builder's shared create settle window, and
-until it passes setup and deletion both refuse without replacing the outstanding request or forgetting its ownership
-row.
+Beyond R-RHMWC (absence settles after 15 minutes, only under the key that sent the create): the window is the snapshot
+builder's shared create settle window, and until it passes under that key setup and deletion both refuse without
+replacing the outstanding request or forgetting its ownership row.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::unresolved_create_blocks_delete_across_restart_until_sandbox_appears,
-test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::settled_absence_and_definite_refusal_allow_delete
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::settled_absence_and_definite_refusal_allow_delete,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::only_the_key_that_sent_a_create_settles_it_as_absent,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::rerun_under_another_key_builds_nothing_and_asks_for_the_first_key
 
 ### R-9FJHP: Deletion saves the ID first
 
@@ -499,7 +507,7 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_recovered_id_is_saved_
 ### R-7X291: Removing a row that never sent a create
 
 Beyond R-SQ526 (such a row is removed without touching a same-name sandbox): removal still refuses without the API key,
-as every Tensorlake removal does.
+and does not offer to forget the row.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_without_a_recorded_id_finds_the_sandbox_by_name, review
@@ -527,10 +535,11 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_recovered_id_is_saved_
 Beyond R-ZSN74 (removal terminates the sandbox and deletes every snapshot taken from it, except a recipe's base,
 forgetting the entry only after both succeed): removal polls until Tensorlake reports the sandbox terminated, at most 30
 seconds, so a snapshot a suspend was still writing exists before the sweep. It then lists the namespace's snapshots and
-deletes those whose `sandbox_id` is the sandbox's (a missing one counts as deleted) and that no stored recipe names as
-its base. If the recipes cannot be read, no snapshot is deleted and the removal fails, although the sandbox is already
-terminated; the entry stays listed. Every step accepts that its work was already done, so removing again after a failure
-finishes the job.
+deletes those whose `sandbox_id` is the sandbox's (a missing one counts as deleted, since the key is known to reach the
+sandbox) and that no stored recipe names as its base. If the recipes cannot be read, no snapshot is deleted and the
+removal fails, although the sandbox is already terminated; the entry stays listed. Under a key known to reach the
+sandbox, every step accepts that its work was already done, so removing again after a failure finishes the job. Under
+any other key, a missing sandbox is not confirmed gone (R-ZSN74).
 
 Accepted gap: the recipes are read once, after the snapshots are listed and just before the first is deleted. The base
 of a recipe saved after that read is not protected.
@@ -540,7 +549,8 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_terminates_then_
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_is_idempotent,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::termination_deadline_cuts_off_a_late_status_poll,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_keeps_the_snapshot_a_recipe_uses_as_its_base,
-test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_removal_that_cannot_read_the_recipes_deletes_no_snapshot
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_removal_that_cannot_read_the_recipes_deletes_no_snapshot,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::a_deletion_no_saved_key_can_confirm_keeps_the_host
 
 ### R-YER9T: What the proof does not show
 
@@ -550,12 +560,14 @@ enforced_by: review
 
 ### R-1R701: Cleanup before forgetting
 
-Beyond R-XTYXT (sandbox and snapshot cleanup finish before the host and its session entries are forgotten): the cleanup
-is the existing bounded termination and snapshot cleanup, and the actor is forgotten with the rows.
+Beyond R-XTYXT (sandbox and snapshot cleanup finish before the host and its session entries are forgotten, unless the
+user chooses to forget the sandbox): the cleanup is the existing bounded termination and snapshot cleanup, and the actor
+is forgotten with the rows.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::failed_session_sandbox_cleanup_stays_visible_for_explicit_retry,
-test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_terminates_then_sweeps_the_sandboxes_snapshots
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_terminates_then_sweeps_the_sandboxes_snapshots,
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::consent_forgets_only_what_is_still_unconfirmed
 
 ### R-4GSEC: No new launch machinery
 
@@ -637,15 +649,16 @@ Beyond R-DMMTA (Farhelm never connects to a supervisor whose copied state it ref
 explicit hold too, unless setup failed because the sandbox was suspended or suspending. Then the hold is released so
 that status checks can follow the sandbox. A Suspend or Resume by the user also ends it. A host without both coordinates
 is checked only if it has a saved sandbox ID or an outstanding create, and is never dialed, whatever the answer (this
-wins over R-7KD19 and R-Z8CBT). Suspending and suspended show as on any sandbox. A saved sandbox that is gone keeps the
-advice to delete the host. Every other answer, or none, says to run setup again.
+wins over R-7KD19 and R-Z8CBT). Suspending and suspended show as on any sandbox. A saved sandbox that is gone, asked
+with a key known to reach it, keeps the advice to delete the host. “Not found” under any other key says to save the key
+it was created with or delete the host. Every other answer, or none, says to run setup again.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::ordinary_ssh_convergence_requires_tensorlake_install_admission,
 test:crates/farhelm-helm/src/manager.rs::an_unfinished_sandbox_shows_its_suspension_and_is_never_dialed,
 test:crates/farhelm-helm/src/manager.rs::an_unfinished_sandbox_is_asked_about_only_with_a_record_of_it,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::a_rerun_that_finds_the_sandbox_suspending_lets_hosts_follow_it,
-review
+test:crates/farhelm-helm/src/tensorlake/hosts_key_tests.rs::a_sandbox_out_of_sight_stays_uncertain, review
 
 ### R-HTK3H: Ordinary paths refuse unfinished rows
 
@@ -675,8 +688,8 @@ For R-EGQGR the actor publishes `suspended` on Suspended or resume-failed. On Su
 on the re-probe cadence. On first entry the actor runs `ssh -O exit` on both of the host's shared masters (5 seconds
 each, best effort).
 
-A starting, snapshotting or unknown status fails the attempt so the ladder retries. A terminated or missing sandbox
-fails it with the advice to delete the host.
+A starting, snapshotting or unknown status fails the attempt so the ladder retries. A terminated sandbox, or one missing
+under a key known to reach it, fails it with the advice to delete the host.
 
 An existing ownership refusal survives these non-dialing outcomes (R-QPEP8). The actor waits for user action (R-Y54PP).
 On an explicit Retry that finds Suspending, it keeps the first observation time on the refusal (R-43KJ4) and releases
@@ -692,7 +705,8 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::tensorlake_status_transl
 
 ### R-Z8CBT: Dial anyway, and say why
 
-Beyond R-MB905 (when Tensorlake cannot answer, Farhelm dials anyway): the reason is added to a failed dial's text.
+Beyond R-MB905 (when Tensorlake cannot settle the status, Farhelm dials anyway): the reason is added to a failed dial's
+text.
 
 Why: the gateway refuses a new connection to a suspended sandbox promptly, while refusing to dial would cut off every
 running sandbox whenever the key is cleared or the API is down.
@@ -787,11 +801,15 @@ enforced_by: test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_second_st
 
 ### R-MRC22: The recipe state records everything billed
 
-`build_started_at` is written before any billed work.
+`build_started_at` is written before any billed work. For each recorded sandbox and snapshot it also records the
+fingerprint of a key known to reach it, and for each pending create that of the key that sent it, for as long as the
+entry is recorded. None means that the key is unknown. Machines and pending creates that were set aside are part of the
+record, and count as awaiting cleanup.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::the_store_refuses_to_forget_a_recipe_with_billed_resources,
-review
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::a_machine_of_unknown_key_is_settled_by_the_first_answer,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::every_preparation_ownership_record_requires_cleanup, review
 
 ### R-TR650: The builder's pending create
 
@@ -813,42 +831,56 @@ open. A pending record that stays counts as awaiting cleanup.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::an_unreadable_create_reply_adopts_the_builder_by_name,
-test:crates/farhelm-helm/src/tensorlake/build_tests.rs::an_unresolved_create_is_resolved_by_name_at_delete
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::an_unresolved_create_is_resolved_by_name_at_delete,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::a_create_set_aside_is_found_only_by_its_own_key
 
 ### R-BXWM2: Reconciliation order
 
-Reconciliation is shared by the next build's cleaning step and the recipe's deletion.
+Reconciliation is shared by the next build's cleaning step and the recipe's deletion. The recipe's deletion sets nothing
+aside. Later builds and the deletion try the set-aside entries again.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::recovery_sweeps_a_recorded_builder_and_keeps_recorded_snapshots,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_leftover_found_only_by_name_is_swept_before_the_create,
-test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_builder_found_by_name_is_recorded_before_it_is_terminated
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_builder_found_by_name_is_recorded_before_it_is_terminated,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::a_leftover_of_another_account_is_set_aside_and_deleted_later
 
 ### R-HEJ53: Only a saved ID or a pending create is ownership
 
 Beyond R-EVWJS (an unrelated sandbox at the build name is left alone): neither an interrupted build start nor the
 current build's own start authorizes adopting a different sandbox by name. The normal name-free wait refuses a new build
-if the name stays occupied.
+if the name stays occupied. A set-aside pending create is looked up by name only under the key that sent it. While an
+entry for the same role is set aside, that holds for the recipe's own pending create too, because the fixed build name
+can belong to either machine.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_new_build_leaves_an_unrequested_same_name_sandbox_untouched,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::deleting_an_interrupted_start_leaves_an_unrequested_builder_untouched,
-test:crates/farhelm-helm/src/tensorlake/build_tests.rs::sweeping_a_saved_builder_does_not_adopt_a_different_name_occupant
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::sweeping_a_saved_builder_does_not_adopt_a_different_name_occupant,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::a_create_set_aside_is_found_only_by_its_own_key,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::a_machine_of_the_same_name_does_not_settle_another_keys_create
 
 ### R-2665F: Snapshot records move together
 
-The old snapshot moves to `retired_snapshots` in the write that records the new one.
+The old snapshot moves to `retired_snapshots` in the write that records the new one. A recipe's deletion moves both
+current snapshots there. If it ends in the question whether to forget entries, the write that finds this out makes those
+it did not delete current again, so that Cancel does not give up a snapshot that is still of use. A prepared snapshot
+whose built snapshot is gone stays retired.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_rebuild_deletes_the_old_snapshot_only_after_recording_the_new_one,
-test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_retired_snapshot_that_cannot_be_deleted_stays_listed_and_is_retried
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_retired_snapshot_that_cannot_be_deleted_stays_listed_and_is_retried,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::a_retired_snapshot_goes_only_with_a_key_that_reaches_it,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::deleting_a_recipe_offers_everything_unconfirmed_at_once,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::a_deleted_snapshot_does_not_come_back_with_the_question
 
 ### R-B0VDK: Build steps
 
 Beyond R-ZK4YA (the builder is `farhelm-build-<helm tag>-<recipe>` from the recipe's base and size): the steps are
 
 - **cleaning**: reconcile, which gives a recorded leftover builder at most 30 seconds to terminate (R-D6B9J), retry
-  retired deletions, wait up to two minutes for the builder name to be free;
+  retired deletions, retry the machines set aside (R-BXWM2) with the same 30 seconds for each, wait up to two minutes
+  for the builder name to be free;
 - **creating**: the recipe's image or snapshot base, with Tensorlake Ubuntu resolved through the one
   `tensorlake/ubuntu-systemd` constant; the recipe's CPUs, memory and disk; a 900-second idle timeout; `auto_resume`
   off;
@@ -876,10 +908,11 @@ review
 ### R-D6B9J: Sweeping a builder
 
 Sweeping lists every snapshot and deletes those whose `sandbox_id` is the builder's. The wait lasts at most 30 seconds,
-as for a host (R-PEHDG), so that a snapshot a suspend was still writing exists before the sweep. A leftover machine that
-is still terminating then fails the build or preparation that was cleaning it up. A recipe's deletion allows less: 15
-seconds for the whole sweep of both its machines together, snapshot deletions included, so that its reason can arrive
-within the reply bound (R-KF51V).
+as for a host (R-PEHDG), so that a snapshot a suspend was still writing exists before the sweep. A leftover machine in
+the recipe's own place that is still terminating then fails the build or preparation that was cleaning it up; one set
+aside (R-BXWM2) stays recorded and does not. A recipe's deletion allows less: 15 seconds for the whole sweep of all its
+machines together, set-aside ones and snapshot deletions included, so that its reason can arrive within the reply bound
+(R-KF51V).
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::recovery_sweeps_a_recorded_builder_and_keeps_recorded_snapshots,
@@ -902,7 +935,8 @@ test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_machine_that_never_
 
 Marking it as being deleted means no build may start.
 
-enforced_by: test:crates/farhelm-helm/src/tensorlake/build_tests.rs::deleting_during_a_build_cancels_it_and_cleans_up
+enforced_by: test:crates/farhelm-helm/src/tensorlake/build_tests.rs::deleting_during_a_build_cancels_it_and_cleans_up,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::consent_covers_only_what_the_question_named
 
 ### R-A4JWA: Cooperative cancellation
 
@@ -970,7 +1004,8 @@ enforced_by: review
 
 ### R-PXP5W: Preparation is its own task
 
-The ownership records in `RecipeState` are the preparer ID, pending-create time, start and failure.
+The ownership records in `RecipeState` are the preparer ID, pending-create time, start and failure, together with the
+key fingerprints and set-aside entries of R-MRC22.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::concurrent_consumers_join_and_fresh_reuse_creates_nothing,
@@ -1028,13 +1063,15 @@ review
 ### R-301NF: The preparer's ownership records
 
 Only its own pending-create marker permits name recovery, observed IDs are saved before further work, the create and
-durable writes are not cancelled, and absence settles only after the shared 15-minute window.
+durable writes are not cancelled, and absence settles only after the shared 15-minute window and under the key that sent
+the create.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::interrupted_preparation_requires_pending_create_for_name_recovery,
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::delete_waits_for_preparer_create_and_durable_record,
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::pending_preparation_absence_waits_for_the_settle_boundary,
-test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::failed_preparer_record_leaves_pending_ownership_for_delete
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::failed_preparer_record_leaves_pending_ownership_for_delete,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::a_create_set_aside_is_found_only_by_its_own_key
 
 ### R-TDXFR: A prepared snapshot counts once Completed
 
@@ -1072,7 +1109,8 @@ first, and the store forgets the row last.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::recipe_deletion_cancels_preparation_and_cleans_both_roles,
-test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::cancelling_a_preparation_does_not_wait_for_its_failing_reads
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::cancelling_a_preparation_does_not_wait_for_its_failing_reads,
+test:crates/farhelm-helm/src/tensorlake/build_key_tests.rs::deleting_a_recipe_offers_everything_unconfirmed_at_once
 
 ### R-2AHN9: Source exclusion
 

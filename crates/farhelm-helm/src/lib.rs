@@ -899,6 +899,13 @@ fn api_router(state: Arc<AppState>) -> Router {
             "/api/tensorlake/test",
             axum::routing::post(tensorlake::test),
         )
+        // Beside Test, not inside the save: a save that waited on Tensorlake
+        // would hold up every ordered command of the app (R-17MA0).
+        .route(
+            "/api/tensorlake/check-key",
+            axum::routing::post(tensorlake::key_check::check_key)
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024)),
+        )
         .route(
             "/api/credentials",
             get(credentials::list).post(credentials::create).layer(
@@ -1837,6 +1844,8 @@ fn error_kind(e: &anyhow::Error) -> ErrorKind {
     if find_cause::<precondition::IncarnationStale>(e).is_some()
         || find_cause::<environment::lifecycle::HostBusy>(e).is_some()
         || find_cause::<sessions::EnvironmentUnasked>(e).is_some()
+        || find_cause::<tensorlake::hosts::DeletionUnconfirmed>(e).is_some()
+        || find_cause::<environment::recipes::RecipeCleanupUnconfirmed>(e).is_some()
     {
         return ErrorKind::Conflict;
     }

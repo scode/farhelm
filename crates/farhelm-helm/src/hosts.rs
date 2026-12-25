@@ -29,9 +29,10 @@
 //! off at the moment it is added — and what makes `--ensure-hosts`
 //! (`crate::ensure`) a floor rather than a probe.
 
-use crate::environment::EnvironmentStatus;
+use crate::environment::{Cleared, EnvironmentStatus, ForgottenByUser, OnUnconfirmed};
 use crate::manager::{HostState, RefreshHealth, UnreachableCause};
 use crate::store::{HostId, HostKind, HostRow, HostStoreError, KnownManager};
+use crate::tensorlake::hosts::DeletionUnconfirmed;
 use crate::{AppState, http_error};
 use anyhow::Context as _;
 use axum::extract::{Path as AxPath, State};
@@ -1788,8 +1789,15 @@ pub(crate) async fn registry_row(state: &AppState, host: HostId) -> anyhow::Resu
 /// container host's container go first (see [`forget_host_locked`]). That
 /// takes a few Tensorlake API calls of up to 20 seconds each, or a few Podman
 /// commands of up to 30 seconds each on the container host; a failure answers
-/// with the provider's reason (for Tensorlake, 409 without an API key and 503
-/// otherwise) and the host stays listed.
+/// with the provider's reason (for Tensorlake, 409 without an API key or when
+/// no saved key can confirm the deletion, and 503 otherwise) and the host stays
+/// listed.
+///
+/// If no saved Tensorlake key can confirm the deletion, the 409 also carries
+/// [`farhelm_proto::http::TENSORLAKE_FORGET_HEADER`]. The app may then ask
+/// whether to forget the sandbox, and repeats the request with
+/// `forget_tensorlake=true`. That request tries the whole deletion again, and
+/// forgets the host only if it again ends in exactly this refusal.
 ///
 /// ## Answering within the host reply bound
 ///
@@ -1837,12 +1845,21 @@ pub(crate) async fn registry_row(state: &AppState, host: HostId) -> anyhow::Resu
 pub(crate) async fn remove_host(
     State(state): State<Arc<AppState>>,
     AxPath(host): AxPath<HostId>,
+    axum::extract::Query(query): axum::extract::Query<RemoveHostQuery>,
 ) -> axum::response::Response {
+    let on_unconfirmed = if query.forget_tensorlake {
+        OnUnconfirmed::Forget
+    } else {
+        OnUnconfirmed::Keep
+    };
     crate::sessions::within_host_reply_bound_saying(
         async move {
-            match remove_host_for(&state, host).await {
+            match remove_host_for(&state, host, on_unconfirmed).await {
                 Ok(()) => axum::Json(serde_json::json!({})).into_response(),
-                Err(e) => removal_refusal(e),
+                Err(error) => match error.downcast_ref::<DeletionUnconfirmed>() {
+                    Some(unconfirmed) => forget_offer(host, unconfirmed),
+                    None => removal_refusal(error),
+                },
             }
         },
         format!(
@@ -1854,6 +1871,29 @@ pub(crate) async fn remove_host(
     .await
 }
 
+/// The query of [`remove_host`].
+#[derive(Default, Deserialize)]
+pub(crate) struct RemoveHostQuery {
+    /// The user's answer to the question that [`forget_offer`] leads to.
+    #[serde(default)]
+    forget_tensorlake: bool,
+}
+
+/// The marked 409 that lets the app ask whether to forget the sandbox. The
+/// body is only the reason, which that question starts with. The error's own
+/// text sends the reader to this very button, so it goes to the log, where a
+/// reply that comes after the bound would otherwise leave nothing.
+fn forget_offer(host: HostId, unconfirmed: &DeletionUnconfirmed) -> axum::response::Response {
+    use farhelm_proto::http::{TENSORLAKE_FORGET_HEADER, TENSORLAKE_FORGET_OFFERED};
+    tracing::warn!(host, "sandbox host not removed: {unconfirmed}");
+    (
+        axum::http::StatusCode::CONFLICT,
+        [(TENSORLAKE_FORGET_HEADER, TENSORLAKE_FORGET_OFFERED)],
+        unconfirmed.reason().to_string(),
+    )
+        .into_response()
+}
+
 /// Forget `host` the way [`remove_host`] does, with its refusals: the
 /// reserved local row ([`HostStoreError::LocalHostImmutable`]), an unknown
 /// id, and a host busy with a setup, update or uninstall (a `Conflict`
@@ -1862,9 +1902,13 @@ pub(crate) async fn remove_host(
 /// The caller must own the operation through actor teardown, so a dropped
 /// caller cannot leave an actor running for a host no longer registered.
 /// The HTTP handler runs it on a task of its own ([`remove_host`]).
-async fn remove_host_for(state: &AppState, host: HostId) -> anyhow::Result<()> {
+async fn remove_host_for(
+    state: &AppState,
+    host: HostId,
+    on_unconfirmed: OnUnconfirmed,
+) -> anyhow::Result<()> {
     let provisioning = provision_lock_or_busy(state, host)?;
-    remove_registered_host_locked(state, host, provisioning).await
+    remove_registered_host_locked(state, host, provisioning, on_unconfirmed).await
 }
 
 /// Remove only a host whose current resource still matches the caller's consent.
@@ -1880,7 +1924,9 @@ async fn remove_host_for(state: &AppState, host: HostId) -> anyhow::Result<()> {
 /// It is taken without waiting, exactly as the GUI's remove takes it, so a
 /// host busy with a setup, update or uninstall gets the same prompt refusal.
 /// Past the check, the removal is the GUI's own ([`remove_registered_host_locked`]),
-/// so an approved remove does exactly what the GUI's remove does.
+/// so an approved remove does exactly what the GUI's remove does, except that
+/// it never forgets a sandbox it could not confirm as deleted: only the Hosts
+/// question can ask that (R-7S8S4).
 ///
 /// The caller must own the operation through actor teardown, as for
 /// [`remove_host_for`]; the agent relay's answer task for a mutating verb
@@ -1894,7 +1940,7 @@ pub(crate) async fn remove_host_checked(
     state.approvals.hold_at_host_write_gate(host).await;
     let provisioning = provision_lock_or_busy(state, host)?;
     expected(&registry_row(state, host).await?)?;
-    remove_registered_host_locked(state, host, provisioning).await
+    remove_registered_host_locked(state, host, provisioning, OnUnconfirmed::Keep).await
 }
 
 /// Both host Delete entry points honor a seal already known when the attempt starts.
@@ -1903,15 +1949,18 @@ async fn remove_registered_host_locked(
     state: &AppState,
     host: HostId,
     provisioning: crate::manager::ProvisionLockGuard,
+    on_unconfirmed: OnUnconfirmed,
 ) -> anyhow::Result<()> {
     if state.manager.is_sealed(host) {
-        return crate::sessions::finish_seal_locked(state, host, provisioning).await;
+        return crate::sessions::finish_seal_locked(state, host, provisioning, on_unconfirmed)
+            .await;
     }
     forget_host_locked(
         state,
         host,
         &provisioning,
         crate::provisioning::RunTask::Abort,
+        on_unconfirmed,
     )
     .await
 }
@@ -1930,6 +1979,7 @@ pub(crate) async fn finish_sealed_environment(
     state: &AppState,
     host: HostId,
     provisioning: &crate::manager::ProvisionLockGuard,
+    on_unconfirmed: OnUnconfirmed,
 ) -> anyhow::Result<()> {
     let row = registry_row(state, host).await?;
     if !row.is_session_owned() || !row.kind.removal_deletes_machine() {
@@ -1954,6 +2004,7 @@ pub(crate) async fn finish_sealed_environment(
         host,
         provisioning,
         crate::provisioning::RunTask::Abort,
+        on_unconfirmed,
     )
     .await
 }
@@ -2021,8 +2072,10 @@ pub(crate) fn provision_lock_or_busy(
 /// keeps the host's own connection out of the way: the connection is held
 /// (no client is routable, no dial runs or starts), then its shared ssh
 /// connections are closed, then the sandbox is terminated and the snapshots
-/// that go with it (R-ZSN74) are deleted, and only that proof lets the store
-/// forget the row. The hold lasts until the actor is stopped with the row. A
+/// that go with it (R-ZSN74) are deleted, and that proof lets the store
+/// forget the row. The one other way is the user's choice, passed as
+/// `on_unconfirmed`, and only after this attempt ended unconfirmed as well.
+/// The hold lasts until the actor is stopped with the row. A
 /// failure leaves the host listed, releases the hold with a fresh retry, and
 /// answers with Tensorlake's reason; removing again picks up where it stopped.
 /// Fresh-launch cleanup lends its existing guard here and uses Detach:
@@ -2032,9 +2085,10 @@ pub(crate) async fn forget_host_locked(
     host: HostId,
     _provisioning: &crate::manager::ProvisionLockGuard,
     run_task: crate::provisioning::RunTask,
+    on_unconfirmed: OnUnconfirmed,
 ) -> anyhow::Result<()> {
     let row = registry_row(state, host).await?;
-    let deleted = if row.kind.removal_deletes_machine() {
+    let cleared = if row.kind.removal_deletes_machine() {
         state
             .manager
             .hold_connection(host, crate::manager::HostState::Deleting { failure: None })
@@ -2058,8 +2112,21 @@ pub(crate) async fn forget_host_locked(
             provider.destroy(&binding).await
         }
         .await;
-        match result {
-            Ok(deleted) => Some(deleted),
+        let unconfirmed = result
+            .as_ref()
+            .err()
+            .and_then(|error| error.downcast_ref::<DeletionUnconfirmed>());
+        let forgotten = match (on_unconfirmed, unconfirmed) {
+            (OnUnconfirmed::Forget, Some(unconfirmed)) => {
+                Some(Cleared::Forgotten(ForgottenByUser::after(unconfirmed)))
+            }
+            (OnUnconfirmed::Keep, _) | (OnUnconfirmed::Forget, None) => None,
+        };
+        match result
+            .map(Cleared::Destroyed)
+            .or_else(|error| forgotten.ok_or(error))
+        {
+            Ok(cleared) => Some(cleared),
             Err(error) => {
                 // The caller records a sealed attempt's failure before releasing the
                 // provisioning lock. Releasing the connection hold lets its actor retry.
@@ -2072,21 +2139,31 @@ pub(crate) async fn forget_host_locked(
     };
     let stopped = match state
         .provisioning
-        .delete_registered_host(host, run_task, deleted.as_ref())
+        .delete_registered_host(host, run_task, cleared.as_ref())
         .await
     {
         Ok(stopped) => stopped,
         Err(error) => {
             // Only a machine-deleting host was held; any other is left as it
-            // was. The machine is gone here, so even a sealed one's host is
-            // released: what remains is forgetting its row, which a reconnect
-            // cannot disturb and removing again finishes.
-            if deleted.is_some() {
+            // was. The hold ends with a fresh retry, a sealed host's included
+            // (R-TYBE0). A destroyed machine cannot come back through a
+            // reconnect. One the user chose to forget may still run, and its
+            // host stays listed until it is removed again.
+            if cleared.is_some() {
                 state.manager.release_hold(host, true);
             }
             return Err(error);
         }
     };
+    if let (Some(Cleared::Forgotten(_)), Some(binding)) = (&cleared, &row.tensorlake) {
+        // The last place Farhelm names it, for a user who looks for it later.
+        tracing::warn!(
+            host,
+            sandbox = binding.sandbox,
+            sandbox_id = binding.sandbox_id,
+            "forgot a sandbox no saved key could confirm as deleted, as the user chose"
+        );
+    }
     tracing::info!(
         host,
         stopped,

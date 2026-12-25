@@ -21,6 +21,9 @@
 //!   Farhelm's Tensorlake ssh options ([`ssh`]).
 //! - [`prepared`]: the provisioning-owned checkpoint installer contract and the
 //!   install coordinates carried to new hosts. The build registry owns its jobs.
+//! - [`reach`]: which key reaches which recorded sandbox and snapshot, and what
+//!   an answer therefore proves; [`key_check`] asks that about a key before it
+//!   is saved.
 //! - [`hosts`]: what a Tensorlake host needs from the API once it exists: the
 //!   status check before every dial, and removal, which deletes the sandbox.
 //!   It implements the shared [`crate::environment::EnvironmentProvider`] seam.
@@ -35,6 +38,8 @@
 //! [`orphans`] lists reserved-name sandboxes with no owner on this helm and
 //! deletes one only on an explicit request.
 
+#[cfg(test)]
+pub(crate) mod accounts;
 pub(crate) mod api;
 pub(crate) mod build;
 pub(crate) mod build_script;
@@ -42,9 +47,12 @@ pub(crate) mod config;
 pub(crate) mod e2e;
 pub(crate) mod hosts;
 mod http;
+pub(crate) mod key_check;
 pub(crate) mod lifecycle;
 pub(crate) mod orphans;
 pub(crate) mod prepared;
+pub(crate) mod reach;
+pub(crate) mod records;
 pub(crate) mod shell;
 pub(crate) mod ssh;
 pub(crate) mod ssh_key;
