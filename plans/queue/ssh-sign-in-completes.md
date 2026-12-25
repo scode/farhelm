@@ -821,3 +821,64 @@ History lines in `spec-lore/HISTORY.md`, dated 2026-12-24, each naming its outco
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim e5be36).
+
+### What is done
+
+This plan is about signing in to remote hosts over SSH. Ten review findings described cases where a sign-in, or the work
+right after it, failed without need, acted on the wrong machine or gave an unhelpful reason. For example, Farhelm hid
+the link Tailscale sends when it wants you to confirm a connection in the browser, so the sign-in timed out. And setup
+or Update of a Tailscale host could end up working on two machines when the host's name moved. On 2026-12-24 you decided
+to fix these, to show the Tailscale link and say that the host sent it, and you approved the new rule texts.
+
+All of it is built, in eight draft pull requests: [#6334](https://github.com/scode/farhelm/pull/6334/changes),
+[#6335](https://github.com/scode/farhelm/pull/6335/changes),
+[#6345](https://github.com/scode/farhelm/pull/6345/changes),
+[#6346](https://github.com/scode/farhelm/pull/6346/changes),
+[#6347](https://github.com/scode/farhelm/pull/6347/changes),
+[#6348](https://github.com/scode/farhelm/pull/6348/changes), [#6349](https://github.com/scode/farhelm/pull/6349/changes)
+and [#6350](https://github.com/scode/farhelm/pull/6350/changes). The tests pass, and the code reviews and the
+spec-compliance review are finished. The delivery report is written.
+
+### What is missing
+
+Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
+on the machine this plan ran on, and signing in needs your account. So nobody has done that review for these texts:
+
+- The sign-in dialog when Tailscale wants a browser check: "The host sent a Tailscale link and is waiting. Approve it
+  only if Tailscale asks about this SSH connection." Below it are the link, **Cancel** and a new button **Open link**
+  with the hover help "Open this link in your browser".
+- When a sign-in gave up waiting behind another one: "Another SSH sign-in to this computer has not finished. If it is
+  asking you something, answer or cancel that first, then try again."
+- When the way Tailscale reaches a host changed after its plan was shown and before the work started: "How Tailscale
+  reaches this host changed after the plan was made: its address, its SSH keys or the network path. It may be another
+  machine." followed by "Run setup again." or "Choose Update again."
+- When setup or Update worked on one machine and the connection for sessions reached another: "The sessions connection
+  doesn't match the Tailscale address, SSH keys and network path checked for this run, so it may have reached another
+  machine. Check the host's destination, then reconnect it."
+- The messages about a host with another Farhelm version, and about the host a container runs on, now name the host by
+  its alias. Their sentences are unchanged.
+- When Farhelm's own data folder has a character in its path that SSH can't handle, the error says "older OpenSSH
+  versions cannot use safely" instead of "supported OpenSSH versions cannot use safely".
+
+### The question
+
+How should the wording review be settled?
+
+1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer.** The review
+   covers the whole stack, commits `744d216cf..afa9c1883`. Its prompt is ready in this plan's record
+   (`plan/ssh-sign-in-completes`, among the notes). Earlier plans that stopped for the same reason were settled this
+   way, on the machine of the agent that lands the plans. The next agent to take this plan applies the findings and
+   delivers. This needs nothing from you as long as that machine is still signed in. Otherwise it costs you one sign-in
+   to Antigravity, on that machine or on the one this plan ran on.
+2. **Accept the wording as it is above, as an exception to that rule for this plan only.** The next agent delivers
+   without the review, and the report says so. The risk is small: the texts can be reworded later. The one that matters
+   most is the browser check, because it is what keeps you from approving a link meant for something else. You approved
+   what it has to say on 2026-12-24, but not this exact sentence.
+
+Recommendation: the first. If no machine is signed in and that can't change for a while, the second is reasonable,
+because these fixes let sign-ins succeed that fail today, and shouldn't wait long for wording.
