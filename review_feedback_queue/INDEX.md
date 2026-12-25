@@ -2383,10 +2383,6 @@ consequences.
   guarded answer to the launcher's YOLO question launches an unnamed managed checkout on any ready preview
   (launcher/view/checkout.rs:479), so it can start in a folder the user never saw (R-3AJV4, R-2FHV4).
 
-- [`dropped-checkout-launch-gives-no-reason.md`](dropped-checkout-launch-gives-no-reason.md) — settle_waiting_launch
-  (launcher/view/checkout.rs:474) drops a waiting checkout launch without words when the host reconnects, the name moves
-  on or a guarded answer's preview fails (R-Q8HQG, R-QHP63, R-12PKE).
-
 - [`second-launch-press-contradicts-answered-launch.md`](second-launch-press-contradicts-answered-launch.md) — press_at
   (launcher/view.rs:1572) does not check for an answered checkout launch still waiting for its preview, so a second
   press shows a refusal while the first still launches, and the session is left unopened.

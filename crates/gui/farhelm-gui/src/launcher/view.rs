@@ -311,9 +311,9 @@ pub enum Note {
     /// box as one plain line in the warning ink, as the box's own refusal is, where the old launcher said why a
     /// template did not apply (`view::search`), and cleared by the next press of Launch as by an edit.
     Refusal(HostSentence),
-    /// Why the environment proposal was unavailable, the host could not be prepared, a checkout preview failed once the host
-    /// woke, or why a YOLO answer could no longer start the launch it was given for (a changed draft or host
-    /// installation). Holds the reason only: the launcher draws it beside Launch after the mode's own lead ("Not
+    /// Why the environment proposal was unavailable, the host could not be prepared, a launch waiting for its checkout
+    /// folder was dropped (R-QHP63), or a YOLO answer could no longer start the launch it was given for (a changed draft
+    /// or host installation). Holds the reason only: the launcher draws it beside Launch after the mode's own lead ("Not
     /// launched." or "Restart error."). One with a link goes away when Settings closes over this launcher
     /// ([`Launcher::settings_closed`]).
     WakeRefusal(Refusal),
@@ -325,6 +325,15 @@ pub enum Note {
 
 /// [`Note::TemplateDropped`]'s words.
 pub(crate) const TEMPLATE_DROPPED: &str = "Template not applied because you changed the setup.";
+/// What the launcher says when the user's edit ended a launch waiting for its checkout folder
+/// ([`Launcher::launch_canceled`]).
+pub(crate) const LAUNCH_CANCELED: &str =
+    "Launch canceled because you changed the setup. Launch again when you're ready.";
+/// Why a launch waiting for its checkout folder was dropped when something other than the user's edit asked for a new
+/// preview. It does not say that the folder changed: after a reconnect it can be the same one.
+pub(crate) const PREVIEW_OVERTAKEN: &str = "Farhelm had to look up the checkout folder again because the host connection, session name, or checkout settings changed. Check the folder and launch again.";
+/// One edit did both, so one line says both.
+pub(crate) const TEMPLATE_AND_LAUNCH_DROPPED: &str = "Template not applied and launch canceled because you changed the setup. Launch again when you're ready.";
 
 /// How long a quick launch's banner stays once its templates applied, unless an edit takes it away first: the old
 /// launcher's six seconds, which R-S53ZM gives as "about six seconds".
@@ -700,6 +709,10 @@ pub(crate) struct Launcher {
     /// Whether [`Note::TemplateDropped`]'s line has been on screen. One Enter can both edit the draft and launch it, and
     /// launching hides the launcher, so without this the user would never see that their template is gone.
     template_dropped_frame: ActionFrame<()>,
+    /// The user's own edit ended a launch that waited for its checkout folder, which the launcher says on a plain line
+    /// ([`LAUNCH_CANCELED`]) until the next press of Launch or template. Apart from [`Self::note`], because a template
+    /// can be that edit, and its banner must not hide the line.
+    launch_canceled: bool,
     /// The store, read while drawing for the hosts, the source session and the preferences.
     store: Entity<HelmStore>,
     /// The model catalog once read; `None` until then, or after a failed read.
@@ -1080,6 +1093,7 @@ impl Launcher {
             template_frame: ActionFrame::default(),
             default_folder_frame: ActionFrame::default(),
             template_dropped_frame: ActionFrame::default(),
+            launch_canceled: false,
             custom_chips_frame: ActionFrame::default(),
             refused: None,
             launched_folder: None,
@@ -1185,8 +1199,8 @@ impl Launcher {
             self.note = None;
         }
         self.save_refusal = None;
-        // The guarded answer's launch waiting for a checkout preview would launch something else than was answered.
-        self.disarm_checkout_launch();
+        // A launch waiting for its checkout folder would launch something else than was answered.
+        self.cancel_changed_checkout_launch();
         cx.notify();
     }
 
@@ -1204,7 +1218,7 @@ impl Launcher {
         self.save_wait_over();
         // Typed model text comes here without `changed`. A launch still waiting for its checkout folder would go out
         // when the folder arrives, or be refused, and either would take the line away.
-        self.disarm_checkout_launch();
+        self.cancel_checkout_launch();
         self.note = Some(Note::TemplateDropped);
         // An earlier drop's line may have been read. This one has not.
         self.template_dropped_frame.clear();
@@ -1268,6 +1282,8 @@ impl Launcher {
         if self.yolo_question_in_flight(cx) || self.save_panel.is_some() {
             return;
         }
+        // The user has moved on from an earlier edit's canceled launch. If this pick cancels one, it says so itself.
+        self.launch_canceled = false;
         // Taken as the user acts, before any wait: a key or click while the batch waits for the catalog is the user
         // moving on, which a mark taken when the batch finally applies would not see.
         let chosen = Mark::take(cx);
@@ -1856,6 +1872,7 @@ impl Launcher {
         self.hook_setup_saved = None;
         // A press speaks for itself: a quick launch's or a shortcut's refusal said before it would hide its reason.
         self.note = None;
+        self.launch_canceled = false;
         if yolo_consent
             .as_ref()
             .is_some_and(|consent| !self.matches_yolo_target(&consent.target, cx))

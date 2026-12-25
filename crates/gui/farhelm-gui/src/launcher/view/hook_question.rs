@@ -169,7 +169,14 @@ impl Launcher {
     }
 
     /// Check once per explicit choice. A failed read leaves ordinary launching available and never offers a write.
+    ///
+    /// Asks nothing while a launch waits for its checkout folder. A real change of agent has ended that launch by now
+    /// ([`Launcher::cancel_changed_checkout_launch`]), so this press chose what was already chosen. The waiting launch
+    /// goes out by itself, past any question opened here, which must not happen (R-MDAXG).
     pub(super) fn check_hook_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.checkout_launch_waits() {
+            return;
+        }
         let tab = self.draft.tab;
         self.hook_offer_on_return[offer_slot(tab)] = None;
         self.hook_question = None;

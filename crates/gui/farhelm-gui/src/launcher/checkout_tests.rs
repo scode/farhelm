@@ -1552,6 +1552,15 @@ const TAKEN: &str = "a directory with that checkout name already exists; choose 
 /// the first checkout preview an empty answer, as `answer_catalog` does. Leave that preview and everything after it
 /// unanswered. A draft that opens on a chosen repository asks for a preview at once.
 fn answer_catalog_keeping(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> Vec<FakeCommand> {
+    answer_opening_reads(helm, cx, 200)
+}
+
+/// [`answer_catalog_keeping`], with the catalog read answered by `catalog_status`: 200 with no models, or a failure.
+fn answer_opening_reads(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    catalog_status: u16,
+) -> Vec<FakeCommand> {
     let mut sent = sent(helm, cx);
     sent.sort_by_key(|command| command.id);
     let first_preview = sent
@@ -1563,7 +1572,7 @@ fn answer_catalog_keeping(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> Ve
     for command in sent {
         if command.path.ends_with("launch-catalog") {
             read = true;
-            helm.reply(command.id, 200, Some(json!([])));
+            helm.reply(command.id, catalog_status, Some(json!([])));
         } else {
             helm.reply(command.id, 200, None);
         }
@@ -2257,16 +2266,46 @@ fn a_stale_inline_checkout_save_refreshes_the_preview_and_keeps_the_refusal(
 /// a host that asks first, and answered "Start guarded session instead": the moment the guarded launch waits for its
 /// new preview. Returns that preview's command, unanswered, once it is checked that no create went out with it.
 fn guarded_waiting(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, FakeCommand) {
-    guarded_waiting_named(cx, None, "/api/sessions")
+    guarded_waiting_after(cx, None, 200)
 }
 
-/// Wait at the guarded answer's fresh preview of New's create to `route`, optionally with a template base name. Only
-/// New and Clone wait on one: Replace with holds the source's folder and never starts a managed checkout.
-fn guarded_waiting_named<'a>(
+/// Wait at the guarded answer's fresh preview of New's create, optionally with a template base name, and with the
+/// catalog read answered by `catalog_status`. Only New and Clone wait on one: Replace with holds the source's folder
+/// and never starts a managed checkout.
+fn guarded_waiting_after<'a>(
     cx: &'a mut TestAppContext,
     base: Option<&str>,
-    route: &str,
+    catalog_status: u16,
 ) -> (FakeHelm, &'a mut VisualTestContext, FakeCommand) {
+    let mut draft = yolo_checkout_draft();
+    if let Some(base) = base {
+        draft.edit_name(base.into());
+        draft.set_template_name_kind(farhelm_proto::launcher::TemplateNameKind::Base);
+    }
+    guarded_waiting_with(cx, draft, catalog_status)
+}
+
+/// [`guarded_waiting_after`] for a New `draft` that starts in YOLO mode in a managed checkout.
+fn guarded_waiting_with(
+    cx: &mut TestAppContext,
+    draft: LaunchDraft,
+    catalog_status: u16,
+) -> (FakeHelm, &mut VisualTestContext, FakeCommand) {
+    let (mut helm, cx) = launcher_on(cx, draft);
+    let first = answer_opening_reads(&mut helm, cx, catalog_status);
+    answer_preview_in(
+        &mut helm,
+        cx,
+        &first,
+        200,
+        preview_reply("/work/bar-1", "bar-1", 3),
+    );
+    let preview = answer_guarded(&mut helm, cx);
+    (helm, cx, preview)
+}
+
+/// New on host1 with Codex and YOLO chosen, into a managed checkout of `acme/bar`.
+fn yolo_checkout_draft() -> LaunchDraft {
     let mut draft = LaunchDraft::new(
         Some(1),
         "~".into(),
@@ -2275,21 +2314,14 @@ fn guarded_waiting_named<'a>(
     let _ = draft.choose_harness(farhelm_proto::LaunchHarness::Codex, None, None);
     draft.choose_permissions(Some(farhelm_proto::LaunchPermission::Yolo));
     draft.choose_repository(repo("acme", "bar"));
-    if let Some(base) = base {
-        draft.edit_name(base.into());
-        draft.set_template_name_kind(farhelm_proto::launcher::TemplateNameKind::Base);
-    }
-    let (mut helm, cx) = launcher_on(cx, draft);
-    let first = answer_catalog_keeping(&mut helm, cx);
-    answer_preview_in(
-        &mut helm,
-        cx,
-        &first,
-        200,
-        preview_reply("/work/bar-1", "bar-1", 3),
-    );
+    draft
+}
+
+/// Press Launch on [`yolo_checkout_draft`] with its preview ready, have the host refuse YOLO, and answer the question
+/// with "Start guarded session instead". Returns the new preview the answer waits for, unanswered.
+fn answer_guarded(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> FakeCommand {
     test_support::click(cx, "launcher-launch");
-    let creates = to(&sent(&mut helm, cx), route);
+    let creates = to(&sent(helm, cx), "/api/sessions");
     let [create] = &creates[..] else {
         panic!("one create, not {}", creates.len());
     };
@@ -2306,13 +2338,26 @@ fn guarded_waiting_named<'a>(
         "the premise: the question offers the guarded answer"
     );
     test_support::click(cx, "prompt-alternative-0");
-    let after = sent(&mut helm, cx);
-    assert!(to(&after, route).is_empty(), "no launch before the preview");
+    let after = sent(helm, cx);
+    assert!(
+        to(&after, "/api/sessions").is_empty(),
+        "no launch before the preview"
+    );
     let [preview] = &to(&after, PREVIEW)[..] else {
         panic!("the new preview");
     };
-    let preview = preview.clone();
-    (helm, cx, preview)
+    preview.clone()
+}
+
+/// The reason in the refusal alert for a launch dropped because something other than the user's edit asked for a new
+/// preview.
+fn overtaken() -> Option<String> {
+    Some(format!("Not launched. {}", super::view::PREVIEW_OVERTAKEN))
+}
+
+/// The plain line saying that the user's own edit ended a waiting launch, if it is shown.
+fn canceled_line(cx: &mut VisualTestContext) -> Option<String> {
+    name_of(cx, "launcher-canceled")
 }
 
 /// R-F8ZQN: the YOLO question's guarded answer launches "guarded instead"; switching to Guarded is an agent-choice
@@ -2346,10 +2391,11 @@ fn the_guarded_answer_waits_for_the_new_preview_then_launches_once(cx: &mut Test
 /// R-3AJV4: Launch re-previews, "never auto-submitting or picking another directory". A hidden quick launch follows
 /// its own base name's numbering, but the guarded answer's wait is in a launcher the user sees, whose name changing is
 /// for the user to look at before pressing Launch again. Specified: a guarded wait on a template base name `review`,
-/// whose new preview is answered taken and the next candidate's ready, sends no create.
+/// whose new preview is answered taken and the next candidate's ready, sends no create, and the alert says that the
+/// folder was looked up again (R-QHP63).
 #[gpui::test]
 fn a_guarded_wait_does_not_follow_a_taken_base_name(cx: &mut TestAppContext) {
-    let (mut helm, cx, preview) = guarded_waiting_named(cx, Some("review"), "/api/sessions");
+    let (mut helm, cx, preview) = guarded_waiting_after(cx, Some("review"), 200);
     assert_eq!(
         preview.body.as_ref().unwrap()["title"],
         json!("review"),
@@ -2372,22 +2418,35 @@ fn a_guarded_wait_does_not_follow_a_taken_base_name(cx: &mut TestAppContext) {
         to(&sent(&mut helm, cx), "/api/sessions").is_empty(),
         "no create"
     );
+    assert_eq!(shown_refusal(cx), overtaken());
 }
 
 /// The old cases "guarded checkout answer ... is cancelled by edit" and "... by close": the waiting launch answers for
 /// the draft as it was answered, so an edit (here the initial prompt, which no preview depends on, so only the edit's
 /// own rule can cancel it) or closing the launcher cancels it. Specified: for each, the ready preview that follows sends
 /// no create.
+///
+/// The user was told that the launch was on its way, so the edit that ends it says so (R-QHP63), on a plain line and not
+/// as a refusal. Specified: the line shows after the first typed character and stays through the second, no alert shows,
+/// and the next press takes the line away and launches once.
 #[gpui::test]
 fn an_edit_cancels_the_guarded_answers_waiting_launch(cx: &mut TestAppContext) {
     let (mut helm, cx, preview) = guarded_waiting(cx);
     click_in_body(cx, "launcher-prompt");
-    test_support::keys(cx, "h i");
-    assert_eq!(
-        draft(cx).prompt,
-        "hi",
-        "the premise: the edit reached the draft"
-    );
+    assert_eq!(canceled_line(cx), None, "the premise: nothing edited yet");
+    for (key, prompt) in [("h", "h"), ("i", "hi")] {
+        test_support::keys(cx, key);
+        assert_eq!(
+            draft(cx).prompt,
+            prompt,
+            "the premise: the edit reached the draft"
+        );
+        assert_eq!(
+            canceled_line(cx).as_deref(),
+            Some(super::view::LAUNCH_CANCELED),
+            "after {prompt}"
+        );
+    }
     helm.reply(
         preview.id,
         200,
@@ -2395,9 +2454,341 @@ fn an_edit_cancels_the_guarded_answers_waiting_launch(cx: &mut TestAppContext) {
     );
     settle(cx);
     assert!(to(&sent(&mut helm, cx), "/api/sessions").is_empty());
+    assert_eq!(shown_refusal(cx), None, "the user's edit is no refusal");
+
+    test_support::click(cx, "launcher-launch");
+    let creates = to(&sent(&mut helm, cx), "/api/sessions");
+    let [create] = &creates[..] else {
+        panic!("one create from the next press, not {}", creates.len());
+    };
+    helm.reply(create.id, 409, Some(json!("The test refused the create")));
+    settle(cx);
+    assert_eq!(canceled_line(cx), None, "the press took the line away");
 }
 
-/// See [`an_edit_cancels_the_guarded_answers_waiting_launch`]: closing the launcher cancels it too.
+/// A choice button reports every press, one on the choice already shown included. That changes nothing, so it must not
+/// end the waiting launch, let alone say that the user changed the setup (R-QHP63). Specified, while the guarded answer
+/// waits: a click on Guarded, and Enter there, which also presses Launch, show neither a line nor an alert and send
+/// nothing; the ready preview then sends the one create.
+#[gpui::test]
+fn choosing_the_same_permission_keeps_the_waiting_launch(cx: &mut TestAppContext) {
+    const GUARDED: &str = "launcher-permissions-Guarded";
+    for enter in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx, preview) = guarded_waiting(&mut app);
+        assert_eq!(
+            draft(cx).agent.permissions,
+            Some(farhelm_proto::LaunchPermission::Guarded),
+            "the premise: Guarded is chosen"
+        );
+        if enter {
+            for _ in 0..80 {
+                if test_support::focus_in(cx, GUARDED) {
+                    break;
+                }
+                test_support::keys(cx, "tab");
+            }
+            assert!(
+                test_support::focus_in(cx, GUARDED),
+                "the premise: Tab reaches the chosen permission"
+            );
+            test_support::keys(cx, "enter");
+        } else {
+            click_in_body(cx, GUARDED);
+        }
+        assert_eq!(canceled_line(cx), None, "enter: {enter}");
+        assert_eq!(shown_refusal(cx), None, "enter: {enter}");
+        assert!(to(&sent(&mut helm, cx), "/api/sessions").is_empty());
+        helm.reply(
+            preview.id,
+            200,
+            Some(preview_reply("/work/bar-1", "bar-1", 3)),
+        );
+        settle(cx);
+        assert_eq!(
+            to(&sent(&mut helm, cx), "/api/sessions").len(),
+            1,
+            "enter: {enter}"
+        );
+    }
+}
+
+/// Choosing an agent whose Restart needs hooks asks about setting them up, and a launch must not go out past that open
+/// question (R-MDAXG). A press on the agent already chosen keeps the waiting launch, so it must not ask. Specified for
+/// Grok Build, while the guarded answer waits: a click on its chip reads no hook setting and opens no question; the
+/// ready preview then sends the one create.
+#[gpui::test]
+fn choosing_the_same_agent_asks_nothing_beside_the_waiting_launch(cx: &mut TestAppContext) {
+    let mut opened = yolo_checkout_draft();
+    let _ = opened.choose_harness(farhelm_proto::LaunchHarness::GrokBuild, None, None);
+    opened.choose_permissions(Some(farhelm_proto::LaunchPermission::Yolo));
+    let (mut helm, cx, preview) = guarded_waiting_with(cx, opened, 200);
+    click_in_body(cx, "launcher-harness-Grok Build 2.x");
+    assert_eq!(
+        draft(cx).agent.harness,
+        Some(farhelm_proto::LaunchHarness::GrokBuild)
+    );
+    assert_eq!(canceled_line(cx), None);
+    let after = sent(&mut helm, cx);
+    assert!(
+        !after
+            .iter()
+            .any(|command| command.path.starts_with("/api/agent-hook-setup")),
+        "the hook setting was read, so a question can open: {:?}",
+        after
+            .iter()
+            .map(|command| &command.path)
+            .collect::<Vec<_>>()
+    );
+    assert!(to(&after, "/api/sessions").is_empty());
+    helm.reply(
+        preview.id,
+        200,
+        Some(preview_reply("/work/bar-1", "bar-1", 3)),
+    );
+    settle(cx);
+    assert_eq!(to(&sent(&mut helm, cx), "/api/sessions").len(), 1);
+}
+
+/// Apply a template to the open launcher as a shortcut does. It sets the initial prompt, and shows `banner` if given.
+fn pick_template(cx: &mut VisualTestContext, banner: Option<&'static str>) {
+    use super::view::{BatchApplied, Note};
+    cx.update(|window, cx| {
+        let launcher =
+            layers::last_opened::<super::view::Launcher>(cx).expect("a launcher is open");
+        launcher.update(cx, |launcher, cx| {
+            launcher.apply_batch(
+                move |draft, _, _| {
+                    draft.edit_prompt("from the template".into());
+                    Ok(BatchApplied {
+                        notice: None,
+                        note: banner.map(|words| {
+                            Note::Banner(crate::host_text::HostSentence::new("banner").text(words))
+                        }),
+                        template: None,
+                        switched_agent: false,
+                        escalation: None,
+                        folder_set: false,
+                        model_set: false,
+                    })
+                },
+                window,
+                cx,
+            )
+        });
+    });
+    settle(cx);
+}
+
+/// A template applied while a launch waits is an edit that ends it (R-QHP63), and it can bring a banner of its own. Why:
+/// the banner must not hide that the launch is gone. Specified: both show, and the next template, which ends nothing,
+/// takes the line away.
+#[gpui::test]
+fn a_template_that_ends_a_waiting_launch_says_so_beside_its_banner(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = guarded_waiting(cx);
+    pick_template(cx, Some("Choose a folder"));
+    assert_eq!(
+        name_of(cx, "launcher-banner").as_deref(),
+        Some("Choose a folder")
+    );
+    assert_eq!(
+        canceled_line(cx).as_deref(),
+        Some(super::view::LAUNCH_CANCELED)
+    );
+    pick_template(cx, None);
+    assert_eq!(canceled_line(cx), None);
+    assert!(to(&sent(&mut helm, cx), "/api/sessions").is_empty());
+}
+
+/// One edit can end a waiting launch and drop a template that waits for the model list. Two lines would say the same
+/// "because you changed the setup" twice. Specified, with the list being read again and a template picked while the
+/// guarded launch waits: a typed character shows the one line about both.
+#[gpui::test]
+fn an_edit_that_drops_a_template_and_a_launch_says_both_on_one_line(cx: &mut TestAppContext) {
+    let (mut helm, cx, _) = guarded_waiting_after(cx, None, 500);
+    click_in_body(cx, "launcher-catalog-retry");
+    pick_template(cx, None);
+    assert_eq!(draft(cx).prompt, "", "the premise: the template waits");
+    click_in_body(cx, "launcher-prompt");
+    test_support::keys(cx, "h");
+    assert_eq!(
+        name_of(cx, "launcher-note").as_deref(),
+        Some(super::view::TEMPLATE_AND_LAUNCH_DROPPED)
+    );
+    assert_eq!(canceled_line(cx), None);
+    assert!(to(&sent(&mut helm, cx), "/api/sessions").is_empty());
+}
+
+/// Enter on a permission button both edits and launches. The edit ends the waiting launch, and what the user has to know
+/// is what became of this press, so its result stands alone (R-QHP63). Specified: pressing Enter on YOLO during the
+/// wait sends nothing and shows the ordinary refusal to wait for the folder, with no line about the ended launch; once
+/// the preview for the new choice is ready, nothing goes out by itself, and the next press launches once with YOLO.
+#[gpui::test]
+fn enter_on_a_permission_during_the_wait_shows_only_its_own_result(cx: &mut TestAppContext) {
+    const YOLO: &str = "launcher-permissions-YOLO";
+    let (mut helm, cx, preview) = guarded_waiting(cx);
+    for _ in 0..80 {
+        if test_support::focus_in(cx, YOLO) {
+            break;
+        }
+        test_support::keys(cx, "tab");
+    }
+    assert!(
+        test_support::focus_in(cx, YOLO),
+        "the premise: Tab reaches the other permission"
+    );
+    assert_eq!(
+        canceled_line(cx),
+        None,
+        "the premise: moving focus edits nothing"
+    );
+    test_support::keys(cx, "enter");
+    assert_eq!(
+        draft(cx).agent.permissions,
+        Some(farhelm_proto::LaunchPermission::Yolo)
+    );
+    assert_eq!(
+        shown_refusal(cx),
+        Some(format!("Not launched. {WAIT_FOR_PREVIEW}"))
+    );
+    assert_eq!(canceled_line(cx), None);
+
+    helm.reply(
+        preview.id,
+        200,
+        Some(preview_reply("/work/bar-1", "bar-1", 3)),
+    );
+    settle(cx);
+    answer_preview(&mut helm, cx, 200, preview_reply("/work/bar-1", "bar-1", 3));
+    assert!(to(&sent(&mut helm, cx), "/api/sessions").is_empty());
+    test_support::click(cx, "launcher-launch");
+    let creates = to(&sent(&mut helm, cx), "/api/sessions");
+    let [create] = &creates[..] else {
+        panic!("one create from the next press, not {}", creates.len());
+    };
+    assert_eq!(
+        create.body.as_ref().unwrap()["launch"]["permissions"],
+        json!("yolo")
+    );
+}
+
+/// The other key that edits and launches: Enter on a recent setup (R-Q6GC6). With a repository chosen, only its own
+/// setups are offered. One that ran on a host needs a new preview. Specified, for a setup of `acme/bar` with another
+/// effort taken while the guarded launch waits: nothing is sent, the ordinary refusal to wait for the folder shows with
+/// no line about the ended launch, and once the setup's own preview is ready the next press launches it once.
+#[gpui::test]
+fn enter_on_a_recent_setup_during_the_wait_shows_only_its_own_result(cx: &mut TestAppContext) {
+    use super::recents_view_tests::{answer_history, chosen, history, launched};
+    use farhelm_proto::{LaunchEffort, LaunchHarness, LaunchPermission};
+
+    let mut setup = launched(
+        "/work/old-checkout",
+        &chosen(
+            LaunchHarness::Codex,
+            None,
+            Some(LaunchEffort::High),
+            Some(LaunchPermission::Guarded),
+        ),
+    );
+    setup["github_repo"] = json!({ "owner": "acme", "name": "bar" });
+    let (mut helm, cx) = launcher_on(cx, yolo_checkout_draft());
+    // The history's configuration revision makes the first preview stale, so the one to answer is asked for after it.
+    answer_history(&mut helm, cx, &history(vec![setup]));
+    answer_preview(&mut helm, cx, 200, preview_reply("/work/bar-1", "bar-1", 1));
+    let preview = answer_guarded(&mut helm, cx);
+    test_support::click(cx, "launcher-search-box");
+    // Two calls, since Enter counts only from a frame that has shown the highlight.
+    test_support::keys(cx, "down");
+    assert!(
+        test_support::frame(cx)
+            .iter()
+            .any(
+                |node| node.element_id.as_deref() == Some("launcher-recent-0")
+                    && node.selected == Some(true)
+            ),
+        "the premise: the key is for the setup"
+    );
+    test_support::keys(cx, "enter");
+    assert_eq!(
+        shown_refusal(cx),
+        Some(format!("Not launched. {WAIT_FOR_PREVIEW}"))
+    );
+    assert_eq!(canceled_line(cx), None);
+
+    let ready = || preview_reply("/work/bar-1", "bar-1", 1);
+    helm.reply(preview.id, 200, Some(ready()));
+    settle(cx);
+    answer_preview(&mut helm, cx, 200, ready());
+    assert!(to(&sent(&mut helm, cx), "/api/sessions").is_empty());
+    test_support::click(cx, "launcher-launch");
+    let creates = to(&sent(&mut helm, cx), "/api/sessions");
+    let [create] = &creates[..] else {
+        panic!("one create from the next press, not {}", creates.len());
+    };
+    assert_eq!(
+        create.body.as_ref().unwrap()["launch"]["effort"],
+        json!("high")
+    );
+}
+
+/// See [`enter_on_a_recent_setup_during_the_wait_shows_only_its_own_result`]: a setup that ran in a new container needs
+/// no preview, so the same key launches it at once. Specified: Enter on such a setup of `acme/bar` while the guarded
+/// launch waits sends that one environment create and no ordinary one, and the late answer to the ended launch's preview
+/// sends nothing and shows neither a refusal nor the line about the ended launch.
+#[gpui::test]
+fn enter_on_a_container_setup_during_the_wait_launches_it_at_once(cx: &mut TestAppContext) {
+    use super::environment_launch_tests::{plain_preferences, window_with};
+    const CREATE: &str = "/api/environment-sessions";
+
+    let hosts = fixture_hosts(&[0, 1, 2]);
+    let (mut helm, cx) = window_with(cx, yolo_checkout_draft(), hosts, plain_preferences());
+    let setups = json!([super::environment_recents_tests::environment(
+        "web",
+        Some("bar"),
+        2
+    )]);
+    let mut opening = sent(&mut helm, cx);
+    opening.sort_by_key(|command| command.id);
+    for command in &opening {
+        let body = match command.path.as_str() {
+            PREVIEW => Some(preview_reply("/work/bar-1", "bar-1", 3)),
+            "/api/environment-launch-history" => Some(setups.clone()),
+            path if path.ends_with("launch-catalog") => Some(json!([])),
+            _ => None,
+        };
+        helm.reply(command.id, 200, body);
+    }
+    settle(cx);
+    let preview = answer_guarded(&mut helm, cx);
+    test_support::click(cx, "launcher-search-box");
+    // Two calls, since Enter counts only from a frame that has shown the highlight.
+    test_support::keys(cx, "down");
+    assert!(
+        name_of(cx, "launcher-recent-0").is_some_and(|name| name.contains("web container")),
+        "the premise: the container setup is offered"
+    );
+    test_support::keys(cx, "enter");
+    let after = sent(&mut helm, cx);
+    let [create] = &to(&after, CREATE)[..] else {
+        panic!("one environment create, not {after:?}");
+    };
+    assert_eq!(create.body.as_ref().unwrap()["recipe"], json!("web"));
+    assert!(to(&after, "/api/sessions").is_empty());
+
+    helm.reply(
+        preview.id,
+        200,
+        Some(preview_reply("/work/bar-1", "bar-1", 3)),
+    );
+    settle(cx);
+    let late = sent(&mut helm, cx);
+    assert!(to(&late, "/api/sessions").is_empty() && to(&late, CREATE).is_empty());
+    assert_eq!(shown_refusal(cx), None);
+    assert_eq!(canceled_line(cx), None);
+}
+
+/// See [`an_edit_cancels_the_guarded_answers_waiting_launch`]: closing the launcher cancels it too. The user gave the
+/// launch up, so no notice reports it.
 #[gpui::test]
 fn closing_the_launcher_cancels_the_guarded_answers_waiting_launch(cx: &mut TestAppContext) {
     let (mut helm, cx, preview) = guarded_waiting(cx);
@@ -2413,13 +2804,78 @@ fn closing_the_launcher_cancels_the_guarded_answers_waiting_launch(cx: &mut Test
     );
     settle(cx);
     assert!(to(&sent(&mut helm, cx), "/api/sessions").is_empty());
+    cx.update(|_, cx| assert!(crate::notices::posted(cx).is_empty()));
+}
+
+/// R-3AJV4 and R-QHP63: a reconnect makes the awaited preview stale, so the launch is dropped, and the launcher says why
+/// in words that stay true when the folder turns out to be the same. Specified: after a reconnect, neither the old
+/// preview's answer nor the new one's, for the same folder, sends a create, and the alert says that the folder was
+/// looked up again.
+#[gpui::test]
+fn a_reconnect_drops_the_guarded_launch_and_says_why(cx: &mut TestAppContext) {
+    let (mut helm, cx, preview) = guarded_waiting(cx);
+    reconnect(&mut helm, cx, 5);
+    helm.reply(
+        preview.id,
+        200,
+        Some(preview_reply("/work/bar-1", "bar-1", 3)),
+    );
+    settle(cx);
+    assert_eq!(shown_refusal(cx), overtaken());
+    let after = sent(&mut helm, cx);
+    let [next] = &to(&after, PREVIEW)[..] else {
+        panic!("the preview for the new connection");
+    };
+    answer_reconnect_reads(&mut helm, cx, &after);
+    let mut same_folder = preview_reply("/work/bar-1", "bar-1", 3);
+    same_folder["incarnation"] = json!(5);
+    helm.reply(next.id, 200, Some(same_folder));
+    settle(cx);
+    assert_eq!(
+        checkout_folder(cx),
+        "/work/bar-1",
+        "the premise: the same folder"
+    );
+    assert!(to(&after, "/api/sessions").is_empty());
+    assert!(to(&sent(&mut helm, cx), "/api/sessions").is_empty());
+    assert_eq!(shown_refusal(cx), overtaken());
+}
+
+/// With the host gone there is no folder to check, so the advice after a reconnect would not work (R-0GZCQ). Specified:
+/// the host becomes unreachable during the wait, the preview fails with the lost connection, no create goes out, and the
+/// alert says that the host became unavailable.
+#[gpui::test]
+fn a_disconnect_drops_the_guarded_launch_and_names_the_host(cx: &mut TestAppContext) {
+    let (mut helm, cx, preview) = guarded_waiting(cx);
+    let mut host = hosts().remove(0);
+    host.state = HostStateView::Unreachable {
+        cause: "transport-failure".into(),
+        last_error: "the connection closed".into(),
+    };
+    helm.push(CollectionChanges {
+        collection: Collection::Hosts,
+        meta: test_support::meta(&["1"]),
+        upsert: vec![KeyedEntry {
+            key: "1".into(),
+            value: serde_json::to_value(host).unwrap(),
+        }],
+        remove: Vec::new(),
+    });
+    settle(cx);
+    helm.reply(preview.id, 502, Some(json!("the host went away")));
+    settle(cx);
+    assert!(to(&sent(&mut helm, cx), "/api/sessions").is_empty());
+    assert_eq!(
+        shown_refusal(cx),
+        Some(format!("Not launched. {}", super::launch::HOST_LOST))
+    );
 }
 
 /// R-3AJV4: Launch re-previews, "never auto-submitting or picking another directory". The waiting launch is for the
 /// preview the guarded answer made due; something else asking for a new one meanwhile (here a newer configuration
 /// revision, which may name another folder) means the folder it would start in is one the user has not seen.
 /// Specified: after the revision rises, neither the old preview's answer nor the new preview's ready answer sends a
-/// create.
+/// create, and the alert says that the folder was looked up again (R-QHP63).
 #[gpui::test]
 fn another_preview_cancels_the_guarded_answers_waiting_launch(cx: &mut TestAppContext) {
     let (mut helm, cx, preview) = guarded_waiting(cx);
@@ -2451,6 +2907,7 @@ fn another_preview_cancels_the_guarded_answers_waiting_launch(cx: &mut TestAppCo
         to(&sent(&mut helm, cx), "/api/sessions").is_empty(),
         "nor on the new one"
     );
+    assert_eq!(shown_refusal(cx), overtaken());
 }
 
 /// The old case "Escape dismisses repository suggestions before closing the composer": the list is a layer of its own
@@ -2640,7 +3097,7 @@ fn a_quick_launch_into_a_checkout_waits_for_its_preview_out_of_sight(cx: &mut Te
 
 /// A quick launch that cannot start shows New with the same draft and what stopped it (R-12PKE: its refusal "reveals
 /// New with the same draft"). Specified: the preview refused for a host with no checkout folder sends no create and
-/// shows the launcher, its preview saying the helm's words.
+/// shows the launcher, its preview and its refusal alert saying the helm's words (R-QHP63).
 #[gpui::test]
 fn a_quick_launch_whose_preview_fails_is_shown(cx: &mut TestAppContext) {
     let (mut helm, cx, sent_after) = quick_launch_into_a_checkout(cx);
@@ -2659,6 +3116,29 @@ fn a_quick_launch_whose_preview_fails_is_shown(cx: &mut TestAppContext) {
         name_of(cx, "launcher-preview-error").as_deref(),
         Some(words)
     );
+    assert_eq!(shown_refusal(cx), Some(format!("Not launched. {words}")));
+}
+
+/// See [`a_reconnect_drops_the_guarded_launch_and_says_why`], for a launch the user has not seen: coming back without a
+/// reason would look like a quick launch that opened New instead of starting (R-QHP63). Specified: the host reconnects
+/// during the wait, so the old connection's preview sends no create and shows the launcher with the reason.
+#[gpui::test]
+fn a_quick_launch_whose_host_reconnects_is_shown_with_the_reason(cx: &mut TestAppContext) {
+    let (mut helm, cx, sent_after) = quick_launch_into_a_checkout(cx);
+    let [preview] = &to(&sent_after, PREVIEW)[..] else {
+        panic!("the preview goes out at once");
+    };
+    assert!(!test_support::any_open(cx), "the premise: out of sight");
+    reconnect(&mut helm, cx, 5);
+    helm.reply(
+        preview.id,
+        200,
+        Some(preview_reply("/work/bar-1", "bar-1", 3)),
+    );
+    settle(cx);
+    assert!(to(&sent(&mut helm, cx), "/api/sessions").is_empty());
+    assert!(test_support::any_open(cx), "the launcher is shown");
+    assert_eq!(shown_refusal(cx), overtaken());
 }
 
 // ---- Waking the existing checkout host ----------------------------------------------------------------------------

@@ -56,7 +56,7 @@ use gpui::{
 use super::field_list::{Drawn, FieldList, step};
 use super::host_name_with_phase;
 use super::recents::{RecentRefusal, RecentSurface, recent_hover, wrapper_tail};
-use super::{Launcher, TEMPLATE_DROPPED};
+use super::{LAUNCH_CANCELED, Launcher, TEMPLATE_AND_LAUNCH_DROPPED, TEMPLATE_DROPPED};
 use crate::assets::{Icon, TERMINAL_FONT};
 use crate::components::{
     HoverHelp, OptionRow, Role, ScrollBox, Vertical, chips_and_words, command_field,
@@ -863,23 +863,35 @@ impl Launcher {
     /// Drawing the line about a dropped template is what lets the next press launch, once this frame is on screen
     /// ([`Launcher::template_drop_unread`]).
     fn command_notices(&mut self, palette: &theme::Palette, window: &Window) -> Option<AnyElement> {
-        let sentence = match &self.note {
-            Some(super::Note::Refusal(sentence)) => Some(sentence.clone()),
+        let canceled = self.launch_canceled;
+        let (sentence, canceled) = match &self.note {
+            Some(super::Note::Refusal(sentence)) => (Some(sentence.clone()), canceled),
             Some(super::Note::TemplateDropped) => {
                 self.template_dropped_frame.capture((), (), window);
-                Some(HostSentence::new("launcher-note-template-dropped").text(TEMPLATE_DROPPED))
+                let words = if canceled {
+                    TEMPLATE_AND_LAUNCH_DROPPED
+                } else {
+                    TEMPLATE_DROPPED
+                };
+                let sentence = HostSentence::new("launcher-note-template-dropped").text(words);
+                (Some(sentence), false)
             }
-            Some(super::Note::Banner(_) | super::Note::WakeRefusal(_)) | None => None,
+            Some(super::Note::Banner(_) | super::Note::WakeRefusal(_)) | None => (None, canceled),
         };
-        let note = sentence.map(|sentence| {
+        let line = |id: &'static str, sentence: HostSentence| {
             div()
-                .id("launcher-note")
-                .debug_selector(|| "launcher-note".into())
+                .id(id)
+                .debug_selector(move || id.into())
                 .role(Role::Status)
                 .aria_label(sentence.accessible_name())
                 .text_size(metrics::TEXT_SM)
                 .text_color(theme::color(palette.warn))
                 .child(sentence)
+        };
+        let note = sentence.map(|sentence| line("launcher-note", sentence));
+        let canceled = canceled.then(|| {
+            let words = HostSentence::new("launcher-canceled-words").text(LAUNCH_CANCELED);
+            line("launcher-canceled", words)
         });
         let refusal = self.search_box.refusal.clone().map(|words| {
             div()
@@ -890,12 +902,13 @@ impl Launcher {
                 .text_color(theme::color(palette.warn))
                 .child(words)
         });
-        (note.is_some() || refusal.is_some()).then(|| {
+        (note.is_some() || canceled.is_some() || refusal.is_some()).then(|| {
             let messages = div()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
                 .children(note)
+                .children(canceled)
                 .children(refusal);
             ScrollBox::new(
                 "launcher-command-notices",

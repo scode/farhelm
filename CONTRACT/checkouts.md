@@ -106,8 +106,10 @@ checkouts-trash part.
   helm previews on the new installation without a second confirmation.
 - R-XQPXE: A recipe-target destination conflict before acceptance fails the launch, cleans up the environment and shows
   "Not launched."; on an existing host a lost race re-shows New.
-- R-QHP63: If a managed-checkout preview failure ends a launch's wake preparation, the launcher reopens with a refusal
-  alert giving the preview's reason.
+- R-QHP63: A launch waiting for its managed-checkout preview starts nothing if the preview fails or something it depends
+  on changes (a numbered name out of sight excepted, in detail), and the launcher shows a refusal alert with the reason;
+  if the user's own edit canceled it, a plain line says so instead, unless that edit was itself a press of Launch that
+  shows its own result (detail).
 - R-0BJ2W: A recipe-target launch validates the display title and first checkout directory name before starting the
   environment.
 - R-7WKAX: A checkout preview creates no directory and reserves nothing.
@@ -564,11 +566,32 @@ existing host, a lost race reveals New with the conflict and a new preview, rath
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_lost_race_takes_a_new_preview_and_sends_nothing, review
 
-### R-QHP63: A preview failure during wake preparation
+### R-QHP63: A launch dropped while it waits for its preview
 
-This is the resumable-host path of R-Q2JT9.
+This covers a launch that woke its host (R-Q2JT9), a quick launch and an answered question. A numbered name that moves
+on does not drop a launch held out of sight, which waits for the next preview (R-97RXT, R-M7QSN). A launcher that was
+out of sight comes back, or waits behind its notice if the user has moved on (R-1ZYR9). The plain line stays through
+further edits, until the next Launch press or template. An Enter that both edits the form and presses Launch shows no
+such line: that press's own result, a launch or its refusal alert, takes its place. When the edit also drops a waiting
+template, one line says that both are gone. This holds for such an Enter too, since it then launches nothing (R-4VP47).
+Closing the form ends the wait and says nothing.
 
-enforced_by: review
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_quick_launch_whose_preview_fails_is_shown,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_quick_launch_whose_host_reconnects_is_shown_with_the_reason,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_woken_checkout_with_a_taken_typed_name_returns_to_the_form,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::another_preview_cancels_the_guarded_answers_waiting_launch,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_guarded_wait_does_not_follow_a_taken_base_name,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_reconnect_drops_the_guarded_launch_and_says_why,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_disconnect_drops_the_guarded_launch_and_names_the_host,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::an_edit_cancels_the_guarded_answers_waiting_launch,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::choosing_the_same_permission_keeps_the_waiting_launch,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_template_that_ends_a_waiting_launch_says_so_beside_its_banner,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::an_edit_that_drops_a_template_and_a_launch_says_both_on_one_line,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::enter_on_a_permission_during_the_wait_shows_only_its_own_result,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::enter_on_a_recent_setup_during_the_wait_shows_only_its_own_result,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::enter_on_a_container_setup_during_the_wait_launches_it_at_once,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::closing_the_launcher_cancels_the_guarded_answers_waiting_launch,
+review
 
 ### R-0BJ2W: Recipe-target names are checked first
 

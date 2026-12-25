@@ -412,7 +412,7 @@ fn fail_checkout_preview(
         alert.label.as_deref(),
         Some(format!("Not launched. {WHY}").as_str())
     );
-    let lines = texts_within(nodes, "launcher-checkout-wake-refusal");
+    let lines = texts_within(nodes, "launcher-checkout-dropped");
     assert!(!lines.is_empty() && lines.iter().all(|line| line.visible_bounds == line.bounds));
 }
 
