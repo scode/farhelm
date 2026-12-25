@@ -23,6 +23,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   earlier stamp until gh's setup had succeeded, so a token whose setup failed stayed on the host after None was chosen
   again. Source: triage outcome `withdrawn-github-token-stays-after-failed-gh-setup.md`.
 
+- 2026-12-24 (R-0FYHC): the maintainer decided on "the same change" for the launch credentials of environment hosts, so
+  that a delivery whose reply was lost is sent again when the earlier choice returns. This replaces the exception that
+  kept those stamps until success because setup reads them: only Claude's stamp is cleared, and setup reads Codex's.
+  Source: triage outcome `lost-delivery-reply-keeps-withdrawn-credential.md`.
+
 ## Protocol and schema changes
 
 - undated (R-XSVRY, R-ZVWEX): protocol 85 moved Claude recipe credentials from settings-file keys to injection from the

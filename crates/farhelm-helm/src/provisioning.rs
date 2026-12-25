@@ -430,6 +430,9 @@ mod tests {
         /// gh refuses to configure its Git helper while the host still accepts the token file. Separate from `fail`,
         /// which holds one operation's name, so a test can fail another step at the same time.
         pub(super) github_setup_fails: std::sync::atomic::AtomicBool,
+        /// Installing or removing a file takes effect on the host and then fails, as when the connection drops before
+        /// the reply. `fail` instead fails before anything changes.
+        pub(super) replies_lost: std::sync::atomic::AtomicBool,
         /// Run once when the named operation is recorded: what that step
         /// "did" to the far side, for a test that needs the host to change
         /// at a specific point in the run (the new supervisor coming up at
@@ -520,6 +523,7 @@ mod tests {
                 block_probe: std::sync::atomic::AtomicBool::new(false),
                 stateful: std::sync::atomic::AtomicBool::new(false),
                 github_setup_fails: std::sync::atomic::AtomicBool::new(false),
+                replies_lost: std::sync::atomic::AtomicBool::new(false),
                 on_operation: Mutex::new(None),
                 present: Mutex::new(None),
                 repeat_probe: Mutex::new(None),
@@ -571,6 +575,14 @@ mod tests {
             let backend = Self::absent(home);
             *backend.reach.lock().unwrap() = ReachOutcome::Manual(reason.to_string());
             backend
+        }
+
+        /// What a file change that has already taken effect reports; see `replies_lost`.
+        fn reply(&self) -> Result<(), BackendFailure> {
+            if self.replies_lost.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(BackendFailure::new("planted lost reply", ""));
+            }
+            Ok(())
         }
 
         fn record(&self, operation: &str) -> Result<ActionOutcome, BackendFailure> {
@@ -640,7 +652,7 @@ mod tests {
                     }
                 }
             }
-            Ok(())
+            self.reply()
         }
 
         async fn setup_github_git(
@@ -850,6 +862,7 @@ mod tests {
                     })?;
                 set_mode(destination, mode).await?;
             }
+            self.reply()?;
             Ok(outcome)
         }
 

@@ -17,9 +17,8 @@ the one-time legacy settings cleanup and the onboarding seed edit a host's agent
 - R-Q6YPE: The delivery record holds the known home and per-slot stamps (legacy cleanup and launch environment per
   agent, GitHub token) identifying name, revision and creation UUID (list in detail).
 - R-0FYHC: Commit each slot's stamp before starting the next (unknown slots retry); mark a changed slot unknown before
-  every send, except the launch credentials on an environment host (gap in detail); over the supervisor connection, send
-  with a strictly increasing in-memory order, retrying `Behind` once and stopping on `Replaced` unless a newer lease is
-  live.
+  every send, on every transport; over the supervisor connection, send with a strictly increasing in-memory order,
+  retrying `Behind` once and stopping on `Replaced` unless a newer lease is live.
 - R-FXK33: Delivery reconciles the combined launch environment, then GitHub, resolving each name at its own slot.
 - R-210AQ: On an environment host a successful GitHub token stamp implies helper setup succeeded or gh was missing, so
   ordinary token replacements do not rerun it; on an ordinary SSH host it covers only the token file.
@@ -78,15 +77,18 @@ review
 Beyond R-64NN4 (each host remembers successes per setting, and a later failure does not undo an earlier success): each
 successful file's stamp commits before the next file is attempted. Unknown slots retry.
 
-A slot whose stamp differs from what the pass will send is set unknown and committed before the send; the new stamp is
-written only after the send is confirmed and any gh setup the slot needs has succeeded (R-GEKT5). This covers the GitHub
-slot on every transport, and the launch credentials file, both launch stamps at once, over the supervisor connection (an
-ordinary SSH host). Over that connection, the helm gives up on a request at the pass deadline or when the connection's
-lease ends, but the supervisor may still apply it, unless a helm connection admitted after the one it was sent on has
-delivered first or a newer request for the slot was tried first (R-4FXJF in the supervisor service contract). Had the
-slot kept its earlier stamp, a later save back to that value would compare equal and send nothing, leaving the abandoned
-content (a withdrawn token, say) on the host. Unknown is the same state a NULL record or a take-over leaves, so the next
-pass sends the slot whatever its value.
+A slot whose stamp differs from what the pass will send is set unknown and committed before the send, on every
+transport; the new stamp is written only after the send is confirmed and any gh setup the slot needs has succeeded
+(R-GEKT5). For the launch credentials file only Claude's stamp is cleared: that alone makes the shared file unknown, and
+the Codex stamp stays because Setup reads it to leave an installed file alone (R-WPGZ2). When a connection sends that
+file while the Codex stamp is unknown, the same write records the Codex stamp it is about to send, so Setup leaves the
+file alone even if the reply is lost. A change can take effect on the host without the helm hearing of it. The
+connection can drop before the reply. Over the supervisor connection, the helm also gives up on a request at the pass
+deadline or when the connection's lease ends, but the supervisor may still apply it, unless a helm connection admitted
+after the one it was sent on has delivered first or a newer request for the slot was tried first (R-4FXJF in the
+supervisor service contract). Had the slot kept its earlier stamp, a later save back to that value would compare equal
+and send nothing, leaving the abandoned content (a withdrawn token, say) on the host. A connection treats an unknown
+slot as it does one on a NULL record or after a take-over: its pass sends the slot whatever its value.
 
 Each request over the supervisor connection carries the helm's order for its host and slot, which the supervisor
 compares with the last order it tried there (R-4FXJF): the greater of the last order issued there plus one and the wall
@@ -130,13 +132,13 @@ from then on every delivery to that host's slot fails, reported, until both side
 tried order for the slot resets only when it restarts, and this helm's own orders, which reset when it restarts or the
 host is removed or adopts another identity. No other host's orders move (R-KT45S).
 
-On an environment host the launch credentials slot keeps its earlier stamps until success, because setup skips that step
-for a host whose Codex launch stamp is known. Whether gh's git helper setup runs is decided from the GitHub stamp as it
-was before the send (R-GEKT5). Whether an abandoned provisioning command can still complete on the host is not handled.
+Whether gh's git helper setup runs is decided from the GitHub stamp as it was before the send (R-GEKT5). An abandoned
+provisioning command that is still running can finish on the host after a newer delivery; that is not handled.
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_gh_setup_keeps_the_file_and_retries_only_the_unfinished_slot,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::none_removes_a_token_whose_gh_setup_failed,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_change_whose_reply_was_lost_is_undone_when_the_earlier_choice_returns,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_delivery_abandoned_at_the_deadline_is_resent_when_the_save_returns,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_delivery_abandoned_with_its_connection_is_resent_on_reconnect,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::delivery_orders_grow_per_host_and_slot_from_the_clock,

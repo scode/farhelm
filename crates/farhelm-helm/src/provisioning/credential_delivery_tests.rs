@@ -1651,6 +1651,174 @@ async fn none_removes_a_token_whose_gh_setup_failed() {
     );
 }
 
+/// Why it matters: a connection can drop after a sandbox or container has
+/// changed its credential file and before Farhelm hears of it. If the user
+/// then goes back to the earlier choice, a record that still named that choice
+/// would send nothing, and new sessions would keep a token the user withdrew,
+/// or lack one they chose (R-0FYHC).
+///
+/// Specified, for the launch credentials file and the GitHub token file, with
+/// the abandoned change adding, replacing or withdrawing a credential: after a
+/// delivery that took effect but lost its reply, the host warns and the slot is
+/// unknown; choosing the earlier value again and connecting puts the file back
+/// as it was, clears the warning and records the slot.
+#[farhelm_testtrace::test]
+async fn a_change_whose_reply_was_lost_is_undone_when_the_earlier_choice_returns() {
+    use CredentialFileSlot::{AgentCredentials, GithubToken};
+    const URLS: [&str; 2] = ["https://first.example/v1", "https://second.example/v1"];
+    const NAMES: [&str; 2] = ["git-work", "git-other"];
+    for (slot, earlier, abandoned) in [
+        (AgentCredentials, None, Some(0)),
+        (AgentCredentials, Some(0), Some(1)),
+        (AgentCredentials, Some(0), None),
+        (GithubToken, None, Some(0)),
+        (GithubToken, Some(0), Some(1)),
+        (GithubToken, Some(0), None),
+    ] {
+        let case = format!("{slot:?} from {earlier:?} to {abandoned:?}");
+        let f = Fixture::new(false).await;
+        f.github_credential().await;
+        f.store
+            .create_credential(CreateCredential {
+                name: NAMES[1].into(),
+                kind: CredentialKind::GithubToken,
+                secret: "fictional-github-other".into(),
+            })
+            .await
+            .unwrap();
+        // The slot that is not under test keeps one choice throughout.
+        let choose = async |choice: Option<usize>| {
+            let mut recipe = crate::environment::recipes::tests_support::save();
+            match slot {
+                AgentCredentials => recipe.claude = choice.map(|n| endpoint(URLS[n], "work")),
+                GithubToken => {
+                    recipe.claude = Some(endpoint(URLS[0], "work"));
+                    recipe.github_token_credential = choice.map(|n| NAMES[n].to_owned());
+                }
+            }
+            f.store
+                .update_tensorlake_recipe("recipe".into(), recipe)
+                .await
+                .unwrap()
+                .unwrap();
+        };
+        let path = match slot {
+            AgentCredentials => f.claude_path(),
+            GithubToken => f.github_path(),
+        };
+        let file = || std::fs::read_to_string(&path).ok();
+        let known = async || {
+            let record = f.delivery.read_record(&f.row).await.unwrap();
+            match slot {
+                AgentCredentials => record.claude_environment.is_some(),
+                GithubToken => record.github.is_some(),
+            }
+        };
+
+        choose(earlier).await;
+        let lease = f.delivery.enter(&f.row);
+        f.delivery.connect(&f.row, &f.events).await;
+        assert_eq!(f.delivery.warning(f.row.id), None, "{case}");
+        let before = file();
+        assert_eq!(before.is_some(), earlier.is_some(), "{case}: premise");
+        assert!(known().await, "{case}: premise, the choice is recorded");
+        drop(lease);
+
+        choose(abandoned).await;
+        f.backend.replies_lost.store(true, Ordering::SeqCst);
+        let lease = f.delivery.enter(&f.row);
+        f.delivery.connect(&f.row, &f.events).await;
+        assert!(f.delivery.warning(f.row.id).is_some(), "{case}");
+        let changed = file();
+        assert_eq!(
+            changed.is_some(),
+            abandoned.is_some(),
+            "{case}: premise, the abandoned change took effect"
+        );
+        assert_ne!(changed, before, "{case}: premise");
+        assert!(!known().await, "{case}: the slot is unknown");
+        f.backend.replies_lost.store(false, Ordering::SeqCst);
+        drop(lease);
+
+        choose(earlier).await;
+        let _lease = f.delivery.enter(&f.row);
+        f.delivery.connect(&f.row, &f.events).await;
+        assert_eq!(file(), before, "{case}");
+        assert_eq!(f.delivery.warning(f.row.id), None, "{case}");
+        assert!(known().await, "{case}: the choice is recorded again");
+    }
+}
+
+/// Why it matters: setup resolves only Claude's credentials, so writing the
+/// launch file over an installed one would drop the Codex entry until the next
+/// connection (R-WPGZ2). An interrupted delivery makes the file's content
+/// unknown, which must not make setup take it over.
+///
+/// Specified, both for a host whose connection delivered both agents' launch
+/// credentials before and for one that only Setup has written to: a delivery
+/// of both took effect but lost its reply, so Codex's stamp is known and
+/// Claude's is not. Setup with that recipe then leaves the launch file alone,
+/// and the next connection writes it with both agents' entries.
+#[farhelm_testtrace::test]
+async fn setup_leaves_a_combined_launch_file_alone_after_a_lost_reply() {
+    for delivered_before in [true, false] {
+        let f = Fixture::new(true).await;
+        if delivered_before {
+            drop(f.connected().await);
+        }
+        let mut recipe = crate::environment::recipes::tests_support::save();
+        recipe.claude = Some(endpoint("https://second.example/v1", "work"));
+        recipe.codex = Some(endpoint("https://codex.example/v1", "work"));
+        let confirmed = f
+            .store
+            .update_tensorlake_recipe("recipe".into(), recipe)
+            .await
+            .unwrap()
+            .unwrap();
+        if !delivered_before {
+            f.delivery
+                .setup(&f.row, &confirmed, &f.home, &f.events)
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            f.unknown_slots().await,
+            (false, !delivered_before),
+            "premise: only a connection records Codex's stamp"
+        );
+        f.backend.replies_lost.store(true, Ordering::SeqCst);
+        let lease = f.delivery.enter(&f.row);
+        f.delivery.connect(&f.row, &f.events).await;
+        drop(lease);
+        f.backend.replies_lost.store(false, Ordering::SeqCst);
+        assert!(
+            f.snapshot().await.codex_endpoint.is_some()
+                && f.claude().await.contains("https://second.example/v1"),
+            "premise: this delivery's combined file arrived"
+        );
+        assert_eq!(f.unknown_slots().await, (true, false));
+
+        // Any write by setup would replace this marker.
+        tokio::fs::write(f.claude_path(), "{}").await.unwrap();
+        f.delivery
+            .setup(&f.row, &confirmed, &f.home, &f.events)
+            .await
+            .unwrap();
+        assert_eq!(f.claude().await, "{}");
+        assert_eq!(f.unknown_slots().await, (true, false));
+
+        let _lease = f.delivery.enter(&f.row);
+        f.delivery.connect(&f.row, &f.events).await;
+        assert_eq!(f.delivery.warning(f.row.id), None);
+        assert!(f.claude().await.contains("https://second.example/v1"));
+        assert_eq!(
+            f.snapshot().await.codex_endpoint.unwrap().base_url,
+            "https://codex.example/v1"
+        );
+        assert_eq!(f.unknown_slots().await, (false, false));
+    }
+}
+
 /// Recipe edits may legally release a catalog name before the old connection
 /// retires its binding. A missing later GitHub value must not withhold a valid
 /// endpoint replacement or report it as undelivered. Hosts still show the GitHub failure.
@@ -2252,6 +2420,8 @@ async fn an_early_replacement_does_not_hide_an_unready_connections_timeout() {
 /// Suspension cancels a replacement already inside transport work. Opening the
 /// gate afterwards must not resume it and overwrite the host's previous file.
 /// Starting another lease on the same turn also cannot hide the retired lifetime.
+/// The helm cannot tell how far the cancelled send got, so the slot stays
+/// unknown and the next connection sends it again (R-0FYHC).
 #[farhelm_testtrace::test]
 async fn last_connection_lease_cancels_an_in_progress_push() {
     let f = Fixture::new(false).await;
@@ -2275,16 +2445,9 @@ async fn last_connection_lease_cancels_an_in_progress_push() {
     f.backend.release.notify_one();
     assert_eq!(f.operations(), stopped_at);
     assert!(f.claude().await.contains(FIRST));
-    assert_eq!(
-        f.delivery
-            .read_record(&f.row)
-            .await
-            .unwrap()
-            .claude_environment,
-        Some(EndpointStamp::Endpoint {
-            base_url: "https://first.example/v1".into(),
-            credential: Some(f.stamp("work", 1).await),
-        })
+    assert!(
+        f.unknown_slots().await.0,
+        "a cancelled push must not keep the earlier stamp"
     );
 }
 
@@ -4672,9 +4835,10 @@ async fn slow_ended_and_forgotten_ssh_connections_settle_cleanly() {
 /// launch credentials stamped. A save of a second URL is sent, applied and
 /// never answered; with the clock paused once the request is read, the pass
 /// runs out its command timeout, the host warns that delivery timed out, the
-/// launch credentials stamps are unknown and the GitHub stamp is as it was.
-/// Saving the first URL again sends the launch credentials once more, and
-/// the file holds the first URL's document.
+/// launch credentials are unknown (Claude's stamp, which is enough for the
+/// file both agents share) and the other stamps are as they were. Saving the
+/// first URL again sends the launch credentials once more, and the file holds
+/// the first URL's document.
 #[farhelm_testtrace::test]
 async fn a_delivery_abandoned_at_the_deadline_is_resent_when_the_save_returns() {
     let f = SshFixture::new().await;
@@ -4712,13 +4876,13 @@ async fn a_delivery_abandoned_at_the_deadline_is_resent_when_the_save_returns() 
     );
     let record = f.delivery.read_record(&f.row).await.unwrap();
     assert_eq!(
-        (record.claude_environment, record.codex_environment),
-        (None, None),
+        record.claude_environment, None,
         "the abandoned slot is unknown"
     );
     assert_eq!(
-        record.github, stamped.github,
-        "the other slot keeps its stamp"
+        (record.codex_environment, record.github),
+        (stamped.codex_environment, stamped.github),
+        "Codex's stamp and the other slot's stay"
     );
 
     f.supervisor.take();

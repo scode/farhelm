@@ -164,10 +164,6 @@ consequences.
   `Status::resolve` (`ssh/tailscale.rs:681`) matches a short name against each node's self-reported HostName as well as
   its DNS name, so another tailnet node can block the host or receive its sign-in answers.
 
-- [`lost-delivery-reply-keeps-withdrawn-credential.md`](lost-delivery-reply-keeps-withdrawn-credential.md) — On recipe
-  hosts, `forgets_before_send` (`credential_delivery.rs:194`) keeps the old stamp while sending, so if an install lands
-  but its reply is lost, switching back to None sends nothing and the credential stays in use.
-
 - [`take-over-credential-cleanup-lost-on-restart.md`](take-over-credential-cleanup-lost-on-restart.md) — The credential
   cleanup owed after a Take over lives only in memory (`credential_delivery.rs:1000`), so a helm exit before it finishes
   leaves the other helm's API key or GitHub token in use with no warning.

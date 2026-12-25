@@ -176,28 +176,6 @@ impl DeliveryTransport {
             Self::Supervisor { .. } => None,
         }
     }
-
-    /// Whether a changed `slot`'s stamps are durably made unknown before its
-    /// request goes out ([`CredentialDelivery::forget_before_send`]).
-    ///
-    /// Over the supervisor connection the helm can give up on a request (the
-    /// pass deadline, or the lease ending) that the supervisor may still apply
-    /// (R-4FXJF). Had the slot kept its earlier stamp, a later save back to
-    /// that value would compare equal and send nothing, leaving the abandoned
-    /// content (a withdrawn token, say) on the host. The GitHub slot has the
-    /// same problem over provisioning, where gh's git helper setup can also
-    /// fail after the token file is already installed.
-    ///
-    /// Not for the launch credentials over provisioning: Setup's
-    /// launch-environment step reads the stamps to skip a host whose Codex
-    /// launch stamp is known.
-    fn forgets_before_send(&self, slot: CredentialFileSlot) -> bool {
-        match (self, slot) {
-            (Self::Supervisor { .. }, _)
-            | (Self::Provisioning(_), CredentialFileSlot::GithubToken) => true,
-            (Self::Provisioning(_), CredentialFileSlot::AgentCredentials) => false,
-        }
-    }
 }
 
 /// Keep the affected file identifiable even when an upload's diagnostics
@@ -339,9 +317,9 @@ enum GithubStamp {
 /// Only successful slots are durable. Outer None is unknown, so a partial
 /// failure retries unfinished work without forgetting another slot's success.
 /// A changed slot is made unknown before its request goes out
-/// ([`CredentialDelivery::forget_before_send`]; not the launch credentials
-/// over provisioning), so a stamp never outlives an abandoned attempt to
-/// replace its file.
+/// ([`CredentialDelivery::forget_before_send`]), so the record never calls a
+/// file delivered after an abandoned attempt to replace it. For the shared
+/// launch credentials file, one unknown stamp of the two is enough for that.
 ///
 /// Decoding ignores unknown fields, so a record that still carries the
 /// `codex_auth` stamp of a removed Codex login reads fine; schema 107 drops
@@ -361,24 +339,24 @@ struct Record {
     claude_onboarding_seeded: bool,
     /// Legacy settings ownership remains separate from successful endpoint file delivery.
     codex: Option<EndpointStamp>,
+    /// Known also means that a connection has settled the combined file, or
+    /// was about to send it, which Setup reads to leave the file alone
+    /// (R-WPGZ2). On its own it does not say what the file holds now: while
+    /// `claude_environment` is unknown, neither stamp does.
     codex_environment: Option<EndpointStamp>,
     github: Option<GithubStamp>,
 }
 
 impl Record {
-    /// Make the stamps that describe `slot`'s file unknown, returning whether
-    /// any was known. The launch credentials file carries both agents' launch
-    /// stamps; the GitHub token file its own. The legacy settings stamps, the
-    /// home and the seed flag describe the login's home, not the file, and
-    /// stay.
+    /// Make what `slot`'s file holds unknown, returning whether the record
+    /// changed. Both agents share the launch credentials file, and one unknown
+    /// stamp already makes a connection send it again, so only Claude's is
+    /// cleared: Setup still needs Codex's to leave an installed combined file
+    /// alone (R-WPGZ2). The legacy settings stamps, the home and
+    /// the seed flag describe the login's home, not the file, and stay.
     fn forget_slot(&mut self, slot: CredentialFileSlot) -> bool {
         match slot {
-            CredentialFileSlot::AgentCredentials => {
-                let known = self.claude_environment.is_some() || self.codex_environment.is_some();
-                self.claude_environment = None;
-                self.codex_environment = None;
-                known
-            }
+            CredentialFileSlot::AgentCredentials => self.claude_environment.take().is_some(),
             CredentialFileSlot::GithubToken => self.github.take().is_some(),
         }
     }
@@ -2102,24 +2080,28 @@ impl CredentialDelivery {
         Err(failed.into())
     }
 
-    /// Durably make `slot`'s stamps unknown before its request is sent, where
-    /// the transport needs it ([`DeliveryTransport::forgets_before_send`]).
+    /// Durably make `slot` unknown before its request is sent.
     ///
-    /// The stamp then says "delivered" only between a request's `Ok` and the
-    /// next change to that slot: a request the helm abandons leaves the slot
-    /// unknown, so the next pass sends the slot again whatever its value
-    /// (R-0FYHC). The write goes through [`Self::write_record`] with the
-    /// host's lock, so it lands before the request can, even if this pass is
-    /// cancelled in between. A slot already unknown costs no write.
+    /// On every transport a request can take effect on the host without the
+    /// helm hearing of it: the connection drops before the reply, the pass
+    /// gives up at its deadline, or gh's setup fails after the token file
+    /// arrived. Had the slot kept its earlier stamp, a later save back to that
+    /// value would compare equal and send nothing, leaving the abandoned
+    /// content (a withdrawn token, say) on the host. This way the record says
+    /// "delivered" only between a request's `Ok` and the next change to that
+    /// slot, and anything else is sent again whatever its value (R-0FYHC).
+    ///
+    /// The write goes through [`Self::write_record`] with the host's lock, so
+    /// it lands before the request can, even if this pass is cancelled in
+    /// between. A slot already unknown costs no write.
     async fn forget_before_send(
         &self,
         row: &HostRow,
-        transport: &DeliveryTransport,
         record: &mut Record,
         slot: CredentialFileSlot,
         guard: OwnedMutexGuard<()>,
     ) -> Result<OwnedMutexGuard<()>, String> {
-        if transport.forgets_before_send(slot) && record.forget_slot(slot) {
+        if record.forget_slot(slot) {
             return self.write_record(row, record, guard).await;
         }
         Ok(guard)
@@ -2182,13 +2164,7 @@ impl CredentialDelivery {
             // the helper is already set up (R-210AQ).
             let helper_done = matches!(record.github, Some(GithubStamp::Token { .. }));
             let guard = self
-                .forget_before_send(
-                    row,
-                    transport,
-                    record,
-                    CredentialFileSlot::GithubToken,
-                    guard,
-                )
+                .forget_before_send(row, record, CredentialFileSlot::GithubToken, guard)
                 .await?;
             self.sync_file(
                 row,
@@ -2299,14 +2275,17 @@ impl CredentialDelivery {
             if withheld {
                 bytes = encode_agent_environment(&credentials)?;
             }
+            if record.codex_environment.is_none() && codex_stamp.is_some() {
+                // Codex's stamp is unknown: no connection has sent this file yet, or the stamp was forgotten or
+                // withheld since. If this send's reply is lost, Setup may run before the next connection, and only a
+                // known Codex stamp tells it that the file is no longer its own to write (R-WPGZ2). Claude's stamp, cleared in the same write, keeps the slot unknown until the send is
+                // confirmed.
+                record.claude_environment = None;
+                record.codex_environment.clone_from(&codex_stamp);
+                guard = self.write_record(row, record, guard).await?;
+            }
             guard = self
-                .forget_before_send(
-                    row,
-                    transport,
-                    record,
-                    CredentialFileSlot::AgentCredentials,
-                    guard,
-                )
+                .forget_before_send(row, record, CredentialFileSlot::AgentCredentials, guard)
                 .await?;
             self.sync_file(
                 row,
