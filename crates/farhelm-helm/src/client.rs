@@ -1080,8 +1080,8 @@ struct UploadProgress {
     /// bytes are `sent - received`, which is what the credit window
     /// bounds.
     received: u64,
-    /// Why this upload is over, once it is: the supervisor's verbatim
-    /// `UploadAborted` reason, this connection's death, or a local
+    /// How this upload ended, once it has: the supervisor's
+    /// `UploadAborted`, this connection's death, or a local
     /// give-up (stall, protocol violation) whose `AbortUpload` has
     /// already been handed to an independent task.
     ///
@@ -1102,7 +1102,42 @@ struct UploadProgress {
     /// every local path sets it only after arranging delivery, so
     /// `UploadGuard`'s drop can tell an upload that still owes the
     /// supervisor an `AbortUpload` from one that does not.
-    ended: Option<String>,
+    ended: Option<UploadEnd>,
+}
+
+/// How one upload ended: the words the user is shown, and whether the
+/// supervisor itself ended it.
+#[derive(Debug, Clone)]
+struct UploadEnd {
+    reason: String,
+    /// The supervisor sent `UploadAborted`, which promises that the upload
+    /// published nothing and no longer can (R-69QAJ). Every other end (a lost
+    /// connection, an ack this side refused, this side's own stall or abort)
+    /// proves nothing about a commit that was already sent.
+    by_supervisor: bool,
+}
+
+impl UploadEnd {
+    /// An end this side decided or observed, which says nothing about what
+    /// the supervisor published.
+    fn local(reason: impl Into<String>) -> UploadEnd {
+        UploadEnd {
+            reason: reason.into(),
+            by_supervisor: false,
+        }
+    }
+}
+
+/// Why [`UploadGuard::commit`] returned no path.
+#[derive(Debug)]
+pub struct CommitFailure {
+    /// What went wrong, as `http_error` maps it.
+    pub error: anyhow::Error,
+    /// Nothing was published, and nothing will be. `false` means unknown, not
+    /// "published": the file may be on the host although no path came back
+    /// (R-EH4TX), so nobody may tell the user that nothing was stored on the
+    /// strength of it (R-632BV).
+    pub unpublished: bool,
 }
 
 /// The optional fields a `CreateSession` may carry beyond the four that
@@ -1664,12 +1699,12 @@ fn signal_detached(handle: &TerminalHandle, reason: Detach) {
 /// explained itself must not overwrite "disk full" with "connection lost".
 /// The retained entry (see `UploadProgress::ended`) is what lets a relay
 /// that was not watching at this instant still read the reason later.
-fn end_upload(progress: &watch::Sender<UploadProgress>, reason: String) {
+fn end_upload(progress: &watch::Sender<UploadProgress>, end: UploadEnd) {
     progress.send_if_modified(|p| {
         if p.ended.is_some() {
             return false;
         }
-        p.ended = Some(reason);
+        p.ended = Some(end);
         true
     });
 }
@@ -2074,7 +2109,7 @@ impl SupervisorClient {
         drop(terms);
         let uploads = self.uploads.lock().await;
         for progress in uploads.values() {
-            end_upload(progress, reason.to_string());
+            end_upload(progress, UploadEnd::local(reason));
         }
         drop(uploads);
         for route in self.downloads.lock().await.values() {
@@ -2428,7 +2463,7 @@ impl SupervisorClient {
                                     ));
                                 }
                                 if let Some(reason) = &violation {
-                                    p.ended = Some(reason.clone());
+                                    p.ended = Some(UploadEnd::local(reason.clone()));
                                     return true;
                                 }
                                 // A repeat of the current count is legal
@@ -2463,7 +2498,13 @@ impl SupervisorClient {
                     // rather than making removal a race between two sides.
                     ControlMsg::UploadAborted { channel, reason } => {
                         if let Some(progress) = self.uploads.lock().await.get(channel) {
-                            end_upload(progress, reason.clone());
+                            end_upload(
+                                progress,
+                                UploadEnd {
+                                    reason: reason.clone(),
+                                    by_supervisor: true,
+                                },
+                            );
                         }
                     }
                     // The one message on this protocol that arrives here as
@@ -4594,10 +4635,10 @@ impl UploadGuard {
         self.channel
     }
 
-    /// The upload's terminal reason if one has already been published,
-    /// without awaiting. Synchronous because `watch::Receiver::borrow`
-    /// is, which is what lets `Drop` consult it.
-    fn terminal_reason(&self) -> Option<String> {
+    /// How the upload ended, if it already has, without awaiting.
+    /// Synchronous because `watch::Receiver::borrow` is, which is what lets
+    /// `Drop` consult it.
+    fn end(&self) -> Option<UploadEnd> {
         self.progress.borrow().ended.clone()
     }
 
@@ -4611,7 +4652,7 @@ impl UploadGuard {
     /// future loses nothing, since the watch's version counter, not this
     /// call, is what tracks what has been observed.
     pub async fn ended(&mut self) -> String {
-        wait_ended(&mut self.progress).await
+        wait_ended(&mut self.progress).await.reason
     }
 
     /// Wait until `additional` more bytes fit inside the credit window,
@@ -4635,8 +4676,8 @@ impl UploadGuard {
         let mut last_received = self.progress.borrow().received;
         loop {
             let snapshot = self.progress.borrow_and_update().clone();
-            if let Some(reason) = snapshot.ended {
-                return Err(reason);
+            if let Some(end) = snapshot.ended {
+                return Err(end.reason);
             }
             let outstanding = snapshot.sent.saturating_sub(snapshot.received);
             if outstanding.saturating_add(additional) <= UPLOAD_WINDOW_BYTES {
@@ -4733,13 +4774,21 @@ impl UploadGuard {
     /// — published, or refused for a size mismatch or storage failure —
     /// is terminal by `ControlMsg::CommitUpload`'s docs, so the guard
     /// retires either way.
-    pub async fn commit(mut self) -> anyhow::Result<String> {
-        if let Some(reason) = self.terminal_reason() {
+    ///
+    /// A failure says whether the file may be on the host all the same
+    /// ([`CommitFailure::unpublished`]). It is definitely not when the commit
+    /// was never sent, since the supervisor publishes on nothing else, or
+    /// when the supervisor sent `UploadAborted`. Losing the connection after
+    /// the commit went out proves neither.
+    pub async fn commit(mut self) -> Result<String, CommitFailure> {
+        let ended = |end: UploadEnd, unpublished: bool| CommitFailure {
+            error: anyhow::Error::new(SupervisorError::helm(ErrorKind::Internal, end.reason)),
+            unpublished,
+        };
+        if let Some(end) = self.end() {
             self.retire().await;
-            return Err(anyhow::Error::new(SupervisorError::helm(
-                ErrorKind::Internal,
-                reason,
-            )));
+            // Whatever ended it, the commit below never went out.
+            return Err(ended(end, true));
         }
         let client = Arc::clone(&self.client);
         let channel = self.channel;
@@ -4748,6 +4797,9 @@ impl UploadGuard {
         // below borrows nothing that the retire/abort calls in its arms
         // need back.
         let mut progress = self.progress.clone();
+        // Filled once the commit is in the writer's hands. While it is empty,
+        // the supervisor can't have been told to publish.
+        let mut sent = None;
         // The reply is polled FIRST, and the ordering matters in one
         // specific race: a supervisor that answers the commit and then
         // closes the connection publishes a terminal "connection lost" on
@@ -4758,20 +4810,32 @@ impl UploadGuard {
         // demultiplexer before any reply could.
         let reply = tokio::select! {
             biased;
-            reply = client.request(req_id, ControlMsg::CommitUpload { req_id, channel }) => reply,
-            reason = wait_ended(&mut progress) => {
+            reply = client.request_with_receiver(
+                req_id,
+                ControlMsg::CommitUpload { req_id, channel },
+                &mut sent,
+            ) => reply,
+            end = wait_ended(&mut progress) => {
                 self.retire().await;
-                return Err(anyhow::Error::new(SupervisorError::helm(
-                    ErrorKind::Internal,
-                    reason,
-                )));
+                // Once the commit has gone out, only the supervisor's own
+                // word settles it.
+                let unpublished = sent.is_none() || end.by_supervisor;
+                return Err(ended(end, unpublished));
             }
         };
         self.retire().await;
-        match reply? {
-            ControlMsg::UploadCommitted { path, .. } => Ok(path),
-            other => Err(wrong_reply("CommitUpload", &other)),
-        }
+        let error = match reply {
+            Ok(ControlMsg::UploadCommitted { path, .. }) => return Ok(path),
+            Ok(other) => wrong_reply("CommitUpload", &other),
+            Err(error) => error,
+        };
+        // A supervisor that aborts with the commit already queued, or whose
+        // publication failed, sends `UploadAborted` and then an `Error` for
+        // the commit. Both can be in hand here, and the reply is polled
+        // first, so the abort has to be looked up: the `Error` alone is
+        // the same one an unconfirmed publication gets.
+        let unpublished = sent.is_none() || self.end().is_some_and(|end| end.by_supervisor);
+        Err(CommitFailure { error, unpublished })
     }
 
     /// Give the transfer up from this side, telling the supervisor to drop
@@ -4789,7 +4853,7 @@ impl UploadGuard {
     pub async fn abort(&mut self, reason: String) {
         self.publish(|p| {
             if p.ended.is_none() {
-                p.ended = Some(reason);
+                p.ended = Some(UploadEnd::local(reason));
             }
         })
         .await;
@@ -4819,7 +4883,7 @@ impl UploadGuard {
     }
 }
 
-/// Wait for an upload's terminal reason on a receiver the caller holds.
+/// Wait for an upload's end on a receiver the caller holds.
 ///
 /// A free function rather than only a method because [`UploadGuard::commit`]
 /// needs to watch for the outcome on a CLONED receiver: its other select arm
@@ -4833,17 +4897,17 @@ impl UploadGuard {
 /// reachable if the whole client went away (the guard's `Arc` normally
 /// prevents it), and is reported as the connection loss it is rather than
 /// hanging forever.
-async fn wait_ended(progress: &mut watch::Receiver<UploadProgress>) -> String {
+async fn wait_ended(progress: &mut watch::Receiver<UploadProgress>) -> UploadEnd {
     loop {
-        if let Some(reason) = progress.borrow_and_update().ended.clone() {
-            return reason;
+        if let Some(end) = progress.borrow_and_update().ended.clone() {
+            return end;
         }
         if progress.changed().await.is_err() {
             return progress
                 .borrow()
                 .ended
                 .clone()
-                .unwrap_or_else(|| "supervisor connection lost".to_string());
+                .unwrap_or_else(|| UploadEnd::local("supervisor connection lost"));
         }
     }
 }
@@ -4863,7 +4927,7 @@ impl Drop for UploadGuard {
         if self.retired {
             return;
         }
-        let needs_abort = self.terminal_reason().is_none();
+        let needs_abort = self.end().is_none();
         let client = Arc::clone(&self.client);
         let channel = self.channel;
         let admission_req_id = self.admission_req_id;
@@ -8472,7 +8536,12 @@ mod tests {
             match upload.commit().await {
                 Ok(path) => assert_eq!(path, "/tmp/pub.png"),
                 Err(e) => {
+                    assert!(
+                        !e.unpublished,
+                        "without `UploadAborted` only the refusal's kind says what it means"
+                    );
                     let supervisor = e
+                        .error
                         .downcast_ref::<SupervisorError>()
                         .expect("a commit refusal must stay a SupervisorError, kind and all");
                     assert_eq!(supervisor.message(), SENTINEL);
@@ -8486,6 +8555,50 @@ mod tests {
             );
             let _peer = peer.await.unwrap();
         }
+    }
+
+    /// A commit that finds the connection gone was never sent, and the
+    /// supervisor publishes on nothing else, so the user can be told that the
+    /// file was not uploaded (R-632BV) instead of "couldn't confirm".
+    ///
+    /// The upload is registered after the connection closed, because the
+    /// closing marks every upload it finds as ended, and an ended upload never
+    /// gets as far as sending its commit.
+    #[farhelm_testtrace::test]
+    async fn a_commit_that_was_never_sent_published_nothing() {
+        let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
+        let peer = tokio::spawn(async move {
+            let (r, w) = tokio::io::split(peer_side);
+            let (mut reader, mut writer) = (FrameReader::new(r), FrameWriter::new(w));
+            handshake(&mut reader, &mut writer, "supervisor")
+                .await
+                .unwrap();
+        });
+        let (r, w) = tokio::io::split(client_side);
+        let client = SupervisorClient::start(r, w).await.unwrap();
+        peer.await.expect("peer task");
+        timeout(Duration::from_secs(5), async {
+            while !client.pending.lock().await.closed {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the client never noticed its peer was gone");
+
+        let upload = register_upload(&client, 6, 10).await;
+        let failure = timeout(Duration::from_secs(5), upload.commit())
+            .await
+            .expect("a commit on a dead connection must fail fast")
+            .expect_err("a dead connection cannot publish");
+        assert!(failure.unpublished, "{:#}", failure.error);
+        assert!(
+            matches!(
+                failure.error.downcast_ref::<SupervisorTransportError>(),
+                Some(SupervisorTransportError::NotSent)
+            ),
+            "the commit itself must have failed: {:#}",
+            failure.error
+        );
     }
 
     /// `UploadGuard::abort` is fire-and-forget like `detach`: the local
@@ -9162,11 +9275,13 @@ mod tests {
             .await
             .expect("the abort was never observable");
 
-        let error = upload
+        let failure = upload
             .commit()
             .await
             .expect_err("committing an aborted transfer must fail");
-        let supervisor = error
+        assert!(failure.unpublished, "no commit was sent");
+        let supervisor = failure
+            .error
             .downcast_ref::<SupervisorError>()
             .expect("an abort must reach the caller as a mappable SupervisorError");
         assert_eq!(supervisor.message(), SENTINEL);

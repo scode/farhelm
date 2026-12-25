@@ -1533,8 +1533,9 @@ fn pasted_files_upload_one_at_a_time_and_a_failure_stops_none(cx: &mut TestAppCo
 
 /// Every failure must be visible and say whether the file was definitely not attached or that this cannot be told
 /// (R-EDBS2, R-632BV), in the helm's own words where it sent some, drawn escaped and never read as a template.
-/// Specified, one upload each: a refusal before publication (a 4xx) with its message, a server error with no words (its
-/// status, outcome unknown), a lost answer (unknown), a reply without a path, which must not claim a success the same
+/// Specified, one upload each: a refusal before publication (a 4xx) with its message, a full disk on the host, which the
+/// helm marks as definitely not published although it is a 500 (not attached), a server error with no words and no mark
+/// (its status, outcome unknown), a lost answer (unknown), a reply without a path, which must not claim a success the same
 /// line then says can't be confirmed (unknown), a request that never reached the helm (not attached), and a local file
 /// that could not be read (not attached); none types anything; all the lines stay while the next paste uploads, and go
 /// once it has. Replaces the old spec's "an upload that fails surfaces the error and inserts no path", "a dead request
@@ -1546,14 +1547,19 @@ fn each_failure_says_whether_the_file_was_attached(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let path = real_file();
     let path_text = path.to_str().unwrap().to_owned();
-    // One paste of the same file six times: the six uploads run in turn, and each is failed a different way.
+    // One paste of the same file seven times: the uploads run in turn, and each is failed a different way.
     h.paste(vec![ClipboardEntry::ExternalPaths(ExternalPaths(
-        vec![path.clone(); 6].into(),
+        vec![path.clone(); 7].into(),
     ))]);
     for error in [
         TransferError::Refused {
             status: 413,
             message: "no\u{202E}space {name} $1 left".into(),
+        },
+        TransferError::UnpublishedUpload {
+            status: 500,
+            message: "could not publish this upload: no space left on device; nothing was stored"
+                .into(),
         },
         TransferError::Refused {
             status: 500,
@@ -1575,6 +1581,9 @@ fn each_failure_says_whether_the_file_was_attached(cx: &mut TestAppContext) {
         h.lines(),
         [
             format!("{failed}no<U+202E>space {{name}} $1 left{not}"),
+            format!(
+                "{failed}could not publish this upload: no space left on device; nothing was stored{not}"
+            ),
             format!("{failed}HTTP 500 with no error details{unknown}"),
             format!("{failed}the connection to the helm was lost: connection reset{unknown}"),
             format!("{failed}the helm's reply didn't include a usable file path{unknown}"),
@@ -1588,7 +1597,7 @@ fn each_failure_says_whether_the_file_was_attached(cx: &mut TestAppContext) {
     let lines = h.lines();
     assert_eq!(
         (lines[0].as_str(), lines.len()),
-        ("Attaching Cargo.toml…", 7),
+        ("Attaching Cargo.toml…", 8),
         "they stay while the next paste uploads: {lines:?}"
     );
     h.answer(answer, Ok("/state/attachments/s1/Cargo.toml".into()));

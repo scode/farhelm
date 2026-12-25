@@ -1012,6 +1012,14 @@ async fn stage_claimed(
     })
 }
 
+/// Why a commit published nothing it can name.
+struct PublishFailure {
+    message: String,
+    /// The attachment is certainly not on the disk, rather than possibly there
+    /// although its path isn't known.
+    nothing_stored: bool,
+}
+
 /// How a bounded, cancellable disk stage ended.
 ///
 /// `Cancelled` and `Failed` both mean the caller no longer holds the
@@ -1110,7 +1118,10 @@ async fn write_upload_chunk(
 ///    both are a mismatch (`BeginUpload`'s `size` is a declaration the
 ///    commit verifies byte-for-byte), never a published file.
 /// 3. **The publication itself failed** — a full disk at the fsync, a
-///    vanished directory, or a candidate list exhausted by collisions.
+///    vanished directory, or a candidate list exhausted by collisions. The
+///    client gets `UploadAborted` before this commit's `Error`: the `Error`
+///    has the same kind as an unconfirmed publication's, and the helm needs
+///    to know which one it was (R-69QAJ).
 ///
 /// Cancellation or failure of the wait after publication starts is
 /// different: the blocking operation may still publish a complete file.
@@ -1227,10 +1238,13 @@ async fn commit_upload(
     let handle = tokio::task::spawn_blocking(move || {
         staged.publish_no_clobber(&*seam, crate::attachments::name_candidates(&name))
     });
+    // `publish_no_clobber` fails only before the final name exists, so its own
+    // error settles that nothing was stored. A wait that ended first does not.
     let published = match await_disk_stage(sup.timeouts.upload_disk_stage, signals, handle).await {
-        DiskStage::Done(result) => {
-            result.map_err(|e| format!("could not publish this upload: {e}; nothing was stored"))
-        }
+        DiskStage::Done(result) => result.map_err(|e| PublishFailure {
+            message: format!("could not publish this upload: {e}; nothing was stored"),
+            nothing_stored: true,
+        }),
         DiskStage::Cancelled(signal) => {
             drop(lifecycle);
             warn!(
@@ -1267,33 +1281,61 @@ async fn commit_upload(
             .await;
             return signal.session_gone;
         }
-        DiskStage::Failed(reason) => Err(format!(
-            "could not confirm publication of this upload: {reason}; a complete attachment \
-             may remain until session deletion, and retrying may create another copy"
-        )),
+        DiskStage::Failed(reason) => Err(PublishFailure {
+            message: format!(
+                "could not confirm publication of this upload: {reason}; a complete attachment \
+                 may remain until session deletion, and retrying may create another copy"
+            ),
+            nothing_stored: false,
+        }),
     };
     // Released before the reply: nothing below touches the session, and
     // the claim is contended by every lifecycle operation on it.
     drop(lifecycle);
     let path = match published {
         Ok(path) => path,
-        Err(e) => {
+        Err(PublishFailure {
+            message,
+            nothing_stored,
+        }) => {
             warn!(
                 session = %session_id, transfer = request.transfer, channel = request.channel,
-                received_bytes = received, error = %e, "attachment upload commit was not acknowledged"
+                received_bytes = received, error = %message,
+                "attachment upload commit was not acknowledged"
             );
-            return reply(
+            let mut signals = Some(signals);
+            let mut overtaken = None;
+            // The commit's `Error` has the same kind either way, so
+            // `UploadAborted` is what tells the helm that nothing was stored
+            // (R-69QAJ). First, because the helm looks for it when the
+            // `Error` arrives, and with the same words, because the helm may
+            // show either.
+            if nothing_stored {
+                overtaken = reply(
+                    priority,
+                    &ControlMsg::UploadAborted {
+                        channel: request.channel,
+                        reason: message.clone(),
+                    },
+                    signals.as_deref_mut(),
+                )
+                .await;
+                if overtaken.is_some() {
+                    signals = None;
+                }
+            }
+            let overtaken = overtaken.or(reply(
                 priority,
                 &ControlMsg::Error {
                     create_unaccepted: false,
                     req_id,
-                    message: e,
+                    message,
                     kind: ErrorKind::Internal,
                 },
-                Some(signals),
+                signals,
             )
-            .await
-            .is_some_and(|signal| signal.session_gone);
+            .await);
+            return overtaken.is_some_and(|signal| signal.session_gone);
         }
     };
     // UTF-8 by construction — `stage_upload` refused a non-UTF-8

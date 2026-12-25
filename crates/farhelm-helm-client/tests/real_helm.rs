@@ -348,7 +348,8 @@ fn a_wrong_credential_is_not_retried_until_the_user_asks() {
 /// device credential accepted and a request the route decodes (a body it could not read would be refused before the
 /// handler runs, with other words), and each comes back as the helm's refusal with its status and words: no such
 /// session for stat, download of bytes (which asks for no save, so it gets past the Downloads check to the session
-/// lookup) and upload (whose `Content-Length` check comes first), and for download the missing native save, because
+/// lookup) and upload (whose `Content-Length` check comes first, and whose refusal the helm marks as definitely not
+/// published), and for download the missing native save, because
 /// the client always asks for one and this helm was given no Downloads directory. A wrong credential is refused before
 /// any route, and its JSON body is replaced by a sentence the GUI can show.
 #[test]
@@ -382,7 +383,10 @@ fn transfers_reach_the_helms_routes_with_the_device_credential() {
         );
         assert_eq!(
             within_step(transfers.upload(&session, file, "a.txt")).await,
-            Err(refused(404, "no such session on this host entry"))
+            Err(TransferError::UnpublishedUpload {
+                status: 404,
+                message: "no such session on this host entry".into(),
+            })
         );
         let error = within_step(stranger.transfers().stat(&session, "a.txt"))
             .await

@@ -3666,10 +3666,6 @@ consequences.
   formats the file status with `{:?}`, so a file that changed between hover and click gives 'Download failed: file is
   not downloadable: NotRegular' (R-0GZCQ).
 
-- [`definite-upload-failure-reported-unknown.md`](definite-upload-failure-reported-unknown.md) — Definite upload
-  failures (full disk, stall, lost connection, refused publication) reach the app as a bare 500, which `upload_outcome`
-  (`farhelm-helm-client/src/transfers.rs:156`) reads as unknown (R-632BV).
-
 - [`checkout-retry-tests-miss-duplicate-record.md`](checkout-retry-tests-miss-duplicate-record.md) — Test gap: two
   managed-checkout retry tests (`service/core.rs:37910`, `:41322`) claim no second ownership record is made, but
   `member_working_copy(...).is_some()` passes with any number of records.

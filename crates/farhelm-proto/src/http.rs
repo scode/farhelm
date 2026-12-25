@@ -53,6 +53,20 @@ pub const CREATE_OUTCOME_HEADER: &str = "x-farhelm-create-outcome";
 /// The one value of [`CREATE_OUTCOME_HEADER`].
 pub const CREATE_OUTCOME_DEFINITELY_UNACCEPTED: &str = "definitely-unaccepted";
 
+/// Response header that marks a failed attachment upload as provably never
+/// published.
+///
+/// The helm sets it only from its own typed knowledge, never from a
+/// supervisor's words; R-YFS7C lists the cases. A client that reads it may tell
+/// the user that nothing was stored, whatever the status. Without it a 5xx
+/// means "unresolved": the file may be on the host although no path came back
+/// (R-632BV). The only value it carries is
+/// [`UPLOAD_OUTCOME_DEFINITELY_UNPUBLISHED`].
+pub const UPLOAD_OUTCOME_HEADER: &str = "x-farhelm-upload-outcome";
+
+/// The one value of [`UPLOAD_OUTCOME_HEADER`].
+pub const UPLOAD_OUTCOME_DEFINITELY_UNPUBLISHED: &str = "definitely-unpublished";
+
 /// Response header marking a refused launch as a YOLO launch on a host the
 /// user has not set to start YOLO launches without asking, which the client may retry
 /// only after an explicit confirmation, with the request's

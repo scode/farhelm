@@ -1637,7 +1637,9 @@ async fn a_write_that_outlives_its_bound_fails_the_transfer() {
 /// A publication timeout reports unknown completion and releases the
 /// lifecycle claim before the blocking operation returns. Stop must finish
 /// while `link` is gated; the late complete attachment then has ordinary
-/// retention rather than rollback.
+/// retention rather than rollback. No `UploadAborted` may come before or
+/// after the error: the helm would tell the user that nothing was stored
+/// (R-69QAJ), and here the file lands.
 #[farhelm_testtrace::test]
 async fn a_publication_that_outlives_its_bound_frees_the_session() {
     let (seam, release) = GatedPublicationFs::new();
@@ -1690,6 +1692,11 @@ async fn a_publication_that_outlives_its_bound_frees_the_session() {
     assert_eq!(
         std::fs::read(&path).expect("late complete attachment"),
         b"bytes"
+    );
+    let extra = tokio::time::timeout(Duration::from_millis(500), peer.reader.read_frame()).await;
+    assert!(
+        extra.is_err(),
+        "nothing may follow the unknown outcome: {extra:?}"
     );
     h.client.delete_session(&session.id).await.expect("delete");
     assert!(
@@ -1758,14 +1765,17 @@ async fn a_cancelled_publication_can_leave_an_attachment_and_a_retry_copy() {
     assert!(!std::path::Path::new(&path).exists());
 }
 
-/// A commit-time filesystem fault is a CORRELATED error, with no
-/// `UploadAborted` and no debris.
+/// A publication that failed is a correlated error with no debris, and the
+/// supervisor says beforehand that nothing was stored.
 ///
-/// The distinction is `CommitUpload`'s own contract: failures at commit
-/// have a `req_id` waiting on them, so they are `Error`s; only
-/// post-start failures with nothing to correlate against become channel
-/// events. A client that received both would have to guess which one its
-/// paste failed under.
+/// Both messages are needed (R-69QAJ). The commit has a `req_id` waiting on
+/// it, so it must get its `Error`. But that `Error` has the same kind as the
+/// one for a publication nobody could confirm, and the helm may not read the
+/// difference out of its words, so without `UploadAborted` the user would be
+/// told that a full disk may have stored the file. Specified: `UploadAborted`
+/// for the channel first, then the commit's `Error` with the same text (the
+/// helm may show either), then nothing more, and no file in the staging area
+/// or the attachments directory.
 #[farhelm_testtrace::test]
 async fn a_commit_time_filesystem_fault_is_a_correlated_error_with_no_debris() {
     let h = upload_harness(
@@ -1776,7 +1786,11 @@ async fn a_commit_time_filesystem_fault_is_a_correlated_error_with_no_debris() {
     let (session, _work) = basic_session(&h).await;
     let mut peer = RawPeer::connect(&h.sup).await;
 
-    let outcome = peer.upload(&session.id, 1, "shot.png", b"bytes").await;
+    let aborted = peer.upload(&session.id, 1, "shot.png", b"bytes").await;
+    let ControlMsg::UploadAborted { channel: 1, reason } = aborted else {
+        panic!("the abort must come before the commit's answer, got: {aborted:?}");
+    };
+    let outcome = peer.next_outcome(20).await;
     let ControlMsg::Error {
         req_id,
         message,
@@ -1786,6 +1800,7 @@ async fn a_commit_time_filesystem_fault_is_a_correlated_error_with_no_debris() {
     else {
         panic!("a failing publish must fail the commit, got: {outcome:?}");
     };
+    assert_eq!(message, reason);
     assert_eq!(req_id, 2, "the failure must answer the commit");
     assert_eq!(kind, ErrorKind::Internal);
     assert!(
@@ -1794,12 +1809,10 @@ async fn a_commit_time_filesystem_fault_is_a_correlated_error_with_no_debris() {
         "a definite fsync refusal must not be presented as unknown completion: {message}"
     );
 
-    // Nothing else may arrive on the channel: an `UploadAborted` here
-    // would be a second, uncorrelated report of the same failure.
     let extra = tokio::time::timeout(Duration::from_millis(500), peer.reader.read_frame()).await;
     assert!(
         extra.is_err(),
-        "a commit failure must not also emit a channel event: {extra:?}"
+        "the failure must be reported once each way: {extra:?}"
     );
     wait_for_attachments(h.state.path(), &session.id, &[], 10).await;
 }

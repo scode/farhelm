@@ -68976,3 +68976,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `urynonwyxvrz`, bookmark
   `plan/files-arrive-whole/05-strip-clicks`,
   [#6285](https://github.com/scode/farhelm/pull/6285/changes).
+
+## definite-upload-failure-reported-unknown.md
+
+- Outcome: `fix code`
+- Assessment: Someone drops a file into a session and the host's disk is full, or the connection drops halfway. Farhelm
+  knows that nothing was stored, but says it couldn't confirm whether the file uploaded. With a full disk, the same line
+  can say both "nothing was stored" and "couldn't confirm". Confirmed. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. supervisor uploads.rs: a failed chunk write, "could not publish this upload: …; nothing was
+  stored" and "could not confirm publication…" all go out as `ErrorKind::Internal`. helm uploads.rs `upload_ended_error`
+  and client.rs `commit()` also use Internal, whether or not a commit was sent. helm-client transfers.rs
+  `upload_outcome` reads only a 4xx as not published, and everything else as unknown. attachments.rs `failure_line`
+  prints the host's text and then the uncertain ending. R-632BV's summary says that a failure response "must distinguish
+  a definitely unpublished upload from one whose publication outcome is unknown". The opposite, worse error was fixed
+  earlier. Not verified: Not seen in a running app. The refused-begin group was not re-read in full. Bucket: `other`.
+  `other` is right: the message errs on the cautious side, and the file can be attached again.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Have the helm mark a failure as definitely not stored when no commit was sent or the supervisor
+  says so, and have the app read that mark. A smaller shape covers only endings before the commit, which needs no change
+  to the supervisor's messages. About 140 lines, tests included.
+- Execution: Fixed as decided. Change `mvvznwmktmmt`, bookmark
+  `plan/files-arrive-whole/06-upload-outcome`,
+  [#6286](https://github.com/scode/farhelm/pull/6286/changes).

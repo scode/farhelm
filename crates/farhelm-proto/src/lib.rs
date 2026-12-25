@@ -5194,7 +5194,11 @@ pub enum ControlMsg {
     /// requirement and violate that one. The reply is
     /// `UploadCommitted` only for a file that actually published. Every
     /// failure AT commit — size mismatch, a link or fsync error, the
-    /// session's deletion winning the race — is a correlated `Error`.
+    /// session's deletion winning the race — is a correlated `Error`. When
+    /// the publication itself failed (a link or fsync error, so nothing was
+    /// stored), `UploadAborted` with the same text goes out before that
+    /// `Error`: both failures are `ErrorKind::Internal`, and the abort is
+    /// what tells this one from an unknown completion.
     /// Definite prepublication failures attempt staging cleanup. If the
     /// final publication wait is interrupted, completion is unknown: a
     /// complete attachment may remain without an acknowledged path.
@@ -5224,14 +5228,18 @@ pub enum ControlMsg {
     /// channel and attempts staging cleanup. This does not stop or roll
     /// back final publication already in progress; see `CommitUpload`.
     AbortUpload { channel: u32 },
-    /// Unsolicited: the receiver gave up on this upload. This is the
+    /// Unsolicited: the receiver gave up on this upload, published
+    /// nothing and no longer can. This is the
     /// outcome for receiver-side failures BEFORE commit — the stall
     /// timeout ([`UPLOAD_ABORT_REASON_STALLED`]), the session deleted
     /// mid-transfer, a storage or write error while streaming, an
     /// oversized or otherwise invalid chunk — because once
     /// `UploadStarted` answered the begin, no pending `req_id` exists
     /// for an `Error` to correlate with, and `channel` is the only
-    /// identity that can name one of several concurrent transfers.
+    /// identity that can name one of several concurrent transfers. It
+    /// also precedes the commit's `Error` when a commit was already
+    /// queued behind such a failure, and when the publication itself
+    /// failed (see `CommitUpload`).
     /// `Detached`'s shape and philosophy, including deliberately NO
     /// `ErrorKind` field: `reason` is a small open-ended set of
     /// user-legible strings the client renders verbatim in its
@@ -5239,9 +5247,10 @@ pub enum ControlMsg {
     /// abort means the same thing to a client (show the reason, insert
     /// nothing), so a classification would be dead weight on the wire.
     ///
-    /// This precommit event means nothing was published by the transfer.
-    /// It is not the outcome of an interrupted final-publication wait,
-    /// which is a correlated `Error` with unknown completion (see
+    /// The helm relies on "published nothing": it reports an upload that
+    /// this message ended as definitely not stored (R-69QAJ). So this is
+    /// never the outcome of an interrupted final-publication wait,
+    /// which is only a correlated `Error` with unknown completion (see
     /// `CommitUpload`). The receiver's own staging file is a weaker
     /// promise: its removal is ATTEMPTED (and retried) before this
     /// message is sent, but a removal can fail for reasons no

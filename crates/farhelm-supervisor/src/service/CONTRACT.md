@@ -158,7 +158,8 @@ this module implements.
 - R-61HN9: Attachments have no size cap in v1; every hop streams under a credit window, so a large file costs time, not
   memory.
 - R-69QAJ: A write or fsync failure reported before publication publishes nothing and shows a visible error, never a
-  truncated file at the published path.
+  truncated file at the published path. `UploadAborted` is sent only for an upload that published nothing and no longer
+  can; an unconfirmed publication gets only an `Error`.
 - R-YWXPG: Publication fsyncs the staging file and hard-links it to the first free candidate name without clobbering
   another attachment.
 
@@ -438,9 +439,14 @@ test:crates/farhelm/tests/e2e/attachment_uploads.rs::acks_are_cumulative_and_nev
 Beyond R-8QVF2 (partial files never become published attachments): a write or fsync failure reported before publication
 produces a visible error.
 
+The helm reports an upload as definitely not stored on the strength of `UploadAborted` (R-YFS7C), so changing when it is
+sent is a change to relied-on behavior (R-BHMV9). When the publication itself fails, `UploadAborted` goes out before the
+commit's `Error`.
+
 enforced_by:
 test:crates/farhelm/tests/e2e/attachment_uploads.rs::a_storage_failure_mid_stream_aborts_the_transfer_and_publishes_nothing,
-test:crates/farhelm/tests/e2e/attachment_uploads.rs::a_commit_time_filesystem_fault_is_a_correlated_error_with_no_debris
+test:crates/farhelm/tests/e2e/attachment_uploads.rs::a_commit_time_filesystem_fault_is_a_correlated_error_with_no_debris,
+test:crates/farhelm/tests/e2e/attachment_uploads.rs::a_publication_that_outlives_its_bound_frees_the_session
 
 ### R-YWXPG: Publication without clobbering
 
