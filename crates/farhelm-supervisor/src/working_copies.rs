@@ -88,7 +88,8 @@ const RESERVED_CHECKOUT_NAMES: [&str; 3] =
     [ARCHIVE_DIR_NAME, LEGACY_ARCHIVE_DIR_NAME, SPARE_DIR_NAME];
 
 /// Recognize infrastructure even on a case-insensitive checkout filesystem.
-/// Occupancy checks and allocation share this set so users cannot claim infrastructure names.
+/// Occupancy checks, allocation and checkout-root resolution share this set, so users can
+/// neither claim an infrastructure name nor put a checkout folder below one.
 pub(crate) fn reserved_checkout_name(name: &std::ffi::OsStr) -> bool {
     name.to_str().is_some_and(|name| {
         RESERVED_CHECKOUT_NAMES
@@ -1273,9 +1274,10 @@ pub struct OccupiedScan {
 /// archive name exactly (repo `farhelm`, title "archived working copies").
 /// A checkout that took the name became
 /// the archive directory for every later delete in that root, and its own
-/// delete tried to move it into itself. Reserving it here, rather than
-/// relying on the nesting guard, holds even in a root whose registry has
-/// no active rows to derive the archive path from. It returns
+/// delete tried to move it into itself. Nothing else refuses the name when a
+/// checkout is created: the nesting guard looks only at active checkouts, and
+/// root resolution checks the folder, not the name the checkout gets in it.
+/// It returns
 /// a SET because the naming helper's `occupied_names` callback checks
 /// arbitrary candidates for titled names. The preview uses it to propose a
 /// name and the create path re-runs it to confirm the proposal still holds;

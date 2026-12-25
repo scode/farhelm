@@ -2870,14 +2870,17 @@ fn checkout_path_too_long() -> String {
 /// allocation is what makes it real.
 /// Design E's first-version nesting constraint, evaluated against the
 /// CURRENT registry: a fresh checkout at `planned_cwd` may not sit equal
-/// to or inside any active managed checkout's directory, nor inside one's
-/// reserved archive directory (`<canonical_root>/.farhelm-trash`).
-/// Nested managed moves are what last-reference
-/// archival cannot do safely, so this is refused with a clear validation
-/// error at preview AND re-checked under directory admission before an
-/// allocation is recorded. Retired rows carry no claim. A registry that
-/// still contains overlapping paths despite this rule is handled as
-/// corrupt evidence by the delete path (preserve and refuse the move).
+/// to or inside any active managed checkout's directory. Nested managed
+/// moves are what last-reference archival cannot do safely, so this is
+/// refused with a clear validation error at preview AND re-checked under
+/// directory admission before an allocation is recorded. Retired rows carry
+/// no claim. A registry that still contains overlapping paths despite this
+/// rule is handled as corrupt evidence by the delete path (preserve and
+/// refuse the move).
+///
+/// Farhelm's own trash and ready-checkout folders are not this function's
+/// job: `Supervisor::resolve_checkout_root` refuses them by name, because
+/// they stay Farhelm's after the last active row under a root is gone.
 fn fresh_root_constraint_error(
     planned_cwd: &str,
     rows: &[crate::working_copies::WorkingCopyRow],
@@ -2898,16 +2901,6 @@ fn fresh_root_constraint_error(
                  could not archive it safely. Choose a path outside it",
                 planned.display(),
                 managed.display()
-            ));
-        }
-        let archive_dir =
-            std::path::Path::new(&row.canonical_root).join(crate::working_copies::ARCHIVE_DIR_NAME);
-        if planned.starts_with(&archive_dir) {
-            return Some(format!(
-                "the planned checkout {} sits inside the reserved archive directory {}; \
-                 that name is where deleted checkouts are moved. Choose a path outside it",
-                planned.display(),
-                archive_dir.display()
             ));
         }
     }
@@ -10203,8 +10196,9 @@ impl Supervisor {
             })?;
             Some(canonical_cwd_text(&cwd, resolved)?)
         };
-        // Fresh paths already use their canonical resolved root. A configured
-        // root inside accepted trash must not allocate into a running remover.
+        // Fresh paths already use their canonical resolved root. One inside a
+        // trash folder (R-B9MTB) or inside a checkout that is not retired was
+        // refused with its destination, so for them this is only a backstop.
         self.refuse_pending_archive(&cwd, canonical_cwd.as_deref())
             .await?;
         Ok(LaunchRequest {
@@ -10230,7 +10224,9 @@ impl Supervisor {
     }
 
     /// Refuse admissions under unresolved archives and accepted trash removals,
-    /// including aliases and fresh checkouts rooted inside those trees.
+    /// including aliases. A new fresh checkout rooted in a trash folder is
+    /// refused before this (`resolve_checkout_root`). A recovered one doesn't
+    /// have its root resolved again, so only this checks it.
     ///
     /// Callers hold directory admission through this read and their session
     /// transaction. A still-present source is not evidence that it is safe to
@@ -10316,8 +10312,17 @@ impl Supervisor {
     /// canonical path. Unresolved `..` and dangling symlinks refuse: neither is
     /// evidence of a future directory at that spelling. Refuse paths the UTF-8
     /// wire cannot represent exactly. Resolution itself never creates anything.
+    ///
+    /// A path in or below one of Farhelm's trash or ready-checkout folders is
+    /// refused too (R-B9MTB): deleting a trashed checkout or replacing a ready
+    /// one removes the whole tree, so a checkout made in there would go with
+    /// it. The names are matched on the finished canonical path, so neither a
+    /// symlink nor a missing suffix hides one, and without asking the
+    /// registry, which may no longer have an active checkout under that root.
+    ///
     /// The helm has already resolved global settings and per-host overrides, so
-    /// unusable-path advice names both remedies without guessing the source.
+    /// advice about a folder to change names both remedies without guessing the
+    /// source.
     async fn resolve_checkout_root(&self, root: &str) -> anyhow::Result<String> {
         if root.len() > 4096 {
             return Err(RequestError::new(
@@ -10334,13 +10339,13 @@ impl Supervisor {
             )
             .into());
         }
+        const CHANGE_THE_FOLDER: &str = "Change this host's Checkout folder in its settings, or \
+                                         the Default checkout folder in Settings → Checkouts.";
         let unusable = |error: std::io::Error| {
             RequestError::new(
                 ErrorKind::InvalidRequest,
                 format!(
-                    "the checkout folder is not usable on this host: {error}; \
-                     change this host's Checkout folder in its settings, or the \
-                     Default checkout folder in Settings → Checkouts"
+                    "The checkout folder is not usable on this host: {error}. {CHANGE_THE_FOLDER}"
                 ),
             )
         };
@@ -10397,6 +10402,23 @@ impl Supervisor {
             return Err(RequestError::new(
                 ErrorKind::InvalidRequest,
                 "canonical checkout root exceeds the 4096-byte limit",
+            )
+            .into());
+        }
+        // Any depth counts: everything below these folders is Farhelm's to
+        // delete, not only their direct children.
+        if let Some(reserved) = Path::new(canonical)
+            .components()
+            .map(|part| part.as_os_str())
+            .find(|part| crate::working_copies::reserved_checkout_name(part))
+        {
+            return Err(RequestError::new(
+                ErrorKind::InvalidRequest,
+                format!(
+                    "The checkout folder can't be {canonical}: {} belongs to Farhelm, which \
+                     deletes its contents. {CHANGE_THE_FOLDER}",
+                    reserved.display()
+                ),
             )
             .into());
         }
@@ -10590,12 +10612,12 @@ impl Supervisor {
         use std::os::unix::fs::MetadataExt as _;
         let root_identity = (root_meta.dev(), root_meta.ino());
         // Design E's constraint, preview side: a fresh checkout may not be
-        // created equal to/inside an existing managed checkout, or inside
-        // one's reserved archive directory. Nested managed moves are
-        // exactly what last-reference archival cannot do safely, so the
-        // rule is refused here — before any reservation — and RE-CHECKED
-        // under directory admission at recording time (the two decisions
-        // are one rule; the recheck closes the preview-to-launch gap).
+        // created equal to/inside an existing managed checkout. Nested
+        // managed moves are exactly what last-reference archival cannot do
+        // safely, so the rule is refused here — before any reservation —
+        // and RE-CHECKED under directory admission at recording time (the
+        // two decisions are one rule; the recheck closes the
+        // preview-to-launch gap).
         if let Some(message) = fresh_root_constraint_error(
             planned_cwd.trim_end_matches('/'),
             &self.store.working_copy_rows().await.map_err(|e| {
@@ -36640,7 +36662,7 @@ exit 1
             .unwrap_err()
             .to_string();
         assert!(
-            message.contains("change this host's Checkout folder in its settings"),
+            message.contains("Change this host's Checkout folder in its settings"),
             "{message}"
         );
         assert!(
@@ -36709,6 +36731,239 @@ exit 1
         assert!(!first.join("root").exists());
         assert!(!second.join("root").exists());
         assert!(sup.store.working_copy_rows().await.unwrap().is_empty());
+    }
+
+    /// Every path below `dir`, for proving that a refusal left the disk as it
+    /// was. Symlinks are listed, not followed.
+    fn tree_below(dir: &Path) -> std::collections::BTreeSet<PathBuf> {
+        let mut found = std::collections::BTreeSet::new();
+        let mut pending = vec![dir.to_path_buf()];
+        while let Some(next) = pending.pop() {
+            for entry in std::fs::read_dir(next).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_dir() {
+                    pending.push(entry.path());
+                }
+                found.insert(entry.path());
+            }
+        }
+        found
+    }
+
+    /// Both ends of a GitHub launch refuse the checkout folder `configured`,
+    /// because it resolves to `canonical` in or below Farhelm's own folder
+    /// `reserved`, and neither creates anything below `disk`.
+    ///
+    /// Creation gets the binding a preview would have returned without the
+    /// refusal, so it is the folder itself that is refused, not a stale
+    /// preview. The message has to name the folder and both settings, since
+    /// that is all the user has to go on: the setting itself was accepted.
+    async fn assert_reserved_root_refused(
+        sup: &Arc<Supervisor>,
+        repo: (&str, &str),
+        configured: &Path,
+        canonical: &Path,
+        reserved: &str,
+        disk: &Path,
+    ) {
+        let before = tree_below(disk);
+        let (owner, name) = repo;
+        let preview = Supervisor::github_checkout_preview(
+            sup,
+            &format!("{owner}/{name}"),
+            None,
+            Some(configured.to_str().unwrap().into()),
+            Some(1),
+        )
+        .await
+        .expect_err("the preview is refused");
+        let mut checkout = checkout_fixture(disk);
+        checkout.repo.owner = owner.into();
+        checkout.repo.name = name.into();
+        checkout.root = configured.to_str().unwrap().into();
+        checkout.preview.canonical_root = canonical.to_str().unwrap().into();
+        checkout.preview.basename = format!("{name}-1");
+        checkout.preview.cwd = format!("{}/{name}-1", canonical.display());
+        let create = sup
+            .validate_destination(&checkout, None)
+            .await
+            .err()
+            .expect("the creation is refused");
+        for error in [preview, create] {
+            let refusal = error.downcast_ref::<RequestError>().unwrap();
+            assert_eq!(refusal.kind, ErrorKind::InvalidRequest, "{error}");
+            let message = error.to_string();
+            for part in [
+                canonical.to_str().unwrap(),
+                &format!("{reserved} belongs to Farhelm"),
+                "Change this host's Checkout folder in its settings",
+                "Default checkout folder in Settings → Checkouts",
+            ] {
+                assert!(message.contains(part), "{part:?} missing from {message}");
+            }
+        }
+        assert_eq!(tree_below(disk), before, "a refusal creates nothing");
+    }
+
+    /// A checkout folder set inside a trashed checkout stays refused once no
+    /// active checkout is left under the outer folder. Farhelm used to look
+    /// only at active checkouts there, so checkouts made and later deleted in
+    /// such a folder were stored inside the older one, and permanently
+    /// deleting that one took the newer ones along.
+    #[farhelm_testtrace::test]
+    async fn a_checkout_folder_inside_a_trashed_checkout_is_refused_with_only_retired_rows() {
+        use crate::working_copies as wc;
+        let state = StateDir::new();
+        let home = tempfile::tempdir().unwrap();
+        let disk = home.path().canonicalize().unwrap();
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .unwrap();
+        let archived = {
+            let conn = sup.store.conn.lock();
+            let id = uuid::Uuid::new_v4().to_string();
+            wc::record_planned(
+                &conn,
+                &wc::PlannedWorkingCopy {
+                    id: id.clone(),
+                    canonical_root: disk.to_str().unwrap().into(),
+                    repo_owner: "acme".into(),
+                    repo_name: "bar".into(),
+                    original_basename: "bar-1".into(),
+                    origin_session_id: "ended".into(),
+                    root_identity: None,
+                    preparation_snapshot: None,
+                },
+            )
+            .unwrap();
+            wc::allocate(&conn, &id, None).unwrap();
+            let wc::ArchiveOutcome::Archived { destination } =
+                wc::archive_move(&conn, &id).unwrap()
+            else {
+                panic!("the fixture's checkout reaches the trash");
+            };
+            wc::retire(&conn, &id).unwrap();
+            disk.join(wc::ARCHIVE_DIR_NAME).join(destination)
+        };
+        assert!(archived.is_dir());
+        let rows = sup.store.working_copy_rows().await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].allocation_state, wc::AllocationState::Retired);
+
+        assert_reserved_root_refused(
+            &sup,
+            ("acme", "bar"),
+            &archived,
+            &archived,
+            wc::ARCHIVE_DIR_NAME,
+            &disk,
+        )
+        .await;
+    }
+
+    /// Farhelm deletes whole trees in its trash and among its ready
+    /// checkouts, so no spelling may put a checkout folder there: the folder
+    /// itself, any depth below it, a last part that does not exist yet, a
+    /// symlink, the older trash name, or another case, which names the same
+    /// folder on a Mac's usual disk. The registry is empty throughout, so the
+    /// names alone decide.
+    #[farhelm_testtrace::test]
+    async fn checkout_folders_in_or_below_farhelms_own_folders_are_refused_however_they_are_reached()
+     {
+        use crate::working_copies::{ARCHIVE_DIR_NAME, LEGACY_ARCHIVE_DIR_NAME, SPARE_DIR_NAME};
+        let state = StateDir::new();
+        let home = tempfile::tempdir().unwrap();
+        let disk = home.path().canonicalize().unwrap();
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .unwrap();
+        let trash = disk.join("a").join(ARCHIVE_DIR_NAME);
+        let deep = trash.join("bar-1").join("src/nested");
+        let legacy = disk.join("b").join(LEGACY_ARCHIVE_DIR_NAME);
+        let other_case = disk.join("c").join(".Farhelm-Trash");
+        for dir in [&deep, &legacy, &other_case] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let link = disk.join("link");
+        std::os::unix::fs::symlink(&deep, &link).unwrap();
+        assert_eq!(link.canonicalize().unwrap(), deep);
+        assert!(sup.store.working_copy_rows().await.unwrap().is_empty());
+
+        for (configured, canonical, reserved) in [
+            (trash.clone(), trash.clone(), ARCHIVE_DIR_NAME),
+            (deep.clone(), deep.clone(), ARCHIVE_DIR_NAME),
+            (deep.join("new"), deep.join("new"), ARCHIVE_DIR_NAME),
+            (link.clone(), deep.clone(), ARCHIVE_DIR_NAME),
+            (link.join("new"), deep.join("new"), ARCHIVE_DIR_NAME),
+            (legacy.clone(), legacy.clone(), LEGACY_ARCHIVE_DIR_NAME),
+            (
+                legacy.join("bar-1"),
+                legacy.join("bar-1"),
+                LEGACY_ARCHIVE_DIR_NAME,
+            ),
+            (
+                disk.join(SPARE_DIR_NAME),
+                disk.join(SPARE_DIR_NAME),
+                SPARE_DIR_NAME,
+            ),
+            (other_case.clone(), other_case.clone(), ".Farhelm-Trash"),
+            // None of this folder exists yet, its reserved part included.
+            (
+                disk.join("d/.FARHELM-TRASH/bar-1"),
+                disk.join("d/.FARHELM-TRASH/bar-1"),
+                ".FARHELM-TRASH",
+            ),
+        ] {
+            assert_reserved_root_refused(
+                &sup,
+                ("acme", "bar"),
+                &configured,
+                &canonical,
+                reserved,
+                &disk,
+            )
+            .await;
+        }
+    }
+
+    /// Only the folders themselves are Farhelm's. An ordinary checkout folder
+    /// gets a trash folder as soon as a checkout in it is deleted, so
+    /// refusing a folder for containing one would break it for good; and a
+    /// name that merely looks like a reserved one is the user's own.
+    #[farhelm_testtrace::test]
+    async fn a_checkout_folder_that_contains_a_trash_folder_is_accepted() {
+        let state = StateDir::new();
+        let home = tempfile::tempdir().unwrap();
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .unwrap();
+        for name in ["work", ".farhelm-trash-notes"] {
+            let root = home.path().join(name);
+            for reserved in [
+                crate::working_copies::ARCHIVE_DIR_NAME,
+                crate::working_copies::LEGACY_ARCHIVE_DIR_NAME,
+                crate::working_copies::SPARE_DIR_NAME,
+            ] {
+                std::fs::create_dir_all(root.join(reserved)).unwrap();
+            }
+            let checkout = checkout_fixture(&root);
+            let preview = Supervisor::github_checkout_preview(
+                &sup,
+                "acme/bar",
+                None,
+                Some(checkout.root.clone()),
+                Some(1),
+            )
+            .await
+            .unwrap();
+            assert_eq!(preview.cwd, checkout.preview.cwd);
+            assert!(
+                sup.validate_destination(&checkout, None)
+                    .await
+                    .unwrap()
+                    .is_fresh()
+            );
+        }
     }
 
     /// The binding cannot choose a different name than the requested intent,

@@ -23,6 +23,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   nothing. That `/clear` discards at once and without a confirmation (2026-12-11) stays. Source: triage outcome
   `trailing-enter-clear-acts-on-unseen-reconnect.md` ("Ignore stray input everywhere"), plan
   `chat-answers-match-the-screen`.
+- 2026-12-24 (R-B9MTB): the maintainer decided that Farhelm refuses a checkout folder inside its own hidden folders, the
+  trash and the ready checkouts. Before, a folder in the trash was refused only while its root had an active checkout or
+  that folder was already being removed, so permanently deleting an old checkout, or cleaning up a ready one, could take
+  newer checkouts along. The refusal is the whole fix: checkouts that already sit in such a folder get no further
+  protection. Source: triage outcomes `trash-delete-destroys-nested-archives.md` and
+  `spare-cleanup-destroys-nested-checkouts.md` ("Close them all"), plan `deletes-spare-what-you-use`.
 - 2026-12-24 (R-N40W8, R-6V6DF): the maintainer decided that a waiting permission request takes no answer for a moment
   whenever the message box empties, by key or by click, while typing goes on. A second quick Enter after sending a
   message used to approve the request the message was about. It adds one more start to the guard the maintainer chose on

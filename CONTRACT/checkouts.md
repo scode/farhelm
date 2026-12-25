@@ -74,8 +74,9 @@ checkouts-trash part.
   command, never per-host command overrides.
 - R-1NYXP: A missing checkout root and its parents are created on the target host at the first checkout with the
   ordinary umask; configuration and preview create nothing.
-- R-B9MTB: Root paths: symlink ancestors resolve canonically; unresolved `..` in a missing suffix, dangling symlinks and
-  a resolution changed since preview are refused; `~` expands on the host.
+- R-B9MTB: Root paths: symlink ancestors resolve canonically; unresolved `..` in a missing suffix, dangling symlinks, a
+  path in or below one of Farhelm's trash or ready-checkout folders and a resolution changed since preview are refused;
+  `~` expands on the host.
 - R-6ZYVA: Clearing a per-host override restores inheritance; an empty post-clone override explicitly disables the
   inherited command.
 - R-M0BRM: Checkout configuration changes affect new attempts only, not an already accepted attempt or its retries.
@@ -439,7 +440,20 @@ Existing symlink ancestors resolve to their canonical directory, while an unreso
 dangling symlinks are refused. A root whose resolution changed since preview is refused. `~` expands on the target host,
 using the supervisor's captured home.
 
+A root whose resolved path is, or lies below, a folder named `.farhelm-trash`, `farhelm-archived-working-copies` or
+`.farhelm-spares`, whatever the case of its letters, is refused too. An ordinary root that contains such a folder is
+not. The setting itself is still accepted, since only the host can resolve it, so the refusal comes at the preview.
+
+Accepted gap: the refusal covers new checkouts only. One that an earlier Farhelm already made in such a folder gets no
+further protection, so permanently deleting the trashed checkout around it, or cleaning up the ready checkout around it,
+can still delete it too.
+
+Why: Farhelm deletes those folders' contents, so a checkout made there would be deleted with them.
+
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::a_checkout_folder_inside_a_trashed_checkout_is_refused_with_only_retired_rows,
+test:crates/farhelm-supervisor/src/service/core.rs::a_checkout_folder_that_contains_a_trash_folder_is_accepted,
+test:crates/farhelm-supervisor/src/service/core.rs::checkout_folders_in_or_below_farhelms_own_folders_are_refused_however_they_are_reached,
 test:crates/farhelm-supervisor/src/service/core.rs::missing_checkout_roots_are_empty_until_create_and_resolve_symlink_ancestors,
 test:crates/farhelm-supervisor/src/service/core.rs::missing_checkout_roots_refuse_ambiguous_paths_reserved_names_and_changed_binding,
 test:crates/farhelm-supervisor/src/service/core.rs::tilde_expansion_covers_every_form

@@ -984,12 +984,21 @@ mod tests {
     }
 
     /// Exercise real launch admission rather than its private predicate. A
-    /// different preflight failure cannot stand in for the trash safety fence.
+    /// different preflight failure cannot stand in for the trash safety fence,
+    /// which is not the same for both kinds: an existing directory is refused
+    /// because its removal was accepted, while a fresh checkout is refused
+    /// earlier, because `resolve_checkout_root` allows no checkout folder in
+    /// the trash.
     async fn create_refused(
         sup: &Arc<Supervisor>,
         cwd: &str,
         checkout: Option<farhelm_proto::ResolvedGithubCheckout>,
     ) {
+        let fence = if checkout.is_some() {
+            "belongs to Farhelm"
+        } else {
+            "being removed from the trash"
+        };
         let refusal = sup
             .create_session(
                 CreateInputs {
@@ -1008,7 +1017,8 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(format!("{refusal:#}").contains("being removed from the trash"));
+        let refusal = format!("{refusal:#}");
+        assert!(refusal.contains(fence), "{refusal}");
         assert!(sup.store.load_all().await.unwrap().is_empty());
     }
 
