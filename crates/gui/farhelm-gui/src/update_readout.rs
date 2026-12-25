@@ -121,8 +121,8 @@ impl InlineStatus {
 /// Hide only the exact outcome dismissed or expired in this component.
 ///
 /// An installed update owns the up-to-date answer, but not active progress or a
-/// failed check. Restart failures remain hover-only. Reinstall warnings and build
-/// skew have their existing independent presentation and do not alter this choice.
+/// failed check. Restart failures remain hover-only. Reinstall warnings have their
+/// existing independent presentation and do not alter this choice.
 pub fn inline_status(
     activity: &Activity,
     update_ready: bool,
@@ -258,52 +258,22 @@ pub fn readout_marks(readout: &Readout) -> Vec<ReadoutMark> {
     marks
 }
 
-/// The idle hover promises update behavior only where an updater actually runs.
+/// The hover of an app that updates itself while nothing is happening.
 ///
-/// Development stamps keep their own wording even if a caller supplies an
-/// updater: those builds are not releases, and the installed-app activation
-/// gate never starts an updater for them.
-pub fn idle_tooltip(running: &str, has_updater: bool) -> String {
+/// It promises update behavior, so only an updater's readout may use it. A
+/// window without an updater says what its build is through the sidebar's
+/// `version_help`. Development stamps keep their own wording here too: those
+/// builds are not releases, and the installed-app activation gate never starts
+/// an updater for them.
+pub fn idle_tooltip(running: &str) -> String {
     if farhelm_proto::is_development_build(running) {
         "This is a development build of Farhelm, not a release.".to_owned()
-    } else if has_updater {
+    } else {
         let running = escaped_or_placeholder(running);
         format!(
             "Farhelm {running}. When a newer version is ready, this highlights so you can restart to update."
         )
-    } else {
-        let running = escaped_or_placeholder(running);
-        format!("This is Farhelm {running}.")
     }
-}
-
-/// Choose the hover from the window's build, the helm's stamp and updater readout.
-///
-/// The readout is the updater's existing pure presentation of its state, not a
-/// second update state machine. A mismatch names both builds because the bar
-/// shows the helm's version then; otherwise an active updater owns its activity
-/// wording. No reported stamp means no mismatch is known. Peer build text goes
-/// through the same display boundary as the visible version number.
-pub fn version_tooltip(running: &str, reported: Option<&str>, updater: Option<&Readout>) -> String {
-    if let Some(reported) = reported.filter(|reported| *reported != running) {
-        let helm = escaped_or_placeholder(reported);
-        if farhelm_proto::is_development_build(running) {
-            return format!(
-                "The helm is running Farhelm {helm}, while this window is a development build."
-            );
-        }
-        let window = escaped_or_placeholder(running);
-        return format!(
-            "The helm is running Farhelm {helm}, while this window is Farhelm {window}."
-        );
-    }
-    if farhelm_proto::is_development_build(running) {
-        return idle_tooltip(running, false);
-    }
-    updater.map_or_else(
-        || idle_tooltip(running, false),
-        |state| state.tooltip.clone(),
-    )
 }
 
 /// Lead with the recovery required after an upgrade-floor refusal while
@@ -445,76 +415,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    /// An uninstalled desktop build has no update control to promise.
-    /// Release candidates and dev releases still identify their real version;
-    /// only the shared development-build rule replaces it with non-release text.
-    #[test]
-    fn a_window_without_an_updater_names_its_build_without_update_advice() {
-        for release in ["1.2.3", "1.2.3-rc.1", "1.2.3-dev.1"] {
-            assert_eq!(
-                version_tooltip(release, None, None),
-                format!("This is Farhelm {release}.")
-            );
-            assert_eq!(
-                version_tooltip(release, Some(release), None),
-                format!("This is Farhelm {release}.")
-            );
-        }
-        for development in ["0.0.0-unreleased", "0.0.0-dev.1+build"] {
-            assert_eq!(
-                version_tooltip(development, None, None),
-                "This is a development build of Farhelm, not a release."
-            );
-        }
-    }
-
-    /// When the bar displays a different helm build, its hover must explain
-    /// both identities instead of describing that number as the window's.
-    /// Development windows must not claim that their stamp names a release.
-    #[test]
-    fn a_build_mismatch_names_the_helm_and_the_window() {
-        assert_eq!(
-            version_tooltip("1.2.3", Some("1.2.4"), None),
-            "The helm is running Farhelm 1.2.4, while this window is Farhelm 1.2.3."
-        );
-        assert_eq!(
-            version_tooltip("0.0.0-unreleased", Some("1.2.4"), None),
-            "The helm is running Farhelm 1.2.4, while this window is a development build."
-        );
-        assert_eq!(
-            version_tooltip("1.2.3", Some("1.2.4\u{202e}"), None),
-            "The helm is running Farhelm 1.2.4<U+202E>, while this window is Farhelm 1.2.3."
-        );
-    }
-
-    /// The existing updater owns activity words; the selector must preserve
-    /// them for a matching release window and explain a mismatch instead when
-    /// one is reported. This keeps the two app-bar renderings on the same text.
-    #[test]
-    fn an_updater_readout_supplies_the_release_windows_hover() {
-        let state = Readout {
-            update_ready: false,
-            needs_reinstall: false,
-            withdrawn: false,
-            tooltip: idle_tooltip("1.2.3", true),
-            activity: Activity::Idle,
-            notice_id: 0,
-            user_update_ready: false,
-        };
-        assert_eq!(
-            version_tooltip("1.2.3", None, Some(&state)),
-            "Farhelm 1.2.3. When a newer version is ready, this highlights so you can restart to update."
-        );
-        assert_eq!(
-            version_tooltip("1.2.3", Some("1.2.3"), Some(&state)),
-            state.tooltip
-        );
-        assert_eq!(
-            version_tooltip("1.2.3", Some("1.2.4"), Some(&state)),
-            "The helm is running Farhelm 1.2.4, while this window is Farhelm 1.2.3."
-        );
     }
 
     /// Spec: either a withdrawal or reinstall notice leads with one warning
@@ -756,18 +656,31 @@ mod tests {
         }
     }
 
-    /// A build stamp in the readout's words may be a peer's (the helm's), so it is escaped and never shown raw or as
-    /// nothing, by the same rule as every other peer value the desktop app shows. Specified: an invisible or
+    /// Spec: the idle hover of an app that updates itself names the running release and says what happens when a newer
+    /// version is ready, and a build stamp in it is escaped and never shown raw or as nothing: an invisible or
     /// direction-changing character is written in `<U+XXXX>` notation, an empty stamp reads "(empty)" and a
-    /// whitespace-only one names its length.
+    /// whitespace-only one names its length. A development build is called one, with no promise of updates.
+    ///
+    /// Why: these are the words the updater shows while nothing is happening, and a stamp that can reorder or hide text
+    /// would make them say something else.
     #[test]
-    fn a_build_stamp_is_escaped_and_never_shown_as_nothing() {
-        assert_eq!(escaped_or_placeholder("1.2.3"), "1.2.3");
-        assert_eq!(escaped_or_placeholder("1.2\u{202E}3"), "1.2<U+202E>3");
-        assert_eq!(escaped_or_placeholder(""), "(empty)");
+    fn the_idle_hover_escapes_the_build_and_explains_updates() {
+        for (running, shown) in [
+            ("1.2.3", "1.2.3"),
+            ("1.2\u{202E}3", "1.2<U+202E>3"),
+            ("", "(empty)"),
+            ("  ", "(whitespace only: 2 characters)"),
+        ] {
+            assert_eq!(
+                idle_tooltip(running),
+                format!(
+                    "Farhelm {shown}. When a newer version is ready, this highlights so you can restart to update."
+                )
+            );
+        }
         assert_eq!(
-            escaped_or_placeholder("  "),
-            "(whitespace only: 2 characters)"
+            idle_tooltip("0.0.0-unreleased"),
+            "This is a development build of Farhelm, not a release."
         );
     }
 }

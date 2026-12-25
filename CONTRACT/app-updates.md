@@ -436,7 +436,7 @@ its mark and the same check action. A build from main is an example of where no 
 enforced_by: test:crates/gui/farhelm-gui/src/update_readout/view/tests.rs::the_idle_version_is_a_named_check_button,
 test:crates/gui/farhelm-gui/src/update_readout/view/tests.rs::hover_and_keyboard_focus_brighten_the_version_and_turn_the_glyph,
 test:crates/gui/farhelm-gui/src/update_readout/view/tests.rs::a_reinstall_warning_keeps_the_check_and_its_mark,
-test:crates/gui/farhelm-gui/src/update_readout.rs::a_window_without_an_updater_names_its_build_without_update_advice
+test:crates/gui/farhelm-gui/src/sidebar/tests.rs::the_header_shows_the_wordmark_and_the_build_with_its_hover_help
 
 ### R-A2W40: Checking on demand
 

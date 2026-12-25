@@ -409,7 +409,7 @@ pub(super) fn version_readout_tooltip(
             let readout = Readout {
                 needs_reinstall: true,
                 tooltip: update_readout::upgrade_floor_reinstall_tooltip(
-                    &update_readout::idle_tooltip(farhelm_proto::BUILD_VERSION, true),
+                    &update_readout::idle_tooltip(farhelm_proto::BUILD_VERSION),
                 ),
                 ..golden_readout(Activity::Idle, false)
             };

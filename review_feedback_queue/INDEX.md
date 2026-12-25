@@ -2142,10 +2142,6 @@ consequences.
   window (`desktop/licenses.rs:243`) has no tab stop or scroll keys, so a keyboard user sees about 35 of its 16,600
   lines (`R-W4PPP`, `R-A06TZ`, `R-KNSJK`).
 
-- [`version-hover-tests-check-unused-function.md`](version-hover-tests-check-unused-function.md) — Test gap: the tests
-  cited for `R-VA304`, `R-WE2S2` and `R-VCW6N` exercise `version_tooltip` (`update_readout.rs:287`), which only tests
-  call, so a wrong shipped hover would pass.
-
 - [`linux-title-bar-missing-from-spec.md`](linux-title-bar-missing-from-spec.md) — Spec text: no rule describes the
   title bar the Linux window draws for itself (`desktop/linux_title_bar.rs`), and `R-ZF97Y` read literally forbids its
   drag and zoom; only a migration record has the decision.

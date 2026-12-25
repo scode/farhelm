@@ -76547,3 +76547,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `mrmqnmxqours`, bookmark
   `plan/tests-installer-and-app/03-uninstall-ownership-tests`,
   [#6504](https://github.com/scode/farhelm/pull/6504/changes).
+
+## version-hover-tests-check-unused-function.md
+
+- Outcome: `fix code`
+- Assessment: Nothing is wrong for users today. The tests meant to guard what you read when you hover Farhelm's version
+  number check a leftover from the old app instead. A wrong text for a release candidate, or one that promises updates
+  where none run, could ship unnoticed. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. A
+  search finds version_tooltip (update_readout.rs:287) used only by its own file's tests. The app uses version_help
+  (sidebar/header.rs:136) and the updater's readout through idle_tooltip, as R-YCZ4C says. R-VA304 and R-WE2S2 cite
+  a_window_without_an_updater_names_its_build_without_update_advice, and R-VCW6N cites
+  an_updater_readout_supplies_the_release_windows_hover; both go through the unused function, though the latter still
+  pins idle_tooltip's words. The mismatch test describes a state R-43VDK rules out. sidebar/tests.rs:207-212 checks
+  version_help for one development and one release version. Bucket: `other`. other is right: no product fault.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Delete the unused function and its mismatch test, point the remaining cases at the functions the
+  app uses, and correct the three citations. About 90 lines, tests included.
+- Execution: Fixed as decided. Change `kwtwpxptyukm`, bookmark `plan/tests-installer-and-app/04-version-hover`,
+  [#6505](https://github.com/scode/farhelm/pull/6505/changes).

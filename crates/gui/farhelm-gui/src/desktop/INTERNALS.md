@@ -247,7 +247,7 @@ enforced_by: review
 ### R-WE2S2: Hover for a development or plain window
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/update_readout.rs::a_window_without_an_updater_names_its_build_without_update_advice,
+test:crates/gui/farhelm-gui/src/sidebar/tests.rs::a_window_without_an_updater_names_its_build_without_update_advice,
 review
 
 ### R-5B3R0: The check button's hover order
@@ -256,8 +256,8 @@ enforced_by: review
 
 ### R-VCW6N: The idle installed hover
 
-enforced_by: test:crates/gui/farhelm-gui/src/update_readout.rs::an_updater_readout_supplies_the_release_windows_hover,
-review
+enforced_by: test:crates/gui/farhelm-gui/src/update_readout.rs::the_idle_hover_escapes_the_build_and_explains_updates,
+test:crates/farhelm-desktop/src/updater.rs::the_readout_is_red_exactly_when_a_newer_version_is_installed, review
 
 ### R-9C6M7: The update menu's What's new opens like Documentation
 
