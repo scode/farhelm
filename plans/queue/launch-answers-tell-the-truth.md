@@ -909,119 +909,243 @@ Checklist:
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim 2b7271).
+### 2026-12-25: answer to a blocked question
 
-### In short
+The question, as the executor put it:
 
-This plan makes a launch use the model and template you chose last, and makes the session launcher truthful when a
-launch fails, is dropped or may still start. It fixes twelve problems. Eleven are built, tested and code-reviewed, in
-ten draft pull requests. Two things need an answer before the plan can finish:
+> Blocked on 2026-12-25 (claim 2b7271).
+>
+> ### In short
+>
+> This plan makes a launch use the model and template you chose last, and makes the session launcher truthful when a
+> launch fails, is dropped or may still start. It fixes twelve problems. Eleven are built, tested and code-reviewed, in
+> ten draft pull requests. Two things need an answer before the plan can finish:
+>
+> 1. One fix came out larger than the limit you set for it.
+> 2. The review of the text users see in the app has to run on Gemini 4 Neon through Antigravity, and the repository's
+>    rules allow no other model. Antigravity is signed out on the machine this plan runs on.
+>
+> ### Question 1: may the fix for "Start guarded session instead" be up to about 150 lines instead of about 100?
+>
+> **The problem.** You launch a session in YOLO mode, where the agent runs commands without asking, into a new checkout.
+> Farhelm asks first, and names the checkout folder, for example `bar-1`. You answer "Start guarded session instead", so
+> that the agent asks before it runs commands. Farhelm then looks the folder up again. If another session took `bar-1`
+> meanwhile, your session starts in `bar-2`, a folder you were never shown. It is a fresh checkout of the same
+> repository, so no work is lost, but the session isn't where you agreed to have it. The YOLO answer to the same
+> question already refuses in that case.
+>
+> **What you decided.** In triage you chose to fix this in code: if the new lookup names another folder, nothing
+> launches, and the launcher says that the checkout folder changed. The entry says to stop and ask if the fix goes over
+> about 100 lines of code, tests and docs.
+>
+> There is one exception, which is an existing product rule (R-JKVMN) and part of this plan. When the host is asleep,
+> the launcher already says that the folder is picked when the host is ready, so the folder isn't settled yet. If your
+> answer then wakes the host, the session may start in another folder. The YOLO answer works the same way.
+>
+> **What happened.** The fix works, and its tests pass. It is 134 changed lines: 51 of code and 83 of tests. The code is
+> small because the check already exists for the YOLO answer; the guarded answer now goes through it too. The tests take
+> the room. The first version had 179 lines; I cut it by sharing the test setup with the YOLO answer, and cutting more
+> means dropping cases. The plan asks for a test of each:
+>
+> - The new lookup names another folder: nothing launches. The same folder: the session launches once.
+> - The host was suspended while the question was open: nothing is woken or launched.
+> - The exception above: the answer wakes the host, and another folder is allowed. If the host had connected by itself
+>   before the answer, another folder is refused again.
+>
+> The fix isn't in a pull request yet, and its own code review is still to be done.
+>
+> The options:
+>
+> 1. **Allow about 150 lines for this fix** (recommended). You get the behavior described above, with every case tested.
+>    The extra lines are tests, and nothing gets more complicated. 150 leaves a little room for what the code review
+>    finds. If that isn't enough, the plan stops again rather than going over.
+> 2. **Keep the limit and drop some tests.** Without the tests about a suspended or connected host, the fix should come
+>    in near 100 lines, though the code review could push it over again. The behavior is the same, but nothing would
+>    notice if a later change broke those cases.
+> 3. **Leave the problem as it is.** The guarded answer can then still start a session in a folder you weren't shown. It
+>    is rare, since another session has to take the folder while the question is open. The finding goes back to the
+>    review queue.
+>
+> ### Question 2: how should the text in the app get its review?
+>
+> The options:
+>
+> 1. **The landing monitor runs the review on its own machine and sends the findings back as the answer** (recommended).
+>    The executor that takes the plan next then applies them. The monitor did this for earlier plans, because it is
+>    signed in there. The range is `602e456ea193..53bc2f422b28`. Nobody has to sign in, and nothing is waived. If the
+>    monitor's machine is no longer signed in, options 2 and 3 are left. The fix in question 1 reuses the message that
+>    the YOLO answer already shows, so the review can run before that fix is in.
+> 2. **Sign in to Antigravity on the machine that ran this plan, and send the plan back.** Start `agy` there without
+>    arguments and follow the sign-in. Any executor can pick the plan up again, so if you run them on several machines,
+>    each needs the sign-in. This takes your time now, but later plans that change text in the app won't stop for this
+>    reason while the sign-in lasts.
+> 3. **Judge the messages below yourself, and waive the review for this plan.** This is the quickest, but the text then
+>    skips the check you require for all text in the app. The risk is mostly clumsy wording, which a later change can
+>    fix. But some messages say whether a session may still start, and a misleading one could lead you to launch twice.
+>    Name any change you want in your answer.
+>
+> The new messages, all in the session launcher unless it says otherwise:
+>
+> - While the model list loads and a picked template or a typed model is waiting for it: "Not launched. Wait for the
+>   model list to load before launching", "Restart error. Wait for the model list to load before restarting" and "Wait
+>   for the model list to load before saving a template".
+> - Under the model field: "Models are still loading." and "Couldn't look up this model because the model list didn't
+>   load. Retry, or enter a full model ID."
+> - When typed text names no single model: "Not launched. Choose a model before launching". "Restart with" already said
+>   the same about restarting.
+> - When you change the form while something waits: "Template not applied, because you changed the setup.", "Launch
+>   canceled, because you changed the setup. Launch again when you're ready." and, when both happen, "Template not
+>   applied and launch canceled, because you changed the setup. Launch again when you're ready."
+> - When a checkout folder could not be prepared: "Not launched. The checkout folder isn't ready. See the error by
+>   Folder, then change the name or choose the repository again." The setup summary then says "(folder unavailable)"
+>   after the repository.
+> - When a launch that waited for its folder was dropped: "Not launched. Farhelm had to look up the checkout folder
+>   again because the host connection, name or checkout settings changed. Check the folder and launch again."
+> - When the answer to a launch was lost, followed by the cause: "the session may still start; check the session list
+>   before launching again: the host gave no usable answer to the launch".
+> - When the host was changed meanwhile: "The host changed before it confirmed the previous launch, so that session may
+>   still start." Before: "The previous launch timed out before the host changed, so it may still start."
+> - In the notifications: "The host didn't confirm that the session started, so it may still come up. Open the session
+>   launcher to see the details — your settings are still there." Before, the first sentence was "Starting the session
+>   timed out, so it may still come up."
+> - In the notifications, after "Replace with": "The new session started, but the old one may still be there. Open the
+>   session launcher to see the details."
+>
+> ### Where the work stands
+>
+> - #6322: a model typed in the launcher is used when you press Launch or leave the field.
+> - #6323: Launch and Save as template wait for a template that hasn't been applied yet.
+> - #6324: a change you make while a template waits drops the template, and the launcher says so.
+> - #6336: Launch only counts on a form that already shows the last template.
+> - #6368: the launcher says when a session started or may still start.
+> - #6369: a checkout folder that couldn't be prepared no longer tells you to wait.
+> - #6370: a launch dropped while it waited for its folder always says why.
+> - #6371: pressing Launch twice during that wait starts one session and opens it.
+> - #6391: "Restart with" clears the message about an interrupted agent at once, as "Restart" already did.
+> - #6392: if a failed launch is still waiting in the New form, a quick launch shortcut reopens that form.
+>
+> What remains after your answer: add the fix from question 1 and have it reviewed, apply the findings of the text
+> review to the pull requests that hold the messages, check the whole stack once more, and deliver the report. The fix
+> is kept in the plan's record (`plan/launch-answers-tell-the-truth`).
 
-1. One fix came out larger than the limit you set for it.
-2. The review of the text users see in the app has to run on Gemini 4 Neon through Antigravity, and the repository's
-   rules allow no other model. Antigravity is signed out on the machine this plan runs on.
+The maintainer's answer:
 
-### Question 1: may the fix for "Start guarded session instead" be up to about 150 lines instead of about 100?
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-**The problem.** You launch a session in YOLO mode, where the agent runs commands without asking, into a new checkout.
-Farhelm asks first, and names the checkout folder, for example `bar-1`. You answer "Start guarded session instead", so
-that the agent asks before it runs commands. Farhelm then looks the folder up again. If another session took `bar-1`
-meanwhile, your session starts in `bar-2`, a folder you were never shown. It is a fresh checkout of the same repository,
-so no work is lost, but the session isn't where you agreed to have it. The YOLO answer to the same question already
-refuses in that case.
+**Question 2: option 1. The wording review is done, so nobody has to sign in for this plan, and nothing is waived.** The
+landing monitor's machine is signed in to Antigravity. The monitor ran the review there as
+`.agents/user-facing-text-review.md` requires: on `gemini-4-neon` at `high` effort, over the whole stack as pushed
+(`602e456ea193..53bc2f422b28`, #6322, #6323, #6324, #6336, #6368–#6371, #6391 and #6392). Its findings follow in full.
+Treat them like the findings of a review you ran yourself: take what is right, keep the meaning, and say in the report
+which ones you took and who ran the review.
 
-**What you decided.** In triage you chose to fix this in code: if the new lookup names another folder, nothing launches,
-and the launcher says that the checkout folder changed. The entry says to stop and ask if the fix goes over about 100
-lines of code, tests and docs.
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- **Question 1: option 1. The fix for "Start guarded session instead" may be up to about 150 lines** of code, tests and
+  docs together. The behavior is the one you describe: if the new lookup names another folder, nothing launches and the
+  launcher says that the checkout folder changed; and when the answer itself wakes a sleeping host, another folder is
+  allowed, as for the YOLO answer. Keep every test case you list. If the code review pushes it over 150 only because of
+  tests, go up to about 180 and say so in the report. Block again only if the fix needs a different design.
+- The first finding: a caller adds the cause after the message, so check the composed text in a test for the ordinary
+  launch, for a failed new environment, and for each other place that shows this error. No text may lose the cause, end
+  up with two periods, or start a sentence in lowercase.
+- The second finding drops "your settings are still there". Take it. The button's help still says that the launcher
+  reopens with the settings, where that is the case.
+- Where a rule, a test, a changelog draft or a reference picture quotes a sentence you change, change it too. The rules'
+  meaning stays as it is.
+- Then add the fix from question 1 with its code review, rerun the tests that quote the messages, and finish as you
+  planned.
 
-There is one exception, which is an existing product rule (R-JKVMN) and part of this plan. When the host is asleep, the
-launcher already says that the folder is picked when the host is ready, so the folder isn't settled yet. If your answer
-then wakes the host, the session may start in another folder. The YOLO answer works the same way.
+### Findings
 
-**What happened.** The fix works, and its tests pass. It is 134 changed lines: 51 of code and 83 of tests. The code is
-small because the check already exists for the YOLO answer; the guarded answer now goes through it too. The tests take
-the room. The first version had 179 lines; I cut it by sharing the test setup with the YOLO answer, and cutting more
-means dropping cases. The plan asks for a test of each:
+1.
 
-- The new lookup names another folder: nothing launches. The same folder: the session launches once.
-- The host was suspended while the question was open: nothing is woken or launched.
-- The exception above: the answer wakes the host, and another folder is allowed. If the host had connected by itself
-  before the answer, another folder is refused again.
+- **Location**: `crates/farhelm-helm/src/sessions.rs:1815` and `crates/farhelm-helm/src/sessions.rs:2219` — Session
+  launcher refusal alert (standalone after an ordinary create loses its host answer; after `"Not launched. "` on a
+  failed new-environment launch)
+- **Before**:
+  - `sessions.rs:1815`: `"the session may still start; check the session list before launching again"`
+  - `sessions.rs:2219`: `"the host gave no usable answer to the launch"`
+  - Composed via `{e:#}` on an ordinary create:
+    `"the session may still start; check the session list before launching again: the host gave no usable answer to the launch: {transport_error}"`
+  - Composed on a failed environment launch:
+    `"Not launched. the host gave no usable answer to the launch: {transport_error}"`
+- **After**:
+  - Ordinary create alert:
+    `"The session may still start. Check the session list before launching again. The host didn't confirm the launch: {transport_error}"`
+    (avoid adding a second `: ` layer between the advice and the transport cause)
+  - `CreateUnanswered` (`sessions.rs:2219`): `"The host didn't confirm the launch"` (composing as
+    `"Not launched. The host didn't confirm the launch: {transport_error}"`)
+- **Why**: Composed-string hygiene and AI phrasing — the standalone alert starts lowercase (`"the session..."`), chains
+  clauses with a semicolon, stacks double colons
+  (`...before launching again: the host gave no usable answer to the launch: ...`) with the first colon dangling
+  awkwardly off `"before launching again"`, and puts a lowercase `"the"` right after `"Not launched. "` on environment
+  launches.
 
-The fix isn't in a pull request yet, and its own code review is still to be done.
+2.
 
-The options:
+- **Location**: `crates/gui/farhelm-gui/src/notices.rs:92-93` — Window notice banner (`Notice::LaunchMayStillStart`,
+  shown when the user moved on from a launch or restart whose host answer timed out or was lost)
+- **Before**:
+  `"The host didn't confirm that the session started, so it may still come up. Open the session launcher to see the details — your settings are still there."`
+- **After**:
+  `"The host didn't confirm that the session started, so it may still come up. Check the session list before trying again, or open the session launcher to see the details."`
+- **Why**: Preserving real safety / double-launch risk — unlike its sibling `Notice::EnvironmentLaunchUnknown`
+  (`"Check Hosts before trying again..."`) and the launcher's own alert, this notice never warns the user to check the
+  session list first, and ending with `"— your settings are still there"` invites reopening the launcher and launching a
+  second session (`"trying again"` also stays accurate for Restart with and Replace with, which share this notice).
 
-1. **Allow about 150 lines for this fix** (recommended). You get the behavior described above, with every case tested.
-   The extra lines are tests, and nothing gets more complicated. 150 leaves a little room for what the code review
-   finds. If that isn't enough, the plan stops again rather than going over.
-2. **Keep the limit and drop some tests.** Without the tests about a suspended or connected host, the fix should come in
-   near 100 lines, though the code review could push it over again. The behavior is the same, but nothing would notice
-   if a later change broke those cases.
-3. **Leave the problem as it is.** The guarded answer can then still start a session in a folder you weren't shown. It
-   is rare, since another session has to take the folder while the question is open. The finding goes back to the review
-   queue.
+3.
 
-### Question 2: how should the text in the app get its review?
+- **Location**: `crates/gui/farhelm-gui/src/main_view.rs:696-701` — Window notice banner `Open launcher` button tooltip
+  for `Notice::ReplacementStarted`
+- **Before**: `"Reopen the session launcher with your settings to see what happened"`
+- **After**: `"Reopen the session launcher to see what happened"` (keep
+  `"Reopen the session launcher with your settings to see what happened"` for
+  `LaunchMayStillStart | EnvironmentLaunchUnknown`)
+- **Why**: Surface accuracy and double-launch risk — `Notice::ReplacementStarted` deliberately drops
+  `"your settings are still there"` because the replacement session already started; saying the button reopens the
+  launcher `"with your settings"` nudges the user toward submitting a duplicate replacement.
 
-The options:
+4.
 
-1. **The landing monitor runs the review on its own machine and sends the findings back as the answer** (recommended).
-   The executor that takes the plan next then applies them. The monitor did this for earlier plans, because it is signed
-   in there. The range is `602e456ea193..53bc2f422b28`. Nobody has to sign in, and nothing is waived. If the monitor's
-   machine is no longer signed in, options 2 and 3 are left. The fix in question 1 reuses the message that the YOLO
-   answer already shows, so the review can run before that fix is in.
-2. **Sign in to Antigravity on the machine that ran this plan, and send the plan back.** Start `agy` there without
-   arguments and follow the sign-in. Any executor can pick the plan up again, so if you run them on several machines,
-   each needs the sign-in. This takes your time now, but later plans that change text in the app won't stop for this
-   reason while the sign-in lasts.
-3. **Judge the messages below yourself, and waive the review for this plan.** This is the quickest, but the text then
-   skips the check you require for all text in the app. The risk is mostly clumsy wording, which a later change can fix.
-   But some messages say whether a session may still start, and a misleading one could lead you to launch twice. Name
-   any change you want in your answer.
+- **Location**: `crates/gui/farhelm-gui/src/launcher/request.rs:229` — Session launcher `Launch` button tooltip and
+  refusal alert (after `"Not launched. "`) when a managed-checkout folder lookup fails
+- **Before**:
+  `"The checkout folder isn't ready. See the error by Folder, then change the name or choose the repository again."`
+- **After**:
+  `"The checkout folder isn't ready. See the error by Folder. Change the name or choose the repository again to retry."`
+- **Why**: Surface accuracy and actionability — `"then change the name or choose the repository again"` implies that is
+  always the next step, which doesn't fit when the error by **Folder** asks the user to configure a checkout folder, and
+  adding `"to retry"` clarifies why choosing the same repository again helps.
 
-The new messages, all in the session launcher unless it says otherwise:
+5.
 
-- While the model list loads and a picked template or a typed model is waiting for it: "Not launched. Wait for the model
-  list to load before launching", "Restart error. Wait for the model list to load before restarting" and "Wait for the
-  model list to load before saving a template".
-- Under the model field: "Models are still loading." and "Couldn't look up this model because the model list didn't
-  load. Retry, or enter a full model ID."
-- When typed text names no single model: "Not launched. Choose a model before launching". "Restart with" already said
-  the same about restarting.
-- When you change the form while something waits: "Template not applied, because you changed the setup.", "Launch
-  canceled, because you changed the setup. Launch again when you're ready." and, when both happen, "Template not applied
-  and launch canceled, because you changed the setup. Launch again when you're ready."
-- When a checkout folder could not be prepared: "Not launched. The checkout folder isn't ready. See the error by Folder,
-  then change the name or choose the repository again." The setup summary then says "(folder unavailable)" after the
-  repository.
-- When a launch that waited for its folder was dropped: "Not launched. Farhelm had to look up the checkout folder again
-  because the host connection, name or checkout settings changed. Check the folder and launch again."
-- When the answer to a launch was lost, followed by the cause: "the session may still start; check the session list
-  before launching again: the host gave no usable answer to the launch".
-- When the host was changed meanwhile: "The host changed before it confirmed the previous launch, so that session may
-  still start." Before: "The previous launch timed out before the host changed, so it may still start."
-- In the notifications: "The host didn't confirm that the session started, so it may still come up. Open the session
-  launcher to see the details — your settings are still there." Before, the first sentence was "Starting the session
-  timed out, so it may still come up."
-- In the notifications, after "Replace with": "The new session started, but the old one may still be there. Open the
-  session launcher to see the details."
+- **Location**: `crates/gui/farhelm-gui/src/launcher/view.rs:334` — Session launcher refusal alert (after
+  `"Not launched. "`) when a launch waiting for its checkout folder is dropped by another preview
+- **Before**:
+  `"Farhelm had to look up the checkout folder again because the host connection, name or checkout settings changed. Check the folder and launch again."`
+- **After**:
+  `"Farhelm had to look up the checkout folder again because the host connection, session name, or checkout settings changed. Check the folder and launch again."`
+- **Why**: Clarity — `"the host connection, name or checkout settings"` can be read as `"host name"` rather than the
+  **Name** field (session name).
 
-### Where the work stands
+6.
 
-- #6322: a model typed in the launcher is used when you press Launch or leave the field.
-- #6323: Launch and Save as template wait for a template that hasn't been applied yet.
-- #6324: a change you make while a template waits drops the template, and the launcher says so.
-- #6336: Launch only counts on a form that already shows the last template.
-- #6368: the launcher says when a session started or may still start.
-- #6369: a checkout folder that couldn't be prepared no longer tells you to wait.
-- #6370: a launch dropped while it waited for its folder always says why.
-- #6371: pressing Launch twice during that wait starts one session and opens it.
-- #6391: "Restart with" clears the message about an interrupted agent at once, as "Restart" already did.
-- #6392: if a failed launch is still waiting in the New form, a quick launch shortcut reopens that form.
-
-What remains after your answer: add the fix from question 1 and have it reviewed, apply the findings of the text review
-to the pull requests that hold the messages, check the whole stack once more, and deliver the report. The fix is kept in
-the plan's record (`plan/launch-answers-tell-the-truth`).
+- **Location**: `crates/gui/farhelm-gui/src/launcher/view.rs:327`,
+  `crates/gui/farhelm-gui/src/launcher/view.rs:330-331`, and `crates/gui/farhelm-gui/src/launcher/view.rs:336` — Session
+  launcher command-pane warning notices (`TEMPLATE_DROPPED`, `LAUNCH_CANCELED`, `TEMPLATE_AND_LAUNCH_DROPPED`)
+- **Before**:
+  - `"Template not applied, because you changed the setup."`
+  - `"Launch canceled, because you changed the setup. Launch again when you're ready."`
+  - `"Template not applied and launch canceled, because you changed the setup. Launch again when you're ready."`
+- **After**:
+  - `"Template not applied because you changed the setup."`
+  - `"Launch canceled because you changed the setup. Launch again when you're ready."`
+  - `"Template not applied and launch canceled because you changed the setup. Launch again when you're ready."`
+- **Why**: Natural phrasing — the comma before restrictive `"because"` reads stiff and disagrees with sibling
+  `"because"` messages in the launcher (`"Couldn't look up this model because..."`,
+  `"Farhelm had to look up the checkout folder again because..."`).
