@@ -125,8 +125,8 @@ The user-facing promises are in the product parts this module implements; the bu
   `FARHELM_DESKTOP_DEVBUILD=1` (`scripts/devbuild-mac.sh` only).
 - R-RAW9Z: `desktop.sock` (0600) is the Linux second-launch socket, active only while running; second launches pass
   their activation token and exit.
-- R-WDP2K: Unsent dictated recordings are in `voice-recordings` in the app's state directory. The app passes that folder
-  to the GUI.
+- R-WDP2K: Undelivered dictated recordings are in `voice-recordings` in the app's state directory. The app passes that
+  folder to the GUI.
 - R-PZE0Q: Standing brick-test filename announcements-test.json in `FARHELM_ANNOUNCEMENTS_PATH` reserves the pending
   announcement batch for the bell.
 

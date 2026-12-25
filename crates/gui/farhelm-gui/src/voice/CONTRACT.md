@@ -1,9 +1,9 @@
 +++
-summary = "Recording a voice prompt for one live agent surface, from the trigger through handoff to the attachment queue. Keeps what was recorded, whatever interrupts it, until the user sends or discards it. Owns the recording indicator, the kept recording's bar and window notice, and the microphone menu shared by the pill and session details bar."
-depends = ["crates/farhelm-common","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/settings","vendor"]
+summary = "Recording a voice prompt for one live agent surface, from the trigger through its upload to the prompt. Keeps what was recorded, whatever interrupts it, until it is delivered or the user discards it. Owns the recording indicator, the kept recording's bar and window notice, and the microphone menu shared by the pill and session details bar."
+depends = ["crates/farhelm-common","crates/farhelm-helm-client","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/settings","vendor"]
 wire_depends = ["crates/farhelm-helm","crates/farhelm-helm/src/preferences"]
-implements = ["desktop-chrome-and-ui","voice-dictation"]
-implements_rules = ["R-07RYQ","R-8XZ82","R-46MDH","R-AM9XZ","R-GP73S","R-MX3GK","R-ZAXXN","R-9VCZC","R-R6TZG","R-DK175","R-Y35VV","R-E29QB","R-F7DP1","R-W4PPP","R-N40W8","R-Q52B9","R-MQKCY","R-TQH4R","R-2CQ24","R-B37QE","R-G9KB0","R-CAC7H","R-5H8MK"]
+implements = ["attachments","desktop-chrome-and-ui","voice-dictation"]
+implements_rules = ["R-07RYQ","R-8XZ82","R-46MDH","R-AM9XZ","R-GP73S","R-MX3GK","R-ZAXXN","R-9VCZC","R-R6TZG","R-DK175","R-Y35VV","R-E29QB","R-F7DP1","R-W4PPP","R-N40W8","R-Q52B9","R-MQKCY","R-TQH4R","R-2CQ24","R-B37QE","R-G9KB0","R-CAC7H","R-5H8MK","R-EYM56","R-2N7QS"]
 +++
 
 # Voice prompts
@@ -15,8 +15,13 @@ The UI session owns the controller, which owns the microphone and never the audi
 `recordings.rs` has every buffer as it arrives (R-37E83), so a microphone that fails or opens too late costs none of it.
 Keep an open recording tied to the surface that started it, even while waiting for the final buffer. A kept one belongs
 to its session, whichever surface shows that. Switching inputs preserves samples already recorded and counts them
-against the same limit. Each new stream starts at Opening and has to supply its own first buffer. Once the controller
-hands off a WAV, the attachment queue owns progress and failures (R-MC1DX).
+against the same limit. Each new stream starts at Opening and has to supply its own first buffer.
+
+The holder also owns a sent recording's upload and what comes of it (R-MC1DX), so that leaving a view loses nothing. The
+attachment queue of the view that sent it gives it its place, and counts it. Once the host has the file, that view
+decides whether the prompt can go in, and tells the holder. Until it does, the holder keeps the recording. The host's
+path is remembered with it, so that the next Send to that session needs no second upload unless the recording was
+continued.
 
 `notice.rs` decides which kept recordings need a window notice because no bar shows them (R-3J7J9). It works the whole
 set out again whenever the recordings, the session list, what the pane draws or the recording indicator change. The
@@ -45,10 +50,10 @@ once confirmed (R-2P4J5).
   cancellation discards the audio already received. Preserve shutdown warnings (R-2P4J5).
 - R-EX0PX: Frame mono 16 kHz signed 16-bit little-endian PCM in memory with a 44-byte WAV header. Keep the first
   9,600,000 samples and signal when the ten-minute cap is reached.
-- R-37E83: One app-wide holder owns unsent recordings and their files, and outlives views and connection resets. The
-  host supplies the folder. Files are 0600 in a 0700 folder: a versioned description, written first and deleted last,
-  and raw samples, appended off the main thread about every 100 ms. Quit writes nothing extra. Start reads them, deletes
-  nothing and sends nothing.
+- R-37E83: One app-wide holder owns undelivered recordings, their files and their uploads, and outlives views and
+  connection resets. The host supplies the folder. Files are 0600 in a 0700 folder: a versioned description, written
+  first and deleted last, and raw samples, appended off the main thread about every 100 ms. Quit writes nothing extra.
+  Start reads them, deletes nothing and sends nothing.
 - R-QSGV2: Track the configured physical side through release. Any intervening key immediately cancels the gesture and
   leaves the chord to its usual recipient unless R-6VHWT consumes the cancelling key and its repeats.
 
@@ -98,10 +103,14 @@ and queues the same change for the disk. One writer applies the queue in order. 
 anything.
 
 The description names the session by its full key (R-B37QE), with its title as last listed, the preamble in force, when
-the recording began, why it stopped and whether the session was proven gone (R-3J7J9). One without a reason was cut off
-by a quit or a crash. Raw samples have no header that a crash could leave wrong. A start offers every readable
-description that has samples, drops an odd last byte, and logs and leaves anything else, including a description of a
-newer version. An older version must stay readable.
+the recording began, why it stopped and whether the session was proven gone (R-3J7J9). Once a host has the file, it also
+names that session and the path there, until more audio is added. If an upload may have put the file there without
+confirming it, it says that instead, so that a later attempt can't make the warning about a second copy disappear.
+Sending writes the reason a start would have to give if Farhelm went away right then, first that nothing was sent and,
+once the request is out, that it may have arrived. One without a reason was cut off by a quit or a crash. Raw samples
+have no header that a crash could leave wrong. A start offers every readable description that has samples, drops an odd
+last byte, and logs and leaves anything else, including a description of a newer version. An older version must stay
+readable.
 
 After a failed write, stop appending to that recording's file, so that a gap can't pass for continuous speech, and
 report the recording as not saved. Nothing retries it (R-DCCV6). Without a folder, recordings are in memory only and

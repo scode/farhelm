@@ -38,6 +38,8 @@ use crate::session_pane::SessionPane;
 use crate::terminal::attached::{AttachedTerminal, STATUS_RECONNECT_ID};
 use crate::terminal::attachments::{self, Offered};
 use crate::test_support::{self, click, drawn, keys, settle, started};
+use crate::voice::files::{Stopped, Undelivered};
+use crate::voice::recordings;
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
 
@@ -1370,8 +1372,8 @@ fn a_remembered_shell_tab_falls_back_after_a_retry_is_refused(cx: &mut TestAppCo
     assert_eq!(window.phase(shell), FakePhase::Attaching);
 }
 
-/// The agent stays attached behind a shell tab. Switching back before the upload completes must still
-/// leave the path in the strip, and the shell itself must never accept a dictation request.
+/// The agent stays attached behind a shell tab. Switching back before the upload completes must still leave the
+/// recording waiting for a new Send, and the shell itself must never accept a dictation request.
 #[gpui::test]
 fn a_tab_switch_disarms_pending_voice_uploads(cx: &mut TestAppContext) {
     let (mut transfers, handle) = FakeTransfers::new();
@@ -1381,12 +1383,14 @@ fn a_tab_switch_disarms_pending_voice_uploads(cx: &mut TestAppContext) {
     window.go_live(main, "agent");
     window.go_live(shell, "shell");
     let set = window.set();
-    window.cx.update(|window, cx| {
+    let id = window.cx.update(|window, cx| {
         let terminal = set.read(cx).shown().unwrap().clone();
+        let (id, _) = recordings::six_seconds("s1", "Listen.", cx);
         terminal.update(cx, |owner, cx| {
             owner.voice_ready(window, cx).unwrap();
-            owner.voice_attach(vec![1], "Listen.".into(), 6_000, None, window, cx);
+            owner.voice_attach(id, None, window, cx);
         });
+        id
     });
     settle(window.cx);
     let [FakeTransfer::Upload { answer, .. }]: [FakeTransfer; 1] =
@@ -1407,11 +1411,9 @@ fn a_tab_switch_disarms_pending_voice_uploads(cx: &mut TestAppContext) {
     settle(window.cx);
     assert!(!window.typed_into(main));
     assert!(!window.typed_into(shell));
-    assert!(
-        window
-            .upload_lines(None)
-            .iter()
-            .any(|line| line.contains("/state/voice.wav"))
+    assert_eq!(
+        window.cx.update(|_, cx| recordings::stopped(id, cx)),
+        Some(Stopped::NotSent(Undelivered::Switched))
     );
 }
 

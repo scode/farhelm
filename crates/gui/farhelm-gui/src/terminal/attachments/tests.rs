@@ -34,10 +34,13 @@ use gpui::{
 
 use super::*;
 use crate::actions::{self, THIS_PLATFORM};
+use crate::host_text::tests::paints_isolated;
 use crate::session;
+use crate::session_list::host_rail::tests::hover_help;
 use crate::terminal::CellMetrics;
 use crate::terminal::attached::{AttachedTerminal, OpenStream, RECONNECT_CARD_ID, TerminalTarget};
 use crate::test_support::{self, keys, redraw, settle};
+use crate::voice::files::Stopped;
 use crate::{focus, root};
 
 // ---- Pure rules ------------------------------------------------------------------------------------------------------
@@ -444,23 +447,56 @@ impl Harness<'_> {
     /// control so input and connection changes happen strictly inside the upload window.
     fn record(&mut self) -> FakeAnswer<String> {
         self.agent_status(SessionStatus::Running);
+        let (_, wav) = self.dictate();
+        assert!(self.sent().is_empty());
+        self.upload(UploadSource::Bytes(wav), "voice-1.wav")
+    }
+
+    /// Record six seconds and send them, whatever the queue does with them.
+    fn dictate(&mut self) -> (RecordingId, Vec<u8>) {
+        let (id, wav) = self
+            .cx
+            .update(|_, cx| recordings::six_seconds("s1", "Listen.", cx));
+        self.cx.update(|window, cx| {
+            let owner = self.owner.read(cx);
+            assert!(owner.voice_focused(window, cx));
+            owner.voice_ready(window, cx).unwrap();
+        });
+        self.send(id);
+        (id, wav)
+    }
+
+    /// Send a recording as the bar's button does.
+    fn send(&mut self, id: RecordingId) {
         self.cx.update(|window, cx| {
             self.owner.update(cx, |owner, cx| {
-                assert!(owner.voice_focused(window, cx));
-                owner.voice_ready(window, cx).unwrap();
-                owner.voice_attach(
-                    b"recording".to_vec(),
-                    "Listen.".into(),
-                    6_000,
-                    None,
-                    window,
-                    cx,
-                );
+                owner.voice_accepts_kept(cx).unwrap();
+                owner.voice_attach(id, None, window, cx);
             });
         });
         settle(self.cx);
-        assert!(self.sent().is_empty());
-        self.upload(UploadSource::Bytes(b"recording".to_vec()), "voice-1.wav")
+    }
+
+    /// The recording the session's bar shows, which must say why it waits and be drawn.
+    #[track_caller]
+    fn kept(&mut self, reason: Stopped) -> RecordingId {
+        let kept = self
+            .cx
+            .update(|_, cx| recordings::kept("s1", cx))
+            .expect("the recording was lost");
+        let words = test_support::label(self.cx, "voice-kept-status").unwrap();
+        assert!(
+            words.starts_with(&*reason.sentence(false).accessible_name()),
+            "{words}"
+        );
+        assert_eq!(kept.reason, Some(reason));
+        kept.id
+    }
+
+    /// Nothing is left of any recording: the prompt has it.
+    #[track_caller]
+    fn assert_delivered(&mut self) {
+        assert_eq!(self.cx.update(|_, cx| recordings::kept("s1", cx)), None);
     }
 
     /// Attach the stream (again, after a dropped link) and replay a blank screen, which makes the terminal live.
@@ -632,8 +668,13 @@ fn real_file() -> PathBuf {
 fn a_voice_upload_pastes_the_prompt_and_then_submits(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let answer = h.record();
-    assert!(h.lines().iter().any(|line| line.contains("voice-1.wav")));
+    // The bar reports it. A second line in the strip would only repeat that.
+    assert_eq!(h.lines(), [""; 0]);
+    let words = test_support::label(h.cx, "voice-kept-status").unwrap();
+    assert!(words.starts_with("Uploading the recording…"), "{words}");
+    assert!(test_support::label(h.cx, "voice-kept-send").is_none());
     h.answer(answer, Ok("/state/voice one.wav".into()));
+    h.assert_delivered();
     assert_eq!(
         h.sent(),
         [
@@ -643,22 +684,280 @@ fn a_voice_upload_pastes_the_prompt_and_then_submits(cx: &mut TestAppContext) {
     );
 }
 
-/// A permission question can appear after recording stops. Hold back even the paste, show where the
-/// audio landed and keep the terminal open for the user's own response.
+/// A permission question can appear after recording stops. Hold back even the paste, keep the recording and leave the
+/// terminal open for the user's own response. Once the agent goes on, a new Send types the path that is already on the
+/// host. A second upload would only leave a second copy there.
 #[gpui::test]
-fn a_voice_upload_shows_the_path_instead_of_answering_a_waiting_agent(cx: &mut TestAppContext) {
+fn a_voice_upload_waits_instead_of_answering_a_waiting_agent(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let answer = h.record();
     h.agent_status(SessionStatus::Waiting);
     h.answer(answer, Ok("/state/voice.wav".into()));
     assert!(h.sent().is_empty());
-    assert!(
-        h.lines()
-            .iter()
-            .any(|line| line.contains("/state/voice.wav"))
-    );
+    let id = h.kept(Stopped::NotSent(Undelivered::Waiting));
     h.paste(vec![text("reply")]);
     assert_eq!(h.sent(), [(typed("reply"), true)]);
+
+    h.agent_status(SessionStatus::Running);
+    assert!(h.sent().is_empty(), "nothing goes without a new Send");
+    h.send(id);
+    assert!(h.uploads().is_empty());
+    assert_eq!(
+        h.sent(),
+        [
+            (typed("Listen. /state/voice.wav "), true),
+            (GridInput::Text { data: "\r".into() }, true),
+        ]
+    );
+    h.assert_delivered();
+}
+
+/// The finding this behavior exists for: a refused upload used to take the speech with it. The bar gives the host's
+/// words, which aren't trusted to be printable, and Send tries again.
+#[gpui::test]
+fn a_refused_voice_upload_can_be_sent_again(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.record();
+    let refused = TransferError::Refused {
+        status: 413,
+        message: "disk\u{202e} full".into(),
+    };
+    h.answer(answer, Err(refused));
+    assert_eq!(h.lines(), [""; 0]);
+    let id = h.kept(Stopped::UploadRefused("disk\u{202e} full".into()));
+    let words = test_support::label(h.cx, "voice-kept-status").unwrap();
+    assert!(!words.contains('\u{202e}'), "{words:?}");
+    // The host's words end without a full stop, and more of ours follow.
+    assert!(
+        words.starts_with("Couldn't upload the recording: disk<U+202E> full. Voice recording"),
+        "{words:?}"
+    );
+    assert_eq!(
+        hover_help(h.cx, "voice-kept-send").as_deref(),
+        Some("Send this recording as a voice prompt")
+    );
+    // Right-to-left words in it must not reorder ours around them either (R-V21EK).
+    let drawn = test_support::frame(h.cx);
+    assert!(
+        drawn
+            .iter()
+            .flat_map(|node| &node.texts)
+            .any(|line| paints_isolated(&line.text, "disk<U+202E> full")),
+        "the bar doesn't isolate the host's words"
+    );
+    assert!(h.uploads().is_empty(), "nothing retries by itself");
+
+    h.send(id);
+    let mut uploads = h.uploads();
+    assert_eq!(uploads.len(), 1);
+    h.answer(uploads.remove(0).2, Ok("/state/a".into()));
+    assert_eq!(h.sent()[0], (typed("Listen. /state/a "), true));
+    h.assert_delivered();
+}
+
+/// When the answer is lost, the host may have the file. The user has to know that before pressing Send again
+/// (R-632BV).
+#[gpui::test]
+fn a_voice_upload_with_an_unknown_outcome_warns_of_a_second_copy(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.record();
+    h.answer(answer, Err(TransferError::Lost("reset".into())));
+    h.kept(Stopped::UploadUnknown);
+    let words = test_support::label(h.cx, "voice-kept-status").unwrap();
+    assert!(words.contains("may add a second copy"), "{words}");
+    // Beside a question the bar can show too few lines for that, so the button warns as well.
+    assert_eq!(
+        hover_help(h.cx, "voice-kept-send").as_deref(),
+        Some("Send again (may add a second copy on the host)")
+    );
+    assert!(h.sent().is_empty());
+}
+
+/// The next attempt replaces the reason that carried the warning. If that attempt certainly uploads nothing, the first
+/// copy may still be on the host, so the warning has to stay with the new reason, and also if the
+/// microphone fails right after Continue. Audio that the host can't have ends it, and so does a Send to another session,
+/// where no copy can be.
+#[gpui::test]
+fn a_later_failure_keeps_the_second_copy_warning(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.record();
+    h.answer(answer, Err(TransferError::Lost("reset".into())));
+    let id = h.kept(Stopped::UploadUnknown);
+    h.send(id);
+    let answer = h.uploads().remove(0).2;
+    h.answer(answer, Err(TransferError::NotSent("refused".into())));
+    let reason = Stopped::UploadRefused("the request did not reach the helm".into());
+    assert_eq!(h.kept(reason), id);
+    let words = test_support::label(h.cx, "voice-kept-status").unwrap();
+    assert!(
+        words.starts_with(
+            "Couldn't upload the recording: the request did not reach the helm. The recording may already be on the \
+             host, so sending again may add a second copy. Voice recording"
+        ),
+        "{words}"
+    );
+    assert_eq!(
+        hover_help(h.cx, "voice-kept-send").as_deref(),
+        Some("Send again (may add a second copy on the host)")
+    );
+    h.cx.update(|_, cx| {
+        let warns = |cx: &App| recordings::waiting(cx)[0].maybe_uploaded;
+        recordings::resume(id, cx);
+        recordings::keep(id, Stopped::NotReady, cx);
+        assert!(warns(cx), "nothing was added");
+        recordings::resume(id, cx);
+        recordings::append(id, vec![1], cx);
+        recordings::keep(id, Stopped::NotReady, cx);
+        assert!(!warns(cx), "the host can't have the new part");
+
+        recordings::keep(id, Stopped::UploadUnknown, cx);
+        recordings::sending(id, "s2", None, cx).unwrap();
+        recordings::keep(id, Stopped::UploadRefused("disk full".into()), cx);
+        assert!(!warns(cx), "the first session has that copy");
+    });
+}
+
+/// With nothing waiting, the bar shows the oldest upload, and the others are more of the same.
+#[gpui::test]
+fn an_uploading_recording_counts_the_others(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.agent_status(SessionStatus::Running);
+    h.dictate();
+    h.dictate();
+    let words = test_support::label(h.cx, "voice-kept-status").unwrap();
+    assert!(words.starts_with("Uploading the recording…"), "{words}");
+    assert!(words.ends_with(" · 1 more uploading"), "{words}");
+}
+
+/// Recordings still take their turn behind files, or their paths would arrive out of order. When the terminal goes
+/// away meanwhile, a waiting one returns to its session and only the file is reported as interrupted.
+#[gpui::test]
+fn a_recording_waits_its_turn_and_outlives_the_terminal(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.agent_status(SessionStatus::Running);
+    h.paste(vec![file(real_file().to_str().unwrap())]);
+    let _file = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+    let (id, _) = h.dictate();
+    assert!(h.uploads().is_empty());
+    assert_eq!(h.lines(), ["Attaching Cargo.toml…"]);
+    let attachments = h
+        .owner
+        .read_with(h.cx, |owner, _| owner.attachments().clone());
+    assert_eq!(attachments.read_with(h.cx, |a, _| a.outstanding()), 2);
+
+    h.cx.update(|_, cx| attachments.update(cx, |a, cx| a.hand_over(cx)));
+    settle(h.cx);
+    assert_eq!(
+        h.cx.update(|_, cx| recordings::stopped(id, cx)),
+        Some(Stopped::NotSent(Undelivered::Switched))
+    );
+    assert!(h.uploads().is_empty());
+}
+
+/// A running upload doesn't depend on the terminal that asked for it. It finishes, but the prompt isn't typed anywhere:
+/// the path waits with the recording.
+#[gpui::test]
+fn a_running_voice_upload_finishes_without_its_terminal(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.record();
+    let attachments = h
+        .owner
+        .read_with(h.cx, |owner, _| owner.attachments().clone());
+    h.cx.update(|_, cx| attachments.update(cx, |a, cx| a.hand_over(cx)));
+    settle(h.cx);
+    h.answer(answer, Ok("/state/a".into()));
+    assert!(h.sent().is_empty());
+    let id = h.kept(Stopped::NotSent(Undelivered::Switched));
+    let path = h.cx.update(|_, cx| {
+        assert!(!recordings::uploading(id, cx));
+        recordings::host_path(id, cx)
+    });
+    assert_eq!(path.as_deref(), Some("/state/a"));
+}
+
+/// A reset takes a queued Send back, and the old view's queue can still be alive when its running file ends. It must not
+/// start the recording's upload then, since nobody has asked for it since. A path the host already gave stays good.
+#[gpui::test]
+fn a_reset_takes_back_a_queued_recording(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    for path in [Some("/state/a"), None] {
+        h.agent_status(SessionStatus::Running);
+        let id = if let Some(path) = path {
+            let answer = h.record();
+            h.agent_status(SessionStatus::Waiting);
+            h.answer(answer, Ok(path.into()));
+            h.kept(Stopped::NotSent(Undelivered::Waiting))
+        } else {
+            h.cx.update(|_, cx| recordings::six_seconds("s1", "Listen.", cx))
+                .0
+        };
+        h.agent_status(SessionStatus::Running);
+        h.paste(vec![file(real_file().to_str().unwrap())]);
+        let file = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+        h.send(id);
+        h.cx.update(|_, cx| recordings::cut_uploads(cx));
+        settle(h.cx);
+        h.kept(match path {
+            Some(_) => Stopped::NotSent(Undelivered::Disconnected),
+            None => {
+                Stopped::UploadRefused("Farhelm disconnected before the upload started.".into())
+            }
+        });
+        h.answer(file, Ok("/state/Cargo.toml".into()));
+        assert!(h.uploads().is_empty());
+        assert_eq!(h.sent(), [(typed("/state/Cargo.toml "), true)]);
+        assert_eq!(
+            h.cx.update(|_, cx| recordings::host_path(id, cx))
+                .as_deref(),
+            path
+        );
+        h.cx.update(|_, cx| recordings::take(id, cx));
+        settle(h.cx);
+    }
+}
+
+/// A host that answers with an error can still have the file (R-632BV). The user needs both the reason, to fix it, and
+/// the warning.
+#[gpui::test]
+fn a_host_error_gives_its_reason_and_the_second_copy_warning(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.record();
+    let error = TransferError::Refused {
+        status: 500,
+        message: "disk full.".into(),
+    };
+    h.answer(answer, Err(error));
+    h.kept(Stopped::UploadUnclear("disk full.".into()));
+    let words = test_support::label(h.cx, "voice-kept-status").unwrap();
+    assert!(
+        words.contains(
+            "Couldn't confirm the upload: disk full. The recording may already be on the host"
+        ),
+        "{words}"
+    );
+    assert!(words.contains("may add a second copy"), "{words}");
+}
+
+/// A prompt sent while an older recording waits has no bar of its own. The older one's has to mention it, and a Discard
+/// from a frame drawn before the Send must not take it out of the queue.
+#[gpui::test]
+fn a_waiting_recording_mentions_one_that_uploads(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let first = h.record();
+    h.agent_status(SessionStatus::Waiting);
+    h.answer(first, Ok("/state/a".into()));
+    let waiting = h.kept(Stopped::NotSent(Undelivered::Waiting));
+    h.agent_status(SessionStatus::Running);
+    let (second, wav) = h.dictate();
+    let answer = h.upload(UploadSource::Bytes(wav), "voice-2.wav");
+    assert_eq!(h.kept(Stopped::NotSent(Undelivered::Waiting)), waiting);
+    let words = test_support::label(h.cx, "voice-kept-status").unwrap();
+    assert!(words.ends_with(" · 1 other recording uploading"), "{words}");
+    h.cx.update(|_, cx| recordings::discard(second, cx));
+    h.answer(answer, Ok("/state/b".into()));
+    assert_eq!(h.sent()[0], (typed("Listen. /state/b "), true));
+    let words = test_support::label(h.cx, "voice-kept-status").unwrap();
+    assert!(!words.contains("uploading"), "{words}");
 }
 
 /// Losing the status reading during upload leaves the prompt at the cursor. An automatic Enter
@@ -720,7 +1019,7 @@ fn a_dialog_opened_and_closed_during_a_voice_upload_suppresses_enter(cx: &mut Te
 }
 
 /// A reconnect can replace the program receiving input. Even a successful replay before the upload
-/// answers must leave the landed path in the strip and the new program untouched.
+/// answers must leave the new program untouched and the recording waiting.
 #[gpui::test]
 fn a_voice_upload_never_types_through_a_reconnect(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -729,7 +1028,46 @@ fn a_voice_upload_never_types_through_a_reconnect(cx: &mut TestAppContext) {
     h.attach();
     h.answer(answer, Ok("/state/a".into()));
     assert!(h.sent().is_empty());
-    assert!(h.lines().iter().any(|line| line.contains("/state/a")));
+    h.kept(Stopped::NotSent(Undelivered::Disconnected));
+}
+
+/// Each recording gives its own reason. The second one here is sent after the outage that stopped the first, so nothing
+/// is wrong with it, but it must not hide the outage either: the first would then claim that the user had switched away.
+#[gpui::test]
+fn a_later_send_leaves_an_interrupted_recordings_reason_alone(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let first = h.record();
+    h.drop_link();
+    h.attach();
+    let (_, wav) = h.dictate();
+    h.answer(first, Ok("/state/a".into()));
+    assert!(h.sent().is_empty());
+    h.kept(Stopped::NotSent(Undelivered::Disconnected));
+    let second = h.upload(UploadSource::Bytes(wav), "voice-2.wav");
+    h.answer(second, Ok("/state/b".into()));
+    assert_eq!(h.sent()[0], (typed("Listen. /state/b "), true));
+}
+
+/// Continue makes the host's copy too short. Reusing its path would lose the added speech for good, because the local
+/// copy goes as soon as the prompt is in.
+#[gpui::test]
+fn a_continued_recording_uploads_again(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let answer = h.record();
+    h.agent_status(SessionStatus::Waiting);
+    h.answer(answer, Ok("/state/a".into()));
+    let id = h.kept(Stopped::NotSent(Undelivered::Waiting));
+    // What the recorder's next buffer does after Continue.
+    h.cx.update(|_, cx| recordings::append(id, vec![7], cx));
+    h.agent_status(SessionStatus::Running);
+    h.send(id);
+    let mut samples = vec![0; 6 * crate::voice::SAMPLE_RATE as usize];
+    samples.push(7);
+    let whole = UploadSource::Bytes(crate::voice::wav(&samples));
+    let answer = h.upload(whole, "voice-2.wav");
+    h.answer(answer, Ok("/state/b".into()));
+    assert_eq!(h.sent()[0], (typed("Listen. /state/b "), true));
+    h.assert_delivered();
 }
 
 /// The unreachable-host veil can come and go without changing the stream. A session switch can also
@@ -746,23 +1084,18 @@ fn a_voice_upload_stays_disarmed_after_the_veil_lifts_or_selection_returns(
     });
     h.answer(answer, Ok("/state/a".into()));
     assert!(h.sent().is_empty());
-    assert!(h.lines().iter().any(|line| line.contains("/state/a")));
+    let first = h.kept(Stopped::NotSent(Undelivered::Disconnected));
+    h.cx.update(|_, cx| recordings::take(first, cx));
 
-    h.cx.update(|window, cx| {
-        h.owner.update(cx, |owner, cx| {
-            owner.voice_ready(window, cx).unwrap();
-            owner.voice_attach(vec![2], "Again.".into(), 6_000, None, window, cx);
-        });
-    });
-    settle(h.cx);
-    let answer = h.upload(UploadSource::Bytes(vec![2]), "voice-2.wav");
+    let (_, wav) = h.dictate();
+    let answer = h.upload(UploadSource::Bytes(wav), "voice-2.wav");
     h.cx.update(|_, cx| {
         assert!(local_state::select("s2", cx));
         assert!(local_state::select("s1", cx));
     });
     h.answer(answer, Ok("/state/b".into()));
     assert!(h.sent().is_empty());
-    assert!(h.lines().iter().any(|line| line.contains("/state/b")));
+    h.kept(Stopped::NotSent(Undelivered::Switched));
 }
 
 // ---- Pastes ----------------------------------------------------------------------------------------------------------

@@ -2751,7 +2751,7 @@ mod voice {
             node.role == Some(gpui::Role::Label) && node.value.as_ref() == Some(&explanation)
         }));
         assert!(mic.starts.borrow()[1].events.is_closed());
-        assert_eq!(kept(&mut fleet).unwrap().reason, Stopped::NotReady);
+        assert_eq!(kept(&mut fleet).unwrap().reason, Some(Stopped::NotReady));
         assert!(transfers.take().is_empty());
         fleet.cx.update(|_, cx| choose_input(None, cx));
         assert_eq!(mic.starts.borrow()[2].remaining, MAX_SAMPLES - 1);
@@ -3369,6 +3369,49 @@ mod voice {
         );
     }
 
+    /// The draft had room when the user began to speak, and other uploads took
+    /// it before Send. The recording says what happened, and the button what to
+    /// do about it. The button's advice as the reason would read as an error
+    /// from the host.
+    #[gpui::test]
+    fn voice_chat_without_a_free_slot_keeps_the_recording(cx: &mut TestAppContext) {
+        let (cx, view, mic, _agent, _helm, _transfers) = live_chat(cx);
+        assert!(cx.update(controller::press));
+        cx.update(controller::release);
+        for event in [VoiceEvent::Ready, VoiceEvent::Samples(vec![1, 2])] {
+            mic.starts.borrow()[0].events.try_send(event).unwrap();
+        }
+        settle(cx);
+        cx.update(|_, cx| {
+            for _ in 0..farhelm_proto::direct_agent::DIRECT_AGENT_MAX_ATTACHMENTS {
+                let (id, _) = recordings::six_seconds("a", "Listen.", cx);
+                view.update(cx, |view, cx| view.voice_attach(id, cx));
+            }
+        });
+        click(cx, "voice-send");
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Finished {
+                samples: vec![],
+                capped: false,
+            })
+            .unwrap();
+        settle(cx);
+        let words = test_support::label(cx, "voice-kept-status").unwrap();
+        assert!(
+            words.starts_with("Not sent to the agent because all attachment slots are in use."),
+            "{words}"
+        );
+        assert!(
+            words.ends_with(" · 32 other recordings uploading"),
+            "{words}"
+        );
+        assert_eq!(
+            hover_help(cx, "voice-kept-send").as_deref(),
+            Some("All 32 attachment slots are in use. Remove an attachment first.")
+        );
+    }
+
     /// Looking at another session while talking used to throw the speech away.
     /// It stays with the session it was meant for. The notice says where it is
     /// and leads back, even if the user dismissed an earlier one.
@@ -3496,6 +3539,98 @@ mod voice {
         assert_eq!(kept(&mut fleet).unwrap().length, recordings::length(2));
     }
 
+    /// The connection can break while a sent recording uploads. Nobody can say
+    /// whether it arrived, so the rebuilt window offers it with a warning and
+    /// starts no second upload of its own.
+    #[gpui::test]
+    fn voice_reset_during_an_upload_keeps_the_recording(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        let folder = save_recordings(fleet.cx);
+        lose_the_microphone(&mut fleet, &mic, 0);
+        click(fleet.cx, "voice-kept-send");
+        settle(fleet.cx);
+        let words = test_support::label(fleet.cx, "voice-kept-status").unwrap();
+        assert!(words.starts_with("Uploading the recording…"), "{words}");
+        // Held so that only the reset can end it.
+        let _upload = transfers.take();
+        assert_eq!(saved_files(&folder), 2, "the copy stays until delivery");
+
+        fleet.helm.break_channel();
+        settle(fleet.cx);
+        fleet.helm.connect(a_and_b());
+        settle(fleet.cx);
+        fleet.go_live(1);
+        assert_kept(
+            &mut fleet,
+            "The upload was cut off, so the recording may already be on the host. Sending again may add a second copy.",
+        );
+        assert!(transfers.take().is_empty());
+        let notices = fleet.cx.update(|_, cx| notices::posted(cx));
+        assert!(
+            !notices
+                .iter()
+                .any(|notice| matches!(notice, Notice::InterruptedUpload(_))),
+            "{notices:?}"
+        );
+        click(fleet.cx, "voice-kept-send");
+        settle(fleet.cx);
+        assert_eq!(
+            one_upload(&mut transfers),
+            ("a".to_owned(), voice::wav(&[1, 2]))
+        );
+    }
+
+    /// The card for an ended agent replaces the terminal during an upload. The
+    /// user never left, so the reason must not claim that they did.
+    #[gpui::test]
+    fn voice_card_during_an_upload_blames_the_agent(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        listen(&mut fleet, &mic, 0);
+        click(fleet.cx, "voice-send");
+        settle(fleet.cx);
+        let answer = hand_off(&mut fleet, &mic, 0, false, &mut transfers);
+        fleet.helm.push(change(
+            listing_meta(&["a", "b"], 2, false),
+            &[session("a").status(serde_json::json!({"state": "interrupted"}))],
+            &[],
+        ));
+        settle(fleet.cx);
+        answer.answer(Ok("/state/voice.wav".into()));
+        settle(fleet.cx);
+        let notices = kept_notices(fleet.cx);
+        assert_eq!(notices.len(), 1);
+        assert!(
+            notices[0].ends_with("Not sent because the agent ended."),
+            "{notices:?}"
+        );
+    }
+
+    /// The saved copy goes only once the prompt is in, not when the host has
+    /// the file: until then Farhelm could still quit and lose the speech.
+    #[gpui::test]
+    fn voice_delivery_deletes_the_saved_copy(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        let folder = save_recordings(fleet.cx);
+        lose_the_microphone(&mut fleet, &mic, 0);
+        click(fleet.cx, "voice-kept-send");
+        settle(fleet.cx);
+        let FakeTransfer::Upload { answer, .. } = transfers.take().remove(0) else {
+            panic!("expected an upload");
+        };
+        assert_eq!(saved_files(&folder), 2);
+        answer.answer(Ok("/state/voice.wav".into()));
+        settle(fleet.cx);
+        assert!(
+            matches!(
+                fleet.input(0).as_slice(),
+                [(GridInput::Paste { data, .. }, true), ..] if data.contains("/state/voice.wav")
+            ),
+            "the prompt is in"
+        );
+        assert_eq!(kept(&mut fleet), None);
+        assert_eq!(saved_files(&folder), 0);
+    }
+
     /// Losing the helm rebuilds the window, terminals and all. The recording is
     /// offered again in the rebuilt one, and the reconnect sends nothing.
     #[gpui::test]
@@ -3534,14 +3669,15 @@ mod voice {
         assert!(notices[0].ends_with("because the session disconnected."));
         press_notice(fleet.cx, "dismiss");
         suspend(&mut fleet, 2);
-        assert_eq!(kept(&mut fleet).unwrap().reason, Stopped::Suspended);
+        assert_eq!(kept(&mut fleet).unwrap().reason, Some(Stopped::Suspended));
         assert!(fleet.cx.update(|_, cx| notices::posted(cx)).is_empty());
     }
 
     /// Once its session is deleted, nothing but the notice can reach the
     /// recording. It comes back even after a Dismiss, has none itself, and
     /// offers the session on screen by name. The prompt goes there and nowhere
-    /// else, once.
+    /// else, once, also when Send is pressed again before the notice is gone:
+    /// the second press must not strand the upload the first one started.
     #[gpui::test]
     fn voice_recording_of_a_deleted_session_goes_to_the_open_one(cx: &mut TestAppContext) {
         let (mut fleet, mic, mut transfers) = live(cx);
@@ -3598,13 +3734,32 @@ mod voice {
         // The prompt goes to the agent, so Send leaves the shell tab for it.
         click(fleet.cx, "session-terminal-tab-tab-0");
         settle(fleet.cx);
+        let id = fleet.cx.update(|_, cx| recordings::waiting(cx)[0].id);
         press_notice(fleet.cx, "send");
         assert!(fleet.cx.update(|_, cx| controller::main_tab_open("b", cx)));
-        assert_eq!(
-            one_upload(&mut transfers),
-            ("b".to_owned(), voice::wav(&[1, 2]))
-        );
+        let (session, bytes, answer) = recording_upload(&mut transfers);
+        assert_eq!((session.as_str(), bytes), ("b", voice::wav(&[1, 2])));
+        fleet
+            .cx
+            .update(|window, cx| controller::send_to_open(id, "b", window, cx));
+        settle(fleet.cx);
+        assert!(transfers.take().is_empty(), "one press, one upload");
+        // It belongs to that session now, on disk too, until the prompt is in.
         assert_eq!(kept_notices(fleet.cx), [""; 0]);
+        assert_eq!(
+            fleet
+                .cx
+                .update(|_, cx| recordings::kept("b", cx).unwrap().reason),
+            None
+        );
+        assert_eq!(saved_files(&folder), 2);
+        answer.answer(Ok("/srv/voice.wav".into()));
+        settle(fleet.cx);
+        assert_eq!(
+            fleet.cx.update(|_, cx| recordings::kept("b", cx)),
+            None,
+            "the first press's upload was delivered"
+        );
         assert_eq!(saved_files(&folder), 0);
     }
 
@@ -4898,20 +5053,25 @@ mod voice {
             panic!("expected a recording upload");
         };
         assert_eq!(bytes, voice::wav(&[1, 2]));
+        assert_eq!(kept(&mut fleet).unwrap().reason, None);
+        assert_delivery(&mut fleet, answer, true, "a kept recording");
         assert_eq!(kept(&mut fleet), None);
         assert!(test_support::label(fleet.cx, "voice-kept-status").is_none());
         assert_eq!(saved_files(&folder), 0);
-        assert_delivery(&mut fleet, answer, true, "a kept recording");
     }
 
     /// Continue records on into the same prompt and the same ten minutes. The
-    /// pill is back meanwhile, hands-free, and the host stays awake again.
+    /// pill is back meanwhile, hands-free, and the host stays awake again. A
+    /// Discard from a bar drawn before the Continue doesn't take the recording
+    /// away from under the microphone.
     #[gpui::test]
     fn voice_continue_adds_to_a_kept_recording(cx: &mut TestAppContext) {
         let (mut fleet, mic, mut transfers) = live(cx);
         lose_the_microphone(&mut fleet, &mic, 0);
+        let id = kept(&mut fleet).unwrap().id;
         click(fleet.cx, "voice-continue");
         settle(fleet.cx);
+        fleet.cx.update(|_, cx| recordings::discard(id, cx));
         assert_eq!(mic.starts.borrow()[1].remaining, MAX_SAMPLES - 2);
         assert_eq!(fleet.helm.recording_host(), Some(2));
         assert_eq!(kept(&mut fleet), None);
@@ -5149,13 +5309,10 @@ mod voice {
         assert!(transfers.take().is_empty());
         click(fleet.cx, "voice-kept-send");
         settle(fleet.cx);
-        let sent = transfers.take();
-        assert!(
-            matches!(sent.as_slice(), [FakeTransfer::Upload { source: UploadSource::Bytes(bytes), .. }]
-                if *bytes == voice::wav(&[5, 6])),
-            "{sent:?}"
+        assert_eq!(
+            one_upload(&mut transfers),
+            ("a".to_owned(), voice::wav(&[5, 6]))
         );
-        assert_eq!(saved_files(&folder), 0);
     }
 
     /// The files are read in the background, usually after the window has drawn
@@ -5201,12 +5358,19 @@ mod voice {
         assert!(transfers.take().is_empty());
         click(cx, "voice-kept-send");
         settle(cx);
-        let sent = transfers.take();
-        assert!(
-            matches!(sent.as_slice(), [FakeTransfer::Upload { source: UploadSource::Bytes(bytes), .. }]
-                if *bytes == voice::wav(&[1, 2])),
-            "{sent:?}"
-        );
+        let [
+            FakeTransfer::Upload {
+                source: UploadSource::Bytes(bytes),
+                answer,
+                ..
+            },
+        ]: [FakeTransfer; 1] = transfers.take().try_into().unwrap()
+        else {
+            panic!("expected a recording upload");
+        };
+        assert_eq!(bytes, voice::wav(&[1, 2]));
+        answer.answer(Ok("/srv/voice.wav".into()));
+        settle(cx);
         assert!(test_support::label(cx, "voice-kept-status").is_none());
     }
 

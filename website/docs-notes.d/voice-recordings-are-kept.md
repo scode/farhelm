@@ -6,3 +6,6 @@ Only Escape, Cancel, Discard, and pressing another key or the terminal grid whil
 
 The reader can be tripped up by where a kept recording shows: on its session's agent, or in a window notice while that
 isn't on screen. Recordings are also written to disk on this computer, which `security-model.md` may need to say.
+
+A failed or cut-off upload brings the recording back too, and so does an agent that was waiting for an answer, instead
+of an attachment error or a path to copy (R-MC1DX, R-D30DP).

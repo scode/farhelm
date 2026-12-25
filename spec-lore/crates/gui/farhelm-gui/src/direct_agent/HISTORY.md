@@ -673,5 +673,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   session switch. The rule listed only transfers, so it read as if a held press should finish too; source: the
   maintainer's triage decision on `trailing-session-switch-keeps-shell-tab-link-press.md`, carried by the
   `menus-act-on-what-you-chose` plan.
+- 2026-12-25 (R-1S9PD): a dictated recording whose agent ended during the upload makes no chip on the kept draft. It
+  waits at its session for a Restart and a new Send, like any other recording that didn't get through. This narrows the
+  maintainer's choice of 2026-12-13, chips beside the closed line, for recordings only. That choice was made so that a
+  finished file wouldn't go unseen, and the recording's bar shows this one. The maintainer's triage outcome of
+  2026-12-24, `dictation-lost-when-agent-exits.md`, keeps the speech to send after a restart. Making no chip for it is
+  the executor's design within that outcome, in the `keep-dictated-speech` plan.
 
 retired: R-89Q4W

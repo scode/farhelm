@@ -143,6 +143,7 @@ use crate::operations::{Command, OpKey, Outcome, Work};
 use crate::prompt::{self, ActionFrame, Answer, Question, ShownAction};
 use crate::session::{self, UiSession};
 use crate::theme;
+use crate::voice::files::Stopped;
 
 /// How many tabs are attached at most (the old app's `MAX_MOUNTED_TAB_ISLANDS`). See the module docs.
 pub(crate) const MAX_ATTACHED_TABS: usize = 32;
@@ -996,6 +997,19 @@ impl MainSurface {
         }
     }
 
+    /// The agent ended, and a card is about to replace the surface without it having heard of that. A recording on its
+    /// way here has to give this as the reason, not that the user left.
+    fn agent_ended(&self, cx: &mut App) {
+        match self {
+            MainSurface::Terminal(terminal) => terminal.update(cx, |terminal, cx| {
+                terminal.leave_voice_target(Stopped::AgentEnded, cx)
+            }),
+            MainSurface::DirectAgent(view) => {
+                view.update(cx, |view, cx| view.interrupt_voice(Stopped::AgentEnded, cx))
+            }
+        }
+    }
+
     /// Skip what is left of the surface's reconnect wait, if it is coming back by itself.
     fn reconnect_now(&self, cx: &mut App) {
         match self {
@@ -1517,6 +1531,11 @@ impl TerminalSet {
             .filter(|mark| crate::focus::is_first_input_since(mark, cx))
             .map(|_| Mark::take(cx));
         self.main_took_over.is_some()
+    }
+
+    /// The session's card is about to replace this set because its agent is gone (`MainSurface::agent_ended`).
+    pub(crate) fn agent_ended(&self, cx: &mut App) {
+        self.main.agent_ended(cx);
     }
 
     /// The pane is showing this set again after keeping it out of view. It normally returns on the tab it left on. If

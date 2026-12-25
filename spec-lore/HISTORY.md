@@ -291,6 +291,13 @@ retired: R-KCWCF
   kept one exception to "only Escape, Cancel or Discard": pressing another key while holding to talk still discards the
   recording. Source: triage outcomes `lost-microphone-discards-dictation.md` and `dictation-lost-when-agent-exits.md`,
   and the planning page of the `keep-dictated-speech` plan, which executed them.
+- 2026-12-24 (R-MC1DX, R-D30DP, R-27FD6, R-3J7J9, R-DYVZK, R-EYM56, R-2N7QS): the same decision covers a failed upload.
+  Its completion criterion is to keep the recording until the host has it, with Retry and Discard. A failure, or leaving
+  during the upload, used to cost the only copy of the speech. This overrides the maintainer's choice of 2026-11-12 that
+  nothing tracks its fate across a reset, for dictated recordings only. That the copy goes once the prompt is in, that a
+  finished upload is reused, and that a recording sent to another session belongs to that one are the planner's or the
+  executor's design. Source: triage outcome `failed-voice-upload-loses-recording.md`, executed by the
+  `keep-dictated-speech` plan.
 - 2026-12-22 (R-D30DP): on the second planning page of the `terminal-dictation-and-links` plan the maintainer chose that
   composed text at the handover also leaves Enter to the user, since abandoning it sends no input that a later check
   could see.

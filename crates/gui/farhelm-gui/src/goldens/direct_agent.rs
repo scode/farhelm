@@ -295,12 +295,9 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
             return true;
         }
         if frame == Frame::Upload {
-            assert!(
-                view.read(cx)
-                    .attachment_lines(cx)
-                    .iter()
-                    .any(|line| line.contains("voice-1.wav"))
-            );
+            // The bar under the transcript says it, not the strip.
+            assert!(view.read(cx).attachment_lines(cx).is_empty());
+            assert!(voice::recordings::kept("s1", cx).is_some());
             assert_eq!(view.read(cx).attachments().read(cx).outstanding(), 1);
         }
         return false;
@@ -330,15 +327,10 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
             }
             state.advance_clock.set(Some(rest));
         }
-        Frame::Upload => view.update(cx, |agent, cx| {
-            agent.voice_attach(
-                voice::wav(&vec![0; 96_000]),
-                DEFAULT_VOICE_PREAMBLE.into(),
-                6_000,
-                window,
-                cx,
-            );
-        }),
+        Frame::Upload => {
+            let (id, _) = voice::recordings::six_seconds("s1", DEFAULT_VOICE_PREAMBLE, cx);
+            view.update(cx, |agent, cx| agent.voice_attach(id, cx));
+        }
         // These are about what is inside the work, so they open it as a user who looks for that would.
         Frame::Commands => open_work(&view, "profile", cx),
         Frame::Reads => open_work(&view, "upload", cx),

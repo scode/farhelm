@@ -224,9 +224,10 @@ review
 Beyond R-8BYNK (no launch request keys or retry rules), the GUI side has no lost-reply reconciliation, request fences,
 or outcome-unknown reports for commands, and no tests for them. An upload cut off by a reset is not a command: the reset
 abandons its request, its outcome cannot be told, and the session's new agent terminal reports it (R-6YTCT); retrying is
-the user's. A configuration import is not a command either: it is the helm client's file transfer, which the operation
-store only waits on (`Operations::run`), and when its answer leaves it unknown whether the import committed, Settings
-says the configuration may have been replaced (R-5YFKT).
+the user's. A dictated recording's upload is abandoned the same way, but the recording is kept and says itself that the
+upload may have arrived (R-MC1DX). A configuration import is not a command either: it is the helm client's file
+transfer, which the operation store only waits on (`Operations::run`), and when its answer leaves it unknown whether the
+import committed, Settings says the configuration may have been replaced (R-5YFKT).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_reset_reports_a_cut_off_upload_in_the_new_agent_terminal,

@@ -88,8 +88,8 @@ links are found and followed.
   (detail).
 - R-1S9PD: Drafts share 32 attachment slots across chips and in-flight uploads; refuse over-budget offers whole before
   upload, keep refusals beside prompt notes, send only finished chips' paths, and refuse new offers on closed surfaces
-  while their draft's chips (uploads admitted before closure that finish after it included) stay visible and removable
-  beside the closed line unless inert (detail).
+  while their draft's chips (file uploads admitted before closure that finish after it included; a dictated recording
+  waits instead, R-27FD6) stay visible and removable beside the closed line unless inert (detail).
 - R-F8PMQ: The editor's draft, chips and recordings are kept per UI session and session key, with the command name
   Farhelm wrote into the draft and the slash-command menu's pick over it, and a view made again opens on them; a history
   walk leaves out entries without text (blank text counts as none) and keeps the draft it set aside, never the entry it
@@ -1134,9 +1134,10 @@ editor takes text. A drop and Paste via file upload use the same admission rule,
 agent still starting can take files. Once the agent ends, fails to start or loses its session, refuse new offers before
 upload with the closed line's words. Keep the line itself. The draft's chips stay drawn beside it, removable: those the
 draft held when the surface closed, and those of uploads admitted before it closed that finish after, which would
-otherwise sit on the host and on the kept draft with nothing on screen (R-EDBS2). Removing one there drops it from the
-kept draft as it does with the editor drawn (R-F8PMQ). While the surface is inert no chip is drawn (R-WHJ9X, R-CZFGC,
-R-40VYY); the draft keeps them for when it is not.
+otherwise sit on the host and on the kept draft with nothing on screen (R-EDBS2). A dictated recording that finishes
+then makes no chip. It stays at its session for a new Send (R-27FD6). Removing a chip there drops it from the kept draft
+as it does with the editor drawn (R-F8PMQ). While the surface is inert no chip is drawn (R-WHJ9X, R-CZFGC, R-40VYY); the
+draft keeps them for when it is not.
 
 The 32 slots are the prompt's path bound (R-MQ6EB). Count each admitted item once, from admission through any wait,
 directory check and transfer until its chip takes the slot or it fails visibly. No other offer can take that slot in the

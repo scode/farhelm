@@ -32,8 +32,8 @@ given what the plan below already repairs. Without that plan the speech would in
 be `high`.
 
 Possible cover: the plan `keep-dictated-speech` covers the rest of what was reported. It keeps the recording at its
-session with the reason "Not sent to the agent, because it was waiting for an answer." and lets a later Send insert it.
-It adds nothing before the recording starts. R-D30DP specifies typing nothing for Waiting and does not address letting
-the user record first.
+session with the reason "Not sent because the agent was waiting for an answer." and lets a later Send insert it. It adds
+nothing before the recording starts. R-D30DP specifies typing nothing for Waiting and does not address letting the user
+record first.
 
 It came from the whole-product user-experience review, by reading the source. Nothing was run.
