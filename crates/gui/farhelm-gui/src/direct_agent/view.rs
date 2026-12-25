@@ -2403,7 +2403,8 @@ pub struct DirectAgentView {
     _attachments: Subscription,
     /// Uploads start from controls on a drawn surface. Their completion needs the window to update Kit's editor.
     _uploaded: Option<Subscription>,
-    /// A parked set stays live. Even a switch away and back during upload must revoke permission to auto-send.
+    /// Changes when a recording already sent may no longer submit itself: the view was lost, even for a moment (a
+    /// parked set stays live), or the user ran `/clear` (R-27FD6). It doesn't say that the user left.
     voice_generation: u64,
     /// Nothing has drawn this view since [`Self::tab_hidden`]. A recording that lands now would go into a draft that the
     /// user can't see, so it waits at its session's bar instead (R-27FD6).
@@ -5512,6 +5513,10 @@ impl DirectAgentView {
             self.refusal = None;
             // Follow on dispatch. An ordinary reattach still preserves the reader's place (R-Q76YA).
             self.jump = true;
+            // A prompt dictated before this was meant for the old conversation, so it must not open the new one by
+            // itself (R-27FD6). Only that permission goes: the user is still here, so an open recording goes on, which
+            // `interrupt_voice` would end.
+            self.voice_generation = self.voice_generation.wrapping_add(1);
         } else {
             // A setting change sends no prompt and settles none, so the notes naming a prompt that may not have gone
             // stay (R-A70GF): any of them can be the only trace of it. Only the last refusal, which this command
@@ -5786,10 +5791,22 @@ impl DirectAgentView {
         self.voice_slot(cx)
     }
 
+    /// Start watching for a `/clear` or a lost view, after which the prompt must not send itself. Call this as soon as
+    /// the user sends, since they can already do either while the recorder delivers its last buffer.
+    pub(crate) fn voice_guard(&self) -> attachments::SubmitGuard {
+        attachments::SubmitGuard::Direct(self.voice_generation)
+    }
+
     /// Queue a recording for upload once [`Self::voice_accepts_kept`] has agreed to it, which rules out every refusal
-    /// `offer` has for a paste.
-    pub(crate) fn voice_attach(&mut self, id: RecordingId, cx: &mut Context<Self>) {
-        let guard = attachments::SubmitGuard::Direct(self.voice_generation);
+    /// `offer` has for a paste. Pass the `guard` taken at Send. At the ten-minute limit there was no Send, so `None`
+    /// starts watching here.
+    pub(crate) fn voice_attach(
+        &mut self,
+        id: RecordingId,
+        guard: Option<attachments::SubmitGuard>,
+        cx: &mut Context<Self>,
+    ) {
+        let guard = guard.unwrap_or_else(|| self.voice_guard());
         self.offer(vec![Offered::Recording(id, guard)], cx);
     }
 

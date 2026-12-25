@@ -29,7 +29,8 @@ use crate::focus::Mark;
 use crate::host_text::HostText;
 use crate::notices::{self, Notice};
 use crate::session_pane::SessionPane;
-use crate::terminal::attached::{AttachedTerminal, VoiceGuard};
+use crate::terminal::attached::AttachedTerminal;
+use crate::terminal::attachments::SubmitGuard;
 use crate::terminal::set::TerminalSet;
 use crate::{local_state, session, ticker};
 
@@ -229,29 +230,28 @@ impl Surface {
         }
     }
 
-    /// What the terminal looked like just now, to compare with when the upload lands. A direct agent
-    /// needs nothing from Send. It takes its own guard at the handoff and checks the live draft
-    /// when the upload lands (R-27FD6).
-    fn guard(&self, window: &Window, cx: &App) -> Option<VoiceGuard> {
+    /// What this surface looked like just now, to compare with when the upload lands and the prompt
+    /// could submit itself (R-D30DP, R-27FD6).
+    fn guard(&self, window: &Window, cx: &App) -> SubmitGuard {
         match self {
-            Self::Terminal(t) => Some(t.read(cx).voice_guard(window, cx)),
-            Self::Direct(_) => None,
+            Self::Terminal(t) => t.read(cx).voice_guard(window, cx),
+            Self::Direct(d) => d.read(cx).voice_guard(),
         }
     }
 
     /// Put a recording in this surface's upload queue. An error leaves it as it was. `guard` is
-    /// the terminal's snapshot from Send, or `None` if the recording ended without one.
+    /// this surface's snapshot from Send, or `None` if the recording ended without one.
     fn attach(
         self,
         id: RecordingId,
-        guard: Option<VoiceGuard>,
+        guard: Option<SubmitGuard>,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<(), Refusal> {
         self.accepts_kept(cx)?;
         match self {
             Self::Terminal(t) => t.update(cx, |t, cx| t.voice_attach(id, guard, window, cx)),
-            Self::Direct(d) => d.update(cx, |d, cx| d.voice_attach(id, cx)),
+            Self::Direct(d) => d.update(cx, |d, cx| d.voice_attach(id, guard, cx)),
         }
         Ok(())
     }
@@ -338,10 +338,10 @@ struct Capture {
     /// everything the user said, whatever happens to this capture.
     recording: Option<RecordingId>,
     intent: Intent,
-    /// The terminal as it was when the user chose Send. The last buffer can take a while to arrive
-    /// after the controls disappear, and anything typed in between must hold back Enter (R-D30DP).
-    /// `None` until Send, and throughout for a direct agent.
-    guard: Option<VoiceGuard>,
+    /// The surface as it was when the user chose Send. The last buffer can take a while to arrive
+    /// after the controls disappear, and anything typed into a terminal (R-D30DP) or a `/clear` in a
+    /// chat (R-27FD6) in between must keep the prompt from submitting itself. `None` until Send.
+    guard: Option<SubmitGuard>,
     stream: Option<Stream>,
     tap: Option<ticker::Deadline>,
     /// Each opening gets one deadline. Switching starts it before the old
@@ -820,7 +820,7 @@ fn deliver(id: RecordingId, to: &str, window: &mut Window, cx: &mut App) {
         return;
     }
     let (target, guard) = (surface.id(), surface.guard(window, cx));
-    if let Err(refusal) = surface.attach(id, guard, window, cx)
+    if let Err(refusal) = surface.attach(id, Some(guard), window, cx)
         && let Some(controller) = current(cx)
     {
         controller.update(cx, |state, cx| {
@@ -880,7 +880,7 @@ impl Capture {
         self.recording.map_or(0, |id| recordings::recorded(id, cx))
     }
 
-    /// Every way for the user to send comes through here, so each one takes the terminal's snapshot
+    /// Every way for the user to send comes through here, so each one takes the surface's snapshot
     /// before asking the recorder for its last buffer. `window` must be the pane's own, where the
     /// terminal's dialogs open. A second Send keeps the first snapshot.
     fn send(&mut self, window: &Window, cx: &mut Context<Controller>) {
@@ -890,12 +890,12 @@ impl Capture {
         if self.guard.is_none() {
             self.guard = Surface::shown(cx)
                 .filter(|(surface, _)| surface.id() == self.status.target)
-                .and_then(|(surface, _)| surface.guard(window, cx));
+                .map(|(surface, _)| surface.guard(window, cx));
         }
         self.stop(Intent::Send, cx);
     }
 
-    /// Use [`Capture::send`] to send. On its own this takes no snapshot of the terminal.
+    /// Use [`Capture::send`] to send. On its own this takes no snapshot of the surface.
     ///
     /// Send wins over a switch already draining its final buffer. In either
     /// order each native stream gets exactly one stop request. Keep any

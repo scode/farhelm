@@ -25,7 +25,9 @@ needs no second upload. If the status is unknown, Farhelm pastes the prompt and 
 Enter to you if you type in the terminal or open a dialog after sending the recording, or if you were composing text
 with an input method when you sent it, when the upload started or when it finished. Farhelm can miss a permission
 question, in which case the automatic Enter can still approve an action you didn't intend to allow. For a directly
-integrated agent, a pending permission request leaves the prompt in your draft.
+integrated agent, a pending permission request or a `/clear` you ran after sending the recording leaves the prompt in
+your draft. If the new conversation opens before the microphone has closed, Farhelm keeps the recording for you to send
+again.
 
 If something interrupts a recording, what you said is kept: the microphone fails, the agent exits, you switch to another
 session, the host disconnects or suspends, or Farhelm quits or crashes. It waits in its session with the reason. You can

@@ -329,7 +329,7 @@ pub(super) fn advance(state: &SceneState, window: &mut Window, cx: &mut App) -> 
         }
         Frame::Upload => {
             let (id, _) = voice::recordings::six_seconds("s1", DEFAULT_VOICE_PREAMBLE, cx);
-            view.update(cx, |agent, cx| agent.voice_attach(id, cx));
+            view.update(cx, |agent, cx| agent.voice_attach(id, None, cx));
         }
         // These are about what is inside the work, so they open it as a user who looks for that would.
         Frame::Commands => open_work(&view, "profile", cx),

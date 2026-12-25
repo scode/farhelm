@@ -10550,7 +10550,7 @@ impl Harness<'_> {
             view.update(cx, |view, cx| {
                 assert!(view.voice_focused(window, cx));
                 assert_eq!(view.voice_ready(window, cx), Ok(()));
-                view.voice_attach(id, cx);
+                view.voice_attach(id, None, cx);
             });
             wav
         });
@@ -11176,6 +11176,54 @@ fn voice_loses_auto_send_when_the_view_was_hidden(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
 }
 
+/// A prompt dictated for one conversation must not open the next. `/clear` empties the editor, which is what an
+/// automatic send looks for, so without its own check the prompt would go by itself. The user is still looking at the
+/// chat, so it lands in their draft instead of going back to the recording bar, also when the fresh conversation has
+/// already made the view attach again.
+///
+/// A `/clear` that Farhelm refuses to run ends no conversation and takes nothing from the prompt.
+#[gpui::test]
+fn a_clear_during_a_voice_upload_leaves_the_prompt_in_the_draft(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    for reattached in [false, true] {
+        let upload = h.voice_upload("Listen");
+        h.submit("/clear");
+        assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
+        if reattached {
+            h.fake().drop_proven_link();
+            settle(h.cx);
+            h.attach(snapshot(Vec::new(), None, Vec::new()));
+        }
+        upload.answer(Ok("/srv/one.wav".into()));
+        h.present();
+        assert_eq!(h.sent(), [], "reattached: {reattached}");
+        assert_eq!(h.kept_recording(), None);
+        assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("Listen"));
+        assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
+        keys(h.cx, "enter");
+        assert_eq!(
+            h.sent(),
+            [recorded_prompt("Listen", "/srv/one.wav", Some(0..6))]
+        );
+    }
+
+    let upload = h.voice_upload("Listen");
+    h.send(phase_changed(DirectAgentPhase::Starting));
+    h.submit("/clear");
+    assert_eq!(h.sent(), [], "the premise: nothing ran");
+    test_support::select_all_text(h.cx);
+    keys(h.cx, "backspace");
+    h.send(phase_changed(DirectAgentPhase::Ready));
+    upload.answer(Ok("/srv/two.wav".into()));
+    h.present();
+    assert_eq!(
+        h.sent(),
+        [recorded_prompt("Listen", "/srv/two.wav", Some(0..6))]
+    );
+}
+
 /// Nobody can see the draft of a hidden chat, and it doesn't survive a quit. The recording waits at its bar with the
 /// path it already has, and one Send puts it into the draft that was left alone meanwhile.
 #[gpui::test]
@@ -11207,7 +11255,7 @@ fn a_hidden_chat_view_keeps_the_recording(cx: &mut TestAppContext) {
         });
     });
     h.present();
-    h.cx.update(|_, cx| view.update(cx, |view, cx| view.voice_attach(kept.id, cx)));
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.voice_attach(kept.id, None, cx)));
     h.present();
     assert_eq!(h.kept_recording(), None);
     assert_eq!(
@@ -11287,7 +11335,7 @@ fn a_failed_recording_returns_its_attachment_slot(cx: &mut TestAppContext) {
     let kept = h.kept_recording().unwrap();
     let wav = crate::voice::wav(&vec![0; 6 * crate::voice::SAMPLE_RATE as usize]);
     let view = h.view.clone();
-    h.cx.update(|_, cx| view.update(cx, |view, cx| view.voice_attach(kept.id, cx)));
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.voice_attach(kept.id, None, cx)));
     settle(h.cx);
     h.upload(UploadSource::Bytes(wav))
         .answer(Ok("/srv/one.wav".into()));

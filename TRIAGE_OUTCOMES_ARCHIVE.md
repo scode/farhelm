@@ -75537,3 +75537,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `xyronyqwoykz`, bookmark
   `plan/voice-stops-and-sends/03-ended-agent`,
   [#6479](https://github.com/scode/farhelm/pull/6479/changes).
+
+## trailing-direct-agent-clear-allows-voice-autosubmit.md
+
+- Outcome: `fix spec+code`
+- Assessment: You stop a voice recording that sends itself, and before its text arrives you type the command that starts
+  a fresh conversation. The transcribed message is then sent by itself as the first message of the new conversation.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. run_slash
+  (crates/gui/farhelm-gui/src/direct_agent/view.rs:5283-5375) starts the new conversation without changing
+  voice_generation, which only cancel_voice (view.rs:5580) does. So uploaded (view.rs:5644) and voice_prompt
+  (view.rs:5676-5752) still see the same live surface and an empty box, and send. Bucket: `other`.
+- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
+  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
+  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix spec+code`.
+  Rules to change: R-27FD6.
+- Completion criteria: Let a clear turn off automatic sending for recordings already under way, so the text waits in the
+  box; one line, a test and a rule clause. Alternative: say in the rule that the message goes to the new conversation.
+  About 30 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `xquqypoxynlz`, bookmark
+  `plan/voice-stops-and-sends/04-clear`,
+  [#6480](https://github.com/scode/farhelm/pull/6480/changes).

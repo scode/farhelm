@@ -492,6 +492,11 @@ retired: R-KCWCF
   sandbox sessions trust their folder. Restart with and sandboxes created with Add host follow the switch, so both were
   wrong. The rewrite had also dropped the Command exclusion and the warning that an automatically approved agent can
   choose any folder; source: triage outcome `trailing-agent-trust-scope-disclosure-inaccurate.md`
+- 2026-12-24 (R-27FD6): the maintainer went with the product council's opinion, which was to fix a dictated prompt that
+  could send itself into the conversation a `/clear` had just opened. Such a prompt now waits in the draft. The planner
+  counts the recording as under way from Send, including while the microphone delivers its last audio, and left alone
+  that attaching to the new conversation ends a recording whose microphone is open. Source: triage outcome
+  `trailing-direct-agent-clear-allows-voice-autosubmit.md`, plan `voice-stops-and-sends`.
 - 2026-12-24 (R-D30DP, R-4MQ7F): asked whether an action that fails, is refused or is dropped should always say so where
   the user is looking, the maintainer chose "Fix them all". For a dictated prompt whose terminal agent reads ended when
   the upload finishes, that means typing nothing and keeping the recording with its uploaded copy, as for a waiting
