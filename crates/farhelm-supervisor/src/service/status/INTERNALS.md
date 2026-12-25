@@ -42,7 +42,7 @@ the activity throttle and its fleet-wide flush, the work-start write, and the st
   nothing.
 - R-JZAHN: Resolve statements match the exact captured conversation and generation on the session row.
 - R-2Q321: Unresolved non-resolving and earlier-launch warnings stay as history; helm clearing deletes nothing in
-  supervisor.
+  supervisor (exception: a dropped-conversation notification withdrawn before any client sees it, in detail).
 - R-RZNNN: `podman_stop_failed` records that Podman could not confirm a container stopped, on Stop, Restart or tab close
   (never resolving on capture); Delete returns it in its reply instead (detail).
 
@@ -155,10 +155,11 @@ enforced_by: test:crates/farhelm-supervisor/src/store.rs::schema_16_rows_seed_bo
 
 The supervisor records session notifications because it holds the specifics their wording depends on (which agent, which
 reporter, why a hook was not added), in a `session_notifications` table of its own database. Each row has a per-session
-sequence number that only grows, a kind naming the problem, the launch generation it belongs to, the time it was
-recorded, its user-facing text and a nullable `resolved_at`. The in-memory copy each session's replies read is the
-session-scoped notifications cell in `crates/farhelm-supervisor/src/service/core.rs`, which keeps kind and generation so
-a capture pass with nothing resolvable for the current launch skips the store.
+sequence number, higher than any the session's other rows hold when it is recorded or reopened (a withdrawn row's number
+can be used again, R-2Q321), a kind naming the problem, the launch generation it belongs to, the time it was recorded,
+its user-facing text and a nullable `resolved_at`. The in-memory copy each session's replies read is the session-scoped
+notifications cell in `crates/farhelm-supervisor/src/service/core.rs`, which keeps kind and generation so a capture pass
+with nothing resolvable for the current launch skips the store.
 
 Why: the supervisor holds the specifics the wording depends on.
 
@@ -227,8 +228,16 @@ Beyond R-MT19N (what clearing a notification means to the user): an unresolved n
 warning remains history, and clearing in the helm deletes nothing in the supervisor's store; the 10-row cap ages records
 out there.
 
+Exception: Restart stores the dropped-conversation notification (R-NEB0H) before it launches anything, so that a
+supervisor stopped during the relaunch has already saved it. When a definitive failure puts the conversation back,
+Restart deletes that row again. The session is off the map from before the notification is stored until the failure is
+known, so no client is shown it.
+
 enforced_by:
-test:crates/farhelm-supervisor/src/store.rs::notification_resolution_guards_recurrence_without_trimming_history, review
+test:crates/farhelm-supervisor/src/store.rs::notification_resolution_guards_recurrence_without_trimming_history,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_fresh_start_that_fails_before_spawning_keeps_the_old_capture,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_client_that_disconnects_still_gets_the_dropped_conversations_notice,
+review
 
 ### R-RZNNN: `podman_stop_failed`
 

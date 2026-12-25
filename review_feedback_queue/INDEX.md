@@ -733,17 +733,9 @@ consequences.
   (`tensorlake/build.rs:1237`) lists snapshots without waiting for termination, so a suspend snapshot still being
   written is missed, forgotten and billed out of sight.
 
-- [`claude-moved-transcript-restarts-fresh.md`](claude-moved-transcript-restarts-fresh.md) — `claude::transcript`
-  (`agent_kind/claude.rs:73`) treats a missing reported file as never saved, so a Restart after Claude's `/cd` moved the
-  transcript can start fresh and forget the conversation (whether `/cd` sends a report is open).
-
 - [`claude-restart-blank-behind-home-wrapper.md`](claude-restart-blank-behind-home-wrapper.md) — Restart of a Claude
   session behind a home-remapping wrapper finds no transcript (`agent_kind/mod.rs:2811`), so it silently starts a blank
   conversation and forgets the real one (`R-JVJKA` names it a known gap without accepting it).
-
-- [`claude-remapped-home-restart-starts-fresh.md`](claude-remapped-home-restart-starts-fresh.md) — If a wrapper gives
-  Claude a different view of its home, Restart can't see the saved transcript, silently starts a new conversation and
-  clears the saved link (`service/core.rs`, `R-JVJKA` calls it a known gap without a reason).
 
 - [`repeated-tool-start-blanks-approval-action.md`](repeated-tool-start-blanks-approval-action.md) — `start_tool`
   rebuilds a running call's kept action from an empty base (`direct_agent/acp.rs:4353`), so a sparse repeated start

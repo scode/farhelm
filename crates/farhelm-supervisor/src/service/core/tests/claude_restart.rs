@@ -1,5 +1,6 @@
 //! Restart of a Claude session whose report named a transcript: the resume command when Claude saved the
-//! conversation, the start command when it saved nothing (R-KFY26), which also clears the capture (R-XV9Y4).
+//! conversation, the start command when Farhelm finds no transcript (R-KFY26), which also clears the capture (R-XV9Y4)
+//! and tells the user which conversation was dropped (R-NEB0H).
 //!
 //! Each test drives the public Restart path on a supervisor with real terminal hosts and reads the launch spec the
 //! supervisor published for the relaunched generation, which is what the launch shim would execute. The shim itself is
@@ -9,6 +10,7 @@
 
 use super::*;
 use crate::launch::LaunchSpec;
+use crate::store::StoredSessionNotification;
 
 /// How the transcript Claude reported stands when the Restart runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,6 +126,17 @@ async fn claude_session(
     launch: Launch,
     prompt: Option<&str>,
 ) -> ClaudeSession {
+    claude_session_with(state, transcript, launch, prompt, host_seams()).await
+}
+
+/// [`claude_session`] on a supervisor with `seams`, for a Restart that has to fail or pause at a chosen point.
+async fn claude_session_with(
+    state: &StateDir,
+    transcript: Transcript,
+    launch: Launch,
+    prompt: Option<&str>,
+    mut seams: SupervisorSeams,
+) -> ClaudeSession {
     let path = state.path().join("projects").join(format!("{ID}.jsonl"));
     std::fs::create_dir_all(path.parent().unwrap()).expect("the transcript's directory");
     match transcript {
@@ -142,7 +155,6 @@ async fn claude_session(
     std::fs::write(&shim, "#!/bin/sh\nexec sleep 300\n").expect("write the old agent stand-in");
     std::fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755))
         .expect("make the old agent stand-in executable");
-    let mut seams = host_seams();
     // For a save after the stop, the transcript appears once the old agent is gone: only a check made after the stop
     // can see it. The seam also records whether the old agent's process is really gone when it runs, so the test pins
     // the seam's place, not only the order of seam and check.
@@ -320,6 +332,11 @@ async fn restart_claude(
     assert_eq!(generation, 1, "the Restart relaunched once");
     let spec = spec_of(state, &session.id, generation);
     if !named && !ran_start(&spec) {
+        assert_eq!(
+            notices(&session.sup, &session.id).await,
+            [],
+            "{transcript:?}: a Restart that resumed dropped nothing, so it says nothing"
+        );
         let after = session
             .sup
             .store
@@ -347,13 +364,65 @@ async fn restart_claude(
     (session.sup, session.id, spec)
 }
 
+/// Session `id`'s stored notifications, newest first, checked against what the published entry shows clients.
+async fn notices(sup: &Arc<Supervisor>, id: &str) -> Vec<StoredSessionNotification> {
+    let stored = sup.store.session_notification_records(id).await.unwrap();
+    let entry = sup.sessions.lock().await[id].clone();
+    assert_eq!(
+        *entry.session.notifications.lock().unwrap(),
+        stored,
+        "clients see what is stored"
+    );
+    stored
+}
+
+/// Require exactly one notification on session `id`: the unresolved one on launch `generation` that names [`ID`] and
+/// tells the user how to reopen it from a session with this kind of `launch`.
+///
+/// The two ways are told apart by what each alone names: Restart with can name a conversation only for an agent launch
+/// (R-ANCKG, R-EY4Z6). Both must name the limit in a session's own sandbox or container, which the supervisor cannot
+/// know it runs in (R-PHRDP).
+async fn assert_dropped_notice(
+    sup: &Arc<Supervisor>,
+    id: &str,
+    generation: i64,
+    launch: &SessionLaunch,
+) {
+    let notices = notices(sup, id).await;
+    let [notice] = notices.as_slice() else {
+        panic!("one notification for the one dropped conversation: {notices:?}");
+    };
+    assert_eq!(
+        (notice.kind.as_str(), notice.generation),
+        ("conversation_dropped", generation)
+    );
+    assert!(!notice.notification.resolved, "{notice:?}");
+    let text = &notice.notification.text;
+    assert!(
+        text.contains("didn't resume") && text.contains(&format!("conversation ({ID})")),
+        "it says what happened and names the conversation: {text}"
+    );
+    let (this_way, other_way) = match launch {
+        SessionLaunch::Agent { .. } => ("try Restart with…", "use Replace with…"),
+        SessionLaunch::Command(_) | SessionLaunch::Legacy { .. } => {
+            ("use Replace with…", "try Restart with…")
+        }
+    };
+    assert!(
+        text.contains(this_way) && !text.contains(other_way),
+        "{launch:?}: {text}"
+    );
+    assert!(text.contains("In a sandbox or container session"), "{text}");
+}
+
 /// The bug this fixes: Claude reports its id at launch but saves nothing until the first prompt, so resuming before
 /// that fails with "No conversation found" and leaves an empty terminal. Specified, for a command launch and an agent
 /// launch: with the reported transcript missing, a plain Restart runs the session's start command and clears the
 /// capture (R-XV9Y4), so the session offers no Restart until the new run reports (R-S249S). A kept capture would let a
 /// new run that never reports be abandoned by the next Restart, which would find the same missing file and start over.
 /// The agent launch is created with an initial prompt, which the fresh start must not send again: a prompt is never
-/// stored, and a Restart passes none.
+/// stored, and a Restart passes none. The session's notification names the dropped conversation (R-NEB0H), since the
+/// session no longer does.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_restart_before_claude_saved_anything_runs_the_start_command() {
     for (launch, prompt) in [(Launch::Command, None), (Launch::Agent, Some(PROMPT))] {
@@ -390,14 +459,210 @@ async fn a_restart_before_claude_saved_anything_runs_the_start_command() {
             RestartOffer::NotCaptured,
             "{launch:?}"
         );
+        assert_dropped_notice(&sup, &id, 1, &claude_launch(launch)).await;
     }
+}
+
+/// The notification is the only place left where the user finds the old conversation's ID, so nothing the new run does
+/// may close it. Specified, on a session from before launch kinds: the reply to the Restart already carries the
+/// notification, with the way to reopen that such a session has; and after the new run reports its own conversation,
+/// which makes Restart available again, a capture pass (which resolves the warnings that condition ends) leaves the
+/// notification unresolved.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn the_new_runs_report_does_not_resolve_the_dropped_conversation() {
+    let state = StateDir::new();
+    let session = claude_session(&state, Transcript::Missing, Launch::Command, None).await;
+    let (sup, id) = (&session.sup, &session.id);
+    let legacy = SessionLaunch::Legacy {
+        invocation: "echo ran-start".into(),
+        agent_kind: AgentKind::Claude,
+        resume_template: Some(vec![
+            "echo".into(),
+            "ran-resume".into(),
+            crate::agent_kind::CONVERSATION_PLACEHOLDER.into(),
+        ]),
+    };
+    with_stored_launch(sup, id, legacy.clone()).await;
+    let reply = restart(&session, Launch::Command, How::Plain)
+        .await
+        .expect("the Restart");
+    assert!(ran_start(&spec_of(&state, id, 1)), "the fixture premise");
+    assert_dropped_notice(sup, id, 1, &legacy).await;
+    assert_eq!(reply.notifications.len(), 1, "{:?}", reply.notifications);
+
+    sup.record_conversation_for_test(id, "conv-of-the-new-run")
+        .await;
+    assert_eq!(
+        crate::service::status::session_restart_offer(&sup.sessions.lock().await[id]),
+        RestartOffer::Resume,
+        "the fixture premise: the condition that resolves other warnings holds"
+    );
+    sup.capture_pass(true).await;
+    assert_dropped_notice(sup, id, 1, &legacy).await;
+}
+
+/// Where a fresh start's relaunch goes wrong in [`a_fresh_start_that_goes_wrong_still_names_the_conversation`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wrong {
+    /// The supervisor loses track of the new launch: it cannot tell whether the agent started.
+    Ambiguous,
+    /// The new run is up and published, and a later step fails.
+    Published,
+    /// Nothing started, and restoring the old capture fails.
+    AbortFails,
+    /// Nothing started, and restoring the old capture finds no row to restore it to.
+    AbortRestoresNothing,
+}
+
+/// A failed Restart can give up the old conversation just as a successful one does, and its error says nothing about
+/// it. Specified: with the transcript missing, a Restart that fails after its new launch may have started, after that
+/// launch was published, or before anything started but with the old capture not restored, posts the one notification
+/// that names the conversation. (A failure that does restore it posts nothing:
+/// [`a_fresh_start_that_fails_before_spawning_keeps_the_old_capture`].)
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_fresh_start_that_goes_wrong_still_names_the_conversation() {
+    for wrong in [
+        Wrong::Ambiguous,
+        Wrong::Published,
+        Wrong::AbortFails,
+        Wrong::AbortRestoresNothing,
+    ] {
+        let state = StateDir::new();
+        let database = state.path().join("supervisor.db");
+        let mut seams = host_seams();
+        seams.faults.host_restart_fault = Some(Arc::new(move |stage| match (wrong, stage) {
+            (Wrong::Ambiguous, HostRestartStage::ReplacementStarted)
+            | (Wrong::Published, HostRestartStage::BeforeOldHostEnded) => {
+                Err(anyhow::anyhow!("the injected failure"))
+            }
+            // The generation transaction has cleared the capture by now, so only the abort's restore still sets one.
+            (
+                Wrong::AbortFails | Wrong::AbortRestoresNothing,
+                HostRestartStage::GenerationClaimed,
+            ) => {
+                let refusal = if wrong == Wrong::AbortFails {
+                    "RAISE(ABORT, 'refused by the test')"
+                } else {
+                    "RAISE(IGNORE)"
+                };
+                rusqlite::Connection::open(&database)
+                    .and_then(|conn| {
+                        conn.execute_batch(&format!(
+                            "CREATE TRIGGER refuse_restore BEFORE UPDATE ON sessions \
+                             WHEN NEW.captured_conversation IS NOT NULL \
+                             BEGIN SELECT {refusal}; END;"
+                        ))
+                    })
+                    .expect("refuse the abort's restore");
+                Ok(())
+            }
+            _ => Ok(()),
+        }));
+        let session =
+            claude_session_with(&state, Transcript::Missing, Launch::Agent, None, seams).await;
+        let (sup, id) = (&session.sup, &session.id);
+        let nothing_starts = matches!(wrong, Wrong::AbortFails | Wrong::AbortRestoresNothing);
+        if nothing_starts {
+            let obstruction = crate::launch::spec_path_for_launch(state.path(), id, 1);
+            drop(std::fs::File::create_new(obstruction).expect("occupy the next launch spec"));
+        }
+        let error = restart(&session, Launch::Agent, How::Plain)
+            .await
+            .expect_err("the Restart fails as arranged");
+        assert!(
+            format!("{error:#}").contains(if nothing_starts {
+                "publishing this restart's launch spec"
+            } else {
+                "the injected failure"
+            }),
+            "{wrong:?}: {error:#}"
+        );
+        assert_eq!(
+            sup.store
+                .session(id)
+                .await
+                .unwrap()
+                .unwrap()
+                .captured_conversation,
+            None,
+            "{wrong:?}: the premise: the old conversation stays given up"
+        );
+        assert_dropped_notice(sup, id, 1, &claude_launch(Launch::Agent)).await;
+    }
+}
+
+/// The user may close the app while a Restart runs, and the supervisor may be stopped then too, which ends the relaunch
+/// where it stands. The notification must survive both, since the capture is already cleared. Specified: with the
+/// Restart held after it cleared the capture and before it launched anything, the notification is already stored. Its
+/// request is then dropped, as a disconnect drops it; released, the relaunch finishes on its own and publishes the
+/// notification.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_client_that_disconnects_still_gets_the_dropped_conversations_notice() {
+    let (reached, release) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let mut seams = host_seams();
+    seams.faults.restart_window_gate = Some(Arc::new({
+        let (reached, release) = (reached.clone(), release.clone());
+        move || {
+            let (reached, release) = (reached.clone(), release.clone());
+            Box::pin(async move {
+                reached.notify_one();
+                release.notified().await;
+            })
+        }
+    }));
+    let state = StateDir::new();
+    let session =
+        claude_session_with(&state, Transcript::Missing, Launch::Agent, None, seams).await;
+    let (sup, id) = (&session.sup, &session.id);
+    {
+        let request = restart(&session, Launch::Agent, How::Plain);
+        tokio::pin!(request);
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            tokio::select! {
+                () = reached.notified() => {}
+                done = &mut request => panic!("the Restart ended before its window: {done:?}"),
+            }
+        })
+        .await
+        .expect("the Restart reaches its window");
+    }
+    assert!(
+        !sup.sessions.lock().await.contains_key(id),
+        "the premise: the request is gone and the relaunch is still held"
+    );
+    let row = sup.store.session(id).await.unwrap().unwrap();
+    assert_eq!(
+        row.captured_conversation, None,
+        "the premise: the session no longer has the conversation"
+    );
+    assert!(
+        sup.store
+            .has_session_notification(id, 1, "conversation_dropped")
+            .await
+            .unwrap(),
+        "a supervisor stopped here has already saved which conversation was dropped"
+    );
+    release.notify_one();
+    // The relaunch holds the session's lifecycle claim until it is done, notification included.
+    let claimed = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        sup.lifecycle_locks.claim(id),
+    )
+    .await
+    .expect("the relaunch finishes without its client");
+    drop(claimed);
+    assert_dropped_notice(sup, id, 1, &claude_launch(Launch::Agent)).await;
 }
 
 /// Clearing the capture is part of the relaunch, so a fresh start that fails before anything spawned must leave the
 /// session as it was rather than strand it without the Restart it had. Specified: with the transcript missing and the
 /// next launch spec's path occupied, a plain Restart fails at publication, and the stored capture, its source and
-/// ownership version, the in-memory mirror and the listed Resume offer all come back as they were. Once the obstruction
-/// is gone, the same Restart runs the start command and clears the capture, so the clear is undone only by the abort.
+/// ownership version, the in-memory mirror and the listed Resume offer all come back as they were, and nothing tells the
+/// user that the conversation was dropped. Once the obstruction is gone, the same Restart runs the start command and
+/// clears the capture, so the clear is undone only by the abort.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_fresh_start_that_fails_before_spawning_keeps_the_old_capture() {
     let state = StateDir::new();
@@ -447,6 +712,11 @@ async fn a_fresh_start_that_fails_before_spawning_keeps_the_old_capture() {
         .find(|row| &row.id == id)
         .expect("the failed Restart republishes the session");
     assert_eq!(listed.restart_offer, RestartOffer::Resume);
+    assert_eq!(
+        notices(sup, id).await,
+        [],
+        "the conversation came back, so there is nothing to tell"
+    );
 
     std::fs::remove_file(&obstruction).expect("remove the deliberate collision");
     restart(&session, Launch::Command, How::Plain)

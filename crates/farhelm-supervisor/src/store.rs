@@ -6510,8 +6510,9 @@ impl SessionStore {
     /// warning reopens in place with a new sequence, time and text, so the
     /// helm's old read/cleared marks cannot hide the recurrence. The unique
     /// `(session, generation, kind)` key bounds repeated flips to one row.
-    /// The sequence number is one past the session's
-    /// largest, so it never repeats even after older entries aged out. Adding
+    /// The sequence number is one past the largest the session's rows hold, so
+    /// it stays unique after older entries aged out. Only the number of a
+    /// withdrawn row, which no client saw, can be used again (R-2Q321). Adding
     /// one beyond [`farhelm_proto::SESSION_NOTIFICATION_CAP`] drops the
     /// oldest in the same transaction.
     ///
@@ -6614,6 +6615,33 @@ impl SessionStore {
                     }
                     tx.commit()?;
                     Ok(changed > 0)
+                },
+            )
+            .await
+    }
+
+    /// Delete launch `generation`'s notification of `kind`, for one recorded
+    /// ahead of an outcome that then did not happen. Not for a condition that
+    /// ended: that is resolved, which keeps it in the history.
+    pub async fn withdraw_session_notification(
+        &self,
+        id: &str,
+        generation: i64,
+        kind: &str,
+    ) -> anyhow::Result<()> {
+        let id = id.to_string();
+        let kind = kind.to_string();
+        self.conn
+            .call(
+                "session notification withdrawal task panicked",
+                move |conn: &mut Connection| -> anyhow::Result<()> {
+                    conn.execute(
+                        "DELETE FROM session_notifications \
+                         WHERE session_id = ?1 AND generation = ?2 AND kind = ?3",
+                        rusqlite::params![id, generation, kind],
+                    )
+                    .context("withdrawing a session notification")?;
+                    Ok(())
                 },
             )
             .await
@@ -14040,8 +14068,8 @@ mod tests {
     }
 
     /// Spec (R-X3CFR, R-7WX44): a
-    /// session keeps its 10 most recent notifications, numbered by a
-    /// sequence that only grows; one launch records at most one of each kind,
+    /// session keeps its 10 most recent notifications, each numbered above the
+    /// ones it already has; one launch records at most one of each kind,
     /// and that holds across a close and reopen of the database; a record for
     /// a launch the session has moved past, or for a session that does not
     /// exist, is refused; and deleting the session deletes them.

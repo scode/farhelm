@@ -82,7 +82,7 @@ admission decides is in this module's `INTERNALS.md`.
 - R-W4EKP: Plain Restart and capture use the saved custom-agent launch, even after the helm edits or deletes its
   registration.
 - R-JVJKA: The Claude saved-transcript check assumes the supervisor sees Claude's filesystem; a home-remapping wrapper
-  or Claude's own retention cleanup makes Restart start fresh (known gap; see R-KFY26).
+  or Claude's own retention cleanup makes Restart start fresh, with a notification (known gap; see R-KFY26).
 - R-NMG3V: `SessionInfo::terminal_missing` is set when the supervisor holds no agent terminal or its host is known gone;
   an unreadable terminal, or an exited agent whose terminal holds output, keeps it clear.
 

@@ -35,6 +35,9 @@
 //! - [`NotificationKind::MusePinCorrected`]: the same correction for Muse.
 //! - [`NotificationKind::AntigravityPinCorrected`]: the same correction for Antigravity.
 //! - [`NotificationKind::CustomPinCorrected`]: the same correction for a custom-agent report.
+//! - [`NotificationKind::ConversationDropped`]: Restart, when it runs Claude's start
+//!   command and clears the previous conversation's capture; withdrawn if a failure
+//!   puts the capture back (R-NEB0H).
 //! - [`NotificationKind::PodmanStopFailed`]: Stop, Restart and tab close,
 //!   when Podman cannot confirm that a container stopped (R-1E79V).
 //!
@@ -51,12 +54,13 @@
 //! user can actually do, or, when there is nothing, says plainly what they
 //! lose. Never a pointer to a log. Tracking failures explain Restart's lost
 //! ability to resume. A corrected selection explains what changed and
-//! what that means for Restart (R-VFKDN).
+//! what that means for Restart (R-VFKDN). A dropped conversation is named by
+//! its ID, since the session itself no longer has it.
 
 use super::core::{SessionEntry, Supervisor};
 use super::sweep::Reaped;
 use crate::store::{NotificationAdmission, StoredSessionNotification};
-use farhelm_proto::{AgentKind, ReadinessWording};
+use farhelm_proto::{AgentKind, ReadinessWording, SessionLaunch};
 use tracing::warn;
 
 /// What kind of problem a notification reports.
@@ -94,6 +98,11 @@ pub(crate) enum NotificationKind {
     AntigravityPinCorrected,
     /// A custom agent's ancestor replaced the conversation first reported by its child.
     CustomPinCorrected,
+    /// Restart ran Claude's start command, so the session gave up the
+    /// conversation it was in. Stays unresolved: the new run's conversation
+    /// doesn't bring the old one back, and this text is the only place the
+    /// user finds its ID.
+    ConversationDropped,
     /// Podman could not confirm that a container stopped while Farhelm was
     /// ending the agent or a tab (R-1E79V). Resuming a conversation does not
     /// settle it.
@@ -101,7 +110,7 @@ pub(crate) enum NotificationKind {
 }
 
 impl NotificationKind {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::HookSilent,
         Self::HookNotAdded,
         Self::ResumeWithdrawn,
@@ -112,6 +121,7 @@ impl NotificationKind {
         Self::MusePinCorrected,
         Self::AntigravityPinCorrected,
         Self::CustomPinCorrected,
+        Self::ConversationDropped,
         Self::PodmanStopFailed,
     ];
 
@@ -129,6 +139,7 @@ impl NotificationKind {
             | Self::MusePinCorrected
             | Self::AntigravityPinCorrected
             | Self::CustomPinCorrected
+            | Self::ConversationDropped
             | Self::PodmanStopFailed => false,
         }
     }
@@ -150,6 +161,7 @@ impl NotificationKind {
             | NotificationKind::MusePinCorrected
             | NotificationKind::AntigravityPinCorrected
             | NotificationKind::CustomPinCorrected
+            | NotificationKind::ConversationDropped
             | NotificationKind::PodmanStopFailed => false,
         }
     }
@@ -168,6 +180,7 @@ impl NotificationKind {
             NotificationKind::MusePinCorrected => "muse_pin_corrected",
             NotificationKind::AntigravityPinCorrected => "antigravity_pin_corrected",
             NotificationKind::CustomPinCorrected => "custom_pin_corrected",
+            NotificationKind::ConversationDropped => "conversation_dropped",
             NotificationKind::PodmanStopFailed => "podman_stop_failed",
         }
     }
@@ -211,6 +224,39 @@ pub(crate) const ANTIGRAVITY_PIN_CORRECTED_TEXT: &str = "Farhelm had been follow
 pub(crate) const CUSTOM_PIN_CORRECTED_TEXT: &str = "Farhelm had been following a conversation \
     reported by another process in this session. A Restart before now could have resumed that \
     conversation. Farhelm now follows the conversation reported by one of that process's ancestors.";
+
+/// The text of a [`NotificationKind::ConversationDropped`] notification:
+/// Restart of a session running `launch` did not resume `conversation`.
+///
+/// It has to stay true for every way such a Restart can end, a failure that
+/// leaves unknown whether the new run started included, so it says only that
+/// the old conversation was not resumed. It must not promise that Claude
+/// still has the conversation either: Farhelm did not find its file.
+///
+/// The way to reopen it differs by launch, for the reasons in R-NEB0H. The
+/// supervisor can't tell whether the session has its own sandbox or
+/// container, so each text names that limit itself.
+fn conversation_dropped_text(launch: &SessionLaunch, conversation: &str) -> String {
+    let reopen = match launch {
+        SessionLaunch::Agent { .. } => {
+            "If you already sent a prompt in it, try Restart with… and enter that ID under More \
+             options. If you switched to another folder, try starting a new Claude session there \
+             with that ID instead. In a sandbox or container session, you can't start a new session \
+             in another folder."
+        }
+        SessionLaunch::Command(_) | SessionLaunch::Legacy { .. } => {
+            "If you already sent a prompt in it, try starting a new Claude session in this folder \
+             (or the folder you switched to) and entering that ID under More options, with the same \
+             wrapper if you use one. In a sandbox or container session, use Replace with…, switch \
+             to the Agent tab, and choose Claude instead (Replace with… only works for the current \
+             folder)."
+        }
+    };
+    format!(
+        "Restart didn't resume this session's previous Claude conversation ({conversation}) \
+         because Farhelm couldn't find a saved copy of it. {reopen}"
+    )
+}
 
 /// Explain the missed report using the launch's report timing. Old Grok
 /// shares the current kind but still has its original first-prompt timing.
@@ -405,6 +451,43 @@ impl Supervisor {
         };
         self.notify_session_with_admission(id, generation, kind, text, admission)
             .await;
+    }
+
+    /// Tell the user that Restart gave up session `id`'s previous
+    /// `conversation`, on the launch that runs instead of it (R-NEB0H).
+    pub(crate) async fn notify_conversation_dropped(
+        &self,
+        id: &str,
+        generation: i64,
+        launch: &SessionLaunch,
+        conversation: &str,
+    ) {
+        self.notify_session(
+            id,
+            generation,
+            NotificationKind::ConversationDropped,
+            &conversation_dropped_text(launch, conversation),
+        )
+        .await;
+    }
+
+    /// Take back what [`Self::notify_conversation_dropped`] recorded for launch
+    /// `generation`: that launch never started and the session has its
+    /// conversation again. The session was off the map from the recording until
+    /// just now, and its entry has not loaded the row since, so no client has
+    /// seen what this removes. Best effort: if it fails, the user reads that
+    /// the conversation was not resumed, which is true, and Restart still
+    /// offers it.
+    pub(crate) async fn withdraw_conversation_dropped(&self, id: &str, generation: i64) {
+        let kind = NotificationKind::ConversationDropped.as_str();
+        if let Err(error) = self
+            .store
+            .withdraw_session_notification(id, generation, kind)
+            .await
+        {
+            warn!(session = %id, error = %format!("{error:#}"),
+                "could not withdraw a dropped conversation's notification");
+        }
     }
 
     /// A configuration failure is still relevant when an existing hook or prior launch supplied the resume target.
@@ -605,7 +688,9 @@ pub(crate) fn notification_wire(
 /// one that read first may publish last. Recording or reopening raises the
 /// newest sequence; with that sequence fixed, resolution only increases the
 /// resolved count. That second ordering prevents an older unresolved snapshot
-/// from undoing a resolution when neither reload added an entry.
+/// from undoing a resolution when neither reload added an entry. Withdrawing a
+/// dropped-conversation notification lowers the sequence, but only for a row
+/// that no published copy has loaded (R-2Q321).
 fn newer_or_equal(
     stored: &[StoredSessionNotification],
     current: &[StoredSessionNotification],

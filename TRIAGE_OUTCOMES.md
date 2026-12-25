@@ -2420,35 +2420,6 @@
   lines, tests included.
 - Execution: planned in `plans/queue/replaced-key-keeps-sandboxes.md`
 
-## claude-moved-transcript-restarts-fresh.md
-
-- Outcome: `fix spec+code`
-- Assessment: You use Claude's /cd command to move a running session to another folder and press Restart before Claude
-  has finished another reply. Farhelm may still look for the conversation in the old place, silently start a new one and
-  forget the old one. The old conversation is still on disk, but the session no longer points to it. Partly correct.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. The stored path changes only with a report from
-  Claude (crates/farhelm-supervisor/src/service/core/vendor/positional.rs), and the check answers 'not saved' when
-  nothing exists at that path (agent_kind/claude.rs:73-80, agent_kind/mod.rs about 2811), after which Restart starts
-  fresh and clears the link (service/core.rs:13920-13931). A local copy of Claude Code's changelog has both cited
-  entries: 2.1.169 added /cd, and 2.1.251 fixed transcripts 'being silently overwritten when a directory change
-  relocated a session onto an existing same-ID transcript', so the file does move. Not verified: Whether Claude reports
-  its session again on /cd, which would close the window at once, and whether the old file is removed or left behind.
-  Needs a run with a real Claude. Bucket: `high`. high while the window's length is unknown; other if a quick check
-  shows that Claude reports the move at once.
-- Decision: One question settled 14 findings: "Should Restart always bring back the right conversation with the right
-  settings, or say why it can't?" The maintainer chose "Fix all" on 2026-12-24: Restart resumes a conversation it once
-  saw. If it has to start fresh, it says so and names the conversation it dropped. A read that fails once is tried
-  again. This covers Grok, Pi and OMP too. For this finding that means `fix spec+code`. In their feedback on the
-  council's opinion, which doesn't change the scope, they added: "I will say that the only caveat is if certain rare
-  cases here require extreme complexity, that would be a reason to decide otherwise." Rules to change: R-KFY26, R-JVJKA,
-  R-8DKG3.
-- Completion criteria: The same as for the home-folder wrapper: say that Restart started fresh and name the dropped
-  conversation, or resume by ID once the session has completed a turn, since Claude finds a conversation by its ID.
-  About 100 lines, tests included. The rule states the behavior. The first two are nearly the same finding; check
-  whether one fix covers all three. (With `claude-remapped-home-restart-starts-fresh.md`,
-  `claude-restart-blank-behind-home-wrapper.md`.)
-- Execution: planned in `plans/queue/restart-finds-the-conversation.md`
-
 ## claude-restart-blank-behind-home-wrapper.md
 
 - Outcome: `fix spec+code`
@@ -2474,35 +2445,6 @@
   that was dropped. About 120 lines, tests included. The rule states the behavior. The first two are nearly the same
   finding; check whether one fix covers all three. (With `claude-remapped-home-restart-starts-fresh.md`,
   `claude-moved-transcript-restarts-fresh.md`.)
-- Execution: planned in `plans/queue/restart-finds-the-conversation.md`
-
-## claude-remapped-home-restart-starts-fresh.md
-
-- Outcome: `fix spec+code`
-- Assessment: You run Claude through a wrapper that gives it a different home folder, such as a sandboxing tool. When
-  you press Restart, Farhelm can't find the saved conversation, silently starts a new one and forgets which conversation
-  the session had. The old conversation is still on disk, but you have to find its ID yourself to get back to it.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The transcript path is stored as Claude
-  reports it (crates/farhelm-supervisor/src/service/core/vendor/positional.rs, StoredValue::ClaudeTranscript).
-  conversation_saved answers no only when nothing exists there (agent_kind/mod.rs, about 2797-2813), and Restart then
-  runs the start command with nothing but a log line (service/core.rs:13920-13931); the fresh start clears the capture
-  (R-XV9Y4). R-JVJKA describes the case and calls it a known gap in its summary only. The reason in R-KFY26 ('the
-  conversation is gone either way') and in R-NWSAY ('with the reported file gone there is no Resume to turn into
-  anything') is untrue here. claude-restart-blank-behind-home-wrapper.md in the queue reports the same defect. Not
-  verified: No real wrapper was tried. Bucket: `high`. high is right: the transcript survives and can be reopened by ID.
-  Read strictly, FILTER.md counts losing a valid Resume offer as lost user work, which would make it highest.
-- Decision: One question settled 14 findings: "Should Restart always bring back the right conversation with the right
-  settings, or say why it can't?" The maintainer chose "Fix all" on 2026-12-24: Restart resumes a conversation it once
-  saw. If it has to start fresh, it says so and names the conversation it dropped. A read that fails once is tried
-  again. This covers Grok, Pi and OMP too. For this finding that means `fix spec+code`. In their feedback on the
-  council's opinion, which doesn't change the scope, they added: "I will say that the only caveat is if certain rare
-  cases here require extreme complexity, that would be a reason to decide otherwise." Rules to change: R-KFY26, R-JVJKA,
-  R-8DKG3, R-NWSAY.
-- Completion criteria: Tell the user when a Restart starts fresh, and name the conversation it dropped so that Restart
-  with can reopen it. A stronger shape: once the session has completed a turn, resume anyway and let Claude report a
-  missing conversation. Both also help claude-moved-transcript-restarts-fresh.md. About 120 lines, tests included. The
-  rule states the behavior. The first two are nearly the same finding; check whether one fix covers all three. (With
-  `claude-restart-blank-behind-home-wrapper.md`, `claude-moved-transcript-restarts-fresh.md`.)
 - Execution: planned in `plans/queue/restart-finds-the-conversation.md`
 
 ## repeated-tool-start-blanks-approval-action.md
