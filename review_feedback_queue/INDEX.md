@@ -561,10 +561,6 @@ consequences.
   so opening another session on the host redirects the launch into its folder; only host-resuming launches are
   protected.
 
-- [`stacked-templates-raise-permission-unwarned.md`](stacked-templates-raise-permission-unwarned.md) —
-  `escalation_since` (`launcher/draft.rs:1076`) returns nothing when a batch ends on the agent it began with, so Goose
-  on Approve becomes YOLO with no red banner (`R-2456G`, `R-4XYRN`; borderline `high`/`other`).
-
 - [`completed-name-launches-longer-named-template.md`](completed-name-launches-longer-named-template.md) —
   `Sequence::enter` (`templates/sequence.rs:223`) prefix-matches a Tab-completed name again, so if that template is
   gone, a longer-named one launches unseen (`R-RJXBB` and a test may accept it; borderline `high`/`other`).

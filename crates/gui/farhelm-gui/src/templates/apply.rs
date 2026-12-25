@@ -194,14 +194,15 @@ pub struct Applied {
 /// shows for it. On a refusal the draft is untouched and the error is the sentence the launcher shows where it shows a
 /// `tl:` refusal; the first refusal in template order wins.
 ///
-/// The escalation banner is judged once per batch (R-4XYRN): the draft right after the batch's
-/// last agent switch is compared with the draft from before the batch, and nothing is raised when the template that
-/// made that switch chose the permission itself, since a permission a template sets is a direct choice and R-5RZZ4
-/// says "Choosing a permission directly never triggers it" (the old app's `automatic_permission`). Edits after the last
-/// switch do not count: a later template's permission is a direct choice too, not the switch's doing. The old app
-/// judged each template of a press separately, from the draft before that template, so the two can differ when earlier
-/// templates of one press changed the agent, the permission or the launch kind before the last switch; this banner's
-/// Undo goes back to before the whole press.
+/// The escalation banner is judged once per batch (R-4XYRN): the draft right after the batch's last agent switch is
+/// compared with the draft from before the batch, and nothing is raised when the template that made that switch, or a
+/// later one, chose the permission itself, since a permission a template sets is a direct choice and R-5RZZ4 says
+/// "choosing a permission directly never does" (the old app's `automatic_permission`). Only the two ends are compared,
+/// so a batch that leaves an agent and comes back to it with a more dangerous permission is judged too, and a
+/// permission an earlier template chose can raise the banner. Other edits after the last switch do not count. The old
+/// app judged each template of a press separately, from the draft before that template, so the two can differ when
+/// earlier templates of one press changed the agent, the permission or the launch kind before the last switch; this
+/// banner's Undo goes back to before the whole press.
 pub fn apply(
     draft: &mut LaunchDraft,
     templates: &[LaunchTemplate],
@@ -211,7 +212,7 @@ pub fn apply(
     let before = draft.clone();
     let mut notice = None;
     // The draft right after the last template that changed the agent type or registration, and whether that template
-    // chose the permission itself. A different registration also retires the old switch's Undo.
+    // or a later one chose the permission itself. A different registration also retires the old switch's Undo.
     let mut last_switch: Option<(LaunchDraft, bool)> = None;
     for Cleaned {
         template,
@@ -231,6 +232,12 @@ pub fn apply(
         );
         if draft.agent.harness != harness || draft.agent.custom_agent != custom_agent {
             last_switch = Some((draft.clone(), template.fields.permissions.is_some()));
+        } else if template.fields.permissions.is_some()
+            && let Some((_, chose_permission)) = &mut last_switch
+        {
+            // A later template's permission is a direct choice too (R-5RZZ4), and the draft no longer has the one the
+            // switch left.
+            *chose_permission = true;
         }
     }
     // Keep the fold's final prompt in the draft. The active launch decides whether it can send it.
@@ -242,6 +249,7 @@ pub fn apply(
     }
     let switched_agent = last_switch.is_some();
     let escalation = last_switch.and_then(|(after_switch, chose_permission)| {
+        // A change between two registrations of the custom type compares YOLO with YOLO, the type's one permission.
         (!chose_permission)
             .then(|| after_switch.escalation_since(&before))
             .flatten()

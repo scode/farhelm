@@ -23,7 +23,8 @@ refused creates.
 - R-TBNWK: Escalation checks run on completed agent-switch transactions (including cross-agent model/search picks and
   full template replays).
 - R-T7TEN: Between harnesses compare effective permissions; before the first harness only explicit choices trigger it.
-- R-T0FGA: Switching to or from a shell makes no escalation comparison.
+- R-T0FGA: Switching to or from a shell makes no escalation comparison; a template batch compares only the agents it
+  starts and ends on (R-4XYRN).
 - R-VBMRS: The escalation notice keeps the pre-switch draft and raw editor ownership, never retry intent, connection
   evidence, or caches.
 - R-VWK8B: Undo invalidates in-flight browse/preview work and retires the draft's create/replace authority.
@@ -100,8 +101,9 @@ enforced_by: review
 
 ### R-TBNWK: When escalation is checked
 
-A template's explicit permission is a deliberate choice, not an automatic fallback, so the comparison runs after the
-template's full replay, not after each inner edit.
+The permission set by the template that makes the switch is a deliberate choice, not an automatic fallback, so the
+comparison runs after that template's full replay, not after each inner edit. For several templates applied together,
+R-4XYRN says which drafts are compared and R-5RZZ4 which permission counts as chosen directly.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_cross_agent_model_pick_can_raise_the_banner,
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::a_cross_agent_model_pick_shows_the_escalation_banner,
@@ -117,7 +119,8 @@ test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::the_first_agent_escalat
 
 ### R-T0FGA: Shells skip escalation
 
-Why: a shell has no permission mode.
+Why: a shell has no permission mode. A shell that a template batch passes through does not matter, since only the agents
+before the batch and after its last switch are compared (R-4XYRN).
 
 enforced_by: review
 

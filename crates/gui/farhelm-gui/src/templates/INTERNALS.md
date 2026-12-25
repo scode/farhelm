@@ -103,7 +103,7 @@ in the root parts `templates` and `templates-quick-launch`.
 - R-04NHW: Switching the launch type keeps an omitted initial prompt in the draft; only a supported final launch can
   send it.
 - R-4XYRN: The permission-escalation banner is judged once per batch, comparing the draft after the batch's last agent
-  switch with the draft before the batch, unless that template chose the permission itself.
+  switch with the draft before the batch, unless that template or a later one chose the permission itself.
 - R-6BFEX: A template's GitHub destination is parsed as `owner/repo` before anything applies (else the whole batch is
   refused) and is chosen as a repository suggestion pick is; saving in the app refuses text that does not parse.
 - R-7G3WV: The snapshot reads a chosen managed-checkout repository as the destination, an unchosen repository query as
@@ -506,10 +506,11 @@ enforced_by: test:apply_tests.rs::an_unrelated_template_leaves_a_dormant_prompt_
 ### R-4XYRN: The escalation banner is judged once per batch
 
 The escalation banner is judged once per batch: the draft right after the batch's last agent switch against the draft
-from before the batch, and not when the template that made that switch chose the permission itself.
+from before the batch, and not when the template that made that switch, or a later one, chose the permission itself.
 
 enforced_by: test:apply_tests.rs::escalation_is_judged_once_for_the_batch,
-test:apply_tests.rs::a_permission_chosen_after_the_last_switch_raises_no_banner
+test:apply_tests.rs::a_permission_chosen_after_the_last_switch_raises_no_banner,
+test:apply_tests.rs::templates_that_return_to_the_first_agent_still_raise_the_banner
 
 ### R-6BFEX: A GitHub destination is parsed first
 
