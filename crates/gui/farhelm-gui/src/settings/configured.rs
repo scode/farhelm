@@ -142,16 +142,18 @@ impl Configured {
 }
 
 /// A switch that saves at once, in Settings or in a host's settings. It shows `value` (`None` while it is unavailable,
-/// drawn off), and a press asks for the opposite of what the user was shown, or does nothing if this value has not been
-/// on screen yet.
+/// drawn off), and a press asks for the opposite of what the user was shown, or does nothing if this value was not yet
+/// on screen when the press began (R-2743Q).
 ///
 /// The plain [`Checkbox`] is not enough for a switch that saves at once. GPUI redraws a changed window before it
 /// dispatches a key, so when a save is refused, a save is acknowledged or another client changes the value, Space can
 /// reach a switch that already holds the new value while the user still looks at the old one. Inverting the new value
 /// would then send the opposite of what they asked for, such as turning a billing or confirmation opt-out back on. A
-/// press refused this way is not replayed; the user presses again once the new value shows. That is judged when the
-/// press completes: a click runs on its release, so a mouse press that began on the old value and is released once the
-/// new one is on screen asks for the opposite of the new one.
+/// press refused this way is not replayed; the user presses again once the new value shows.
+///
+/// A click has the same problem for longer. It runs when the button comes up, and by then the new value may well be on
+/// screen, so the press is judged by when the button went down. Otherwise letting go could grant a host permission that
+/// the user was turning off.
 ///
 /// How an unavailable switch looks and announces itself is left to the caller ([`Checkbox::value_unknown`] or
 /// [`Checkbox::disabled`]). Call it once per `id` in a frame, since the snapshot is kept under `id`.
@@ -176,7 +178,7 @@ pub(crate) fn presented_switch(
         .switch()
         .checked(value == Some(true))
         .on_toggle(move |_, window, cx| {
-            if let Some(&Some(on)) = toggle.shown() {
+            if let Some(&Some(on)) = toggle.shown_before_press(cx) {
                 on_toggle(on, window, cx);
             }
         })

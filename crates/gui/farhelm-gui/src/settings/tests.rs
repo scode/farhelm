@@ -2331,6 +2331,76 @@ fn space_on_a_choice_acts_only_on_the_value_shown(cx: &mut TestAppContext) {
     assert_eq!(body, json!({ "color_terminal_frames": true }));
 }
 
+/// How the user presses a switch once a held click on it was ignored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FreshPress {
+    Click,
+    Space,
+    /// A press and release with no pointer move, right after keyboard input: how GPUI delivers a screen reader's
+    /// press.
+    ScreenReader,
+}
+
+/// Why this matters: a click runs when the button comes up, so a switch that goes back by itself while the button is
+/// down used to be flipped again by the release, saving what the user was turning off (R-2743Q). The guard must refuse
+/// that one click only. A fresh press that did nothing would make the switch look broken. That includes a screen
+/// reader's press, which GPUI sends as a mouse press and release at once with no pointer move before it.
+///
+/// Specified, for Skip session confirmations shown on while its save is out: with the button held on it, the helm
+/// refuses the save, the restored off is on screen, and letting go saves nothing. Then a click, a Space and a screen
+/// reader's press each save `true`, the opposite of what is shown.
+#[gpui::test]
+fn a_click_held_while_a_choice_changes_saves_nothing(cx: &mut TestAppContext) {
+    let skip = Choice::SkipSessionConfirmations.id();
+    let refused = || Some(json!("fixture preference save refused"));
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    open_settings(cx);
+    click(cx, skip);
+    let (mut id, _) = one_save(&mut helm);
+    for fresh in [
+        FreshPress::Click,
+        FreshPress::Space,
+        FreshPress::ScreenReader,
+    ] {
+        test_support::show_next_frame(cx);
+        assert_eq!(switch_on(cx, skip), Some(true), "pending, on screen");
+        let at = test_support::center(cx, skip);
+        cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        helm.reply(id, 503, refused());
+        test_support::show_next_frame(cx);
+        assert_eq!(switch_on(cx, skip), Some(false), "restored, on screen");
+        assert_eq!(preference_work(cx), None, "the premise: no save is out");
+        assert!(
+            bounds(cx, skip).contains(&at),
+            "the premise: the switch is still under the pointer"
+        );
+        cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        settle(cx);
+        assert_eq!(sent(&mut helm), [], "{fresh:?}: the held click saved");
+
+        match fresh {
+            FreshPress::Click => click(cx, skip),
+            FreshPress::Space => {
+                reach(cx, skip);
+                keys(cx, "space");
+            }
+            FreshPress::ScreenReader => {
+                keys(cx, "tab");
+                let at = test_support::center(cx, skip);
+                cx.update(|window, cx| test_support::click_before_redraw(at, window, cx));
+                settle(cx);
+            }
+        }
+        let (next, body) = one_save(&mut helm);
+        assert_eq!(
+            body,
+            json!({ "skip_session_confirmations": true }),
+            "{fresh:?}: the opposite of what is shown"
+        );
+        id = next;
+    }
+}
+
 /// The switches must show the same defaults before and after the helm sends an empty row. Naming and automatic remote
 /// updates start on and respect a saved opt-out. Confirmation skips and frame coloring require an explicit opt-in.
 /// Hints use the inverse of their saved dismissal, and the sound rules test the sound defaults.

@@ -84,8 +84,10 @@ error rule and its full list of best-effort exceptions are in the global part.
 - R-EV4ZQ: Settings keeps unsaved fields, outcome lines and pending saves across section switches, dots each edited
   field and section, and keeps its footer visible; section buttons follow the platform's normal Tab rules.
 - R-2743Q: Switches outside forms, the Voice shortcut and microphone choice and the Hosts idle auto-suspend picker save
-  at once (presets, default and exact custom durations in detail). Forms have one footer Save and Discard on pages with
-  unsaved changes (the recipe and credential editors' actions too). Checkouts saves folder then command.
+  at once (presets, default and exact custom durations in detail). A click on a switch that saves at once, here or in a
+  host's settings, does nothing if its value changed by itself after the press began. Forms have one footer Save and
+  Discard on pages with unsaved changes (the recipe and credential editors' actions too). Checkouts saves folder then
+  command.
 - R-NR1D5: Closing Settings first waits for an outstanding save, Test, Clear or Delete, or a configuration export or
   import inspection; a refusal keeps it open, and any input meanwhile cancels the close (exceptions in detail).
 - R-NS0X3: Closing Settings with unsaved changes asks once, naming the affected forms, with **Keep editing**,
@@ -420,10 +422,17 @@ On **Voice**, the shortcut and microphone choice save immediately (R-GP73S). The
 The recipe and credential editors place their own actions in the footer as well. For Checkouts, the same Save writes the
 changed folder and command in order.
 
+A click on a switch that saves at once is ignored if the switch changed by itself after the mouse button went down. The
+next click acts on the value the switch then shows. Keys and a screen reader's press work as usual. This covers a host's
+permission and Tailscale switches too (R-G8CKR), so letting go of the button never grants a permission the user was
+removing.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::each_switch_saves_its_own_preference_field_under_the_preferences_key,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::idle_auto_suspend_saves_only_minutes_and_blocks_import_and_close,
-test:crates/gui/farhelm-gui/src/settings/tests.rs::one_checkout_save_writes_both_changed_fields_in_order, review
+test:crates/gui/farhelm-gui/src/settings/tests.rs::one_checkout_save_writes_both_changed_fields_in_order,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_click_held_while_a_choice_changes_saves_nothing,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_click_held_while_a_permission_changes_grants_nothing, review
 
 ### R-NR1D5: Closing waits for outstanding work
 

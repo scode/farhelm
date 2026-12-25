@@ -61823,3 +61823,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   back.
 - Execution: Fixed as decided. Change `vxmzmvly`, bookmark `plan/questions-need-a-fresh-click/04-reworded-question`,
   [#6123](https://github.com/scode/farhelm/pull/6123/changes).
+
+## trailing-permission-switch-held-press-flips.md
+
+- Outcome: `fix code`
+- Assessment: Confirmed on main (`c755f4a1f`) by source inspection, not reproduced. `presented_switch`
+  (`settings/configured.rs`) reads the value to send at mouse release, so a press begun while the switch showed on can
+  turn it back on after it went off by itself.
+- Decision: Not asked again. The maintainer agreed on 2026-12-23 with the council's decision on this case
+  (`product-council/decisions/2026-12-23-switch-changes-while-pressed.md`): if the switch changed by itself in the
+  middle of the click, Farhelm ignores the click, for every switch in Settings that saves immediately.
+- Completion criteria: The shared switch helper ignores a mouse click when the shown value changed since the press
+  began; keyboard and screen reader activation still work; a test covers it; the doc comment describing the old behavior
+  is corrected. If it needs more than that one shared place, bring the item back.
+- Execution: Fixed as decided. Change `tyxqnvnu`, bookmark `plan/questions-need-a-fresh-click/05-switch-held-press`,
+  [#6124](https://github.com/scode/farhelm/pull/6124/changes).

@@ -1549,6 +1549,11 @@ retired: R-M5WZD
   answer, above the approval cards, gets no button. Where a custom agent's lost resumption greys Restart with…, the
   Restart menu gets an entry that opens the setting, since a menu entry cannot hold a button. Source: the maintainer's
   planning answers for the `settings-links-at-control` plan.
+- 2026-12-23 (R-2743Q): the maintainer agreed with the product council that a click on a switch that saves at once is
+  ignored when the switch changed by itself after the button went down, for every such switch in Settings and in a
+  host's settings. Until then letting go asked for the opposite of the new value, so it could grant a permission the
+  user was removing. Source: `product-council/decisions/2026-12-23-switch-changes-while-pressed.md` and triage outcome
+  `trailing-permission-switch-held-press-flips.md`, executed by the `questions-need-a-fresh-click` plan.
 
 ## Desktop app chrome
 
