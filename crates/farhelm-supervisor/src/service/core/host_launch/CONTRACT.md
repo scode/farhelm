@@ -138,8 +138,10 @@ create is unwound, and how the next start converges after a crash are in this mo
   started working meanwhile refuses the Restart.
 - R-817Q5: Beyond R-8Y3CF, an orderly supervisor stop during the seed encode refuses the Restart with the agent stopped;
   a seed missing for another reason starts the new terminal empty.
-- R-KTME5: Beyond R-8Y3CF, only a running runtime gives a seed: a session whose host ended while the supervisor ran, or
-  with no old runtime, restarts with an empty terminal.
+- R-KTME5: Beyond R-8Y3CF, only a running runtime gives a terminal's seed: a terminal session whose host ended while the
+  supervisor ran, or with no old runtime, restarts with an empty terminal. A directly integrated agent's transcript can
+  also come, after an unconfirmed launch no runtime caught up with, from the newest recorded host still running
+  (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
 - R-J75PP: A viewer of the old host is detached before the relaunch ("session restarted"; a Restart refused before then
   keeps it attached) and reattaches to the new host's stream (grid, or a directly integrated agent's direct-agent
   stream); nothing streams from the old host afterwards.
@@ -155,8 +157,10 @@ create is unwound, and how the next start converges after a crash are in this mo
 
 - R-SBF9G: The earlier host of a restart whose replacement started, was never confirmed and is gone by the next start
   stays running until Delete, or until a later restart is confirmed and a supervisor starts.
-- R-NKQG2: After a Restart that failed ambiguously in a running supervisor, the next Restart from it starts empty while
-  the old host, with the history, runs on until superseded or deleted.
+- R-NKQG2: After a terminal agent's Restart that failed ambiguously in a running supervisor, the next Restart from it
+  starts empty while the old host, with the history, runs on until superseded or deleted; a directly integrated agent's
+  next Restart reads the old host first, unless a runtime caught up with the new one
+  (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
 
 ## Rules
 
@@ -436,15 +440,19 @@ A directly integrated agent's Restart leaves alone only the host its runtime hol
 than by a generation, and settles every other record of the session's agent, earlier ones included
 (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). With no runtime it holds no host, so the current
 launch's own record is settled like the rest: a launch never confirmed that the reload or a retried create could not
-adopt (R-1PMHJ), whose first stage may still be starting an agent or whose host may run one. Nothing reads that host,
-and a Restart with no runtime carries no transcript, so settling it takes nothing the Restart would keep.
+adopt (R-1PMHJ), whose first stage may still be starting an agent or whose host may run one. Nothing else reads that
+host, so Restart reads the transcript it would carry from the newest settled host before ending it
+(`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
 
 Why: a host start that outlived the request or supervisor that made it still holds the whole spec in its first stage and
 could start a second agent after the new launch, with no marker or scope a sweep would find. A host nothing holds is no
 different when it is the current launch's: left running, its agent would resume the conversation beside the new one, and
 nothing would end it until Delete.
 
-enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_fences_an_earlier_restarts_held_start_first,
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_conversation_survives_restarts_that_fail,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_carries_the_newest_old_hosts_last_words_and_waiting_prompts,
+test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_fences_an_earlier_restarts_held_start_first,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_without_consent_touches_no_program_of_a_working_host_agent,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_with_no_runtime_settles_the_rows_own_launch_first,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_with_no_runtime_refused_by_its_own_launchs_record_says_so,
@@ -473,13 +481,16 @@ while the seed is encoded, so an orderly supervisor stop cancels the encode and 
 stopped. A seed missing for another reason, such as an encoder that failed, starts the new terminal empty.
 
 A directly integrated agent's Restart encodes no seed: it copies the transcript from its runtime's state before it stops
-the agent, so a supervisor stop cannot interrupt a read in progress.
+the agent, so a supervisor stop cannot interrupt a read in progress. When it reads one from a settled host instead
+(`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832), that also comes before anything stops, so an
+interrupted read leaves every host and record as it was.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_old_host_that_hangs_up_refuses_the_restart_for_now,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_during_a_restarts_seed_refuses_it_promptly,
 review
 
-### R-KTME5: Only a running runtime gives a seed
+### R-KTME5: Only a running runtime gives a terminal seed
 
 Beyond R-8Y3CF (a terminal that is gone starts the new one empty): a session whose host ended while the supervisor ran
 (its runtime has ended) restarts with an empty terminal, as after a supervisor restart, where a host that is gone has no
@@ -488,12 +499,17 @@ runtime to read at all. A session with no old runtime to read restarts with an e
 Why: R-8Y3CF promises the scrollback only while the terminal still exists, and keeping it for a host that died would
 need a second encode path for a rare case.
 
-A directly integrated agent's Restart carries a transcript only from a runtime that has adopted its host: with the host
-gone or never adopted, the new agent host starts with no carried transcript and no separator, only a warning for each
+A directly integrated agent's Restart carries a transcript from a runtime that has adopted its host, or, when its launch
+was never confirmed and no runtime of the running supervisor ever caught up with that launch's host, from the newest
+recorded host still running, which it reads before ending it (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`,
+R-BQ832). With neither, the new agent host starts with no carried transcript and no separator, only a warning for each
 prompt a runtime here still held when the host went (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR).
-Prompts held only by a host this supervisor never adopted (after a reboot, say) go with that host, unnamed.
+Prompts held only by a host that is gone and that this supervisor never adopted (after a reboot, say) go with that host,
+unnamed.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_conversation_survives_restarts_that_fail,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::only_an_unconfirmed_launch_nothing_followed_reads_an_older_host,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_reader_woken_by_a_gone_host_never_finds_its_run,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last_did,
 review
@@ -539,6 +555,12 @@ enforced_by: review
 ### R-NKQG2: An ambiguous failure in a running supervisor
 
 An ambiguous failure is one where the replacement host's end, scope or process-tree cleanup could not be confirmed
-(R-ZWW0Y). The session then holds no terminal.
+(R-ZWW0Y). The session then holds no terminal. A directly integrated agent's session holds no runtime then, or one on
+the new host when that host may remain. Once that runtime has caught up with the new host, the next Restart carries its
+transcript, or none if that host has since gone, and does not read the old host
+(`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::only_an_unconfirmed_launch_nothing_followed_reads_an_older_host,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_conversation_survives_restarts_that_fail,
+review

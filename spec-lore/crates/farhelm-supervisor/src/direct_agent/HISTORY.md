@@ -191,6 +191,12 @@ cited rule; nothing here is a current rule.
   even when it could not confirm the failed launch's processes swept, and swept before fencing the failed launch's first
   stage and removing its spec. It now unwinds in a terminal Restart's order, keeping the replacement as launching unless
   the failure is definitive, as R-C0AHZ already required.
+- 2026-12-24 (R-BQ832, R-05KGH): the maintainer decided on 2026-12-24 that nothing typed or shown in the chat view is
+  lost silently and that a failed restart keeps the old conversation. After a Restart whose cleanup could not be
+  confirmed, the next one now reads the conversation from the newest agent host still recorded before it stops anything,
+  and ends that host only once the new one runs. Until then such a Restart started with an empty transcript and ended
+  the host that still held the old one, with its waiting prompts, without a word; source: triage outcome
+  `trailing-ambiguous-restart-loses-transcript.md`, plan failed-restart-keeps-conversation, PR 01.
 
 ## Startup reclaim
 

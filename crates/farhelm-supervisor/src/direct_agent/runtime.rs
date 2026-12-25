@@ -2810,6 +2810,14 @@ struct SharedState {
     /// holds what the runtime was started with ([`KnownRun::queued`],
     /// usually nothing).
     dropped_queue: Vec<QueuedPrompt>,
+    /// Whether this runtime, or the one it was reopened for
+    /// ([`KnownRun::followed`]), ever had a run in hand: a core caught up
+    /// with its host. It stays set once the core is dropped, since what it
+    /// answers is whether this session's transcript was here and went with
+    /// its host. A Restart then has nothing to carry, and must not bring
+    /// back an older host's history, which would lack that run without
+    /// saying so ([`DirectAgentHandle::followed_a_run`]).
+    followed: bool,
     /// The model and effort the core this runtime dropped ([`retire`])
     /// would have offered for saving, with the position its agent accepted
     /// them at. A switch can be accepted and its host die before a tick has
@@ -2928,6 +2936,11 @@ pub(crate) struct KnownRun {
     pub(crate) config_overrides: Option<DirectConfigOverrides>,
     /// The prompts still held for the agent, for a Restart to name (R-ACCKR).
     pub(crate) queued: Vec<QueuedPrompt>,
+    /// Whether the closed runtime ever followed a run. Without it a Restart
+    /// after a second failure could take the reopened runtime for one that
+    /// never read its host, and carry an older host's history in place of
+    /// the run that was lost (R-BQ832).
+    pub(crate) followed: bool,
     /// Whether the agent is known to continue no conversation (R-3XDE5).
     pub(crate) continues_none: bool,
     /// Whether the host was refused for good. Without it the exit in the
@@ -3015,6 +3028,7 @@ impl DirectAgentHandle {
                 child: known.pinned_child,
                 continues_none: known.continues_none,
                 dropped_queue: known.queued,
+                followed: known.followed,
                 dropped_config_overrides: known.config_overrides,
                 dropped_stderr_tail: None,
                 host: known.adopted_host,
@@ -3052,6 +3066,7 @@ impl DirectAgentHandle {
                 child: None,
                 continues_none: false,
                 dropped_queue: Vec::new(),
+                followed: false,
                 dropped_config_overrides: None,
                 dropped_stderr_tail: None,
                 host: None,
@@ -3239,9 +3254,22 @@ impl DirectAgentHandle {
             adopted_host: state.host,
             config_overrides,
             queued,
+            followed: state.followed,
             continues_none,
             refused: self.shared.status.borrow().refused_for_good(),
         }
+    }
+
+    /// Whether this runtime, or one it was reopened for, ever had a run in
+    /// hand (`SharedState::followed`). One that did is the only source of the
+    /// session's transcript, even once the run went with its host; only one
+    /// that did not leaves Restart to read an earlier host (R-BQ832).
+    pub(crate) fn followed_a_run(&self) -> bool {
+        self.shared
+            .state
+            .lock()
+            .expect("direct agent state lock")
+            .followed
     }
 
     /// The runtime's status now, and a watch of it.
@@ -3768,8 +3796,8 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
                 // Nothing serves the host any more, so no event will reach
                 // its viewers again: they end now and attach again to be
                 // told the host is gone (R-05KGH, R-ZE9PQ). The core goes with
-                // them: a Restart of a session whose host is gone carries
-                // no transcript (R-BQ832; `service/core/host_launch`
+                // them: a Restart then has no transcript to carry from this
+                // runtime (R-BQ832; `service/core/host_launch`
                 // `CONTRACT.md`, R-KTME5), only a warning for each prompt
                 // the core still held (`SharedState::dropped_queue`).
                 retire(&shared, Link::Gone);
@@ -3843,11 +3871,11 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
 /// one, and the link is published, all as one step under the state lock.
 ///
 /// One step, because readers decide on the pair: a gone link says the agent
-/// ended and there is no transcript to carry (R-KTME5), so one that found
-/// the link gone beside a core still held could restart onto the transcript
-/// of a run that is over. An attach takes the same lock, so it is served by
-/// the running core or refused with `link`'s reason, never handed a channel
-/// about to end.
+/// ended and this runtime has no transcript to carry (R-KTME5), so one that
+/// found the link gone beside a core still held could restart onto the
+/// transcript of a run that is over. An attach takes the same lock, so it is
+/// served by the running core or refused with `link`'s reason, never handed
+/// a channel about to end.
 ///
 /// What a later read still needs from the core is kept in [`SharedState`]:
 /// whether its agent continues no conversation, the prompts it still held
@@ -4096,6 +4124,195 @@ pub(crate) fn run_digest(domain: &[u8], identity: &[u8]) -> FailedRun {
     FailedRun::Id(digest[..16].try_into().expect("SHA-256 has 32 bytes"))
 }
 
+/// A core rebuilt from a host's stored checkpoint, about to have the output
+/// after it replayed ([`start_replay`]).
+struct ReplayStart {
+    core: Core,
+    /// The stored checkpoint's sequence number, which [`apply_event`]
+    /// judges the stream's later checkpoint records against.
+    seq: u64,
+    /// The output offset the checkpoint was taken at.
+    offset: u64,
+}
+
+/// Start reading a host from its stored checkpoint and rebuild the core that
+/// checkpoint holds. The caller settles the core against `info`
+/// ([`Core::reconcile`]) and feeds it the events that follow
+/// ([`apply_event`]) until it has caught up or defers.
+///
+/// Both readers of a host's run come through here: `serve`, which goes on to
+/// follow the host, and [`read_host_run`], which only reads what a Restart
+/// carries. A second way to rebuild a run would drift from this one, and a
+/// Restart would then carry another history than the session showed.
+///
+/// Nothing may have been read on `connection` before. `Err` is how a
+/// connection serving a runtime ends: [`Ended::Unusable`] for a checkpoint
+/// this build cannot read (R-HADPJ), [`Ended::Lost`] for a connection that
+/// failed.
+async fn start_replay(
+    connection: &mut AgentConnection,
+    info: &Info,
+    kind: farhelm_proto::AgentKind,
+) -> Result<ReplayStart, Ended> {
+    if let Err(error) = connection.start_read(info.checkpoint_offset).await {
+        return Err(Ended::Lost(error.to_string()));
+    }
+    // The stream starts with the stored checkpoint (a read at its offset
+    // always gets it first).
+    let (seq, offset, blob) = match connection.next_event().await {
+        Ok(AgentEvent::Checkpoint { seq, offset, blob }) => (seq, offset, blob),
+        Ok(other) => {
+            return Err(Ended::Lost(format!(
+                "the host's stream did not start with its checkpoint: {other:?}"
+            )));
+        }
+        Err(error) => return Err(Ended::Lost(error.to_string())),
+    };
+    // A definitive Restart rollback can leave the row a generation
+    // ahead of its host. Use the actual tag, once both the tag and
+    // the presence of a checkpoint establish whose launch this is.
+    // Decoding the checkpoint decides whether we can drive the agent.
+    let run_id = Some(run_digest(b"agent-host\0", &info.tag));
+    let restored = tokio::task::spawn_blocking(move || {
+        let restored = checkpoint::decode(&blob)?;
+        let (driver, protocol) = super::restore_driver(
+            kind,
+            &restored.protocol,
+            restored.driver.clone(),
+            super::QueuedPromptIds::process(),
+        )?;
+        // Only the host supplies the checkpoint offset. Accepting a
+        // position beyond it could fence out genuine later switches.
+        if driver.config_accepted_at() > offset {
+            return Err(Unreadable::Bound(
+                "the saved model and effort settings are newer than the checkpoint".into(),
+            ));
+        }
+        Ok::<_, Unreadable>(Core::restore(restored, offset, driver, protocol))
+    })
+    .await;
+    let mut core = match restored {
+        Ok(Ok(core)) => core,
+        Ok(Err(unreadable)) => {
+            return Err(Ended::Unusable {
+                reason: unreadable.to_string(),
+                stopped: checkpoint_refusal(&unreadable),
+                run_id,
+            });
+        }
+        Err(join) => {
+            return Err(Ended::Unusable {
+                reason: format!("restoring its checkpoint failed: {join}"),
+                stopped: Stopped::Unusable,
+                run_id,
+            });
+        }
+    };
+    core.run_id = run_id;
+    Ok(ReplayStart { core, seq, offset })
+}
+
+/// Why [`read_host_run`] could not read a host's run. The host is left as it
+/// was either way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HostRunUnread {
+    /// The host did not answer in time, or the connection failed: another
+    /// try may read it.
+    NotNow(String),
+    /// The host's state cannot be read by this build, now or later, with the
+    /// reason a runtime refusing it for good would report.
+    Unusable { reason: String, stopped: Stopped },
+}
+
+/// The run an agent host holds, for a Restart that has no runtime to take a
+/// transcript from (R-BQ832): what the host's stored checkpoint says, brought
+/// up to where its output stood at `info`.
+///
+/// This only reads. No input is sent and no checkpoint stored, so a refused
+/// Restart leaves the host's run exactly as it found it, and the prompts and
+/// messages waiting in it still wait. An ordinary runtime started on the host
+/// would do both before the Restart had decided anything.
+///
+/// Output that waits for room in the record of unsent messages (R-PS4ZX) ends
+/// the read: room comes only from sending, which never happens here, so
+/// waiting for it would never finish. What was read up to there is returned.
+///
+/// The run is given as a Restart needs it, which differs from what a runtime
+/// following the host would show in two ways:
+///
+/// - The prompts are the ones held just before the agent's exit, if it
+///   ended. The Restart that failed stopped that agent itself, after closing
+///   the runtime, so nobody saw the exit drop them. The warnings the exit
+///   leaves in the old run's transcript are not enough: a `session/load`
+///   replay takes that transcript's place, and only what the new run says
+///   survives it (R-ACCKR). A resumed session therefore names them twice,
+///   once in each run.
+/// - A transcript set aside for a `session/load` that has not finished is put
+///   back, as the agent's exit would: the Restart ends that agent, so its
+///   load never finishes (R-A6JEC).
+///
+/// `connection` must have read nothing yet, and `info` must be the newest
+/// answer on it, so that an exit it reports is waited for. It is taken by
+/// value and dropped on every path: nothing may hold a stream nobody reads
+/// through the start that follows. Dropping it leaves the host running. The
+/// whole read takes at most `limit`.
+pub(crate) async fn read_host_run(
+    mut connection: AgentConnection,
+    info: &Info,
+    kind: farhelm_proto::AgentKind,
+    limit: Duration,
+) -> Result<CarriedRun, HostRunUnread> {
+    if info.checkpoint_seq == 0 {
+        return Err(HostRunUnread::Unusable {
+            reason: NO_CHECKPOINT.to_string(),
+            stopped: Stopped::Unusable,
+        });
+    }
+    let read = async {
+        let ReplayStart { mut core, seq, .. } = start_replay(&mut connection, info, kind).await?;
+        core.reconcile(info);
+        let mut held_at_exit = Vec::new();
+        while !(core.deferred || core.caught_up_with(info)) {
+            let event = connection
+                .next_event()
+                .await
+                .map_err(|error| Ended::Lost(error.to_string()))?;
+            if matches!(event, AgentEvent::Exited { .. }) {
+                held_at_exit = core.driver.queued_prompts();
+            }
+            if let Some(ended) = apply_event(Some(&mut core), event, seq, now_ms()) {
+                return Err(ended);
+            }
+        }
+        if let Some(kept) = core.set_aside.take() {
+            core.transcript = kept;
+        }
+        let mut run = core.carried_run();
+        if run.queued.is_empty() {
+            run.queued = held_at_exit;
+        }
+        Ok(run)
+    };
+    match tokio::time::timeout(limit, read).await {
+        Ok(Ok(run)) => Ok(run),
+        Ok(Err(Ended::Unusable {
+            reason, stopped, ..
+        })) => Err(HostRunUnread::Unusable { reason, stopped }),
+        Ok(Err(Ended::Lost(reason) | Ended::Refused(reason))) => Err(HostRunUnread::NotNow(reason)),
+        Ok(Err(Ended::Gone | Ended::Closed)) => Err(HostRunUnread::NotNow(
+            "the process holding it ended".to_string(),
+        )),
+        Err(_) => Err(HostRunUnread::NotNow(format!(
+            "timed out after {} seconds",
+            limit.as_secs()
+        ))),
+    }
+}
+
+/// The reason a host without any checkpoint is refused with. Every launch
+/// starts its host with one, so such a host is not one Farhelm can read.
+const NO_CHECKPOINT: &str = "the host holds no checkpoint";
+
 /// Run one connection: adopt the host, then follow it.
 async fn serve(
     shared: &Arc<Shared>,
@@ -4113,7 +4330,7 @@ async fn serve(
     }
     if info.checkpoint_seq == 0 {
         return Ended::Unusable {
-            reason: "the host holds no checkpoint".to_string(),
+            reason: NO_CHECKPOINT.to_string(),
             stopped: Stopped::Unusable,
             run_id: None,
         };
@@ -4173,26 +4390,14 @@ async fn serve(
         // longer reach it over the protocol may signal (R-FYA95).
         state.host = connection.peer();
     }
-    if let Err(error) = connection.start_read(info.checkpoint_offset).await {
-        return Ended::Lost(error.to_string());
-    }
-    // The stream starts with the stored checkpoint (a read at its offset
-    // always gets it first).
-    let (seq, offset, blob) = match connection.next_event().await {
-        Ok(AgentEvent::Checkpoint { seq, offset, blob }) => (seq, offset, blob),
-        Ok(other) => {
-            return Ended::Lost(format!(
-                "the host's stream did not start with its checkpoint: {other:?}"
-            ));
-        }
-        Err(error) => return Ended::Lost(error.to_string()),
+    let ReplayStart {
+        mut core,
+        seq,
+        offset,
+    } = match start_replay(&mut connection, &info, config.kind).await {
+        Ok(started) => started,
+        Err(ended) => return ended,
     };
-    // A definitive Restart rollback can leave the row a generation
-    // ahead of its host. Use the actual tag, once both the tag and
-    // the presence of a checkpoint establish whose launch this is.
-    // Decoding the checkpoint decides whether we can drive the agent.
-    let run_id = Some(run_digest(b"agent-host\0", &info.tag));
-    let kind = config.kind;
     // Only a starting supervisor's runtime, and only until the host has
     // stored a checkpoint this runtime took. After that the stored
     // checkpoint already holds what the clear settled, and anything the run
@@ -4208,42 +4413,6 @@ async fn serve(
             .lock()
             .expect("direct agent state lock")
             .checkpoint_stored;
-    let restored = tokio::task::spawn_blocking(move || {
-        let restored = checkpoint::decode(&blob)?;
-        let (driver, protocol) = super::restore_driver(
-            kind,
-            &restored.protocol,
-            restored.driver.clone(),
-            super::QueuedPromptIds::process(),
-        )?;
-        // Only the host supplies the checkpoint offset. Accepting a
-        // position beyond it could fence out genuine later switches.
-        if driver.config_accepted_at() > offset {
-            return Err(Unreadable::Bound(
-                "the saved model and effort settings are newer than the checkpoint".into(),
-            ));
-        }
-        Ok::<_, Unreadable>(Core::restore(restored, offset, driver, protocol))
-    })
-    .await;
-    let mut core = match restored {
-        Ok(Ok(core)) => core,
-        Ok(Err(unreadable)) => {
-            return Ended::Unusable {
-                reason: unreadable.to_string(),
-                stopped: checkpoint_refusal(&unreadable),
-                run_id,
-            };
-        }
-        Err(join) => {
-            return Ended::Unusable {
-                reason: format!("restoring its checkpoint failed: {join}"),
-                stopped: Stopped::Unusable,
-                run_id,
-            };
-        }
-    };
-    core.run_id = run_id;
     #[cfg(any(test, feature = "test-seams"))]
     {
         core.wire_tap = config.wire_tap.clone();
@@ -4304,6 +4473,7 @@ async fn serve(
         // Under the same hold, so no input made over the replaced core can
         // reach this one ([`CoreInstall`]).
         state.install.0 += 1;
+        state.followed = true;
     }
     publish_status(shared, true);
     // The drain may have taken a wake meant for the loop (input, a close):

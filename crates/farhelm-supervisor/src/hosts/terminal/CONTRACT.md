@@ -356,9 +356,10 @@ keeps the child that Restart pinned until it adopts that host. The recorded agen
 children pinned the same way over a connection whose tag reads as this session's: Delete's over the one its preflight
 verified, right after the check; Restart's, for the launches it settles (every one but the runtime's, so with no runtime
 the current launch's too), over the one its tag was read on, kept while the sweep runs and the host is shut down over
-afterwards; and a failed Restart's new host over the one it is then ended over. A runtime that has never adopted its
-host (still connecting, or unable to read it) and carries no earlier pin gives no root, and so does a host that stopped
-answering before its child was read.
+afterwards, except that the connection a host's transcript was read over is dropped after the read, the pin still
+rooting the sweep (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832); and a failed Restart's new host
+over the one it is then ended over. A runtime that has never adopted its host (still connecting, or unable to read it)
+and carries no earlier pin gives no root, and so does a host that stopped answering before its child was read.
 
 The rollback of a create that failed after its host started roots its sweep at the pinned child in the same way. An
 agent host's runtime may still be connecting then: the rollback waits for it to adopt the host, as long as one

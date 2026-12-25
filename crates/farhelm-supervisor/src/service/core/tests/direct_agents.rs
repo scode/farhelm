@@ -15,7 +15,7 @@
 use super::*;
 use crate::direct_agent::DirectAgentHandle;
 use crate::direct_agent::runtime::tests::{
-    Host, SH_AGENT, host, launch, said, transcript_of, until,
+    Host, SH_AGENT, host, launch, resuming_agent, said, transcript_of, until,
 };
 use farhelm_proto::direct_agent::{DirectAgentInput, DirectAgentOutput, NoticeKind};
 use farhelm_proto::io::parse_control;
@@ -1873,9 +1873,8 @@ async fn a_restart_never_carries_one_conversation_into_another() {
 /// host after a reconnect is never asked: it installs no core until it has,
 /// R-K32D7.)
 ///
-/// Specified: with no runtime, Restart carries nothing. An unnamed Restart
-/// of a run in another conversation than `c-1` is
-/// refused: for one the capture would record, with "try again shortly";
+/// Specified: given no run, `restart_carry` carries nothing. An unnamed
+/// Restart of a run in another conversation than `c-1` is refused: for one the capture would record, with "try again shortly";
 /// for one it refuses, saying it cannot be resumed and naming `c-1`. A
 /// named Restart, or a run in `c-1`, carries the run's transcript, ending
 /// with the Restart separator.
@@ -9813,4 +9812,627 @@ async fn a_restart_refuses_an_earlier_launch_record_this_build_cannot_read() {
         .end_agent_host(&stored.socket, &stored.id)
         .await
         .expect("end the session's host");
+}
+
+// ---- The conversation after a Restart that failed --------------------------------
+
+/// A supervisor on `state` whose agent hosts start from `programs` and whose
+/// fake scope manager records every operation in the returned sink, reporting
+/// a signalled scope gone: the one that starts next after a failed Restart.
+/// `faults` as in [`stored_direct_session_with`].
+#[cfg(target_os = "linux")]
+async fn restarting_supervisor(
+    state: &StateDir,
+    programs: RestartPrograms,
+    faults: FaultHooks,
+) -> (
+    Arc<Supervisor>,
+    Arc<std::sync::Mutex<Vec<crate::scope::ScopeOp>>>,
+) {
+    let scope_ops = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&scope_ops);
+    let sink: crate::scope::ScopeOpSink = Arc::new(move |op| sink.lock().unwrap().push(op.clone()));
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        programs.shim,
+        SupervisorTimeouts::default(),
+        SupervisorSeams {
+            scopes: Arc::new(crate::scope::ScopeManager::fake_vanishing_after_signal(
+                "SIGTERM", sink,
+            )),
+            faults,
+            host_program: Some(programs.host),
+            ..SupervisorSeams::default()
+        },
+    )
+    .await
+    .expect("start the next supervisor");
+    assert!(sup.owns_state_dir(), "premise: this supervisor may adopt");
+    (sup, scope_ops)
+}
+
+/// What a Restart that failed without its cleanup being confirmed leaves
+/// behind, as the next supervisor finds it: session `id` on launch 2, never
+/// confirmed and with no address, captured in `captured`, while launch 1's
+/// agent host at `socket` still runs under its launch record. The session has
+/// no runtime, which is asserted.
+///
+/// Planted rather than reached through a real failure, so a test chooses
+/// exactly what the old host holds. The real path is
+/// [`a_conversation_survives_restarts_that_fail`]'s.
+#[cfg(target_os = "linux")]
+struct FailedRestart {
+    sup: Arc<Supervisor>,
+    id: String,
+    socket: PathBuf,
+    record: PathBuf,
+    scope_ops: Arc<std::sync::Mutex<Vec<crate::scope::ScopeOp>>>,
+}
+
+#[cfg(target_os = "linux")]
+impl FailedRestart {
+    /// The old host runs `agent` from `checkpoint`; a new one would run
+    /// [`resuming_agent`], which leaves a carried transcript alone. Returns
+    /// once the old agent's first output is journaled.
+    async fn leaving(state: &StateDir, agent: &str, checkpoint: Vec<u8>, captured: &str) -> Self {
+        use crate::direct_agent::runtime::tests::{agent_host_in, until_agent_host_has_output};
+        let id = uuid::Uuid::new_v4().to_string();
+        let socket = agent_host_in(state.path(), &id, 1, agent, checkpoint).await;
+        until_agent_host_has_output(&socket).await;
+        Self::around(state, id, socket, captured).await
+    }
+
+    /// The same around a host the caller already started for launch 1.
+    async fn around(state: &StateDir, id: String, socket: PathBuf, captured: &str) -> Self {
+        let record = write_agent_launch_record(state, &id, 1, &socket);
+        let mut row = direct_row(&id, 2);
+        row.captured_conversation = Some(captured.to_string());
+        plant_row(state, row, None).await;
+        let programs = RestartPrograms::running(state, &resuming_agent());
+        let (sup, scope_ops) = restarting_supervisor(state, programs, FaultHooks::default()).await;
+        assert_unadopted(&sup, &id).await;
+        Self {
+            sup,
+            id,
+            socket,
+            record,
+            scope_ops,
+        }
+    }
+
+    /// The message of the `Conflict` a plain Restart is refused with, having
+    /// checked that the refusal stopped and removed nothing: no scope was
+    /// signalled, the row is still at launch 2, and the old host's record is
+    /// still there. The caller checks the host, which a stand-in cannot
+    /// answer for.
+    async fn refused(&self) -> String {
+        let error = self
+            .sup
+            .restart_session(&self.id, true, None, None)
+            .await
+            .expect_err("the restart is refused");
+        let refused = error
+            .downcast_ref::<RequestError>()
+            .unwrap_or_else(|| panic!("a request error: {error:#}"));
+        assert_eq!(refused.kind, ErrorKind::Conflict);
+        assert!(!any_kill(&self.scope_ops), "nothing was stopped");
+        assert!(self.record.exists(), "the old host's record is kept");
+        let row = self.sup.store.session(&self.id).await.unwrap().unwrap();
+        assert_eq!(row.generation, 2, "no launch was claimed");
+        refused.message.clone()
+    }
+
+    /// The transcript the session shows once a Restart that worked has its
+    /// new agent open, having checked that the old host ended and its record
+    /// went. Ends the new host too.
+    async fn restarted(self) -> Vec<DirectAgentOutput> {
+        use crate::direct_agent::runtime::tests::agent_host_ended;
+        let transcript = shown_after_restart(&self.sup, &self.id).await;
+        assert!(agent_host_ended(&self.socket).await, "the old host ended");
+        assert!(!self.record.exists(), "and its record went");
+        transcript
+    }
+}
+
+/// The transcript session `id`'s restarted agent shows once it is open. Then
+/// ends that agent's host.
+#[cfg(target_os = "linux")]
+async fn shown_after_restart(sup: &Arc<Supervisor>, id: &str) -> Vec<DirectAgentOutput> {
+    let restarted = published_runtime(sup, id).await;
+    until_caught_up(&restarted, "the restarted session to open").await;
+    let transcript = transcript_of(&restarted.attach().expect("attach").0);
+    restarted.close();
+    sup.end_agent_host(restarted.socket(), id)
+        .await
+        .expect("end the new host");
+    transcript
+}
+
+/// What a transcript says above the Restart separator, which it must hold
+/// exactly once.
+fn above_the_separator(transcript: &[DirectAgentOutput]) -> &[DirectAgentOutput] {
+    let at: Vec<usize> = (0..transcript.len())
+        .filter(|at| transcript[*at] == separator())
+        .collect();
+    assert_eq!(at.len(), 1, "one separator: {transcript:?}");
+    &transcript[..at[0]]
+}
+
+/// The prompts `transcript` warns were not delivered, by their notices' text.
+fn undelivered(transcript: &[DirectAgentOutput]) -> Vec<&str> {
+    transcript
+        .iter()
+        .filter_map(|event| match event {
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::Warning,
+                text,
+            } if text.contains("was not delivered") => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Why: a Restart that failed, and whose cleanup could not be confirmed, left
+/// the session with no runtime. The next Restart then found no transcript to
+/// carry, started the agent with an empty history, and ended the old agent
+/// host, which held the only copy (R-BQ832, R-RZ3CE). The user's
+/// conversation was gone from Farhelm for good.
+///
+/// A prompt still waiting for the old agent is part of that. The failed
+/// Restart stops that agent itself, so the exit that drops the prompt is
+/// recorded where nobody follows it, and only the new run can name it
+/// (R-ACCKR).
+///
+/// Specified: a session whose agent answered one prompt, asks a question
+/// about a second and has a third waiting behind it is restarted while its
+/// new agent host cannot start and the sweep after it fails, twice, once with
+/// the supervisor restarted in between and once without. Neither failure
+/// ends the old host, takes an input position there or stores a checkpoint.
+/// The Restart that then works shows the sent prompts and the answer above one
+/// separator and names the waiting one below it, and only it ends the old
+/// host and removes its record.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_conversation_survives_restarts_that_fail() {
+    for supervisor_restarts in [false, true] {
+        check_conversation_survives_failed_restarts(supervisor_restarts).await;
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn check_conversation_survives_failed_restarts(supervisor_restarts: bool) {
+    use crate::direct_agent::runtime::tests::{agent_host_ended, agent_host_info};
+
+    let state = StateDir::new();
+    // New agent hosts start only while this file is missing.
+    let broken = state.path().join("hosts-broken");
+    let programs = || {
+        let real = RestartPrograms::running(&state, &resuming_agent());
+        RestartPrograms {
+            host: executable(
+                &state,
+                "breakable-host",
+                &format!(
+                    "[ -e '{}' ] && exit 1\nexec '{}' \"$@\"\n",
+                    broken.display(),
+                    real.host.display()
+                ),
+            ),
+            shim: real.shim,
+        }
+    };
+    let faults = || FaultHooks {
+        failed_direct_restart_sweep_fault: Some(Arc::new(|| {
+            Err("injected: the failed launch's scope would not empty".to_string())
+        })),
+        ..FaultHooks::default()
+    };
+    let stored = stored_direct_session_shaped(
+        &state,
+        SH_AGENT,
+        launch(None),
+        Some("s1"),
+        faults(),
+        true,
+        Some(programs()),
+        || {},
+    )
+    .await;
+    let record = write_agent_launch_record(&state, &stored.id, 1, &stored.socket);
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until_caught_up(&runtime, "the session to open").await;
+    let send = |text: &str, id: &str| {
+        runtime
+            .input(DirectAgentInput::SendPrompt {
+                text: text.to_string(),
+                attachments: Vec::new(),
+                recordings: Vec::new(),
+                prompt_id: id.to_string(),
+            })
+            .expect("prompt");
+    };
+    send("hello", "prompt-1");
+    super::host_terminals::poll_until("the agent's answer", || {
+        said(&runtime.carried_run().transcript).starts_with("echo")
+    })
+    .await;
+    // The agent asks permission for this one, which holds the next back.
+    send("ask me", "prompt-2");
+    until(&runtime, "the agent's question", |status| {
+        status.session_status() == SessionStatus::Waiting
+    })
+    .await;
+    send("still waiting", "prompt-3");
+    // Only what the old host's checkpoint holds outlives the runtime. A
+    // withdrawn prompt is shown as gone only once a checkpoint holds that
+    // (R-650Q4), and so holds the prompt sent before it.
+    send("taken back", "prompt-4");
+    let last = runtime.carried_run().queued.last().expect("queued").id;
+    runtime
+        .input(DirectAgentInput::RetractQueued { id: last })
+        .expect("retracted");
+    super::host_terminals::poll_until("the queue to be saved", || runtime.attach().is_ok()).await;
+    let waiting: Vec<_> = runtime
+        .carried_run()
+        .queued
+        .into_iter()
+        .map(|prompt| prompt.text)
+        .collect();
+    assert_eq!(
+        waiting,
+        ["still waiting"],
+        "premise: the third prompt waits"
+    );
+
+    std::fs::write(&broken, "").unwrap();
+    let mut sup = Arc::clone(&stored.sup);
+    let mut left = None;
+    for (attempt, generation) in [("first", 2), ("second", 3)] {
+        let error = sup
+            .restart_session(&stored.id, true, None, None)
+            .await
+            .expect_err("the new host cannot start");
+        assert!(
+            format!("{error:#}").contains("process tree could not be swept"),
+            "premise: the {attempt} failure is ambiguous: {error:#}"
+        );
+        let row = sup.store.session(&stored.id).await.unwrap().unwrap();
+        assert_eq!(row.generation, generation);
+        assert_unadopted(&sup, &stored.id).await;
+        assert!(record.exists(), "the old host's record survives");
+        let info = agent_host_info(&stored.socket).await;
+        let now = (info.checkpoint_seq, info.input_accepted);
+        assert_eq!(*left.get_or_insert(now), now, "reading changed nothing");
+        if supervisor_restarts {
+            drop(sup);
+            sup = restarting_supervisor(&state, programs(), faults()).await.0;
+            assert_unadopted(&sup, &stored.id).await;
+        }
+    }
+
+    std::fs::remove_file(&broken).unwrap();
+    sup.restart_session(&stored.id, true, None, None)
+        .await
+        .expect("the new host starts");
+    let transcript = shown_after_restart(&sup, &stored.id).await;
+    let above = above_the_separator(&transcript);
+    assert_eq!(prompts_in(above), 2, "{transcript:?}");
+    assert!(said(above).starts_with("echo"), "{transcript:?}");
+    let named = undelivered(&transcript[above.len()..]);
+    assert!(
+        named.len() == 1 && named[0].contains("still waiting"),
+        "the new run names the waiting prompt: {transcript:?}"
+    );
+    assert!(
+        agent_host_ended(&stored.socket).await,
+        "the old host ended once the new one ran"
+    );
+    assert!(!record.exists(), "and its record went");
+}
+
+/// Why: the old host's stored checkpoint can be a moment older than what its
+/// agent last said, and prompts still waiting for that agent never reach it:
+/// both would be lost without a word (R-BQ832, R-ACCKR). And a session can
+/// have more than one recorded host left. The newest already holds what came
+/// before it, so taking an older one, or both, would show the wrong history.
+///
+/// Specified: launch 1's host holds a checkpoint with one prompt sent and one
+/// waiting, and its agent wrote a line after that checkpoint; launch 0's host
+/// is still recorded and says something else. A plain Restart shows the sent
+/// prompt and that last line above the separator, names the waiting prompt
+/// below it as not delivered, shows nothing of launch 0's, and ends both
+/// hosts.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_carries_the_newest_old_hosts_last_words_and_waiting_prompts() {
+    use crate::direct_agent::runtime::tests::{
+        agent_host_ended, agent_host_in, agent_host_info, last_words_agent, run_checkpoint,
+    };
+    let state = StateDir::new();
+    let left = FailedRestart::leaving(
+        &state,
+        &last_words_agent("last words"),
+        run_checkpoint("sent", "waiting"),
+        "s1",
+    )
+    .await;
+    let older = agent_host_in(
+        state.path(),
+        &left.id,
+        0,
+        &last_words_agent("older words"),
+        run_checkpoint("older", "older still"),
+    )
+    .await;
+    let older_record = write_agent_launch_record(&state, &left.id, 0, &older);
+    assert_eq!(
+        agent_host_info(&left.socket).await.checkpoint_offset,
+        0,
+        "premise: the last words follow the checkpoint"
+    );
+
+    left.sup
+        .restart_session(&left.id, true, None, None)
+        .await
+        .expect("the restart works");
+    let transcript = left.restarted().await;
+    let above = above_the_separator(&transcript);
+    assert_eq!(prompts_in(above), 1, "{transcript:?}");
+    assert_eq!(said(above), "last words", "{transcript:?}");
+    let named = undelivered(&transcript);
+    assert!(
+        named.len() == 1 && named[0].contains("waiting"),
+        "{transcript:?}"
+    );
+    assert!(undelivered(above).is_empty(), "named as the new run's");
+    assert!(agent_host_ended(&older).await, "the older host ended too");
+    assert!(!older_record.exists());
+}
+
+/// Why: Restart never shows one conversation's history above another
+/// (R-BPTZ2). An ordinary mismatch says to try again shortly, since the
+/// running session is about to record its conversation; here nothing ever
+/// will, so that advice would refuse for good. The refusal has to name the
+/// recorded conversation, and doing what it says has to work (R-0GZCQ,
+/// R-RG0ME).
+///
+/// Specified: the old host is in `s1` while the session recorded `c-1`. A
+/// plain Restart is refused naming `c-1`, without "try again shortly", with
+/// nothing stopped and the old host as it was. Restart with, naming `c-1`,
+/// then goes ahead and shows the old host's history.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn an_old_host_in_another_conversation_refuses_only_an_unnamed_restart() {
+    use crate::direct_agent::runtime::tests::{agent_host_info, last_words_agent, run_checkpoint};
+    let state = StateDir::new();
+    let left = FailedRestart::leaving(
+        &state,
+        &last_words_agent("last words"),
+        run_checkpoint("sent", "waiting"),
+        "c-1",
+    )
+    .await;
+    let before = agent_host_info(&left.socket).await;
+    let refused = left.refused().await;
+    assert!(
+        refused.contains("naming c-1") && !refused.contains("try again"),
+        "{refused}"
+    );
+    assert_eq!(
+        agent_host_info(&left.socket).await,
+        before,
+        "the old host is as it was"
+    );
+
+    let launch = direct_row(&left.id, 2).launch;
+    let named = farhelm_proto::NamedConversationStart {
+        conversation: "c-1".to_string(),
+        argv: launch.start_argv().expect("a start command"),
+    };
+    left.sup
+        .restart_session_named(
+            &left.id,
+            false,
+            true,
+            Some(launch),
+            None,
+            Some(named),
+            Default::default(),
+            None,
+        )
+        .await
+        .expect("a restart naming the conversation goes ahead");
+    let transcript = left.restarted().await;
+    assert_eq!(said(above_the_separator(&transcript)), "last words");
+}
+
+/// Why: a checkpoint this build cannot read is another build's to read, so
+/// its host is left alone (R-HADPJ), and starting without its history would
+/// lose the conversation silently. The refusal must name ways out that work:
+/// the session has no runtime, so nothing else tells the user why
+/// (R-0GZCQ).
+///
+/// Specified: the old host's checkpoint was written by a newer Farhelm. A
+/// plain Restart is refused, saying to update Farhelm on this host or delete
+/// the session, with nothing stopped and the old host still running on its
+/// checkpoint. Deleting the session then works and ends that host.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn an_unreadable_old_host_refuses_the_restart_and_delete_ends_it() {
+    use crate::direct_agent::runtime::tests::{
+        agent_host_ended, agent_host_info, last_words_agent,
+    };
+    let state = StateDir::new();
+    let left = FailedRestart::leaving(
+        &state,
+        &last_words_agent("last words"),
+        b"FHDA\x00\x09from the future".to_vec(),
+        "s1",
+    )
+    .await;
+    let before = agent_host_info(&left.socket).await;
+    let refused = left.refused().await;
+    assert!(
+        refused.contains("newer Farhelm")
+            && refused.contains("update Farhelm on this host")
+            && refused.ends_with("or delete the session"),
+        "{refused}"
+    );
+    let after = agent_host_info(&left.socket).await;
+    assert_eq!(after, before, "the old host is as it was");
+    assert_eq!(after.child_exit, None, "its agent still runs");
+
+    let shown = {
+        let sessions = left.sup.sessions.lock().await;
+        crate::service::status::entry_info(&sessions[&left.id])
+    };
+    let guard = farhelm_proto::DeleteGuard::for_session(&shown);
+    let deleted = delete_reply(&left.sup, &left.id, guard).await;
+    assert!(
+        matches!(deleted, ControlMsg::SessionDeleted { .. }),
+        "{guard:?}: {deleted:?}"
+    );
+    assert!(
+        agent_host_ended(&left.socket).await,
+        "delete ended the host"
+    );
+}
+
+/// Why: a connection lost while the old host is read says nothing about the
+/// conversation being gone, so Restart must neither go on without it nor send
+/// the user to Delete (R-BQ832, R-0GZCQ).
+///
+/// Specified: the old host answers for its tag and its child and then hangs
+/// up when asked for its output. A plain Restart is refused, ending in "try
+/// again" and not naming Delete, with nothing stopped and that host not asked
+/// to shut down.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn an_old_host_that_hangs_up_refuses_the_restart_for_now() {
+    use crate::direct_agent::runtime::tests::StandInAgentHost;
+    use crate::hosts::{HostName, HostRole, HostTag};
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let agents = crate::hosts::ensure_agents_dir(state.path()).expect("the agent socket directory");
+    let socket = HostName::random().expect("a name").socket_in(&agents);
+    // A real process for the settle to pin, in place of the host's child.
+    let child = KillOnDrop(
+        std::process::Command::new("sleep")
+            .arg("600")
+            .spawn()
+            .expect("start a stand-in agent"),
+    );
+    let tag = HostTag {
+        session_id: id.clone(),
+        created_ns: crate::hosts::tag::creation_stamp(),
+        role: HostRole::Agent { generation: 1 },
+    }
+    .encode()
+    .expect("a tag");
+    let host = StandInAgentHost::serve(&socket, tag, child.0.id());
+    let left = FailedRestart::around(&state, id, socket, "s1").await;
+
+    let refused = left.refused().await;
+    assert!(
+        refused.starts_with("Farhelm couldn't read this session's conversation history (")
+            && refused.ends_with("), so nothing was restarted. Try again.")
+            && !refused.contains("delete"),
+        "{refused}"
+    );
+    assert!(!host.shut_down.load(std::sync::atomic::Ordering::SeqCst));
+    host.task.abort();
+}
+
+/// Why: an older host still recorded holds the history without the session's
+/// last run. Bringing it back when that run was confirmed, or when Farhelm
+/// followed it, would show a conversation with a hole and nothing to say so
+/// (R-BQ832). Its runtime having lost the run with its host is the case that
+/// tempts one to look further back.
+///
+/// Specified: launch 1's host is still recorded, and launch 2's is gone. A
+/// Restart carries nothing when the row confirms launch 2, and nothing when
+/// it does not but the session's runtime had followed a run. When that
+/// runtime never had one, the Restart carries launch 1's history, and names
+/// the prompt the runtime held beside the one waiting in the host.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn only_an_unconfirmed_launch_nothing_followed_reads_an_older_host() {
+    use crate::direct_agent::runtime::tests::{config_at, last_words_agent, run_checkpoint};
+    use crate::direct_agent::runtime::{KnownRun, Link};
+    use farhelm_proto::direct_agent::QueuedPrompt;
+
+    for (confirmed, followed) in [(true, false), (false, true), (false, false)] {
+        let case = format!("confirmed {confirmed}, followed {followed}");
+        let state = StateDir::new();
+        let left = FailedRestart::leaving(
+            &state,
+            &last_words_agent("last words"),
+            run_checkpoint("sent", "waiting"),
+            "s1",
+        )
+        .await;
+        let gone = crate::hosts::HostName::random().expect("a name");
+        if confirmed {
+            rusqlite::Connection::open(state.path().join("supervisor.db"))
+                .unwrap()
+                .execute(
+                    "UPDATE sessions SET terminal_address = ?1, outcome_state = 'running'",
+                    [gone.to_string()],
+                )
+                .unwrap();
+        }
+        // The runtime of launch 2, on a socket nothing serves.
+        let runtime = DirectAgentHandle::start(config_at(
+            gone.socket_in(&crate::hosts::agents_dir(state.path())),
+            KnownRun {
+                followed,
+                queued: vec![QueuedPrompt {
+                    id: 9,
+                    text: "held here".to_string(),
+                    attachments: Vec::new(),
+                    recordings: Vec::new(),
+                    prompt_id: None,
+                }],
+                ..KnownRun::default()
+            },
+        ));
+        until(&runtime, "launch 2's host to read as gone", |status| {
+            status.link == Link::Gone
+        })
+        .await;
+        {
+            let mut sessions = left.sup.sessions.lock().await;
+            let entry = Arc::clone(&sessions[&left.id]);
+            let outcome = entry.run.outcome.lock().unwrap().clone();
+            let published = crate::service::core::relaunched_entry_with(
+                &entry,
+                entry.info.clone(),
+                None,
+                Some(runtime),
+                2,
+                None,
+                outcome,
+                false,
+            );
+            sessions.insert(left.id.clone(), published);
+        }
+
+        left.sup
+            .restart_session(&left.id, true, None, None)
+            .await
+            .unwrap_or_else(|error| panic!("{case}: {error:#}"));
+        let transcript = left.restarted().await;
+        let named = undelivered(&transcript);
+        if confirmed || followed {
+            assert!(!transcript.contains(&separator()), "{case}: {transcript:?}");
+            assert_eq!(said(&transcript), "", "{case}");
+            assert_eq!(named.len(), 1, "{case}: {named:?}");
+        } else {
+            let above = above_the_separator(&transcript);
+            assert_eq!(said(above), "last words", "{case}");
+            assert_eq!(named.len(), 2, "{case}: {named:?}");
+            assert!(named[0].contains("waiting") && named[1].contains("held here"));
+        }
+    }
 }

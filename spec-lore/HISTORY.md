@@ -1494,6 +1494,12 @@ retired: R-ZP6WB
   Resume target, and a child Pi that loads Farhelm's reporter can replace or withdraw it; source: P0443.1, P0443.2.
 - undated (R-3VMY2): the old product spec's acceptance scenarios 9 and 10 were folded into R-3VMY2, whose detail states
   their conditions; their own rule IDs were retired; source: P0582.1, P0583.1
+- 2026-12-24 (R-KZ016, R-8Y3CF, R-BPTZ2): the maintainer decided on 2026-12-24 that nothing typed or shown in the chat
+  view is lost silently and that a failed restart keeps the old conversation. For a directly integrated agent, Restart
+  after a failed one brings the old conversation back, or is refused while that conversation is still there but cannot
+  be read, instead of starting empty. The window confirmed on 2026-10-14 and 2026-12-12 (R-BPTZ2) is unchanged; the
+  refusal of a mismatch names the saved conversation where nothing will record the other one (R-4DGJ9); source: triage
+  outcome `trailing-ambiguous-restart-loses-transcript.md`, plan failed-restart-keeps-conversation, PR 01.
 
 retired: R-VJTJ3
 
