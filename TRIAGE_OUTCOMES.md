@@ -954,27 +954,6 @@
   execution blocks and brings the item back to the maintainer.
 - Execution: planned in `plans/queue/screen-readers-hear-changes.md`
 
-## one-line-code-fence-hides-reply-text.md
-
-- Outcome: `fix code`
-- Assessment: In the Farhelm interface, an agent reply with a line that starts with three backticks and has its code on
-  that same line loses the whole line. The text after it is then styled as code. Copying the reply leaves the line out
-  too, so the user cannot tell anything is missing. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. ReplyBlocks::read (crates/gui/farhelm-gui/src/direct_agent/transcript.rs:2966-2993) treats any line whose
-  trimmed text starts with three backticks as a fence, and the whole line is dropped (:3024). It does not check for more
-  backticks on the line or compare fence lengths, so a longer fence that wraps a shorter one also breaks. The comment at
-  :3003 describes this simple rule. Copying reads the same blocks. Not verified: How often supported agents write such
-  lines. Bucket: `high`. high fits: output is hidden silently.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
-  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
-  versus extreme complexity tradeoff."
-- Completion criteria: Treat a line as an opening fence only if no backtick follows its marker, remember the fence's
-  length, and close only on a bare fence at least as long. About 60 lines, tests included.
-- Execution: planned in `plans/queue/direct-transcript-reads-right.md`
-
 ## exact-command-name-loses-to-longer-one.md
 
 - Outcome: `fix spec+code`

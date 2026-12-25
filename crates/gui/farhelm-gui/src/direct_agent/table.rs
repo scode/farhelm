@@ -333,6 +333,7 @@ mod tests {
             "a | b\n- | -\n",
             "a \\| b\n--- | ---\n",
             "```\na | b\n--- | ---\n```\n",
+            "````\n```\na | b\n--- | ---\n````\n",
             "a | b\n```\n--- | ---\n```\n",
             "> a | b\n--- | ---\n",
             "a | b\n> --- | ---\n",
@@ -411,6 +412,8 @@ mod tests {
             ">> a|b\n >\t> -|-\r\n>> 1|2\n> 3|4\n",
             "```\na|b\n-|-\n```\na|b\r\n-|-\r\n- x | y\n",
             "cat a | sort\n--|\n---\n| :- |\n| - |\n| : |\n",
+            "```a|b```\na|b\n-|-\n1|2\n",
+            "````\n```\na|b\n-|-\n````\na|b\n-|-\n1|2\n",
         ] {
             let end = find(text, true);
             assert!(!end.tables.is_empty(), "the premise: {text:?} has a table");
