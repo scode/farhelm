@@ -47,3 +47,18 @@ possible_cover: R-47Y29, R-2VP7A and R-99F5K all say 'In the Mac app' or 'on mac
 written. None says the Linux behaviour is accepted or why.
 
 proposed_drop: none
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds the approval card for the same
+kind of link. In the Linux app, an agent on a remote host starts a dev server and asks to open its localhost address.
+The card says "This link points to your own machine or local network. It needs separate permission even when public
+links are allowed." The user expects the agent's page, presses Allow, and gets a connection error or an unrelated
+program on their own computer. Always allow then repeats this for later links with no card.
+
+`tunnel::offer` returns `NotOffered` on Linux (`crates/gui/farhelm-gui/src/approvals/tunnel.rs:47-53`), so the card
+falls back to the local-network note (`approvals/model.rs:166-173`, words at `108-133`). The request already says that a
+tunnel would apply (`tunnel_available`, `crates/farhelm-helm/src/approvals.rs:487-489`), so the card can tell that the
+server is on the other host. On the Mac the same request explains that the port is on that host and that opening it
+directly would reach this Mac. A fix gives Linux the same explanation without the tunnel answer. The test
+`link_cards_offer_the_answers_their_kind_and_platform_allow` pins the present fallback. `R-34JY5` limits the tunnel
+answer to the Mac app and does not cover the explanation. Suggested bucket: other. Confirmed from source, not run; main
+at `f3cacd97a` still has it.

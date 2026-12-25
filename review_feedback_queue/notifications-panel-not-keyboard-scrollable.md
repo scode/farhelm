@@ -44,3 +44,16 @@ Confidence: confirmed from source, not observed in a run.
 
 Possible cover: R-R42A3 (`CONTRACT/keyboard-focus.md`) names 'The session bell's list' as a known gap and does not name
 this panel. If the maintainer meant both lists, the rule text needs widening instead.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. The list behind a
+session's own bell has the same defect, and the fix here should include it as a requirement. When a session has more
+notifications than fit, a keyboard user reads the first ones and no key scrolls to the older ones. The one control they
+can always reach is Clear all, which removes the warnings they have not seen.
+
+From source: `crates/gui/farhelm-gui/src/notices_bell.rs:545-588` wraps the entries in `focus::scroll_region`. That
+helper only scrolls to a focused control (`crates/gui/farhelm-gui/src/focus.rs:1484-1505`), and an entry holds none
+unless its text has a documentation link. The file handles no scroll keys. The shared scroll box
+(`crates/gui/farhelm-gui/src/components/scroll_box.rs`) already is a named tab stop that takes them.
+
+R-R42A3 names this list among the differences that are each "a known gap until fixed". When it is fixed, remove it from
+that list and from the exception that R-W4PPP makes for it.

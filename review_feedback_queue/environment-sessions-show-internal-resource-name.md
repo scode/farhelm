@@ -103,3 +103,52 @@ Confidence: confirmed from source; not executed.
 
 Possible cover: R-Q7T27 says the line comes from the store row, which could be read as allowing `host_name`, but it does
 not say which name to show.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. Two more places show the
+same raw name for a session in its own sandbox or container.
+
+The card shown in the main area for a session whose host is unavailable: `Notice::of`
+(`crates/gui/farhelm-gui/src/session_pane/unavailable.rs`, about 175-200) passes `row.host_name` as the helm sent it. A
+user who picks a suspended sandbox's session in the quick switcher sees the generated name there and again on the card
+that opens.
+
+The heading of a waiting approval request, "From host": the helm fills it with `row.display_name()`
+(`crates/farhelm-helm/src/approvals.rs:513`), which is the resource's own generated name for a sandbox or container
+(`crates/farhelm-helm/src/aggregate.rs:121-138`), and `waiting_header`
+(`crates/gui/farhelm-gui/src/approvals/region.rs`, about 543-556) draws it unchanged. The same heading's name for the
+local host is a separate item, `approval-cards-name-local-host-differently.md`. An approval may have reason to keep the
+exact name, since it tells the user which machine asks. In that case it should show the sidebar's label and the exact
+name together.
+
+The fix is best made in one shared helper, so that every surface gets the same name. PR 9 of
+`plans/queue/launcher-environments-explain.md` corrects only the local host's name on the card for an unavailable host
+and leaves generated names as they are. Confidence: confirmed from source, not run. The suggested bucket stays `other`.
+
+On that card the generated name stands in the explanation
+(`crates/gui/farhelm-gui/src/session_pane/unavailable.rs:305-310`) and in the evidence line (about 240), while the bar
+below it and the sidebar say "dev sandbox". `environment_notice` (line 338) replaces the words only while the
+environment is suspended, starting or being deleted. The details bar already uses `Environment::label()`
+(`crates/gui/farhelm-gui/src/session_pane/details.rs:285-288`). The card's sentence is also being rewritten under
+`unavailable-card-claims-session-running.md`, so coordinate the two.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds a fourth place with the same
+mistake: the card that appears when the pointer rests on a session's row. It rests on reading the source; nothing was
+run.
+
+### The hover card
+
+Location: `crates/gui/farhelm-gui/src/session_list/summary.rs:199-204`
+
+`Summary::of` takes the host's mark from `HostMark::of` and its name from `row.host_name`. For a sandbox or container
+without an alias, the helm fills that with the resource's own name (`crates/farhelm-helm/src/aggregate.rs:121-139`). The
+row beside the card says "dev sandbox" with the provider's mark, through `Environment::label`
+(`crates/gui/farhelm-gui/src/session_list/row.rs:1006`). The card shows the machine-made name with the icon used for an
+ordinary remote machine, and for a container it does not name the machine the container runs on. In compact view the
+row's place line is hidden, so the card is where the user looks for the host.
+
+R-9V9W1 and R-G5AX6 give the label that a sandbox or container session's host should have. R-3YMM2 keeps exact resource
+names where they identify the resource, and this card identifies a session.
+
+Fix: use the environment's label and provider mark for the card's host line when `Environment::of` finds one.
+`crates/gui/farhelm-gui/src/session_list/summary_tests.rs` has no environment case, so add one. The suggested bucket
+stays `other`. Confidence: confirmed from source.

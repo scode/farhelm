@@ -51,3 +51,20 @@ Fix: append the suffix only to failures a rerun can clear (a typed permanent ref
 delete-this-host wording that `missing` in `tensorlake/hosts.rs` already uses.
 
 Confidence: confirmed from source.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. There is one more
+failure that a rerun cannot fix: an image that Farhelm cannot use. At that commit the suffix is added at
+`crates/farhelm-helm/src/provisioning/tensorlake_add.rs:1238`.
+
+Setup on an existing sandbox can find that its image does not run systemd (`NO_SYSTEMD`,
+`crates/farhelm-helm/src/provisioning/tensorlake_backend.rs:7`) or that it already contains Farhelm's own data
+(`check_copied_state`, `:202`). The message says to use another image and then 'run setup again to continue'. A rerun
+keeps the same sandbox, so changing the recipe has no effect. The user has to delete the host and add it again, and
+nothing says so.
+
+The plan `replaced-key-keeps-sandboxes` (PR 6) marks errors that name their own next step, but only those from
+`create_recorded` and `ensure_prepared`. These two come from the installation that follows, so they would keep the
+suffix. They need the same mark and the words 'Delete this host and add a new one'.
+
+Three reviewers reported this suffix independently, and one suggested `high`, because the visible instruction and button
+lead nowhere. Confidence: confirmed from source, not run.

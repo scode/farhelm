@@ -45,3 +45,18 @@ Fix: strip the URL and join the source chain in one helper; assert in `transfers
 Confidence: confirmed from source; the exact shown text was not observed at runtime.
 
 Possible cover: none.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. The same sentence also
+blames the wrong connection. When a remote host drops while the contents of a file are being copied, the user reads
+"Copy failed: the connection to the helm was lost: error decoding response body". The helm runs inside the app and is
+fine; it was the host that went away. Removing the address and adding the underlying causes leaves that part wrong.
+
+A contents copy is relayed as a stream after its headers are sent, so a failure on the host can only end the body early
+(`crates/farhelm-helm/src/downloads.rs`, `download_file`). `read_capped`
+(`crates/farhelm-helm-client/src/transfers.rs:669`) turns that into `TransferError::Lost`, whose text (`:114`) names the
+helm, and `crates/gui/farhelm-gui/src/terminal/files/copy.rs:285` shows it unchanged. A save is not affected, because
+the helm finishes it before answering and passes the host's reason on.
+
+Fix: for a copy whose body ends early after a success status, say that the file could not be read to the end, that the
+host may have disconnected, and that the user can try again. Keep the library's text for the log. R-0GZCQ asks for a
+concrete, actionable error. Confirmed from source that a cut-short copy gets this sentence; nothing was run.

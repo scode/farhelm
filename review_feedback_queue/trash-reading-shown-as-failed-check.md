@@ -43,3 +43,9 @@ Confidence: confirmed from source; not observed running.
 
 Possible cover: R-G6BXJ and R-DNR1S ask for a count and explicitly partial totals; neither gives this wording. Two tests
 assert it but quote no rule for it.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. The dialog's own header
+has the same fault. Opened while the first reads are out, it says "0 checkouts", "0 B measured" and "partial on
+reachable hosts" (`crates/gui/farhelm-gui/src/trash/dialog.rs:749-753`, with the total from `trash/listing.rs:629`). A
+slow host can take up to 20 seconds to answer, and until then a user looking for a deleted session's work reads that the
+trash is empty. A fix for the button should also say in the header that trash is still being checked.

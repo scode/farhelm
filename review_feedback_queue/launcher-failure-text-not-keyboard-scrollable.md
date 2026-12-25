@@ -57,3 +57,35 @@ long Tensorlake's real error answers are is unknown; the helm only sets the limi
 (components/CONTRACT.md) says "notices without the stop take none of the keys", which describes the keys from a control
 inside and does not accept a text-only region without a stop. R-R42A3 lists the session bell's list as a known R-A06TZ
 gap, not this one.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. A failed container image
+build is a second and longer route to the same box. The helm keeps up to 2,000 characters from the end of the build's
+output (`shown_failure`, `crates/farhelm-helm/src/environment/podman_probe.rs:1662`), about twice what it keeps of a
+Tensorlake answer, and the launcher shows them after "Not launched. container setup failed".
+
+The end is the part that matters there. A build prints its steps first and the reason it stopped last, such as a package
+that cannot be found. A keyboard user therefore sees the steps and not the reason. With the notices stop that the
+completion criteria ask for, End reaches it. Starting a failed build's box at its end would help pointer users as well.
+
+A screen reader gets the whole text, since the refusal carries it in its label
+(`crates/gui/farhelm-gui/src/launcher/view.rs:3416`). That the text overflows in an ordinary window is estimated from
+its length and was not measured.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds that the launcher's questions
+have the same problem, and that there the hidden part can be a safety warning.
+
+The question "Confirm YOLO launch" is drawn in the same notices region
+(`crates/gui/farhelm-gui/src/launcher/view.rs:3367-3372` at that commit), which gets a keyboard stop only for the
+sandbox creation question. The YOLO question (`crates/gui/farhelm-gui/src/launcher/view/yolo_question.rs:610-656`) holds
+the consequence sentence, the reason, a checkbox and two buttons, and focus starts on Cancel. In the smallest window
+(720 by 560) the region is about 134 pixels high. By estimate the question is taller than that, and a warning about
+replacing or restarting a session can sit above it. Focus on Cancel then scrolls the end into view and hides the
+beginning, which says that the agent runs without approval prompts. A keyboard user can answer the question but cannot
+scroll up to read it. The hook setup question that Restart with can show uses the same region.
+
+This matters for the fix. Of the two forms in this item's triage outcome, asking for the stop "whenever the launcher
+shows a failure" leaves the questions out. Having every dialog add the stop when its notices overflow covers them. A
+check should include the YOLO question in the smallest window, with and without a warning above it.
+
+Confidence: the missing stop is confirmed from source. The overflow is estimated from the text and the region's size,
+not measured.

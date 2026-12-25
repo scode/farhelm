@@ -93,3 +93,18 @@ the user moved on from wait where it belongs or as a clickable notice; that may 
 not a refusal given at once. The TODO in `start_shown` (`hosts/remove.rs`) covers only the missing dialog for a refused
 Remove. The `hosts/setup.rs` module docs describe the panel line as the intended place, but no rule accepts that it is
 invisible while Hosts is closed.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds that the line in the Hosts
+panel outlives the launch it blames. The user presses Retry on an unreachable host while a sandbox is being created and
+reads, in red at the top of Hosts, that Retry can't start while a session is launching. The launch ends and the host
+reconnects by itself. The line still says that a session is launching, and it has no control that removes it.
+
+`panel_lines` (`crates/gui/farhelm-gui/src/hosts/setup.rs:978-1012`) keeps the line for as long as the operation store
+is the same one, and never asks `launch_in_flight`. A refused Retry or Adopt ends only when that remedy starts on some
+host, when the other remedy is refused, when Add host opens, or on a reset
+(`crates/gui/farhelm-gui/src/hosts/setup.rs:942-947`, 964-970). Set up, Re-run, Update and Uninstall share a second
+slot, and Remove has its own.
+
+Fix: draw these lines only while a launch is in flight. Disabling the menu items during a launch, as decided for this
+entry, removes most of the ways to get the line, but a launch that starts while a confirmation is open still leaves one.
+Confirmed from source; nothing was run. Suggested bucket for this part alone: `other`.

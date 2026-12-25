@@ -51,3 +51,23 @@ Confidence: confirmed from source.
 
 Possible cover: R-HH78C's summary says a sealed container whose destruction failed "shows as being deleted with Retry",
 which could be read as covering the wording.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds two more places with the same
+untrue words, both outside compact rows. It rests on reading the source; nothing was run.
+
+First, normal rows on a standalone sandbox host. A normal row shows "Delete failed" only when `Environment::of_host`
+finds an environment, and that function covers only hosts that belong to one session
+(`crates/gui/farhelm-gui/src/session_list/environment.rs:178-188`). A session on a sandbox host that the user added as a
+host of its own falls back to the generic cause, which `status::cause` words as "Host being deleted" whether or not the
+deletion failed (`crates/gui/farhelm-gui/src/session_list/status.rs:538`).
+
+Second, the card over the open session. Its heading is built from the same cause
+(`crates/gui/farhelm-gui/src/session_pane/unavailable.rs:209`), so after a failed delete it still says "host being
+deleted" above text telling the user to choose Retry. `environment_notice` (unavailable.rs:338-375) handles only a
+deletion without a failure, and changes only the explanation.
+
+A fix in `status::cause` itself, returning words such as "Host delete failed" when the state carries a failure, would
+correct the compact row, the standalone host's rows and the card together.
+`crates/gui/farhelm-gui/src/hosts/identity/phase.rs:70-71` already tells the two apart as "Deleting…" and "Delete
+failed". A fix made only in the compact row would leave these two places wrong. The suggested bucket stays `other`,
+because the attention list shows the failure with its reason.

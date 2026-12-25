@@ -57,3 +57,23 @@ if the shipped agent never sends whole-file texts. Confidence: confirmed by sour
 that the shipped agent sends them was not observed here.
 
 Possible cover: none known.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this: two reviewers found the
+same fault again and add four cases for the fix and its tests.
+
+Several files in one call make it far more common. `fit_body`
+(`crates/farhelm-supervisor/src/direct_agent/transcript.rs:206-240`) divides its 32 KiB evenly among the call's parts
+before it looks at any size. With 10 files each version keeps about 1.6 KB, and with 20 about 800 bytes, so ordinary
+small files are cut and miscounted too. Reducing each diff to its changed lines first helps most of these, but a share
+left unused by one small diff still does not go to a larger one.
+
+Parts past the 64th are dropped by `take(MAX_KEPT_LIST)` in the same function, and nothing in the drawer says so.
+R-PS4ZX says a tool event "says how many it left out".
+
+A newly created file is a diff without an old text, so reducing it changes nothing. A new file of 50 KB and 1,200 lines
+reads as about 400 added lines. The sentence planned for cut diffs should appear there as well.
+
+The record contradicts the approval. A request is reduced before it is shown, so the user approves a correct one-line
+change, later opens the finished edit to check it, and sees a different and much larger one. In a mode without approvals
+the wrong record is the only one. Confidence: confirmed from source for the cutting and the parts; that the shipped
+agent sends whole-file texts is still not verified. The code is unchanged on main at `f3cacd97a`, and nothing was run.

@@ -50,3 +50,24 @@ Confidence: confirmed from source; not executed.
 
 Possible cover: none found. The maintainer's decision of 2026-12-24 to correct every message whose advice can't work
 points the same way, but it was made for a list that doesn't include this one.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this: the same function gives
+Replace with advice that cannot be followed at all.
+
+The user opens "Replace with…" for a session whose SSH host is offline, or the host drops while the dialog is open. The
+menu entry is enabled in that state. The host is shown as fixed text, because Replace with keeps the session's host and
+folder. The main button is unavailable, and its hover help and the alert after a press say "Not launched. Choose a
+connected host before launching". There is no host list to choose from. The message does not say that the session's own
+host is the problem or that Clone is the way to another host.
+
+`host_refusal` (`crates/gui/farhelm-gui/src/launcher/request.rs:531-554`) has separate words for Restart with because,
+as its comment says, that mode holds its source's host. Replace with holds the host too (`Field::Host` in
+`crates/gui/farhelm-gui/src/launcher/draft.rs`, R-8885F), but `request.rs:549-551` groups it with New and Clone. The
+session menu blocks only Stop for a host that isn't connected
+(`crates/gui/farhelm-gui/src/session_list/availability.rs:314`), and `open_replace_with` (`launcher/entry.rs:271`) does
+not look at the connection. The held host text does show the state in parentheses, for example "host1 (Unreachable,
+retrying)".
+
+The fix belongs with this item's: give Replace with words for a fixed host, chosen by the host's state in the same way
+as Restart with, and possibly name Clone. Don't copy today's Restart with sentence, which this item reports as wrong for
+hosts that need the user. Suggested bucket: `other`; nothing is lost. Confidence: confirmed from source, not run.

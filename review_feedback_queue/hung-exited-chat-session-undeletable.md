@@ -68,3 +68,26 @@ hangs like this. Not executed.
 Possible cover: R-1P2ZG (`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`) accepts, as a known gap, that such
 sessions stay undeletable from the app. It names recorded agent hosts that no runtime holds, such as another run's. Here
 the session's own runtime holds the host and keeps retrying it, which the rule doesn't name.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds that terminal sessions reach
+the same dead end, by two routes. Both are confirmed from source and were not run.
+
+First, a session that shows as exited. A terminal agent's session keeps its terminal for reading after the agent ended.
+When Farhelm cannot read that terminal for a lasting reason (a saved screen it cannot restore, or a tag it cannot read),
+the row still says exited. `DeleteGuard::for_session` then asks for proof that the agent ended, and
+`still_alive_for_delete` probes the terminal and fails (`crates/farhelm-supervisor/src/service/core.rs:15062`). Delete
+answers "checking whether this session's agent is still running: the terminal host is unavailable", and Restart refuses
+too. A hung terminal process does the same for as long as it hangs.
+
+Second, a session that shows as running and lists no tabs. After a restart of the host's Farhelm, its terminal process
+does not answer, so the new supervisor never connected to it. Stop and Restart refuse. The Delete question says that
+deleting kills the agent, and the user agrees. The request carries the guard "no tabs", the process cannot say whether
+it is a tab, and `untold` refuses (`service/session_hosts.rs:996`, `service/core.rs:15116`). The answer ends with "Check
+the session and try again", which cannot help while the process hangs. Replace creates its new session first and then
+fails to remove this one. If the same session had listed a tab, or if the supervisor had been connected before the
+process hung, Delete would have worked.
+
+The fix in this file serves both routes: ask once more, say that a process of this session does not answer and may be a
+terminal tab, and send the Delete that may end it. R-1P2ZG lists the second route as a known gap and explains why a
+retry cannot help. It does not say that leaving the user without any working action is accepted, and it does not list
+the first route.

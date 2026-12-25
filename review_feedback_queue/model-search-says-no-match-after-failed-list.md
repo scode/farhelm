@@ -53,3 +53,22 @@ the case. It fits best in or after PR 2 of the plan, which changes the same func
 Confidence: confirmed from source; not executed.
 
 Possible cover: none found.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. Following the advice
+does not work either. Typing "opus" in the Model field and pressing Enter does nothing at all: `model_enter`
+(`crates/gui/farhelm-gui/src/launcher/view/model_field.rs`, first branch) returns without a word when the catalog is
+missing and the text is a family word, whether the read is pending or failed. So the message sends the user to a field
+that ignores the word they just typed.
+
+A fix should give the Model field words for this state too, and point to the Retry beside the load error
+(`catalog_error_line`, `crates/gui/farhelm-gui/src/launcher/view.rs:2248` and 2318). To verify, fail the catalog read,
+type `opus` in the Model field and press Enter. Confidence: confirmed from source, not run.
+
+The note beside the Model label says "0 for Claude" in this state, as if Claude had no models, and for a moment while
+the list is still loading (`crates/gui/farhelm-gui/src/launcher/view/model_field.rs:315-334`). Leave the count out until
+a list has been read. A full model ID works in this state, so the words in the Model field could be "The model list
+didn't load. Retry, or enter a full model ID."
+
+R-HX6HR covers waiting before the list arrives and not a failed read. PR 1 of
+`plans/queue/launch-answers-tell-the-truth.md` gives text left in the field an error when the list cannot be read. It
+keeps Enter's behavior and does not mention the count, so check after it lands which part remains.

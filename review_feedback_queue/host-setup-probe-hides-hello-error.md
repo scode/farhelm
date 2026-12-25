@@ -41,3 +41,23 @@ BrokenPipe and ConnectionReset, or have the protocol crate return InvalidData fo
 
 Confidence: confirmed from source for the misclassification; likely for the shell-output example (that a login shell's
 output precedes the probe's bytes on stdout was not run).
+
+The whole-product user-experience review at `a81241ccde7526f6b3020e5624c9e9c6accffef9` adds what this means for a user
+who adds such a host, and two more wrong messages.
+
+Such a host cannot be added at all, however often the user tries, while plain `ssh` to it works in a terminal. The
+dialog also shows Farhelm's own marker as if the host had printed it, for example 'host stderr
+"farhelm-probe-command-started-v1\n"'.
+
+If the text reaches the next check instead, `uname -s` no longer equals `Linux` or `Darwin`, and the user is told that
+Farhelm 'does not support this host operating system' (`crates/farhelm-helm/src/provisioning/backend.rs:3166-3184`),
+which is untrue.
+
+Showing the decoder's error is not enough for a user to act on. When there was output before a valid greeting, say 'The
+host printed text before Farhelm's reply. Make its shell startup files silent for commands run over SSH.' and quote a
+short, escaped beginning of it. Strip Farhelm's own markers from what is shown. PR 5 of
+`plans/queue/host-updates-land-safely.md` leaves advice about login scripts out. Neither the rules nor the website
+mention such output.
+
+This part could be argued to be `high`, since it blocks adding the host and gives nothing to act on. Confidence:
+confirmed from source for the messages; the exit status shown in a real case was derived and not observed.

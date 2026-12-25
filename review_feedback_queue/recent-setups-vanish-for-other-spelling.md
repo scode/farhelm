@@ -54,3 +54,20 @@ Confidence: confirmed from source.
 
 Possible cover: R-WJ053 says no aliases are guessed, but only for legacy rows without a canonical path; these rows have
 one. None known otherwise.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. The setups also
+disappear for a spelling that was never used before, which the fix proposed above does not reach.
+
+A user last launched in `/home/me/src/app`, picked from the folder browser or filled in from the open session. Today
+they type `~/src/app`, or the same path with a trailing slash, into Folder. The form accepts it without a warning, and
+the list beside it has none of the setups used there. No launch and no saved folder has that text, so looking it up
+among recorded spellings finds nothing either.
+
+The launcher already knows the answer. Its folder check asks the host and keeps the resolved path of a usable folder
+(`FolderCheck` and `current_folder_check`, crates/gui/farhelm-gui/src/launcher/view/folder_check.rs:97-99 and 196). The
+checkout code compares by it (crates/gui/farhelm-gui/src/launcher/view/checkout.rs:881). `canonical_destination`
+(crates/gui/farhelm-gui/src/launcher/recents.rs:94) does not.
+
+A fix that covers both cases would use the folder check's resolved path when there is one, and the recorded spellings
+until it arrives. Confidence: confirmed from source, not run. The bucket stays `other`; typing `recent:` still finds the
+setups.

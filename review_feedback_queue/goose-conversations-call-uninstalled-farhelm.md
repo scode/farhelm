@@ -56,3 +56,33 @@ if it isn't, a manual resume there fails the same way with Farhelm installed.
 
 Possible cover: the related-case paragraph in `uninstall-leaves-grok-and-antigravity-hooks.md`, while that file is
 queued.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds that the same failure can be
+expected on remote hosts while Farhelm is still installed, and that the documentation says the opposite.
+
+Remote setup installs the program at `~/.local/lib/farhelm/farhelm`, and the review found no step that links it into a
+folder on the `PATH`. A user who starts Goose through Farhelm on an SSH host, later logs in there and resumes the
+conversation with Goose's own command therefore runs the saved command without a `farhelm` to find. This repeats on
+every resume of that conversation.
+
+The user who looks up the unknown extension is misled.
+`website/src/content/docs/docs/how-it-works/agent-hook-injection.md`, "How each agent is wired up", lists Goose among
+the agents that receive the tracking extension "through launch arguments for that run only", and names Codex as "the one
+small exception". `website/src/content/docs/docs/agents/goose.md` does not mention that the extension is saved with the
+conversation, although R-4XC14 says so.
+
+Fix, beside the one above: correct both pages as part of the behavior change. A command that ends quietly when `farhelm`
+is missing would help remote hosts as well as uninstalled ones, for conversations started from then on.
+
+Confidence: confirmed from source for the saved command and for the documentation. The missing link rests on a source
+search. Still not confirmed: what Goose shows, and whether it still opens the conversation. The installed Goose program
+contains the text "Failed to start extension", which suggests a visible warning.
+
+A default Mac meets this too. The saved command falls back to `farhelm` on `PATH`
+(`crates/farhelm-supervisor/src/agent_kind/goose.rs:161-162`), and the installer puts the command in `~/.local/bin`,
+which is not on a default Mac's `PATH`.
+
+One reviewer read Goose's source and reported that a resumed conversation loads its saved extensions and collects
+failures instead of stopping (`goose-cli/src/session/builder.rs`), and that Goose issue 12266 quotes
+`Failed to start extension ... continuing without it`. If that holds, the conversation opens and only a warning appears.
+This was not checked again.

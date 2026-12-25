@@ -45,3 +45,18 @@ Confidence: confirmed by source reading, not executed.
 Possible cover: R-N67K8 says 'trailing punctuation' is excluded from paths without limiting it to ASCII, so the path
 half contradicts it on a plain reading. R-S42ZX folds look-alike punctuation, but only for judging a hyperlink's label.
 Nothing accepts the behavior for printed addresses.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. Typographic punctuation
+in English and other European text has the same effect. An address printed inside curly quotes (U+201C and U+201D, or
+U+2018 and U+2019) opens with the closing quote attached, and one followed directly by the ellipsis character (U+2026)
+takes that along. Printed file paths in the same positions silently stop being links. The cause is the same: the `URLS`
+pattern (`crates/gui/farhelm-grid-model/src/links.rs:21-27`) and the path sets `DELIMITERS` and `SENTENCE_END`
+(`paths.rs:66-68`) know only the ASCII marks.
+
+The decided fix lists ideographic and full-width stops, commas and closing brackets. PR 1 of
+`plans/queue/terminal-links-open-whole.md` builds that list without curly quotes or the ellipsis.
+`full-width-opening-bracket-breaks-path-link.md` mentions the opening curly quotes in passing, for file paths only. So
+add typographic quotes and a trailing ellipsis to the same sets and tests. The scanner that judges hyperlink text
+(`link_claims/scan.rs`) already ends an address at non-ASCII quotes and brackets and may be reusable. An apostrophe
+written as U+2019 inside a file name is legal, so end a path there only at the end of the token. Confidence: confirmed
+from source, not executed.

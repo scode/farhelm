@@ -59,3 +59,31 @@ mode sequences a supported agent writes at startup. The scrollback half needs on
 
 Possible cover: R-D30DP's 'no terminal input arrived' can be read literally to include motion reports. The doc comment
 on mouse_report says the scroll and selection part follows the old app's mouseMessage, for reports in general.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds the wheel and mouse clicks as
+routes to the same withheld Enter. They do not need mode 1003.
+
+`AttachedTerminal::wheel` (`crates/gui/farhelm-gui/src/terminal/attached.rs:1480-1526`) sends the wheel through
+`send_user` whenever `wheel_goes_to_program` (`crates/gui/farhelm-input-mapping/src/pointer.rs:232-234`) is true. That
+is the case in any mouse reporting mode, and also on the alternate screen without mouse reporting. `mouse_report`
+(`attached.rs:3928-3963`) does the same for presses, releases and drags in the modes that report them. Each one raises
+`user_inputs` (`attached.rs:1436`), and `upload_input` adds Enter only if that count has not changed since Send
+(`attached.rs:1885`).
+
+For the user this means: they dictate a prompt to a full-screen agent, press Send, and scroll the agent's conversation
+while the recording uploads to a remote host. The prompt is pasted and stays unsent, although they typed nothing.
+Earlier dictations were sent by themselves, so they may wait for an agent that has received nothing. The queued
+`withheld-dictation-send-unexplained.md` is about the missing message; this item is about withholding Enter for no
+reason.
+
+Fix: leave wheel reports out of the count, as R-KAMR0 already does for the blocked mark. Two cases can reasonably still
+count. A wheel turn on the alternate screen without mouse reporting reaches the program as arrow keys, which can change
+what is in its prompt. A click can move the agent's cursor or choice.
+
+The triage outcome recorded for this item covers only motion with no button held ("Send buttonless motion without the
+typing side effects"), so the wheel needs its own decision or a widened one.
+
+Confidence: the call chain is confirmed from source and nothing was run. That a supported agent turns on mouse reporting
+or the alternate screen is unverified here. The bucket stays `other`, since the text is visible in the prompt and one
+Enter sends it. Possible cover: R-D30DP skips Enter when "any terminal input arrives", without a reason that fits
+scrolling.

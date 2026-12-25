@@ -44,3 +44,19 @@ Reviewer's suggested bucket: other (confusing, self-healing, nothing lost).
 Confidence: confirmed from source; not observed running.
 
 Possible cover: none in the spec; the module NOTE states the behavior.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds that the greyed buttons
+mislead in more cases than a row that the filter hides. Their help says "Wait for the current action on this session to
+finish." (`crates/gui/farhelm-gui/src/session_list/availability.rs:138`), while nothing is running and only an answer
+frees them.
+
+The other cases are these. The row is listed but scrolled out of view, so drawing the question in the header only "while
+its row is not listed" would miss it. A bulk Replace can leave several rows with questions at once
+(`crates/gui/farhelm-gui/src/session_list/replace.rs`). The recovery card's own Replace question holds the toolbar in
+the same way (`refused` in `crates/gui/farhelm-gui/src/session_list/menu.rs:825-829`); there the question is in view,
+and only the words are wrong.
+
+So the two halves of the recorded outcome are better done together: draw a row's question in the header or card whenever
+that session is open, whatever the list shows, and give an open question its own reason, such as "Answer the question on
+this session first". R-DEXZZ specifies that the actions are refused, not these words. Confidence: confirmed from source.
+Suggested bucket: `other`.

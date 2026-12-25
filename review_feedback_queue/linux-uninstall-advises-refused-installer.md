@@ -41,3 +41,17 @@ unverified as above.
 
 Possible cover: R-VM2M8 accepts that 'the current installer cannot supply that upgrade on Linux'; that is about releases
 without uninstall, not about this advice.
+
+The whole-product user-experience review at `a81241ccde7526f6b3020e5624c9e9c6accffef9` adds this. An ordinary way to
+reach the Linux advice is a machine that the Farhelm app set up as a host. Farhelm puts its program at
+`~/.local/lib/farhelm/farhelm` there and on the `PATH` of its sessions, but writes no installer record, so
+`farhelm uninstall` typed in a session's terminal always ends in the missing record refusal
+(`crates/farhelm/src/uninstall/ownership.rs:190-195`). This needs no old installer-made Linux installation, so the route
+is wider than the limit described above.
+
+A remote Mac has the same gap with another message. `inspect_app` (`crates/farhelm/src/uninstall/app.rs:155-162`) says
+that the program is not installed in Farhelm.app and to run `~/.local/bin/farhelm uninstall`. On a Mac that is only a
+host, that command need not exist. The planned change covers Linux only.
+
+Fix: when the running program is in the folder that host setup uses, on either system, say that this Farhelm was set up
+from the Farhelm app and is removed with Uninstall in that host's menu. Confirmed from source; nothing was run.

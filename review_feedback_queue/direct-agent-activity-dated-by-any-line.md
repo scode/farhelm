@@ -96,3 +96,26 @@ To verify the idle half, feed a ready core with no turn a `set_config_option` re
 Fix for both halves: date activity only from output in a turn or a question being asked, and keep the saved time for
 lines at or before `replay_end`. The five reviewers who recorded this all suggested `other`. The code dates from the
 first ACP commit (e527fe255).
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds a third route: restarting an
+ended session. It rests on reading the source; nothing was run.
+
+After a machine restart, a user marks ten ended sessions of a directly integrated agent, all of them already read, and
+picks Restart. Each comes back idle with the unread mark and an age of moments ago, although no agent has done anything.
+The user opens them one by one looking for what is new and finds the old conversations. The true last-active time is
+lost as well.
+
+A new run starts with an activity time of 0 (`crates/farhelm-supervisor/src/direct_agent/runtime.rs:734`).
+`Core::on_stdout_line` dates every line the agent writes (:1104-1112), so the agent's reply to the first startup message
+moves the time to now. The supervisor's pass over direct agents then publishes it
+(`crates/farhelm-supervisor/src/service/ticker.rs:1218-1238`), since it is more than a minute newer than the old time. A
+session that the user is not viewing has nothing to mark it as seen.
+
+The planned fix for this item would not close this route. The plan `status-follows-the-agent.md`, PR 4, lets a live line
+date activity "when the agent was starting", and its proposed text for R-R1Z4Y says the same. Lines from the startup
+exchange, and any history the agent replays then, should be left out, while a prompt that starts work right away should
+still count.
+
+R-4WQD3 defines last active as when the agent was last seen working or started waiting, and R-MENA7 says that the first
+reading of a terminal agent's run never dates activity. The suggested bucket stays `other`: it is a false sign that
+costs some clicks, though on every restarted session of such an agent. Confidence: confirmed from source.

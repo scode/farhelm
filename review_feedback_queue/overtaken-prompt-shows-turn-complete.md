@@ -68,3 +68,17 @@ in between and sounds no cue; neither speaks of this row.
 so no test has an empty turn overtaken by a prompt. The model can't tell this from a real empty end followed by a queued
 prompt, so the supervisor has to mark the overtaken turn. The alternative is to state in R-P2FZ3 that the row is wanted
 there. How long Antigravity takes before its first update, and so how often two quick sends show this, is unknown.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds a second form of this, for an
+overtaken prompt whose work had already begun. The user sends a request, and a few seconds later a second one that adds
+to it. The work done so far is then headed `Worked for 12s`, exactly as after a finished answer, although no answer to
+the first request is there and none may come under it. With a command still going on, the row also says `1 unfinished`.
+
+The cause is the same: `send_prompt` ends the open turn as an ordinary end
+(`crates/farhelm-supervisor/src/direct_agent/acp.rs:3409-3412`), and the app isn't told that a newer prompt took over.
+`work()` (`crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs:301-326`) gives the turn's only group the finished
+turn's time, which replaces its counts, and `label` (89-92) words it `Worked for`.
+
+Leaving out the `Turn complete` line when a prompt follows does not change this heading. Fix: when a prompt directly
+follows a turn that has work and no reply, keep the counts on the heading, or let the host say that the turn was
+overtaken. Confidence: confirmed from source. The code is unchanged on main at `f3cacd97a`, and nothing was run.

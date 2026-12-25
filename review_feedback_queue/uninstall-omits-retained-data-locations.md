@@ -35,3 +35,20 @@ Reviewer's suggested bucket: other (information only; nothing is lost). Confiden
 
 Possible cover: `docs/install_uninstall.md` says 'The output names the known retained state location', which the preview
 meets for one directory.
+
+The whole-product user-experience review at `a81241ccde7526f6b3020e5624c9e9c6accffef9` adds this. The public website
+repeats the error and depends on the missing output. `website/src/content/docs/docs/get-started/uninstall.md` says that
+the data folder is `$XDG_STATE_HOME/farhelm` if that variable is set, and its section on deleting saved data says to
+remove `$XDG_STATE_HOME/farhelm` instead. For someone who exports the variable in a shell profile and opens the app from
+Finder or the Dock, the data is in `~/.local/state/farhelm`, because the app does not see the shell's variable
+(`runtime_state_dirs`, `crates/farhelm/src/uninstall.rs:443-457`). Following the page to erase saved credentials deletes
+the wrong folder, or nothing, and leaves the credentials.
+
+Both that page (`The command prints its path when it finishes`) and
+`website/src/content/docs/docs/using/update-and-uninstall.md:96-98` (`prints those folder paths when it finishes`)
+promise something that the command does not do today. The second page also counts cached repository checkouts among
+those paths, and those are named nowhere in the output.
+
+Fix, beside the program change: once the final message names each kept folder, make both pages say to look at that
+output, and correct the paragraph about `XDG_STATE_HOME`. Until then the pages should name both possible folders.
+Confirmed from source and from the pages; nothing was run.

@@ -51,3 +51,17 @@ ReplyBlocks so the table scan agrees.
 Confidence: confirmed from source, not executed.
 
 Possible cover: none known.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this: three reviewers met the
+two cases above again, the one-line fence and the document wrapped in a longer fence, and one of them found a third form
+that the fix described here would leave. Markdown also allows a code block to be fenced with three or more tildes, which
+is another usual way to wrap text that itself contains backtick fences.
+
+`ReplyBlocks::read` (`crates/gui/farhelm-gui/src/direct_agent/transcript.rs:2966-2994`) knows only backticks. The tilde
+lines are shown as written, and everything between them is read as Markdown: a shell comment such as `# install` is
+drawn as a heading without its hash, stars and backticks disappear, and a copy has the same losses. Backtick fences
+inside such a block are not drawn at all. The same code is on main at `f3cacd97a`.
+
+Fix: remember the opening fence's character as well as its length, and close only on a run of the same character. The
+change belongs in the same function. Confidence: confirmed from source; how often the shipped agent uses tildes is not
+known. Nothing was run.

@@ -78,3 +78,20 @@ incarnation (`crates/farhelm-helm/src/manager.rs:7449-7454`), and a Completed ru
 (`R-Y1A56`); Update does not. The sign-in fixture changes the fake host's build at the restart step
 (`crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs:379`), so no test keeps the old build. The failure
 message should name both versions and say that another supervisor is answering.
+
+The whole-product user-experience review at `a81241ccde7526f6b3020e5624c9e9c6accffef9` adds the case where the new
+release speaks another protocol, which this file mentions only to say that it does not repeat.
+
+In that case every step passes until 'Connect to the supervisor'. That step fails with 'the helm refused the supervisor
+this run installed: ...' and advice to update Farhelm on the host (`attach_refusal`,
+`crates/farhelm-helm/src/provisioning/service.rs:483-502`). The supervisor that answered is the old one that was started
+by hand, and the update has just installed the new version. Re-run fails in the same way each time. Nothing says that an
+older supervisor is still running or that stopping it is what helps, so the host cannot be updated from the app.
+
+The user can get here by following Farhelm's own advice: after a reboot the host's row says to start the supervisor on
+the host by hand (`crates/farhelm-helm/src/manager.rs`, about 7676).
+
+The check planned in PR 6 of `plans/queue/host-updates-land-safely.md` runs after a successful connection, so it does
+not reach this case. A fix: when the refused peer's version is older than the one just installed, use the same sentence
+there, which says that another Farhelm supervisor is still running on the host and to stop it. Confidence: confirmed
+from source; not executed.

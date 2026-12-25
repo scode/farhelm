@@ -37,3 +37,7 @@ a session.
 Confidence: confirmed from source; not executed.
 
 Possible cover: none found.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. The New row's hover help
+calls the value a "title" (`NEW_ROW_HELP`, `crates/gui/farhelm-gui/src/session_list/quick_switcher.rs:161`), where the
+row itself and the New form call it a name. The same edit can align it. Confidence: confirmed from source, not run.
