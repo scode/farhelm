@@ -14,7 +14,7 @@ use farhelm_proto::ui_channel::{Availability, Collection, CollectionChanges, Hos
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::json;
 
-use super::delete::{self, MANAGED_CHECKOUT};
+use super::delete;
 use super::delete_notice::{Shown, TEXT_ID};
 use super::environment_delete::{Lane, command, lane};
 use super::environment_tests::{
@@ -22,26 +22,46 @@ use super::environment_tests::{
 };
 use super::host_rail::tests::hover_help;
 use super::menu_tests::{any_layer, drawn, ended, label_of};
-use super::tests::{choose_delete, collections, painted_frame as texts, session};
+use super::tests::{
+    choose_delete, collections, painted_frame as texts, session, texts_within, within,
+};
 use crate::actions::{DELETE_SESSION_CHORD, DELETE_SESSION_SHORTCUT_NAME};
+use crate::host_text::tests::painted_words;
 use crate::operations::{HelmMarker, OpKey, Work};
 use crate::session as ui_session;
-use crate::test_support::{self, focused_id, meta};
+use crate::test_support::{self, focused_id, frame, meta};
 
 // ---- Fixtures ------------------------------------------------------------------------------------------------------
 
-/// The session lane's question line for a sandbox: its consequence, then the environment's name.
+/// The session lane's consequence for a sandbox, word for word.
 const SANDBOX_SESSION_LINE: &str = "Delete this session and its checkout? Running processes will stop and terminal \
                                     tabs will close (if another session uses the same checkout, the files stay). If \
                                     this is the last session in the sandbox, the entire sandbox, its files, and its \
-                                    snapshots will be permanently deleted. sandbox: owned-environment";
+                                    snapshots will be permanently deleted.";
 
-/// The whole lane's question line for a sandbox: its warning, then the environment's name.
+/// The session lane's consequence for a container, word for word.
+const CONTAINER_SESSION_LINE: &str = "Delete this session and its checkout? Running processes will stop and terminal \
+                                      tabs will close (if another session uses the same checkout, the files stay). \
+                                      If this is the last session in the container, the entire container and its \
+                                      files will be permanently deleted.";
+
+/// The whole lane's warning for a sandbox, word for word.
 const SANDBOX_WHOLE_LINE: &str = "Farhelm can't reach this sandbox to delete just this session, so deleting now will \
                                   permanently remove the entire sandbox — all sessions (including any started while \
                                   disconnected), processes, files, unpushed changes, and snapshots. Resume or update \
-                                  the sandbox first if you only want to delete this session. sandbox: \
-                                  owned-environment";
+                                  the sandbox first if you only want to delete this session.";
+
+/// The whole lane's warning for a container, word for word.
+const CONTAINER_WHOLE_LINE: &str = "Farhelm can't reach this container to delete just this session, so deleting now \
+                                    will permanently remove the entire container — all sessions (including any \
+                                    started while disconnected), processes, files, and unpushed changes. Resume or \
+                                    update the container first if you only want to delete this session.";
+
+/// The line under the consequence for the session titled "a": the environment's name, then the title.
+const SANDBOX_NAMES: &str = "Sandbox owned-environment, session \"a\"";
+
+/// [`SANDBOX_NAMES`] for a container.
+const CONTAINER_NAMES: &str = "Container owned-environment, session \"a\"";
 
 /// The session lane's help, and its answer's, for a sandbox.
 const SANDBOX_SESSION_HELP: &str =
@@ -80,6 +100,35 @@ fn one_delete(fake: &mut FakeHelm, path: &str) -> u64 {
         "exactly one Delete"
     );
     sent[0].0
+}
+
+/// The open question's lines, top to bottom, without its answers' labels, checked to be the same on screen and for a
+/// screen reader: the warning is what the user agrees to, so it must reach both (R-R6TZG). Reading them all also shows
+/// that the question says nothing else.
+fn asked_lines(cx: &mut VisualTestContext) -> Vec<String> {
+    let nodes = frame(cx);
+    let answers: Vec<String> = texts_within(&nodes, "prompt-cancel")
+        .into_iter()
+        .chain(texts_within(&nodes, "prompt-confirm"))
+        .map(|painted| painted_words(&painted.text))
+        .collect();
+    let painted: Vec<String> = texts_within(&nodes, "prompt")
+        .into_iter()
+        .map(|painted| painted_words(&painted.text))
+        .filter(|words| !answers.contains(words))
+        .collect();
+    let spoken: Vec<String> = within(&nodes, "prompt")
+        .into_iter()
+        .filter(|node| node.role == Some(gpui::Role::Label))
+        .filter_map(|node| test_support::spoken(node).map(str::to_owned))
+        .collect();
+    // Asked over the window, a question draws its title first, which is the dialog's own name rather than a label.
+    let lines = match painted.split_first() {
+        Some((title, lines)) if title == "Delete session" => lines.to_vec(),
+        _ => painted,
+    };
+    assert_eq!(spoken, lines, "a screen reader gets the lines on screen");
+    lines
 }
 
 /// The work in flight on session `key`'s own key.
@@ -189,10 +238,7 @@ fn a_connected_session_delete_keeps_the_failed_run_only(cx: &mut TestAppContext)
     let (mut fake, cx) = open(cx, &[(session("a").failed_direct(&run), 0)], true, &host);
     deletes(&mut fake);
     choose_delete(cx, "session-menu-a");
-    assert_eq!(
-        label_of(cx, "session-delete-consequence-a").as_deref(),
-        Some(SANDBOX_SESSION_LINE)
-    );
+    assert_eq!(asked_lines(cx), [SANDBOX_SESSION_LINE, SANDBOX_NAMES]);
     assert!(deletes(&mut fake).is_empty());
     test_support::click(cx, "prompt-confirm");
     test_support::settle(cx);
@@ -206,12 +252,12 @@ fn a_connected_session_delete_keeps_the_failed_run_only(cx: &mut TestAppContext)
 /// session confirmations on and nothing alive, an ordinary session is deleted unasked, but R-KZ5JW never skips an
 /// environment Delete, since one outcome destroys the sandbox; and the count of sessions that stay is the sandbox's
 /// own, which this window cannot derive from its list. Specified, skip on, a ended with no tabs and b beside it on a
-/// connected sandbox: a's menu says Delete's lane help; Delete asks, with the session lane's consequence and the
-/// sandbox's name, the quoted title, no managed-checkout line, and "Delete session" helped by the lane's help; nothing
-/// is sent before the answer; the answer sends exactly `?delete_environment_session=true`, held on a's key as
-/// environment Delete work; its success with a count of 2 shows "The sandbox stays: 2 other sessions are in it" in the
-/// band and counts as this window's Delete; once the hosts read no longer lists the sandbox, the band is gone. The
-/// open row advertises the shortcut because both commands need the same consent even with Skip confirmations on.
+/// connected sandbox: a's menu says Delete's lane help; Delete asks, with the session lane's consequence, then the
+/// sandbox's name and the quoted title on one line, no managed-checkout line, and "Delete session" helped by the lane's
+/// help; nothing is sent before the answer; the answer sends exactly `?delete_environment_session=true`, held on a's
+/// key as environment Delete work; its success with a count of 2 shows "The sandbox stays: 2 other sessions are in it"
+/// in the band and counts as this window's Delete; once the hosts read no longer lists the sandbox, the band is gone.
+/// The open row advertises the shortcut because both commands need the same consent even with Skip confirmations on.
 #[gpui::test]
 fn a_connected_sandboxs_delete_asks_its_farhelm_and_says_what_stays(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
@@ -233,17 +279,11 @@ fn a_connected_sandboxs_delete_asks_its_farhelm_and_says_what_stays(cx: &mut Tes
         drawn(cx, "prompt"),
         "asked, though skipped and nothing alive"
     );
-    assert_eq!(
-        label_of(cx, "session-delete-consequence-a").as_deref(),
-        Some(SANDBOX_SESSION_LINE)
-    );
+    assert_eq!(asked_lines(cx), [SANDBOX_SESSION_LINE, SANDBOX_NAMES]);
     assert_eq!(
         label_of(cx, "session-delete-title-a").as_deref(),
-        Some("\"a\"")
-    );
-    assert!(
-        !texts(cx).iter().any(|text| text == MANAGED_CHECKOUT),
-        "no managed-checkout line"
+        Some(SANDBOX_NAMES),
+        "a screen reader gets the same name and title"
     );
     assert_eq!(
         label_of(cx, "prompt-confirm").as_deref(),
@@ -274,25 +314,17 @@ fn a_connected_sandboxs_delete_asks_its_farhelm_and_says_what_stays(cx: &mut Tes
 /// The old e2e "a connected container's Delete asks its Farhelm and reports the container that stays" and "a sandbox
 /// destroyed elsewhere retires its stays count but keeps the checkout notice": the count is true only until the
 /// environment goes, but a checkout notice the same reply carried must never be silent, and a failed hosts read says
-/// nothing about whether it went. Specified, on a connected container: the question's line is the container's ("...
-/// in its container, the container goes too, with every process and file in it. This cannot be undone. container:
-/// owned-environment", no snapshots); a success with a count of 1 and a notice shows "The container stays: 1 other
-/// session is in it. <notice>"; a failed hosts read leaves it; the container pushed as being deleted leaves the notice
-/// alone.
+/// nothing about whether it went. Specified, on a connected container: the question's consequence is the container's
+/// (it names no snapshots, which only a sandbox has) and the next line names the container; a success with a count of 1
+/// and a notice shows "The container stays: 1 other session is in it. <notice>"; a failed hosts read leaves it; the
+/// container pushed as being deleted leaves the notice alone.
 #[gpui::test]
 fn a_containers_count_retires_when_it_is_deleted_and_its_notice_stays(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Container, connected());
     let (mut fake, cx) = open(cx, &[(session("a"), 0), (session("b"), 0)], false, &host);
     deletes(&mut fake);
     choose_delete(cx, "session-menu-a");
-    assert_eq!(
-        label_of(cx, "session-delete-consequence-a").as_deref(),
-        Some(
-            "Delete this session and its checkout? Running processes will stop and terminal tabs will close (if \
-             another session uses the same checkout, the files stay). If this is the last session in the container, \
-             the entire container and its files will be permanently deleted. container: owned-environment"
-        )
-    );
+    assert_eq!(asked_lines(cx), [CONTAINER_SESSION_LINE, CONTAINER_NAMES]);
     test_support::click(cx, "prompt-confirm");
     let id = one_delete(&mut fake, "/api/sessions/a?delete_environment_session=true");
     let notice = "Farhelm left this session's checkout in place.";
@@ -338,10 +370,7 @@ fn a_suspended_sandboxs_delete_is_the_warned_whole_sandbox_delete(cx: &mut TestA
         ))
     );
     test_support::click(cx, "session-header-delete");
-    assert_eq!(
-        label_of(cx, "session-delete-consequence-a").as_deref(),
-        Some(SANDBOX_WHOLE_LINE)
-    );
+    assert_eq!(asked_lines(cx), [SANDBOX_WHOLE_LINE, SANDBOX_NAMES]);
     assert_eq!(
         label_of(cx, "prompt-confirm").as_deref(),
         Some("Delete session and sandbox")
@@ -382,15 +411,7 @@ fn a_paused_containers_row_asks_the_whole_container_delete(cx: &mut TestAppConte
     );
     test_support::click(cx, "session-menu-delete");
     test_support::settle(cx);
-    assert_eq!(
-        label_of(cx, "session-delete-consequence-a").as_deref(),
-        Some(
-            "Farhelm can't reach this container to delete just this session, so deleting now will permanently remove \
-             the entire container — all sessions (including any started while disconnected), processes, files, and \
-             unpushed changes. Resume or update the container first if you only want to delete this session. \
-             container: owned-environment"
-        )
-    );
+    assert_eq!(asked_lines(cx), [CONTAINER_WHOLE_LINE, CONTAINER_NAMES]);
     assert_eq!(
         label_of(cx, "prompt-confirm").as_deref(),
         Some("Delete session and container")
@@ -453,10 +474,7 @@ fn the_header_and_the_shortcut_always_ask_an_environment_delete(cx: &mut TestApp
         ))
     );
     test_support::click(cx, "session-header-delete");
-    assert_eq!(
-        label_of(cx, "session-delete-consequence-a").as_deref(),
-        Some(SANDBOX_SESSION_LINE)
-    );
+    assert_eq!(asked_lines(cx), [SANDBOX_SESSION_LINE, SANDBOX_NAMES]);
     test_support::click(cx, "prompt-cancel");
     assert!(
         !any_layer(cx),
@@ -464,12 +482,140 @@ fn the_header_and_the_shortcut_always_ask_an_environment_delete(cx: &mut TestApp
     );
     test_support::keys(cx, DELETE_SESSION_CHORD);
     assert_eq!(
-        label_of(cx, "session-delete-consequence-a").as_deref(),
-        Some(SANDBOX_SESSION_LINE),
+        asked_lines(cx),
+        [SANDBOX_SESSION_LINE, SANDBOX_NAMES],
         "the shortcut asks the same question"
     );
     test_support::click(cx, "prompt-cancel");
     assert_eq!(deletes(&mut fake), [], "nothing was sent");
+}
+
+/// A long title must not hide what the answer destroys. The warning once shared its line with the environment's name,
+/// and the prompt lets a line that names a host value shrink, so a title of a few hundred characters cut "the entire
+/// sandbox … will be permanently deleted" out of sight above a focused Delete button. An agent can set the title, and
+/// an answer covers only what the question said (R-MSEN9). Specified, for a sandbox and a container, connected (the
+/// Delete of one session) and suspended (the Delete of the whole environment), with a title of 20,000 characters in the
+/// smallest window: the lane's warning is painted whole; the question, Cancel and the deleting answer lie inside the
+/// window; the line under the warning starts with the environment's name, in view, and is clipped inside the question
+/// (R-66F7N); from the focused answer, End brings that line's last character into view and Home its first, with focus
+/// staying on the answer and nothing sent.
+/// Whether the warning fits depends on where it wraps, so this runs on the real text system (R-VE9DD).
+#[test]
+fn a_huge_title_leaves_an_environment_deletes_warning_and_answers_whole() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let title = "x".repeat(20_000);
+        for (provider, state, warning, names, starts_on) in [
+            (
+                Provider::Sandbox,
+                connected(),
+                SANDBOX_SESSION_LINE,
+                "Sandbox owned-environment, session \"xx",
+                "prompt-confirm",
+            ),
+            (
+                Provider::Sandbox,
+                suspended_at(0),
+                SANDBOX_WHOLE_LINE,
+                "Sandbox owned-environment, session \"xx",
+                "prompt-cancel",
+            ),
+            (
+                Provider::Container,
+                connected(),
+                CONTAINER_SESSION_LINE,
+                "Container owned-environment, session \"xx",
+                "prompt-confirm",
+            ),
+            (
+                Provider::Container,
+                suspended_at(0),
+                CONTAINER_WHOLE_LINE,
+                "Container owned-environment, session \"xx",
+                "prompt-cancel",
+            ),
+        ] {
+            let host = environment_host(provider, state);
+            let (mut fake, cx) = open(cx, &[(session("a").title(&title), 0)], false, &host);
+            cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+            test_support::settle(cx);
+            deletes(&mut fake);
+            // By keys, since the menu is taller than this window's rows leave room for and this is about the question.
+            test_support::click(cx, "session-menu-a");
+            test_support::keys(cx, "up");
+            assert_eq!(
+                focused_id(cx).as_deref(),
+                Some("session-menu-delete"),
+                "the premise: Up from the first command reaches Delete"
+            );
+            test_support::keys(cx, "enter");
+            assert_eq!(
+                focused_id(cx).as_deref(),
+                Some(starts_on),
+                "the premise: the question is open, on its starting answer"
+            );
+
+            let shown = gpui::Bounds::new(
+                gpui::point(gpui::px(0.), gpui::px(0.)),
+                cx.update(|window, _| window.viewport_size()),
+            );
+            for drawn in ["prompt", "prompt-cancel", "prompt-confirm"] {
+                let at = test_support::bounds(cx, drawn);
+                assert!(
+                    at.is_contained_within(&shown),
+                    "{drawn} lies inside the window: {at:?}"
+                );
+            }
+            let lines = texts_within(&frame(cx), "prompt");
+            assert_eq!(painted_words(&lines[0].text), warning);
+            assert!(
+                frame(cx)
+                    .iter()
+                    .any(|node| test_support::spoken(node) == Some(warning)),
+                "a screen reader gets the warning"
+            );
+            assert_eq!(
+                lines[0].visible_bounds, lines[0].bounds,
+                "the warning is painted whole"
+            );
+
+            // The line of host values: its painted box, and the part of it in view.
+            let named = |cx: &mut VisualTestContext| {
+                let line = texts_within(&frame(cx), "prompt").swap_remove(1);
+                let words = painted_words(&line.text);
+                assert!(words.starts_with(names), "{:?}", words.get(..60));
+                assert!(words.ends_with("xx\""));
+                (line.bounds, line.visible_bounds)
+            };
+            let question = test_support::bounds(cx, "prompt");
+            let (whole, visible) = named(cx);
+            assert!(
+                whole.size.height > shown.size.height,
+                "the premise: the title is taller than the window"
+            );
+            assert!(
+                visible.is_contained_within(&question),
+                "the title is clipped inside the question: {visible:?} in {question:?}"
+            );
+            // A line of this text is about 19 pixels high: at least the one that starts with the name shows.
+            assert!(
+                visible.top() == whole.top() && visible.size.height > gpui::px(18.),
+                "the name's line is in view: {visible:?} of {whole:?}"
+            );
+            test_support::keys(cx, "end");
+            let (whole, visible) = named(cx);
+            // Less than a pixel may be lost to rounding, thousands of pixels down.
+            assert!(
+                whole.bottom() - visible.bottom() < gpui::px(1.),
+                "End shows the last line: {visible:?} of {whole:?}"
+            );
+            assert!(visible.size.height > gpui::px(18.));
+            test_support::keys(cx, "home");
+            let (whole, visible) = named(cx);
+            assert_eq!(visible.top(), whole.top(), "Home shows the first line");
+            assert_eq!(focused_id(cx).as_deref(), Some(starts_on));
+            assert_eq!(deletes(&mut fake), [], "nothing is sent before the answer");
+        }
+    });
 }
 
 // ---- "Unasked" ------------------------------------------------------------------------------------------------------
@@ -504,10 +650,7 @@ fn a_rows_unasked_delete_offers_the_whole_sandbox_delete(cx: &mut TestAppContext
     deletes(&mut fake);
     choose_delete(cx, "session-menu-a");
     reply_unasked(&mut fake, cx);
-    assert_eq!(
-        label_of(cx, "session-delete-consequence-a").as_deref(),
-        Some(SANDBOX_WHOLE_LINE)
-    );
+    assert_eq!(asked_lines(cx), [SANDBOX_WHOLE_LINE, SANDBOX_NAMES]);
     assert_eq!(
         label_of(cx, "prompt-confirm").as_deref(),
         Some("Delete session and sandbox")
@@ -533,8 +676,8 @@ fn a_rows_unasked_delete_offers_the_whole_sandbox_delete(cx: &mut TestAppContext
         "a double-click's second click sends no whole-sandbox Delete"
     );
     assert_eq!(
-        label_of(cx, "session-delete-consequence-a").as_deref(),
-        Some(SANDBOX_WHOLE_LINE),
+        asked_lines(cx),
+        [SANDBOX_WHOLE_LINE, SANDBOX_NAMES],
         "and leaves the question up to be read"
     );
     test_support::click(cx, "prompt-confirm");
@@ -560,10 +703,7 @@ fn the_headers_unasked_delete_reopens_as_the_whole_sandbox_delete(cx: &mut TestA
     );
     test_support::click(cx, "session-header-delete");
     reply_unasked(&mut fake, cx);
-    assert_eq!(
-        label_of(cx, "session-delete-consequence-a").as_deref(),
-        Some(SANDBOX_WHOLE_LINE)
-    );
+    assert_eq!(asked_lines(cx), [SANDBOX_WHOLE_LINE, SANDBOX_NAMES]);
     test_support::keys(cx, "enter");
     test_support::settle(cx);
     assert!(!any_layer(cx), "Enter dismisses the question");

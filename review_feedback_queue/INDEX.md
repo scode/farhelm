@@ -135,10 +135,6 @@ consequences.
   is deleted elsewhere, during dictation, up to ten minutes of unsent speech is discarded with no message
   (`voice/controller.rs:521`; `R-2P4J5` discards it on losing the target).
 
-- [`long-title-hides-sandbox-delete-warning.md`](long-title-hides-sandbox-delete-warning.md) — A long session title
-  squeezes the sandbox or container Delete warning to a line or two, hiding that the whole environment and its files go
-  (`prompt.rs:1136`; `R-66F7N`; heights estimated).
-
 - [`just-opened-tab-closed-uncounted.md`](just-opened-tab-closed-uncounted.md) — `DeleteGuard::for_session`
   (`farhelm-proto/src/lib.rs:3519`) and `stop::guard` protect open tabs only when the row listed none, so a second tab
   not listed yet is closed uncounted (`R-7KJS4` accepts nearly this).
@@ -475,10 +471,6 @@ consequences.
 - [`choosing-waiting-request-sends-focus-to-terminal.md`](choosing-waiting-request-sends-focus-to-terminal.md) —
   Pressing Enter on a waiting request opens its card but sends focus to the session's terminal, so the next keys go to
   that session's agent (`approvals/region.rs:287`; `R-S0XCJ` may accept it).
-
-- [`question-consequences-silent-to-screen-readers.md`](question-consequences-silent-to-screen-readers.md) — Questions
-  such as Delete, Stop and Replace draw their consequence lines as bare text, so a screen reader gets the title and
-  buttons but not the warning (`prompt.rs:1135`, `components/dialog.rs:453`; `R-R6TZG`; could be `highest`).
 
 - [`one-line-code-fence-hides-reply-text.md`](one-line-code-fence-hides-reply-text.md) — `ReplyBlocks::read`
   (`direct_agent/transcript.rs:2676`) takes any line starting with three backticks as a fence, so a one-line fenced
@@ -2232,6 +2224,10 @@ consequences.
 - [`launcher-tab-strip-rule-stale.md`](launcher-tab-strip-rule-stale.md) — Spec text: `R-XBXJ6` says the launcher draws
   its own Agent/Command tab strip, but the code uses the shared `TabStrip`, and the rule's cited test covers a stand-in
   tab (`components/CONTRACT.md:422`).
+
+- [`question-consequences-silent-to-screen-readers.md`](question-consequences-silent-to-screen-readers.md) — The line
+  under a dialog's title (`components/dialog.rs:453`) and a failed answer's reason in the app's own words (`reason` in
+  `prompt.rs`) are bare text, so a screen reader doesn't get them (`R-R6TZG`).
 
 - [`template-hint-and-loading-lines-silent.md`](template-hint-and-loading-lines-silent.md) — The Templates dialog's
   shortcut hint and the recipes, credentials and credential-picker loading lines are statuses with no text for screen

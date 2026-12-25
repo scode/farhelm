@@ -623,7 +623,7 @@ fn question(ask: &YoloAsk, guarded: Option<GuardedAction>, owner: Owner) -> Ques
             .host(&ask.host_name)
             .text(" without approval prompts, classifiers, AI reviewers, or sandbox checks."),
     )
-    // Its own element, so the reason can be found by its id (the question's plain lines carry none).
+    // Its own element, so the reason can be found by its id (a plain line's id is made of its words).
     .line(ask.reason.clone())
     .line(
         HostSentence::new("yolo-asks")

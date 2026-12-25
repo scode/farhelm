@@ -29,9 +29,10 @@
 //!   the whole lane without its own answer.
 //! - **Always asked.** Neither question is ever skipped, whatever Skip session confirmations says and even for a
 //!   session with nothing alive (R-KZ5JW: an environment session's Delete is never skipped). Each states its lane's
-//!   consequence and then the environment's own name (" sandbox: <name>"), then the session's quoted title, and no
-//!   managed-checkout line, since an environment's checkouts go with it or are discarded. The row menu's and the
-//!   header's Delete help name the lane a click would ask in ([`help`]).
+//!   consequence, then on one line the environment's own name and the session's quoted title (`Sandbox <name>, session
+//!   "<title>"`), and no managed-checkout line, since an environment's checkouts go with it or are discarded. The
+//!   consequence holds no host value, so that the prompt always shows it whole ([`super::delete::question`]). The row
+//!   menu's and the header's Delete help name the lane a click would ask in ([`help`]).
 //! - **Sending.** One request on the session's own key, as [`Work::EnvironmentDelete`], so the row and the header show
 //!   it as a Delete in flight and the session's other commands wait. Both warnings cover all tabs. A session Delete
 //!   still requires the displayed failed run (R-5939G). An answer given once the environment started being deleted
@@ -72,7 +73,7 @@ use std::rc::Rc;
 use farhelm_helm_client::{ApiPath, Collections, Method, PathError};
 use farhelm_proto::FailedRun;
 use farhelm_proto::ui_channel::{HostStateView, SessionRow};
-use gpui::{App, SharedString};
+use gpui::App;
 
 use super::delete::{self, Frozen};
 use super::delete_notice;
@@ -176,7 +177,8 @@ impl Asked {
     }
 
     /// The lane's consequence in the provider's words: the session lane's both outcomes, or the whole lane's warning.
-    /// The bulk question's row for this session says this alone, as the old bulk row did, with no resource name.
+    /// It is the question's first line, a line of its own, and the bulk question's row for this session says this alone,
+    /// as the old bulk row did, with no resource name.
     pub(super) fn lane_consequence(&self) -> &'static str {
         match self.lane {
             Lane::Session => self.ui.session_delete_consequence(),
@@ -184,13 +186,9 @@ impl Asked {
         }
     }
 
-    /// The question's first line, for the session filed under `key`: the lane's consequence, then the environment's own
-    /// name when the helm gave one, as the old consequence ended with its `resource_label`.
-    pub(super) fn consequence(&self, key: &str) -> HostSentence {
-        let line = HostSentence::new(SharedString::from(format!(
-            "session-delete-consequence-{key}"
-        )))
-        .text(self.lane_consequence());
+    /// `line`, the question's still empty line for host values, begun with the environment's own name when the helm gave
+    /// one. The session's quoted title follows it.
+    pub(super) fn named(&self, line: HostSentence) -> HostSentence {
         if self.name.is_empty() {
             line
         } else {

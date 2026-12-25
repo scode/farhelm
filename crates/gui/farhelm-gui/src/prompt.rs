@@ -161,10 +161,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AnyView, AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled, WeakEntity, WeakFocusHandle, Window,
-    div, prelude::FluentBuilder as _, px,
+    AnyElement, AnyView, AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity,
+    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ParentElement, Pixels, Render,
+    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled, WeakEntity,
+    WeakFocusHandle, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::actions::Dismiss;
@@ -1152,7 +1152,7 @@ impl<T: Clone + 'static> Render for Prompt<T> {
                 .max_h(px(ANCHORED_TEXT_MAX_HEIGHT))
                 .children(lines.into_iter().enumerate().map(|(index, line)| {
                     match line {
-                        Line::App(_) => div().flex_none().child(line).into_any_element(),
+                        Line::App(words) => own_words(words).flex_none().into_any_element(),
                         Line::Sentence(_) => div()
                             .id(("prompt-line", index))
                             .min_h_0()
@@ -1194,7 +1194,7 @@ impl<T: Clone + 'static> Render for Prompt<T> {
             .flex_col()
             .gap(px(8.))
             .text_color(theme::color(palette.fg_0))
-            .children(question.lines.iter().cloned().map(|line| div().child(line)))
+            .children(body_lines(&question.lines))
             .children(self.link())
             .children(self.body.clone())
             .children(self.reason(cx));
@@ -1308,6 +1308,30 @@ impl<T: PartialEq + 'static, Offer: PartialEq> ActionFrame<T, Offer> {
     }
 }
 
+/// One of a question's lines in the app's own words, drawn so that a screen reader gets it too (R-R6TZG): it is often
+/// the warning about what the answer destroys, and GPUI gives plain text without an id no accessible node. The id is made
+/// of the words, never of the line's place (R-SAMRN), so one question must not say the same line twice. A line naming a
+/// host value needs none of this: its [`HostSentence`](crate::host_text::HostSentence) is a labelled node already.
+fn own_words(words: SharedString) -> Stateful<Div> {
+    div()
+        .id((ElementId::from("prompt-line"), words.clone()))
+        .role(Role::Label)
+        .aria_label(words.clone())
+        .child(words)
+}
+
+/// The lines of a centered or an inline question. An anchored one draws its own, since there some of them scroll.
+fn body_lines(lines: &[Line]) -> Vec<AnyElement> {
+    lines
+        .iter()
+        .cloned()
+        .map(|line| match line {
+            Line::App(words) => own_words(words).into_any_element(),
+            Line::Sentence(_) => div().child(line).into_any_element(),
+        })
+        .collect()
+}
+
 /// An inline question, as [`ask_inline`] draws it: the title, the summary and the lines, its link if it has one
 /// ([`Question::link`]), the reason the last attempt failed (amber, as the old launcher's `.yolo-confirmation-error`
 /// was), then the answers right-aligned 8 pixels apart (`.dialog-actions`), in the plain or the loud look (see the
@@ -1364,7 +1388,7 @@ fn inline<T: Clone + 'static>(
                 .when(loud, |summary| summary.font_weight(FontWeight::SEMIBOLD))
                 .child(summary)
         }))
-        .children(question.lines.iter().cloned().map(|line| div().child(line)))
+        .children(body_lines(&question.lines))
         .children(prompt.link())
         .children(reason)
         .child(
