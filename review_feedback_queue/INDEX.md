@@ -758,10 +758,6 @@ consequences.
   (`tensorlake/build.rs:1237`) lists snapshots without waiting for termination, so a suspend snapshot still being
   written is missed, forgotten and billed out of sight.
 
-- [`manual-reinstall-reuses-old-supervisor.md`](manual-reinstall-reuses-old-supervisor.md) — After Trash and reinstall
-  on a Mac, `observe` (`managed_supervisor.rs:270`) likely sees the old supervisor as foreign, so the new app reuses it
-  and local sessions fail (macOS premise unverified; borderline `high`/`other`).
-
 - [`codex-large-header-blocks-capture.md`](codex-large-header-blocks-capture.md) — `CodexLocator::verify` caps the
   transcript's first record at 64 KiB (`agent_kind/codex.rs:211`), and Codex writes a custom `model_instructions_file`
   into it, so a large one refuses every report and Restart is unavailable or stale.
