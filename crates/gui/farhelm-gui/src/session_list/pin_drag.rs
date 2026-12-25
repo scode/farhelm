@@ -249,6 +249,18 @@ impl MoveDrag {
 struct Sweep {
     before: HashSet<String>,
     end: Option<String>,
+    /// Every endpoint the range has had since the pointer last moved, the wheel last scrolled the list, or the listing
+    /// last changed. The range never goes back to one of them until then.
+    ///
+    /// A longer range can wrap the marked bar and push the rows down, and the shorter range that then fits the pointer
+    /// unwraps it again. No range is right there, and without this the two would take turns for as long as the pointer
+    /// rests. A row not tried yet is still followed.
+    ///
+    /// The price is a range that stays a row off until the next move when something above the list comes and goes under
+    /// a resting pointer. A release there keeps the marks on screen. An edge-scroll step doesn't clear this, since the
+    /// taller bar also gives the list more room to scroll, and the two ranges could then start over at every step. The
+    /// rows it brings in are new ones anyway.
+    tried: Vec<String>,
 }
 
 /// A row body can receive a native click from an older press whose release went outside the window. Classify the
@@ -308,6 +320,13 @@ impl PinDrag {
     /// Once a sweep has set marks, hold the source and endpoint in the same displayed order even while still.
     pub(super) fn sweeping(&self) -> bool {
         self.sweep_range().is_some()
+    }
+
+    /// The wheel or a new listing moved the rows, so the sweep on, if any, may take any row again ([`Sweep::tried`]).
+    pub(super) fn sweep_may_go_back(&mut self) {
+        if let Some(Kind::Sweep(sweep)) = self.drag.as_mut().map(|drag| &mut drag.kind) {
+            sweep.tried.clear();
+        }
     }
 
     /// A new listing can change the keys between these endpoints while the pointer is still.
@@ -1036,7 +1055,7 @@ pub(crate) fn catch_sweep_escape(body: Div, list: &Entity<SessionList>) -> Div {
 
 impl SessionList {
     /// The list's pin drag state for the current UI session.
-    fn pin_drag(&mut self, cx: &App) -> Shared {
+    pub(super) fn pin_drag(&mut self, cx: &App) -> Shared {
         self.current.current(cx).pin_drag.clone()
     }
 
@@ -1145,6 +1164,7 @@ impl SessionList {
                 kind: Kind::Sweep(Sweep {
                     before: self.current.current(cx).marks.snapshot(),
                     end: None,
+                    tried: Vec::new(),
                 }),
             });
         }
@@ -1446,6 +1466,10 @@ impl SessionList {
     /// Judge the gesture at `at` against the last measured frame, for both movement and release. A grip that goes
     /// away before lift cancels its move. A sweep's source can stay listed without being drawn. Returns whether the
     /// rows show a changed drop target or marking, or need to take down a lift after cancellation.
+    ///
+    /// A sweep whose pointer rests is judged again after each frame, and on macOS GPUI also repeats the last move while
+    /// the button is down. All of them come through here, so this is where a range is kept from going back and forth
+    /// ([`Sweep::tried`]).
     fn resample_pin_drag(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) -> bool {
         let clip = self.rows.viewport_bounds();
         let shared = self.pin_drag(cx);
@@ -1454,6 +1478,7 @@ impl SessionList {
             return false;
         };
         let traveled = drag.traveled(at);
+        let moved = at != drag.at;
         drag.at = at;
         let changed = match &mut drag.kind {
             Kind::Move(movement) => {
@@ -1480,6 +1505,9 @@ impl SessionList {
             // pointer has moved the lift distance, so a press near a row's edge does not mark a different range.
             Kind::Sweep(sweep) if sweep.end.is_none() && !traveled => false,
             Kind::Sweep(sweep) => {
+                if moved {
+                    sweep.tried.clear();
+                }
                 let target = match self.sweep_row_at(clip, at) {
                     Some(target) if target != sweep.end.as_deref().unwrap_or(&drag.source) => {
                         Some(target.to_owned())
@@ -1488,8 +1516,9 @@ impl SessionList {
                     None if sweep.end.is_none() && at != drag.origin => Some(drag.source.clone()),
                     _ => None,
                 };
-                if let Some(target) = target {
+                if let Some(target) = target.filter(|target| !sweep.tried.contains(target)) {
                     self.mark_rows(Some(&drag.source), &target, Gesture::Range, cx);
+                    sweep.tried.push(target.clone());
                     sweep.end = Some(target);
                     true
                 } else {
@@ -1518,8 +1547,8 @@ impl SessionList {
         sweep_target(measured, clip, at)
     }
 
-    /// A changed listing can move a row under a stationary pointer. By the time this runs the new viewport has
-    /// been measured; leave a canceled, finished or newly pressed sweep alone.
+    /// A changed listing, or a header that changed height, can move a row under a stationary pointer. By the time this
+    /// runs the new viewport has been measured; leave a canceled, finished or newly pressed sweep alone.
     pub(super) fn resample_sweep_after_layout(&mut self, cx: &mut Context<Self>) {
         let shared = self.pin_drag(cx);
         let at = shared.borrow().drag.as_ref().and_then(|drag| {
@@ -1531,6 +1560,7 @@ impl SessionList {
             cx.notify();
         }
     }
+
     /// Read membership and collapse independently of the frame. A hidden anchor can cancel a sweep even when the
     /// listing does not establish deletion. Use the held display band when membership has changed under the hold.
     fn sweep_source_in_current_listing(&mut self, key: &str, cx: &App) -> bool {

@@ -69914,3 +69914,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `yoywulzouqvx`, bookmark
   `plan/bulk-actions-cover-what-you-see/08-press-modifiers`,
   [#6315](https://github.com/scode/farhelm/pull/6315/changes).
+
+## sweep-header-growth-changes-marked-range.md
+
+- Outcome: `fix code`
+- Assessment: You drag down the list to mark several sessions, and the area above the list changes height as marks
+  appear. The marked range might be off by a row until you move the pointer again or let go. Partly correct. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. session_list.rs:1018 rechecks the pointer's row only when the
+  listed sessions change, not when the header's height does, so the missing recheck is confirmed. Release does recheck
+  (pin_drag_released, session_list/pin_drag.rs, about 1267). By my reading the header's icons are 24 px against a
+  toolbar button of about 26 px, so any shift may be only a couple of pixels. Paths under crates/gui/farhelm-gui/src/.
+  Not verified: The real height change, and whether the header wraps to a second line at some widths; both need the app
+  running. Bucket: `other`. `other` is right: the marks are visible, and bulk actions ask before doing anything
+  destructive.
+- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
+  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
+  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
+- Completion criteria: Also recheck the pointer's row when the header's height changes, or keep the header's height
+  fixed. About 40 lines, tests included.
+- Execution: Fixed as decided. Change `vtnzsvlnzzyv`, bookmark
+  `plan/bulk-actions-cover-what-you-see/09-sweep-recheck`,
+  [#6317](https://github.com/scode/farhelm/pull/6317/changes).

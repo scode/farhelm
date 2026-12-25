@@ -980,6 +980,7 @@ impl Render for SessionList {
                             .marks
                             .mark(&displayed, Some(start), end, marking::Gesture::Range);
                     }
+                    drag_state.sweep_may_go_back();
                 }
             }
             let projection = exposed.then(|| marking::project(&listed, &current.marks));
@@ -1047,7 +1048,9 @@ impl Render for SessionList {
             zone: local_time::zone(cx),
             compact: self.order_state(cx).read(cx).compact_shown(stored_compact),
         };
-        if keys.is_some() && pin_drag.borrow().sweeping() {
+        // Anything drawn above the rows can grow or shrink and move them under a still pointer: the marked bar wraps in a
+        // narrow sidebar once its count gets longer, for one. So the range is checked after every frame of a sweep.
+        if pin_drag.borrow().sweeping() {
             let list = cx.weak_entity();
             window.defer(cx, move |_, cx| {
                 let _ = list.update(cx, Self::resample_sweep_after_layout);
