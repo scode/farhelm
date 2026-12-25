@@ -7052,23 +7052,6 @@
   the program redraws. No code change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
-## screen-text-tab-over-styled-blanks.md
-
-- Outcome: `fix code`
-- Assessment: When Farhelm turns the screen into plain text, a tab written across blank cells with some leftover styling
-  can come out differently from other tabs. The words themselves are unaffected, and nobody is known to have noticed.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. is_blank in
-  crates/farhelm-terminal-emulator/src/screen.rs (~122) requires no zero-width list at all, while snapshot/v1/paint.rs
-  treats an empty list as blank. The vendored cell can hold an empty list when other extra data was set. The module's
-  documented list of inexact tab cases does not include this one. Not verified: Not run. I found no visible consequence
-  beyond spacing in extracted text. Bucket: `other`. `other` is right: no practical user effect.
-- Decision: One question settled 12 findings: "Should these internal loose ends be tidied, although nothing goes wrong
-  today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
-  For this finding that means `fix code`.
-- Completion criteria: Treat an empty zero-width list as blank, as the snapshot code does, and add one test row. About
-  10 lines, tests included.
-- Execution: planned in `plans/queue/terminal-scrolls-and-draws.md`
-
 ## clipboard-write-naming-two-selections-lost.md
 
 - Outcome: `fix spec`

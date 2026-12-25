@@ -2615,10 +2615,6 @@ consequences.
   (`vendor/alacritty_terminal/src/term/mod.rs:1303`) blanks a wide character or widened emoji just written over the
   orphaned right half of an erased one (`R-CAP7W`, not on `R-PT2FR`'s list).
 
-- [`screen-text-tab-over-styled-blanks.md`](screen-text-tab-over-styled-blanks.md) — `is_blank`
-  (`farhelm-terminal-emulator/src/screen.rs:122`) treats a space with a link or underline color as not blank, so a tab
-  over it prints as spaces in the screen text (`R-DRWQE`; no known effect).
-
 - [`clipboard-write-naming-two-selections-lost.md`](clipboard-write-naming-two-selections-lost.md) — The vendored parser
   reads only the first letter of an OSC 52 target (`vendor/vte/src/ansi.rs:1553`), so a write to `pc` or `sc` never
   reaches the system clipboard and no notice appears (`R-FARNY`).
