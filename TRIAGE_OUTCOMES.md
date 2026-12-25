@@ -6042,27 +6042,6 @@
   cancel the hint), and say so in the rule. About 35 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/terminal-links-open-whole.md`
 
-## agent-stop-reconnected-target-untested.md
-
-- Outcome: `fix code`
-- Assessment: Nothing goes wrong for you today. If a machine reconnects while you decide on an agent's request to stop a
-  session there, Farhelm refuses to use the old approval. The test named as proof stops earlier for another reason, so
-  it would miss that protection being dropped. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. R-YART0 cites a_waiting_stop_never_reaches_a_removed_entries_replacement
-  (crates/farhelm-helm/src/agent_requests.rs, around 11211), which removes the host entry and expects NotFound from
-  routing. The connection comparison comes after routing and answers Conflict (crates/farhelm-helm/src/sessions.rs,
-  do_stop_session). sessions_tests.rs (around 2305) tests that comparison with an invented connection id, not that the
-  agent path supplies the described one. Delete has the equivalent test (agent_requests.rs:8748); no Stop test
-  reconnects its target. Not verified: Not confirmed by a mutation run. Bucket: `other`. other is right: the shipped
-  check is present.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Add the Stop version of the Delete test, asserting Conflict with 'Nothing was stopped', and cite
-  it from R-YART0. About 60 lines, tests included.
-- Execution: planned in `plans/queue/tests-agent-requests.md`
-
 ## approved-request-origin-recheck-untested.md
 
 - Outcome: `fix code`
