@@ -33,14 +33,15 @@ reason = "R-VJ0D4 alone takes well over a third of the file: how each host setti
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "22 rule summaries come to 4.3 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+reason = "21 rule summaries come to 4.1 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Hosts in the GUI: contract
 
 What other GUI areas may rely on from the hosts module: how a host's identity mark is drawn, how long an SSH sign-in
-form lives, and how a host's destination save relates to launches. The user-facing promises about hosts (Add host,
-setup, Update, sign-in, Tensorlake hosts) are the root parts this module implements.
+form lives, how a host's destination save relates to launches, and what the local host without a supervisor says. The
+user-facing promises about hosts (Add host, setup, Update, sign-in, Tensorlake hosts) are the root parts this module
+implements.
 
 ## Summary
 
@@ -54,6 +55,11 @@ setup, Update, sign-in, Tensorlake hosts) are the root parts this module impleme
   automatic open is decided and placed with the window's input marks and layer stack.
 - R-9XYC5: A host's reconnecting settings saves (destination, Tailscale and outbound tunnels) refuse while a launch is
   in flight, but launches do not refuse during them, so they are outside the host-registry set.
+
+**The local host without a supervisor**
+
+- R-PJQMQ: For the local no-supervisor state, the Hosts panel and the unavailable-session card show only the app's
+  sentence as the remedy; the helm's dial failure is evidence.
 
 ## Rules
 
@@ -106,3 +112,15 @@ This is the one-sided case of the launch and host-registry exclusion (R-XTSRJ).
 
 enforced_by: test:settings/tests.rs::the_destination_waits_for_a_launch_and_the_alias_does_not,
 test:settings/tests.rs::saving_tunnels_holds_close_and_waits_for_a_launch, review
+
+### R-PJQMQ: The app's sentence is the local host's only remedy
+
+Beyond R-8E43S (the local row says to quit Farhelm and open it again, and any detail the helm gives is evidence, never
+the instruction): both surfaces take the remedy from the app's own sentence alone, and keep the helm's dial failure only
+as evidence, as the Hosts panel row's evidence line and as the unavailable-session card's diagnostics. The helm's side,
+a dial failure that names no remedy, is R-QG53M.
+
+enforced_by:
+test:identity/phase/tests.rs::the_local_remedy_is_the_apps_sentence_alone_and_the_helms_detail_stays_evidence,
+test:tests.rs::the_local_host_without_a_supervisor_opens_its_row_to_say_what_to_do,
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::the_cards_words_name_the_cause_the_remedy_and_the_evidence

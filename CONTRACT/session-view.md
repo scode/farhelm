@@ -220,7 +220,10 @@ and age in exactly one band.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::the_cards_words_name_the_cause_the_remedy_and_the_evidence,
-test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::the_band_keeps_the_last_known_status_and_age_of_a_stale_session_only
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::the_band_keeps_the_last_known_status_and_age_of_a_stale_session_only,
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::the_card_speaks_of_a_running_session_only_after_a_live_status,
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_refused_host_without_advice_is_said_to_be_unconnected,
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_standalone_sandbox_being_deleted_says_so
 
 ### R-WHJ9X: The terminal under the unreachable card
 

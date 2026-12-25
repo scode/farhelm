@@ -6825,29 +6825,6 @@
   after the plan `keep-dictated-speech`, which changes the same code. (With `voice-blur-and-tab-switch-untested.md`.)
 - Execution: planned in `plans/queue/voice-stops-and-sends.md`
 
-## unavailable-card-claims-session-running.md
-
-- Outcome: `fix code`
-- Assessment: You open a session whose host cannot be reached. The card says the session is still running there and
-  Farhelm will reconnect, even right under a line saying it exited, while you are deleting that sandbox, or after the
-  sandbox is gone for good. You could wait for something that will never return. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. unavailable.rs, notice: the fallback sentence is used whenever
-  phase::remedy returns none, which includes unreachable, connecting and a running deletion (phase.rs, remedy). notice
-  gets no session status, although Notice::of has the row, and shows_row is just the stale flag, so ended sessions get
-  it too. A standalone sandbox being deleted reaches it (farhelm-helm/src/hosts.rs, forget_host_locked), because
-  environment_notice rewords only a session's own environment. For a missing sandbox the advice to delete the host is
-  only in the small diagnostics (manager.rs:18631 test). The suspended and suspending sentences ('This session will
-  continue') have the same blind spot. Not verified: Not seen on screen. Bucket: `other`. 'other' is defensible. It is
-  the most visible item of this batch; 'high' would need users to act on the false reassurance.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Say the session was running when last seen only if its last status was live, and otherwise say
-  just that the host isn't responding. Give a running deletion its own sentence, and lift the missing-sandbox advice
-  into the explanation if that is cheap. About 90 lines, tests included.
-- Execution: planned in `plans/queue/host-settings-keep-edits.md`
-
 ## deletion-failed-card-names-missing-retry.md
 
 - Outcome: `fix code`

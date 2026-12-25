@@ -802,6 +802,7 @@ fn draw_unavailable_cards(
         let zone = local_time::zone(cx);
         let notice = notice(
             &row.host_name,
+            &row.info.status,
             HostLookup::Known(&host),
             None,
             |_| None,

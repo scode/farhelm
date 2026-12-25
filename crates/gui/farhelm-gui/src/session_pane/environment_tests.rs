@@ -11,8 +11,8 @@
 //! card's Resume `session-unavailable-resume` and its refusal `session-unavailable-resume-failure`.
 
 use farhelm_helm_client::Method;
-use farhelm_proto::LifecycleDirection;
 use farhelm_proto::ui_channel::HostStateView;
+use farhelm_proto::{LifecycleDirection, SessionStatus};
 use gpui::TestAppContext;
 use serde_json::json;
 
@@ -420,16 +420,19 @@ fn the_suspended_card_says_so_and_resumes(cx: &mut TestAppContext) {
 /// The card's words per host (the old `unavailable_notice` and `stale_session_notice`'s `resume_host`): only a
 /// session's own suspended environment is "Session suspended", a stopped container is never called suspended, and an
 /// ordinary host's card offers Resume host. Specified: an ordinary suspended host keeps "Session unavailable — host
-/// suspended" and offers a Resume of host 2 with no provider; a stopped container reads "Session unavailable —
-/// environment stopped" and offers its own Resume; one that is starting again reads "Session unavailable — starting
-/// environment" with "Starting the container again. Running sessions will come back exited (or interrupted if the host
-/// rebooted), and you can use Restart to resume their conversations." (R-XNR62's two cases, not the old card's "return as
-/// interrupted") and offers none; a suspended sandbox's Tensorlake failure leads its diagnostics.
+/// suspended" and offers a Resume of host 2 with no provider, whose help promises that running processes continue; for
+/// a stopped one the help says only that the host starts again, since its processes are gone; a stopped container reads
+/// "Session unavailable — environment stopped" and offers its own Resume; one that is starting again reads "Session
+/// unavailable — starting environment" with "Starting the container again. Running sessions will come back exited (or
+/// interrupted if the host rebooted), and you can use Restart to resume their conversations." (R-XNR62's two cases, not
+/// the old card's "return as interrupted") and offers none; a suspended sandbox's Tensorlake failure leads its
+/// diagnostics.
 #[test]
 fn the_cards_words_and_resume_follow_the_host() {
     let words = |host| {
         let notice: Notice = notice(
             "buildbox",
+            &SessionStatus::Running,
             HostLookup::Known(&host),
             None,
             |_| None,
@@ -443,18 +446,24 @@ fn the_cards_words_and_resume_follow_the_host() {
                 .map(|detail| detail.accessible_name().to_string()),
             notice
                 .resume
-                .map(|offer| (offer.host, offer.environment.is_some())),
+                .map(|offer| (offer.host, offer.environment.is_some(), offer.help())),
         )
     };
     let ordinary = crate::hosts::tests::host(2, "ssh", suspended_at(0));
     let (heading, _, _, resume) = words(ordinary);
     assert_eq!(heading, "Session unavailable — host suspended");
-    assert_eq!(resume, Some((2, false)), "Resume host");
+    let resumes = "Resume this host and continue its running processes";
+    assert_eq!(resume, Some((2, false, resumes)), "Resume host");
 
     let stopped = HostStateView::Stopped { start_failed: None };
+    let ordinary = crate::hosts::tests::host(2, "podman", stopped.clone());
+    assert_eq!(words(ordinary).3, Some((2, false, "Start this host again")));
+
     let (heading, _, _, resume) = words(environment_host(Provider::Container, stopped));
     assert_eq!(heading, "Session unavailable — host stopped");
-    assert_eq!(resume, Some((2, true)));
+    let starts =
+        crate::environment_ui::ProviderUi(farhelm_proto::ProviderKind::Podman).starting_help();
+    assert_eq!(resume, Some((2, true, starts)));
 
     let starting = HostStateView::EnvironmentChanging {
         starting: true,

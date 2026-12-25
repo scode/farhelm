@@ -22,10 +22,16 @@
 //!   card that already says why would only say it twice.
 //! - **What it says** ([`Notice`]): the heading names the cause in the session list's own words (`status::cause`), so
 //!   the row and the card cannot disagree on it; under it the explanation, which is the host's remedy where waiting
-//!   will not help and otherwise says that the host is not answering and that the view reattaches by itself; then the
-//!   smaller diagnostics, the host's evidence line from the Hosts panel. For a failed sign-in this includes
-//!   SSH's own error when available. Both come from the host's phase lines
-//!   (`hosts::identity::phase`), so the card and the host's row say the same thing.
+//!   will not help and otherwise says what is known: that the host isn't responding and Farhelm keeps trying, that it
+//!   isn't connected, that it is suspended or changing, or that it is being deleted; then the smaller diagnostics, the
+//!   host's evidence line from the Hosts panel. For a failed sign-in this includes SSH's own error when available. The
+//!   remedy and the evidence come from the host's phase lines (`hosts::identity::phase`), so the card and the host's
+//!   row say the same thing.
+//! - **It claims nothing about the session beyond its last status.** Nobody can ask the host whether the session still
+//!   runs there, and the row may have been listed long after its session ended. So the card says that the session was
+//!   running when last seen, or that it will continue, only where that last status was a live one
+//!   ([`SessionStatus::is_live`]). An ended or unclassified session's card speaks of the host alone; the band above it
+//!   has the status.
 //! - **Focus.** The card is home while it shows, so focus never rests on a terminal that takes nothing: an inert
 //!   terminal holds no focus (`AttachedTerminal::set_inert`), so when the host drops away while one of the open
 //!   session's terminals holds focus, or a layer closes that would give focus back to one, the focus coordinator sends
@@ -57,8 +63,8 @@
 //! the area the terminal takes, which at the window's minimum height is still several hundred pixels tall.
 
 use farhelm_helm_client::Collections;
-use farhelm_proto::LifecycleDirection;
 use farhelm_proto::ui_channel::{Availability, Collection, HostStateView, HostView, SessionRow};
+use farhelm_proto::{LifecycleDirection, SessionStatus};
 use gpui::{
     AnyElement, App, Div, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement, Role, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _,
@@ -159,8 +165,21 @@ pub(crate) struct Notice {
 pub(crate) struct Offer {
     pub(crate) host: i64,
     pub(crate) environment: Option<ProviderUi>,
-    /// Stopped rather than suspended, so the environment's Resume starts it again ([`ProviderUi::resume_help`]).
+    /// Stopped rather than suspended, so Resume starts it again ([`Offer::help`]).
     pub(crate) stopped: bool,
+}
+
+impl Offer {
+    /// The button's hover help: what Resume does to the host or environment. Processes continue only after a
+    /// suspension; a stopped container starts again without them. An ordinary host's words say nothing of this session,
+    /// which may have ended.
+    pub(crate) fn help(self) -> &'static str {
+        match self.environment {
+            Some(ui) => ui.resume_help(self.stopped),
+            None if self.stopped => "Start this host again",
+            None => "Resume this host and continue its running processes",
+        }
+    }
 }
 
 /// The id of the card's Open Host settings button.
@@ -186,6 +205,7 @@ impl Notice {
         let twin = |id: i64| collections.get::<HostView>(&HostView::key(id));
         notice(
             &row.host_name,
+            &row.info.status,
             HostLookup::of(collections, row.host),
             failure,
             twin,
@@ -203,19 +223,22 @@ impl Notice {
     }
 }
 
-/// The notice for a session on the host the helm calls `host_name`, which the registry places as `lookup`; `failure`
-/// is the helm's words for a host list it could not read, and `twin` finds another host by id, as a duplicate's lines
-/// need; `zone` is the viewer's, for the times the host's evidence gives. The old `stale_session_notice`, case for case.
-/// A session that names no host is "This session's host" ("this session's host" inside a sentence), and the name is the
-/// helm's as sent, as the old card's was.
+/// The notice for a session last seen as `last` on the host the helm calls `host_name`, which the registry places as
+/// `lookup`; `failure` is the helm's words for a host list it could not read, and `twin` finds another host by id, as a
+/// duplicate's lines need; `zone` is the viewer's, for the times the host's evidence gives. The cases started
+/// as the old `stale_session_notice`'s, but that one said of every session that it was still running, and what this one
+/// says of the session depends on `last`. A session that names no host is "This
+/// session's host" ("this session's host" inside a sentence), and the name is the helm's as sent, as the old card's was.
 pub(crate) fn notice<'a>(
     host_name: &str,
+    last: &SessionStatus,
     lookup: HostLookup<'_>,
     failure: Option<&str>,
     twin: impl Fn(i64) -> Option<&'a HostView>,
     zone: Zone,
 ) -> Notice {
     let cause = status::cause(lookup);
+    let live = last.is_live();
     let named = |line: HostSentence, inside: bool| {
         if host_name.trim().is_empty() {
             line.text(if inside {
@@ -263,8 +286,11 @@ pub(crate) fn notice<'a>(
             // A standalone host needs its name here. A session's own environment has its own heading
             // and explanation below, but uses the same evidence about the suspension as Hosts.
             HostStateView::Suspended { .. } => (
-                named(explanation, false)
-                    .text(" is suspended. This session will continue when it resumes."),
+                named(explanation, false).text(if live {
+                    " is suspended. This session will continue when it resumes."
+                } else {
+                    " is suspended."
+                }),
                 Some(phase::host_evidence(
                     if host.is_session_owned { detail } else { evidence_line() },
                     host,
@@ -277,30 +303,46 @@ pub(crate) fn notice<'a>(
             }
             HostStateView::EnvironmentChanging { direction, .. } => (
                 named(explanation, false).text(match direction {
-                    LifecycleDirection::Suspending => {
+                    LifecycleDirection::Suspending if live => {
                         " is suspending. This session will continue when the host resumes."
                     }
+                    LifecycleDirection::Suspending => " is suspending.",
                     LifecycleDirection::Resuming => {
                         " is resuming. Farhelm will reconnect when it's ready."
                     }
                 }),
                 Some(phase::host_evidence(evidence_line(), host, &twin, zone)),
             ),
-            HostStateView::SignInNeeded | HostStateView::Connecting { .. }
-            | HostStateView::Unreachable { .. }
+            HostStateView::Deleting { failure: None } => (
+                named(explanation, false)
+                    .text(" is being deleted, so this session is unavailable."),
+                Some(evidence(host)),
+            ),
+            // Without a remedy, the card says that the attempts go on. A sign-in question and this computer without a
+            // supervisor have one, and no attempts to wait for.
+            HostStateView::Connecting { .. } | HostStateView::Unreachable { .. } => (
+                phase::remedy(explanation.clone(), host, &twin).unwrap_or_else(|| {
+                    named(explanation, false).text(if live {
+                        " isn't responding. This session was running when last seen. Farhelm keeps trying to reconnect."
+                    } else {
+                        " isn't responding. Farhelm keeps trying to reconnect."
+                    })
+                }),
+                Some(evidence(host)),
+            ),
+            // These have advice, with rare exceptions (this computer listed twice beside a sandbox, a version mismatch
+            // without a remedy). The host does answer there, so the card says only that it isn't connected, and the
+            // evidence line why.
+            HostStateView::SignInNeeded
             | HostStateView::VersionSkew { .. }
             | HostStateView::IdentityMismatch { .. }
             | HostStateView::OwnedElsewhere { .. }
             | HostStateView::IdentityUnverified { .. }
             | HostStateView::Duplicate { .. }
             | HostStateView::Retired { .. }
-            | HostStateView::Deleting { .. } => (
-                phase::remedy(explanation.clone(), host, &twin).unwrap_or_else(|| {
-                    named(explanation, false).text(
-                        " isn't responding. The session is still running there, and Farhelm will reconnect \
-                         automatically.",
-                    )
-                }),
+            | HostStateView::Deleting { failure: Some(_) } => (
+                phase::remedy(explanation.clone(), host, &twin)
+                    .unwrap_or_else(|| named(explanation, false).text(" isn't connected.")),
                 Some(evidence(host)),
             ),
         },
@@ -575,19 +617,15 @@ fn resume_button(key: &str, offer: Offer, window: &mut Window, cx: &mut App) -> 
         ActionFrame::<menu::Actionable, availability::Availability>::default()
     });
     let captured = frame.update(cx, |frame, _| frame.capture(target, resume, window));
-    let (label, tier, help) = match offer.environment {
-        Some(ui) => ("Resume", Tier::Primary, ui.resume_help(offer.stopped)),
-        None => (
-            "Resume host",
-            Tier::Ghost,
-            "Resume host: this session continues when its host resumes",
-        ),
+    let (label, tier) = match offer.environment {
+        Some(_) => ("Resume", Tier::Primary),
+        None => ("Resume host", Tier::Ghost),
     };
     Some(
         Button::new(
             RESUME_ID,
             label,
-            HoverHelp::tooltip(resume.reason().unwrap_or(help)),
+            HoverHelp::tooltip(resume.reason().unwrap_or(offer.help())),
             Role::Button,
         )
         .help_below()

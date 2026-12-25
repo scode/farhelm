@@ -57,8 +57,9 @@ the environments-sandbox-sessions part.
   unknown status (Stop and suspend exception in detail).
 - R-D008V: The Suspend confirmation is titled **Suspend <host>?** with Cancel and Suspend in the footer; close, Escape
   and Cancel dismiss without suspending.
-- R-HBM0E: Suspension preserves running processes and sessions; a session on a suspended host says it continues on
-  resume and offers **Resume host**.
+- R-HBM0E: Suspension preserves running processes and sessions; the card over a session on a suspended standalone host
+  offers **Resume host**, and says that the session continues on resume if its last known status was Running, Waiting or
+  Idle.
 - R-655AB: Farhelm automatically suspends idle standalone and session-owned Tensorlake sandboxes after the timeout in
   Preferences, unless turned off, even with running jobs in extra shell tabs (blocking activity in R-AM9XZ).
 - R-6HA0W: Farhelm shows **Suspending…** with a spinner and elapsed time until confirmation, then **Suspended** with
@@ -322,9 +323,13 @@ enforced_by: review
 
 ### R-HBM0E: Suspension keeps sessions
 
-The session reads **<host> is suspended. This session will continue when it resumes.**
+On a standalone host, a session whose last known status was Running, Waiting or Idle reads **<host> is suspended. This
+session will continue when it resumes.** Any other, an unclassified one included, reads only **<host> is suspended.**
+R-N6RSX has the words for a session's own sandbox.
 
-enforced_by: test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::the_suspended_card_says_so_and_resumes,
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::resume_host_rechecks_the_registry_before_redraw,
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::the_card_speaks_of_a_running_session_only_after_a_live_status,
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_standalone_sandbox_card_explains_idle_suspension,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_suspend_resume_preserves_the_host_and_is_idempotent
 
