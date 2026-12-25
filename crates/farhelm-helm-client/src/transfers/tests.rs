@@ -1,10 +1,11 @@
 //! The transfer client against a scripted HTTP server standing in for the helm's transfer routes.
 //!
 //! A real helm cannot answer a stat, a download or an upload here (each needs a supervisor and a running session), so
-//! this server reads one request the way a helm would, hands it to the test whole (method, target, headers and the
-//! body as framed by `Content-Length`), and answers with a scripted status and body, or drops the connection. The
-//! real routes' paths, credential check and request decoding are pinned against a real helm in
-//! `tests/real_helm.rs`. Every test is bounded, so a regression fails instead of hanging.
+//! this server reads one request the way a helm would, hands it to the test whole (method, target, headers and the body
+//! as framed by `Content-Length`), and answers with a scripted status and body, or drops the connection. The real
+//! routes' paths, credential check and request decoding are pinned against a real helm in `tests/real_helm.rs`, and so
+//! is a configuration's way out and back in, which needs neither. Every test is bounded, so a regression fails instead
+//! of hanging.
 
 use super::*;
 use farhelm_proto::{DownloadFileInfo, DownloadFileStatus};

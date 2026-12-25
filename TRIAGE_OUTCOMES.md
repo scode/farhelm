@@ -4436,27 +4436,6 @@
   limit in the rule and suggest `Host` or `Match originalhost`. No code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
-## real-helm-tests-skip-collections-and-config.md
-
-- Outcome: `fix code`
-- Assessment: Nothing goes wrong for you today. The tests that catch the app and its background service disagreeing
-  leave out SSH sign-in questions and results, custom agents, and exporting or importing your configuration. A mismatch
-  there could ship unnoticed, although the tests' descriptions say everything is covered. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. The Collection enum has 13 members
-  (crates/farhelm-proto/src/ui_channel.rs:353-394). a_command_s_changes_are_applied_before_its_reply_resolves says 'all
-  ten' and checks ten; SshQuestions, SshSignInCompletions and CustomAgents are missing
-  (crates/farhelm-helm-client/tests/real_helm.rs, around 189-225). 'config' appears in that file only as a channel
-  setting, while the module doc of transfers/tests.rs:3-8 says the real routes are pinned there. R-SHJD9's helm-side
-  test the_snapshot_on_open_holds_every_collection_as_served covers the helm's half. Bucket: `other`. other is right:
-  partly covered by the helm's own tests.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Add the three lists, through an exhaustive match so a new one has to be added, and one export,
-  inspect and import round trip against the real helm. About 100 lines, tests included.
-- Execution: planned in `plans/queue/tests-helm-connections.md`
-
 ## agent-host-remove-rename-rules-disagree.md
 
 - Outcome: `fix spec`
