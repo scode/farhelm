@@ -108,9 +108,10 @@ pub(super) const SUSPENDED: &str = "Suspended";
 
 /// The HTTP gateway timeout status. Suspend, Resume and environment Delete treat a 504 as work that carries on past the
 /// helm's host reply bound (`within_host_reply_bound_saying` in the helm's sessions module), here, in the environment
-/// Delete (`super::environment_delete`) and in the Hosts panel's Suspend and Resume (`crate::hosts::lifecycle`). Stop
-/// and suspend requires the helm's reply-bound marker as well, because a supervisor's own Stop timeout also answers
-/// 504 and is a failure.
+/// Delete (`super::environment_delete`), in the Hosts panel's Suspend and Resume (`crate::hosts::lifecycle`), and in its
+/// Remove, Delete sandbox or container, and Retry on a failed deletion (`crate::hosts::remove`,
+/// `crate::hosts::remedies`). Stop and suspend requires the helm's reply-bound marker as well, because a supervisor's
+/// own Stop timeout also answers 504 and is a failure.
 pub(crate) const CARRIES_ON: u16 = 504;
 
 /// The Stop offered for a host, borrowing its environment at lookup and keeping only the shown facts in handlers.

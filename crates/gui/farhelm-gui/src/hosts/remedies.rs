@@ -20,8 +20,8 @@
 //!   failed"), Retry deletes it again rather than reconnecting, as the old Retry did:
 //!   `POST /api/hosts/{id}/retry-delete`, chosen by the phase the host shows when Retry is pressed. That attempt can
 //!   wait on the provider for longer than the UI channel allows, so the helm answers at its reply bound that the
-//!   deletion carries on; that 504 is an ordinary refusal of this attempt, shown as any other, and the pushed hosts
-//!   list shows how the deletion ends.
+//!   deletion carries on. That 504 ([`CARRIES_ON`]) is no refusal: it opens nothing and its record is dropped, and the
+//!   pushed hosts list shows the deletion and how it ends.
 //! - **A refusal** opens the host refusal dialog ([`super::refusal`], "Retry host" or "Adopt host") through the mark of
 //!   the press, and is then dropped from the store's record under the host's key; one that opened no dialog (the user
 //!   moved on) stays under the row, which opens for it.
@@ -48,6 +48,7 @@ use crate::focus::Mark;
 use crate::host_text::HostSentence;
 use crate::operations::{Command, OpKey, Outcome, Work};
 use crate::session;
+use crate::session_list::environment::CARRIES_ON;
 
 /// Which of the two remedies, without what it carries: what tells the Hosts panel's "not started" lines of the two
 /// apart, so a start of one clears only its own (`super::setup::remedy_not_started`).
@@ -248,19 +249,30 @@ fn send(host: i64, remedy: Remedy, mark: Mark, window: AnyWindowHandle, cx: &mut
     let key = OpKey::host(&HostView::key(host));
     let refused_key = key.clone();
     let kind = remedy.kind();
+    // Only the repeated deletion runs on after its reply. The helm answers the other remedies without waiting on the
+    // host, so a 504 to one of them would be a failure like any other.
+    let can_carry_on = matches!(remedy, Remedy::DeleteAgain);
     let started = operations.update(cx, |operations, cx| {
         operations.start(&key, command, cx, move |settled, cx| {
-            if let Outcome::Refused(refusal) = &settled.outcome {
-                refusal::show_and_forget(
-                    host,
-                    remedy.action(),
-                    refusal,
-                    &refused_key,
-                    &mark,
-                    window,
-                    cx,
-                );
+            let Outcome::Refused(refusal) = &settled.outcome else {
+                return;
+            };
+            if can_carry_on && refusal.status == CARRIES_ON {
+                // The deletion carries on past the bound: the pushed phase shows it, not a failure.
+                if let Some(operations) = session::current_operations(cx) {
+                    operations.update(cx, |operations, cx| operations.forget(&refused_key, cx));
+                }
+                return;
             }
+            refusal::show_and_forget(
+                host,
+                remedy.action(),
+                refusal,
+                &refused_key,
+                &mark,
+                window,
+                cx,
+            );
         })
     });
     match started {

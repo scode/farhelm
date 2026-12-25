@@ -56,7 +56,7 @@ and the same focus handle, so a focused Retry can change meaning without focus m
 attempt itself after a restart (R-TDR5H). The other caller, `sign_in.rs:556`, checks SignInNeeded in the same handler
 and cannot reach the deletion. R-2TZ5M lets live state refuse a press, not change the request.
 
-Test gap: `retry_on_a_failed_deletion_deletes_again_and_a_late_answer_is_a_refusal` (`hosts/environment_tests.rs:430`)
+Test gap: `retry_on_a_failed_deletion_deletes_again_and_a_late_answer_carries_on` (`hosts/environment_tests.rs:430`)
 opens the menu already in the failed state, so it passes either way. Add a test that changes the host's state before a
 raw key press.
 

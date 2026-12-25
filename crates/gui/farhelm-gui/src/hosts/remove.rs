@@ -28,6 +28,10 @@
 //!   ([`ask_forget`], R-ZSN74), unless the user has moved on, when nothing may open and the first question keeps the
 //!   reason (R-TRBNN). A removal without asking has no question, so its refusal
 //!   is the store's record, which the Hosts panel shows under the host's row, opening it.
+//! - **A removal that carries on.** The helm answers within its reply bound, and one still running then gets a 504 that
+//!   says so ([`CARRIES_ON`]). Nothing was refused, so the question closes (R-TRBNN). A machine being deleted shows
+//!   that on its row, from the pushed hosts list, and the record is dropped as for Suspend and Resume. An SSH host has
+//!   no such state to show, so its row keeps the helm's words, whether or not the removal asked.
 //! - **A container host in use.** The helm refuses to remove a host that containers or recipe images need, and marks
 //!   that refusal. It shows like any other, and [`super::forget`] then asks the helm whether the host can be forgotten
 //!   with them, which can open **Forget this host** over this question (R-S6JK2).
@@ -66,9 +70,7 @@
 //! entry, and deleting a machine takes its files and sessions with it. For the same reason its focus starts on Cancel,
 //! as R-4PAGG asks of a confirmation that irreversibly deletes a disposable sandbox or container host (R-YNKQ8 starts
 //! only ordinary host removal on its confirming button), where the old dialog started on its Delete. The same
-//! `DELETE /api/hosts/{id}` goes out, and the helm answers within its reply bound, so a deletion still running then is
-//! refused with "the removal carries on", shown in the question as any refusal is, while the pushed hosts list shows
-//! how it ends.
+//! `DELETE /api/hosts/{id}` goes out.
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -98,6 +100,7 @@ use crate::layers::{LayerId, Subject};
 use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
 use crate::prompt::{self, Answer, Attempt, Question};
 use crate::session;
+use crate::session_list::environment::CARRIES_ON;
 use crate::settings::Refused;
 use crate::theme;
 
@@ -453,9 +456,9 @@ fn remove_command(host: i64, forget: bool) -> Result<Command, PathError> {
 ///
 /// `attempt` is the confirmation's, which stays up until it settles; `None` is a removal without asking. With an
 /// attempt, every outcome settles it: a removal not started, or one the helm refused, fails it with the reason, which
-/// the question then shows, and the helm's answer otherwise succeeds it. Without one, a removal not started says why on
-/// the panel's line, and the store's record of a refusal under the host's key is the report, where the Hosts panel
-/// shows it.
+/// the question then shows, and the helm's answer otherwise succeeds it, the one that the removal carries on included.
+/// Without one, a removal not started says why on the panel's line, and the store's record of a refusal under the host's
+/// key is the report, where the Hosts panel shows it.
 ///
 /// `origin` is the press that sent the removal, and any further question opens there. A refusal that offers to forget
 /// the sandbox replaces this question with that offer ([`ask_forget`]); if the user has moved on since the press,
@@ -492,6 +495,7 @@ fn submit(removal: &Removal, attempt: Option<Attempt>, origin: Origin, cx: &mut 
     let refused_key = key.clone();
     // The second question's own answer never asks again: the helm forgets the sandbox on it or says what else failed.
     let (host, may_offer) = (removal.host, !removal.forget);
+    let deletes_machine = removal.deletes.is_some();
     let started = operations.update(cx, |operations, cx| {
         operations.start(&key, command, cx, move |settled, cx| {
             if let Outcome::Refused(refusal) = &settled.outcome
@@ -499,35 +503,52 @@ fn submit(removal: &Removal, attempt: Option<Attempt>, origin: Origin, cx: &mut 
             {
                 forget::check_after_refusal(host, origin, cx);
             }
-            let Some(attempt) = settling.take() else {
-                return;
-            };
-            match &settled.outcome {
-                Outcome::Refused(refusal) => {
-                    let offers = may_offer
-                        && refusal.has(HelmMarker::TensorlakeForget)
-                        && !focus::has_moved_on(&origin.mark, cx);
-                    if offers {
-                        // Closing gives focus back first, in its own deferred update, and the new question
-                        // remembers what holds focus as it opens, so it has to come after that.
+            let attempt = settling.take();
+            let reported_elsewhere = match &settled.outcome {
+                // Not a refusal: the removal goes on past the helm's reply bound, so there is nothing to answer in the
+                // question. The pushed hosts list shows a machine being deleted. An SSH host shows no such state, so
+                // the helm's words stay under its row, the only place left that says the removal is still running.
+                Outcome::Refused(refusal) if refusal.status == CARRIES_ON => {
+                    if let Some(attempt) = attempt {
                         attempt.succeeded(cx);
-                        let reason = refusal.words.clone();
-                        cx.defer(move |cx| {
-                            let _ = origin.window.update(cx, |_, window, cx| {
-                                ask_forget(host, &reason, &origin.mark, window, cx);
-                            });
-                        });
-                    } else {
-                        attempt.failed(refused_line(&refusal.words), cx);
                     }
-                    // Shown inside a question, which is still up: it closes mid-attempt only when its host is gone,
-                    // and then no row draws the record either, or on a reset, which runs no completion. Dropped from
-                    // the store's record so the row does not report the one refusal a second time.
-                    if let Some(operations) = session::current_operations(cx) {
-                        operations.update(cx, |operations, cx| operations.forget(&refused_key, cx));
-                    }
+                    deletes_machine
                 }
-                Outcome::Done(_) | Outcome::Accepted(_) => attempt.succeeded(cx),
+                // Shown inside the question, which is still up: it closes mid-attempt only when its host is gone, and
+                // then no row draws the record either, or on a reset, which runs no completion. Without a question the
+                // record is the report.
+                Outcome::Refused(refusal) => match attempt {
+                    Some(attempt) => {
+                        let offers = may_offer
+                            && refusal.has(HelmMarker::TensorlakeForget)
+                            && !focus::has_moved_on(&origin.mark, cx);
+                        if offers {
+                            // Closing gives focus back first, in its own deferred update, and the new question
+                            // remembers what holds focus as it opens, so it has to come after that.
+                            attempt.succeeded(cx);
+                            let reason = refusal.words.clone();
+                            cx.defer(move |cx| {
+                                let _ = origin.window.update(cx, |_, window, cx| {
+                                    ask_forget(host, &reason, &origin.mark, window, cx);
+                                });
+                            });
+                        } else {
+                            attempt.failed(refused_line(&refusal.words), cx);
+                        }
+                        true
+                    }
+                    None => false,
+                },
+                Outcome::Done(_) | Outcome::Accepted(_) => {
+                    if let Some(attempt) = attempt {
+                        attempt.succeeded(cx);
+                    }
+                    false
+                }
+            };
+            // Dropped from the store's record so the row does not report the same answer a second time.
+            if reported_elsewhere && let Some(operations) = session::current_operations(cx) {
+                operations.update(cx, |operations, cx| operations.forget(&refused_key, cx));
             }
         })
     });

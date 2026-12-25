@@ -4476,27 +4476,6 @@
   included. The rule states the behavior.
 - Execution: planned in `plans/queue/host-setup-questions-hold.md`
 
-## slow-machine-deletion-reported-as-refused.md
-
-- Outcome: `fix code`
-- Assessment: You confirm deleting a sandbox and it takes longer than 20 seconds. Farhelm says it couldn't remove the
-  host, but the deletion is still running and will probably finish. Confirmed. Checked on main (`230cbcdb1`) by reading
-  the code, not reproduced. crates/farhelm-helm/src/hosts.rs:1536-1590 answers after 20 s with a 504, "the removal
-  carries on". crates/gui/farhelm-gui/src/hosts/remove.rs:435-440 puts "Couldn't remove this host: " before every
-  refusal, this one included. Elsewhere the app treats the same answer as routine (hosts/lifecycle.rs:286-294,
-  session_list/environment_delete.rs:43). Tests in hosts/environment_tests.rs around :330 and :430 pin today's wording.
-  R-9DAVH and R-19PR4 accept the time limit, not a failure message; see also R-KJ5VF. Not verified: Not run. How often a
-  real deletion takes more than 20 seconds is unknown. Bucket: `other`. Arguably high: it reports an irreversible
-  deletion as failed while it carries on.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: On this answer, close the question and let the host's row show the deletion's progress; do the
-  same for Retry on a failed deletion. Alternative: keep the question open but say that the deletion is still running.
-  About 60 lines, tests included.
-- Execution: planned in `plans/queue/host-commands-do-not-wait.md`
-
 ## commands-permission-help-untested.md
 
 - Outcome: `fix code`
