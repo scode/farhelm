@@ -2223,6 +2223,7 @@ fn troubled_sandbox(id: i64, tunnels_failed: bool, credentials_failed: bool) -> 
             recipe: "rust-dev".into(),
             place: farhelm_proto::Place::TensorlakeAccount,
         },
+        setup_unfinished: false,
         running_state: farhelm_proto::EnvironmentRunningState::Running,
         size: None,
         tunnels: Some(TunnelView {

@@ -132,8 +132,10 @@ the environments-sandbox-sessions part.
   rely on it; credential files are private from upload start.
 - R-DMMTA: A sandbox whose user-supplied base already holds Farhelm supervisor state is refused, and Farhelm never
   connects to a supervisor whose copied state it refused.
-- R-RHMWC: Failed sandbox setup keeps host and sandbox listed for rerun; an unknown create outcome keeps the host listed
-  until it settles, and absence settles after 15 minutes.
+- R-RHMWC: Failed or interrupted sandbox setup keeps host and sandbox listed. Until setup has recorded where Farhelm is
+  installed, Hosts offers no Update and offers the setup rerun instead, also after the app restarts, unless work on the
+  host is under way or Hosts shows the sandbox as suspended, changing state, being deleted or with a failed deletion; an
+  unknown create outcome keeps the host listed until it settles, and absence settles after 15 minutes.
 
 **The Tensorlake section of Settings**
 
@@ -573,11 +575,18 @@ test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::copied_superv
 
 ### R-RHMWC: Failed and unsettled setup
 
-Rerunning continues against the same sandbox. When a create's outcome is unknown and the sandbox is not yet visible,
-setup and Delete sandbox keep the host listed until that request settles. A later retry finds and cleans up a sandbox
-that appeared after the failed reply. Absence settles only 15 minutes after the create request.
+Rerunning continues against the same sandbox. Neither the rerun nor Update is offered while a setup or other work on the
+host is under way, in the states where R-C4QBW, R-Y79SG and R-WP8W5 withhold them, or while Hosts shows a failed
+deletion. A setup that fails after the install locations are recorded offers its rerun beside Update until a later setup
+or Update replaces that run or the app restarts. Update also finishes the installation (R-12MHR). When a create's
+outcome is unknown and the sandbox is not yet visible, setup and Delete sandbox keep the host listed until that request
+settles. A later retry finds and cleans up a sandbox that appeared after the failed reply. Absence settles only 15
+minutes after the create request.
 
 enforced_by:
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::an_unfinished_setup_stays_marked_across_a_restart,
+test:crates/gui/farhelm-gui/src/hosts/offers/tests.rs::an_unfinished_setup_is_offered_again_without_a_run,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::an_unfinished_sandbox_is_set_up_again_without_a_retained_run,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::failed_prepare_keeps_ownership_and_rerun_continues_without_recreate,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::unresolved_create_blocks_delete_across_restart_until_sandbox_appears,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::settled_absence_and_definite_refusal_allow_delete

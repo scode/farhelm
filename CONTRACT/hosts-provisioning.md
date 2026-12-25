@@ -323,11 +323,14 @@ test:crates/farhelm-helm/src/provisioning.rs::upgrade_floor_advice_preserves_sha
 ### R-67TBP: Update all
 
 It makes the same authorized request as each host's own Update. A host's Update is available when it is a remote host
-with nothing running or in flight on it that does not run a newer Farhelm. A host already busy with setup or another run
-is skipped rather than queued, so an add in flight cannot turn the click into a delayed update after its setup finishes.
-Each remote host keeps its own validation, progress and result, so one failure does not hide or delay the others.
+with nothing running or in flight on it that does not run a newer Farhelm. A host that another Farhelm owns has no
+available Update (R-QPEP8). Nor does a sandbox or container on which setup has not yet recorded where Farhelm is
+installed (for a sandbox, R-RHMWC), or one that is suspended, stopped, changing state, being deleted or shown with a
+failed deletion (R-C4QBW, R-WP8W5). A host already busy with setup or another run is skipped rather than queued, so an
+add in flight cannot turn the click into a delayed update after its setup finishes. Each remote host keeps its own
+validation, progress and result, so one failure does not hide or delay the others.
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/hosts/offers/tests.rs::an_unfinished_setup_is_offered_again_without_a_run,
 test:crates/gui/farhelm-gui/src/hosts/update/tests.rs::update_all_updates_every_available_remote_host_and_skips_the_rest,
 test:crates/gui/farhelm-gui/src/hosts/update/tests.rs::update_all_lets_each_host_keep_its_own_result
 

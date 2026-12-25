@@ -128,6 +128,7 @@ pub(crate) fn environment_host(provider: Provider, state: HostStateView) -> Host
             place,
         },
         tunnels: None,
+        setup_unfinished: false,
         running_state: crate::hosts::tests::running_state(&host.state),
         size: None,
     });

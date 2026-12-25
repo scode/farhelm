@@ -22,8 +22,9 @@
 //! The host menu ([`super::menu`]) renders only what this says; the rules are tested here, without a window. The menu
 //! draws Retry ([`Offers::retry`]), which on a host whose machine's deletion failed deletes it again, and, for a
 //! mismatched identity, Adopt ([`Offers::adopt`], [`adoptable`]), then the rerun of a failed setup on an SSH host or a
-//! Tensorlake sandbox ([`HostKind::setup_rerun`]), the rerun of a failed Update, Update (live, greyed on the helm's own
-//! machine, or the app's own check there in the installed desktop app), Settings, Uninstall on an SSH host
+//! Tensorlake sandbox ([`HostKind::setup_rerun`]) and of a sandbox's unfinished one ([`setup_unfinished`]), the rerun
+//! of a failed Update, Update (live, greyed on the helm's own machine, or the app's own check there in the installed
+//! desktop app), Settings, Uninstall on an SSH host
 //! ([`Offers::uninstall`]), and Remove on a host whose removal only forgets it ([`Offers::remove`]) or Delete sandbox
 //! or Delete container on one whose removal deletes its machine ([`Offers::delete`]); the inline Update and Update all
 //! ask the panel's own offer (`super::update::available`), which never includes the app's check.
@@ -168,7 +169,7 @@ impl HostKind {
         }
     }
 
-    /// How the menu's Re-run runs the host's failed setup again ([`super::setup::rerun`]), or `None` where it cannot:
+    /// How the menu's Re-run runs the host's failed or unfinished setup again ([`super::setup::rerun`]), or `None` where it cannot:
     /// an SSH host probes its registered destination. Environment hosts
     /// support this recovery wherever the provider offers host setup, even
     /// if the original host was created for a session.
@@ -298,6 +299,14 @@ pub(crate) fn failed_operation(
         .and_then(|run| run.operation)
 }
 
+/// Whether `host` is a sandbox or container whose first setup never recorded where Farhelm is installed. The helm says
+/// so from the stored host, so it is known after a restart too, when the failed or interrupted run is gone (R-RHMWC).
+pub(crate) fn setup_unfinished(host: &HostView) -> bool {
+    host.environment
+        .as_ref()
+        .is_some_and(|environment| environment.setup_unfinished)
+}
+
 /// Whether the host has a provisioning run going on now.
 pub(crate) fn run_active(progress: Option<&ProvisioningView>) -> bool {
     progress.is_some_and(|run| run.run_id.is_some() && run.status == RunStatus::Running)
@@ -312,8 +321,9 @@ pub(crate) struct Offers {
     /// `false` while the host has work in flight or a run going on, so a host's settings never change under its own
     /// running setup or Update.
     pub(crate) settings_enabled: bool,
-    /// The rerun of the host's failed setup or Update, if one is offered, and whether it can be chosen now: a failed
-    /// Update on the helm's own machine is offered greyed, like that machine's Update, since the panel cannot update it.
+    /// The rerun of the host's failed or unfinished setup, or of its failed Update, if one is offered, and whether it
+    /// can be chosen now: a failed Update on the helm's own machine is offered greyed, like that machine's Update, since
+    /// the panel cannot update it.
     pub(crate) rerun: Option<(Rerun, bool)>,
     /// Update, if offered: live, or greyed with the reason on the helm's own machine.
     pub(crate) update: Option<Update>,
@@ -370,8 +380,8 @@ pub(crate) fn adoptable(state: &HostStateView) -> Option<&str> {
     }
 }
 
-/// How a failed setup is run again ([`HostKind::setup_rerun`]): what the rerun's probe asks the helm, and what kind of
-/// plan comes back.
+/// How a failed or unfinished setup is run again ([`HostKind::setup_rerun`]): what the rerun's probe asks the helm, and
+/// what kind of plan comes back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SetupRerun {
     /// Probe the host's registered SSH destination; a plan is the setup confirmation's ("Set up host").
@@ -458,20 +468,22 @@ pub(crate) fn resumable(state: &HostStateView) -> bool {
     )
 }
 
-/// Which failed run a rerun repeats.
+/// What a rerun repeats.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Rerun {
-    /// The host's setup (the helm's `add` operation).
+    /// The host's setup (the helm's `add` operation): one whose run failed, or one that never finished and may have no
+    /// run left to show for it ([`setup_unfinished`]).
     Setup,
     /// The host's Update.
     Update,
 }
 
 impl Rerun {
-    /// The menu item's description line, as the old menu worded it.
+    /// The menu item's description line. A setup is not called failed here: one that Farhelm's own restart cut short is
+    /// offered too, with no failed run on screen.
     pub(crate) fn description(self) -> &'static str {
         match self {
-            Rerun::Setup => "Try the failed setup again",
+            Rerun::Setup => "Run this host's setup again",
             Rerun::Update => "Try the failed update again",
         }
     }
@@ -541,12 +553,14 @@ impl Update {
 ///
 /// - **Rerun** of the failed run's operation, unless work is in flight or the Update would downgrade Farhelm.
 ///   A failed uninstall is continued by its own item, never rerun.
+///   A sandbox or container whose setup never finished ([`setup_unfinished`]) is offered the setup rerun with no
+///   failed run too, unless a run is going on. The menu then drops it for a kind with no setup of its own to run again.
 ///   The rerun of a failed Update is greyed where the panel cannot update the host (the helm's own machine), as the old
 ///   menu greyed it; the helm refuses that Update before any run exists, so only a run an older helm retained can get
 ///   here.
 /// - **Update** when nothing runs or is in flight, the host is not the helm's own machine waiting for the app to start
-///   its supervisor, and it does not run a newer Farhelm. On the helm's own machine it is [`Update::Greyed`] wherever
-///   it would otherwise be offered.
+///   its supervisor, and it does not run a newer Farhelm. Never while its setup is unfinished: the helm could only
+///   refuse it. On the helm's own machine it is [`Update::Greyed`] wherever it would otherwise be offered.
 /// - **Settings** always, chosen only while the host is idle.
 /// - **Uninstall** for a kind the panel uninstalls, chosen only while the host is idle; after a failed uninstall too,
 ///   since choosing it again is how that run is continued.
@@ -587,7 +601,9 @@ pub(crate) fn offers(
     // there; the old row's own rule for Suspend and Resume ("Retry or Delete is what a failed deletion needs") is the
     // one followed here.
     let leaving = matches!(host.state, HostStateView::Deleting { .. });
+    let unfinished = setup_unfinished(host);
     let rerun = failed_operation(progress)
+        .or((unfinished && !running).then_some(ProvisioningOperation::Add))
         .filter(|_| provisioning_allowed && !in_flight && !leaving)
         .and_then(|operation| match operation {
             ProvisioningOperation::Add => Some((Rerun::Setup, true)),
@@ -601,7 +617,8 @@ pub(crate) fn offers(
         && provisioning_allowed
         && !needs_app_supervisor(host)
         && !too_new
-        && !leaving;
+        && !leaving
+        && !unfinished;
     let update = update_offered.then(|| {
         if kind.updates_from_panel() {
             Update::Available

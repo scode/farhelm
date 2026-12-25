@@ -983,6 +983,7 @@ fn the_checkout_mark_explains_an_environments_checkout(cx: &mut TestAppContext) 
             place: Place::TensorlakeAccount,
         },
         tunnels: None,
+        setup_unfinished: false,
         running_state: farhelm_proto::EnvironmentRunningState::Running,
         size: None,
     });

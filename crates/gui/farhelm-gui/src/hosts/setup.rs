@@ -33,7 +33,7 @@
 //!   and the helm's words, with the same lifetime; it also goes once the preference is on, or after a reset. A save the
 //!   operation store refuses because another preference save is in flight shows there too, in the words Settings uses
 //!   for such a press ([`Refused::WORDS`]).
-//! - **The rerun of a failed setup** ([`rerun`], the host menu's Re-run) probes the host's registered destination again,
+//! - **The rerun of a failed or unfinished setup** ([`rerun`], the host menu's Re-run) probes the host's registered destination again,
 //!   with the install paths it recorded, under the host's own key, as the old app did ("failed ADD rerun probes the
 //!   registered destination"). A supervisor that answers now is registered as it is and the row follows the pushed
 //!   state; a plan opens the same confirmation, titled with the host's name and drawn with its mark, or goes out
@@ -167,8 +167,8 @@ pub(crate) enum Target {
         /// so its next plan still asks, and the confirmation belongs to the request's card ([`confirm`]).
         from_agent: bool,
     },
-    /// A registered host whose failed setup the user runs again from its row: the title names it as its row does, and
-    /// the tile is its own mark. A refusal shows under its row ([`rerun`]) and, while Hosts is closed, warns its rail
+    /// A registered host whose failed or unfinished setup the user runs again from its row: the title names it as its
+    /// row does, and the tile is its own mark. A refusal shows under its row ([`rerun`]) and, while Hosts is closed, warns its rail
     /// avatar ([`super::status::failed`]), which is what `host`, its registry id, is for.
     Registered {
         host: i64,
@@ -740,7 +740,7 @@ pub(crate) fn rerun_command(host: &HostView, how: SetupRerun) -> Result<Command,
     ))
 }
 
-/// Run `host`'s failed setup again, the host menu's Re-run, with `mark` the [`Mark`] taken in its click handler: probe
+/// Run `host`'s failed or unfinished setup again, the host menu's Re-run, with `mark` the [`Mark`] taken in its click handler: probe
 /// the host under its own key as its kind says ([`HostKind::setup_rerun`]), and go on from the plan as the module docs
 /// say. SSH asks if the choice in the pressed frame requires it or the user restores confirmation while the probe is
 /// out. Tensorlake uses its own creation question ("Create Tensorlake sandbox · <name>", with no Back) and requires

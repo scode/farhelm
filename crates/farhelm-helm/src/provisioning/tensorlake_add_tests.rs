@@ -1583,6 +1583,10 @@ async fn recipe_session_failure_cleanup_runs_after_the_202_and_retains_failed_cl
                     && view.status == RunStatus::Running),
             "the 202's run is listed running while the launch waits"
         );
+        assert!(
+            listed_as_unfinished(&f, host).await,
+            "a launch's host is marked too; only that run keeps Hosts from offering setup again (R-RHMWC)"
+        );
         f.wait_for_backend("wait-tensorlake-ssh").await;
         let rows = f.harness.store.list_hosts().await.unwrap();
         let row = rows.iter().find(|row| row.id == host).unwrap();
@@ -2699,6 +2703,10 @@ async fn lazy_preparation_explains_its_wait_and_fresh_cache_skips_installation()
     assert_eq!(prepare.status, StepStatus::Running);
     assert_eq!(prepare.explanation.as_deref(), Some(explanation));
     assert!(
+        listed_as_unfinished(&f, first.host_id).await,
+        "a first setup is marked too; only its listed run keeps Hosts from offering setup again (R-RHMWC)"
+    );
+    assert!(
         f.model().sandboxes.iter().all(|sandbox| !sandbox
             .name
             .as_deref()
@@ -3784,6 +3792,50 @@ async fn new_hosts_from_image_and_snapshot_bases_build_before_create() {
         assert_eq!(
             model.sandboxes[2].snapshot_id.as_deref(),
             Some(prepared.id.as_str())
+        );
+    }
+}
+
+/// What Hosts is told about `host`'s setup: whether it never finished.
+async fn listed_as_unfinished(f: &Fixture, host: HostId) -> bool {
+    crate::hosts::host_views(&f.harness.state)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|view| view.id == host)
+        .expect("the host is listed")
+        .environment
+        .expect("a sandbox host")
+        .setup_unfinished
+}
+
+/// R-RHMWC: a failed run lives only in the helm's memory, so what tells Hosts
+/// to offer setup again must come from the stored host. It says so from the
+/// failure on and after a restart, but no longer once the install locations
+/// are recorded: a setup that fails after that is finished by Update, which
+/// the helm would refuse to an unfinished host.
+#[farhelm_testtrace::test]
+async fn an_unfinished_setup_stays_marked_across_a_restart() {
+    for (failing, unfinished) in [("check-supervisor-state", true), ("install-farhelm", false)] {
+        let f = fixture(false).await;
+        let host = f.legacy_host().await;
+        f.backend_config(serde_json::json!({"default": {"fail_action": failing}}));
+        let accepted = f.rerun(host).await;
+        assert_eq!(f.finish(accepted.host_id).await.status, RunStatus::Failed);
+        assert_eq!(
+            listed_as_unfinished(&f, host).await,
+            unfinished,
+            "{failing}"
+        );
+        let f = f.restart().await;
+        assert!(
+            f.service.view(host).await.unwrap().run_id.is_none(),
+            "the premise: no run survives the restart"
+        );
+        assert_eq!(
+            listed_as_unfinished(&f, host).await,
+            unfinished,
+            "{failing}, after the restart"
         );
     }
 }

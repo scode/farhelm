@@ -483,6 +483,17 @@ pub struct EnvironmentHostView {
     /// Recipe forwards for the current connection, absent without a lease.
     #[serde(default)]
     pub tunnels: Option<TunnelView>,
+    /// Setup has not recorded where Farhelm is installed on the machine. The
+    /// helm then refuses to connect or to update it. For a sandbox, running
+    /// setup again is what is left (R-RHMWC). A container has no setup of its
+    /// own to run again (R-45WQF).
+    ///
+    /// It is read from the stored host, so it also holds after a restart, when
+    /// no run is retained. It says nothing about work under way: it is true
+    /// during a first setup or launch as well, whose listed run tells them
+    /// apart.
+    #[serde(default)]
+    pub setup_unfinished: bool,
 }
 
 /// Cleanup identifies confirmed owned resources separately from their names.

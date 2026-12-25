@@ -920,6 +920,7 @@ pub(super) fn environment_window<'a>(
         place_name: None,
         target: sandbox(recipe),
         tunnels: None,
+        setup_unfinished: false,
         running_state: farhelm_proto::EnvironmentRunningState::Running,
         size: None,
     };

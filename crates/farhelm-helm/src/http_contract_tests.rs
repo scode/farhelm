@@ -370,6 +370,7 @@ fn environment_view(
         name: format!("farhelm-host-k7q2-host{id}-m3x9"),
         place_name: None,
         tunnels: None,
+        setup_unfinished: false,
         running_state,
         target: farhelm_proto::LaunchTarget::Environment {
             recipe: "rust-dev".into(),

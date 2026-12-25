@@ -330,6 +330,7 @@
         },
         "tunnels": null,
         "running_state": "running",
+        "setup_unfinished": false,
         "size": {
           "cpus": 2,
           "memory_gb": 4,
@@ -378,6 +379,7 @@
         },
         "tunnels": null,
         "running_state": "not_running",
+        "setup_unfinished": false,
         "size": {
           "cpus": 2,
           "memory_gb": 4,
