@@ -5242,6 +5242,9 @@ mod tests {
         let backend = FakeBackend::skewed(root.path().to_path_buf());
         *backend.fail.lock().unwrap() = Some("restart-supervisor".into());
         let service = service(&harness, backend.clone(), root.path());
+        // A release build below 1.0.0 would refuse to downgrade the scripted host
+        // before storing either path. Give the helm a newer build in this test.
+        *service.helm_build_override.lock().unwrap() = Some("2.0.0".into());
         let preview = service.plan_update(host).await.unwrap();
         *backend.probe.lock().unwrap() = Some(Ok(ProbeObservation::SkewedSupervisor {
             database_schema: None,
