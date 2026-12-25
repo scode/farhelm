@@ -3069,10 +3069,6 @@ consequences.
 - [`flicker-alert-test-uses-quiet-baseline.md`](flicker-alert-test-uses-quiet-baseline.md) — Test gap: in
   `ntfy_tests.rs:1397` the first wait is the quiet baseline, which never alerts, so the flicker check cannot fail.
 
-- [`batched-ntfy-alerts-ignore-late-changes.md`](batched-ntfy-alerts-ignore-late-changes.md) — The ntfy sender takes
-  every due alert and reads the settings once per batch (`ntfy.rs:731`), so with a slow server later alerts still go out
-  after a switch-off, a server change or the end of the wait.
-
 - [`abandoned-download-sweep-test-misses-part-files.md`](abandoned-download-sweep-test-misses-part-files.md) — Test gap:
   `abandoned_staging_files_are_removed_on_first_use` (`provisioning/release_payloads.rs:2970`) plants `.part` files of
   the asset it then downloads, so it passes even if the sweep ignores `.part` files.

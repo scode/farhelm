@@ -76,14 +76,16 @@ holds it through its grace period, applies withdrawals, quiet hours and the rate
   session and kind) and timed withdrawal records (list in detail).
 - R-KXXRN: A connection's end withdraws only waiting alerts; a blocked alert survives a disconnect, and the reconnected
   refresh withdraws it only if it finds its session over.
-- R-QMEWR: A connection that drops and returns while a waiting alert is in its grace period loses that alert for a
-  session still waiting (accepted gap; window: settling time plus grace period).
+- R-QMEWR: A connection that drops and returns while a waiting alert is in its grace period, or due and waiting its turn
+  (R-Q0EM9), loses that alert for a session still waiting (accepted gap; window: settling time plus grace period plus
+  any such wait).
 - R-441ZS: Each queued alert carries its start: the spell's first Waiting reading, or the agent's report read before the
   blocked mark is written.
 - R-30P76: On taking an alert the sender re-reads settings, drops it if withdrawn at or after its start, sends at once
   under zero grace, else holds it until now + grace; a repeat keeps the earlier due time.
-- R-Q0EM9: At an alert's due time the sender re-reads settings (a switch turned off drops it), then applies the rate
-  window and host name as for any send.
+- R-Q0EM9: The sender takes held alerts one at a time, the earliest due first. At an alert's turn (its due time, or once
+  the send before it finishes) it re-reads settings (a switch turned off drops it), then applies the rate window and
+  host name as for any send.
 - R-898F6: Withdrawals take only the `Attention` lock, never the queue, and are remembered with their time so they also
   reach alerts still queued; comparing with the start keeps them off later spells.
 
@@ -326,7 +328,8 @@ enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::a_disconnect_withdraws_
 
 Beyond R-XE5TW (the grace period follows the settling time): the window is the accepted cost of withdrawing waiting
 alerts on disconnect (R-KXXRN). The reconnect baselines the still-waiting session as already handled, so its alert is
-lost. The window is the 3-second settling time plus the grace period.
+lost. The window is the 3-second settling time plus the grace period, and longer when the alert then waits its turn
+behind another send (R-Q0EM9).
 
 enforced_by: review
 
@@ -348,7 +351,13 @@ test:crates/farhelm-helm/src/ntfy_tests.rs::attention_since_an_alert_began_withd
 
 ### R-Q0EM9: Sending a held alert
 
-enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::the_sender_sends_a_held_alert_when_it_is_due, review
+An alert that falls due while another is being sent stays held until its turn, so a withdrawal or a settings change made
+meanwhile still applies to it.
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::the_sender_sends_a_held_alert_when_it_is_due,
+test:crates/farhelm-helm/src/ntfy_tests.rs::a_wait_that_ends_during_a_slow_send_is_not_sent,
+test:crates/farhelm-helm/src/ntfy_tests.rs::switching_alerts_off_during_a_slow_send_stops_the_rest,
+test:crates/farhelm-helm/src/ntfy_tests.rs::alerts_due_together_are_taken_one_at_a_time, review
 
 ### R-898F6: Withdrawals never wait on the queue
 

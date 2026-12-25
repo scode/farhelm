@@ -13,6 +13,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - undated (R-0880Z, R-8QPR7, R-AW5H3, R-QDESX): until helm schema 105 an agent's blocked report was an `agent_blocked`
   notice in the rail's bell instead of a session mark; schema 104 had widened the notice kinds for it; source: I0570.5.
 
+- 2026-12-24 (R-Q0EM9, R-QMEWR): the sender takes one due alert at a time. Until then it took all that were due
+  together, with the settings read once, and an alert already taken could no longer be withdrawn; behind a slow ntfy
+  server, alerts went out for sessions the user had since answered, or after alerts were switched off. An alert waiting
+  its turn can now also be lost to a reconnect, so R-QMEWR's window includes that wait. Source: triage outcome
+  `batched-ntfy-alerts-ignore-late-changes.md`, plan `status-follows-the-agent`.
+
 ## Schema changelog
 
 - undated (R-QC9C7): helm schema 47 added the dedicated ntfy settings singleton; source: I0572.1.
