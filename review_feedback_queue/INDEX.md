@@ -3481,10 +3481,6 @@ consequences.
   stamps activity for every line (`direct_agent/runtime.rs:1092`), so replayed output after downtime and an idle agent's
   setting replies read as active now and can turn a seen row unseen (`R-4WQD3`).
 
-- [`viewer-resize-counts-as-agent-activity.md`](viewer-resize-counts-as-agent-activity.md) — The screen sampler ignores
-  terminal size (`service/ticker.rs:600`), so a viewer's resize of an idle session read by change counting looks like
-  work: the row moves up, its age resets, and it can turn unread (`R-4WQD3`).
-
 - [`oversized-report-test-ignores-size-limit.md`](oversized-report-test-ignores-size-limit.md) — Test gap:
   `reading_rebounds_the_file_and_its_evidence` (`hook_report.rs:1123`) uses a file of spaces, which fails as invalid
   JSON whatever its size, so removing the size check would pass.

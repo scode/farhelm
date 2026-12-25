@@ -390,7 +390,9 @@ pub(crate) struct SampleCounts {
     /// current one.
     pub(crate) samples: u64,
     /// How many consecutive comparisons, ending with the current one,
-    /// found the screen unchanged.
+    /// found the screen unchanged. A screen that differs as a resize's redraw
+    /// is skipped, so a streak can stand although this screen is not the last
+    /// one (`ActivitySample::note_size`).
     pub(crate) unchanged_streak: u64,
 }
 

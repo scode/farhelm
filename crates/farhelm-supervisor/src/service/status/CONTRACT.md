@@ -1,8 +1,8 @@
 +++
 summary = "What a session reads as: the ticker's sampled screens (sample-counted, provisional unknown after reload), a directly integrated agent's runtime status in their place, screen_yolo latch, last_activity_at and last_work_started_at dating, the never-started excerpt, session notifications."
-depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store"]
+depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/terminal-host"]
 implements = ["session-status-row","session-creation","notifications-notices","host-operation-waits","sessions-restart","agent-integration","session-list","durability-and-upgrades","launch-agent-options","harness-omp","harness-grok","terminal-tabs","destructive-consent","harness-shells","hosts-provisioning","direct-agents"]
-implements_rules = ["R-K3WPG","R-WJ1HG"]
+implements_rules = ["R-K3WPG","R-WJ1HG","R-AM9XZ","R-5SAXR","R-5TEBF"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/notifications.rs"
@@ -53,7 +53,7 @@ maps them onto replies.
   way whichever of the runtime's report, the durable record or a cached launch error the Error comes from; any other
   doubt, and every grid session's Error, leaves it false and omitted.
 - R-XBHY2: The generic reader counts a session's own samples, never elapsed time: three consecutive unchanged samples
-  read idle, anything else live reads running, and it never reads waiting.
+  read idle, anything else live reads running (a resize's redraw leaves the count alone), and it never reads waiting.
 - R-GPJJR: A new launch reads running before its first comparison; a reloaded live terminal reports provisional
   `unknown` until fresh evidence (exceptions in detail).
 
@@ -77,8 +77,8 @@ maps them onto replies.
 - R-8XQ6X: The ticker dates the work it sees (or a directly integrated agent's runtime reports) into a persisted
   `last_activity_at` (session row and wire), which drives the displayed age and the helm's seen/unseen comparison.
 - R-K16QN: `last_activity_at` starts at the session's creation time and is restored verbatim on supervisor restart.
-- R-R1Z4Y: A sample dates activity when it reads working (from change counting only on an actual change) or when waiting
-  begins; a question that stays on screen and an idle reading never do.
+- R-R1Z4Y: A sample dates activity when it reads working (from change counting only on an actual change that is not a
+  resize's redraw) or when waiting begins; a question that stays on screen and an idle reading never do.
 - R-MENA7: As with work starts, the first sample that establishes a run's baseline never dates activity.
 - R-RRR6Z: `last_activity_at` advances only when the dated sample is at least a minute newer than the stored value.
 - R-QRGDS: A published activity value is always the time of the sample that observed it, never the time it was
@@ -225,8 +225,11 @@ test:crates/farhelm-supervisor/src/service/status.rs::a_direct_agent_without_a_r
 ### R-XBHY2: The generic reader counts samples
 
 Beyond R-H041Z (the generic reader: running on change, idle after consecutive unchanged samples, never waiting): the
-count is three consecutive unchanged samples of the session's own, not elapsed time. Anything else live reads running,
-and it never reads waiting, since a blocked agent and a finished one are equally quiet.
+count is three consecutive unchanged samples of the session's own, not elapsed time. A sample whose text differs only as
+a resize's redraw (R-R1Z4Y) neither adds to the count nor resets it, so an idle session stays idle. When an agent's own
+reader does not recognize such a sample (R-9PXZ6), the previous reading stands, and unless that was running the count
+starts at three, so the same screen seen again starts no work. Anything else live reads running, and it never reads
+waiting, since a blocked agent and a finished one are equally quiet.
 
 Why: the sampler works through live terminals on a budgeted round robin, so a session's real sampling period grows with
 the fleet; any wall-clock window would eventually report a continuously working agent as idle because the host was busy.
@@ -234,13 +237,15 @@ the fleet; any wall-clock window would eventually report a continuously working 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/status.rs::the_quiet_sample_threshold_decides_running_from_idle_at_both_edges,
 test:crates/farhelm-supervisor/src/service/status.rs::a_session_that_changes_at_every_sample_stays_running_at_any_cadence,
-test:crates/farhelm-supervisor/src/service/ticker.rs::a_busy_terminal_stays_running_when_the_rotation_samples_it_rarely
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_busy_terminal_stays_running_when_the_rotation_samples_it_rarely,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_resize_s_redraw_neither_dates_nor_starts_work_but_the_third_sample_does,
+test:crates/farhelm-supervisor/src/service/ticker.rs::an_unrecognized_frame_during_a_resize_leaves_an_idle_agent_idle
 
 ### R-GPJJR: Before the first comparison
 
 A new launch reads running before its first comparison. A reloaded live terminal instead reports provisional `unknown`
-until a changed screen, a reading from recognized content, or three quiet comparisons give fresh status evidence, so a
-recognized idle prompt ends the gap on its first sample.
+until a changed screen (a resize's redraw aside, R-R1Z4Y), a reading from recognized content, or three quiet comparisons
+give fresh status evidence, so a recognized idle prompt ends the gap on its first sample.
 
 Exceptions: a recognized waiting prompt is reported at once, and dead-terminal and recorded-error outcomes bypass the
 provisional state. What the helm shows for a provisional `unknown` is R-PR742.
@@ -251,7 +256,8 @@ host, then the restored state's (R-2FVZK).
 enforced_by:
 test:crates/farhelm-supervisor/src/service/status.rs::a_session_that_has_not_been_watched_twice_is_running_rather_than_idle,
 test:crates/farhelm-supervisor/src/service/status.rs::a_reloaded_live_terminal_waits_for_status_evidence,
-test:crates/farhelm-supervisor/src/service/ticker.rs::cant_tell_screens_do_not_end_the_startup_gap_but_a_recognized_one_does
+test:crates/farhelm-supervisor/src/service/ticker.rs::cant_tell_screens_do_not_end_the_startup_gap_but_a_recognized_one_does,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_resize_s_redraw_does_not_end_the_startup_gap
 
 ### R-FFRWB: The YOLO latch
 
@@ -339,7 +345,10 @@ test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_session_dates_its_activity
 Beyond R-4WQD3 (last active is the last time the agent was seen working or the moment it started waiting): a working
 reading from recognized content dates activity on every such sample; a working reading from change counting dates it
 only when the screen actually changed, since change counting's working also covers the quiet samples before it decays.
-The sample where waiting begins dates it. A question that stays on screen does not refresh it, and idle never does.
+The first two samples after the terminal's size changed are a new starting point for change counting: what differs in
+them is taken for the redraw, so it neither dates activity nor starts a working reading, and work that starts within
+them is noticed about two samples later, or not at all when its output also ends within them. The sample where waiting
+begins dates it. A question that stays on screen does not refresh it, and idle never does.
 
 A directly integrated agent's activity is the runtime's own time of the last thing the agent did, which the ticker holds
 and publishes by the same quantum rule as a sampled screen's.
@@ -347,7 +356,11 @@ and publishes by the same quantum rule as a sampled screen's.
 enforced_by:
 test:crates/farhelm-supervisor/src/service/ticker.rs::work_starts_and_activity_dates_follow_the_reading_transitions,
 test:crates/farhelm-supervisor/src/service/ticker.rs::codex_idle_redraws_neither_date_nor_start_work_but_a_running_title_does,
-test:crates/farhelm-supervisor/src/service/ticker.rs::codex_composer_redraws_do_not_date_a_real_terminal_but_output_does
+test:crates/farhelm-supervisor/src/service/ticker.rs::codex_composer_redraws_do_not_date_a_real_terminal_but_output_does,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_resize_s_redraw_neither_dates_nor_starts_work_but_the_third_sample_does,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_recognized_working_screen_counts_during_a_resize,
+test:crates/farhelm-supervisor/src/service/ticker.rs::an_unrecognized_frame_during_a_resize_leaves_an_idle_agent_idle,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_resized_terminal_at_rest_stays_idle_and_undated
 
 ### R-MENA7: A baseline dates nothing
 
