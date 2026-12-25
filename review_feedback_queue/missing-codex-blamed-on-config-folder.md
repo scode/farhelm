@@ -37,7 +37,8 @@ generic wording.
 
 Rules that might seem to cover it: R-T7RS3 (`CONTRACT/harness-codex.md`), R-JNRYZ (launch module) and R-158VX specify
 that a missing program fails the launch with an error naming the reason and what to check. They justify refusing the
-launch and do not accept advice that is wrong for this cause. The plan `plans/queue/agents-start-behind-wrappers.md`, PR
-5, adds a sentence to the same advice about wrappers that ask for input, so the two changes touch the same text.
+launch and do not accept advice that is wrong for this cause. Triage outcome `codex-wrapper-prompt-blocks-launch.md` has
+since added two sentences to the same advice, about wrappers that ask for input. They don't fit a missing program
+either, so a fix leaves them out for this cause.
 
 From the whole-product user-experience review at the reviewed commit. Source analysis only; nothing was run.

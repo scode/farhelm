@@ -305,7 +305,9 @@ test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::prompt_and_conversation_
 Claude, Antigravity (TUI), Antigravity (Farhelm), Codex, Grok and Muse label it **conversation id**, Goose and OpenCode
 **session id**, Pi and OMP **session file**.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/request_tests.rs::restart_with_asks_for_what_the_agent_calls_its_conversation,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::reset_choices_help_names_the_field_it_clears, review
 
 ### R-ZHT0B: The selector clears on a type change
 

@@ -73,7 +73,7 @@ pub(super) fn agent_launch(selection: LaunchSelection, resume: bool) -> SessionL
     }
 }
 
-fn selection(harness: LaunchHarness) -> LaunchSelection {
+pub(super) fn selection(harness: LaunchHarness) -> LaunchSelection {
     LaunchSelection {
         custom_agent: None,
         harness,

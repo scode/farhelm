@@ -15,9 +15,9 @@ folder, so the dialog looks like a dead end.
 Bucket: `other`. The user can cancel and find Replace, and nothing is lost.
 
 The line is `required_conversation_help` in `crates/gui/farhelm-gui/src/launcher/view/more_options.rs:352-361`. The
-field's own label is specific to the agent (`conversation_label`, 366-379): Session file for Pi and OMP, Session ID for
-Goose and OpenCode, Conversation ID for the rest. The variant for directly integrated agents does say where to look: "if
-an earlier start or restart failed, check its error message for the ID". The card in the session pane for an interrupted
+field's own label is specific to the agent (`conversation_label`): Session file for Pi and OMP, Session ID for Goose and
+OpenCode, Conversation ID for the rest. The variant for directly integrated agents does say where to look: "if an
+earlier start or restart failed, check its error message for the ID". The card in the session pane for an interrupted
 session already tells the user to choose Replace (`session_pane/card.rs:684-691`), so the advice exists in the app but
 not here.
 
@@ -28,9 +28,9 @@ Fix: name only what this agent takes, say in a few words where the agent shows i
 new conversation in the same folder if there is no ID.
 
 Possible cover: R-0B625 says that the field is then required and explains why. The line does explain why, and the rule
-does not address what a user without an ID should do. `trailing-restart-with-hardcodes-conversation-id.md` covers two
-other strings with the wrong noun, the refusal and the Reset tooltip; its planned fix does not change this line, and
-doing both together would be sensible.
+does not address what a user without an ID should do. The refusal and the Reset choices help, which said "conversation
+ID" for every agent, now use the field's own name (`conversation_name` in `launcher/request.rs`). This line does not
+yet.
 
 Confidence: confirmed from source.
 

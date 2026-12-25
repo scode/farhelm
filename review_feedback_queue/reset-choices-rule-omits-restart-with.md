@@ -19,7 +19,8 @@ Coverage check when recorded: not covered.
 
 - `plans/queue/launcher-environments-explain.md` makes Reset choices wait while an answer is being saved, and keeps
   R-QGM1Z as it is. `plans/queue/folders-stay-with-their-machine.md` also only honors the rule.
-- `trailing-restart-with-hardcodes-conversation-id.md` is about the words "conversation ID" in the button's help.
+- The button's help now names the field as its label does ("conversation ID", "session ID" or "session file"). That
+  changed no rule.
 - No TODO.md or BUGS.md entry covers it.
 
 Location: `CONTRACT/launch-agent-options.md:104` (R-QGM1Z; its detail, `:498`, holds only the tests)
@@ -31,9 +32,9 @@ choices override them when used, but its historical trust value is ignored."
 opened on an agent launch. It restores the launch the launcher opened with (agent, model, effort, permissions, custom
 flags and wrapper prefix) and clears the conversation field. The remembered permission is not used. This looks intended:
 the method's docs say so, the button's help reads "Restore the session's current settings and clear the conversation
-ID." (`launcher/view.rs:3279`), and `restart_with_shows_the_stored_permission_and_resets_to_it`
-(`launcher/draft_tests.rs:1020`) tests it. It also fits R-RXD4A (`CONTRACT/sessions-lifecycle.md`), by which Restart
-with starts from the session's stored settings.
+ID." (`launcher/view.rs`; the last words follow the agent's label), and
+`restart_with_shows_the_stored_permission_and_resets_to_it` (`launcher/draft_tests.rs:1020`) tests it. It also fits
+R-RXD4A (`CONTRACT/sessions-lifecycle.md`), by which Restart with starts from the session's stored settings.
 
 Fix: add the case to R-QGM1Z, for example "In Restart with, it restores the session's stored launch settings and clears
 the conversation field", and name that test in `enforced_by`. The docs of `reset_choices` quote the rule beside the

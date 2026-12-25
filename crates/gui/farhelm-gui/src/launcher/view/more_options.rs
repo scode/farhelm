@@ -17,7 +17,7 @@ use crate::components::{Button, HoverHelp, Role, Tier};
 use crate::host_text::{HostSentence, HostText};
 use crate::launcher::custom_registration::CustomRegistration;
 use crate::launcher::draft::harness_label;
-use crate::launcher::request::capitalized;
+use crate::launcher::request::{capitalized, conversation_name};
 use crate::theme::{self, metrics};
 
 const WRAPPER_LABEL: &str = "Wrapper prefix";
@@ -55,7 +55,7 @@ impl Launcher {
                     .into_any_element(),
             );
         }
-        fields.push(self.more_options_toggle(label, must_open, palette, cx));
+        fields.push(self.more_options_toggle(label.as_deref(), must_open, palette, cx));
         if !self.more_options_open {
             return fields;
         }
@@ -63,11 +63,11 @@ impl Launcher {
             fields.push(
                 row(
                     "launcher-conversation-row",
-                    label,
+                    label.clone(),
                     self.launcher_input(
                         "launcher-conversation",
                         &self.conversation,
-                        label,
+                        label.clone(),
                         HoverHelp::tooltip(if waiting_for_registration {
                             format!(
                                 "The {label} to resume once this custom agent finishes loading."
@@ -362,19 +362,6 @@ fn required_conversation_help(harness: LaunchHarness) -> &'static str {
 }
 
 /// The selector's label uses the harness's own vocabulary, including when it is folded.
-#[warn(clippy::wildcard_enum_match_arm)]
-const fn conversation_label(harness: LaunchHarness) -> &'static str {
-    match harness {
-        LaunchHarness::Pi | LaunchHarness::Omp => "Session file",
-        LaunchHarness::Goose | LaunchHarness::OpenCode => "Session ID",
-        LaunchHarness::Claude
-        | LaunchHarness::Codex
-        | LaunchHarness::Muse
-        | LaunchHarness::Antigravity
-        | LaunchHarness::AntigravityAcp
-        | LaunchHarness::Custom
-        | LaunchHarness::Grok
-        | LaunchHarness::GrokBuild => "Conversation ID",
-        LaunchHarness::Cursor | LaunchHarness::Bash | LaunchHarness::Zsh => "Conversation ID",
-    }
+fn conversation_label(harness: LaunchHarness) -> String {
+    capitalized(conversation_name(harness))
 }

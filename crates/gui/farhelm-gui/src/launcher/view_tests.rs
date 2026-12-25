@@ -999,6 +999,41 @@ pub(crate) fn launch_help(cx: &mut VisualTestContext) -> Option<String> {
         .map(|shown| shown.text.to_string())
 }
 
+/// In Restart with, the help of Reset choices names the field it clears as the label above does: a session file for
+/// OMP, a session ID for Goose, a conversation ID for Claude (R-QD59H). A name no field on screen carries would leave
+/// the user guessing what they are about to lose.
+#[gpui::test]
+fn reset_choices_help_names_the_field_it_clears(cx: &mut TestAppContext) {
+    for (harness, label, name) in [
+        (LaunchHarness::Omp, "Session file", "session file"),
+        (LaunchHarness::Goose, "Session ID", "session ID"),
+        (LaunchHarness::Claude, "Conversation ID", "conversation ID"),
+    ] {
+        let launch = super::draft_tests::agent_launch(super::draft_tests::selection(harness), true);
+        let mut source = super::draft_tests::session(launch);
+        source.restart_offer = RestartOffer::default();
+        let restart = LaunchDraft::restart_with("missing", &source, Some(1)).unwrap();
+        let (_helm, cx) = launcher_on(cx, restart);
+        assert!(
+            painted(cx, label),
+            "{harness:?}: the premise: the field is on screen under this label"
+        );
+        let reset = test_support::center(cx, "launcher-reset");
+        cx.simulate_mouse_move(reset, None, Modifiers::none());
+        test_support::advance(cx, layers::HOVER_DELAY);
+        let help = cx
+            .update(|window, cx| layers::shown_tooltip(window, cx))
+            .map(|shown| shown.text.to_string());
+        assert_eq!(
+            help,
+            Some(format!(
+                "Restore the session's current settings and clear the {name}."
+            )),
+            "{harness:?}"
+        );
+    }
+}
+
 /// Typing in a field is the draft's edit: the folder typed is the user's, so a host change would keep it.
 #[gpui::test]
 fn typing_in_the_folder_edits_the_draft(cx: &mut TestAppContext) {

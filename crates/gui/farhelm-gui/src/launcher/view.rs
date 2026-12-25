@@ -3293,9 +3293,13 @@ impl Render for Launcher {
                     "launcher-reset",
                     "Reset choices",
                     HoverHelp::tooltip(if restart {
-                        "Restore the session's current settings and clear the conversation ID."
+                        format!(
+                            "Restore the session's current settings and clear the {}.",
+                            self.draft.conversation_name()
+                        )
                     } else {
                         "Clear the agent, model, and effort, restoring your saved default permissions and wrapper prefix."
+                            .to_owned()
                     }),
                     Role::Button,
                 )

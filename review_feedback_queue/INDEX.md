@@ -1669,10 +1669,6 @@ consequences.
   `launcher/view/yolo_question.rs:382,501` hardcode "Press Launch again" instead of interpolating `launcher.verb(cx)` in
   Replace with and Restart with modes.
 
-- [`trailing-restart-with-hardcodes-conversation-id.md`](trailing-restart-with-hardcodes-conversation-id.md) —
-  `launcher/request.rs:404` and `launcher/view.rs:3199` hardcode "conversation ID" even for session-file agents (Pi,
-  OMP) whose field is labeled "Session file" (`R-2H1PS`/`R-QD59H`).
-
 - [`trailing-updater-warnings-claim-only-automatic-paused.md`](trailing-updater-warnings-claim-only-automatic-paused.md)
   — `farhelm-desktop/src/updater.rs:563,569,586,1084` claim only automatic updates are paused or disabled when all
   self-updates (automatic and manual) are blocked (`R-D93D2`/`R-VJ0SC`).

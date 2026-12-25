@@ -2844,24 +2844,6 @@
   test one non-launch mode. About 30 lines, tests included.
 - Execution: planned in `plans/queue/launcher-environments-explain.md`
 
-## trailing-restart-with-hardcodes-conversation-id.md
-
-- Outcome: `fix code`
-- Assessment: You restart a session of an agent that continues from a session file, with changed settings. The field
-  asks for a session file, but the message blocking the restart asks for a conversation ID, so you may look for
-  something that agent does not have. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  launcher/request.rs:469 always says "Enter a conversation ID to restart", and launcher/view.rs:3277 always says "...
-  and clear the conversation ID." The field is named per agent by `conversation_label`
-  (launcher/view/more_options.rs:366; :355 says "ID or session file"). R-QD59H gives Pi and OMP "session file", and
-  Goose and OpenCode "session id". The similar text at request.rs:689 is for custom agents and is fine. Bucket: `other`.
-  `other` is right: wording only.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Build both sentences from the field's existing per-agent name. About 30 lines, tests included.
-- Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
-
 ## trailing-updater-warnings-claim-only-automatic-paused.md
 
 - Outcome: `fix code`
