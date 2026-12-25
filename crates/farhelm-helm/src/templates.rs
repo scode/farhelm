@@ -1,6 +1,8 @@
 //! The helm's launch templates API (R-CYBYP):
 //! `GET /api/templates`, `PUT /api/templates/{name}` and
-//! `DELETE /api/templates/{name}`.
+//! `DELETE /api/templates/{name}`, with `PUT` and
+//! `DELETE /api/templates?name=` for a stored name holding `/` or `\`,
+//! which the UI channel refuses in a path (R-HQ281). Both forms do the same.
 //!
 //! Templates belong to the helm, one catalog for every host it manages. The
 //! helm checks a template's shape when storing it, including refusing a
@@ -16,8 +18,8 @@
 
 use std::sync::Arc;
 
-use axum::extract::{Path as AxPath, State};
-use axum::response::IntoResponse;
+use axum::extract::{Path as AxPath, Query, State};
+use axum::response::{IntoResponse, Response};
 use farhelm_proto::launcher::{LaunchTemplate, TemplateFields, check_template_shape};
 
 use crate::{AppState, http_error};
@@ -36,8 +38,35 @@ pub(crate) async fn list_templates(State(state): State<Arc<AppState>>) -> impl I
     }
 }
 
+/// The template a write names in its query instead of its path. No new name
+/// can hold a separator (R-G1759), but one an older helm stored or a
+/// configuration import brought still has to be saved, renamed and deleted.
+#[derive(Debug, serde::Deserialize)]
+pub(crate) struct TemplateName {
+    name: String,
+}
+
 /// `PUT /api/templates/{name}` — create the template named in the URL, or
-/// replace it wholesale.
+/// replace it wholesale ([`put_named`]).
+pub(crate) async fn put_template(
+    State(state): State<Arc<AppState>>,
+    AxPath(name): AxPath<String>,
+    axum::Json(fields): axum::Json<TemplateFields>,
+) -> Response {
+    put_named(&state, name, fields).await
+}
+
+/// `PUT /api/templates?name=` — [`put_template`] for a stored name holding a
+/// separator.
+pub(crate) async fn put_template_by_query(
+    State(state): State<Arc<AppState>>,
+    Query(TemplateName { name }): Query<TemplateName>,
+    axum::Json(fields): axum::Json<TemplateFields>,
+) -> Response {
+    put_named(&state, name, fields).await
+}
+
+/// Save the template a `PUT` names, by either form of the route.
 ///
 /// The URL is the name's only authority, so a body cannot redirect a write
 /// to another template; the body is the fields alone. Last write wins
@@ -45,16 +74,12 @@ pub(crate) async fn list_templates(State(state): State<Arc<AppState>>) -> impl I
 /// agent's write carries a [`Precondition`]). A saved write bumps the fleet
 /// feed (in [`store_template`], which agent writes share), and the UI channel
 /// pushes the changed catalog to the connected GUI on that bump.
-pub(crate) async fn put_template(
-    State(state): State<Arc<AppState>>,
-    AxPath(name): AxPath<String>,
-    axum::Json(mut fields): axum::Json<TemplateFields>,
-) -> impl IntoResponse {
+async fn put_named(state: &Arc<AppState>, name: String, mut fields: TemplateFields) -> Response {
     // The reply describes the saved definition, including retirement of an
     // old client's trust field, rather than echoing unsaved request content.
     fields.workspace_trust = None;
     let mut template = LaunchTemplate { name, fields };
-    match store_template(&state, template.clone(), Precondition::None).await {
+    match store_template(state, template.clone(), Precondition::None).await {
         Ok(_) => {
             template.fields.name_kind = template
                 .fields
@@ -155,14 +180,28 @@ pub(crate) async fn store_template(
     .map_err(|error| anyhow::Error::new(error).context("template write task panicked"))?
 }
 
-/// `DELETE /api/templates/{name}` — remove a template. No session records
-/// which templates made it (R-BHA7C), so nothing else changes. A template
-/// that does not exist is the helm's not-found refusal.
+/// `DELETE /api/templates/{name}` — remove a template ([`delete_named`]).
 pub(crate) async fn delete_template(
     State(state): State<Arc<AppState>>,
     AxPath(name): AxPath<String>,
-) -> impl IntoResponse {
-    match remove_template(&state, name, Precondition::None).await {
+) -> Response {
+    delete_named(&state, name).await
+}
+
+/// `DELETE /api/templates?name=` — [`delete_template`] for a stored name
+/// holding a separator.
+pub(crate) async fn delete_template_by_query(
+    State(state): State<Arc<AppState>>,
+    Query(TemplateName { name }): Query<TemplateName>,
+) -> Response {
+    delete_named(&state, name).await
+}
+
+/// Remove the template a `DELETE` names, by either form of the route. No
+/// session records which templates made it (R-BHA7C), so nothing else
+/// changes. A template that does not exist is the helm's not-found refusal.
+async fn delete_named(state: &Arc<AppState>, name: String) -> Response {
+    match remove_template(state, name, Precondition::None).await {
         Ok(true) => axum::Json(serde_json::json!({})).into_response(),
         Ok(false) => http_error(anyhow::Error::new(crate::SupervisorError::helm(
             farhelm_proto::ErrorKind::NotFound,
@@ -595,21 +634,37 @@ mod tests {
     /// survive the round trip through the database.
     #[farhelm_testtrace::test]
     async fn templates_are_put_listed_and_deleted_by_name() {
+        check_put_list_delete("my-codex", "/api/templates/my-codex").await;
+    }
+
+    /// Why: a template stored under a name holding a separator could be
+    /// neither changed nor deleted from the app, because the UI channel
+    /// refuses such a name in a path. Specified: with the name in the query,
+    /// both writes behave as they do with it in the path (R-HQ281), and one
+    /// without a name is refused.
+    #[farhelm_testtrace::test]
+    async fn a_name_with_a_separator_is_put_listed_and_deleted_by_query() {
+        check_put_list_delete("web/api", "/api/templates?name=web%2Fapi").await;
+        check_put_list_delete("web\\api", "/api/templates?name=web%5Capi").await;
+
+        let harness = rest_harness::idle_helm().await;
+        for (method, body) in [("PUT", Some(serde_json::json!({}))), ("DELETE", None)] {
+            let (status, body) = request(&harness, method, "/api/templates", body).await;
+            assert_eq!(status, axum::http::StatusCode::BAD_REQUEST, "{body}");
+        }
+    }
+
+    /// Put the template `name` at `path` twice, list it, delete it twice.
+    async fn check_put_list_delete(name: &str, path: &str) {
         let harness = rest_harness::idle_helm().await;
         let fields = serde_json::json!({"kind": "agent", "agent": "codex", "model": null});
-        let (status, body) = request(
-            &harness,
-            "PUT",
-            "/api/templates/my-codex",
-            Some(fields.clone()),
-        )
-        .await;
+        let (status, body) = request(&harness, "PUT", path, Some(fields.clone())).await;
         assert_eq!(status, axum::http::StatusCode::OK, "{body}");
-        assert_eq!(body["fields"], fields);
+        assert_eq!(body, serde_json::json!({"name": name, "fields": fields}));
         let (status, _) = request(
             &harness,
             "PUT",
-            "/api/templates/my-codex",
+            path,
             Some(serde_json::json!({"effort": "high"})),
         )
         .await;
@@ -618,12 +673,12 @@ mod tests {
         assert_eq!(status, axum::http::StatusCode::OK);
         assert_eq!(
             body["templates"],
-            serde_json::json!([{"name": "my-codex", "fields": {"effort": "high"}}]),
+            serde_json::json!([{"name": name, "fields": {"effort": "high"}}]),
             "a second PUT replaces the template wholesale"
         );
-        let (status, _) = request(&harness, "DELETE", "/api/templates/my-codex", None).await;
+        let (status, _) = request(&harness, "DELETE", path, None).await;
         assert_eq!(status, axum::http::StatusCode::OK);
-        let (status, _) = request(&harness, "DELETE", "/api/templates/my-codex", None).await;
+        let (status, _) = request(&harness, "DELETE", path, None).await;
         assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
         let (_, body) = request(&harness, "GET", "/api/templates", None).await;
         assert_eq!(body["templates"], serde_json::json!([]));

@@ -597,9 +597,9 @@ impl Draft {
 /// helm reports it could not read them (or before its first snapshot arrived).
 ///
 /// Saving under the template's own name replaces it, which is the point of editing (last write wins, R-RDBA3), and is
-/// never checked: a stored spaced name keeps saving under itself. Any other save, a new template or a rename, must use
-/// a name without whitespace (R-G1759: "creating or renaming refuses any whitespace") that no template has
-/// ([`taken_refusal`]).
+/// never checked: a stored name the new-name rule would refuse keeps saving under itself. Any other save, a new
+/// template or a rename, must use a name that passes that rule (R-G1759, `check_new_template_name`) and that no
+/// template has ([`taken_refusal`]).
 pub fn name_refusal(
     previous: Option<&str>,
     name: &str,
@@ -621,9 +621,9 @@ pub fn name_refusal(
 /// without overwriting").
 ///
 /// This is the whole name check for a delete's Undo, which restores the dialog's loaded copy under its old name: a
-/// stored spaced name predates the whitespace rule and keeps its Undo (R-G1759: existing names with whitespace "retain
-/// delete undo"), so Undo must not run [`name_refusal`]'s new-name rule. The sentence names the conflicting template
-/// as its own host value so the name cannot reorder the words around it. Undo supplies its own wording.
+/// stored name that predates part of the new-name rule keeps its Undo (R-G1759), so Undo must not run
+/// [`name_refusal`]'s new-name rule. The sentence names the conflicting template as its own host value so the name
+/// cannot reorder the words around it. Undo supplies its own wording.
 pub fn taken_refusal(name: &str, names: Option<&[&str]>) -> Option<HostSentence> {
     let sentence = HostSentence::new("template-name-refusal");
     match names {
@@ -640,14 +640,19 @@ pub fn taken_refusal(name: &str, names: Option<&[&str]>) -> Option<HostSentence>
     }
 }
 
-/// The name Duplicate suggests for a copy of `name`: whitespace replaced by `-`, then `-copy`, `-copy-2` and so on
-/// until a name no template in `names` has, cut at a character boundary to fit the helm's name limit (R-F39RC:
-/// "Duplicate opens an unsaved copy named `<name>-copy`, then `<name>-copy-2` and so on, with whitespace replaced by
-/// `-`", and "The suggestion counts up until a free name is found").
+/// The name Duplicate suggests for a copy of `name`: every character a new name cannot hold (whitespace, `/` and `\`)
+/// replaced by `-`, so that the suggestion passes its own Save, then `-copy`, `-copy-2` and so on until a name no
+/// template in `names` has, cut at a character boundary to fit the helm's name limit (R-F39RC, R-5ETNV).
 pub fn duplicate_name(name: &str, names: &[&str]) -> String {
     let name: String = name
         .chars()
-        .map(|ch| if ch.is_whitespace() { '-' } else { ch })
+        .map(|ch| {
+            if ch.is_whitespace() || matches!(ch, '/' | '\\') {
+                '-'
+            } else {
+                ch
+            }
+        })
         .collect();
     let mut number = 1usize;
     loop {

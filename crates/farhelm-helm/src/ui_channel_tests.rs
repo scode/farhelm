@@ -1775,6 +1775,44 @@ async fn a_template_saved_outside_the_channel_reaches_an_idle_connected_ui() {
     assert_eq!(template.fields.prompt.as_deref(), Some("review this"));
 }
 
+/// Why: a template stored under a name holding a slash could not be deleted
+/// or saved from the app, because the channel refuses a path segment that
+/// encodes one ([`an_encoded_separator_is_refused_without_being_routed`]), and
+/// that refusal stays (R-B39R9). Specified: with the name in the query
+/// (R-HQ281), a save and then a delete of `web/api` sent over the real channel
+/// both answer 200, each after the push that shows its change (R-6XCCZ).
+#[farhelm_testtrace::test]
+async fn a_template_name_with_a_slash_passes_the_channel_in_the_query() {
+    let mut harness = rest_harness::idle_helm().await;
+    let addr = harness.serve().await;
+    let mut ws = WsTestClient::connect(addr, UI_CHANNEL).await;
+    let _snapshot = recv_message(&mut ws).await;
+    let path = "/api/templates?name=web%2Fapi";
+
+    let fields = serde_json::json!({ "prompt": "review this" });
+    send_message(&mut ws, &command(1, "PUT", path, Some(fields))).await;
+    let changes = changes_of(&mut ws, Collection::Templates).await;
+    assert_eq!(changes.upsert[0].key, "web/api");
+    let reply = reply_of(&mut ws).await;
+    assert_eq!((reply.id, reply.status), (1, 200), "{:?}", reply.body);
+
+    send_message(&mut ws, &command(2, "DELETE", path, None)).await;
+    let changes = changes_of(&mut ws, Collection::Templates).await;
+    assert_eq!(changes.remove, ["web/api"]);
+    let reply = reply_of(&mut ws).await;
+    assert_eq!((reply.id, reply.status), (2, 200), "{:?}", reply.body);
+    assert!(harness.store.launch_templates().await.unwrap().is_empty());
+}
+
+/// Read until the next command's reply (skipping changes).
+async fn reply_of(ws: &mut WsTestClient) -> Reply {
+    loop {
+        if let ServerMessage::Reply(reply) = recv_message(ws).await {
+            return reply;
+        }
+    }
+}
+
 /// Accepting a new identity for a container host reaches an idle connected UI
 /// as a template without its container host and preferences without a last
 /// container host.

@@ -537,16 +537,24 @@ fn a_retired_container_field_refuses_until_removed() {
     );
 }
 
-/// Saving under the template's own name never checks the name (a stored spaced name keeps saving); a new or renamed
-/// name refuses whitespace and a name another template has, and cannot be proven free while the helm could not read
-/// its templates.
+/// Saving under the template's own name never checks the name (a stored name with a space or a slash keeps saving); a
+/// new or renamed name refuses whitespace, `/` and `\` (R-G1759) and a name another template has, and cannot be proven
+/// free while the helm could not read its templates.
 #[test]
 fn new_and_renamed_names_must_be_free_and_unspaced() {
-    let names = ["my codex", "review"];
-    assert_eq!(
-        name_refusal(Some("my codex"), "my codex", Some(&names)),
-        None
-    );
+    let names = ["my codex", "review", "web/api"];
+    for stored in ["my codex", "web/api"] {
+        assert_eq!(name_refusal(Some(stored), stored, Some(&names)), None);
+    }
+    for separated in ["web/new", "web\\new"] {
+        assert_eq!(
+            name_refusal(Some("web/api"), separated, Some(&names))
+                .map(|reason| reason.accessible_name())
+                .as_deref(),
+            Some("A new template name cannot contain / or \\"),
+            "{separated:?}"
+        );
+    }
     assert!(
         name_refusal(Some("review"), "my codex", Some(&names))
             .is_some_and(|reason| reason.accessible_name().contains("whitespace"))
@@ -565,8 +573,8 @@ fn new_and_renamed_names_must_be_free_and_unspaced() {
     }));
 }
 
-/// Duplicate suggests `<name>-copy`, then `-copy-2` and so on until free, with whitespace replaced by `-`, cut to fit the
-/// helm's 128-byte name limit at a character boundary.
+/// Duplicate suggests `<name>-copy`, then `-copy-2` and so on until free, with whitespace, `/` and `\` replaced by `-`,
+/// cut to fit the helm's 128-byte name limit at a character boundary.
 #[test]
 fn duplicate_names_are_free_unspaced_and_fit_the_limit() {
     assert_eq!(duplicate_name("review", &["review"]), "review-copy");
@@ -575,6 +583,8 @@ fn duplicate_names_are_free_unspaced_and_fit_the_limit() {
         "review-copy-2"
     );
     assert_eq!(duplicate_name("my codex", &[]), "my-codex-copy");
+    assert_eq!(duplicate_name("web/api", &[]), "web-api-copy");
+    assert_eq!(duplicate_name("web\\api", &[]), "web-api-copy");
     let long = "é".repeat(80);
     let copy = duplicate_name(&long, &[]);
     assert!(
@@ -924,13 +934,18 @@ fn the_open_name_always_saves_and_a_rename_must_be_free() {
     );
 }
 
-/// Names from before the whitespace rule keep their delete Undo: Undo restores the loaded copy under its old name and
-/// checks only that no other template has taken it, never the new-name rule (R-G1759: existing names with whitespace
-/// "retain delete undo"). Ported from the old `historical_spaced_names_keep_save_and_delete_undo`; if the new-name rule
-/// crept into this check, deleting an old template would silently lose its restoration.
+/// Names from before the new-name rule keep their delete Undo: Undo restores the loaded copy under its old name and
+/// checks only that no other template has taken it, never the new-name rule (R-G1759). Ported from the old
+/// `historical_spaced_names_keep_save_and_delete_undo`; if the new-name rule crept into this check, deleting an old
+/// template would silently lose its restoration.
 #[test]
 fn spaced_historical_names_keep_their_undo() {
-    for name in ["old template", "old\u{a0}template"] {
+    for name in [
+        "old template",
+        "old\u{a0}template",
+        "old/template",
+        "old\\template",
+    ] {
         assert!(
             farhelm_proto::launcher::check_new_template_name(name).is_err(),
             "premise: {name:?} is refused as a new name"
@@ -947,7 +962,7 @@ fn spaced_historical_names_keep_their_undo() {
 }
 
 /// Duplicate's whitespace mapping covers Unicode whitespace too, so a copy of an old spaced name is always a valid new
-/// name: the new-name rule it must pass refuses "any whitespace in its name, including Unicode whitespace" (R-G1759).
+/// name: the new-name rule it must pass refuses Unicode whitespace as well (R-G1759).
 #[test]
 fn duplicate_replaces_unicode_whitespace() {
     let copy = duplicate_name("my\u{a0}project name", &[]);

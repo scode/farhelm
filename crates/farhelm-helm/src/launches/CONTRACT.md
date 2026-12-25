@@ -1,7 +1,7 @@
 +++
 summary = "Turning launch intent into a launch: the release-owned model catalog and argv compiler (start and resume), workspace-trust policy, custom agents compiled at admission, the templates catalog, conversation-hook consent, composer history; and checkout configuration (where fresh checkouts go, post-clone command, preview resolution, compare_on_save, per-harness agent-trust switches, repository history, the checkout-config CLI)."
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/launch"]
-wire_depends = ["crates/farhelm-supervisor","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/launch"]
+wire_depends = ["crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/launch"]
 implements = ["launcher-flow","launch-agent-options","templates","templates-quick-launch","session-creation","sessions-lifecycle","sessions-restart","agent-integration","checkouts","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","agent-cli-core","agent-cli-launch","durability-and-upgrades","direct-agents","agent-cli-approvals"]
 
 [[owns]]
@@ -166,7 +166,8 @@ R-..." adds only what this module promises on top of that product rule.
 **Templates catalog**
 
 - R-HQ281: GUI template writes are `PUT /api/templates/{name}` (create or replace, last write wins, no version check)
-  and DELETE; `GET /api/templates` lists templates by name.
+  and DELETE, with a stored name holding `/` or `\` in the query instead (detail); `GET /api/templates` lists templates
+  by name.
 - R-TQZ9Q: Template JSON omits untouched fields; an explicit null resets model, effort, permissions or resume command
   and means no wrapper prefix; agent type, host, destination and session name have no reset.
 - R-E1FN4: A session name's `name_kind` is `base` or `fixed` (absent means base); writers refuse a kind without a name
@@ -182,8 +183,8 @@ R-..." adds only what this module promises on top of that product rule.
 - R-QWZHF: An agent's template writes use the same store path as the GUI's, with a precondition and refusals of their
   own. Even a shortcut-only edit must pass the save check on the merged template before approval. If it still selects or
   declares Cursor or old Grok, the helm refuses the edit (R-WQSFF, R-SN1KA, R-WVMVV).
-- R-Y9CTY: New-name whitespace checks are separate from the stored-shape check, which stays permissive so historical
-  names with spaces still save and delete undo can recreate them (where each check runs in detail).
+- R-Y9CTY: New-name checks (whitespace, `/` and `\`) are separate from the stored-shape check, which stays permissive so
+  historical names holding them still save and delete undo can recreate them (where each check runs in detail).
 
 ## Rules
 
@@ -451,9 +452,13 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_custom_agent_create_remembers_
 ### R-HQ281: Template routes
 
 Beyond R-RDBA3 (template writes are last write wins): the GUI's writes are the PUT (create or replace, no version check)
-and `DELETE /api/templates/{name}`.
+and `DELETE /api/templates/{name}`. A name holding `/` or `\`, which only an older or imported template can have
+(R-G1759), travels as `PUT` or `DELETE /api/templates?name=`, because the UI channel refuses a path segment that encodes
+a separator (R-B39R9). Both forms do the same.
 
-enforced_by: test:crates/farhelm-helm/src/templates.rs::templates_are_put_listed_and_deleted_by_name
+enforced_by: test:crates/farhelm-helm/src/templates.rs::templates_are_put_listed_and_deleted_by_name,
+test:crates/farhelm-helm/src/templates.rs::a_name_with_a_separator_is_put_listed_and_deleted_by_query,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::a_template_name_with_a_slash_passes_the_channel_in_the_query
 
 ### R-TQZ9Q: Absent, set and null template fields
 
@@ -524,12 +529,14 @@ test:crates/farhelm-helm/src/templates.rs::conditional_template_save_keeps_raw_l
 test:crates/farhelm-helm/src/agent_requests.rs::clearing_a_cursor_templates_quick_launch_mark_requires_a_valid_agent_edit,
 test:crates/farhelm-helm/src/agent_requests.rs::clearing_an_old_grok_templates_quick_launch_mark_requires_a_valid_agent_edit
 
-### R-Y9CTY: Where name whitespace is checked
+### R-Y9CTY: Where new names are checked
 
-Beyond R-G1759 (creating or renaming refuses whitespace while existing spaced names stay usable): the Templates editor
-checks only when the name changes, Save as template always checks, and the agent template-create branch checks before
-approval. The shared store and collision checks stay permissive.
+Beyond R-G1759 (creating or renaming refuses whitespace, `/` and `\` while existing names holding them stay usable): the
+Templates editor checks only when the name changes, Save as template always checks, and the agent template-create branch
+checks before approval. The shared store and collision checks stay permissive.
 
-Why: so historical spaced names still save unchanged and delete undo can recreate them.
+Why: so historical names holding them still save unchanged and delete undo can recreate them.
 
-enforced_by: review
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::new_template_names_are_words_without_rejecting_stored_names,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_create_refuses_whitespace_but_edit_preserves_legacy_names,
+review

@@ -576,13 +576,18 @@ pub struct LaunchTemplate {
     pub fields: TemplateFields,
 }
 
-/// Keep new template names usable as one word in a quick-launch sequence.
-/// Call this only when creating or renaming: historical names with whitespace
-/// must still save unchanged, apply and survive delete undo. Shape validation
-/// deliberately remains separate so those operations retain their old contract.
+/// Keep new template names usable as one word in a quick-launch sequence and
+/// as one path segment of the template routes, where the UI channel refuses
+/// an encoded `/` or `\` (R-B39R9). Call this only when creating or renaming:
+/// historical names holding any of these must still save unchanged, apply and
+/// survive delete undo (R-G1759). Shape validation deliberately remains
+/// separate so those operations retain their old contract.
 pub fn check_new_template_name(name: &str) -> Result<(), String> {
     if name.chars().any(char::is_whitespace) {
         return Err("a new template name cannot contain whitespace".into());
+    }
+    if name.contains(['/', '\\']) {
+        return Err("a new template name cannot contain / or \\".into());
     }
     Ok(())
 }
@@ -672,8 +677,10 @@ pub fn check_stored_template_fields(fields: &TemplateFields) -> Result<(), Strin
 /// values remain usable until the user edits the template (R-GAE06).
 /// Initial prompts have their own multiline contract: newline and tab remain
 /// literal message data, while other controls are refused.
-/// Names must also survive use as a URL segment: `.` and `..` navigate instead
-/// of naming a template, even when percent-encoded.
+/// `.` and `..` are refused as names because they navigate instead of naming a
+/// template when used as a URL segment, even percent-encoded. A name holding
+/// `/` or `\` passes: only a new name is refused for that
+/// ([`check_new_template_name`]), so a stored one can still be saved (R-Y9CTY).
 /// A command placeholder's placement can be checked without knowing the rest
 /// of the launch. Requirements that depend on the assembled launch, such as
 /// which placeholders the command may use, are checked when it is launched.
@@ -709,8 +716,9 @@ pub fn check_template_shape(template: &LaunchTemplate) -> Result<(), String> {
     if name.is_empty() {
         return Err("a template needs a name".to_string());
     }
-    // Template names travel as the last URL segment. Both spellings are
-    // navigation even when percent-encoded, so neither can identify a template.
+    // Template names travel as the last URL segment, except stored ones holding
+    // a separator, which travel in the query (R-HQ281). As a segment, `.` and
+    // `..` navigate even when percent-encoded, so neither can identify one.
     if name == "." || name == ".." {
         return Err("a template name cannot be . or ..".to_string());
     }
@@ -3042,9 +3050,12 @@ mod tests {
         assert!(check_template_shape(&huge).is_err());
     }
 
-    /// New names form individual quick-launch words, including Unicode spaces.
-    /// The stored-shape rule must remain separate: old spaced names still need
-    /// to save unchanged and be recreated by delete undo.
+    /// New names form individual quick-launch words, so Unicode spaces are
+    /// refused too, and single path segments, so `/` and `\` are. The refusal
+    /// must talk about the name: the UI channel's own refusal of an encoded
+    /// separator only mentions a command path. The stored-shape rule must
+    /// remain separate: old names holding any of these still need to save
+    /// unchanged and be recreated by delete undo (R-G1759).
     #[test]
     fn new_template_names_are_words_without_rejecting_stored_names() {
         for name in [
@@ -3055,8 +3066,20 @@ mod tests {
         ] {
             assert!(super::check_new_template_name(name).is_err(), "{name:?}");
         }
+        for name in ["web/api", "web\\api", "/", "\\"] {
+            assert_eq!(
+                super::check_new_template_name(name),
+                Err("a new template name cannot contain / or \\".into()),
+                "{name:?}"
+            );
+        }
         assert!(super::check_new_template_name("my-project").is_ok());
-        assert!(check_template_shape(&template("my project", TemplateFields::default())).is_ok());
+        for stored in ["my project", "web/api", "web\\api"] {
+            assert!(
+                check_template_shape(&template(stored, TemplateFields::default())).is_ok(),
+                "{stored:?}"
+            );
+        }
     }
 
     /// Dot path segments cannot survive template request URL normalization.

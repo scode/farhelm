@@ -84,8 +84,8 @@ template commands are in the agent CLI parts.
   editor (exceptions in detail).
 - R-KRDZQ: The Templates dialog's shared header supplies Close, and the whole editor, including its action footer,
   scrolls within the dialog.
-- R-F39RC: Duplicate opens an unsaved copy named `<name>-copy`, then `<name>-copy-2` and so on, with whitespace replaced
-  by `-`.
+- R-F39RC: Duplicate opens an unsaved copy named `<name>-copy`, then `<name>-copy-2` and so on, with whitespace, `/` and
+  `\` replaced by `-`.
 - R-F116A: Template Delete is immediate with about ten seconds of in-dialog undo (not Delete permanently); undo refuses
   if the name was taken; closing ends the undo.
 - R-NNAQK: A stored template that fails the shared save check, so that Undo could not restore it, shows "Delete
@@ -100,8 +100,8 @@ template commands are in the agent CLI parts.
   fields are fixed.
 - R-1EEKC: Every template save checks that placeholders in launch and resume commands stand alone unquoted;
   setup-dependent rules are checked at launch.
-- R-G1759: Template names are unique; creating or renaming refuses any whitespace (Unicode included); existing names
-  with whitespace stay usable.
+- R-G1759: Template names are unique; creating or renaming refuses any whitespace (Unicode included), `/` and `\`;
+  existing names holding them stay usable.
 - R-5YPHQ: An older template's workspace-trust field stays readable but is ignored when applied and omitted on every
   save.
 - R-HBESS: A template choosing the custom agent type or naming a registration checks its model against the custom agent
@@ -477,11 +477,13 @@ test:crates/farhelm-helm/src/templates.rs::template_put_refuses_bad_placeholder_
 
 ### R-G1759: Template names
 
-Existing names with whitespace can keep their name when other fields are saved, and retain delete undo. The agent's
-template create command follows the same new-name rule.
+Existing names with whitespace, `/` or `\` can keep their name when other fields are saved, can be renamed and deleted,
+and retain delete undo. The agent's template create command follows the same new-name rule.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::new_and_renamed_names_must_be_free_and_unspaced,
 test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::spaced_historical_names_keep_their_undo,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_stored_name_with_a_slash_is_renamed_away,
+test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::a_stored_name_with_a_slash_saves_and_is_deleted_with_undo,
 test:crates/farhelm-proto/src/launcher.rs::new_template_names_are_words_without_rejecting_stored_names,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_template_create_refuses_whitespace_but_edit_preserves_legacy_names
 

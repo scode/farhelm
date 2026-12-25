@@ -716,8 +716,36 @@ fn undo_lasts_ten_seconds_a_later_delete_replaces_it_and_closing_ends_it(cx: &mu
     assert!(!drawn(cx, "templates-undo-notice"));
 }
 
-/// R-F116A: "undo refuses if the name was taken", while names stored with whitespace before the new-name rule "retain
-/// delete undo" (R-G1759). Specified: with `my review` (a spaced name storing workspace trust) deleted and then created
+/// Why: the app could neither save nor delete a template stored as `web/api`, because the UI channel refuses such a
+/// name in a path; only an agent could remove it. Specified (R-G1759): an edit of another field saves it under its own
+/// name, Delete is the plain one, and Undo saves it back, all three with the name in the query (R-HQ281).
+#[gpui::test]
+fn a_stored_name_with_a_slash_saves_and_is_deleted_with_undo(cx: &mut TestAppContext) {
+    const PATH: &str = "/api/templates?name=web%2Fapi";
+    let mut stored = template("web/api", templates()[0].fields.clone());
+    let (mut helm, cx) = open_header(cx, std::slice::from_ref(&stored), None);
+    open_editor(&mut helm, "template-open-web/api", cx);
+    click(cx, "templates-suggestion-gpt-6-luna");
+    click(cx, "templates-save");
+    let (id, body) = one(&mut helm, Method::Put, PATH);
+    assert_eq!(body["model"], "gpt-6-luna", "{body}");
+    stored.fields = serde_json::from_value(body.clone()).unwrap();
+    push(&mut helm, &[stored], Availability::Available, cx);
+    helm.reply(id, 200, None);
+    settle(cx);
+
+    assert!(!painted(cx).contains("Delete permanently"));
+    click(cx, "templates-delete");
+    let (id, _) = one(&mut helm, Method::Delete, PATH);
+    push_removal(&mut helm, &[], "web/api", cx);
+    helm.reply(id, 200, None);
+    settle(cx);
+    click(cx, "templates-undo");
+    assert_eq!(one(&mut helm, Method::Put, PATH).1, body);
+}
+
+/// R-F116A: "undo refuses if the name was taken", while names stored before the new-name rule keep their Undo
+/// (R-G1759). Specified: with `my review` (a spaced name storing workspace trust) deleted and then created
 /// again by someone else, Undo is refused in the status line, sending nothing, and the notice stays; once the name is
 /// free again, Undo saves it under the spaced name without workspace trust.
 #[gpui::test]

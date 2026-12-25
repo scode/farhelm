@@ -3457,8 +3457,9 @@ async fn write_template_for_agent(
         shortcuts,
         create,
     } = write;
-    // Edits cannot rename, so historical spaced names remain editable. The
-    // store's shape check also stays permissive for the GUI's delete undo.
+    // Edits cannot rename, so historical names the new-name rule refuses
+    // remain editable (R-Y9CTY). The store's shape check also stays permissive
+    // for the GUI's delete undo.
     if create {
         farhelm_proto::launcher::check_new_template_name(&name)
             .map_err(crate::sessions::invalid_request)?;
@@ -14997,16 +14998,23 @@ mod tests {
         }
     }
 
-    /// Agent creates require a single-word template name, but editing a stored
-    /// spaced name must stay possible. Keeping this at the verb boundary also
-    /// leaves the store available for legacy saves and GUI delete undo.
+    /// Agent creates follow the new-name rule: one word, without a separator,
+    /// which the app itself could not address in a path (R-G1759). Editing a
+    /// stored name that breaks it must stay possible. Keeping this at the verb
+    /// boundary also leaves the store available for legacy saves and GUI
+    /// delete undo.
     #[farhelm_testtrace::test]
     async fn agent_template_create_refuses_whitespace_but_edit_preserves_legacy_names() {
         use farhelm_proto::launcher::{LaunchTemplate, TemplateFields};
         let (h, local, _remote) = two_host_fleet().await;
         let handler = HelmAgentRequests::for_state(&h.state);
         let origin = origin_of(&h, local);
-        for name in ["new name", "new\u{a0}name"] {
+        for (name, refused) in [
+            ("new name", "cannot contain whitespace"),
+            ("new\u{a0}name", "cannot contain whitespace"),
+            ("new/name", "cannot contain / or \\"),
+            ("new\\name", "cannot contain / or \\"),
+        ] {
             let outcome = handler
                 .handle(
                     origin,
@@ -15024,7 +15032,7 @@ mod tests {
                     kind: ErrorKind::InvalidRequest,
                     message,
                 } => {
-                    assert!(message.contains("cannot contain whitespace"), "{message}");
+                    assert!(message.contains(refused), "{message}");
                 }
                 other => panic!("expected a name refusal, got {other:?}"),
             }
@@ -15037,45 +15045,46 @@ mod tests {
                     .all(|t| t.name != name)
             );
         }
-        let name = "old name";
-        h.store
-            .put_launch_template(LaunchTemplate {
-                name: name.into(),
-                fields: TemplateFields::default(),
-            })
-            .await
-            .unwrap();
-        assert!(
+        for name in ["old name", "old/name"] {
             h.store
-                .launch_templates()
-                .await
-                .unwrap()
-                .iter()
-                .any(|t| t.name == name)
-        );
-        let edited = handler
-            .handle(
-                origin,
-                "local-live",
-                AgentVerb::TemplateEdit {
-                    shortcuts: Default::default(),
+                .put_launch_template(LaunchTemplate {
                     name: name.into(),
-                    host: None,
-                    fields: TemplateFields {
-                        name: Some("review".into()),
-                        ..Default::default()
+                    fields: TemplateFields::default(),
+                })
+                .await
+                .unwrap();
+            assert!(
+                h.store
+                    .launch_templates()
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|t| t.name == name)
+            );
+            let edited = handler
+                .handle(
+                    origin,
+                    "local-live",
+                    AgentVerb::TemplateEdit {
+                        shortcuts: Default::default(),
+                        name: name.into(),
+                        host: None,
+                        fields: TemplateFields {
+                            name: Some("review".into()),
+                            ..Default::default()
+                        },
                     },
-                },
-            )
-            .await;
-        match edited {
-            AgentOutcome::Ok {
-                reply: AgentReply::TemplateWritten { template },
-            } => {
-                assert_eq!(template.name, name);
-                assert_eq!(template.fields.name.as_deref(), Some("review"));
+                )
+                .await;
+            match edited {
+                AgentOutcome::Ok {
+                    reply: AgentReply::TemplateWritten { template },
+                } => {
+                    assert_eq!(template.name, name);
+                    assert_eq!(template.fields.name.as_deref(), Some("review"));
+                }
+                other => panic!("legacy edit refused: {other:?}"),
             }
-            other => panic!("legacy edit refused: {other:?}"),
         }
     }
 

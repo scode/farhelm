@@ -610,9 +610,9 @@ test:editor_tests.rs::duplicate_opens_an_unsaved_copy_of_the_saved_template
 
 ### R-5ETNV: Duplicate's name fits the name cap
 
-Beyond R-F39RC (`<name>-copy`, then `-copy-2` and so on, with whitespace replaced by `-`) and R-MDN9D (a template name
-is at most 128 bytes): the suggestion keeps the byte cap and the collision search (how: `duplicate_name` in
-`crates/gui/farhelm-gui/src/templates/fields.rs`).
+Beyond R-F39RC (`<name>-copy`, then `-copy-2` and so on, with whitespace, `/` and `\` replaced by `-`) and R-MDN9D (a
+template name is at most 128 bytes): the suggestion keeps the byte cap and the collision search (how: `duplicate_name`
+in `crates/gui/farhelm-gui/src/templates/fields.rs`).
 
 enforced_by: test:fields_tests.rs::duplicate_names_are_free_unspaced_and_fit_the_limit
 

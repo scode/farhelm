@@ -3072,10 +3072,6 @@ consequences.
   `a_wrapper_prefix_that_does_not_parse_refuses_save` (`templates/editor_tests.rs:2324`) looks for "Wrapper prefix",
   which the field's label always paints, so any status text passes.
 
-- [`template-name-with-slash-stuck.md`](template-name-with-slash-stuck.md) — No name check refuses `/` or `\`
-  (`farhelm-proto/src/launcher.rs:714`), but the UI channel refuses paths that encode one, so the app can't save, rename
-  away or delete such a template, which an agent or an import can create.
-
 - [`interrupted-template-rename-cannot-resume.md`](interrupted-template-rename-cannot-resume.md) — A template rename
   that stops after its first step (`templates/editor.rs:954`) can't be resumed, because Save refuses the name it just
   stored; `keys_renamed` (`shortcuts.rs:146`) causes such a stop when the new name holds a leftover key.

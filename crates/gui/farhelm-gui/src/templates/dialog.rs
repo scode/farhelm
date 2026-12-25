@@ -731,13 +731,13 @@ impl TemplatesDialog {
         }
     }
 
-    /// Undo: save the deleted template's loaded copy back under its old name (`PUT /api/templates/{name}`), without
+    /// Undo: save the deleted template's loaded copy back under its old name ([`super::editor::save_command`]), without
     /// workspace trust, as every save drops it (R-5YPHQ). Refused, with the status line saying why in Undo's own words,
     /// while another template has the name or the list cannot show it is free ([`taken_refusal`]'s rule; not the
-    /// new-name whitespace rule, so a stored spaced name keeps its Undo). Once the helm has stored it the notice goes,
-    /// the template shows in the list as pushed, the editor stays as it is, and focus goes where the old dialog's
-    /// recovery put it once the Undo button was gone: the open editor's name field, or else "+ New template" (unless
-    /// the user has moved on since the press). A refusal keeps the notice, for as long as it had left.
+    /// new-name rule, so a stored name that rule would refuse keeps its Undo, R-G1759). Once the helm has stored it the
+    /// notice goes, the template shows in the list as pushed, the editor stays as it is, and focus goes where the old
+    /// dialog's recovery put it once the Undo button was gone: the open editor's name field, or else "+ New template"
+    /// (unless the user has moved on since the press). A refusal keeps the notice, for as long as it had left.
     fn restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.writing(cx) {
             return;

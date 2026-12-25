@@ -1896,6 +1896,9 @@ retired: R-M5WZD
   missing recipes and places as inapplicable, and did not say what happens to a template whose host entry became another
   machine. Recent container setups and the remembered container host already fell under R-505C2 and now follow it;
   source: triage outcome `container-template-follows-host-to-new-machine.md`
+- 2026-12-24 (R-G1759, R-F39RC): the maintainer decided that Farhelm refuses to save what can never work, so new and
+  renamed template names also refuse `/` and `\`. Until then the app could neither save nor delete such a template.
+  Stored names holding them stay usable. Source: triage outcome `template-name-with-slash-stuck.md`.
 
 ## Settings and shared preferences
 
