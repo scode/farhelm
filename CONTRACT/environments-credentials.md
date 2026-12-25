@@ -86,9 +86,9 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
   at their next connection. Removal includes copies an interrupted delivery left; after the update that added this, each
   sandbox and container is checked once.
 - R-QXX9C: Taking over this machine's local host, where Farhelm delivers no credentials, removes the GitHub token and
-  API endpoint files another Farhelm delivered there, so sessions started there afterwards no longer get them. Cleanup
-  remains best effort on each connection. While this helm keeps running, it retries unfinished cleanup on subsequent
-  connections. Local failures are logged only.
+  API endpoint files another Farhelm delivered there, so sessions started there afterwards no longer get them. It is
+  best effort and tried again at each connection until both removals are confirmed, also after Farhelm restarts. Local
+  failures are logged only.
 - R-76Y51: A leaked credential must still be revoked with the vendor even after removing it from Farhelm.
 - R-VRQS8: Upgrading drops saved Claude and Codex logins, strips them from recipes (to None, snapshots unchanged), and
   on next connect refreshes recipe hosts that may still hold a Farhelm-managed Claude token; Codex logins are left alone
@@ -391,9 +391,9 @@ A removal that fails or does not finish can leave the file in place until a late
 the failure. The local host has no credentials of its own for a warning to describe.
 
 enforced_by:
-test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::settling_a_take_over_of_the_local_host_removes_both_files,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_prepared_local_take_over_removes_both_files_even_after_a_restart,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_take_over_removal_retries_locally_without_a_warning,
-test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::take_over_steps_that_cannot_finish_give_up_at_the_command_timeout
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::unanswered_local_removals_give_up_together_and_stay_due
 
 ### R-76Y51: Revoke leaked credentials with the vendor
 

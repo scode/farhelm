@@ -28,8 +28,9 @@
 //!
 //! The stamps are this helm's record of what it put in the supervisor's
 //! state directory, and only hold while this helm is the one writing there.
-//! A connection that took the supervisor over from another helm is settled
-//! first ([`CredentialDelivery::settle_take_over`], R-VFXDK).
+//! So before a connection asks to take the supervisor over from another helm,
+//! the stamps are dropped durably ([`CredentialDelivery::prepare_take_over`],
+//! R-VFXDK).
 //!
 //! Over a supervisor connection the supervisor takes none of these files
 //! from a connection once a helm connection it admitted later has sent one
@@ -60,7 +61,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{OwnedMutexGuard, watch};
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::{Instant, timeout_at};
 use tracing::warn;
 
 /// Bound concurrent SSH work without restarting the save's shared deadline for
@@ -68,8 +69,6 @@ use tracing::warn;
 const PUSH_CONCURRENCY: usize = 4;
 const STORAGE: &str = "could not read or record the host's credential delivery state";
 const TIMED_OUT: &str = "credential delivery did not finish within the SSH timeout";
-const TAKE_OVER_PENDING: &str =
-    "Couldn’t finish removing previous credentials. Farhelm will try again on reconnect.";
 
 /// The reason a replacement's or host save's reply gives a host still being
 /// delivered to when the reply was due (see [`CredentialDelivery::push_with_manager`] and
@@ -347,6 +346,18 @@ struct Record {
     github: Option<GithubStamp>,
 }
 
+/// The local host's use of the same column. Farhelm delivers nothing there
+/// (R-Q6YPE), so its record only remembers that another helm's files may
+/// still have to go. An unset mark is stored as NULL.
+///
+/// [`crate::store::FORGET_STATE_FILE_STAMPS_SQL`] removes named keys and none
+/// of them is this one, so adopting a new identity keeps the mark.
+#[derive(Default, Deserialize, Serialize)]
+struct LocalRecord {
+    #[serde(default)]
+    take_over_cleanup_due: bool,
+}
+
 impl Record {
     /// Make what `slot`'s file holds unknown, returning whether the record
     /// changed. Both agents share the launch credentials file, and one unknown
@@ -468,14 +479,12 @@ fn encode_agent_environment(credentials: &RecipeCredentials) -> Result<Option<Ve
     Ok(Some(bytes))
 }
 
-/// Setup can install the old file shape before the supervisor answers.
-/// Both later phases have a compatible hello. Only a subsequent push
-/// gets another try at a failed pre-lease reset on that connection.
+/// Setup can install the old file shape before the supervisor answers. A
+/// connection's own pass and any later push on it have a compatible hello.
 #[derive(Clone, Copy)]
 enum DeliveryPhase {
     Setup,
-    Connect,
-    Push,
+    Connected,
 }
 
 /// The settings path and ownership stamp have to agree before cleanup touches a user file.
@@ -528,10 +537,6 @@ struct Live {
     /// least as new, and the read may predate its commit.
     saves: u64,
     warning: Option<String>,
-    /// A successful Take over still needs to invalidate the state-file
-    /// stamps, or remove both files on the local host. This has to survive
-    /// actor replacement and go away with the installation on adoption.
-    take_over_pending: bool,
     /// A timed-out older operation cannot replace a newer attempt's warning.
     attempt: u64,
     /// An ordinary SSH host's live supervisor connections, keyed by the
@@ -690,9 +695,9 @@ fn wall_clock_micros() -> u64 {
 /// helm, a removed and re-added host or a take-over. The orders order this
 /// helm's requests on one connection, so they must grow in the order it sends
 /// them: every delivery takes its order and is sent under the host's delivery
-/// lock ([`Entry::serial`], R-MPQRS), the one exception being a local host's
-/// take-over removals ([`CredentialDelivery::settle_take_over`]), which all
-/// carry the same content.
+/// lock ([`Entry::serial`], R-MPQRS). A local host's two take-over removals
+/// ([`CredentialDelivery::clean_up_local_host`]) are for different slots, so
+/// they can share one hold of it.
 ///
 /// Each order is the greater of the last one issued plus one and the clock
 /// ([`OrderClock`]), and the issued orders live in memory only. The supervisor
@@ -975,106 +980,177 @@ impl CredentialDelivery {
         Some(lease)
     }
 
-    /// Once the supervisor accepts Take over, no later hello will carry
-    /// that approval. Remember the work even if this dial never reaches
-    /// the connected hook (R-VFXDK).
-    pub(crate) fn took_over(&self, row: &HostRow) {
-        self.entry(row).live.lock().unwrap().take_over_pending = true;
-    }
-
-    /// Try to finish any Take over before registering a lease. A failed
-    /// managed reset publishes a warning here. Setup and Connect cannot
-    /// use the old stamps. A later push can retry the reset before the
-    /// next connection does. After a successful reset, ordinary delivery
-    /// owns the unknown slots and clears the warning on success.
+    /// Record durably that `row`'s credential files need cleaning up. Must
+    /// succeed before a hello asks to take the host over from another helm
+    /// (R-VFXDK); on an error the caller sends no such hello.
     ///
-    /// The local host has no delivery pass. Keep retrying on reconnect
-    /// until both removals are acknowledged. Failures go only to the log.
+    /// The supervisor commits the new owner before it answers, and no later
+    /// hello carries the approval. So anything recorded after the hello could
+    /// be lost to a quit, a crash or a lost reply, and this helm would then
+    /// trust stamps the other helm had made untrue. Recording it for a
+    /// take-over that never happens costs one repeated delivery, or two
+    /// needless removals on the local host.
     ///
-    /// The timeout can expire after the stamp write was handed to the
-    /// store. The write keeps the serialization lock until it lands, so
-    /// the pass that follows still waits for it.
-    pub(crate) async fn settle_take_over(
-        &self,
-        row: &HostRow,
-        client: &SupervisorClient,
-        events: &FleetEvents,
-    ) {
-        let Some(entry) = self.entries.lock().unwrap().get(&row.id).cloned() else {
-            return;
-        };
-        if entry.entry_uuid != row.entry_uuid || !entry.live.lock().unwrap().take_over_pending {
-            return;
-        }
-        // Exhaustive on purpose: whether a host's files are forgotten or
-        // removed follows from whether Farhelm manages its credentials, and a
-        // new answer there needs its own decision here.
+    /// Waits for the host's delivery lock, so a pass that is already running
+    /// cannot write its older stamps back afterwards. It has no deadline of
+    /// its own: the connection attempt's budget covers it (R-D77PC).
+    pub(crate) async fn prepare_take_over(&self, row: &HostRow) -> Result<(), String> {
+        let guard = Arc::clone(&self.entry(row).serial).lock_owned().await;
+        // Exhaustive on purpose: whether a host's files are resent or removed
+        // follows from whether Farhelm manages its credentials, and a new
+        // answer there needs its own decision here.
         match row.kind.credential_source() {
             Some(CredentialSource::Host | CredentialSource::Recipe) => {
-                // A reset supersedes earlier passes even on success. Take
-                // its place before waiting so a late timeout cannot hide
-                // a newer delivery's result (R-6X9Q3).
-                let attempt = entry.begin();
-                let reset = timeout(self.budget, async {
-                    let guard = Arc::clone(&entry.serial).lock_owned().await;
-                    self.forget_delivered_files(row, &entry, guard).await
-                })
-                .await;
-                if !matches!(reset, Ok(Ok(_))) {
-                    warn!(
-                        host = row.id,
-                        timed_out = reset.is_err(),
-                        "could not reset credential delivery after taking over the host. Will retry on reconnect"
-                    );
-                    entry.warning(attempt, Some(TAKE_OVER_PENDING.into()), events);
-                }
+                self.forget_delivered_files(row, guard).await
             }
-            None => {
-                // Both removals share one deadline, so the step as a whole
-                // stays within one command timeout. They run side by side
-                // rather than one after the other: the files are independent,
-                // and a supervisor that never answers the first must not use
-                // up the time the second needed to be tried at all.
-                //
-                // They are not sent under the host's delivery lock, unlike
-                // every other delivery ([`DeliveryOrders`]): nothing else
-                // delivers to the local host, and two settlements of it
-                // overlapping can only interleave removals, so a removal
-                // answered Behind is resent and the outcome is the same.
-                let deadline = Instant::now() + self.budget;
-                let remove = |slot| async move {
-                    let failed = FileWording::of(slot).remove;
-                    let sent = self.sync_over_connection(row.id, client, slot, None, failed);
-                    (slot, timeout_at(deadline, sent).await)
-                };
-                let (agent, github) = tokio::join!(
-                    remove(CredentialFileSlot::AgentCredentials),
-                    remove(CredentialFileSlot::GithubToken),
+            None => self.write_local_cleanup_due(row, true, guard).await,
+        }
+    }
+
+    /// Remove both credential files from the local host if a take-over left
+    /// that due ([`Self::prepare_take_over`]), and clear the mark once the
+    /// supervisor confirmed both (R-VFXDK). Without a mark nothing is sent,
+    /// and for a host with managed credentials this does nothing: its next
+    /// ordinary pass writes or removes the files.
+    ///
+    /// Runs on each connection before the host shows connected, so the whole
+    /// step shares one command timeout. It is best effort: a failure goes
+    /// only to the log, leaves the mark for the next connection, and never
+    /// fails this one. The host has no credential choices a warning could
+    /// describe (R-QXX9C).
+    pub(crate) async fn clean_up_local_host(&self, row: &HostRow, client: &SupervisorClient) {
+        match row.kind.credential_source() {
+            Some(CredentialSource::Host | CredentialSource::Recipe) => return,
+            None => {}
+        }
+        let deadline = Instant::now() + self.budget;
+        let entry = self.entry(row);
+        let prepared = timeout_at(deadline, async {
+            let guard = Arc::clone(&entry.serial).lock_owned().await;
+            let due = self.local_cleanup_due(row).await?;
+            Ok::<_, String>((guard, due))
+        })
+        .await;
+        let guard = match prepared {
+            Ok(Ok((_, false))) => return,
+            Ok(Ok((guard, true))) => guard,
+            failed => {
+                warn!(
+                    host = row.id,
+                    timed_out = failed.is_err(),
+                    "could not check whether credential files from before a take-over are still due for removal"
                 );
-                let mut complete = true;
-                for (slot, removed) in [agent, github] {
-                    if !matches!(removed, Ok(Ok(()))) {
-                        complete = false;
-                        warn!(
-                            host = row.id,
-                            ?slot,
-                            timed_out = removed.is_err(),
-                            "could not remove a credential file another helm may have \
-                             delivered before this helm took the host over"
-                        );
-                    }
-                }
-                if complete {
-                    entry.live.lock().unwrap().take_over_pending = false;
-                }
+                return;
+            }
+        };
+        // Side by side rather than one after the other: the files are
+        // independent, and a supervisor that never answers the first removal
+        // must not use up the time the second needed to be tried at all.
+        let remove = |slot| async move {
+            let failed = FileWording::of(slot).remove;
+            let sent = self.sync_over_connection(row.id, client, slot, None, failed);
+            (slot, timeout_at(deadline, sent).await)
+        };
+        let (agent, github) = tokio::join!(
+            remove(CredentialFileSlot::AgentCredentials),
+            remove(CredentialFileSlot::GithubToken),
+        );
+        let mut complete = true;
+        for (slot, removed) in [agent, github] {
+            if !matches!(removed, Ok(Ok(()))) {
+                complete = false;
+                warn!(
+                    host = row.id,
+                    ?slot,
+                    timed_out = removed.is_err(),
+                    "could not remove a credential file another helm may have \
+                     delivered before this helm took the host over"
+                );
             }
         }
+        if !complete {
+            return;
+        }
+        let cleared = timeout_at(deadline, self.write_local_cleanup_due(row, false, guard)).await;
+        if !matches!(cleared, Ok(Ok(()))) {
+            warn!(
+                host = row.id,
+                timed_out = cleared.is_err(),
+                "could not record that credential files from before a take-over were removed"
+            );
+        }
+    }
+
+    /// Whether the local host's take-over cleanup is still due. A record that
+    /// does not decode counts as no mark: only [`Self::write_local_cleanup_due`]
+    /// writes one there, and the next take-over replaces it.
+    async fn local_cleanup_due(&self, row: &HostRow) -> Result<bool, String> {
+        let (id, identity) = (row.id, row.entry_uuid.clone());
+        self.store
+            .conn()
+            .call("read local credential cleanup state", move |conn| {
+                let json: Option<String> = conn.query_row(
+                    &format!(
+                        "SELECT tensorlake_credential_delivery FROM hosts \
+                         WHERE id = ?1 AND entry_uuid = ?2 AND {}",
+                        crate::store::LOCAL_ROW_SQL
+                    ),
+                    params![id, identity],
+                    |row| row.get(0),
+                )?;
+                Ok(json
+                    .and_then(|json| serde_json::from_str::<LocalRecord>(&json).ok())
+                    .unwrap_or_default()
+                    .take_over_cleanup_due)
+            })
+            .await
+            .map_err(|_| STORAGE.into())
+    }
+
+    /// Set or clear the local host's cleanup mark, replacing whatever the
+    /// record held, so a malformed one can never block a take-over. The guard
+    /// is held until the write lands, as in [`Self::write_record`]: a clear
+    /// whose caller was cancelled cannot overtake a later take-over's mark.
+    async fn write_local_cleanup_due(
+        &self,
+        row: &HostRow,
+        due: bool,
+        guard: OwnedMutexGuard<()>,
+    ) -> Result<(), String> {
+        let (id, identity) = (row.id, row.entry_uuid.clone());
+        let json = due
+            .then(|| {
+                serde_json::to_string(&LocalRecord {
+                    take_over_cleanup_due: true,
+                })
+            })
+            .transpose()
+            .map_err(|_| STORAGE.to_owned())?;
+        self.store
+            .conn()
+            .call("record local credential cleanup state", move |conn| {
+                let _guard = guard;
+                anyhow::ensure!(
+                    conn.execute(
+                        &format!(
+                            "UPDATE hosts SET tensorlake_credential_delivery = ?3 \
+                             WHERE id = ?1 AND entry_uuid = ?2 AND {}",
+                            crate::store::LOCAL_ROW_SQL
+                        ),
+                        params![id, identity, json],
+                    )? == 1,
+                    "host no longer exists"
+                );
+                Ok(())
+            })
+            .await
+            .map_err(|_| STORAGE.into())
     }
 
     /// Forget what this helm recorded as delivered into `row`'s supervisor
     /// state directory, so the next pass sends both files again whatever its
     /// stamps said. The take-over step for a host with managed credentials
-    /// ([`Self::settle_take_over`]): another helm may have written or removed
+    /// ([`Self::prepare_take_over`]): another helm may have written or removed
     /// the files meanwhile, so this helm's record no longer describes them.
     ///
     /// Clears the same three stamps identity adoption does
@@ -1083,14 +1159,12 @@ impl CredentialDelivery {
     /// write finishes as [`Self::write_record`] holds it, so a pass already
     /// running cannot write its older stamps back over the cleared ones.
     /// A missing or replaced row and any other store failure return
-    /// [`TAKE_OVER_PENDING`] and leave the reset pending. Success clears
-    /// it and returns the guard so a push can continue under it.
+    /// [`STORAGE`] and leave the stamps as they were.
     async fn forget_delivered_files(
         &self,
         row: &HostRow,
-        entry: &Entry,
         guard: OwnedMutexGuard<()>,
-    ) -> Result<OwnedMutexGuard<()>, String> {
+    ) -> Result<(), String> {
         let source = CredentialSource::of(row)?;
         let (id, identity) = (row.id, row.entry_uuid.clone());
         let sql = format!(
@@ -1099,23 +1173,18 @@ impl CredentialDelivery {
             crate::store::FORGET_STATE_FILE_STAMPS_SQL,
             source.row_guard()
         );
-        let guard = self
-            .store
+        self.store
             .conn()
             .call("forget delivered credential files", move |conn| {
+                let _guard = guard;
                 anyhow::ensure!(
                     conn.execute(&sql, params![id, identity])? == 1,
                     "host no longer exists"
                 );
-                Ok(guard)
+                Ok(())
             })
             .await
-            .map_err(|_| TAKE_OVER_PENDING.to_owned())?;
-        // A successful reset transfers the remaining work to the ordinary
-        // unknown slots. Resetting them again on a partial delivery would
-        // undo the successful slot's stamp (R-0FYHC).
-        entry.live.lock().unwrap().take_over_pending = false;
-        Ok(guard)
+            .map_err(|_| STORAGE.into())
     }
 
     /// Host presentation is independent of routability: a usable supervisor
@@ -1233,7 +1302,7 @@ impl CredentialDelivery {
                 &entry,
                 bindings,
                 None,
-                DeliveryPhase::Connect,
+                DeliveryPhase::Connected,
                 deadline,
                 guard,
             )
@@ -1478,7 +1547,7 @@ impl CredentialDelivery {
                 let uses_codex = bindings.uses_codex_endpoint(name);
                 let uses_github = bindings.uses_github(name);
                 match self
-                    .apply(&row, entry, Ok(bindings), None, DeliveryPhase::Push, deadline, guard)
+                    .apply(&row, entry, Ok(bindings), None, DeliveryPhase::Connected, deadline, guard)
                     .await
                 {
                     // No route: nothing was delivered, so neither a warning
@@ -1595,7 +1664,7 @@ impl CredentialDelivery {
                 // A later commit can be visible here even before its save
                 // publishes the snapshot. Compare what we will actually send.
                 superseded = bindings.as_ref().is_ok_and(|current| current != &expected);
-                self.apply(&row, entry, bindings, None, DeliveryPhase::Push, deadline, guard)
+                self.apply(&row, entry, bindings, None, DeliveryPhase::Connected, deadline, guard)
                     .await
             }) => result,
         };
@@ -1703,26 +1772,6 @@ impl CredentialDelivery {
         deadline: Instant,
         mut guard: OwnedMutexGuard<()>,
     ) -> Result<Option<DeliveryReport>, DeliveryError> {
-        // A failed pre-lease reset leaves no stamps we can trust. Keep the
-        // lease and bindings so a later save or replacement can retry. The
-        // connect hook has already had its try and Setup has no hello.
-        if entry.live.lock().unwrap().take_over_pending {
-            if !matches!(phase, DeliveryPhase::Push) {
-                return Err(TAKE_OVER_PENDING.to_owned().into());
-            }
-            // Attribute a timeout during the reset to that step. Keep
-            // the push's absolute deadline. Losing the lease cancels
-            // this wait without reporting a timeout.
-            let reset = timeout_at(deadline, self.forget_delivered_files(row, entry, guard)).await;
-            if !matches!(reset, Ok(Ok(_))) {
-                warn!(
-                    host = row.id,
-                    timed_out = reset.is_err(),
-                    "could not reset credential delivery during a push after taking over the host"
-                );
-            }
-            guard = reset.unwrap_or_else(|_| Err(TIMED_OUT.into()))?;
-        }
         let mut record = self.read_record(row).await?;
         if let Some(home) = home
             && record.home.as_ref() != Some(&home)
@@ -1780,7 +1829,7 @@ impl CredentialDelivery {
             .await;
         let codex = match phase {
             DeliveryPhase::Setup => None,
-            DeliveryPhase::Connect | DeliveryPhase::Push => {
+            DeliveryPhase::Connected => {
                 Some(self.resolve_endpoint(bindings.codex, "Codex", owner).await)
             }
         };
