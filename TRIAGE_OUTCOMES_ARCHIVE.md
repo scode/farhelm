@@ -71208,3 +71208,56 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ollmkolvyopw`, bookmark
   `plan/launch-answers-tell-the-truth/04-template-frame`,
   [#6336](https://github.com/scode/farhelm/pull/6336/changes).
+
+## replace-with-says-not-launched-after-create.md
+
+- Outcome: `fix spec+code`
+- Assessment: You use "Replace with…" on a session. The new session starts, but the old one can't be removed, for
+  example because a terminal tab was opened in it meanwhile. Farhelm says "Not launched.", or that the session didn't
+  start, and pressing Launch again starts yet another agent in the same folder. Confirmed. Checked on main (`230cbcdb1`)
+  by reading the code, not reproduced. farhelm-helm/src/sessions.rs, finish_replacement (5275-5385), answers a failed
+  removal, or a failed copy of group, pin or mute (5294-5299), with an Internal error that names the created session and
+  carries no marker. launcher/launch.rs (Refused arm, about 860-893) treats only a 504 as possibly started and sets
+  complete false. launcher/view.rs (3127-3177) puts "Not launched." before the helm's words, and refused() posts
+  Notice::LaunchNotStarted, "Session didn't start" (notices.rs:71). So the alert contradicts itself: "Not launched.
+  created replacement session …". R-FZD2N and R-WBB7X require Replace's own reporting, while R-Q8HQG puts the lead on
+  every refused launch. Not verified: Read from source, not run. Bucket: `high`. `high` is right: rare, but the wrong
+  statement leads to a duplicate agent.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix spec+code`. Rules to change: R-Q8HQG.
+- Completion criteria: Have the helm mark a reply after which the new session exists, and have the launcher show the
+  helm's words without the lead, with a notice saying that the new session started but the old one remains. Settle
+  launch-lost-host-answer-says-not-launched.md in the same change. About 110 lines, tests included. The rule states the
+  behavior. Fix these together. (With `launch-lost-host-answer-says-not-launched.md`.)
+- Execution: Fixed as decided. Change `yrlnyvkvwyqs`, bookmark
+  `plan/launch-answers-tell-the-truth/05-launch-outcomes`,
+  [#6368](https://github.com/scode/farhelm/pull/6368/changes).
+
+## launch-lost-host-answer-says-not-launched.md
+
+- Outcome: `fix spec+code`
+- Assessment: You press Launch and the connection to the host drops before it answers, because of sleep or a network
+  change. Farhelm says "Not launched.", but the host may already be starting the session. Pressing Launch again once it
+  is back can start a second agent on the same prompt in the same folder. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. farhelm-helm/src/client.rs:3088 returns SentUnanswered, whose doc (412-416) says
+  that the supervisor "may have performed the request". error_kind (lib.rs:1765) has no case for it, so http_error
+  (1885) answers an unmarked 500. launcher/launch.rs (about 864-866) allows for a possible start only on a 504, so
+  view.rs adds "Not launched." and the notice says that the session didn't start. HelmMarker::CreateUnaccepted's own doc
+  says that its absence "means the create may still happen" (ui_channel.rs:259-261). The agent route already reports it
+  as unknown (agent_requests.rs:1118). R-QH0VN: "never treat uncertain/partial attempts as settled". Not verified: Read
+  from source, not run. Whether the host finished the launch depends on when the link broke. Bucket: `high`. `high` is
+  right: an ordinary trigger, and the message steers the user into a duplicate agent.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix spec+code`. Rules to change: R-Q8HQG.
+- Completion criteria: Answer a launch whose reply was lost after sending the way the helm's timeout is answered (the
+  same status, or a new marker), so that the launcher uses its existing "may still start" words and notice. About 70
+  lines, tests included. The rule states the behavior. Fix these together. (With
+  `replace-with-says-not-launched-after-create.md`.)
+- Execution: Fixed as decided. The finding stays queued for what a later review added and nobody has decided: Restart
+  with has the same fault. Change `yrlnyvkvwyqs`, bookmark
+  `plan/launch-answers-tell-the-truth/05-launch-outcomes`,
+  [#6368](https://github.com/scode/farhelm/pull/6368/changes).

@@ -986,6 +986,70 @@ fn a_refused_replace_with_comes_back_and_stays_on_the_source(cx: &mut TestAppCon
     assert_eq!(line.message.raw(), "a is busy on the host");
 }
 
+/// Replace with a and answer that the new session exists but a could not be removed. With `moved_on`, a key press
+/// after Launch means that the user is doing something else by then. Returns the helm's words.
+fn replaced_but_kept(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    moved_on: bool,
+) -> &'static str {
+    const KEPT: &str = "created a2 but could not remove a; both sessions still exist";
+    assert!(replace_with(cx, "a"));
+    let replace = pressed(helm, cx);
+    if moved_on {
+        keys(cx, "x");
+    }
+    helm.reply_marked(
+        replace.id,
+        500,
+        vec![crate::operations::HelmMarker::ReplacementExists],
+        Some(json!(KEPT)),
+    );
+    settle(cx);
+    KEPT
+}
+
+/// A Replace with whose new session started must not say "Not launched.", which invites a second agent on the same
+/// prompt in the same folder (R-Q8HQG). Specified: a 500 with the helm's marker brings the launcher back with the
+/// helm's words alone and posts no notice, and the source's row keeps those words as its Replace outcome (R-FZD2N).
+#[gpui::test]
+fn a_replacement_that_started_is_not_called_not_launched(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    let kept = replaced_but_kept(&mut helm, cx, false);
+    assert!(any_open(cx), "the launcher came back");
+    assert_eq!(shown_refusal(cx).as_deref(), Some(kept));
+    assert!(cx.update(|_, cx| crate::notices::posted(cx)).is_empty());
+    let line = cx.update(|_, cx| crate::session_list::outcome::current_line("a", cx));
+    let line = line.expect("the source's row has a line");
+    assert_eq!(line.work, crate::operations::Work::Replace);
+    assert_eq!(line.message.raw(), kept);
+}
+
+/// A user who has moved on reads only the notice, so it must say that the new session started. "Didn't start" would
+/// invite another launch, and "may still start" would hide a session that is already running (R-Q8HQG). Specified: the
+/// one notice posted says so, and its Open launcher brings the launcher back with the helm's words alone.
+#[gpui::test]
+fn a_replacement_that_started_has_its_own_notice(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    let kept = replaced_but_kept(&mut helm, cx, true);
+    assert!(!any_open(cx), "the premise: the launcher waits");
+    assert_eq!(
+        cx.update(|_, cx| crate::notices::posted(cx)),
+        [crate::notices::Notice::ReplacementStarted]
+    );
+    let words = crate::notices::Notice::ReplacementStarted.text();
+    assert!(
+        words.contains("The new session started") && words.contains("may still be there"),
+        "{words}"
+    );
+    test_support::click(cx, "notice-open-launcher-ReplacementStarted");
+    assert_eq!(shown_refusal(cx).as_deref(), Some(kept));
+    assert!(
+        cx.update(|_, cx| crate::notices::posted(cx)).is_empty(),
+        "the notice went"
+    );
+}
+
 /// Leave Replace with showing the refusal for a busy source and return the plain Replace request's ID.
 /// The two actions share the source's operation key, so answering that request can make the draft
 /// eligible without changing a choice.

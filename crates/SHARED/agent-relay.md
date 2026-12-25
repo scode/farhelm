@@ -1,5 +1,5 @@
 +++
-participants = ["crates/farhelm/src/agent","crates/farhelm-supervisor/src/service","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/sessions","crates/farhelm-supervisor/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/service/core"]
+participants = ["crates/farhelm/src/agent","crates/farhelm-supervisor/src/service","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/sessions","crates/farhelm-supervisor/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/service/core","crates/farhelm-helm"]
 parts = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","sessions-delete","session-identity","session-creation"]
 +++
 
@@ -88,7 +88,8 @@ agent-cli parts.
 **The relay and the REST surface**
 
 - R-9972H: The phase rule applies only on the agent path (`agent_requests::transport_outcome`); REST keeps mapping the
-  same transport failure to `Internal`.
+  same transport failure to `Internal`, except that an ordinary create, Replace's included, whose answer was lost or
+  unusable after it was sent gets the host timeout's status (R-JEEEJ).
 - R-KC3RE: Agent/REST equivalence covers only the shared operation; acting agent verbs also pass user approval and, for
   create/clone/spawn, the YOLO rule.
 - R-QYJS7: The relay has its own doorway check (`validate_agent_verb`) with no REST counterpart; its refusals are
@@ -462,12 +463,17 @@ test:crates/farhelm-helm/src/client.rs::a_near_frame_limit_wrong_reply_still_rep
 ### R-9972H: The phase rule stays on the agent path
 
 The phase rule is confined to the agent path (`agent_requests::transport_outcome`) rather than folded into `error_kind`,
-so the REST surface keeps mapping the same transport failure to `Internal`.
+so the REST surface keeps mapping the same transport failure to `Internal`. The one exception is an ordinary create that
+was sent and got no usable answer: the helm marks that failure at the create itself, and `http_error` gives it the host
+timeout's status (R-JEEEJ). A create that was never sent, a new environment's launch (R-0NTQR) and every other request
+keep what they had.
 
-Why: an HTTP caller has its own idempotency story, and inventing a status for this would be a contract change no client
-asked for.
+Why: an HTTP caller has its own idempotency story, and most requests need no status for this. A create does, because the
+launcher would otherwise say "Not launched." about a session that may still start.
 
-enforced_by: review
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::only_a_create_that_was_sent_may_still_start,
+test:crates/farhelm-helm/src/agent_requests.rs::an_unusable_created_session_id_is_outcome_unknown_for_every_shape,
+review
 
 ### R-KC3RE: How far agent verbs equal REST routes
 

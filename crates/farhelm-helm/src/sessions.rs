@@ -1801,6 +1801,17 @@ pub(crate) async fn create_session(
     within_host_reply_bound(async move {
         match create_session_request(&state, req, None).await {
             Ok((claim, session)) => session_reply(&claim.entry_uuid, session),
+            // Said here and not for every lost answer, since that error also
+            // reaches agents and a new environment's launch. That launch
+            // removes its environment after such a failure, and says so itself
+            // when it cannot.
+            Err(error) if crate::find_cause::<CreateUnanswered>(&error).is_some() => {
+                http_error(advise_unanswered(
+                    error,
+                    "The session may still start. Check the session list before launching again"
+                        .into(),
+                ))
+            }
             Err(error) => http_error(error),
         }
     })
@@ -2160,7 +2171,8 @@ async fn do_create_session_with_environment(
                 request_fingerprint,
             },
         )
-        .await?;
+        .await
+        .map_err(mark_unanswered_create)?;
     // The reply spells a `~` folder expanded, so a reply ending in what
     // follows the `~` is taken as this attempt's own folder and keeps the
     // spelling the person recognizes; a bare `~` cannot be told apart that
@@ -2189,6 +2201,63 @@ async fn do_create_session_with_environment(
         },
     )
     .await
+}
+
+/// An ordinary create reached its host's connection, and no usable answer came
+/// back: the connection ended, or the answer could not be read as one. The
+/// session may exist, may still start, or may never come.
+///
+/// Context around the transport error, so agents keep their own reading of that
+/// error (`agent_requests::transport_outcome`). By itself its text claims
+/// nothing about what happens next, because that differs by caller:
+/// [`create_session`] and [`do_replace_session`] each add what may exist, and a
+/// new environment's launch removes the environment or says that it could not.
+///
+/// Its text is a whole sentence, so a caller with more to say uses
+/// [`advise_unanswered`] or [`Self::name_host`]. Context around it would end in
+/// a colon and run into that sentence.
+#[derive(Debug, Default, thiserror::Error)]
+#[error("{advice}The host{host} didn't confirm the launch")]
+pub(crate) struct CreateUnanswered {
+    /// What may exist and what to do first: whole sentences, each followed by a
+    /// space, or nothing.
+    advice: String,
+    /// The host's quoted name after a space, or nothing where the reader knows
+    /// which host it is.
+    host: String,
+}
+
+impl CreateUnanswered {
+    /// Say which host, for an agent, which may have several in view.
+    pub(crate) fn name_host(&mut self, name: &str) {
+        self.host = format!(" {name:?}");
+    }
+}
+
+/// Put `advice`, which has no final period, before the words of `error`.
+///
+/// On a [`CreateUnanswered`] it becomes sentences of their own, ahead of any
+/// advice already there. Any other error takes it as ordinary context.
+fn advise_unanswered(mut error: anyhow::Error, advice: String) -> anyhow::Error {
+    if let Some(unanswered) = error.downcast_mut::<CreateUnanswered>() {
+        unanswered.advice.insert_str(0, &format!("{advice}. "));
+        return error;
+    }
+    error.context(advice)
+}
+
+/// Mark `error`, from sending an ordinary create, as [`CreateUnanswered`] when
+/// the create was sent and got no usable answer. Only the create itself may be
+/// marked: a read made before it can lose its answer the same way, and then
+/// nothing was launched.
+fn mark_unanswered_create(error: anyhow::Error) -> anyhow::Error {
+    use crate::SupervisorTransportError as Lost;
+    match crate::find_cause::<Lost>(&error) {
+        Some(
+            Lost::SentUnanswered | Lost::SentWrongReply { .. } | Lost::SentInvalidReply { .. },
+        ) => error.context(CreateUnanswered::default()),
+        Some(Lost::NotSent) | None => error,
+    }
 }
 
 /// Bookkeeping intent for an accepted create, independent of launch compilation.
@@ -4438,8 +4507,8 @@ impl LateReport {
 /// text it carries was written for that judgment.
 fn outcome_is_unconfirmed(error: &anyhow::Error) -> bool {
     use crate::SupervisorTransportError as Lost;
-    if crate::find_cause::<ReplaceUnconfirmed>(error).is_some() {
-        return true;
+    if let Some(replacement) = crate::find_cause::<ReplacementExists>(error) {
+        return replacement.original_unknown;
     }
     if let Some(unasked) = crate::find_cause::<EnvironmentUnasked>(error) {
         return unasked.may_have_deleted();
@@ -5186,8 +5255,7 @@ pub(crate) async fn do_replace_session(
                         binding.handle.name()
                     )));
                 }
-                let retained = environment_retained(binding.handle.name(), &error);
-                Err(error.context(retained))
+                Err(environment_retained(binding.handle.name(), error))
             } else {
                 Err(error)
             }
@@ -5196,17 +5264,18 @@ pub(crate) async fn do_replace_session(
     }
 }
 
-/// What a Replace in the environment `name` that ended in `error` says before
-/// the error's own words: that the environment is still there. It must not say
-/// that Replace did not finish when that is unknown, since the words can stand
-/// in a notice that says so (R-WBB7X).
-fn environment_retained(name: &str, error: &anyhow::Error) -> String {
-    let ended = if outcome_is_unconfirmed(error) {
+/// `error`, which ended a Replace in the environment `name`, with words before
+/// its own that say that the environment is still there. They must not say that
+/// Replace did not finish when that is unknown, since they can stand in a
+/// notice that says so (R-WBB7X).
+fn environment_retained(name: &str, error: anyhow::Error) -> anyhow::Error {
+    let ended = if outcome_is_unconfirmed(&error) {
         "Farhelm could not confirm that Replace finished"
     } else {
         "Replace did not finish"
     };
-    format!("{ended}. Environment {name} and its files were kept")
+    let advice = format!("{ended}. Environment {name} and its files were kept");
+    advise_unanswered(error, advice)
 }
 
 /// Ordinary create-then-remove replacement. Its internal source deletion is
@@ -5472,10 +5541,13 @@ async fn replace_session_inner(
         if !outcome_is_unconfirmed(&error) {
             return error;
         }
-        error.context(format!(
-            "the original session {id} was not removed, but its replacement may have started; \
-             check the session list before replacing it again"
-        ))
+        advise_unanswered(
+            error,
+            format!(
+                "The original session {id} was not removed, but its replacement may have started. \
+                 Check the session list before replacing it again"
+            ),
+        )
     })?;
     finish_replacement(state, &claim, &client, id, created, guard, bulk).await
 }
@@ -5500,15 +5572,22 @@ fn replacement_result_check(id: &str) -> CreatedSessionCheck {
     })
 }
 
-/// A Replace that created the replacement and then got no usable answer about
-/// removing the original, so whether the original still exists is unknown.
+/// A Replace that failed after its replacement was created, whatever failed.
 ///
-/// Typed so that a notice about it can say the outcome is unconfirmed rather
-/// than failed ([`outcome_is_unconfirmed`]); a client's timely reply is an
-/// ordinary internal error with this text.
+/// Every failure past the create carries this type. `http_error` turns it into
+/// the marker that keeps the launcher from saying that nothing was launched
+/// (R-WBB7X). The status stays that of an ordinary internal error, or of the
+/// cause it is attached to.
 #[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-struct ReplaceUnconfirmed(String);
+#[error("{message}")]
+pub(crate) struct ReplacementExists {
+    /// Names both sessions and says what is known of the original.
+    message: String,
+    /// The original's removal was sent and got no usable answer, so whether it
+    /// still exists is unknown. A notice about it then says that the outcome is
+    /// unconfirmed rather than failed ([`outcome_is_unconfirmed`]).
+    original_unknown: bool,
+}
 
 /// Replace's delete half: remove the source only after its replacement has
 /// passed acceptance, carrying the source's viewer state over first, and
@@ -5537,8 +5616,9 @@ async fn finish_replacement(
         if state.store.inherit_viewer_state(
             &source,
             &store::SessionKey::new(claim.host, &created.id),
-        ).await.with_context(|| {
-            format!("created replacement session {} but could not copy the original's group, pin or mute; the original {id} was not removed", created.id)
+        ).await.with_context(|| ReplacementExists {
+            message: format!("created replacement session {} but could not copy the original's group, pin or mute; the original {id} was not removed", created.id),
+            original_unknown: false,
         })? {
             state.manager.events().bump();
         }
@@ -5598,23 +5678,24 @@ async fn finish_replacement(
                     crate::find_cause::<crate::SupervisorTransportError>(&delete_error),
                     Some(crate::SupervisorTransportError::NotSent)
                 );
-            return Err(if refusal_is_definite {
-                anyhow::Error::new(SupervisorError::helm(
-                    ErrorKind::Internal,
-                    format!(
-                        "created replacement session {} but could not remove the original {id}: \
-                         {delete_error:#}; both sessions still exist",
-                        created.id
-                    ),
-                ))
+            let message = if refusal_is_definite {
+                format!(
+                    "created replacement session {} but could not remove the original {id}: \
+                     {delete_error:#}; both sessions still exist",
+                    created.id
+                )
             } else {
-                anyhow::Error::new(ReplaceUnconfirmed(format!(
+                format!(
                     "created replacement session {} but whether the original {id} was removed is \
                      unknown after {delete_error:#}; the replacement exists — check {id} before \
                      deleting it or retrying",
                     created.id
-                )))
-            });
+                )
+            };
+            return Err(anyhow::Error::new(ReplacementExists {
+                message,
+                original_unknown: !refusal_is_definite,
+            }));
         }
     };
     forget_deleted_session(state, claim, id).await;

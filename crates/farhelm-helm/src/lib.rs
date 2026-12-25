@@ -1778,9 +1778,11 @@ const BUILD_STAMP_HEADER: &str = farhelm_proto::http::BUILD_STAMP_HEADER;
 /// "retry freely" for a listing and "the outcome is unknown" for a
 /// mutation, be it a rename/stop/restart or a create/clone. The agent
 /// caller asks that question first
-/// (`agent_requests::transport_outcome`) and only falls back here; the
-/// REST caller keeps the `Internal` it has always produced, since a
-/// browser's retry decision is the user's own.
+/// (`agent_requests::transport_outcome`) and only falls back here. The
+/// REST caller keeps the `Internal` it has always produced, since the user
+/// decides whether to try again. The exception is a create whose answer was
+/// lost, which [`http_error`] gives the host timeout's status (R-9972H):
+/// `Internal` would make the launcher say that nothing was launched.
 fn error_kind(e: &anyhow::Error) -> ErrorKind {
     if find_cause::<yolo_guard::YoloNeedsConfirmation>(e).is_some() {
         return ErrorKind::Conflict;
@@ -1896,6 +1898,13 @@ pub(crate) async fn run_owned<T: Send + 'static>(
 /// anything (see [`supervisor_reply_status`]), and the UI shows that
 /// refusal's text on the action like any other error.
 ///
+/// A create that was sent and got no usable answer
+/// ([`sessions::CreateUnanswered`]) answers 504 too, whatever its cause's kind.
+/// That is the status a client already reads as "it may still start" when the
+/// host takes too long (R-JEEEJ), and the same is true here. The decision is
+/// made for this one operation, since a lost answer means something else for a
+/// read or a Delete (R-R73TB, R-9972H).
+///
 /// The body itself is deliberately unsanitized regardless of status:
 /// R-0GZCQ requires concrete, actionable errors in the client, and the
 /// intended reader is the user's authenticated UI. That does not make error
@@ -1911,7 +1920,9 @@ fn http_error(e: anyhow::Error) -> axum::response::Response {
         || e.downcast_ref::<SettledCreateUnaccepted>().is_some()
         || kind == ErrorKind::CheckoutConflict
         || yolo_refused;
-    let status = if error_kind_is_a_supervisor_reply(&e) {
+    let status = if find_cause::<sessions::CreateUnanswered>(&e).is_some() {
+        helm_status(ErrorKind::Timeout)
+    } else if error_kind_is_a_supervisor_reply(&e) {
         supervisor_reply_status(kind)
     } else {
         helm_status(kind)
@@ -1951,6 +1962,14 @@ fn http_error(e: anyhow::Error) -> axum::response::Response {
         response.headers_mut().insert(
             farhelm_proto::http::ENVIRONMENT_UNASKED_HEADER,
             axum::http::HeaderValue::from_static(farhelm_proto::http::ENVIRONMENT_UNASKED),
+        );
+    }
+    // Helm-only as well: it stops a client from saying that nothing started,
+    // which a supervisor's words alone must not decide (R-K9Q1A).
+    if find_cause::<sessions::ReplacementExists>(&e).is_some() {
+        response.headers_mut().insert(
+            farhelm_proto::http::REPLACEMENT_HEADER,
+            axum::http::HeaderValue::from_static(farhelm_proto::http::REPLACEMENT_EXISTS),
         );
     }
     if unaccepted {

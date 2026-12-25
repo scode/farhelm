@@ -351,16 +351,17 @@ fn a_refusal_after_the_host_moved_installation_is_generic(cx: &mut gpui::TestApp
     );
 }
 
-/// The timeout half of [`a_refusal_after_the_host_moved_installation_is_generic`]: the helm's host-reply bound cut the
-/// create off, so it may still start, and the generic words must say its outcome is unknown rather than "refused" (the
-/// old launcher's words for this case). Specified: host1 retargeted while the create is out, then the helm's timeout;
-/// the launcher returns saying "A launch for an earlier setup timed out; its outcome is unknown", with no "Not
-/// launched." lead.
+/// The timeout half of [`a_refusal_after_the_host_moved_installation_is_generic`]: the create may still start, since
+/// the host took too long or its answer was lost, and the generic words must say so rather than "refused". Specified:
+/// host1 retargeted while the create is out, then a 504; the launcher returns with words that are true for both causes
+/// and no "Not launched." lead.
 #[gpui::test]
 fn a_timeout_after_the_host_moved_installation_is_generic(cx: &mut gpui::TestAppContext) {
     assert_eq!(
         after_the_host_moved(cx, 504).as_deref(),
-        Some("The previous launch timed out before the host changed, so it may still start.")
+        Some(
+            "The host changed before it confirmed the previous launch, so that session may still start."
+        )
     );
 }
 
@@ -779,6 +780,8 @@ fn a_timed_out_create_the_user_moved_on_from_has_its_own_notice(cx: &mut gpui::T
     settle(cx);
     let posted = cx.update(|_, cx| notices::posted(cx));
     assert_eq!(posted, vec![Notice::LaunchMayStillStart]);
+    let words = Notice::LaunchMayStillStart.text();
+    assert!(words.contains("may still come up"), "{words}");
     assert_eq!(
         name_of(cx, "notice-open-launcher-LaunchMayStillStart").as_deref(),
         Some("Open launcher"),

@@ -226,6 +226,14 @@ impl Commands {
     pub(crate) fn fail_cleanup(&self) {
         self.state.lock().unwrap().cleanup_fails = true;
     }
+    /// Refuse container removal from now on, though no command failed. A
+    /// launch can also fail after its commands have all succeeded, and
+    /// [`Self::fail_cleanup`] alone never refuses there.
+    pub(crate) fn refuse_removal(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.cleanup_fails = true;
+        state.failed = Some("refused-removal".into());
+    }
     /// Model both unanswered outcomes, keeping visible and absent creation
     /// distinct so recovery cannot use one as proof of the other.
     pub(crate) fn lost_run(&self, created: bool) {

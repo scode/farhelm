@@ -3336,9 +3336,8 @@ impl Render for Launcher {
         });
         let alert = match (reason, self.refusal_words()) {
             (Some(reason), _) => Some(reason.after(format!("{lead} "))),
-            // The helm's timeout reply is not a refusal: the create may still happen, and its words say so.
-            // Words complete as they stand are shown without the lead too: an environment create's failed run, which
-            // the helm already words "Not launched. …", and the launcher's own words for an unknown outcome.
+            // A reply that the create may still happen is not a refusal, and its words say so (R-Q8HQG). Words
+            // complete as they stand are shown without the lead too ([`RefusedLaunch::complete`]).
             (_, Some(words))
                 if self
                     .refused

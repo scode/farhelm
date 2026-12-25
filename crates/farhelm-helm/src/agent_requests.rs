@@ -2018,8 +2018,17 @@ fn known_hosts(names: &[&str]) -> String {
 /// other create failure. That one is about the same machine, and it is
 /// written in the target's voice ("this host") so the composed sentence
 /// reads as one.
+///
+/// A create that lost its answer is not a refusal. Its words are the helm's
+/// own sentence about the host, so the name goes into that sentence.
 fn on_host<T>(result: anyhow::Result<T>, host_name: &str) -> anyhow::Result<T> {
-    result.map_err(|error| error.context(format!("on host {host_name:?}")))
+    result.map_err(|mut error| {
+        if let Some(unanswered) = error.downcast_mut::<crate::sessions::CreateUnanswered>() {
+            unanswered.name_host(host_name);
+            return error;
+        }
+        error.context(format!("on host {host_name:?}"))
+    })
 }
 
 /// The intent key an agent's create or clone is stored under on the target:
@@ -11409,6 +11418,15 @@ mod tests {
             assert!(
                 message.contains(farhelm_proto::AGENT_MUTATION_UNKNOWN_REMEDY),
                 "{shape}: and the agent must be told to look before retrying: {message}"
+            );
+            // The words for the launcher's user are not the agent's: the
+            // remedy already says what to do.
+            assert!(
+                message.starts_with(
+                    "The host \"user@builder\" didn't confirm the launch: the supervisor answered \
+                     CreateSession"
+                ) && !message.contains("may still start"),
+                "{shape}: {message}"
             );
             // The refused id is the peer's own bytes: quoting it would put an
             // unbounded — and, for the control-character shape, terminal-

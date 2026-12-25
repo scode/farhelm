@@ -23,6 +23,13 @@ or removing a cited rule; nothing here is a current rule.
 
 ## Agent relay
 
+- 2026-12-24 (R-9972H): the maintainer decided that every untrue message gets the smallest correction that makes it
+  true. A create whose answer was lost after it was sent therefore gets the host timeout's status on the REST surface,
+  so that the launcher stops saying "Not launched." about it. Until then REST answered every lost answer alike, on the
+  ground that no client had asked for a status of its own. Reusing the timeout's status, rather than adding a marker,
+  was the plan's choice between the two the outcome allows. Source: triage outcome
+  `launch-lost-host-answer-says-not-launched.md`, plan `launch-answers-tell-the-truth`.
+
 - undated (R-3Y589, R-5910C, R-96PYD, R-J8027, R-PKF9T): protocol 73 changed how the supervisor picks the helm
   connection for an agent request. Until then it picked the one holding a terminal attachment to the asking session,
   reasoning that this was the helm the user was looking at and would stay correct if several helms per supervisor were

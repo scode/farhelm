@@ -567,13 +567,9 @@ consequences.
   container and Tensorlake requests use the ordered lane (`operations.rs:262`), so one slow host stalls launch, restart,
   rename, tabs and saves everywhere for up to 20 s each, adding up in Update all (`R-AHFM9`).
 
-- [`replace-with-says-not-launched-after-create.md`](replace-with-says-not-launched-after-create.md) — When Replace with
-  created its session but couldn't remove the source, the launcher (`launcher/launch.rs:861`) says 'Not launched.' and
-  keeps the draft armed, so Launch again starts a duplicate agent (`R-WBB7X`).
-
-- [`launch-lost-host-answer-says-not-launched.md`](launch-lost-host-answer-says-not-launched.md) — New, Clone and
-  Replace with say 'Not launched.' (`launcher/launch.rs:865`) when the host link drops after the create was sent, though
-  the session may be starting; Launch again can duplicate it (`R-QH0VN`).
+- [`launch-lost-host-answer-says-not-launched.md`](launch-lost-host-answer-says-not-launched.md) — Restart with says
+  'Restart error.' or that the session didn't start (`launcher/launch.rs`) when the host link drops after the restart
+  was sent, though the host may have restarted the agent (`R-Q8HQG`, `R-9972H`).
 
 - [`one-failed-poll-discards-snapshot-build.md`](one-failed-poll-discards-snapshot-build.md) — `take_snapshot` and the
   other build waits (`tensorlake/build.rs:1176`) treat any single failed status read as a failed build, then delete the
