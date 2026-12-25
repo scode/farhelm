@@ -253,7 +253,7 @@ bound, counted from the handler's start.
 - R-BY75T: A leftover's DELETE rechecks the prefix, refuses sandboxes this helm owns and concurrent cleanup of the same
   ID, then terminates it and deletes its snapshots, except any that a stored recipe names as its base.
 - R-7XK88: Leftover cleanup runs on a helm-owned task and replies within the host reply bound; a cleanup still running
-  gets a 504 saying it carries on.
+  gets a 504 saying it carries on and to press Refresh to see how it ended.
 - R-8FHSN: The sandbox lookup before a leftover cleanup is recorded is cut off after 10 s with its own 502, not a 504.
 - R-M4MM3: Settings shows running leftover cleanup and offers Retry cleanup after failure; a retry rechecks ownership;
   only a successful sweep ends it; nothing retries automatically.
@@ -705,7 +705,9 @@ test:crates/farhelm-helm/src/tensorlake/orphans.rs::deletion_keeps_a_recipes_bas
 
 ### R-7XK88: Leftover cleanup outlives its reply
 
-The helm-owned task means closing Settings cannot cancel cleanup. The list shows the cleanup as running until it ends.
+The helm-owned task means closing Settings cannot cancel cleanup. A list read while the cleanup runs shows it as
+running. A cleanup that ends after that reply does not itself make Settings read the list again, so its end shows at the
+next read (R-PCV5R), such as Refresh.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/tests.rs::deleting_a_leftover_answers_at_the_reply_bound_and_the_cleanup_finishes

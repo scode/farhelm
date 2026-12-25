@@ -190,8 +190,8 @@ impl Tensorlake {
     ///
     /// Everything before the cleanup is recorded as running (the lookup and
     /// the ownership checks) has to finish well inside the host reply bound:
-    /// the route's timeout reply says the cleanup carries on and the list
-    /// shows how it ends, which is only true once it is recorded. So the
+    /// the route's timeout reply says the cleanup carries on and that Refresh
+    /// shows how it ended, which is only true once it is recorded. So the
     /// lookup gets [`ADMISSION_LOOKUP_TIMEOUT`], and a Tensorlake that does
     /// not answer it ends the request with its own failure first.
     async fn delete_orphan(&self, id: &str) -> anyhow::Result<()> {
@@ -353,11 +353,13 @@ pub(crate) async fn list(State(state): State<Arc<AppState>>) -> Response {
 /// runs on a task of its own, which also keeps it going when the caller leaves, and carries on past
 /// a timeout reply. Its outcome shows in the listing: the sandbox stays
 /// "Cleanup in progress" until the work ends, and then is gone or offers a
-/// retry with its reason, and the feed bump at the end makes Settings read
-/// the listing again. In practice the timeout reply comes only once the
-/// cleanup is recorded: before that, the lookup gets half the bound and the
-/// local reads are not bounded but take milliseconds (see
-/// [`Tensorlake::delete_orphan`]).
+/// retry with its reason. Nothing tells Settings to read the listing at that
+/// moment: the bump at the end makes the UI channel re-read only the pushed
+/// collections (R-SHJD9), and this list is not one of them. Settings reads it
+/// on the occasions R-PCV5R lists, so the timeout reply asks the user to press
+/// Refresh. In practice that reply comes only once the cleanup is recorded:
+/// before that, the lookup gets half the bound and the local reads are not
+/// bounded but take milliseconds (see [`Tensorlake::delete_orphan`]).
 pub(crate) async fn delete(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
     crate::sessions::within_host_reply_bound_saying(
         async move {
@@ -369,8 +371,8 @@ pub(crate) async fn delete(State(state): State<Arc<AppState>>, Path(id): Path<St
             }
         },
         format!(
-            "Tensorlake did not finish within {} seconds; the cleanup carries on, and Sandboxes \
-             not on this helm shows how it ends",
+            "Tensorlake did not finish within {} seconds, so cleanup is still running. Press \
+             Refresh in Sandboxes not on this helm to check if it finished.",
             crate::sessions::HOST_REPLY_BOUND.as_secs()
         ),
     )

@@ -562,8 +562,8 @@ fn delete_asks_sends_the_sandbox_and_reads_the_list_again(cx: &mut TestAppContex
         Some("tensorlake-sandbox-0-delete"),
         "the answered question gives focus back to the Delete, busy and still holding it"
     );
-    let words = "Tensorlake did not finish within 20 seconds; the cleanup carries on, and Sandboxes not on this \
-                 helm shows how it ends";
+    let words = "Tensorlake did not finish within 20 seconds, so cleanup is still running. Press Refresh in Sandboxes \
+                 not on this helm to check if it finished.";
     helm.reply(delete[0].id, 504, Some(json!(words)));
     settle(cx);
     assert_eq!(

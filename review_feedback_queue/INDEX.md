@@ -3090,10 +3090,6 @@ consequences.
   (`settings/containers.rs:265`) accepts an answer from before a successful Delete, so the deleted container can come
   back in the list until the next read.
 
-- [`sandbox-cleanup-end-not-shown.md`](sandbox-cleanup-end-not-shown.md) — After a leftover sandbox's Delete outlasts 20
-  seconds, the open list (`tensorlake_sandboxes.rs:213`) says "Cleaning up" until Refresh, even when the cleanup failed
-  and the sandbox may still be billed.
-
 - [`key-conflict-message-outlives-conflict.md`](key-conflict-message-outlives-conflict.md) — The "two different
   Tensorlake keys" message (`settings.rs:1971`) is drawn from a flag that editing or clearing a key field doesn't reset,
   so it stays after the conflict is resolved.
