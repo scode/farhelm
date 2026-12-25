@@ -482,8 +482,8 @@ consequences.
   that session's agent (`approvals/region.rs:287`; `R-S0XCJ` may accept it).
 
 - [`one-line-code-fence-hides-reply-text.md`](one-line-code-fence-hides-reply-text.md) — `ReplyBlocks::read`
-  (`direct_agent/transcript.rs:2676`) takes any line starting with three backticks as a fence, so a one-line fenced
-  command vanishes from the reply and later text is drawn as code (`R-Z6HX9`).
+  (`direct_agent/transcript.rs`) doesn't know code blocks fenced with tildes, so it shows the tilde lines and reads the
+  code between them as Markdown (`R-Z6HX9`).
 
 - [`exact-command-name-loses-to-longer-one.md`](exact-command-name-loses-to-longer-one.md) — `default_highlight`
   (`direct_agent/slash.rs:426`) prefers an exact name only for choices, so typing `/review` in full and Enter runs

@@ -11408,8 +11408,9 @@ fn markdown_spans_are_drawn_without_markers_and_still_escaped(cx: &mut TestAppCo
 /// Why: R-D132T copies a selection as the drag ends, and a copy must hold what the user saw: a folded drawer's summary
 /// rather than its hidden body, markdown without its markers, and no gutter glyphs.
 ///
-/// Spec: a drag from a folded read call's row to the reply's row below copies the call's header with its stat, then
-/// the reply's line without its `**` markers or its `●` mark, through the tracked clipboard write.
+/// Spec: a drag from a folded read call's row to the last row of the reply below copies the call's header with its
+/// stat, then the reply's lines without their `**` and backtick markers or its `●` mark, through the tracked clipboard
+/// write. A command the agent fenced on one line is among them, since nobody would notice it missing from a copy.
 #[gpui::test]
 fn a_drag_across_rows_copies_what_they_show(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -11431,19 +11432,19 @@ fn a_drag_across_rows_copies_what_they_show(cx: &mut TestAppContext) {
     };
     let reply = DirectAgentOutput::AssistantTextDelta {
         observed_at_ms: None,
-        text: "It **works**".into(),
+        text: "```cargo test```\nIt **works**".into(),
     };
     h.attach(snapshot(vec![read, done, reply], None, Vec::new()));
     h.open_work();
     let rows = h.rows();
     assert_eq!(
         rows.len(),
-        3,
+        4,
         "the premise: the read is folded to one row below its work's heading: {rows:?}"
     );
     let writes = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
     let from = test_support::center(h.cx, "direct-agent-select-1");
-    let to = test_support::center(h.cx, "direct-agent-select-2");
+    let to = test_support::center(h.cx, "direct-agent-select-3");
     h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
     h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
@@ -11452,7 +11453,7 @@ fn a_drag_across_rows_copies_what_they_show(cx: &mut TestAppContext) {
     let copied = h.cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(
         copied.as_deref(),
-        Some(format!("read src/main.rs  {stat}\nIt works").as_str())
+        Some(format!("read src/main.rs  {stat}\ncargo test\nIt works").as_str())
     );
     assert_ne!(
         h.cx.update(|_, cx| crate::components::clipboard_writes(cx)),

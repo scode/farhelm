@@ -2962,10 +2962,23 @@ pub(super) enum Place {
 /// One owner for both readers: the rows take a line with its tabs expanded, while the table scan
 /// ([`super::table::find`]) needs it as written. If they disagreed about where a block ends, a table could swallow
 /// lines the rows draw as code. A tab before a quote mark is layout here exactly because expansion turns it into spaces.
+///
+/// A fence isn't drawn, so whatever else is on its line is lost to the reader. Only an opening line may hold more, the
+/// block's language, and never another backtick, since the line is then inline code. A closing line holds nothing else.
+/// Taking any other line for a fence would drop part of the reply without a sign (R-Z6HX9).
 #[derive(Default)]
 pub(super) struct ReplyBlocks {
-    /// The quote depth of the open code block.
-    fence: Option<usize>,
+    /// The open code block.
+    fence: Option<Fence>,
+}
+
+/// What a line has to match to end a code block.
+struct Fence {
+    /// The quote depth the block is in. A line with fewer quote marks ends it too.
+    depth: usize,
+    /// How many backticks opened it. It takes at least as many to close it, so a longer fence can hold a shorter one,
+    /// which is how agents show Markdown that has code blocks of its own.
+    run: usize,
 }
 
 impl ReplyBlocks {
@@ -2975,26 +2988,30 @@ impl ReplyBlocks {
         // quote marks are layout, so a shell redirection inside it still reads literally.
         let mut body = line;
         let mut depth = 0;
-        while self.fence.is_none_or(|limit| depth < limit)
+        while self.fence.as_ref().is_none_or(|open| depth < open.depth)
             && let Some(after) = body.trim_start_matches([' ', '\t']).strip_prefix('>')
         {
             body = after.strip_prefix(' ').unwrap_or(after);
             depth += 1;
         }
-        if self.fence.is_some_and(|limit| depth < limit) {
+        if self.fence.as_ref().is_some_and(|open| depth < open.depth) {
             self.fence = None;
         }
-        let place = if body.trim_start().starts_with("```") {
-            self.fence = if self.fence.is_some() {
-                None
-            } else {
-                Some(depth)
-            };
-            Place::Fence
-        } else if self.fence.is_some() {
-            Place::Code
-        } else {
-            Place::Text
+        let text = body.trim_start();
+        let after = text.trim_start_matches('`');
+        let run = text.len() - after.len();
+        let place = match &self.fence {
+            Some(open) if run >= open.run && after.trim().is_empty() => {
+                self.fence = None;
+                Place::Fence
+            }
+            Some(_) => Place::Code,
+            // With another backtick after it, as in a command fenced on one line, the run opens inline code.
+            None if run >= 3 && !after.contains('`') => {
+                self.fence = Some(Fence { depth, run });
+                Place::Fence
+            }
+            None => Place::Text,
         };
         (depth, body, place)
     }
@@ -3008,8 +3025,8 @@ struct Tables {
 }
 
 /// A reply's rows, the first with the reply's mark: its markdown read as the module docs' "Markdown" says. A fence line
-/// (three backticks, after any indent) opens or closes a code block and is not drawn. An unclosed block
-/// runs to the end of its enclosing quote or, outside a quote, the end of the reply.
+/// ([`ReplyBlocks`]) opens or closes a code block and is not drawn. An unclosed block runs to the end of its enclosing
+/// quote or, outside a quote, the end of the reply.
 ///
 /// Its tables go into `tables`. `end` is [`Transcript::reply_end`]'s answer. Returns whether the last row may still
 /// become a table's delimiter.
@@ -6561,6 +6578,57 @@ mod tests {
         assert!(runs[1].italic && runs[1].text == "notes");
         assert_eq!(runs[1].target.as_deref(), Some("a*"));
         assert!(runs[2].italic && runs[2].text == " here");
+    }
+
+    /// A fence line isn't drawn, so taking a line with a command on it for one would hide the command and turn the
+    /// prose after it into code. Specified: three or more backticks open a block only without another backtick on the
+    /// line, and only a bare run at least as long closes it. Every other line is drawn, as code inside a block and as
+    /// ordinary text outside one.
+    #[test]
+    fn only_fence_lines_are_left_out_of_a_reply() {
+        let read = |text: &str| {
+            let mut rows = Vec::new();
+            reply_into(
+                &mut rows,
+                text,
+                &HashMap::new(),
+                ReplyEnd::Over,
+                0,
+                &mut Tables::default(),
+            );
+            let blocks: Vec<_> = rows.iter().map(|row| row.block).collect();
+            texts(&rows).into_iter().zip(blocks).collect::<Vec<_>>()
+        };
+        let expected = |rows: &[(&str, Block)]| {
+            rows.iter()
+                .map(|(text, block)| (text.to_string(), *block))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            read("Run this:\n```cargo test```\n# Then **read**"),
+            expected(&[
+                ("Run this:", Block::Text),
+                ("cargo test", Block::Text),
+                ("Then read", Block::Heading),
+            ])
+        );
+        assert_eq!(
+            read("````md\n```sh\n# x\n```\n`````  \n**after**"),
+            expected(&[
+                ("```sh", Block::Code),
+                ("# x", Block::Code),
+                ("```", Block::Code),
+                ("after", Block::Text),
+            ])
+        );
+        assert_eq!(
+            read("```\n```text\n``` `x`\n```\nafter"),
+            expected(&[
+                ("```text", Block::Code),
+                ("``` `x`", Block::Code),
+                ("after", Block::Text),
+            ])
+        );
     }
 
     /// Identical lines disclose together through replay. Appending text must collapse just
