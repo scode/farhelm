@@ -8399,6 +8399,229 @@ fn a_call_a_request_started_keeps_that_requests_title() {
     );
 }
 
+/// Why: an agent may report a running call's start again without its
+/// details. Farhelm took what was left out as empty, so it forgot the
+/// command or diff reported before: the next request about the call showed
+/// a short summary with Allow, and the drawer the repeat adds was blank
+/// (R-2G0T3, R-N40W8).
+///
+/// Specified: `t1` runs with a title, a path and a diff. After its start is
+/// reported again with a title alone, with nothing but its ID, or with
+/// content alone, the drawer's start carries what the repeat gives and, for
+/// the rest, what was known; a request giving a summary shows the call's own
+/// title and the rest whole; and a request repeating what is known adds
+/// nothing to the drawer. A repeat with nothing but its ID that also ends
+/// the call leaves the drawer whole too. Every repeat gives the kind, the
+/// one thing a call does not keep.
+#[test]
+fn a_repeated_start_keeps_what_it_leaves_out() {
+    let diff = |new: &str| json!({ "type": "diff", "path": "/work/a.rs", "oldText": "one", "newText": new });
+    let shown_diff = |new: &str| ToolBody::Diff {
+        path: "/work/a.rs".to_string(),
+        old_text: Some("one".to_string()),
+        new_text: new.to_string(),
+    };
+    let text = |text: &str| ToolBody::Text {
+        text: text.to_string(),
+    };
+    let locations = json!([ { "path": "/work/a.rs", "line": 3 } ]);
+    let shown_locations = [ToolLocation {
+        path: "/work/a.rs".to_string(),
+        line: Some(3),
+    }];
+    for (what, repeat, title, new) in [
+        (
+            "a title alone",
+            json!({ "title": "Edit a.rs again" }),
+            "Edit a.rs again",
+            "two",
+        ),
+        ("nothing but its ID", json!({}), "Edit a.rs", "two"),
+        (
+            "content alone",
+            json!({ "content": [ diff("three") ] }),
+            "Edit a.rs",
+            "three",
+        ),
+    ] {
+        let mut agent = idle(plan());
+        agent.input(prompt("edit")).expect("prompt");
+        agent.update(
+            json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Edit a.rs",
+                    "kind": "edit", "status": "pending", "locations": locations,
+                    "content": [ diff("two") ] }),
+        );
+        let mut again = json!({ "sessionUpdate": "tool_call", "toolCallId": "t1",
+                                "kind": "edit", "status": "in_progress" });
+        again
+            .as_object_mut()
+            .expect("fields")
+            .extend(repeat.as_object().expect("fields").clone());
+        let from = agent.events.len();
+        agent.update(again);
+        assert_eq!(
+            events_since(&agent, from),
+            [DirectAgentOutput::ToolCallStarted {
+                started_at_ms: None,
+                id: call(0),
+                kind: ToolKind::Edit,
+                title: title.to_string(),
+                locations: shown_locations.to_vec(),
+                body: vec![shown_diff(new)],
+            }],
+            "{what}: the drawer"
+        );
+
+        let from = agent.events.len();
+        agent.line(ask(
+            "same",
+            json!({ "toolCallId": "t1", "title": title, "locations": locations,
+                    "content": [ diff(new) ] }),
+        ));
+        assert_eq!(
+            tool_events(&events_since(&agent, from)),
+            [],
+            "{what}: nothing new for the drawer"
+        );
+        agent.line(ask(
+            "summary",
+            json!({ "toolCallId": "t1", "title": "Run" }),
+        ));
+        let pending = agent.driver.view().pending_permissions;
+        let [_, request] = pending.as_slice() else {
+            panic!("{what}: both wait: {:?}", agent.notices());
+        };
+        assert_eq!(request.title, "Run", "{what}");
+        assert_eq!(request.locations, shown_locations, "{what}");
+        assert_eq!(
+            request.body,
+            [text(title), text(""), shown_diff(new)],
+            "{what}: the call's own title leads what is known"
+        );
+
+        let from = agent.events.len();
+        agent.update(
+            json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "edit",
+                    "status": "completed" }),
+        );
+        let ended = events_since(&agent, from);
+        let Some(DirectAgentOutput::ToolCallStarted {
+            title: ended_title,
+            locations: ended_locations,
+            body: ended_body,
+            ..
+        }) = ended.first()
+        else {
+            panic!("{what}: the repeat's start: {ended:?}");
+        };
+        assert_eq!(ended_title, title, "{what}, ended");
+        assert_eq!(*ended_locations, shown_locations, "{what}, ended");
+        assert_eq!(*ended_body, [shown_diff(new)], "{what}, ended");
+    }
+}
+
+/// Why: a call can also run with no action kept, because the agent reported
+/// content the stream cannot show. A sparse repeat of its start used to make
+/// that action count as known and empty, so a request about it could be
+/// allowed (R-2G0T3).
+///
+/// Specified: a call starts with a known action, and its start is then
+/// reported again with such content. A request is cancelled for that reason,
+/// also after further repeats with a title alone, and with a title and
+/// paths. A repeat giving title, paths and content makes the
+/// action known: a request that leaves them out is then held, showing them.
+#[test]
+fn a_repeated_start_makes_an_unknown_action_known_only_when_whole() {
+    let mut agent = idle(plan());
+    agent.input(prompt("look")).expect("prompt");
+    let start = |fields: Value| {
+        let mut start = json!({ "sessionUpdate": "tool_call", "toolCallId": "t1",
+                                "kind": "execute", "status": "in_progress" });
+        start
+            .as_object_mut()
+            .expect("fields")
+            .extend(fields.as_object().expect("fields").clone());
+        start
+    };
+    agent.update(start(
+        json!({ "title": "ls", "locations": [], "content": [ text_part("ls -l") ] }),
+    ));
+    assert!(
+        agent.driver.state.calls[0].action.is_some(),
+        "premise: known"
+    );
+    for (id, fields) in [
+        (
+            "unshowable",
+            json!({ "title": "top", "content": [ { "type": "terminal", "terminalId": "term" } ] }),
+        ),
+        ("title", json!({ "title": "top" })),
+        ("paths", json!({ "title": "top", "locations": [] })),
+    ] {
+        agent.update(start(fields));
+        assert_refused(
+            &mut agent,
+            id,
+            json!({ "toolCallId": "t1", "title": "Run" }),
+            "about a tool call whose earlier details hold what Farhelm cannot show",
+        );
+    }
+    agent.update(start(json!({ "title": "top -b", "locations": [],
+                               "content": [ text_part("top -b -n 1") ] })));
+    agent.line(ask("whole", json!({ "toolCallId": "t1" })));
+    let pending = agent.driver.view().pending_permissions;
+    let [request] = pending.as_slice() else {
+        panic!("held: {:?}", agent.notices());
+    };
+    assert_eq!(request.title, "top -b");
+    assert_eq!(
+        request.body,
+        [ToolBody::Text {
+            text: "top -b -n 1".to_string(),
+        }]
+    );
+}
+
+/// Why: an agent can ask about a call before it reports the call's start
+/// (R-5B6V2). When that start then gave a title alone, the diff the first
+/// request brought was forgotten, and a second request giving no content
+/// could be allowed without it (R-2G0T3).
+///
+/// Specified: a request starts `t1` with a diff, and the agent's own start
+/// gives only a title. A later request about `t1` that leaves everything out
+/// shows that title and the diff.
+#[test]
+fn the_agents_start_keeps_the_diff_a_request_brought() {
+    let mut agent = idle(plan());
+    agent.input(prompt("edit")).expect("prompt");
+    agent.line(ask(
+        "first",
+        json!({ "toolCallId": "t1", "title": "Edit",
+                "content": [ { "type": "diff", "path": "/work/a.rs",
+                               "oldText": "one", "newText": "two" } ] }),
+    ));
+    agent.update(
+        json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Edit a.rs",
+                "kind": "edit", "status": "in_progress" }),
+    );
+    agent.line(ask("second", json!({ "toolCallId": "t1" })));
+    let pending = agent.driver.view().pending_permissions;
+    let [first, second] = pending.as_slice() else {
+        panic!("both wait: {:?}", agent.notices());
+    };
+    assert_eq!(second.tool_call, first.tool_call, "one call");
+    assert_eq!(second.title, "Edit a.rs");
+    assert_eq!(second.body, first.body);
+    assert_eq!(
+        second.body,
+        [ToolBody::Diff {
+            path: "/work/a.rs".to_string(),
+            old_text: Some("one".to_string()),
+            new_text: "two".to_string(),
+        }]
+    );
+}
+
 /// Why: an empty title names nothing. An agent that starts a call with an
 /// empty title has given no title a request's summary could hide, so the
 /// call must still take a held request's title as its own; otherwise a
@@ -9622,8 +9845,9 @@ fn a_request_with_an_unreadable_field_is_cancelled_for_that_reason() {
 /// the first two keep their actions and the third, which would pass
 /// [`MAX_RETAINED_ACTION_BYTES`], keeps none: a request about it giving
 /// nothing is answered cancelled, while one about the first shows its
-/// body. A call that ends drops its action, after which the third's start
-/// reported again keeps one; a turn's end drops them all. A saved state
+/// body. A call that ends drops its action, after which the third's start,
+/// reported again whole (title, paths and body, as a call whose action was
+/// not kept needs), keeps one; a turn's end drops them all. A saved state
 /// giving every call such an action, one action over one request's worth,
 /// or an action with a path the stream cannot carry, does not restore.
 #[test]
@@ -9635,7 +9859,8 @@ fn running_calls_keep_their_actions_within_a_budget() {
     let start = |agent: &mut Agent, key: &str| {
         agent.update(
             json!({ "sessionUpdate": "tool_call", "toolCallId": key, "title": key,
-            "kind": "execute", "status": "in_progress", "content": [ text_part(&large) ] }),
+            "kind": "execute", "status": "in_progress", "locations": [],
+            "content": [ text_part(&large) ] }),
         );
     };
     let kept = |agent: &Agent| -> Vec<bool> {
@@ -11880,7 +12105,8 @@ fn assert_refused(agent: &mut Agent, id: &str, call: Value, cause: &str) {
 /// no kept action and no mark. Afterwards a request naming `t1` or `t2` is
 /// cancelled for details not kept, and one about an unseen call, whatever it
 /// gives, or about no call is cancelled naming the message that Farhelm had
-/// to ignore. An update giving part of `t1`'s action changes neither; one
+/// to ignore. An update giving part of `t1`'s action changes neither, nor
+/// does its start reported again with a title alone; an update
 /// giving all of it lets `t1` be asked about under its old stream ID, showing
 /// the new command. So does a new call the agent starts. The request that waited
 /// all along can still be allowed.
@@ -11952,12 +12178,15 @@ fn after_a_dropped_notification_a_call_needs_its_whole_action_again() {
     ] {
         assert_refused(&mut agent, id, call, cause);
     }
-    agent.update(
-        json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
-                         "title": "rm -rf build" }),
-    );
-    let partial = json!({ "toolCallId": "t1", "title": "Run" });
-    assert_refused(&mut agent, "partial", partial, NOT_KEPT);
+    for (id, kind) in [
+        ("partial", "tool_call_update"),
+        ("partial start", "tool_call"),
+    ] {
+        agent.update(json!({ "sessionUpdate": kind, "toolCallId": "t1",
+                             "title": "rm -rf build" }));
+        let partial = json!({ "toolCallId": "t1", "title": "Run" });
+        assert_refused(&mut agent, id, partial, NOT_KEPT);
+    }
 
     agent.update(call_message("tool_call_update", "t1", "rm -rf build"));
     let from = agent.events.len();

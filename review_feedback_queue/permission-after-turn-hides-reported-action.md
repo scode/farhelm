@@ -55,10 +55,10 @@ command out is stated by the maintainers in the same commit message ('A permissi
 give only a summary, because the agent takes the client to know the call already'), without a recording. A recorded agy
 session with background work asking after the turn would settle it.
 
-Two related defects are separate, and fixing one leaves the others. `start_tool` (acp.rs:4353) blanks the action of a
-call that is still running when its start is repeated, against R-2G0T3's text. This one drops it at the turn's end,
-where R-2G0T3 is silent. The other (acp.rs:3966) is a request's own body replacing the reported one, which R-2G0T3
-specifies.
+One related defect is separate, and fixing this one leaves it: a request's own body replaces the reported one
+(acp.rs:3966), which R-2G0T3 specifies. Another, `start_tool` blanking a running call's action when its start is
+repeated, was fixed by plan `direct-approvals-show-the-action`. This one drops the action at the turn's end, where
+R-2G0T3 is silent.
 
 Fix sketch: remember that a call was ended by the turn rather than by the agent, and answer a request under its ID
 cancelled with a warning, or show the kept action.

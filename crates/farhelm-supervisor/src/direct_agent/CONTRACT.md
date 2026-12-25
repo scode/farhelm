@@ -1168,7 +1168,9 @@ it gives none, and ahead of its body when it gives any other, so an earlier requ
 title the agent's call messages gave. These parts count toward the bounds above, and a request they would take past 512
 parts is cancelled. A request about a running call whose action was not kept is cancelled whatever fields it gives,
 until the agent's own update gives the call's whole action again: the driver does not know the call's own title then, so
-it cannot tell whether the request's title hides it.
+it cannot tell whether the request's title hides it. A `tool_call` for a call still running is such an update: a field
+it leaves out stays as last reported, and when the action was not kept, only one giving the title, paths and body makes
+it known again. Only a new call's start takes a field it leaves out as empty.
 
 A `tool_call`, or a `tool_call_update` for a call the driver remembers, whose title, paths or body cannot be read in
 full leaves that call's action not kept. In a live conversation, two more messages have the effect of a notification
@@ -1237,6 +1239,9 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_repeatin
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_retitling_its_call_still_shows_the_calls_own_title,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_retitling_request_past_the_part_bound_is_cancelled,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_call_a_request_started_keeps_that_requests_title,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_repeated_start_keeps_what_it_leaves_out,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_repeated_start_makes_an_unknown_action_known_only_when_whole,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_agents_start_keeps_the_diff_a_request_brought,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_call_with_an_empty_title_takes_a_requests_title,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_about_a_call_running_across_adoption_is_cancelled,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_a_call_whose_action_was_not_kept_is_cancelled,
