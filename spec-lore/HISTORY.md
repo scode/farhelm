@@ -39,6 +39,17 @@ where a later entry describes one of those decisions at more length, it repeats 
   the lower row is a path of its own; the plan rejected that, because it breaks real cuts in the middle of a folder
   path. The answer "can't be read" counts because the supervisor gives it for a path below a file. Source: triage
   outcome `two-long-paths-joined-as-one.md`, plan `terminal-links-open-whole`.
+- 2026-12-24 (R-5N5HH, R-6HS4Y, R-PZ31S): the maintainer decided to fix launcher search over a chosen agent that Farhelm
+  no longer offers, and over a chosen shell, and approved the wording of R-5N5HH and R-6HS4Y word for word. Until then
+  either counted as a chosen agent: "grok" became a search of its models and found nothing, the results pointed to a
+  Model field that the form does not have, and "yolo" over an old Grok offered to name the session. A retired agent now
+  counts as none for every word, and a shell for agent and model words only, since a shell takes no permission or
+  effort. The 2026-12-08 decision that a borrowed catalog does not own its families stands, and so does the one of
+  2026-12-13 that a retired agent's saved Custom words stay shown until the user switches (R-P2C21), which is why
+  neither Guarded nor YOLO is offered over them. The reason for a model miss follows the maintainer's answer that an
+  untrue message gets the smallest correction that makes it true. Source: triage outcomes
+  `trailing-retired-grok-launcher-search-hides-grok-build.md` and `shell-chosen-search-cannot-switch-to-grok.md`, plan
+  `launcher-finds-agents-and-models`.
 - 2026-12-24 (R-J5VZS): the maintainer decided that a remote host's old news no longer rings at startup, and allowed
   either recording each session's first live status silently or treating a last-known status as unknown. The plan chose
   the first, per host: a host's first session list belongs to the silent startup state. The other would also have

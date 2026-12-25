@@ -25,6 +25,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-24 (R-HX6HR): the maintainer decided that launcher search treats a chosen shell, or a chosen agent that
+  Farhelm no longer offers, as no agent for agent and model words, and approved the wording in R-5N5HH. The exception
+  for an exact agent name now points there for which chosen agents count as none, so such a name does not wait for the
+  catalog over them either. Source: triage outcomes `trailing-retired-grok-launcher-search-hides-grok-build.md` and
+  `shell-chosen-search-cannot-switch-to-grok.md`, plan `launcher-finds-agents-and-models`.
 - 2026-12-09 (R-7K330, R-8TTK1, R-4R0NA): when `antigravity-acp` became a built-in agent type's word, the custom agent
   ID reservation was confined to creating a registration and to the agent CLI's `--agent`, and stored launches,
   templates and saved registrations kept a shape-only check, so a registration saved under such an ID keeps loading,

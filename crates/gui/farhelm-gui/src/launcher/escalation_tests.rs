@@ -70,6 +70,73 @@ fn escalated(
     (helm, cx)
 }
 
+/// Guarded picked in search over a saved Cursor, which itself only ever ran as YOLO, and then OpenCode raises the same
+/// banner as with no agent chosen (R-2456G). Why: read as Cursor's own YOLO, the pick would vanish and OpenCode would
+/// start with YOLO unannounced.
+#[gpui::test]
+fn guarded_picked_over_a_retired_agent_still_warns_on_the_switch(cx: &mut TestAppContext) {
+    let (_helm, cx) =
+        super::search_view_tests::clone_of_retired(cx, LaunchHarness::Cursor, None, None);
+    search(cx, "guarded");
+    assert_eq!(
+        draft(cx).agent.permissions,
+        Some(LaunchPermission::Guarded),
+        "the premise"
+    );
+    search(cx, "opencode");
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::OpenCode));
+    assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));
+}
+
+/// A template that only resets the permission leaves a Clone of an old Grok session holding none, while the form goes on
+/// showing Grok's own Guarded. OpenCode after that raises the banner from Guarded (R-T7TEN). Why: read as "nothing
+/// chosen", the form would go from Guarded to YOLO without a word.
+#[gpui::test]
+fn a_retired_agents_own_default_warns_on_the_switch(cx: &mut TestAppContext) {
+    let source = super::draft_tests::session(super::draft_tests::agent_launch(
+        super::recents_view_tests::chosen(
+            LaunchHarness::Grok,
+            None,
+            None,
+            Some(LaunchPermission::Guarded),
+        ),
+        false,
+    ));
+    let (mut helm, cx) = super::view_tests::launcher_over(
+        cx,
+        LaunchDraft::clone_of(&source, Some(1)),
+        vec![
+            super::view_tests::fixture_hosts(&[0]),
+            crate::session_list::tests::preferences(&[], None),
+            CollectionState {
+                collection: Collection::Templates,
+                meta: test_support::meta(&["reset"]),
+                entries: vec![KeyedEntry {
+                    key: "reset".into(),
+                    value: json!({"name": "reset", "fields": {"permissions": null}}),
+                }],
+            },
+        ],
+    );
+    super::view_tests::answer_catalog(&mut helm, cx, Some(json!([])));
+    search(cx, "tl:reset");
+    let reset = draft(cx).agent;
+    assert_eq!(
+        (reset.harness, reset.permissions),
+        (Some(LaunchHarness::Grok), None),
+        "the premise: the old agent stays, holding no permission"
+    );
+    assert!(
+        super::view_tests::name_of(cx, "launcher-retired-agent")
+            .is_some_and(|name| name.contains("Guarded")),
+        "the premise: the form shows Guarded"
+    );
+    assert_eq!(banner(cx), None, "the premise: no switch yet");
+    search(cx, "opencode");
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::OpenCode));
+    assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));
+}
+
 /// An explicit Guarded, then an agent that cannot run it, raises the banner naming both modes; an edit after the switch
 /// leaves it up, and Undo puts back the whole draft
 /// from before the switch (no agent, Guarded chosen) and goes on in the search box. Why: R-2456G, and the old "first

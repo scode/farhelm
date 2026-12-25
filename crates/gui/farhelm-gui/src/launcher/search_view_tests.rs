@@ -257,6 +257,126 @@ fn yolo_from_search_before_an_agent_type(cx: &mut TestAppContext) {
     }
 }
 
+/// A Clone launcher over a session of `harness` that Farhelm no longer offers, saved with these permissions.
+pub(super) fn clone_of_retired<'a>(
+    cx: &'a mut TestAppContext,
+    harness: LaunchHarness,
+    permissions: Option<LaunchPermission>,
+    flags: Option<&str>,
+) -> (
+    farhelm_helm_client::fake::FakeHelm,
+    &'a mut VisualTestContext,
+) {
+    let mut selection = chosen(harness, None, None, permissions);
+    selection.permission_flags = flags.map(|flag| vec![flag.to_owned()]);
+    let source = super::draft_tests::session(super::draft_tests::agent_launch(selection, false));
+    let (helm, cx) = launcher_on(cx, LaunchDraft::clone_of(&source, Some(1)));
+    assert_eq!(
+        draft(cx).agent.harness,
+        Some(harness),
+        "the premise: the old agent is still chosen"
+    );
+    assert!(search_focused(cx));
+    (helm, cx)
+}
+
+/// In a Clone of an old Grok session with saved Custom flags, `yolo` offers nothing, asks for a harness and leaves the
+/// flags shown; after switching to an offered agent it chooses YOLO. Why: the flags have to stay readable until the user
+/// switches agents (R-P2C21), and one word and Enter would have removed them.
+#[gpui::test]
+fn yolo_from_search_leaves_a_retired_agents_custom_flags_shown(cx: &mut TestAppContext) {
+    let (_helm, cx) = clone_of_retired(
+        cx,
+        LaunchHarness::Grok,
+        Some(LaunchPermission::Custom),
+        Some("--keep-me"),
+    );
+    let shown = |cx: &mut VisualTestContext| {
+        name_of(cx, "launcher-retired-agent").is_some_and(|name| name.contains("--keep-me"))
+    };
+    assert!(shown(cx), "the premise: the saved flags are shown");
+    let name = draft(cx).name.value().to_owned();
+    type_in(cx, "yolo");
+    let results = read(cx, |launcher, _, cx| launcher.search_results(cx));
+    assert!(results.rows.is_empty(), "{results:?}");
+    assert_eq!(
+        results.message.map(|message| message.text),
+        Some("Choose a harness first")
+    );
+    keys(cx, "enter");
+    assert_eq!(draft(cx).agent.permission_flags, "--keep-me");
+    assert_eq!(
+        draft(cx).name.value(),
+        &name,
+        "nor does it name the session"
+    );
+    assert!(shown(cx));
+
+    test_support::select_all_text(cx);
+    keys(cx, "backspace");
+    assert_eq!(search_text(cx), "");
+    type_in(cx, "codex");
+    keys(cx, "enter");
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Codex));
+    type_in(cx, "yolo");
+    keys(cx, "enter");
+    assert_eq!(
+        draft(cx).agent.permissions,
+        Some(LaunchPermission::Yolo),
+        "an offered agent takes the word"
+    );
+}
+
+/// The help of a Guarded row says to choose an agent while an old one is chosen, instead of explaining the guarded mode
+/// of an agent nobody can start (R-6HS4Y).
+#[gpui::test]
+fn a_guarded_rows_help_over_a_retired_agent_asks_for_an_agent(cx: &mut TestAppContext) {
+    let (_helm, cx) = clone_of_retired(cx, LaunchHarness::Grok, None, None);
+    type_in(cx, "guarded");
+    assert_eq!(option_name(cx, 0).as_deref(), Some("Permissions: Guarded"));
+    let row = search_option(cx, 0);
+    let at = test_support::center(cx, row);
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    test_support::advance(cx, layers::HOVER_DELAY);
+    assert_eq!(
+        cx.update(|window, cx| layers::shown_tooltip(window, cx))
+            .map(|shown| shown.text.to_string())
+            .as_deref(),
+        Some("Choose an agent to see how its guarded mode works")
+    );
+}
+
+/// A permission picked for a retired agent that equals that agent's own default is dropped by the switch, as a default
+/// always is (R-8RFZD): YOLO on old Cursor and then Claude gives Guarded. Before that, a Guarded pick is named on the
+/// line about the old agent. Why: search can set a permission while the retired agent is chosen. That pick must not
+/// carry a default YOLO to an agent that starts Guarded, and the line is the only place that shows it was taken.
+#[gpui::test]
+fn a_permission_equal_to_a_retired_agents_default_is_dropped_on_the_switch(
+    cx: &mut TestAppContext,
+) {
+    let (_helm, cx) = clone_of_retired(cx, LaunchHarness::Cursor, None, None);
+    // The Clone opens as YOLO already, so leave it first: the YOLO below then comes from the search.
+    type_in(cx, "guarded");
+    keys(cx, "enter");
+    assert_eq!(
+        draft(cx).agent.permissions,
+        Some(LaunchPermission::Guarded),
+        "the premise"
+    );
+    let line = name_of(cx, "launcher-retired-agent").unwrap();
+    assert!(
+        line.contains("Guarded") && !line.contains("YOLO"),
+        "the form names the permission picked: {line}"
+    );
+    type_in(cx, "yolo");
+    keys(cx, "enter");
+    assert_eq!(draft(cx).agent.permissions, Some(LaunchPermission::Yolo));
+    type_in(cx, "claude");
+    keys(cx, "enter");
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Claude));
+    assert_eq!(draft(cx).agent.permissions, Some(LaunchPermission::Guarded));
+}
+
 /// Enter on an empty box presses the main action, so an incomplete draft says why beside it (R-ZVB57: "Enter on an
 /// empty search with no highlight launches only a complete, valid selection"); a box holding only spaces is a query,
 /// and says it has nothing to offer instead of pressing. Why: Enter in the box must never launch by accident while a

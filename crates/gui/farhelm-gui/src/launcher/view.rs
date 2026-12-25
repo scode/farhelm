@@ -57,7 +57,8 @@ use farhelm_proto::ui_channel::{
     HostStateView, HostView, PREFERENCES_KEY, Preferences, SessionRow,
 };
 use farhelm_proto::{
-    DeleteGuard, FailedRun, LaunchHarness, LaunchPermission, SessionLaunch, SessionStatus,
+    DeleteGuard, FailedRun, LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch,
+    SessionStatus,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -2481,6 +2482,12 @@ impl Launcher {
         if harness.is_some_and(LaunchHarness::is_retired)
             && let Some(selection) = self.draft.agent_selection()
         {
+            // The draft's own permission, not the one this agent would have launched with: search can choose Guarded
+            // over an old Cursor, and the line is all that shows the choice was taken.
+            let selection = LaunchSelection {
+                permissions: self.draft.agent.permissions,
+                ..selection
+            };
             let saved = super::recents::summary_without_wrapper(
                 HostSentence::new("launcher-saved-agent"),
                 &selection,

@@ -65,12 +65,13 @@ fn hosts() -> Vec<HostView> {
     ]
 }
 
-/// What a search reads: the tab, the chosen agent type and model, the catalog and whether its read is still out, the
-/// registry's hosts, the templates' rows and the chosen host's launch history. The constructors start from [`catalog`]
-/// as read and [`hosts`], with no model chosen, no templates and no history read.
+/// What a search reads: the tab, the chosen agent type, permission and model, the catalog and whether its read is still
+/// out, the registry's hosts, the templates' rows and the chosen host's launch history. The constructors start from
+/// [`catalog`] as read and [`hosts`], with no permission or model chosen, no templates and no history read.
 struct Draft {
     tab: Tab,
     harness: Option<LaunchHarness>,
+    permissions: Option<LaunchPermission>,
     model: Option<&'static str>,
     catalog: Option<Vec<LaunchCatalogModel>>,
     catalog_pending: bool,
@@ -86,6 +87,7 @@ impl Draft {
         Draft {
             tab: Tab::Agent,
             harness,
+            permissions: None,
             model: None,
             catalog: Some(catalog()),
             catalog_pending: false,
@@ -111,6 +113,7 @@ impl Draft {
             query,
             tab: self.tab,
             harness: self.harness,
+            permissions: self.permissions,
             model: self.model,
             catalog: self.catalog.as_deref(),
             custom_agents: &custom_agents,
@@ -252,6 +255,166 @@ fn neon_prefers_antigravity_tui_until_its_farhelm_variant_is_chosen() {
             result.rows[result.default],
             model("gemini-4-neon", expected),
             "with {chosen:?} chosen"
+        );
+    }
+}
+
+/// A chosen agent that Farhelm no longer offers, or a chosen shell, counts as no agent for agent and model words
+/// (R-5N5HH): `grok` preselects the offered Grok whether or not the model list is read, a registered agent's ID its
+/// registration, and a family word its owner's model. Why: such words are how the user leaves an agent nobody can
+/// launch, or a shell. Read as a search of that agent's models they found nothing, and the results pointed to a Model
+/// field the form does not have.
+#[test]
+fn agent_and_model_words_work_over_a_retired_agent_or_a_shell() {
+    let catalog = vec![LaunchCatalogModel {
+        id: "claude-opus-5-6".into(),
+        family: "opus".into(),
+        latest: true,
+        harness: LaunchHarness::Claude,
+        efforts: Vec::new(),
+    }];
+    for chosen in [
+        LaunchHarness::Grok,
+        LaunchHarness::Cursor,
+        LaunchHarness::Bash,
+        LaunchHarness::Zsh,
+    ] {
+        let read = Draft {
+            catalog: Some(catalog.clone()),
+            ..Draft::agent(Some(chosen))
+        };
+        let unread = Draft {
+            catalog: None,
+            catalog_pending: true,
+            ..Draft::agent(Some(chosen))
+        };
+        for draft in [&read, &unread] {
+            let grok = draft.search("grok");
+            assert_eq!(
+                grok.rows.get(grok.default),
+                Some(&Row::Harness(LaunchHarness::GrokBuild)),
+                "{chosen:?}"
+            );
+        }
+        let opus = read.search("opus");
+        assert_eq!(
+            opus.rows.get(opus.default),
+            Some(&model("claude-opus-5-6", LaunchHarness::Claude)),
+            "{chosen:?}"
+        );
+        assert_eq!(
+            unread.search("opus").message.map(|message| message.text),
+            Some("Loading models…"),
+            "{chosen:?}: a family word still waits for the list"
+        );
+
+        let registered = Draft {
+            custom_agents: vec![farhelm_proto::custom_agents::CustomAgent {
+                id: "opus".into(),
+                display_name: "Acme Code".into(),
+                command: "acme-code".into(),
+                supports_resumption: true,
+                supports_reporting: true,
+            }],
+            ..read
+        };
+        let opus = registered.search("opus");
+        assert!(
+            matches!(opus.rows.get(opus.default), Some(Row::CustomAgent { id, .. }) if id == "opus"),
+            "{chosen:?}: {opus:?}"
+        );
+    }
+}
+
+/// Permission and effort words over a chosen agent that Farhelm no longer offers behave as with no agent: YOLO and
+/// Guarded are offered, an effort asks for a harness. Over a shell they stay what they were, because a shell takes
+/// neither (R-8TXJ4). Why: over the old agent, "yolo" offered to name the session "yolo".
+#[test]
+fn choice_words_treat_a_retired_agent_as_none_but_not_a_shell() {
+    for retired in [LaunchHarness::Grok, LaunchHarness::Cursor] {
+        let draft = Draft::agent(Some(retired));
+        for (query, permission) in [
+            ("yolo", SearchPermission::Yolo),
+            ("guarded", SearchPermission::Guarded),
+            ("perms:yolo", SearchPermission::Yolo),
+        ] {
+            assert_eq!(draft.rows(query), permissions(&[permission]), "{query}");
+        }
+        for query in ["high", "effort:", "approve"] {
+            let results = draft.search(query);
+            assert!(results.rows.is_empty(), "{query}: {results:?}");
+            assert_eq!(
+                results.message.map(|message| message.text),
+                Some("Choose a harness first"),
+                "{query}"
+            );
+        }
+    }
+    let shell = Draft::agent(Some(LaunchHarness::Bash));
+    assert_eq!(shell.rows("yolo"), name("yolo"));
+    assert_eq!(shell.rows("high"), name("high"));
+    assert!(shell.rows("perms:").is_empty());
+}
+
+/// While a retired agent's saved Custom flags are shown, neither YOLO nor Guarded is offered and the words ask for a
+/// harness first. Why: choosing either would remove the flags, which stay readable until the user switches agents
+/// (R-P2C21, R-6HS4Y). An offered agent's own Custom permission hides nothing.
+#[test]
+fn saved_custom_flags_of_a_retired_agent_hold_back_permission_words() {
+    let custom = |harness| Draft {
+        permissions: Some(LaunchPermission::Custom),
+        ..Draft::agent(Some(harness))
+    };
+    for query in ["yolo", "guarded", "perms:", "perms:yolo"] {
+        let results = custom(LaunchHarness::Grok).search(query);
+        assert!(results.rows.is_empty(), "{query}: {results:?}");
+        assert_eq!(
+            results.message,
+            Some(Message {
+                text: "Choose a harness first",
+                warning: true
+            }),
+            "{query}"
+        );
+        assert!(
+            !custom(LaunchHarness::Codex).rows(query).is_empty(),
+            "{query}"
+        );
+    }
+}
+
+/// A model query that finds nothing names the Model field only when the form shows one: not for a shell, an agent no
+/// longer offered, Grok Build 2.x, which takes no model, or the Command tab. Why: the words sent the user to a field
+/// that was not there (R-PZ31S).
+#[test]
+fn a_model_miss_names_the_model_field_only_where_there_is_one() {
+    let without = [
+        Draft::agent(Some(LaunchHarness::Bash)),
+        Draft::agent(Some(LaunchHarness::Grok)),
+        Draft::agent(Some(LaunchHarness::Cursor)),
+        Draft::agent(Some(LaunchHarness::GrokBuild)),
+        Draft::command(),
+    ];
+    for draft in without {
+        assert_eq!(
+            draft.search("model:nope").message,
+            Some(Message {
+                text: "No model matches",
+                warning: true
+            }),
+            "{:?} {:?}",
+            draft.tab,
+            draft.harness
+        );
+    }
+    for harness in [None, Some(LaunchHarness::Codex)] {
+        assert_eq!(
+            Draft::agent(harness).search("model:nope").message,
+            Some(Message {
+                text: "No model matches. Enter a custom model ID in the Model field instead.",
+                warning: true
+            }),
+            "{harness:?}"
         );
     }
 }
@@ -716,7 +879,11 @@ fn permission_rows_follow_the_agents_capabilities() {
         perms(LaunchHarness::Omp, "perms:"),
         permissions(&[Yolo, Guarded, Custom, Approve])
     );
-    assert!(perms(LaunchHarness::Cursor, "perms:").is_empty());
+    // Nobody can launch it, so it counts as no agent type (R-6HS4Y).
+    assert_eq!(
+        perms(LaunchHarness::Cursor, "perms:"),
+        permissions(&[Yolo, Guarded])
+    );
     assert!(perms(LaunchHarness::Pi, "perms:default").is_empty());
     assert_eq!(
         perms(LaunchHarness::Goose, "perms:smart"),
