@@ -679,7 +679,12 @@ async fn an_acting_verb_waits_for_the_users_answer_past_the_ordinary_budget() {
 /// the credential — by the time a request reaches it, `session_id` is the
 /// only claim about who is asking — so a supervisor that forwarded an
 /// unchecked id would hand the helm a lie it has no way to detect, and
-/// every later verb (rename or stop) would act on it.
+/// every later verb (rename or stop) would act on it. That is also why the
+/// refusal alone proves too little: a supervisor that forwarded first and
+/// refused afterwards would answer the same, with the other session already
+/// stopped. The scripted helm therefore has to have been asked nothing,
+/// for a request that only reads and for one that changes something, which
+/// the supervisor admits on a path of its own.
 #[farhelm_testtrace::test]
 async fn a_peer_may_not_ask_as_another_session() {
     let h = harness().await;
@@ -687,34 +692,41 @@ async fn a_peer_may_not_ask_as_another_session() {
     let (other, _other_work) = basic_session(&h).await;
     let token = credential_for(&h, &session.id).await;
 
-    let _helm = connect_helm(
-        &h.sup,
-        ScriptedHandler::answering(AgentReply::Hosts {
-            caller_host_id: "host-local".to_string(),
-            hosts: Vec::new(),
-            complete: true,
-        }),
-    )
-    .await;
+    let handler = ScriptedHandler::answering(AgentReply::Hosts {
+        caller_host_id: "host-local".to_string(),
+        hosts: Vec::new(),
+        complete: true,
+    });
+    let _helm = connect_helm(&h.sup, handler.clone()).await;
 
     let mut peer = SessionPeer::connect(&h.sup, &session.id, &token).await;
-    match outcome_of(peer.ask(&other.id, AgentVerb::Hosts {}).await) {
-        AgentOutcome::Err { kind, message } => {
-            assert_eq!(kind, ErrorKind::Unauthorized);
-            assert!(
-                message.contains("under its own identity"),
-                "the refusal must say what the rule is, got: {message}"
-            );
-            // The rule bounds WHO IS ASKING, not what may be acted on, and
-            // the refusal has to make that clear: a reader who took it as
-            // "you may not touch another session" would conclude the
-            // lifecycle verbs' documented fleet-wide target was a lie.
-            assert!(
-                message.contains("name that session as the verb's own target"),
-                "the refusal must point at the target field it is NOT about, got: {message}"
-            );
+    // Complete as written, so that only the asking identity is wrong with it.
+    let stop = AgentVerb::Stop {
+        session_id: Some(other.id.clone()),
+    };
+    for verb in [AgentVerb::Hosts {}, stop] {
+        match outcome_of(peer.ask(&other.id, verb.clone()).await) {
+            AgentOutcome::Err { kind, message } => {
+                assert_eq!(kind, ErrorKind::Unauthorized, "{verb:?}");
+                assert!(
+                    message.contains("under its own identity"),
+                    "the refusal must say what the rule is, got: {message}"
+                );
+                // The rule bounds WHO IS ASKING, not what may be acted on, and
+                // the refusal has to make that clear: a reader who took it as
+                // "you may not touch another session" would conclude the
+                // lifecycle verbs' documented fleet-wide target was a lie.
+                assert!(
+                    message.contains("name that session as the verb's own target"),
+                    "the refusal must point at the target field it is NOT about, got: {message}"
+                );
+            }
+            other => panic!("expected an authorization refusal of {verb:?}, got {other:?}"),
         }
-        other => panic!("expected an authorization refusal, got {other:?}"),
+        assert!(
+            handler.asked.lock().unwrap().is_empty(),
+            "{verb:?} in another session's name reached the helm before it was refused"
+        );
     }
 }
 

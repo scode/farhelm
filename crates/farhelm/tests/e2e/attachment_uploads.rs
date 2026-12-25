@@ -2383,8 +2383,8 @@ async fn the_staging_file_is_gone_before_the_abort_is_announced() {
 }
 
 /// The transfer trail R-X0VQ2's attachment-transfer logs require: begin,
-/// publish, and abort events carrying the session, the transfer id, the
-/// channel, and byte counts — and never the content.
+/// publish, failed-commit and abort events carrying the session, the
+/// transfer id, the channel, and byte counts — and never the content.
 ///
 /// Diagnostics are the only way an operator can follow a paste that went
 /// wrong across the two hops it takes, so the FIELDS are the contract,
@@ -2392,6 +2392,12 @@ async fn the_staging_file_is_gone_before_the_abort_is_announced() {
 /// work on this runtime, rather than relying on a process-global subscriber,
 /// because a field silently dropped in a refactor is exactly the kind of
 /// regression nobody notices until they need the log.
+///
+/// Spec: three transfers end in three different ways. One is published, one is committed short of its declared size,
+/// and one is aborted by a chunk that passes its declared size. Each outcome's event carries the fields above, the two
+/// failures also their reason, and no event captured during the test, whatever it is about, holds any of the
+/// transferred bytes. The other endings (a transfer that could not be staged, a cancellation, a lost connection) are
+/// not covered here.
 #[farhelm_testtrace::test]
 async fn the_transfer_trail_carries_identifiers_and_byte_counts() {
     let capture = farhelm_testtrace::current_capture()
@@ -2404,11 +2410,12 @@ async fn the_transfer_trail_carries_identifiers_and_byte_counts() {
     let outcome = peer.upload(&session.id, 3, "trail.png", &secret).await;
     assert!(matches!(outcome, ControlMsg::UploadCommitted { .. }));
 
-    // A second transfer that ends the other way, so begin/publish and
-    // begin/abort are both covered.
-    let started = peer.begin(7, &session.id, 4, "aborted.png", 4096).await;
+    // A transfer whose commit is refused: fewer bytes arrived than it
+    // declared.
+    let short = b"the short transfer's bytes".to_vec();
+    let started = peer.begin(7, &session.id, 4, "short.png", 4096).await;
     assert!(matches!(started, ControlMsg::UploadStarted { .. }));
-    peer.chunk(4, vec![b'y'; 8]).await;
+    peer.chunk(4, short.clone()).await;
     peer.control(&ControlMsg::CommitUpload {
         req_id: 8,
         channel: 4,
@@ -2417,22 +2424,24 @@ async fn the_transfer_trail_carries_identifiers_and_byte_counts() {
     let mismatch = peer.next_outcome(20).await;
     assert!(matches!(mismatch, ControlMsg::Error { req_id: 8, .. }));
 
+    // A transfer the supervisor aborts by itself: its only chunk passes the
+    // declared size, so none of it is written.
+    let excess = b"the excess transfer's bytes".to_vec();
+    let started = peer.begin(9, &session.id, 5, "excess.png", 4).await;
+    assert!(matches!(started, ControlMsg::UploadStarted { .. }));
+    peer.chunk(5, excess.clone()).await;
+    let aborted = peer.next_outcome(20).await;
+    assert!(
+        matches!(aborted, ControlMsg::UploadAborted { channel: 5, .. }),
+        "a chunk past the declared size must abort the transfer, got: {aborted:?}"
+    );
+
     let snapshot = capture
         .snapshot()
         .expect("test trace evidence must be complete before assertions");
-    let attachment_events: Vec<_> = snapshot
+    let mine: Vec<_> = snapshot
         .events()
         .iter()
-        .filter(|event| {
-            event
-                .fields
-                .get("message")
-                .is_some_and(|message| message.starts_with("attachment upload"))
-        })
-        .collect();
-    let mine: Vec<_> = attachment_events
-        .iter()
-        .copied()
         .filter(|event| {
             event
                 .fields
@@ -2469,6 +2478,10 @@ async fn the_transfer_trail_carries_identifiers_and_byte_counts() {
     );
     assert!(published.fields.contains_key("path"));
     assert!(published.fields.contains_key("transfer"));
+    assert_eq!(
+        published.fields.get("channel").map(String::as_str),
+        Some("3")
+    );
 
     let failed = mine
         .iter()
@@ -2479,20 +2492,45 @@ async fn the_transfer_trail_carries_identifiers_and_byte_counts() {
         .expect("a commit failure must be recorded");
     assert_eq!(
         failed.fields.get("received_bytes").map(String::as_str),
-        Some("8")
+        Some(short.len().to_string()).as_deref()
     );
     assert!(failed.fields.contains_key("reason"));
+    assert!(failed.fields.contains_key("transfer"));
+    assert_eq!(failed.fields.get("channel").map(String::as_str), Some("4"));
 
-    // Never contents: the bytes themselves must appear in no field of
-    // any event.
-    let content = String::from_utf8_lossy(&secret).into_owned();
-    for event in &attachment_events {
-        for (field, value) in &event.fields {
-            assert!(
-                !value.contains(&content),
-                "event {:?} leaked upload content in field {field}",
-                event.fields.get("message")
-            );
+    let aborted = mine
+        .iter()
+        .find(|event| {
+            event.fields.get("message").map(String::as_str) == Some("attachment upload aborted")
+        })
+        .expect("an abort must be recorded");
+    assert!(aborted.fields.contains_key("transfer"));
+    assert!(aborted.fields.contains_key("reason"));
+    for (field, expected) in [
+        ("channel", "5"),
+        ("received_bytes", "0"),
+        ("declared_bytes", "4"),
+    ] {
+        assert_eq!(
+            aborted.fields.get(field).map(String::as_str),
+            Some(expected),
+            "the abort's {field}"
+        );
+    }
+
+    // Never contents: the bytes themselves must appear in no field of any
+    // event, neither as text nor as the numbers a `?bytes` field prints.
+    for content in [&secret, &short, &excess] {
+        let text = String::from_utf8_lossy(content).into_owned();
+        let numbers = format!("{content:?}");
+        for event in snapshot.events() {
+            for (field, value) in event.fields.iter().chain(&event.span_fields) {
+                assert!(
+                    !value.contains(&text) && !value.contains(&numbers),
+                    "event {:?} leaked upload content in field {field}",
+                    event.fields.get("message")
+                );
+            }
         }
     }
 }

@@ -1707,21 +1707,9 @@ consequences.
   `a_commit_frees_neither_the_channel_nor_the_slot_until_the_transfer_ends` (`attachment_uploads.rs:1911`) opens one
   transfer and never tries a ninth, so freeing the slot at commit would pass.
 
-- [`upload-abort-log-untested.md`](upload-abort-log-untested.md) — Test gap:
-  `the_transfer_trail_carries_identifiers_and_byte_counts` (`attachment_uploads.rs:2371`) triggers a failed commit, not
-  an abort, and looks for leaked content only in events it picked by message.
-
-- [`impersonation-test-ignores-forwarding.md`](impersonation-test-ignores-forwarding.md) — Test gap:
-  `a_peer_may_not_ask_as_another_session` (`agent_relay.rs:679`) checks only the error, so relaying another session's
-  request to the helm before refusing it would pass.
-
 - [`download-abort-untested.md`](download-abort-untested.md) — Test gap:
   `paused_download_allows_control_and_abort_allows_a_fresh_read` (`file_downloads.rs:118`) only shows that a second
   download can start, which works even if the first never stopped.
-
-- [`cancelled-relay-channel-test-masks-reuse.md`](cancelled-relay-channel-test-masks-reuse.md) — Test gap:
-  `cancelled_tcp_channel_cannot_become_a_file_or_terminal_stream` (`tcp_relays.rs:307`) downloads a missing file, which
-  is refused the same way and masks the upload and attach cases (`R-4B8XT`).
 
 - [`drift-refusal-after-turn-could-not-run.md`](drift-refusal-after-turn-could-not-run.md) — Maintainer tooling: the
   Codex base probes (`drift/base.rs:347`) and the hooks-off half of `capture_timing_hooks.rs` pass `turned=false`, so a
@@ -1769,14 +1757,6 @@ consequences.
 - [`delete-unreadable-host-record-untested.md`](delete-unreadable-host-record-untested.md) — Test gap: `R-M9NRD` says
   Delete must refuse on an unreadable launch record, but its tests cover only decoding and direct agents, not the
   terminal and tab branch (`session_hosts.rs:437`).
-
-- [`tab-input-duplicate-delivery-test-gap.md`](tab-input-duplicate-delivery-test-gap.md) — Test gap:
-  `input_reaches_only_the_terminal_it_was_sent_to` (`terminal_tabs.rs:1456`) looks in the agent's transcript for the
-  command's output, never its text, so duplicated input would pass.
-
-- [`tab-delete-race-tests-miss-hosts.md`](tab-delete-race-tests-miss-hosts.md) — Test gap: the open-tab and close-tab
-  versus Delete race tests (`tab_lifecycle_edges.rs:711`) scan only marked processes, and terminal hosts carry no marker
-  (`R-DCQ1C`), so an orphaned host would pass.
 
 - [`displaced-client-input-test-gap.md`](displaced-client-input-test-gap.md) — Test gap: three takeover tests
   (`session_lifecycle.rs:389`, `:2045`, `:2089`) type through a client that already dropped the channel, so nothing

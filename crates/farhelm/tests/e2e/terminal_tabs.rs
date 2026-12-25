@@ -1404,6 +1404,11 @@ async fn wait_for_host_size(
 /// regression here would collapse. Each terminal's transcript is checked
 /// for the OTHER's marker as well as for its own, because "it arrived"
 /// and "it arrived only here" are different claims.
+///
+/// What the tab is sent and what it prints differ (`%s` against `TAB`), so
+/// the agent's transcript is checked for both. A copy of the typed command
+/// that also reached the agent would only be echoed there, never run, and
+/// so would show with its `%s`.
 #[farhelm_testtrace::test]
 async fn input_reaches_only_the_terminal_it_was_sent_to() {
     let h = harness().await;
@@ -1455,6 +1460,10 @@ async fn input_reaches_only_the_terminal_it_was_sent_to() {
     assert!(
         !String::from_utf8_lossy(&agent_seen).contains("FORTHETABONLY"),
         "the tab's output leaked into the agent terminal's stream"
+    );
+    assert!(
+        !String::from_utf8_lossy(&agent_seen).contains("FORTHE%sONLY"),
+        "what was typed into the tab also reached the agent"
     );
     assert!(
         !String::from_utf8_lossy(&tab_seen).contains("for-the-agent-only"),
