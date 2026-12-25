@@ -123,10 +123,10 @@
 //! the rows' menus and the marked menu, since it moves them.
 //!
 //! Under the segments, the list's column draws the Delete notice band ([`delete_notice`]) while a Delete or a Replace
-//! this window sent has left a notice: the helm's words about a checkout it could not archive, say, or the count of
-//! sessions an environment kept after an environment session's Delete ([`environment_delete`]), with Dismiss. It
-//! belongs to the UI session, so a reset takes it away, and it is drawn with the rest of the column, so the Hosts panel
-//! hides it.
+//! this window sent has left something to say: the helm's words about each checkout it could not archive, say, or the
+//! count of sessions an environment kept after an environment session's Delete ([`environment_delete`]), with one
+//! Dismiss for all of it. Its notices scroll on their own, as the attention list's rows do. It belongs to the UI
+//! session, so a reset takes it away, and it is drawn with the rest of the column, so the Hosts panel hides it.
 //!
 //! The Templates button opens the Templates dialog ([`crate::templates::open`]), which returns focus to what held it
 //! when it opened, as R-DK175 asks. New, after it, opens the launcher through its entry point
@@ -1075,6 +1075,13 @@ impl Render for SessionList {
         // The Hosts attention list above the heading ([`attention`]), absent while the panel shows. Read on every frame
         // all the same, since a change of what it draws closes the menus below it.
         let attention = self.attention_frame(hosts_shown, window, cx);
+        // The Delete notice band, drawn under the segments, where the old `.delete-notice` sat between the status
+        // filter and the listing. Its scroll stop is element state too, so it is made before the store is borrowed.
+        let notice = if hosts_shown {
+            None
+        } else {
+            delete_notice::band(window, cx)
+        };
         // Read before the store is borrowed too: answering it needs the app mutably.
         let new_available = launcher::entry::new_available(cx);
         // The rail's avatars' anchors and focus handles are element state, made with the window, so before the store is
@@ -1138,8 +1145,6 @@ impl Render for SessionList {
         }
         // The heading and the segments row are drawn before the first listing too (the module docs).
         let filter_row = filters::row(collections, choice.chosen(), &weak, expanded, palette);
-        // Under the segments, where the old `.delete-notice` sat between the status filter and the listing.
-        let notice = delete_notice::band(cx);
         let refused = choice
             .refusal()
             .map(|refusal| failure_line(filters::refusal_sentence(refusal), palette));

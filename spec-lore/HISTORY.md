@@ -1533,6 +1533,10 @@ retired: R-ZP6WB
   after a failed move possibly at its journaled archive destination, so that it matches its own summary and R-74JV4;
   this refines the 2026-09-28 confirmation that archiving never blocks Delete without changing what it promises
   (R-4DGJ9); source: triage outcome `trailing-spec-text-product-parts.md`, item 20.
+- 2026-12-24 (R-74JV4): the maintainer approved the wording under which a not-archived notice stays in the app's window
+  until the user dismisses it or the window's session with its helm is reset, notices from several Deletes are shown
+  together, and a later Delete's result never replaces one; source: triage outcome
+  `delete-notice-band-drops-left-behind-paths.md` and planning answers for `deletes-finish-or-say-why`.
 
 ## Restart and resume
 

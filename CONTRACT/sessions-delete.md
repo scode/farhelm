@@ -37,7 +37,7 @@ parts, and the notices bell in the notifications-notices part.
   the session, releases the checkout and leaves the folder (after a failed move, possibly at its journaled archive
   destination: R-74JV4).
 - R-74JV4: A Delete that leaves a checkout unarchived is never silent: it shows a not-archived notice naming the path
-  and, where known, why, wherever Delete's result is shown.
+  and, where known, why, wherever Delete's result is shown, and a later Delete's result never replaces it.
 
 **Late and agent-requested Delete notices**
 
@@ -158,16 +158,22 @@ test:crates/farhelm-supervisor/src/service/teardown.rs::archive_parent_sync_fail
 ### R-74JV4: An unarchived checkout is never silent
 
 Delete completes with a visible notice that the checkout was not archived, naming the path left behind and, where known,
-why. Wherever Delete's result is shown, the notice is shown with it. A refused or failed archive step does not fail
-Delete: the session and its checkout registry row are retired and the reply carries the notice. After a failed move the
-folder may be at its journaled archive destination, and the notice then names that destination rather than claiming the
-folder stayed put.
+why. Wherever Delete's result is shown, the notice is shown with it. In the app's window it stays until the user
+dismisses it or the window's session with its helm is reset; notices from several Deletes are shown together, and a new
+one scrolls into view without moving focus. A refused or failed archive step does not fail Delete: the session and its
+checkout registry row are retired and the reply carries the notice. After a failed move the folder may be at its
+journaled archive destination, and the notice then names that destination rather than claiming the folder stayed put.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/teardown.rs::a_refused_archive_rename_leaves_the_checkout_with_a_notice,
 test:crates/farhelm-supervisor/src/service/teardown.rs::archive_parent_sync_failure_completes_delete_with_a_notice,
 test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_passes_the_supervisors_notice_to_the_caller,
-test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::a_delete_whose_checkout_was_not_archived_shows_the_helms_words_in_the_band
+test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::a_delete_whose_checkout_was_not_archived_shows_the_helms_words_in_the_band,
+test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::a_later_notice_joins_the_band_and_one_with_nothing_to_report_keeps_it,
+test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::a_notice_added_to_a_full_band_scrolls_into_view_and_focus_stays,
+test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::the_band_survives_switching_sessions_and_a_reset_drops_it,
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::the_band_keeps_a_count_until_its_environment_moves_on,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_delete_names_every_folder_it_left_behind
 
 ### R-CP3RF: A timed-out Delete's checkout notice reaches the bell
 

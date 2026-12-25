@@ -1719,27 +1719,6 @@
   only the Mac app ships. About 90 lines, tests included.
 - Execution: planned in `plans/queue/keyboards-type-their-letters.md`
 
-## delete-notice-band-drops-left-behind-paths.md
-
-- Outcome: `fix code`
-- Assessment: You delete a session and Farhelm tells you which folder it left on the host. If you delete another before
-  noting it down, the new message replaces the old one, and the first folder's location is gone from the app. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/gui/farhelm-gui/src/session_list/delete_notice.rs:114-142 replaces the whole band on every notice, and a
-  sandbox deletion's count replaces it even with nothing new to say. delete.rs:~422 (publish) is the only place these
-  paths are shown. The module's own note (~57-62) calls the bulk case "a known gap"; that is an implementer's note of
-  2026-11-16, not a maintainer's decision. R-74JV4 says such leftovers are never silent and names no accepted gap.
-  Bucket: `high`. High is borderline with other: no files are lost, only the pointer to them.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
-  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
-  versus extreme complexity tradeoff."
-- Completion criteria: Keep unread notices as a list in the band. Alternatives: put every such notice in the bell, as
-  late ones are, or show the newest with a count of the others. About 90 lines, tests included.
-- Execution: planned in `plans/queue/deletes-finish-or-say-why.md`
-
 ## bulk-confirm-silently-skips-hidden-sessions.md
 
 - Outcome: `fix spec+code`

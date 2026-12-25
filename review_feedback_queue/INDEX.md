@@ -625,9 +625,9 @@ consequences.
   Japanese, Chinese or Korean doesn't count as moving on, so a finishing launch or new terminal switches the view and
   the rest goes to another agent (`focus.rs:348`; `R-8E0C9`).
 
-- [`delete-notice-band-drops-left-behind-paths.md`](delete-notice-band-drops-left-behind-paths.md) — The one-slot Delete
-  notice band (`session_list/delete_notice.rs:114`) lets a bulk Delete, a later Delete or a sandbox 'stays' count erase
-  an unread 'checkout was not archived' path (`R-74JV4`; borderline `high`/`other`).
+- [`delete-notice-band-drops-left-behind-paths.md`](delete-notice-band-drops-left-behind-paths.md) — An unread 'checkout
+  was not archived' notice is lost when the window's connection to the helm resets, and is kept nowhere else
+  (`session_list/delete_notice.rs`; `R-74JV4` allows it today; borderline `high`/`other`).
 
 - [`bulk-confirm-silently-skips-hidden-sessions.md`](bulk-confirm-silently-skips-hidden-sessions.md) — `confirm_bulk`
   (`session_list/bulk.rs:1153`) and `send_environments` (`bulk_environment.rs:607`) drop targets hidden by a filter,

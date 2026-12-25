@@ -20,7 +20,8 @@ use serde_json::{Value, json};
 
 use super::bulk::{AFTER_CARRIES_ON, ALL_BEING_DELETED, DELETE_ID, STOP_ID};
 use super::delete::{MANAGED_CHECKOUT, deleted_here};
-use super::delete_notice::TEXT_ID;
+use super::delete_notice::{BAND_ID, KEPT_ID};
+use super::delete_notice_tests::band_notices;
 use super::environment_delete_tests::SANDBOX_SESSION_LINE;
 use super::environment_tests::{
     Provider, connected, deleting, environment_host, push_host, registry, suspended_at,
@@ -581,6 +582,37 @@ fn completion_keeps_the_marks_under_a_later_menu(cx: &mut TestAppContext) {
 #[gpui::test]
 fn completion_keeps_the_marks_of_a_later_question_about_them(cx: &mut TestAppContext) {
     completion_preserves(Later::SameQuestion, cx);
+}
+
+/// Why this matters: R-74JV4: a checkout left behind is never silent, and one bulk Delete can leave several, each named
+/// only by its own reply. A band that kept the last reply's notice alone would lose every other folder. Specified: with
+/// Skip on and the ended sessions b and c marked, Delete asks nothing and sends b's Delete, then c's; each is answered
+/// with a notice naming a folder of its own, and the band shows both notices, b's first.
+#[gpui::test]
+fn a_bulk_delete_names_every_folder_it_left_behind(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(&[(session("a"), 0), (ended("b"), 0), (ended("c"), 0)], true),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-b", "session-row-c"]);
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"), "the premise: nothing asks");
+
+    let left = |folder: &str| format!("The managed checkout at {folder} was not archived.");
+    for (key, folder) in [("b", "/work/b-1"), ("c", "/work/c-2")] {
+        let sent = sent_deletes(&mut fake);
+        assert_eq!(
+            owned(&sent),
+            [delete(&format!(
+                "/api/sessions/{key}?only_if_nothing_alive=true"
+            ))]
+        );
+        fake.reply(sent[0].id, 200, Some(json!({ "notice": left(folder) })));
+        test_support::settle(cx);
+    }
+    assert_eq!(band_notices(cx), [left("/work/b-1"), left("/work/c-2")]);
 }
 
 // ---- Automatic selection ---------------------------------------------------------------------------------------------
@@ -2279,7 +2311,7 @@ fn a_connected_environments_marked_sessions_each_get_their_own_delete(cx: &mut T
     fake.reply(first[0].id, 200, Some(json!({"environment_remaining": 1})));
     test_support::settle(cx);
     assert_eq!(
-        label_of(cx, TEXT_ID).as_deref(),
+        label_of(cx, KEPT_ID).as_deref(),
         Some("The sandbox stays: 1 other session is in it")
     );
     let second = sent_deletes(&mut fake);
@@ -2289,7 +2321,7 @@ fn a_connected_environments_marked_sessions_each_get_their_own_delete(cx: &mut T
     );
     fake.reply(second[0].id, 200, Some(json!({})));
     test_support::settle(cx);
-    assert!(!drawn(cx, TEXT_ID), "the sealing reply retired the count");
+    assert!(!drawn(cx, BAND_ID), "the sealing reply retired the count");
     assert_eq!(count(cx), None, "the batch cleared its targets");
 }
 
@@ -2414,7 +2446,7 @@ fn mixed_marks_keep_each_rows_delete_and_a_404_counts_as_deleted(cx: &mut TestAp
     fake.reply(next[0].id, 200, Some(json!({"environment_remaining": 0})));
     test_support::settle(cx);
     assert_eq!(
-        label_of(cx, TEXT_ID).as_deref(),
+        label_of(cx, KEPT_ID).as_deref(),
         Some("The sandbox stays: no other sessions are in it")
     );
 }

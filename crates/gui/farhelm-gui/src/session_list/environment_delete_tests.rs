@@ -15,7 +15,8 @@ use gpui::{TestAppContext, VisualTestContext};
 use serde_json::json;
 
 use super::delete;
-use super::delete_notice::{Shown, TEXT_ID};
+use super::delete_notice::{BAND_ID, KEPT_ID, Shown};
+use super::delete_notice_tests::band_notices;
 use super::environment_delete::{Lane, command, lane};
 use super::environment_tests::{
     Provider, connected, deleting, environment_host, open, push_host, registry, suspended_at,
@@ -304,14 +305,14 @@ fn a_connected_sandboxs_delete_asks_its_farhelm_and_says_what_stays(cx: &mut Tes
     fake.reply(id, 200, Some(json!({"environment_remaining": 2})));
     test_support::settle(cx);
     assert_eq!(
-        label_of(cx, TEXT_ID).as_deref(),
+        label_of(cx, KEPT_ID).as_deref(),
         Some("The sandbox stays: 2 other sessions are in it")
     );
     assert!(deleted_here(cx, "a"));
     assert!(!drawn(cx, "session-outcome-a"));
 
     push_host_gone(&mut fake, cx);
-    assert!(!drawn(cx, TEXT_ID), "the count retired with the sandbox");
+    assert!(!drawn(cx, BAND_ID), "the count retired with the sandbox");
 }
 
 /// The old e2e "a connected container's Delete asks its Farhelm and reports the container that stays" and "a sandbox
@@ -319,8 +320,8 @@ fn a_connected_sandboxs_delete_asks_its_farhelm_and_says_what_stays(cx: &mut Tes
 /// environment goes, but a checkout notice the same reply carried must never be silent, and a failed hosts read says
 /// nothing about whether it went. Specified, on a connected container: the question's consequence is the container's
 /// (it names no snapshots, which only a sandbox has) and the next line names the container; a success with a count of 1
-/// and a notice shows "The container stays: 1 other session is in it. <notice>"; a failed hosts read leaves it; the
-/// container pushed as being deleted leaves the notice alone.
+/// and a notice shows "The container stays: 1 other session is in it" and, apart from it, the notice; a failed hosts
+/// read leaves both; the container pushed as being deleted takes the count away and leaves the notice.
 #[gpui::test]
 fn a_containers_count_retires_when_it_is_deleted_and_its_notice_stays(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Container, connected());
@@ -337,21 +338,24 @@ fn a_containers_count_retires_when_it_is_deleted_and_its_notice_stays(cx: &mut T
         Some(json!({"environment_remaining": 1, "notice": notice})),
     );
     test_support::settle(cx);
-    let counted = format!("The container stays: 1 other session is in it. {notice}");
-    assert_eq!(label_of(cx, TEXT_ID), Some(counted.clone()));
+    let counted = Some("The container stays: 1 other session is in it");
+    assert_eq!(label_of(cx, KEPT_ID).as_deref(), counted);
+    assert_eq!(band_notices(cx), [notice]);
 
     push_failed_hosts_read(&mut fake, cx);
     assert_eq!(
-        label_of(cx, TEXT_ID),
-        Some(counted),
+        label_of(cx, KEPT_ID).as_deref(),
+        counted,
         "a failed read proves nothing"
     );
+    assert_eq!(band_notices(cx), [notice]);
     push_host(
         &mut fake,
         &environment_host(Provider::Container, deleting(None)),
         cx,
     );
-    assert_eq!(label_of(cx, TEXT_ID).as_deref(), Some(notice));
+    assert_eq!(label_of(cx, KEPT_ID), None, "the count retired");
+    assert_eq!(band_notices(cx), [notice]);
 }
 
 /// The old e2e "owned suspended sessions keep Hosts visibility and mandatory whole-sandbox Delete", its Delete part: a
@@ -385,7 +389,7 @@ fn a_suspended_sandboxs_delete_is_the_warned_whole_sandbox_delete(cx: &mut TestA
     fake.reply(id, 200, Some(json!({})));
     test_support::settle(cx);
     assert!(deleted_here(cx, "a"));
-    assert!(!drawn(cx, TEXT_ID), "the whole Delete reports no count");
+    assert!(!drawn(cx, BAND_ID), "the whole Delete reports no count");
 }
 
 /// R-HKQQ0: a paused container's Farhelm cannot be asked either, so the row too offers only the
@@ -808,7 +812,7 @@ fn a_404_counts_as_deleted_and_retires_the_count(cx: &mut TestAppContext) {
     fake.reply(id, 200, Some(json!({"environment_remaining": 2})));
     test_support::settle(cx);
     assert_eq!(
-        label_of(cx, TEXT_ID).as_deref(),
+        label_of(cx, KEPT_ID).as_deref(),
         Some("The sandbox stays: 2 other sessions are in it"),
         "the premise: a count shows"
     );
@@ -820,7 +824,7 @@ fn a_404_counts_as_deleted_and_retires_the_count(cx: &mut TestAppContext) {
     test_support::settle(cx);
     assert!(!drawn(cx, "session-outcome-a"));
     assert!(deleted_here(cx, "a"));
-    assert!(!drawn(cx, TEXT_ID), "the count is retired");
+    assert!(!drawn(cx, BAND_ID), "the count is retired");
 }
 
 /// R-4S0RT: a session whose environment is being deleted has its actions unavailable, and the old question's answer
@@ -847,36 +851,47 @@ fn an_answer_after_the_environment_began_being_deleted_sends_nothing(cx: &mut Te
 // ---- The band's rules, without a window ------------------------------------------------------------------------------
 
 /// The old `environment_band`: a count describes one environment only until something else happens to it, while a
-/// notice the same reply carried must outlive the count. Specified, by what the band shows (the count's words, then the
-/// notice): a count for host 2 with a notice shows both; a success on host 3 without a count leaves them; a success on
-/// host 2 without a count leaves the notice alone; a new count and then a plain notice from any Delete shows that
-/// notice alone, which a later success on host 2 without a count leaves as it is, since the count is gone. The hosts
-/// read's retirement, and the band's drawing of both parts as one sentence, are the window tests'.
+/// notice must outlive every count and every other Delete (R-74JV4). Specified, by what the band shows (the count's
+/// words, then the notices), starting from a plain Delete's notice "first": a count for host 2 joins it; a newer count
+/// for host 2 with a notice "second" replaces the count and keeps both notices; a success on host 3 without a count
+/// changes nothing; one on host 3 with a notice, and a plain Delete's notice, each add theirs and leave the count; a
+/// success on host 2 without a count retires the count and keeps all four notices; another changes nothing, since no
+/// count is left. The hosts read's retirement, and how the band draws the two, are the window tests'.
 #[test]
 fn the_band_keeps_a_count_until_its_environment_moves_on() {
     let shows = |band: &Shown| {
         (
             band.kept.as_ref().map(|kept| kept.words.clone()),
-            band.notice.clone(),
+            band.notices
+                .iter()
+                .map(|notice| notice.text.raw().to_owned())
+                .collect::<Vec<_>>(),
         )
     };
-    let both = (Some("kept".to_owned()), Some("notice".to_owned()));
+    let showing = |kept: Option<&str>, notices: &[&str]| {
+        (
+            kept.map(str::to_owned),
+            notices
+                .iter()
+                .map(|notice| (*notice).to_owned())
+                .collect::<Vec<_>>(),
+        )
+    };
     let mut band = Shown::default();
-    band.environment_delete(2, Some("kept".into()), Some("notice".into()));
-    assert_eq!(shows(&band), both);
+    band.notice(Some("first".into()));
+    band.environment_delete(2, Some("two stay".into()), None);
+    assert_eq!(shows(&band), showing(Some("two stay"), &["first"]));
+    band.environment_delete(2, Some("one stays".into()), Some("second".into()));
+    let newer = showing(Some("one stays"), &["first", "second"]);
+    assert_eq!(shows(&band), newer);
     band.environment_delete(3, None, None);
-    assert_eq!(shows(&band), both, "another host");
+    assert_eq!(shows(&band), newer, "another host");
+    band.environment_delete(3, None, Some("third".into()));
+    band.notice(Some("fourth".into()));
+    let all = ["first", "second", "third", "fourth"];
+    assert_eq!(shows(&band), showing(Some("one stays"), &all));
     band.environment_delete(2, None, None);
-    assert_eq!(shows(&band), (None, Some("notice".to_owned())));
-
-    band.environment_delete(2, Some("kept".into()), None);
-    assert_eq!(shows(&band), (Some("kept".to_owned()), None));
-    band.notice(Some("other".into()));
-    assert_eq!(shows(&band), (None, Some("other".to_owned())));
+    assert_eq!(shows(&band), showing(None, &all));
     band.environment_delete(2, None, None);
-    assert_eq!(
-        shows(&band),
-        (None, Some("other".to_owned())),
-        "no count left to retire"
-    );
+    assert_eq!(shows(&band), showing(None, &all), "no count left to retire");
 }

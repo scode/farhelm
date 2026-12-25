@@ -1696,7 +1696,7 @@ below).
 Case: a connected container's Delete asks its Farhelm and reports the container that stays.
 
 ported: the container's consequence (no snapshots) and "Container owned-environment, session "a"", one
-`?delete_environment_session=true`, and "The container stays: 1 other session is in it" ahead of the reply's notice.
+`?delete_environment_session=true`, and "The container stays: 1 other session is in it" above the reply's notice.
 
 - crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs
   `a_containers_count_retires_when_it_is_deleted_and_its_notice_stays`
@@ -1915,11 +1915,14 @@ Where the port does not match the old app, and why. Each stays until the work na
   tracks a focus handle so the row stays drawn while one of its controls holds focus, and the coordinator's press rule
   for such a container keeps focus in place. Harmless: it only matters when a control other than the terminal holds
   focus. A contain-only press kind would remove it (watch list).
-- Not a deviation from the old app but a gap against R-74JV4 that the port keeps from it: a bulk Delete of several
-  sessions whose checkouts could not be archived shows only the last of their notices in the Delete notice band, each
-  replacing the one before, where R-74JV4 asks that each such outcome be visible. The bulk sandbox and container Delete
-  keeps the same one-notice band, as the old one did: each reply goes to the band as it arrives, so a later "stays"
-  count replaces an earlier one and a sealing reply retires its sandbox's.
+- The Delete notice band keeps every notice until the user dismisses the band, where the old one held only the newest
+  and each replaced the one before (R-74JV4). They are listed oldest first and scroll in a region of their own once they
+  outgrow the band, one Dismiss clears them all, and a sandbox's or container's "stays" count is a line of its own above
+  them instead of the start of the notice. There is still one count at most, as in the old app: each reply goes to the
+  band as it arrives, so a later count replaces an earlier one and a sealing reply retires its sandbox's
+  (`session_list/delete_notice_tests.rs`, `session_list/environment_delete_tests.rs`
+  `the_band_keeps_a_count_until_its_environment_moves_on`, and `session_list/bulk_tests.rs`
+  `a_bulk_delete_names_every_folder_it_left_behind`).
 - A Replace refused after its source was already removed (the helm's "whether the original … was removed is unknown")
   has no row to show its words on, since they belong to the source; the selection moves on as for any removal. The old
   app showed them only in the header while the source stayed selected, which it does not here once the Replace settles.

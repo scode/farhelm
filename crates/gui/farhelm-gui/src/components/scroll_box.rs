@@ -53,9 +53,9 @@
 //! NOTE: Browsers paged up on Shift+Space. Modified keys are left to whatever holds the stop here, the narrower port.
 
 use gpui::{
-    AnyElement, App, Axis, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
-    RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, Axis, Bounds, ElementId, InteractiveElement, IntoElement, ParentElement,
+    Pixels, RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    Window, canvas, div, fill, point, prelude::FluentBuilder as _, px, relative, size,
 };
 
 use super::{HoverHelp, Ring, rows_below, scroll_handle, scroll_stop_on_axis};
@@ -244,3 +244,57 @@ impl RenderOnce for ScrollBox {
         )
     }
 }
+
+/// The thumb that tells a sighted reader a scrolling region holds more than it shows: drawn at the region's right edge
+/// only while `scroll`'s content overflows, as tall as the visible share of it and placed where the visible part sits.
+///
+/// GPUI draws no scrollbar of its own. A region that scrolls to its newest line by itself, as a direct agent's upload
+/// strip and the Delete notice band do, needs this: what it scrolled away would otherwise look as if it never existed.
+/// `ink` is the caller's because the strip sits on ground that stays dark in both appearances.
+///
+/// Draw it as a child of the stop, never of the scrolling element, where it would move with the content. The stop must
+/// be positioned, as every [`focus_stop`](super::focus_stop) is, and the content must leave the outer
+/// [`CUE_INSET`] and [`CUE_WIDTH`] of its right edge free, or the thumb covers the ends of its lines.
+///
+/// It is painted from the scroll state of the frame being drawn, which the scrolling element has laid out by the time
+/// this canvas paints, so it never lags a line added or a key that scrolled. It is a cue only: it takes no pointer
+/// input and is not in the accessibility tree, which already holds every line.
+pub(crate) fn overflow_cue(scroll: &ScrollHandle, ink: theme::Token) -> impl IntoElement {
+    let scroll = scroll.clone();
+    let ink = theme::color(ink);
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let hidden = scroll.max_offset().y;
+            if hidden <= px(0.) {
+                return;
+            }
+            let shown = scroll.bounds().size.height;
+            let track = bounds.size.height;
+            let thumb = (track * (shown / (shown + hidden))).max(px(CUE_MIN_HEIGHT));
+            let travel = (track - thumb).max(px(0.));
+            let top = travel * (-scroll.offset().y / hidden).clamp(0., 1.);
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(bounds.right() - px(CUE_WIDTH), bounds.top() + top),
+                    size(px(CUE_WIDTH), thumb),
+                ),
+                ink,
+            ));
+        },
+    )
+    .absolute()
+    .top_0()
+    .bottom_0()
+    .right(px(CUE_INSET))
+    .w(px(CUE_WIDTH))
+}
+
+/// The overflow cue's width, in pixels.
+pub(crate) const CUE_WIDTH: f32 = 3.;
+
+/// How far the overflow cue sits in from the region's right edge, clear of the stop's ring.
+pub(crate) const CUE_INSET: f32 = 3.;
+
+/// The shortest the overflow cue's thumb gets, so it stays visible over long content.
+const CUE_MIN_HEIGHT: f32 = 8.;
