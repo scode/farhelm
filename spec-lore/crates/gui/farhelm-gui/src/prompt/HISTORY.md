@@ -50,6 +50,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   that click comes. That Cancel ignores it too, so that the question stays up to be read, was the plan's choice; source:
   triage outcomes `double-click-launch-answers-its-warning.md` and `double-click-delete-session-deletes-sandbox.md`,
   executed by the `questions-need-a-fresh-click` plan.
+- 2026-12-24 (R-45WFZ): by the same decision, a click counts only for the words it was pressed on, so one held while the
+  question changes its words answers nothing. Until then the release decided, and such a click answered the new words,
+  as in the old app. Cancel still takes it. Source: triage outcome `trailing-reworded-question-held-press-confirms.md`,
+  executed by the `questions-need-a-fresh-click` plan.
 
 ## Earlier behavior
 

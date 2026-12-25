@@ -23,11 +23,6 @@ consequences.
   and released after the switch goes "off" grants the permission again; #5991 closed only the keyboard half (`R-NX2GG`
   may accept it).
 
-- [`trailing-reworded-question-held-press-confirms.md`](trailing-reworded-question-held-press-confirms.md) —
-  `Prompt::answer` (`prompt.rs:839`) compares the wording at mouse release, so a press begun on a bulk Stop, Delete or
-  Stop and suspend question confirms the reworded one, for example one that now also ends shell tabs; only code comments
-  accept this.
-
 - [`trailing-permission-option-off-window-counts-shown.md`](trailing-permission-option-off-window-counts-shown.md) —
   `RenderedAsk::whole` (`direct_agent/view.rs:1410`) compares an option only with its list, so with a wide sidebar in a
   small window a key can approve a request whose answers are outside the window (older than the range; elevated from
