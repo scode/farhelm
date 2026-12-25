@@ -38,3 +38,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   the list's queued preferences contradicted it. The plan kept the layout values that the app applies at once on purpose
   (sidebar width, terminal text size, Compact, a group's collapse, the host rail's expansion) as named exceptions, as
   the finding asked; source: triage outcome `unsaved-setting-rules-disagree.md`.
+- 2026-12-24 (R-B403W): the rule now names Trash's notice for a delete it couldn't confirm as an exception. The notice
+  is older than the exception, which the rule had never mentioned; letting a later listing settle it came with the
+  triage outcome `trash-delete-warning-never-clears.md`; source: the `trash-counts-and-warnings` plan.

@@ -77,10 +77,12 @@ consent for permanent deletion is in the destructive-consent part.
   on; Trash then shows what it removes.
 - R-1BFZ9: Trash deletes do not block other actions; the trash control prevents its own overlapping deletes; the listing
   is rechecked after deletes settle.
-- R-WC0GZ: Trash refusals the helm reports stay visible on the next dialog opening, and the trash button's tooltip says
-  to open the trash to see why.
-- R-4D4AN: A host's trash notices disappear when a successful host registry refresh confirms the host was removed;
-  disconnection or a failed refresh does not acknowledge them.
+- R-WC0GZ: Trash refusals the helm reports stay visible on the next dialog opening, except that a notice for a delete
+  that got no cleanup report goes once a later listing no longer has its checkouts (R-4D4AN); the trash button's tooltip
+  says to open the trash to see why.
+- R-4D4AN: A host's trash notices disappear when a successful host registry refresh confirms the host was removed, and
+  one for a delete that got no cleanup report also once a later listing no longer has its checkouts (which listings can,
+  and a known gap: R-77RVK); disconnection or a failed refresh does not acknowledge them.
 
 **Freeing space**
 
@@ -357,7 +359,8 @@ review
 ### R-4D4AN: What removes a host's trash notices
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::notices_go_only_when_a_readable_registry_drops_their_host
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_readable_registry_that_drops_a_host_drops_its_notices,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_timed_out_delete_reads_nothing_until_the_trash_epoch_moves
 
 ### R-G5X23: The can bobs while space is freed
 

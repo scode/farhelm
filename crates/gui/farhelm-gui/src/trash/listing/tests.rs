@@ -512,6 +512,70 @@ fn a_bulk_delete_answer_is_one_notice_that_later_reports_shrink() {
     );
 }
 
+/// Why this matters: once an unconfirmed delete's checkouts have left the list, no Delete can name them again, so only
+/// a listing can end the warning, and a listing that can't speak for them must not (R-77RVK). Specified, for a notice
+/// of an unconfirmed delete of `a` and `b` beside a refusal of `z`: a listing without `a` leaves the notice naming `b`;
+/// one with neither drops it; a checkout still listed as being removed, and an ID only a diagnostic names, stay; a
+/// listing from a host that doesn't report accepted removals, or with a diagnostic about the whole host (no ID),
+/// changes nothing; no listing ever drops the refusal, though none of these names `z`.
+#[test]
+fn a_later_listing_settles_only_unconfirmed_deletes_it_can_speak_for() {
+    let mut removing = archive("a", None);
+    removing.removing = true;
+    let capable = |checkouts: Vec<ArchivedCheckout>, issues| CheckoutTrashListing {
+        checkouts,
+        issues,
+        reports_retired: true,
+        ..CheckoutTrashListing::default()
+    };
+    let older = CheckoutTrashListing {
+        reports_retired: false,
+        ..capable(Vec::new(), Vec::new())
+    };
+    let cases: [(&str, CheckoutTrashListing, &[&str]); 6] = [
+        (
+            "one left",
+            capable(vec![archive("b", None)], vec![]),
+            &["b"],
+        ),
+        ("none left", capable(vec![archive("c", None)], vec![]), &[]),
+        ("one being removed", capable(vec![removing], vec![]), &["a"]),
+        (
+            "one only in a diagnostic",
+            capable(vec![], vec![unchecked("b")]),
+            &["b"],
+        ),
+        ("an older host", older, &["a", "b"]),
+        (
+            "a whole-host diagnostic",
+            capable(vec![], vec![unchecked("")]),
+            &["a", "b"],
+        ),
+    ];
+    for (case, listing, left) in cases {
+        let mut notices = Vec::new();
+        let refused = CheckoutTrashDeleted {
+            removed: Vec::new(),
+            issues: vec![unchecked("z")],
+        };
+        record_outcome(&mut notices, &["z".into()], &Ok(refused));
+        let lost = Err(HostText::from_host("the host timed out"));
+        record_outcome(&mut notices, &["a".into(), "b".into()], &lost);
+        settle_unconfirmed(&mut notices, &listing);
+        let kept: Vec<(&[String], bool)> = notices
+            .iter()
+            .map(|notice| (notice.ids.as_slice(), notice.unconfirmed))
+            .collect();
+        let refusal = ["z".to_owned()];
+        let mut expected: Vec<(&[String], bool)> = vec![(&refusal, false)];
+        let left: Vec<String> = left.iter().map(|id| (*id).to_owned()).collect();
+        if !left.is_empty() {
+            expected.push((&left, true));
+        }
+        assert_eq!(kept, expected, "{case}");
+    }
+}
+
 /// Why this matters: the button's name and help are all a user sees of the trash without opening it: what it holds,
 /// whether the count is complete, which hosts free space while the can is over (R-G5X23: "Its tooltip names the hosts
 /// freeing space"), and that a refusal waits in the dialog (R-WC0GZ: "the trash button's tooltip says to open the trash

@@ -232,7 +232,7 @@ button's, `trash/listing/tests.rs` the rules'):
   outcome until its own retry": `a_refused_delete_stays_visible_on_the_next_opening`, and
   `a_delete_answer_settles_only_its_own_checkouts_notices` in `trash/listing/tests.rs`.
 - "trash notices survive outages and disappear when their host is removed" and "a late failed trash reply cannot restore
-  notices for a removed host": `notices_go_only_when_a_readable_registry_drops_their_host`.
+  notices for a removed host": `a_readable_registry_that_drops_a_host_drops_its_notices`.
 - "single trash delete requires settled listings and a healthy host refresh":
   `opening_measures_each_reachable_host_and_starts_on_footer_close` and
   `deletes_wait_for_a_readable_registry_and_say_why`; the guards themselves in
@@ -265,7 +265,7 @@ button's, `trash/listing/tests.rs` the rules'):
   `a_confirmation_while_its_host_is_busy_sends_nothing_and_says_why` and
   `a_confirmation_while_the_registry_is_unreadable_sends_nothing_and_says_why`.
 - "trash batch issues survive reopening after ${http | transport} failure", partly: a bulk delete's lost answer is one
-  notice naming every ID it sent until later reports settle them,
+  notice naming every ID it sent until later reports or a later listing settle them,
   `a_bulk_delete_answer_is_one_notice_that_later_reports_shrink` in `trash/listing/tests.rs`; it is kept and shown on
   the next opening as an entry delete's is (`a_refused_delete_stays_visible_on_the_next_opening`), through the same
   path; the button's "Some checkouts could not be deleted" help is checked by

@@ -1,7 +1,7 @@
 +++
 summary = "The sidebar's session list and host rail: rows, status marks, selection, filters, marking and bulk actions, pins and groups, hold, quick switcher, attention list, the row operations (Stop, Restart, Replace, Delete, environment Delete, rename), and checkout trash (the header's Trash button and cue, archive reads, the Trash dialog)."
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/launcher/launch","crates/gui/farhelm-gui/src/launcher/recents","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates"]
-wire_depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor/src/service/status"]
+wire_depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor/src/checkouts/trash","crates/farhelm-supervisor/src/service/status"]
 implements = ["session-list","session-status-row","direct-agents","session-view","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","session-identity","checkouts-trash","hosts-ui","hosts-connection","desktop-chrome-and-ui","environments-sandbox-sessions","environments-containers","environments-credentials","environments-recipes","settings-and-preferences","keyboard-focus","templates-quick-launch","launch-agent-options","launcher-flow","harness-custom","notifications-alerts","notifications-notices","security","harness-cursor","harness-grok","helm-connection","tensorlake-hosts","durability-and-upgrades"]
 implements_rules = ["R-2P4J5","R-4MQ7F","R-WEFWM","R-M0DN7"]
 
@@ -126,14 +126,16 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 - R-E07VN: Only the persistent trash icon turns upside down and bobs while requests are pending or a connected host's
   last listing reports removal, never under Reduce Motion; its tooltip names the hosts freeing space and retained
   issues.
-- R-Y84VP: Opening the Trash dialog does not clear issues; a later success clears only its own IDs' issues, and new
-  per-ID diagnostics replace older ones for the same IDs.
+- R-Y84VP: Opening the Trash dialog does not by itself clear issues; a later success clears only its own IDs' issues,
+  new per-ID diagnostics replace older ones for the same IDs, and a listing, including the one opening reads, settles
+  only deletes that got no cleanup report, never a host's refusal of a checkout (R-77RVK).
 - R-77RVK: A delete answer that is not a cleanup report becomes one dialog notice naming the IDs sent, shrunk by later
-  reports that confirm or diagnose them; a newer unconfirmed result takes over its IDs.
+  reports that confirm or diagnose them and by a later listing without them from a host that reports accepted cleanup
+  (which listings: detail); a newer unconfirmed result takes over its IDs.
 - R-B2D43: A successful host-registry read prunes trash notices only for hosts it no longer lists; disconnection or an
   unreadable registry keeps them, and a late answer for a removed host leaves nothing.
-- R-Y8BEK: A lost trash-delete reply warns that some folders may already be deleted while other hosts continue; Close
-  and Escape stay available during deletes.
+- R-Y8BEK: A lost trash-delete reply warns that some folders may already be deleted, unless a newer listing no longer
+  has them (R-77RVK), while other hosts continue; Close and Escape stay available during deletes.
 - R-TC7V5: The archive cue wiggles the trash can when this window's session Delete reports an archived checkout, through
   ticker steps, never under reduced motion.
 
@@ -386,6 +388,7 @@ Refines R-3Q9K1.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::a_delete_answer_settles_only_its_own_checkouts_notices,
+test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::a_later_listing_settles_only_unconfirmed_deletes_it_can_speak_for,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_refused_delete_stays_visible_on_the_next_opening
 
 ### R-77RVK: An answer that is not a report becomes one shrinking notice
@@ -395,21 +398,36 @@ it by the IDs it confirms removed or answers with a per-ID diagnostic; unrelated
 unconfirmed result takes its IDs out of earlier unconfirmed notices and leaves refusals alone (`record_outcome` in
 `crates/gui/farhelm-gui/src/trash/listing.rs`).
 
-enforced_by:
-test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::a_bulk_delete_answer_is_one_notice_that_later_reports_shrink
+A successful listing that arrives after the delete was sent, from a host that reports accepted cleanup, shrinks the
+notice by the IDs it names neither as a checkout nor in a diagnostic. A checkout still being removed is listed, so its
+notice stays until the folder is gone. A failed read, an older host's listing or one with a diagnostic about the whole
+host settles nothing, and no listing settles a host's refusal of a single checkout, because a host can drop a record and
+leave its folder in place.
 
-### R-B2D43: Notices go only when a readable registry drops their host
+Known gap: when the answer that never arrived said that the host left a folder in place and stopped tracking it, the
+listing clears the notice, or keeps it from appearing, and nothing says that the folder is still on disk.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::a_bulk_delete_answer_is_one_notice_that_later_reports_shrink,
+test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::a_later_listing_settles_only_unconfirmed_deletes_it_can_speak_for,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_timed_out_delete_reads_nothing_until_the_trash_epoch_moves,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_lost_answer_after_a_newer_listing_leaves_no_warning,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_listing_from_before_the_delete_settles_nothing,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_delete_the_helm_refuses_settles_from_the_read_that_follows
+
+### R-B2D43: A readable registry drops a removed host's notices
 
 Refines R-4D4AN.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::notices_go_only_when_a_readable_registry_drops_their_host
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_readable_registry_that_drops_a_host_drops_its_notices
 
 ### R-Y8BEK: A lost reply warns and the dialog stays closable
 
 Refines R-RDTK2.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_lost_answer_after_a_newer_listing_leaves_no_warning, review
 
 ### R-TC7V5: The archive cue wiggles the can
 

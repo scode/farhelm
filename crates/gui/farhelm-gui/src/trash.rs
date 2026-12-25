@@ -62,8 +62,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use farhelm_helm_client::{ApiPath, Method};
-use farhelm_proto::CheckoutTrashDeleted;
 use farhelm_proto::ui_channel::{Availability, Collection, HostView};
+use farhelm_proto::{CheckoutTrashDeleted, CheckoutTrashListing};
 use gpui::{
     App, AppContext as _, Context, FocusHandle, FontWeight, IntoElement, ParentElement as _,
     Render, Styled as _, Transformation, WeakEntity, Window, div, point, px, svg,
@@ -179,13 +179,24 @@ pub struct TrashButton {
     dialog: Option<(LayerId, WeakEntity<TrashDialog>)>,
 }
 
+/// What the window knew of a host's trash when a delete on it went out ([`TrashButton::send`]), for the delete's answer
+/// ([`TrashButton::deleted`]).
+struct Before {
+    /// The number of the host's newest read then ([`HostTrash::serial`]), 0 when it had none.
+    read: u64,
+    /// The successful listing held then, if any. Held on to rather than numbered, so that "the same listing" is the
+    /// same allocation: a read that was already out then has the number above and still brings a new listing.
+    listing: Option<Rc<CheckoutTrashListing>>,
+}
+
 /// What the button keeps for one UI session.
 #[derive(Default)]
 struct Kept {
     /// Each connected host's trash, by registry id.
     hosts: HashMap<i64, HostTrash>,
     /// Each host's cleanup outcomes the dialog keeps showing, by registry id. Kept across disconnection and a failed
-    /// registry read; dropped once a successful registry read no longer lists the host (R-4D4AN).
+    /// registry read; dropped once a successful registry read no longer lists the host, and otherwise as later reports
+    /// and listings settle them (R-4D4AN, [`listing::record_outcome`], [`listing::settle_unconfirmed`]).
     notices: HashMap<i64, Vec<Notice>>,
     /// How many reads this session has sent: the source of every read's number ([`HostTrash::serial`]). One counter
     /// for all hosts, never restarted while the session lasts, so a host's entry made again for a new connection never
@@ -333,11 +344,12 @@ impl TrashButton {
         }
     }
 
-    /// The answer to read `serial` of `host`: kept if it is the host's newest. A listing replaces what was kept and
-    /// says whether removal is active. A failure replaces the listing with its words but keeps the last removal report
-    /// (R-P4KQX: "A failed trash read keeps the last removal report"). Either way, a host whose kept report still says
-    /// removal is active is rechecked after [`RECHECK`], so only a successful listing that reports completion ends the
-    /// rechecks (R-HHXP7, R-63DS4).
+    /// The answer to read `serial` of `host`: kept if it is the host's newest. A listing replaces what was kept, says
+    /// whether removal is active, and settles the notices of unconfirmed deletes whose checkouts it no longer has, with
+    /// the dialog open or not ([`listing::settle_unconfirmed`]). A failure replaces the listing with its words but
+    /// keeps the last removal report (R-P4KQX: "A failed trash read keeps the last removal report"). Either way, a host
+    /// whose kept report still says removal is active is rechecked after [`RECHECK`], so only a successful listing that
+    /// reports completion ends the rechecks (R-HHXP7, R-63DS4).
     ///
     /// Why a failure keeps the rechecks going: one passing failure (a network blip during a recheck) must not leave a
     /// host that has since finished shown as freeing space until something unrelated reads it again. A host whose
@@ -353,7 +365,8 @@ impl TrashButton {
         cx: &mut Context<Self>,
     ) {
         let button = cx.weak_entity();
-        let Some(entry) = self.current.current(cx).hosts.get_mut(&host) else {
+        let kept = self.current.current(cx);
+        let Some(entry) = kept.hosts.get_mut(&host) else {
             return;
         };
         if entry.serial != serial {
@@ -364,6 +377,10 @@ impl TrashButton {
             Ok(reply) => {
                 entry.removing = reply.listing.removing;
                 entry.notice_error = reply.notice_error.map(HostText::from_host);
+                // Any unconfirmed notice kept here is of a delete sent before this answer came.
+                if let Some(notices) = kept.notices.get_mut(&host) {
+                    listing::settle_unconfirmed(notices, &reply.listing);
+                }
                 entry.listing = Some(Ok(Rc::new(reply.listing)));
             }
             // `removing` is left as it was: the failure says nothing about whether removal ended.
@@ -632,17 +649,18 @@ impl TrashButton {
         };
         let button = cx.weak_entity();
         let key = OpKey::trash(&HostView::key(target.host));
-        // The host's newest read as the delete goes out, so its answer can tell whether a read has gone out since.
-        let read_before = self
-            .current
-            .current(cx)
-            .hosts
-            .get(&target.host)
-            .map_or(0, |entry| entry.serial);
+        // What the window knew of the host as the delete goes out, so its answer can tell what has changed since.
+        let entry = self.current.current(cx).hosts.get(&target.host);
+        let before = Before {
+            read: entry.map_or(0, |entry| entry.serial),
+            listing: entry
+                .and_then(|entry| entry.listing.as_ref()?.as_ref().ok())
+                .cloned(),
+        };
         let started = operations.update(cx, |operations, cx| {
             operations.start(&key, command, cx, move |settled, cx| {
                 let _ = button.update(cx, |button, cx| {
-                    button.deleted(&target, read_before, settled, cx)
+                    button.deleted(&target, &before, settled, cx)
                 });
             })
         });
@@ -653,8 +671,13 @@ impl TrashButton {
 
     /// A delete reply can mark the listing being shown while a refresh is pending. A successful refresh issued after
     /// the delete supplies the host's removal state. The helm pushes the advanced trash epoch for an accepted
-    /// delete before replying, and that read can now answer before the delete. Reuse a read sent since `read_before`
-    /// rather than duplicate it. Refusals are kept only for a host the registry still lists.
+    /// delete before replying, and that read can now answer before the delete. Reuse a read sent since the delete
+    /// (`before`) rather than duplicate it. Refusals are kept only for a host the registry still lists.
+    ///
+    /// When the answer is no cleanup report, a listing that came in while it was awaited may already lack the delete's
+    /// checkouts. No read need follow to say so again, so that listing settles the new notice here. A listing held
+    /// since before the delete settles nothing: a question's frozen IDs can include one that had left the host's trash
+    /// before the user confirmed, and its absence then says nothing about this delete.
     ///
     /// A delete the helm answers with a host timeout (504) is not followed by a read at all. DECISION (the other-dialogs
     /// area's coordinator, 2026-11-15): the helm stops waiting on the host after its 20-second host-wait bound but goes
@@ -664,7 +687,7 @@ impl TrashButton {
     fn deleted(
         &mut self,
         target: &Target,
-        read_before: u64,
+        before: &Before,
         settled: &Settled,
         cx: &mut Context<Self>,
     ) {
@@ -687,7 +710,7 @@ impl TrashButton {
         let read_since = kept
             .hosts
             .get(&target.host)
-            .is_some_and(|entry| entry.serial != read_before);
+            .is_some_and(|entry| entry.serial != before.read);
         if let (Ok(deleted), Some(entry)) = (&outcome, kept.hosts.get_mut(&target.host))
             && entry.incarnation == target.incarnation
             && (!read_since || entry.loading)
@@ -695,11 +718,19 @@ impl TrashButton {
             listing::accepted_cleanup(entry, &deleted.removed);
         }
         if listed {
-            listing::record_outcome(
-                kept.notices.entry(target.host).or_default(),
-                &target.ids,
-                &outcome,
-            );
+            let notices = kept.notices.entry(target.host).or_default();
+            listing::record_outcome(notices, &target.ids, &outcome);
+            let newer = kept
+                .hosts
+                .get(&target.host)
+                .and_then(|entry| entry.listing.as_ref()?.as_ref().ok())
+                .filter(|now| {
+                    let held = before.listing.as_ref();
+                    held.is_none_or(|held| !Rc::ptr_eq(held, now))
+                });
+            if let (Err(_), Some(newer)) = (&outcome, newer) {
+                listing::settle_unconfirmed(notices, newer);
+            }
         }
         if !read_since && !timed_out {
             self.read(target.host, cx);
