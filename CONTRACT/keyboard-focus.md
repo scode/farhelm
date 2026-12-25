@@ -613,6 +613,7 @@ configuration import that may have replaced the configuration takes every such f
 Why: for the Settings exceptions, the newer answer wins.
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_closes_when_its_subject_is_gone,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_close_question_goes_when_its_tab_does_wherever_it_hangs,
 test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::the_leave_questions_save_takes_an_unanswered_delete_question_away,
 test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::keep_editing_keeps_an_unanswered_delete_question,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_close_save_takes_an_unanswered_credential_delete_question_away,

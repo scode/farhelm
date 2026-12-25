@@ -36,8 +36,7 @@ would also let error messages name the tab (a separate finding covers those mess
 
 Possible cover: R-1TMAS says closing "is the whole per-tab operation set in v1", which covers the lack of a rename
 command and says nothing about names changing. R-T55JR says the question names the shell and what it started as a whole,
-which covers not listing each program. No rule states or accepts the renumbering. The queued
-`all-tabs-close-question-outlives-tab.md` mentions the renumbering in passing and is about another defect.
+which covers not listing each program. No rule states or accepts the renumbering.
 
 Confidence: confirmed from source, not executed. From the whole-product user-experience review; four reviewers reported
 it.

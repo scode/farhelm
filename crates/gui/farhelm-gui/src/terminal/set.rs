@@ -721,8 +721,9 @@ fn closing(key: &str, id: &str, cx: &App) -> bool {
 /// over the question, as that hangs from the list's own button, so there it is closed here.
 ///
 /// The question names the tab as it was named when it opened and acts on its id, so a tab before it closing in the
-/// meantime closes the right one. The set records the question's layer ([`TerminalSet::asking`]), so the strip's ×
-/// stays shown while its question is open, even once the pointer has left the tab for the question.
+/// meantime closes the right one. It goes, unanswered, when its tab leaves the strip or the set goes. The set records
+/// the question's layer ([`TerminalSet::asking`]), so the strip's × stays shown while its question is open, even once
+/// the pointer has left the tab for the question.
 fn ask_to_close(
     set: &Entity<TerminalSet>,
     id: &str,
@@ -770,7 +771,12 @@ fn ask_to_close(
     let on_confirm = move |id: String, _: &mut Window, cx: &mut App| {
         let _ = confirmed.update(cx, |set, cx| set.close_tab(&id, cx));
     };
-    let subject = Some(Subject::of(set));
+    // The tab, not the set: the question's anchor may outlive the tab, or there may be none
+    // ([`AllTabsMenu::close_tab`]).
+    let about = id.to_owned();
+    let subject = Some(Subject::when(set.clone(), move |set, _| {
+        set.tabs.iter().all(|tab| tab.id != about)
+    }));
     let asked = if anchor.drawn_bounds().is_some() {
         prompt::ask_anchored(
             question,
