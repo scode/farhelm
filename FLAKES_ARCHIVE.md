@@ -5217,3 +5217,68 @@ selection then passed with no trace slot left taken at its end, against 125 befo
 Class: process-interference
 
 Cause: established
+
+## 2026-12-25 — a click on Re-run or Remove in a host's menu opened no question (scripts/gui-e2e-smoke.py)
+
+`test_43_a_fake_hosts_setup_shows_its_progress_and_failure_and_reruns` (Re-run) and
+`test_44_the_host_menus_remove_forgets_fake_hosts` (Remove) each failed alone once in three whole smoke runs, on a
+rented 16-CPU x86-64 Linux machine that ran nothing else. The step clicked the item in the host's open menu, and no
+question opened within its limit. The app had ignored the click. It takes a press on these two items only once the menu
+drawn from the host's present data is on screen (since #4849, 2026-11-25; the steps are from #3594 and #3606,
+2026-11-14), so that nobody acts on a menu that changed under the pointer. It compares everything the helm says about
+the host, though, so a change that the menu doesn't show has the same effect. The steps' made-up hosts keep changing as
+their attempts to connect fail. The app then ignores a press that comes before the redrawn menu is on screen, and leaves
+the menu open. In the logged cases that was 8 to 64 ms after the redraw; other presses that soon after one were taken.
+
+Step 43, then step 44:
+
+```text
+AssertionError: the rerun's setup question opening did not happen within 60 s
+```
+
+```text
+AssertionError: 1 != 0 : `wait --text Farhelm will remove this host from your list.` failed:
+error: timed out after 25000ms
+```
+
+- The two failures: recorder runs `d0d8712c-7822-431c-b6b3-488e8eb14f65` (step 44) and
+  `06e991e1-16c9-4232-8c50-2600b5b46406` (step 43), `python3 -B scripts/gui-e2e-smoke.py` in generic mode, one app run,
+  steps in order, on unlanded revisions of the plan `containers-leave-nothing-behind`. An earlier revision passed (run
+  `626d30a5-ab18-4b7c-96c5-3de376fac9b3`). Ubuntu 24.04, kernel 7.0.0-44-generic, Python 3.12.3, locale `en_US.UTF-8`.
+  The recorder removed ambient `FARHELM_*` names and kept only its own `FARHELM_TEST_TRACE_DIR`. The runs are private to
+  whoever made them.
+- Reproduced by repeating only these two steps in one app run. 1 of 20 failed, step 43 with its menu still open (run
+  `c10af6ee-d2d7-4306-85cc-0f6c2a25b650`). Then 1 of 40 failed, step 44, with a line logged for every redraw and press
+  of the menu (run `e9d39cf4-2e0b-4473-9779-5aabbe0de2e2`): the host's count of connection attempts went from 2 to 3,
+  the menu was redrawn, and the press came 22 ms later.
+- An ignored Re-run was caught later, under the fixed test, whose extra checks make the press come a little later: 6
+  ignored presses in 170 rounds, each just after the count of connection attempts went up (run
+  `5ad0c007-175e-468b-8375-8593cfa0567e`). That shows that Re-run has the same fault, not the exact timing of the first
+  failure.
+- Not caused by that plan. Its base passed the same 20 and 40 steps (runs `15f1cb6b-1f3c-48bc-bc16-3adfcdc4b6de` and
+  `d959467e-eb87-4658-a658-a5b02dcc29f9`), but it has the same check, its hosts changed about as often and in the same
+  fields, and its open menu was redrawn 3 times in the 40 steps. The presses that followed came 32, 80 and 90 ms later,
+  when the redrawn menu was already on screen.
+- The session menu's Stop, Replace, Delete and Clone have the same check, over the session's row. Steps 34 and 54 use it
+  on sessions that were just created. No failure of theirs is recorded.
+- No earlier entries for these steps.
+
+Class: readiness
+
+Cause: established
+
+## 2026-12-25 — fixed: a click on Re-run or Remove in a host's menu opened no question (scripts/gui-e2e-smoke.py)
+
+Fixed in `plan/containers-leave-nothing-behind/11-press-menu-again`, in the test. Steps 43, 44 and 47 (which chooses
+Re-run too) use `choose_on_host`: it presses again when the menu stays open, up to three presses, and fails when the app
+ignored a press although nothing about the host or the preferences had changed. The app still ignores such a press, also
+for a change the menu doesn't show.
+
+With it, step 43 passed 170 of 170 and step 44 passed 25 of 25 on the same machine (run
+`5ad0c007-175e-468b-8375-8593cfa0567e`), with 6 ignored presses, two of them in a row on one host. A whole smoke passed
+after that (run `bd0b445c-eb4b-4968-8334-2f877b50e8cb`). A first version that never failed on an ignored press passed 80
+of 80 steps with 2 ignored presses of Remove (run `4c8cc2c9-3d17-49bf-8796-3266742abd6e`).
+
+Class: readiness
+
+Cause: established

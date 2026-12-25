@@ -127,6 +127,9 @@ SETTINGS_SUMMARY = "For every host on this helm"
 # The Hosts panel's accessible name, quoted as the snapshot prints it: only the shown panel draws it.
 HOSTS_PANEL = '"Host management"'
 
+# A host's open actions menu, as the snapshot prints it; the toggle that opens it has the same name but is a button.
+HOST_MENU = 'menu "Host actions for'
+
 # The Add host dialog's header summary: text only the open dialog draws, so waiting for it (or for it to go) tells
 # whether the dialog is open.
 ADD_HOST_SUMMARY = "Connect to a machine reachable over SSH"
@@ -217,16 +220,22 @@ def fresh_spawner_terminal() -> bool:
     return screen.returncode == 0 and gui_agent.probe_text(screen.stdout).strip() == "FAKE-AGENT READY"
 
 
-def eventually(check, what: str, timeout: float = EFFECT_TIMEOUT_SECONDS):
-    """`check()`'s first truthy answer, asked again every half second, or a failure naming `what` after `timeout`."""
+def happens(check, timeout: float):
+    """`check()`'s first truthy answer, asked again every half second, or its last answer once `timeout` is over."""
     deadline = time.monotonic() + timeout
     while True:
         answer = check()
-        if answer:
+        if answer or time.monotonic() > deadline:
             return answer
-        if time.monotonic() > deadline:
-            raise AssertionError(f"{what} did not happen within {timeout:.0f} s")
         time.sleep(0.5)  # sleep-ok: polling the helm's listing or the bridge; neither offers a wait on this
+
+
+def eventually(check, what: str, timeout: float = EFFECT_TIMEOUT_SECONDS):
+    """`check()`'s first truthy answer ([`happens`]), or a failure naming `what` after `timeout`."""
+    answer = happens(check, timeout)
+    if not answer:
+        raise AssertionError(f"{what} did not happen within {timeout:.0f} s")
+    return answer
 
 
 class Smoke(unittest.TestCase):
@@ -252,6 +261,45 @@ class Smoke(unittest.TestCase):
         It carries no `@e` ref, which can differ between two readings, so two readings of the same control compare
         equal. It reads `nothing is focused` when nothing does."""
         return self.ok("get", "focus").strip()
+
+    def choose_on_host(self, host: int, item: str) -> None:
+        """Open `host`'s actions menu from its row and choose Re-run or Remove (`item`, the end of the item's id),
+        pressing again when the app ignored the press because the host had just changed.
+
+        The app takes a press on these two items only once the menu drawn from the host's present data is on screen. It
+        compares everything the helm says about the host, so a change that the menu doesn't even show makes it ignore a
+        press that comes a moment later. The menu then stays open. The steps' made-up hosts change by themselves, as
+        their attempts to connect fail, so a single press sometimes lands there; a user would press again, and so does
+        this, up to three presses. The attempts come at growing intervals, so they can't make the app ignore three
+        presses in a row.
+
+        A press ignored although neither the host nor a preference had changed fails the step, since that would be a
+        fault in the app's check, which only this run sees with real frames. A check that ignored presses for too long
+        after a change would show only in the lines this prints. Use this only on a host with no run or request going
+        on: the app compares those too, and this does not."""
+
+        def compared() -> tuple[dict | None, dict]:
+            """What the app compares, as the helm serves it: the host's entry and the preferences."""
+            hosts = gui_agent.helm_request(RUN, "GET", "/api/hosts")["hosts"]
+            return (
+                next((entry for entry in hosts if entry["id"] == host), None),
+                gui_agent.helm_request(RUN, "GET", "/api/preferences"),
+            )
+
+        before = compared()
+        self.ok("click", f"id:host-menu-toggle-{host}")
+        eventually(lambda: HOST_MENU in self.ok("snapshot"), f"host {host}'s menu opening")
+        for _ in range(3):
+            self.ok("click", f"id:host-menu-{item}")
+            after = compared()
+            # Two seconds is ample for a press the app took to close the menu. Were it slower, the next click would find
+            # no such item and fail the step, rather than press something else.
+            if happens(lambda: HOST_MENU not in self.ok("snapshot"), timeout=2):
+                return
+            self.assertNotEqual(before, after, f"the app ignored {item} though no host data or preference changed")
+            print(f"gui-e2e-smoke: the app ignored {item} on host {host}, which had just changed", file=sys.stderr)
+            before = after
+        self.fail(f"the menu of host {host} stayed open after three presses on {item}")
 
     def assert_focus_returned(self, before: str, button: str, what: str) -> None:
         """Assert that closing what a click on a button opened put focus back where R-DK175 says: "where it was before
@@ -858,8 +906,7 @@ class Smoke(unittest.TestCase):
 
             gui_agent.script_hosts(RUN, {})
             first = gui_agent.helm_request(RUN, "GET", f"/api/hosts/{host}/provisioning")["run_id"]
-            self.ok("click", f"id:host-menu-toggle-{host}")
-            self.ok("click", "id:host-menu-rerun")
+            self.choose_on_host(host, "rerun")
             eventually(lambda: question in self.ok("snapshot"), "the rerun's setup question opening")
             self.ok("click", "id:prompt-confirm")
 
@@ -984,9 +1031,8 @@ class Smoke(unittest.TestCase):
             return {row["id"] for row in gui_agent.helm_request(RUN, "GET", "/api/hosts")["hosts"]}
 
         def remove_from_menu(host: int) -> None:
-            """Open `host`'s row menu from its toggle and choose Remove."""
-            self.ok("click", f"id:host-menu-toggle-{host}")
-            self.ok("click", "id:host-menu-remove")
+            """Choose Remove in `host`'s row menu."""
+            self.choose_on_host(host, "remove")
 
         try:
             gui_agent.helm_request(RUN, "PUT", "/api/preferences", {"skip_host_remove_confirmation": False})
@@ -1227,8 +1273,7 @@ class Smoke(unittest.TestCase):
 
             gui_agent.script_hosts(RUN, {})
             first = run_view()["run_id"]
-            self.ok("click", f"id:host-menu-toggle-{host}")
-            self.ok("click", "id:host-menu-rerun")
+            self.choose_on_host(host, "rerun")
 
             def rerun_completed() -> bool:
                 """Whether an Update run other than the failed one has completed on the host."""
