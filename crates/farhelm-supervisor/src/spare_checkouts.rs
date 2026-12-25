@@ -521,6 +521,12 @@ fn open_namespace(location: &Namespace, repo: &GithubRepo) -> anyhow::Result<Opt
 /// Cleanup recognizes only this repository's ready slot and generated names.
 /// Other repositories and unknown files in the shared owner directory stay
 /// untouched, and cannot by themselves keep this repository's record alive.
+///
+/// A folder that can't be removed (nested too deeply, say, or write-protected)
+/// doesn't stop the removal of the others (R-RAE6N). The sweep still fails in the
+/// end, with the first failure, so the caller keeps the location recorded and a
+/// later cleanup tries them all again (R-MYDGV). Further failures are logged here,
+/// so a folder that never goes away can't hide a new problem with another one.
 fn sweep_namespace(
     location: &mut Namespace,
     repo: &GithubRepo,
@@ -532,36 +538,63 @@ fn sweep_namespace(
         return Ok(false);
     };
     let names = namespace_names(&namespace, MAX_NAMESPACE_ENTRIES)?;
+    let mut first_failure = None;
+    let mut failures = 0;
     for name in names {
-        let Ok(text) = name.to_str() else { continue };
-        if text == repo.name {
-            let expected = location
-                .ready
-                .context("ready spare has no recorded identity")?;
-            let directory = open_child_dir(&namespace, &name, true)?;
-            expected
-                .verify(&directory)
-                .context("ready spare was replaced")?;
-            if evict {
+        let swept = (|| -> anyhow::Result<()> {
+            let Ok(text) = name.to_str() else {
+                return Ok(());
+            };
+            if text == repo.name {
+                let expected = location
+                    .ready
+                    .context("ready spare has no recorded identity")?;
+                let directory = open_child_dir(&namespace, &name, true)?;
+                expected
+                    .verify(&directory)
+                    .context("ready spare was replaced")?;
+                if evict {
+                    discard_child(&namespace, &name, expected, repo, &location.path)?;
+                    location.ready = None;
+                }
+            } else if let Some(kind) = private_name(&repo.name, text) {
+                if let PrivateName::Claimed {
+                    session,
+                    generation,
+                } = &kind
+                    && live.protects(session, *generation)
+                {
+                    return Ok(());
+                }
+                // Dedicated namespace ownership covers even a mkdir whose process
+                // died before recording a per-tree identity. Verify the anchor
+                // first, then capture the actual child before parking and removing.
+                let directory = open_child_dir(&namespace, &name, true)?;
+                let expected = DirectoryEvidence::capture(&directory)?;
                 discard_child(&namespace, &name, expected, repo, &location.path)?;
-                location.ready = None;
             }
-        } else if let Some(kind) = private_name(&repo.name, text) {
-            if let PrivateName::Claimed {
-                session,
-                generation,
-            } = &kind
-                && live.protects(session, *generation)
-            {
-                continue;
+            Ok(())
+        })();
+        if let Err(error) = swept {
+            failures += 1;
+            let error = error.context(format!("cleaning up {name:?}"));
+            if first_failure.is_none() {
+                first_failure = Some(error);
+            } else {
+                tracing::warn!(
+                    repository = %format!("{}/{}", repo.owner, repo.name),
+                    path = ?location.path, error = %format!("{error:#}"),
+                    "another spare folder could not be cleaned up"
+                );
             }
-            // Dedicated namespace ownership covers even a mkdir whose process
-            // died before recording a per-tree identity. Verify the anchor
-            // first, then capture the actual child before parking and removing.
-            let directory = open_child_dir(&namespace, &name, true)?;
-            let expected = DirectoryEvidence::capture(&directory)?;
-            discard_child(&namespace, &name, expected, repo, &location.path)?;
         }
+    }
+    // The caller keeps the original evidence on a failure, so nothing is about to
+    // be forgotten and the barrier below has nothing to protect yet.
+    if let Some(error) = first_failure {
+        return Err(error.context(format!(
+            "{failures} spare folder(s) could not be cleaned up; the first"
+        )));
     }
     // Re-read after removal: directory iteration during mutation can skip an
     // entry, and absence of the ready slot alone never proves a root empty.
@@ -624,7 +657,9 @@ fn discard_child(
         let removing = Instant::now();
         let result = remove_opened_tree(namespace, &moved, &trash, &mut counts);
         removal = removing.elapsed();
-        result
+        // The folder is still there, under this name and no longer the selected
+        // one, so the message has to say where to find it.
+        result.with_context(|| format!("removing it as {trash:?}"))
     })();
     tracing::info!(
         repository = ?format!("{}/{}", repo.owner, repo.name),
@@ -785,6 +820,103 @@ mod tests {
             fs::read_to_string(namespace.join("other/marker")).unwrap(),
             "after"
         );
+    }
+
+    /// A leftover that Farhelm can't delete must cost disk space and nothing else
+    /// (R-RAE6N, R-MYDGV). Before, the first such folder ended the cleanup, so the
+    /// ones after it stayed too, and the failure ended every later attempt to
+    /// prepare a ready checkout for that repository.
+    ///
+    /// Specified: with one unfinished build nested deeper than the remover goes,
+    /// one that holds a write-protected folder with a file in it, and an ordinary
+    /// one, a single cleanup parks the first two under trash names and removes the
+    /// third. It reports a failure and keeps the location recorded, and preparing
+    /// then succeeds in that same location. Two undeletable folders make the test
+    /// independent of the order in which the directory lists them: a cleanup that
+    /// ends at its first failure can park only one. Both failures name the folder
+    /// as it is on disk now, one in the error and one in the log. Once the
+    /// write-protected folder can be deleted, the next cleanup removes it.
+    #[farhelm_testtrace::test]
+    fn undeletable_leftovers_stop_neither_the_cleanup_nor_the_next_build() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture = Fixture::new(1);
+        let deep = fixture.building();
+        let nested = "d/".repeat(40);
+        fs::create_dir_all(deep.join(&nested)).unwrap();
+        let protected = fixture.building();
+        let locked = protected.join("locked");
+        fs::create_dir(&locked).unwrap();
+        fs::write(locked.join("file"), "kept").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
+        assert!(
+            fs::remove_file(locked.join("file")).is_err(),
+            "premise: this account can't delete from a write-protected folder"
+        );
+        let ordinary = fixture.building();
+        fixture.remember(vec![fixture.location.clone()]);
+
+        let swept = discard_except(&fixture.cache, &fixture.repo, None);
+
+        let left: Vec<PathBuf> = fs::read_dir(&fixture.location.path)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        // Give the temporary directory's own cleanup its access back before any
+        // assertion can end the test.
+        for path in &left {
+            let locked = path.join("locked");
+            if locked.exists() {
+                fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+        }
+        let error = format!("{:#}", swept.unwrap_err());
+        assert!(error.contains("2 spare folder(s)"), "{error}");
+        assert_eq!(left.len(), 2, "the ordinary leftover is gone: {left:?}");
+        for path in &left {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            assert_eq!(
+                private_name("repo", name),
+                Some(PrivateName::Trash),
+                "{name}"
+            );
+        }
+        assert!(left.iter().any(|path| path.join(&nested).is_dir()));
+        assert!(left.iter().any(|path| path.join("locked/file").is_file()));
+        assert!(!deep.exists() && !protected.exists() && !ordinary.exists());
+        let record = fixture.record();
+        assert_eq!(record.locations.len(), 1);
+        assert_eq!(record.locations[0].identity, fixture.location.identity);
+
+        let logged = farhelm_testtrace::current_capture()
+            .unwrap()
+            .matching("another spare folder could not be cleaned up")
+            .unwrap();
+        assert_eq!(logged.len(), 1);
+        let messages = [error.as_str(), logged[0].fields["error"].as_str()];
+        for path in &left {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            assert!(
+                messages.iter().any(|message| message.contains(name)),
+                "{name} is named in {messages:?}"
+            );
+        }
+
+        assert!(discard_except(&fixture.cache, &fixture.repo, None).is_err());
+        let left: Vec<PathBuf> = fs::read_dir(&fixture.location.path)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(left.len(), 1, "only the deep one is left: {left:?}");
+        assert!(left[0].join(&nested).is_dir());
+
+        let hidden = fixture.location.path.parent().unwrap();
+        let root = hidden.parent().unwrap();
+        let root_identity = DirectoryEvidence::capture(&fs::File::open(root).unwrap()).unwrap();
+        let prepared = prepare(&fixture.cache, &fixture.repo, root, root_identity)
+            .unwrap()
+            .expect("a building folder beside the leftover");
+        assert!(prepared.target.path().is_dir());
     }
 
     /// A slow record fsync is not permission to publish a replacement observed

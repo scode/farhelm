@@ -71041,3 +71041,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `nzozszwmvypq`, bookmark
   `plan/checkout-spares-never-block/04-old-folder-gone`,
   [#6329](https://github.com/scode/farhelm/pull/6329/changes).
+
+## undeletable-spare-blocks-preparation.md
+
+- Outcome: `fix code`
+- Assessment: Farhelm keeps a checkout ready so that new sessions start quickly. If an old one contains folders nested
+  too deeply for its cleanup, the cleanup fails every time. No new checkouts are then prepared in that location, so
+  sessions there start slowly from then on, with nothing saying why. Confirmed. Checked on main (`230cbcdb1`) by reading
+  the code, not reproduced. Trash removal refuses trees deeper than 32 levels
+  (crates/farhelm-supervisor/src/checkout_trash.rs:35). sweep_namespace in spare_checkouts.rs stops at the first child
+  it can't discard, and attempt() (service/spare_builder.rs, about 336-343) runs that discard with `?` before it
+  prepares or consolidates. R-93NKP accepts a refused removal and R-CH45P leftovers; neither accepts blocking all later
+  preparation. Not verified: How common such deep trees are in a ready checkout (after a setup command that installs
+  nested packages, for example) is unknown. Not run. Bucket: `other`. `other` is right: only speed is lost.
+- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
+  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
+  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
+  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
+  `fix code`.
+- Completion criteria: Go on past a child that can't be discarded, report it, and don't let it stop the preparation.
+  Raising the depth limit alone would only move the problem. About 50 lines, tests included.
+- Execution: Fixed as decided. Change `osnxkszwnrzv`, bookmark
+  `plan/checkout-spares-never-block/05-undeletable-leftover`,
+  [#6330](https://github.com/scode/farhelm/pull/6330/changes).

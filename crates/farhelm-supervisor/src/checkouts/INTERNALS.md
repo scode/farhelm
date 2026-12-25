@@ -369,7 +369,14 @@ test:crates/farhelm-supervisor/src/spare_checkouts.rs::cache_eviction_and_spare_
 A cleanup failure is logged, at the current checkout root as well as at an old one, and the attempt goes on. Preparation
 makes its own checks of the current root; when it refuses, the attempt ends without consolidating the cache.
 
-enforced_by: test:crates/farhelm-supervisor/src/service/spare_builder.rs::a_missing_old_root_does_not_stop_the_attempt,
+A folder that can't be removed, for example because it is nested too deeply (R-93NKP) or holds write-protected folders,
+doesn't stop the cleanup of the others. Each later cleanup tries it again.
+
+Known gap, an exception to R-CH45P: folders that can't be removed add up (R-RAE6N).
+
+enforced_by:
+test:crates/farhelm-supervisor/src/spare_checkouts.rs::undeletable_leftovers_stop_neither_the_cleanup_nor_the_next_build,
+test:crates/farhelm-supervisor/src/service/spare_builder.rs::a_missing_old_root_does_not_stop_the_attempt,
 test:crates/farhelm-supervisor/src/spare_checkouts.rs::old_root_is_remembered_until_its_live_claim_is_gone
 
 ### R-RX9VA: Cleanup bounds

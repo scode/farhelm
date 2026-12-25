@@ -1914,10 +1914,6 @@ consequences.
   `host_values_over_the_length_limit_are_refused_everywhere` (`farhelm-helm/src/store.rs:23507`) searches for `xx`,
   which its path fixture never contains, so an error echoing a path would pass.
 
-- [`undeletable-spare-blocks-preparation.md`](undeletable-spare-blocks-preparation.md) — One spare that cannot be
-  removed (over 32 folders deep, or with a mount inside) makes `sweep_namespace` (`spare_checkouts.rs:557`) fail every
-  time, which ends spare preparation and cache cleanup for that repository.
-
 - [`spare-record-limit-test-uses-invalid-json.md`](spare-record-limit-test-uses-invalid-json.md) — Test gap:
   `oversized_record_and_incomplete_namespace_scan_fail_closed` (`spare_checkouts.rs:1336`) pads the record with NUL
   bytes, which JSON parsing refuses anyway, so removing the 16 MiB limit would not fail it.
