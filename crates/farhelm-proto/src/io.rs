@@ -858,50 +858,153 @@ mod tests {
     /// Refusal rather than truncation for `host_identity` specifically:
     /// shortening an identity would map two distinct hosts onto one claim,
     /// which is precisely the confusion the identity vocabulary exists to
-    /// prevent. And length ONLY — nothing here inspects the shape, because
-    /// an identity is opaque to every consumer by design (see
-    /// [`ControlMsg::Hello`]); a format check would invent a compatibility
-    /// rule no other code has.
+    /// prevent. And length ONLY for the free-text fields: nothing inspects
+    /// their shape, because an identity is opaque to every consumer by
+    /// design (see [`ControlMsg::Hello`]); a format check would invent a
+    /// compatibility rule no other code has.
     ///
     /// The authentication pair gets the same boundary treatment. Its
     /// session id shares the protocol-wide id cap, while its opaque bearer
     /// token has its own encoding-sized cap; both must be checked before a
     /// future item-4 connection keeps either value as connection state.
+    ///
+    /// The ownership claim and refusal are checked harder: the helm ID and
+    /// the tags must have their exact shape, and their free text is
+    /// length-capped like the rest (R-GC02T). Each case breaks one field and
+    /// leaves every other one valid, because the refusal does not say which
+    /// of the two tags was bad.
     #[farhelm_testtrace::test]
     async fn handshake_refuses_over_long_hello_fields() {
+        let build = || crate::BUILD_VERSION.to_string();
+        // A valid claim and a valid refusal, each with one field changed.
+        let claim = |change: fn(&mut crate::HelmHello)| {
+            let mut helm = ordinary_helm_hello();
+            change(&mut helm);
+            Some(helm)
+        };
+        let owner_refusal = |change: fn(&mut crate::HelmOwnerRefusal)| {
+            let mut refusal = ordinary_helm_owner_refusal();
+            change(&mut refusal);
+            Some(refusal)
+        };
+        // What the refusal must say, then the fields that vary.
         let cases = [
             (
-                "build_version",
+                "a build_version of",
                 "x".repeat(MAX_BUILD_VERSION_BYTES + 1),
                 None,
                 None,
-            ),
-            (
-                "host_identity",
-                crate::BUILD_VERSION.to_string(),
-                Some("x".repeat(MAX_HOST_IDENTITY_BYTES + 1)),
+                None,
                 None,
             ),
             (
-                "auth.session_id",
-                crate::BUILD_VERSION.to_string(),
+                "a host_identity of",
+                build(),
+                Some("x".repeat(MAX_HOST_IDENTITY_BYTES + 1)),
+                None,
+                None,
+                None,
+            ),
+            (
+                "a auth.session_id of",
+                build(),
                 None,
                 Some(crate::SessionAuth {
                     session_id: "x".repeat(crate::MAX_SESSION_ID_BYTES + 1),
                     token: "token".to_string(),
                 }),
+                None,
+                None,
             ),
             (
-                "auth.token",
-                crate::BUILD_VERSION.to_string(),
+                "a auth.token of",
+                build(),
                 None,
                 Some(crate::SessionAuth {
                     session_id: "session".to_string(),
                     token: "x".repeat(MAX_SESSION_AUTH_TOKEN_BYTES + 1),
                 }),
+                None,
+                None,
+            ),
+            (
+                "invalid helm id in hello",
+                build(),
+                None,
+                None,
+                claim(|helm| helm.identity.id = "a".repeat(63)),
+                None,
+            ),
+            (
+                "invalid helm id in hello",
+                build(),
+                None,
+                None,
+                claim(|helm| helm.identity.id = "a".repeat(65)),
+                None,
+            ),
+            (
+                "invalid helm id in hello",
+                build(),
+                None,
+                None,
+                claim(|helm| helm.identity.id = format!("{}g", "a".repeat(63))),
+                None,
+            ),
+            (
+                "invalid helm tag in hello",
+                build(),
+                None,
+                None,
+                claim(|helm| helm.identity.tag = "ab123".to_string()),
+                None,
+            ),
+            (
+                "invalid helm tag in hello",
+                build(),
+                None,
+                None,
+                claim(|helm| helm.identity.tag = "aB12".to_string()),
+                None,
+            ),
+            (
+                "a helm.expected_host_identity of",
+                build(),
+                None,
+                None,
+                claim(|helm| {
+                    helm.expected_host_identity = Some("x".repeat(MAX_HOST_IDENTITY_BYTES + 1));
+                }),
+                None,
+            ),
+            (
+                "a helm.take_over of",
+                build(),
+                None,
+                None,
+                claim(|helm| helm.take_over = Some("x".repeat(MAX_HOST_IDENTITY_BYTES + 1))),
+                None,
+            ),
+            (
+                "invalid helm tag in hello",
+                build(),
+                None,
+                None,
+                None,
+                owner_refusal(|refusal| refusal.tag = "cd3".to_string()),
+            ),
+            (
+                "a helm_owner_refusal.owner_revision of",
+                build(),
+                None,
+                None,
+                None,
+                owner_refusal(|refusal| {
+                    refusal.owner_revision = "x".repeat(MAX_HOST_IDENTITY_BYTES + 1);
+                }),
             ),
         ];
-        for (field, build_version, host_identity, auth) in cases {
+        for (expected, build_version, host_identity, auth, helm, helm_owner_refusal) in cases {
             let (a, b) = tokio::io::duplex(64 * 1024);
             let (ar, aw) = tokio::io::split(a);
             let (br, bw) = tokio::io::split(b);
@@ -916,34 +1019,63 @@ mod tests {
             let mut w = FrameWriter::new(bw);
             w.write_control(&ControlMsg::Hello {
                 database_schema: None,
-                // A CURRENT protocol version on purpose: the length check
-                // must bind on a peer this side would otherwise accept, not
-                // ride along with a skew refusal.
+                // A CURRENT protocol version on purpose: these checks must
+                // bind on a peer this side would otherwise accept, not ride
+                // along with a skew refusal. A bad ownership value refuses
+                // the hello only when the versions match; otherwise it counts
+                // as absent (R-GC02T).
                 protocol_version: PROTOCOL_VERSION,
                 build_version,
                 role: "supervisor".into(),
                 host_identity,
                 auth,
-                helm: None,
-                helm_owner_refusal: None,
+                helm,
+                helm_owner_refusal,
             })
             .await
             .unwrap();
             let _their_hello = r.read_frame().await.unwrap().unwrap();
 
-            let err = ours.await.unwrap().unwrap_err();
+            let Err(err) = ours.await.unwrap() else {
+                panic!("the hello must be refused with {expected:?}");
+            };
             let rendered = err.to_string();
+            let names_the_bound = expected.starts_with("invalid") || rendered.contains("limit");
             assert!(
-                rendered.contains(field) && rendered.contains("limit"),
-                "the refusal must name the offending field and the bound: {rendered}"
+                rendered.contains(expected) && names_the_bound,
+                "the refusal must name the offending field and the bound ({expected:?}): \
+                 {rendered}"
             );
         }
     }
 
-    /// Every hello cap is inclusive: ordinary diagnostic fields and
-    /// authentication fields exactly at their limits pass. This is the
-    /// half of the refusal test that keeps each bound honest rather than
-    /// merely strict.
+    /// An ownership claim every check accepts.
+    fn ordinary_helm_hello() -> crate::HelmHello {
+        crate::HelmHello {
+            identity: crate::HelmIdentity {
+                id: "0123456789abcdef".repeat(4),
+                tag: "ab12".to_string(),
+            },
+            answers_agent_requests: true,
+            expected_host_identity: Some("host-1".to_string()),
+            take_over: Some("owner-1".to_string()),
+        }
+    }
+
+    /// An ownership refusal every check accepts.
+    fn ordinary_helm_owner_refusal() -> crate::HelmOwnerRefusal {
+        crate::HelmOwnerRefusal {
+            tag: "cd34".to_string(),
+            owner_revision: "owner-2".to_string(),
+            connected: false,
+            last_connected_at: 42,
+        }
+    }
+
+    /// Every hello cap is inclusive: ordinary diagnostic fields pass, and so
+    /// do authentication and ownership fields exactly at their limits, with
+    /// a well-formed helm ID and tags. This is the half of the refusal test
+    /// that keeps each bound honest rather than merely strict.
     #[farhelm_testtrace::test]
     async fn handshake_accepts_ordinary_hello_field_lengths() {
         let (a, b) = tokio::io::duplex(64 * 1024);
@@ -968,8 +1100,15 @@ mod tests {
                 session_id: "s".repeat(crate::MAX_SESSION_ID_BYTES),
                 token: "t".repeat(MAX_SESSION_AUTH_TOKEN_BYTES),
             }),
-            helm: None,
-            helm_owner_refusal: None,
+            helm: Some(crate::HelmHello {
+                expected_host_identity: Some("h".repeat(MAX_HOST_IDENTITY_BYTES)),
+                take_over: Some("o".repeat(MAX_HOST_IDENTITY_BYTES)),
+                ..ordinary_helm_hello()
+            }),
+            helm_owner_refusal: Some(crate::HelmOwnerRefusal {
+                owner_revision: "r".repeat(MAX_HOST_IDENTITY_BYTES),
+                ..ordinary_helm_owner_refusal()
+            }),
         })
         .await
         .unwrap();

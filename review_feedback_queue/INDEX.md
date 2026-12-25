@@ -2862,10 +2862,6 @@ consequences.
   prints text, the host can't be added or updated, and the error neither names that likely cause nor says what to do; it
   can even call the operating system unsupported (`provisioning/backend.rs`).
 
-- [`hello-helm-field-checks-untested.md`](hello-helm-field-checks-untested.md) — Test gap:
-  `handshake_refuses_over_long_hello_fields` (`farhelm-proto/src/io.rs:723`) always sends `helm: None`, so none of the
-  helm and owner-refusal checks `R-GC02T` cites it for is tested.
-
 - [`agent-open-url-request-unbounded.md`](agent-open-url-request-unbounded.md) — `validate_agent_verb`
   (`service/handlers.rs:3921`) does not bound `OpenUrl`, and `HelmLink::upcall` never checks the frame size, so a
   request near 8 MiB drops the whole host connection.

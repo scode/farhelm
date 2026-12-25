@@ -73586,3 +73586,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `spylutzmlkwn`, bookmark
   `plan/tests-protocol-and-hosts/04-terminal-decoder-limits`,
   [#6436](https://github.com/scode/farhelm/pull/6436/changes).
+
+## hello-helm-field-checks-untested.md
+
+- Outcome: `fix code`
+- Assessment: When Farhelm's parts connect, each refuses a greeting with badly formed or oversized ownership details. No
+  test sends such details, so those refusals could be removed unnoticed. They work today, and nobody using Farhelm would
+  see a difference. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. io.rs `read_hello`
+  checks the helm id, tag, expected host identity, take-over revision, and the refusal's tag and owner revision.
+  `handshake_refuses_over_long_hello_fields` has four cases (build_version, host_identity, auth.session_id, auth.token),
+  always with `helm: None` and `helm_owner_refusal: None`; the accepting test does too. In io.rs the text "invalid helm
+  id" and "invalid helm tag" occurs only in the code. The other uses of `expected_host_identity` found in tests carry
+  valid values. R-GC02T names both tests as its enforcement. Not verified: Tests were not run. Bucket: `other`. `other`
+  is right: only a test is missing.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Add a case per ownership field to the refusing test and one at-the-limit case to the accepting
+  test. About 60 lines, tests included.
+- Execution: Fixed as decided. Change `pnqlvsymowkw`, bookmark
+  `plan/tests-protocol-and-hosts/05-hello-ownership-fields`,
+  [#6437](https://github.com/scode/farhelm/pull/6437/changes).
