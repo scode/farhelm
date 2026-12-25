@@ -5641,25 +5641,6 @@
   tests included.
 - Execution: planned in `plans/queue/tests-host-setup.md`
 
-## offline-uninstall-peer-check-untested.md
-
-- Outcome: `fix code`
-- Assessment: Uninstall must stop if the Tailscale name now points to a different machine. This is tested only while
-  Farhelm is connected; if the check broke for a host whose service has already stopped, files could be removed from the
-  wrong machine. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  tailscale_uninstall_pins_the_confirmed_peer_or_refuses_peer_drift (crates/farhelm-helm/src/provisioning.rs about
-  :8250-8400) has six cases, all with a live connection. The path without one pins the peer separately
-  (provisioning/service.rs about :2558, through pin_uninstall_target at :2355).
-  an_unconnected_host_is_refused_unless_its_unit_file_is_gone (about :8648) does not use Tailscale. R-HMDVC covers 'even
-  when continuing after the supervisor has stopped'. Not verified: The code itself looks correct; no fault was found or
-  injected. Bucket: `other`. Fits `other` as a test gap; the behaviour it guards is destructive.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Add an unconnected case with a changed peer to the existing test. About 55 lines, tests included.
-- Execution: planned in `plans/queue/tests-host-setup.md`
-
 ## remote-update-test-accepts-skipped-install.md
 
 - Outcome: `fix code`

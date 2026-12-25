@@ -2326,10 +2326,6 @@ consequences.
   confirms an earlier Update plan once its sandbox or container is suspended, stopped or being deleted
   (`provisioning.rs:5608`), though `R-C4QBW`, `R-WP8W5` and a cited test's name claim it.
 
-- [`offline-uninstall-peer-check-untested.md`](offline-uninstall-peer-check-untested.md) — Test gap:
-  `tailscale_uninstall_pins_the_confirmed_peer_or_refuses_peer_drift` (`provisioning.rs:8248`) covers only connected
-  hosts, so the peer check of a disconnected retry (`service.rs:2558`) could be lost unnoticed (`R-HMDVC`).
-
 - [`remote-update-test-accepts-skipped-install.md`](remote-update-test-accepts-skipped-install.md) — Test gap: the
   remote leg of `real_provisioning_case` (`provisioning.rs:15612`) treats a Completed run as proof of an update, but
   skipped upload and install steps also end Completed, so an update that changes nothing passes.
