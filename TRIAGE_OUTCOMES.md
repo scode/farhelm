@@ -636,22 +636,6 @@
   About 15 lines, tests included.
 - Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
-## trailing-gui-hand-writes-build-snapshot-json.md
-
-- Outcome: `fix code`
-- Assessment: Nothing is wrong for users today. If the build request's format is changed later, the desktop app's
-  hand-written copy could be missed, and building a missing snapshot from Settings would then be refused. Partly
-  correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced. settings/recipes/build.rs (about :49)
-  sends json!({ "only_missing": true }). The shared type is BuildSnapshot in crates/farhelm-proto/src/recipes.rs:355,
-  which refuses unknown fields. Correction: R-5MTN3 is about the UI channel's envelope, pushes and collections, not this
-  request body, so no rule is broken; R-MV2BV only says where recipe types live. Bucket: `other`. other is right: no
-  visible effect.
-- Decision: One question settled 12 findings: "Should these internal loose ends be tidied, although nothing goes wrong
-  today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
-  For this finding that means `fix code`.
-- Completion criteria: Send the shared type instead of the hand-written object. About 5 lines, tests included.
-- Execution: planned in `plans/queue/recipes-and-containers-settings.md`
-
 ## trailing-enter-sends-fragment-when-default-withdrawn.md
 
 - Outcome: `fix spec+code`
@@ -1555,24 +1539,6 @@
   `fix code`.
 - Completion criteria: Draw Delete and Refresh as busy instead of disabled while the deletion runs, as the sandbox list
   already does, with a test. About 25 lines, tests included.
-- Execution: planned in `plans/queue/recipes-and-containers-settings.md`
-
-## container-recipe-told-to-rebuild-snapshot.md
-
-- Outcome: `fix code`
-- Assessment: You change a sandbox recipe to a base that only works in containers. Settings tells you to rebuild its old
-  snapshot to apply the change, but there is no way to do that, and another line says that base isn't supported.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. settings/recipes.rs, snapshot_status
-  (about :347-364), writes 'Base changed since this snapshot was built; rebuild it to apply the change' and the same for
-  packages without looking at whether the base can be built. The line for an unsupported base (about :421) offers no
-  action. R-8T4SM keeps the old snapshot, and R-1Q83D asks for the warning, not for the instruction. Bucket: `other`.
-  other is right: confusing words only.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Leave out the 'rebuild it' half when the recipe's base can't be built as a snapshot. About 30
-  lines, tests included.
 - Execution: planned in `plans/queue/recipes-and-containers-settings.md`
 
 ## recipe-line-hides-running-preparation.md

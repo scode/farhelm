@@ -24,7 +24,7 @@
 use std::collections::HashSet;
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
-use farhelm_proto::recipes::{BuildView, RecipeView};
+use farhelm_proto::recipes::{BuildSnapshot, BuildView, RecipeView};
 use farhelm_proto::{RecipePlaceView, TensorlakeRecipeDetails};
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -47,11 +47,12 @@ use crate::theme::{self, metrics};
 /// wordless refusal by its method and route: a recipe's name is the user's own, not an internal id, so it is shown.
 ///
 /// `only_missing` marks a build offered while the recipe shows no snapshot, so that it never replaces one (R-327ED).
-/// Without it the request has no body, as Rebuild needs.
+/// Without it the request has no body, as Rebuild needs. A body is therefore never optional once `only_missing` is set:
+/// a request that lost it would be a rebuild.
 fn build_command(name: &str, only_missing: bool) -> Result<Command, PathError> {
     let path = ApiPath::api(&["tensorlake", "recipes", name, "build"])?;
     let shown = format!("POST {}", path.as_str());
-    let body = only_missing.then(|| serde_json::json!({ "only_missing": true }));
+    let body = only_missing.then(|| serde_json::json!(BuildSnapshot { only_missing: true }));
     Ok(Command::new(Work::Save, Method::Post, path, body, shown))
 }
 

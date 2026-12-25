@@ -154,7 +154,8 @@ fn summaries_follow_the_mockup() {
 /// Tensorlake cannot run, and the helm would refuse it. Specified (the old
 /// `container_bases_explain_their_provider_and_offer_no_tensorlake_build`): the summary names the image and its login
 /// account as Podman only and omits even a saved size. A retained snapshot still explains the
-/// base change, but its disk requirement has no bearing on the container.
+/// base change, and changed packages, but its disk requirement has no bearing on the container. Neither warning says to
+/// rebuild the snapshot, since the row offers no way to.
 #[test]
 fn container_bases_explain_their_provider_and_offer_no_tensorlake_build() {
     let mut recipe = view(
@@ -170,7 +171,20 @@ fn container_bases_explain_their_provider_and_offer_no_tensorlake_build() {
         summary(&recipe),
         "Base: container image example.test/team/dev:latest as dev (Podman only) · 0 packages · 0 tunnels"
     );
+    recipe.packages = vec!["jq".into()];
     let status = snapshot_status(&recipe);
+    let warnings: Vec<String> = line_texts(&status)
+        .into_iter()
+        .filter(|(tone, text)| *tone == Tone::Warning && text.contains("changed"))
+        .map(|(_, text)| text)
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            "Base changed since this snapshot was built",
+            "Packages changed since this snapshot was built"
+        ]
+    );
     assert!(
         !line_texts(&status)
             .iter()
@@ -349,9 +363,12 @@ fn base_changes_keep_the_snapshot_and_build_actions() {
         };
         let lines = line_texts(&snapshot_status(&recipe));
         assert!(lines[0].1.starts_with("Snapshot built"), "{lines:?}");
-        assert!(
-            lines[1].0 == Tone::Warning && lines[1].1.starts_with("Base changed"),
-            "{lines:?}"
+        assert_eq!(
+            lines[1],
+            (
+                Tone::Warning,
+                "Base changed since this snapshot was built; rebuild it to apply the change".into()
+            )
         );
         assert_eq!(snapshot_status(&recipe).action, Some(BuildAction::Rebuild));
 
