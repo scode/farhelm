@@ -1707,10 +1707,6 @@ consequences.
   `a_commit_frees_neither_the_channel_nor_the_slot_until_the_transfer_ends` (`attachment_uploads.rs:1911`) opens one
   transfer and never tries a ninth, so freeing the slot at commit would pass.
 
-- [`download-abort-untested.md`](download-abort-untested.md) — Test gap:
-  `paused_download_allows_control_and_abort_allows_a_fresh_read` (`file_downloads.rs:118`) only shows that a second
-  download can start, which works even if the first never stopped.
-
 - [`drift-refusal-after-turn-could-not-run.md`](drift-refusal-after-turn-could-not-run.md) — Maintainer tooling: the
   Codex base probes (`drift/base.rs:347`) and the hooks-off half of `capture_timing_hooks.rs` pass `turned=false`, so a
   refusal after a successful turn is not reported as FAILED.

@@ -58,8 +58,14 @@ async fn stat_and_credit_paced_download_use_the_session_host() {
 }
 
 /// A download parked at its credit boundary must leave the shared connection
-/// free for control requests. Abort cancels that parked read and ends that
-/// read, so the same connection can start another read on a fresh channel.
+/// free for control requests. Abort ends that parked read for good: granted
+/// another window afterwards, it sends neither data nor an end, while
+/// the same connection starts another read on a fresh channel.
+///
+/// The boundary for that silence is the second download's own first window.
+/// All download frames share one queue (R-99B7G), so whatever the cancelled
+/// read still sent would arrive among them; a control reply travels on
+/// another queue and could overtake it.
 #[farhelm_testtrace::test]
 async fn paused_download_allows_control_and_abort_allows_a_fresh_read() {
     let h = harness().await;
@@ -117,15 +123,41 @@ async fn paused_download_allows_control_and_abort_allows_a_fresh_read() {
     ));
     peer.control(&ControlMsg::AbortDownload { channel: 7 })
         .await;
+    // Frames queued before an abort may outlive it (R-7K7FY), but channel 7's
+    // whole window was received above, so none of its frames is left. The
+    // credit below is valid (exactly the bytes received) and would let a read
+    // the abort had missed send the rest of the file.
+    peer.control(&ControlMsg::DownloadAck {
+        channel: 7,
+        received,
+    })
+    .await;
     peer.control(&begin(3, 8)).await;
-    assert!(matches!(
-        peer.next_control(5).await,
-        ControlMsg::DownloadStarted {
-            req_id: 3,
-            channel: 8,
-            ..
+    let mut started = false;
+    let mut second = 0;
+    while second < farhelm_proto::UPLOAD_WINDOW_BYTES {
+        let frame = tokio::time::timeout(Duration::from_secs(5), peer.reader.read_frame())
+            .await
+            .unwrap_or_else(|_| {
+                panic!("the second download stalled (started: {started}, received: {second})")
+            })
+            .unwrap()
+            .unwrap();
+        if frame.kind == FrameKind::Data {
+            assert_eq!(frame.channel, 8, "a cancelled download sent more data");
+            assert!(started, "data arrived before the second download's start");
+            second += frame.body.len() as u64;
+            continue;
         }
-    ));
+        match parse_control(&frame).unwrap() {
+            ControlMsg::DownloadStarted {
+                req_id: 3,
+                channel: 8,
+                ..
+            } => started = true,
+            other => panic!("only the second download may send anything: {other:?}"),
+        }
+    }
     peer.control(&ControlMsg::AbortDownload { channel: 8 })
         .await;
 }
