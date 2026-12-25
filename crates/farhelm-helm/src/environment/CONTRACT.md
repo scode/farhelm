@@ -169,10 +169,11 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   suspension observation instead (detail).
 - R-BN33Z: Suspend, Resume and both Stop and suspend routes answer within 20 seconds of handler start. Suspend and
   Resume reply 504 at that bound and carry on.
-- R-865W8: Tensorlake refusals before anything changes are local and immediate; a container host first checks its
-  container over SSH, inside the bound.
-- R-A4G88: Only the refusal that waiting can clear (another operation holds the host's provisioning lock) carries the
-  `x-farhelm-host-busy` header, the same for every provider.
+- R-865W8: Tensorlake refusals before anything changes are local and immediate, except Resume on a suspending sandbox,
+  which needs one status read (R-WM8R9); a container host first checks its container over SSH, inside the bound.
+- R-A4G88: Only the refusal because another operation holds the host's provisioning lock carries the
+  `x-farhelm-host-busy` header, the same for every provider; Resume on a suspending sandbox does not, although waiting
+  clears it.
 - R-H63QD: A Resume carrying a request tag has its final outcome (ready, or failed with its reason) published on that
   host's entry in the hosts list.
 - R-RPQZ1: Only the latest tagged Resume outcome per host is kept, in the helm's memory; the next tagged Resume of that
@@ -668,10 +669,12 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_answers
 
 ### R-865W8: Refusals before a lifecycle change
 
-Tensorlake's are a busy host, a host that is not an environment, and no account key.
+Tensorlake's local refusals are a busy host, a host that is not an environment, and no account key. Resume on a
+suspending sandbox is refused after one status read, which can meet the reply bound if Tensorlake is slow.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_refusal_releases_the_hold_and_busy_hosts_do_not_mutate,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::resume_is_refused_at_once_while_the_sandbox_is_suspending,
 review
 
 ### R-A4G88: The host-busy header
@@ -682,7 +685,8 @@ Why: a launch waking its host can retry on that refusal and on nothing else.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_refusal_releases_the_hold_and_busy_hosts_do_not_mutate,
-test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_refuses_a_reserved_name_without_sandbox_ownership
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_refuses_a_reserved_name_without_sandbox_ownership,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::resume_is_refused_at_once_while_the_sandbox_is_suspending
 
 ### R-H63QD: Tagged Resume outcomes
 

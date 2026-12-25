@@ -19,6 +19,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   container's row without proof that the container is gone. It was kept out of host removal's own path, which still
   demands that proof, rather than passing it a made-up one. The maintainer approved the wording of the first three;
   source: the `containers-leave-nothing-behind` plan.
+- 2026-12-24 (R-865W8, R-A4G88): the maintainer decided that Resume on a suspending sandbox is refused at once. That
+  takes one status read, and the refusal has no busy header although waiting clears it: a launch retries by itself on
+  that header, which the decision rules out. Source: triage outcome
+  `trailing-tensorlake-resume-on-suspending-stalls-120s.md` (the council decision of 2026-12-23, "refuse at once and say
+  why"), plan `replaced-key-keeps-sandboxes`.
 - 2026-12-24 (R-Q0BDK): the maintainer decided that a proxy password with a special character is hidden too ("Hide
   everything before the @"). Until then the login was looked for only in the URL's host part, so a password containing
   `/`, `?` or `#` was shown. This adds to the 2026-12-19 confirmation and keeps its accepted gap for transformed

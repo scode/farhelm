@@ -20,6 +20,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-24 (R-WM8R9): the maintainer decided that Resume on a suspending sandbox is refused at once. It used to be
+  sent, and could hold the host for the full 120 seconds while the sandbox settled as suspended. Source: triage outcome
+  `trailing-tensorlake-resume-on-suspending-stalls-120s.md` (the council decision of 2026-12-23, "refuse at once and say
+  why"), plan `replaced-key-keeps-sandboxes`.
 - 2026-12-24 (R-1T7K3): the maintainer decided that one failed status check no longer ends the wait for a host's sandbox
   to start, or for an accepted Suspend or Resume to take effect. It used to delete a new session's sandbox, or to report
   a Resume as failed that then succeeded. Source: triage outcomes `one-failed-poll-aborts-sandbox-start.md` and
