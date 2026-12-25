@@ -1670,6 +1670,7 @@ line'
         BaseRoute::Ssh {
             destination: "place.example".into(),
             access: crate::ssh::SshAccessKind::UserConfig,
+            name: crate::access::PlaceName::new("place.example"),
         },
     ];
     for argv in &calls {

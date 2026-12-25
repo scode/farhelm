@@ -952,11 +952,11 @@ impl SystemPlaceCommands {
         })?;
         let evidence =
             check.map(|(c, proof)| c.evidence(&process, ssh, Some(&result), argv, proof));
-        if let BaseRoute::Ssh { destination, .. } = route
+        if let BaseRoute::Ssh { name, .. } = route
             && result.code == Some(255)
             && crate::transport::ssh_session_refused(result.stderr.as_bytes())
         {
-            return Err(session_limit(destination, check.map(|(c, _)| c), evidence));
+            return Err(session_limit(name, check.map(|(c, _)| c), evidence));
         }
         // A child that refused the command before reading stdin can also
         // break the pipe. Let the caller check its proof and mask its stderr.
@@ -975,11 +975,11 @@ impl SystemPlaceCommands {
 /// returning the error. Lifecycle failures go directly to callers that
 /// print the whole chain, so the public message must occur only once.
 fn session_limit(
-    destination: &str,
+    place: &crate::access::PlaceName,
     check: Option<Check>,
     evidence: Option<CommandFailure>,
 ) -> anyhow::Error {
-    let refusal = crate::transport::SessionLimitRefusal::at(destination);
+    let refusal = crate::transport::SessionLimitRefusal::at(place);
     match evidence {
         Some(command) if matches!(check, Some(Check::Probe)) => {
             anyhow::Error::new(command).context(refusal)
@@ -2491,17 +2491,22 @@ mod tests {
         let route = BaseRoute::Ssh {
             destination: "place.example".into(),
             access: crate::ssh::SshAccessKind::UserConfig,
+            name: crate::access::PlaceName::new("place.example"),
         };
-        let commands = FakeCommands {
-            replies: Mutex::new(VecDeque::from([
-                (
-                    "uname".into(),
-                    Err(crate::transport::SessionLimitRefusal::at("place.example").into()),
-                ),
-                ("uname".into(), Err(anyhow::anyhow!("connection timed out"))),
-            ])),
-            seen: Mutex::new(Vec::new()),
-        };
+        let commands =
+            FakeCommands {
+                replies: Mutex::new(VecDeque::from([
+                    (
+                        "uname".into(),
+                        Err(crate::transport::SessionLimitRefusal::at(
+                            &crate::access::PlaceName::new("place.example"),
+                        )
+                        .into()),
+                    ),
+                    ("uname".into(), Err(anyhow::anyhow!("connection timed out"))),
+                ])),
+                seen: Mutex::new(Vec::new()),
+            };
         let limit = probe(&commands, &route)
             .await
             .err()
@@ -2562,6 +2567,7 @@ mod tests {
         let ssh = |access| BaseRoute::Ssh {
             destination: "containers.example".into(),
             access,
+            name: crate::access::PlaceName::new("containers.example"),
         };
         let commands = |control_dir: String| SystemPlaceCommands {
             control_dir: control_dir.into(),
@@ -2854,7 +2860,9 @@ mod tests {
             .await
             .unwrap();
         let commands = scripted_places(&[TEST_PLACE_IDENTITY]);
-        let refusal = crate::transport::SessionLimitRefusal::at("place.example");
+        let refusal = crate::transport::SessionLimitRefusal::at(&crate::access::PlaceName::new(
+            "place.example",
+        ));
         let diagnostic = CommandFailure::new(
             "Checking the container host",
             true,
@@ -2865,7 +2873,7 @@ mod tests {
             &[],
         );
         let start = session_limit(
-            "place.example",
+            &crate::access::PlaceName::new("place.example"),
             Some(Check::Start),
             Some(diagnostic.clone()),
         );
@@ -2874,7 +2882,7 @@ mod tests {
         assert!(detail.contains(&refusal.to_string()));
         assert!(detail.contains("private fallback failure"));
         commands.replies.lock().unwrap().back_mut().unwrap().1 = Err(session_limit(
-            "place.example",
+            &crate::access::PlaceName::new("place.example"),
             Some(Check::Probe),
             Some(diagnostic),
         ));

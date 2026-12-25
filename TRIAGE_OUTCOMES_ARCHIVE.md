@@ -71740,3 +71740,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   ones. The smaller shape changes only the condition at registration. About 50 lines, tests included.
 - Execution: Fixed as decided. Change `vklkwpyy`, bookmark `plan/ssh-sign-in-completes/06-named-host-add`,
   [#6348](https://github.com/scode/farhelm/pull/6348/changes).
+
+## ssh-destination-shown-behind-alias.md
+
+- Outcome: `fix spec+code`
+- Assessment: You give a host an alias so its address does not show around the app. When that host runs another Farhelm
+  version or cannot be reached, the card over its sessions can still show the real address. An agent that acts on such a
+  session can be told it too. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  farhelm-helm/src/manager.rs:7891-7911 (skew_remediation) builds its sentence from the destination and never looks at
+  the alias. phase.rs passes it on verbatim and unavailable.rs makes it the card's main text. sessions.rs:884-905
+  (refusal_text) puts the same sentence and the last connection error into refusals. For containers, ssh_failure_detail
+  (manager.rs:7624-7656) writes the container host's destination itself. SSH's own error lines are passed through as
+  well. The sign-in case is already protected, with a comment citing R-SD8RV (unavailable.rs, evidence closure). Not
+  verified: The path from the refusal to an agent's reply (agent_requests.rs) was taken from the finding. Bucket:
+  `other`. 'other' fits, since no rule treats the address as secret from agents. It would be 'highest' if the maintainer
+  sees the alias as a privacy boundary, so ask that.
+- Decision: One question settled 16 findings: "Should Farhelm close the remaining gaps where something of yours is lost,
+  exposed, left running or left billing?" The maintainer chose "Close them all, and remember which key each sandbox
+  belongs to" on 2026-12-24: “Not found” counts as deleted only under a key that is known to reach the sandbox, build or
+  snapshot. Existing ones are checked once with the saved key. Saving a key that can't see some of them names those and
+  asks first. If the old key is gone for good, you can choose to forget an entry, after a warning that it may still cost
+  money. The size is a rough guess. For this finding that means `fix spec+code`. Rules to change: R-SD8RV.
+- Completion criteria: Name the host by its display name in the version-mismatch sentence and in the container-host
+  sentences. Decide separately whether to accept SSH's own words or to carry a second, address-free text as sign-in
+  does. About 70 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `llpqmkos`, bookmark `plan/ssh-sign-in-completes/07-alias-in-errors`,
+  [#6349](https://github.com/scode/farhelm/pull/6349/changes).

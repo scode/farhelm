@@ -149,6 +149,9 @@ pub(crate) struct HostScript {
     /// itself, as it does browser forwarding; see the module docs. Ignored
     /// without a `peer`: a standalone host always answers them.
     pub(crate) peer_sees_credential_files: bool,
+    /// Fail the sign-in before the dial as SSH does once it has asked the
+    /// user something, with this text as SSH's own output.
+    pub(crate) sign_in_failure: Option<&'static str>,
     /// The TRANSPORT panics when this host is dialed — the stand-in for any
     /// bug that takes an actor's task down, which is what leaves an entry
     /// `retired`. There is no honest smaller stand-in, since a panic is
@@ -169,6 +172,7 @@ impl Default for HostScript {
             sealed: false,
             peer: None,
             peer_sees_credential_files: false,
+            sign_in_failure: None,
             panic_on_dial: false,
         }
     }
@@ -420,6 +424,29 @@ impl ScriptedFleet {
 }
 
 impl HostTransport for ScriptedFleet {
+    fn sign_in<'a>(
+        &'a self,
+        host: &'a HostRow,
+        _deadline: Duration,
+        _startup: bool,
+        _on_question: &'a mut (dyn FnMut(bool) + Send),
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + 'a>> {
+        let printed = self
+            .scripts
+            .lock()
+            .expect("script mutex")
+            .get(&host.id)
+            .and_then(|script| script.sign_in_failure);
+        Box::pin(std::future::ready(match printed {
+            Some(printed) => Err(
+                anyhow::Error::new(crate::ssh_sign_in::SignInNeeded).context(
+                    crate::diagnostic::CommandFailure::reason("SSH sign-in", true, printed),
+                ),
+            ),
+            None => Ok(()),
+        }))
+    }
+
     fn release_shared_connections<'a>(
         &'a self,
         host: &'a HostRow,

@@ -1580,6 +1580,9 @@ retired: R-976QA
   check. Setup and Update of a Tailscale host now stay on the peer checked at confirmation, as Uninstall does, which
   adds to R-MXNY1's exceptions; source: triage outcome `tailscale-setup-reresolves-peer-each-step.md`, planned in
   `ssh-sign-in-completes`.
+- 2026-12-24 (R-SD8RV): the maintainer accepted that SSH's own words, and the names suggested for an ambiguous Tailscale
+  name, can show the address of a host that has an alias, also to agents; source: triage outcome
+  `ssh-destination-shown-behind-alias.md`, planned in `ssh-sign-in-completes`.
 
 ## Host setup and provisioning
 

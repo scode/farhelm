@@ -38,8 +38,9 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   provider binding and place.
 - R-JHRV0: The helm sees exactly the hosts in its registry, session-owned hosts included, which take part in host
   management and aggregation with their rail icons hidden.
-- R-SD8RV: A host's optional alias replaces its destination everywhere except host details; aliases are unique among
-  host display names, and the local host may have one.
+- R-SD8RV: A host's optional alias replaces its destination as the host's name everywhere; the destination still shows
+  in host details, where a rule shows it on purpose, and in what SSH or Tailscale reports (list in detail). Aliases are
+  unique among host display names, and the local host may have one.
 - R-F3FBJ: The add host dialog takes an optional alias beside the destination, and the host is added with it.
 - R-0JSSM: Adding a destination that is already a host entry (exactly as typed) is refused, naming that entry, before
   anything contacts it.
@@ -301,13 +302,27 @@ test:crates/farhelm-helm/src/hosts.rs::session_owned_hosts_stay_listed_with_offl
 
 ### R-SD8RV: Aliases
 
-The host details view keeps the real destination visible.
+The host details view keeps the real destination visible. So do the failed command that Hosts shows and copies
+(R-H3RQE), the rail avatar's hover (R-TNNA4), the expanded rail's rows (R-S9E1X), the header of a host's actions menu,
+the plan shown before setup, Update or Uninstall, the host removal and refusal dialogs (R-E05H7), and the approval card
+for an agent's host edit or removal (R-N4JZD).
+
+Accepted gap: what SSH itself prints can name the address. That covers its sign-in questions and its error text, also on
+the card over a session and in a refusal an agent gets. When a Tailscale name matches several machines, Farhelm's error
+names candidates in the same places, because the user has to pick one. The limits on that text stay: it is bounded and
+escaped (R-SGMFC, R-07RYQ), and text printed after a sign-in question never reaches an agent (R-9AFPY). Farhelm's
+version-mismatch sentence and its sentences about the host a container runs on use the alias. Text from an earlier
+attempt keeps the name the host had then, until the next attempt.
 
 enforced_by:
 test:crates/farhelm-helm/src/hosts.rs::setting_an_alias_renames_the_listing_without_touching_the_destination,
 test:crates/farhelm-helm/src/hosts.rs::aliasing_onto_another_hosts_name_is_a_conflict,
 test:crates/farhelm-helm/src/hosts.rs::the_local_host_accepts_an_alias,
-test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::the_destination_shows_only_behind_an_alias
+test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::the_destination_shows_only_behind_an_alias,
+test:crates/farhelm-helm/src/access.rs::an_alias_names_the_place_but_does_not_change_its_route,
+test:crates/farhelm-helm/src/manager.rs::a_skew_remedy_names_the_side_that_is_behind,
+test:crates/farhelm-helm/src/manager.rs::nested_container_channel_refusal_names_the_place_host,
+test:crates/farhelm-helm/src/agent_requests.rs::a_refusal_about_an_aliased_host_keeps_its_address_and_sign_in_output_back
 
 ### R-F3FBJ: An alias when adding
 
@@ -834,6 +849,7 @@ and a container host's address change (R-S6JK2); post-question SSH error text st
 offered) only, never in logs, persistent state, or agent replies.
 
 enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::a_refusal_about_an_aliased_host_keeps_its_address_and_sign_in_output_back,
 test:crates/farhelm-helm/src/provisioning/tests/new_address.rs::a_failed_sign_in_shows_what_ssh_said_and_logs_none_of_it,
 review
 
