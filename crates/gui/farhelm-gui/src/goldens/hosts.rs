@@ -472,6 +472,7 @@ pub(super) fn hosts_panel_credentials_not_delivered_setup(
             recipe: "rust-dev".into(),
             place: farhelm_proto::Place::TensorlakeAccount,
         },
+        setup_unfinished: false,
         running_state: farhelm_proto::EnvironmentRunningState::Running,
         size: Some(farhelm_proto::recipes::RecipeSize {
             cpus: 2,

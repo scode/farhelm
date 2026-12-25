@@ -50,6 +50,7 @@ fn sandbox(state: HostStateView) -> HostView {
             recipe: "rust-dev".into(),
             place: farhelm_proto::Place::TensorlakeAccount,
         },
+        setup_unfinished: false,
         running_state: crate::hosts::tests::running_state(&view.state),
         size: Some(RecipeSize {
             cpus: 2,
@@ -666,6 +667,58 @@ fn a_sandboxs_rerun_asks_its_creation_question_without_back(cx: &mut TestAppCont
         json!({ "probe_id": "probe-1", "consent": "answered" })
     );
     assert_eq!(work(cx, "4"), Some(Work::Setup));
+}
+
+/// R-RHMWC, R-XJC7V: after a restart the helm retains no run, and the menu has to offer the setup rerun from the host
+/// alone. The probe can still create Farhelm's SSH key, so the menu has to say so here too, with every question skipped.
+///
+/// Specified: the menu of `gpubox`, marked as never set up and with no run, offers Re-run with the key note and no
+/// Update, and choosing Re-run sends the same `tensorlake-host` probe a failed run's rerun sends. A marked container's
+/// menu offers neither. The inline Update needs no check here: it is drawn only for hosts that were connected to, which
+/// an unfinished one never is.
+#[gpui::test]
+fn an_unfinished_sandbox_is_set_up_again_without_a_retained_run(cx: &mut TestAppContext) {
+    let unfinished = |mut view: HostView| {
+        view.state = HostStateView::Unreachable {
+            cause: "transport_failure".into(),
+            last_error: "run setup again to continue".into(),
+        };
+        view.environment
+            .as_mut()
+            .expect("an environment host")
+            .setup_unfinished = true;
+        view
+    };
+    let mut crate_1 = container();
+    crate_1.environment = sandbox(connected()).environment;
+    let listed = [unfinished(sandbox(connected())), unfinished(crate_1)];
+    let (mut helm, _, cx) = open_panel_in_column(cx, vec![hosts(&listed), skip_everything(true)]);
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    settle(cx);
+    assert!(skips_both(cx), "the premise: questions are skipped");
+    let listed_ids = |cx: &mut VisualTestContext| {
+        frame(cx)
+            .into_iter()
+            .filter_map(|node| node.element_id.map(|id| id.to_string()))
+            .filter(|id| id.starts_with("host-menu-"))
+            .collect::<Vec<_>>()
+    };
+    for (machine, toggle, rerun) in [
+        ("container", "host-menu-toggle-5", false),
+        ("sandbox", "host-menu-toggle-4", true),
+    ] {
+        click(cx, toggle);
+        let offered = listed_ids(cx);
+        let offers = |item: &str| offered.iter().any(|id| id == item);
+        assert!(
+            offers("host-menu-settings"),
+            "the {machine}'s menu is open: {offered:?}"
+        );
+        assert_eq!(offers("host-menu-rerun"), rerun, "{machine}: {offered:?}");
+        assert!(!offers("host-menu-update"), "{machine}: {offered:?}");
+        keys(cx, "escape");
+    }
+    rerun_probe(cx, &mut helm, true);
 }
 
 /// A session host can need setup recovery even when no sessions are listed. Its recorded ownership

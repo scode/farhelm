@@ -971,7 +971,7 @@ fn rerun_waits_for_its_changed_operation_to_be_shown(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(1600.), px(1000.)));
     click(cx, "host-menu-toggle-2");
     test_support::show_next_frame(cx);
-    assert!(painted(&frame(cx)).contains("Try the failed setup again"));
+    assert!(painted(&frame(cx)).contains("Run this host's setup again"));
     let position = center(cx, "host-menu-rerun");
     let update = progress(&[run(2, ProvisioningOperation::Update, RunStatus::Failed)]);
     let changes = decode_changes(CollectionChanges {

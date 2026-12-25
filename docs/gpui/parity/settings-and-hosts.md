@@ -1997,12 +1997,12 @@ Where the port does not match the old app, and why. Each stays until the work na
   or Delete container,** with the local host's Update greyed with its reason, or, in the installed desktop app, live as
   the app's check for a newer release ("Check for a newer Farhelm and install it"), whose progress and outcome show
   beside the version readout, as in the old app. Re-run is drawn for a failed Update, and for a failed setup on an SSH
-  host or a Tensorlake sandbox (`HostKind::setup_rerun`; a sandbox's rerun asks its creation question, see
-  `tests/tensorlake-hosts.spec.ts` above); a container has none, since its setup belongs to its environment's launch, as
-  the old app told the user. Remove: see "Remove host" below; Uninstall: see "Uninstall" below; Retry and Adopt: see
-  "Retry and Adopt" above. The toggle keeps the old hover help. The live Update's hover help is new ("Update: install
-  this helm's Farhelm version on this host", and the desktop app's local check's "Update: check for a newer Farhelm
-  release and install it"): the old menu items had none, and every menu item here has one.
+  host or a Tensorlake sandbox, or a sandbox's setup that never finished (`HostKind::setup_rerun`; a sandbox's rerun
+  asks its creation question, see `tests/tensorlake-hosts.spec.ts` above); a container has none, since its setup belongs
+  to its environment's launch, as the old app told the user. Remove: see "Remove host" below; Uninstall: see "Uninstall"
+  below; Retry and Adopt: see "Retry and Adopt" above. The toggle keeps the old hover help. The live Update's hover help
+  is new ("Update: install this helm's Farhelm version on this host", and the desktop app's local check's "Update: check
+  for a newer Farhelm release and install it"): the old menu items had none, and every menu item here has one.
 - **One save per host at a time, and nothing goes unavailable while one runs.** Every setting saves under the host's one
   operation key, so a click on another setting of the same host while a save is in flight sends nothing (the switch or
   choice goes on showing what it showed) and "Not saved: another operation was in progress. Try again." shows where that

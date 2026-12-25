@@ -56,8 +56,8 @@ credentials in the environments-credentials part.
 - R-H69T6: Podman claims that still hold containers, images or helpers stay in place for cleanup.
 - R-S6JK2: A container host cannot be removed or retargeted while environment rows or recipe images or helpers reference
   it; the refusal names what to clean up.
-- R-45WQF: A container's session-owned host appears in Hosts, update eligibility and the attention area, but has no rail
-  icon and is no launch, template or agent destination.
+- R-45WQF: A container's session-owned host appears in Hosts, update eligibility (once its launch has recorded the
+  installation) and the attention area, but has no rail icon and is no launch, template or agent destination.
 - R-A4AXM: If an SSH alias changes outside Farhelm, cleanup of a container with a recorded machine and account still
   requires that identity.
 
@@ -352,9 +352,12 @@ test:crates/farhelm-helm/src/environment/podman/tests.rs::recipe_artifacts_keep_
 
 Host views keep the session-owned row in Hosts, update tracking and the ordinary attention area. Only the permanent rail
 icons and the ordinary launch, template and agent host choices leave it out. Hosts and attention name the row as in
-R-3YMM2.
+R-3YMM2. Hosts never offers a setup rerun for a container, and offers no Update until its launch has recorded where
+Farhelm is installed in it.
 
-enforced_by: review
+enforced_by: test:crates/gui/farhelm-gui/src/hosts/offers/tests.rs::an_unfinished_setup_is_offered_again_without_a_run,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::an_unfinished_sandbox_is_set_up_again_without_a_retained_run,
+review
 
 ### R-A4AXM: A changed SSH alias
 

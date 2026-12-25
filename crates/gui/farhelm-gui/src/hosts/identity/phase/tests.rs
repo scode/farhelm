@@ -574,6 +574,7 @@ fn sandbox(tunnels: Option<TunnelView>) -> farhelm_proto::ui_channel::HostView {
             recipe: "rust-dev".into(),
             place: farhelm_proto::Place::TensorlakeAccount,
         },
+        setup_unfinished: false,
         running_state: farhelm_proto::EnvironmentRunningState::Running,
         size: Some(RecipeSize {
             cpus: 2,
@@ -686,6 +687,7 @@ fn a_machines_details_name_it_and_its_forwards() {
             place: farhelm_proto::Place::PodmanHost(2),
         },
         tunnels: None,
+        setup_unfinished: false,
         running_state: farhelm_proto::EnvironmentRunningState::Running,
         size: None,
     });

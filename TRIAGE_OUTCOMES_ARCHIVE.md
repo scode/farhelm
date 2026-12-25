@@ -67900,3 +67900,33 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `xnwnvyzz`, bookmark
   `plan/sandbox-setup-recovers/01-setup-says-what-happened`,
   [#6190](https://github.com/scode/farhelm/pull/6190/changes).
+
+## failed-sandbox-setup-stranded-by-restart.md
+
+- Outcome: `fix code`
+- Assessment: Setting up a new Tensorlake sandbox fails, and Farhelm keeps it in the list so that you can run setup
+  again. If you quit and reopen the app first, the menu no longer offers that. Its error and its Update both tell you to
+  "run setup again", so all you can do is delete the sandbox and pay for a new one. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. hosts/offers.rs:293-299 and 590-598 offer Re-run only from a
+  retained failed run, and runs live only in the helm's memory. farhelm-helm/src/manager.rs:5915-5927 fails every
+  connection while the install locations are missing, with environment/mod.rs:368 ("… run setup again to continue").
+  provisioning/service.rs:1961 with require_environment_installed (4425-4440) refuses Update with the same words, while
+  offers() still offers it. tensorlake-host is sent only by that Re-run (hosts/add/tensorlake.rs:116,
+  hosts/setup.rs:733). R-RHMWC says "Failed sandbox setup keeps host and sandbox listed for rerun" with no limit to one
+  run of the app. 6e5b37ca5 (#6083) changed the launcher's sandbox entry, not this. The SSH half is milder: Update does
+  a full install there, but Add host's words ("To set it up again, open its menu in Hosts", hosts/add.rs:478) do not
+  match the menu. Not verified: Read from source, not run. The restart half of the helm's acceptance of a new setup
+  request was taken from the finding and its cited test name. Bucket: `high`. `high` is right: a dead end with messages
+  naming a control that is gone. No sessions exist yet, so nothing is lost beyond billed preparation.
+- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
+  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
+  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
+  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
+  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
+  part. For this finding that means `fix code`.
+- Completion criteria: Have the helm mark a host whose first setup never finished (it already knows from the missing
+  install locations) and offer Re-run from that mark, in place of Update. Optionally say "Update" in Add host's sentence
+  for an SSH host. About 120 lines, tests included.
+- Execution: Fixed as decided. Change `tvmsqswx`, bookmark
+  `plan/sandbox-setup-recovers/02-rerun-unfinished-setup`,
+  [#6194](https://github.com/scode/farhelm/pull/6194/changes).

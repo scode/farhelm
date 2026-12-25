@@ -870,10 +870,10 @@ fn remove_starts_during_host_setup_sign_in_and_defers_ready_replay(cx: &mut Test
 /// R-0JSSM: "an existing entry is set up again from its own row", and the old app's rerun probed "the
 /// registered destination" before asking again; the drive of the first Add host port found no way to try a failed setup
 /// again. The question names the host as its row does, and confirming hands the helm its one-use plan under the host's
-/// own key. Specified: the menu of a host whose setup failed starts on Retry and offers Re-run ("Try the failed setup
-/// again"); choosing it closes the menu and sends `POST /api/hosts/probe` for `dev@build-box` with the recorded install
-/// paths (none) and no new entry, under the host's key, while the row reads "Setting up…"; the plan opens "Set up host
-/// · build-box" with focus on Cancel; Set up sends `POST /api/hosts/provision` for `p-1` under the host's key, focus
+/// own key. Specified: the menu of a host whose setup failed starts on Retry and offers Re-run ("Run this host's
+/// setup again"); choosing it closes the menu and sends `POST /api/hosts/probe` for `dev@build-box` with the recorded
+/// install paths (none) and no new entry, under the host's key, while the row reads "Setting up…"; the plan opens "Set up
+/// host · build-box" with focus on Cancel; Set up sends `POST /api/hosts/provision` for `p-1` under the host's key, focus
 /// returns to the row's toggle, and a refusal of it shows under the row with nothing opened.
 /// The preference in the Re-run frame can require a question even if skipping is enabled while the probe is out.
 #[gpui::test]
@@ -884,7 +884,7 @@ fn re_run_probes_the_registered_destination_and_sets_up_under_the_hosts_key(
     click(cx, "host-menu-toggle-2");
     assert_eq!(focused_id(cx).as_deref(), Some("host-menu-retry"));
     assert_eq!(label(cx, "host-menu-rerun").as_deref(), Some("Re-run"));
-    assert!(painted(cx).contains("Try the failed setup again"));
+    assert!(painted(cx).contains("Run this host's setup again"));
     click(cx, "host-menu-rerun");
     assert!(!any_open(cx), "the menu closed");
     let (probe, body) = one_probe(&mut helm);

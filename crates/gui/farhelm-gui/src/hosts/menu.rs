@@ -255,9 +255,9 @@ pub(super) fn current(host: i64, cx: &App) -> Option<(HostView, Offers)> {
     Some((view, offered))
 }
 
-/// The Re-run the menu draws for `view`, and whether it can be chosen: the rerun of a failed setup on a kind whose
-/// setup the rerun can run again ([`HostKind::setup_rerun`]), or of a failed Update, greyed where the panel cannot
-/// update the host. `None` when it draws none.
+/// The Re-run the menu draws for `view`, and whether it can be chosen: the rerun of a failed or unfinished setup on a
+/// kind whose setup the rerun can run again ([`HostKind::setup_rerun`]), or of a failed Update, greyed where the panel
+/// cannot update the host. `None` when it draws none.
 fn rerun(view: &HostView, offered: &Offers) -> Option<(Rerun, bool)> {
     offered.rerun.filter(|(rerun, _)| match rerun {
         Rerun::Setup => HostKind::of(view).setup_rerun().is_some(),
@@ -446,7 +446,7 @@ impl Render for HostMenu {
                 .rerun_frame
                 .capture((view.clone(), which, asks), enabled, window);
             let help = match which {
-                Rerun::Setup => "Re-run: try this host's failed setup again",
+                Rerun::Setup => "Try setting up this host again",
                 Rerun::Update => "Re-run: try this host's failed update again",
             };
             let item = MenuItem::new(

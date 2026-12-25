@@ -314,6 +314,9 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
                     // The actor requires both paths before it checks status, so
                     // even an unanswered check leaves evidence of setup. These
                     // paths confer no authority to delete a resource.
+                    // `setup_unfinished` below has to match the condition on
+                    // which the actor refuses to dial and provisioning refuses
+                    // Update, or Hosts would offer what the helm then refuses.
                     let installed = row.remote_farhelm.is_some() && row.remote_state_dir.is_some();
                     let target = handle.launch_target();
                     let place_name = target
@@ -336,6 +339,7 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
                         } else {
                             None
                         },
+                        setup_unfinished: !installed,
                     })
                 }),
                 // Only a host that can hold containers has a check to show, and

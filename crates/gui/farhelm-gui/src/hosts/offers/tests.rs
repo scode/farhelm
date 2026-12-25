@@ -258,6 +258,115 @@ fn a_machine_being_deleted_is_not_offered_update_or_rerun() {
     );
 }
 
+/// R-RHMWC: a sandbox whose setup never finished has no other way on than running setup again, and after a restart no
+/// failed run is left to offer it from. Update could only be refused, so it must not stand there as the remedy.
+/// Specified: a marked sandbox offers the setup rerun and no Update, with no run and with its failed setup still
+/// listed. The rerun is withheld while a run is going on, while a request is out, while the sandbox is suspended or
+/// changing state, and once it is being deleted or its deletion failed; Update stays withheld in all of them. A marked
+/// container offers no Update either, and its kind has no setup to run again, so the menu drops its rerun.
+#[test]
+fn an_unfinished_setup_is_offered_again_without_a_run() {
+    let marked = |kind: &str, state: HostStateView| {
+        let mut view = crate::hosts::tests::made_from(5, "box", "rust-dev", false);
+        view.kind = kind.to_owned();
+        view.state = state;
+        view.environment
+            .as_mut()
+            .expect("the fixture is an environment host")
+            .setup_unfinished = true;
+        view
+    };
+    let down = || HostStateView::Unreachable {
+        cause: "transport_failure".into(),
+        last_error: "run setup again to continue".into(),
+    };
+    let setup = Some((Rerun::Setup, true));
+    let failed = run(5, ProvisioningOperation::Add, RunStatus::Failed);
+    let running = run(5, ProvisioningOperation::Add, RunStatus::Running);
+    let sandbox = marked("tensorlake", down());
+    let mut finished = sandbox.clone();
+    finished.environment.as_mut().unwrap().setup_unfinished = false;
+    let control = offers(&finished, None, false);
+    assert_eq!(
+        (control.rerun, control.update),
+        (None, Some(Update::Available)),
+        "the premise: only the mark changes what this host offers"
+    );
+    for (case, view, progress, in_flight, rerun) in [
+        ("no run", sandbox.clone(), None, false, setup),
+        (
+            "its run failed",
+            sandbox.clone(),
+            Some(&failed),
+            false,
+            setup,
+        ),
+        (
+            "a run goes on",
+            sandbox.clone(),
+            Some(&running),
+            false,
+            None,
+        ),
+        ("a request is out", sandbox, None, true, None),
+        (
+            "suspended",
+            marked(
+                "tensorlake",
+                HostStateView::Suspended {
+                    observed_at: 0,
+                    suspended_by_farhelm_at: None,
+                    suspend_cause: farhelm_proto::SuspendCause::Unknown,
+                    resume_failed: None,
+                },
+            ),
+            None,
+            false,
+            None,
+        ),
+        (
+            "resuming",
+            marked(
+                "tensorlake",
+                HostStateView::EnvironmentChanging {
+                    starting: false,
+                    direction: LifecycleDirection::Resuming,
+                    requested_at: Some(0),
+                    observed_at: None,
+                },
+            ),
+            None,
+            false,
+            None,
+        ),
+        (
+            "being deleted",
+            marked("tensorlake", HostStateView::Deleting { failure: None }),
+            None,
+            false,
+            None,
+        ),
+        (
+            "its deletion failed",
+            marked(
+                "tensorlake",
+                HostStateView::Deleting {
+                    failure: Some("refused".to_owned()),
+                },
+            ),
+            None,
+            false,
+            None,
+        ),
+    ] {
+        let offered = offers(&view, progress, in_flight);
+        assert_eq!((offered.rerun, offered.update), (rerun, None), "{case}");
+    }
+    let container = marked("podman", down());
+    assert_eq!(offers(&container, None, false).update, None);
+    assert_eq!(HostKind::of(&container).setup_rerun(), None);
+}
+
 /// Why this matters: a host takes one request at a time, and while one is out (an Update's plan, a setup probe, a save
 /// of its settings) a second action on it would be refused or would act on a host about to change. This is the half
 /// of the old `only_confirmation_preparation_and_pending_plans_exclude_other_settings` that survives the port: work in
@@ -318,7 +427,7 @@ fn a_running_run_holds_the_host_until_it_ends() {
 
 /// Why this matters: a failed run is continued from the menu, and its item has to say which run it repeats; an
 /// uninstall that failed part way is continued by choosing Uninstall again, never by a rerun. Specified: a failed setup
-/// is offered as [`Rerun::Setup`] ("Try the failed setup again"), a failed Update as [`Rerun::Update`] ("Try the failed
+/// is offered as [`Rerun::Setup`] ("Run this host's setup again"), a failed Update as [`Rerun::Update`] ("Try the failed
 /// update again"), a failed uninstall as no rerun but with Uninstall available to continue it; the failed run leaves
 /// Update available.
 #[test]
@@ -327,7 +436,7 @@ fn a_failed_run_is_offered_again_as_what_it_was() {
     let rerun = |operation| offers(&ssh, Some(&run(2, operation, RunStatus::Failed)), false);
     let setup = rerun(ProvisioningOperation::Add);
     assert_eq!(setup.rerun, Some((Rerun::Setup, true)));
-    assert_eq!(Rerun::Setup.description(), "Try the failed setup again");
+    assert_eq!(Rerun::Setup.description(), "Run this host's setup again");
     assert_eq!(setup.update, Some(Update::Available));
     assert_eq!(
         rerun(ProvisioningOperation::Update).rerun,

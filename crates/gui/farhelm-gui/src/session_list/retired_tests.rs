@@ -64,6 +64,7 @@ pub(crate) fn container_registry() -> CollectionState {
             place: Place::PodmanHost(1),
         },
         tunnels: None,
+        setup_unfinished: false,
         running_state: farhelm_proto::EnvironmentRunningState::Running,
         size: None,
     });

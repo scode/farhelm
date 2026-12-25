@@ -514,10 +514,6 @@ consequences.
   Update, Re-run, Uninstall, Remove, Retry, Adopt and Take over chosen from a sidebar host do nothing, with the reason
   only in the closed Hosts panel (`hosts/remedies.rs:225`; borderline `high`/`other`).
 
-- [`failed-sandbox-setup-stranded-by-restart.md`](failed-sandbox-setup-stranded-by-restart.md) — Quitting the app loses
-  Re-run for a sandbox whose first setup failed (`hosts/offers.rs:590`); its errors still say 'run setup again', and
-  deleting it is the only way out (`R-RHMWC`; borderline `high`/`other`).
-
 - [`mac-saved-key-not-noticed-in-add-host.md`](mac-saved-key-not-noticed-in-add-host.md) — On macOS, saving a Tensorlake
   key through Add host's Open Settings button leaves the form saying none is saved, because it rereads only when focus
   returns to the button (`hosts/add/tensorlake.rs:233`).
