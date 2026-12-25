@@ -922,6 +922,12 @@ fault_hooks! {
     /// what the create started survives for the kept session's Delete to
     /// find. `None` in production.
     create_rollback_sweep_fault: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
+    /// Called once the rollback of a failed create or Restart has read the
+    /// child of its new terminal host (`Supervisor::end_host_tagged_for`);
+    /// an error replaces what it read. The error stands for a child that
+    /// runs and that the process table will not show, which no real process
+    /// of a test can be made to do. `None` in production.
+    failed_start_child_fault: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
     /// See [`TabCloseSweepFault`]. `None` in production.
     tab_close_sweep_fault: TabCloseSweepFault,
     /// See [`HostRestartFault`]. `None` in production.
@@ -4256,10 +4262,18 @@ enum FailedStart {
     /// nothing of the start is left (no host remains), which is the one case
     /// the create may roll back from; otherwise it says what may be left, as
     /// the context the retained launching record's error carries.
+    ///
+    /// `child` is the agent process the rollback roots its sweep at: a new
+    /// terminal host's child, read just before that host was ended, or why
+    /// it could not be read, which leaves the cleanup unconfirmed (R-KQHJK,
+    /// R-TMNM3). `Ok(None)` when no terminal host answered for a running
+    /// one, and always for a directly integrated agent, whose failed start
+    /// reads none.
     Terminal {
         artifacts: LaunchArtifacts,
         error: anyhow::Error,
         left: Option<String>,
+        child: Result<Option<crate::hosts::ProcessRoot>, String>,
     },
 }
 
@@ -4858,8 +4872,9 @@ pub(crate) struct RunCells {
     /// The agent process of a create that failed and could not confirm its
     /// cleanup, pinned while its host still ran (R-KQHJK). Only
     /// the session such a create keeps has one
-    /// ([`Supervisor::retain_unconfirmed_create`]); its entry holds no
-    /// terminal and no runtime to ask.
+    /// ([`Supervisor::retain_unconfirmed_create`], or
+    /// [`Supervisor::publish_retained_launch`] where the host may remain
+    /// too); its entry holds no terminal and no runtime to ask.
     ///
     /// It is where the next Stop, Restart or Delete starts its sweep, and
     /// nothing else: it makes nothing look running or attachable. On a
@@ -11654,6 +11669,9 @@ impl Supervisor {
     /// that it is unsafe to discard its record) and `Error` for the
     /// retained-create-refusal arms (R1.2), where no host of the launch is
     /// left and the row is the retained refusal's visible evidence.
+    /// `leftover_child` is the launch's agent process where the failed path
+    /// read it and could not confirm that it ended
+    /// ([`RunCells::leftover_child`]).
     #[allow(clippy::too_many_arguments)]
     async fn publish_retained_launch(
         &self,
@@ -11664,6 +11682,7 @@ impl Supervisor {
         outcome: LastOutcome,
         generation: i64,
         scope: Option<String>,
+        leftover_child: Option<crate::hosts::ProcessRoot>,
     ) {
         // This failed create cannot confirm its launch, so both memory and
         // reload keep its hook diagnostic unarmed. Clearing only memory would
@@ -11698,7 +11717,7 @@ impl Supervisor {
                 direct: None,
                 run: RunCells {
                     failed_before_host: false,
-                    leftover_child: None,
+                    leftover_child,
                     later_launch_unread: false,
                     launch_boot_ended: false,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -12599,6 +12618,7 @@ impl Supervisor {
                 LastOutcome::Launching,
                 generation,
                 launch_scope.clone(),
+                None,
             )
             .await;
             return Err(anyhow::anyhow!(
@@ -12707,25 +12727,28 @@ impl Supervisor {
                     // it ready, or this supervisor cannot use it, and a
                     // failed create leaves nothing running. Only a host that
                     // cannot be confirmed ended keeps the row.
-                    let left = match left {
-                        HostLeft::Nothing => None,
+                    let (left, child) = match left {
+                        HostLeft::Nothing => (None, Ok(None)),
                         HostLeft::MayRemain { socket } => {
-                            match self.end_launch_host(None, &socket, &id).await {
-                                Ok(()) => None,
-                                Err(why) => Some(format!(
+                            let host_launch::EndedStart { ended, child } =
+                                self.end_host_tagged_for(&socket, &id).await;
+                            let left = ended.err().map(|why| {
+                                format!(
                                     "a terminal host may still be running at {} ({why}), so \
-                             session {id} is kept as a launching record rather than \
-                             deleted; delete it to end the host and reap the agent's \
-                             processes",
+                                     session {id} is kept as a launching record rather than \
+                                     deleted; delete it to end the host and reap the agent's \
+                                     processes",
                                     socket.display()
-                                )),
-                            }
+                                )
+                            });
+                            (left, child)
                         }
                     };
                     Err(FailedStart::Terminal {
                         artifacts,
                         error,
                         left,
+                        child,
                     })
                 }
             }
@@ -12782,8 +12805,11 @@ impl Supervisor {
                 artifacts,
                 error,
                 left,
+                child,
             }) => {
                 let mut error = error;
+                // What the kept session of an unconfirmed sweep remembers.
+                let pinned = child.as_ref().ok().copied().flatten();
                 match left {
                     None => {
                         // Reaped BEFORE the row is discarded, and this is
@@ -12796,10 +12822,11 @@ impl Supervisor {
                         // and daemonize something leaves exactly this
                         // shape — so the reap confirms its scope, keeping
                         // the portable sweep when containment is uncertain.
-                        // No runtime ever adopted this host, so there is no
-                        // child to root the sweep at.
+                        // No runtime ever adopted this host, so the only
+                        // child to root the sweep at is the one its end
+                        // pinned, if the host still answered then.
                         if let Err(sweep) = self
-                            .sweep_failed_create(&id, launch_scope.clone(), Ok(None))
+                            .sweep_failed_create(&id, launch_scope.clone(), child)
                             .await
                         {
                             // The host is known to be gone, so this is not a
@@ -12835,7 +12862,7 @@ impl Supervisor {
                                     retained_snapshot
                                         .as_ref()
                                         .expect("every create snapshots its durable insert"),
-                                    None,
+                                    pinned,
                                 )
                                 .await);
                         }
@@ -12878,6 +12905,21 @@ impl Supervisor {
                     // `abandon_launching_record` is what leaves it pending
                     // (see `launch_session`'s docs).
                     Some(kept) => {
+                        // The host may still run, but an agent it named can
+                        // be ended now. Without a scope its root is the one
+                        // sure way to it once the host is gone, so the
+                        // session remembers it if it could not be ended.
+                        let mut leftover = None;
+                        if pinned.is_some()
+                            && let Err(sweep) = self
+                                .sweep_failed_create(&id, launch_scope.clone(), child)
+                                .await
+                        {
+                            leftover = pinned;
+                            error = error.context(format!(
+                                "could not clean up the failed launch's process tree ({sweep:#})"
+                            ));
+                        }
                         error = error.context(kept);
                         self.publish_retained_launch(
                             &info,
@@ -12887,6 +12929,7 @@ impl Supervisor {
                             LastOutcome::Launching,
                             generation,
                             launch_scope.clone(),
+                            leftover,
                         )
                         .await;
                     }
@@ -13121,6 +13164,7 @@ impl Supervisor {
                     LastOutcome::Launching,
                     generation,
                     launch_scope.clone(),
+                    None,
                 )
                 .await;
             }
@@ -16806,6 +16850,7 @@ impl Supervisor {
                     LastOutcome::Launching,
                     generation,
                     scope,
+                    None,
                 )
                 .await;
                 let removal = format!(
@@ -16914,6 +16959,9 @@ impl Supervisor {
     ///
     /// The host itself is the caller's to end
     /// ([`Self::unwind_unpublished_launch`]).
+    ///
+    /// The sweep is [`Self::sweep_failed_start`], which a failed Restart of a
+    /// terminal agent shares; this adds the create's fault seam.
     async fn sweep_failed_create(
         &self,
         session_id: &str,
@@ -16923,6 +16971,18 @@ impl Supervisor {
         if let Some(fault) = self.seams.faults.create_rollback_sweep_fault() {
             fault().map_err(anyhow::Error::msg)?;
         }
+        self.sweep_failed_start(session_id, scope, child).await
+    }
+
+    /// End the processes of a start that did not become a session's run: a
+    /// create's or a terminal Restart's. [`Self::sweep_failed_create`] says
+    /// what the arguments and an `Err` mean.
+    async fn sweep_failed_start(
+        &self,
+        session_id: &str,
+        scope: Option<String>,
+        child: Result<Option<crate::hosts::ProcessRoot>, String>,
+    ) -> anyhow::Result<()> {
         let mut units = ScopeUnits::recorded(scope);
         let rechecked = child.and_then(|child| match child {
             Some(child) => child.recheck(),

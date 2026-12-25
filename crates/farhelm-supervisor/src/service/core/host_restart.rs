@@ -111,8 +111,7 @@ use crate::hosts::HostTerminal;
 use crate::launch::LaunchArtifacts;
 use crate::service::launch_artifacts::retire_superseded_profiles;
 use crate::service::sweep::{
-    ScopeUnits, SweepTarget, reap_process_tree, reap_process_tree_with_podman_deadline,
-    reap_recorded_scope,
+    ScopeUnits, SweepTarget, reap_process_tree_with_podman_deadline, reap_recorded_scope,
 };
 use crate::store::{LastOutcome, Transition};
 
@@ -769,7 +768,7 @@ impl Supervisor {
     /// tell ([`HostLeft`]).
     ///
     /// A start that left nothing, or a host it may have left that is then
-    /// confirmed ended ([`Supervisor::end_launch_host`], by the protocol
+    /// confirmed ended ([`Supervisor::end_host_tagged_for`], by the protocol
     /// or the verified signal, never a host another tag names), has its
     /// process tree reaped and its unconsumed artifacts removed
     /// (`scope` is the failed launch's own unit, which the scope wrapper
@@ -778,6 +777,14 @@ impl Supervisor {
     /// reap that cannot be confirmed, keeps the launching record and the
     /// launch record, ambiguous: an agent may run under the new
     /// generation.
+    ///
+    /// The reap starts from the new host's child when that host still
+    /// answered for it. A child read before a host whose end is then not
+    /// confirmed is swept too, since nothing else remembers it (R-XJFA6),
+    /// but the failure stays ambiguous and any scope cleanup stays owed
+    /// (R-9A5TQ). Without a child to start from, such a host gets no sweep:
+    /// an empty scope proves nothing while the launcher may still start
+    /// something.
     async fn unwind_failed_host_relaunch(
         &self,
         id: &str,
@@ -794,8 +801,11 @@ impl Supervisor {
             scope_cleanup_unconfirmed: scope.is_some(),
             ..RelaunchFailure::ambiguous(error)
         };
+        let mut child = Ok(None);
         if let HostLeft::MayRemain { socket } = left {
-            let ended = match self.end_launch_host(None, &socket, id).await {
+            let end = self.end_host_tagged_for(&socket, id).await;
+            child = end.child;
+            let ended = match end.ended {
                 Ok(()) => {
                     // Shutdown can confirm one process ended while a second stage
                     // that has yet to bind can still start. Fence the record before
@@ -805,6 +815,16 @@ impl Supervisor {
                 Err(error) => Err(anyhow::Error::msg(error)),
             };
             if let Err(why) = ended {
+                let mut error = error;
+                if matches!(child, Ok(Some(_)))
+                    && let Err(sweep) = self
+                        .sweep_failed_start(id, scope.map(str::to_string), child)
+                        .await
+                {
+                    error = error.context(format!(
+                        "the failed launch's process tree could not be swept ({sweep:#})"
+                    ));
+                }
                 return unresolved_scope(error.context(format!(
                     "a terminal host may still be running at {} ({why:#}), so the launch is kept as a \
                      launching record rather than unwound",
@@ -816,17 +836,14 @@ impl Supervisor {
             .remove_unconsumed_relaunch_fail_closed(error)
             .await;
         // The start's child may have run for a moment (a host that ended
-        // before it could be adopted). Reap through its confirmed scope
-        // when sufficient, otherwise through the portable sweep; ending
-        // the host alone does not establish that its descendants are gone.
-        if let Err(sweep) = reap_process_tree(
-            &self.seams.scopes,
-            ScopeUnits::recorded(scope.map(str::to_string)),
-            None,
-            id,
-            &SweepTarget::AgentOnly,
-        )
-        .await
+        // before it could be adopted), or may still run (one that was
+        // reported ready and could not be adopted). Reap through its
+        // confirmed scope when sufficient, otherwise through the portable
+        // sweep; ending the host alone does not establish that its child or
+        // its descendants are gone.
+        if let Err(sweep) = self
+            .sweep_failed_start(id, scope.map(str::to_string), child)
+            .await
         {
             return unresolved_scope(error.context(format!(
                 "and the failed launch's process tree could not be swept ({sweep:#})"
@@ -865,16 +882,15 @@ impl Supervisor {
         artifacts: &LaunchArtifacts,
     ) -> RelaunchFailure {
         let mut teardown = Vec::new();
-        // The tree first: ending a host hangs up its child and nothing
-        // beyond it.
-        let swept = reap_process_tree(
-            &self.seams.scopes,
-            ScopeUnits::recorded(scope.map(str::to_string)),
-            None,
-            id,
-            &SweepTarget::AgentOnly,
-        )
-        .await;
+        // The tree first, from the child the new host's adoption pinned:
+        // ending a host hangs up its child and nothing beyond it.
+        let swept = self
+            .sweep_failed_start(
+                id,
+                scope.map(str::to_string),
+                Ok(new.status().pinned_child_identity()),
+            )
+            .await;
         let tree_ended = swept.is_ok();
         if let Err(error) = swept {
             teardown.push(format!("the new agent's process tree ({error:#})"));
@@ -2219,6 +2235,213 @@ mod tests {
                 .host()
                 .is_file()
         );
+    }
+
+    /// Why: a deleted session has nothing but this Restart to end the agent
+    /// it started. When the new host's end cannot be confirmed the unwind
+    /// used to stop there, with the agent it could have read still running.
+    /// Ending that agent must not settle the launch either: the host may
+    /// still run, so the launch's scope is owed to the next start
+    /// (R-9A5TQ).
+    ///
+    /// Specified: the first stage dies after its host serves the socket, the
+    /// host never ends, and the row is deleted meanwhile. The Restart fails
+    /// naming the host that may still run. The host's child has ended, and
+    /// the launch's record and scope obligation are kept although its scope
+    /// checks out empty. The host is a stand-in in this process, which is
+    /// why its end is never confirmed.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn a_deleted_sessions_failed_replacement_ends_its_agent_and_keeps_its_scope_cleanup() {
+        use super::super::tests::host_terminals::poll_until;
+        use super::super::{FaultHooks, RelaunchPlan};
+        use crate::hosts::terminal::test_host::start_test_host_at;
+        use crate::hosts::{HostRole, HostTag};
+        use crate::procs::{ProcessState, read_process};
+        use crate::scope::ScopeManager;
+        use std::os::unix::fs::PermissionsExt;
+
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let sup = supervisor_with_scopes(&state, ScopeManager::disabled()).await;
+        store_launching_row(&sup, &id, 0, false, None).await;
+        drop(sup);
+
+        let reported = state.path().join("new-socket");
+        let program = state.path().join("dying-starter");
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\n\
+                 printf '%s' \"$4\" > '{path}.tmp' && mv '{path}.tmp' '{path}'\n\
+                 while [ ! -S \"$4\" ]; do sleep 0.01; done\n\
+                 kill -9 $$\n",
+                path = reported.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let db_path = state.path().join("supervisor.db");
+        let session_id = id.clone();
+        let on_start = move || {
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async {
+                    let store = crate::store::SessionStore::open(&db_path, false).await?;
+                    RestartRow::Deleted
+                        .prepare(&store, &db_path, &session_id)
+                        .await;
+                    Ok(())
+                })
+            })
+        };
+        let sup = Supervisor::new_with_seams(
+            state.path(),
+            dummy_exe(),
+            SupervisorTimeouts::default(),
+            SupervisorSeams {
+                host_program: Some(program),
+                scopes: Arc::new(ScopeManager::fake_vanishing(0, Arc::new(|_| {}))),
+                faults: FaultHooks {
+                    host_start_interrupt: Some(Arc::new(on_start)),
+                    ..FaultHooks::default()
+                },
+                ..SupervisorSeams::default()
+            },
+        )
+        .await
+        .unwrap();
+        let entry = sup.sessions.lock().await[&id].clone();
+        let snapshot = sup.session_snapshot(&id).await.unwrap().unwrap();
+        let _lifecycle = sup.lifecycle_locks.claim(&id).await;
+        let tag = HostTag {
+            session_id: id.clone(),
+            created_ns: crate::hosts::tag::creation_stamp(),
+            role: HostRole::Agent { generation: 1 },
+        }
+        .encode()
+        .unwrap();
+        let bind = async {
+            poll_until("the new host's start", || reported.exists()).await;
+            let socket = PathBuf::from(std::fs::read_to_string(&reported).unwrap());
+            start_test_host_at(&socket, tag, false)
+        };
+        let (failed, host) = tokio::join!(
+            sup.relaunch(
+                &entry,
+                &snapshot,
+                RelaunchPlan {
+                    extra_instructions: None,
+                    setup_persistent_hooks: false,
+                    clear_capture: false,
+                    argv: vec!["sh".into(), "-c".into(), "exit 0".into()],
+                    phase: crate::agent_kind::LaunchPhase::Resume,
+                    launch_cwd: state.path().to_string_lossy().into_owned(),
+                    restart_with: None,
+                    seed: None,
+                },
+            ),
+            bind
+        );
+        let message = format!("{:#}", failed.expect_err("the replacement failed"));
+        let child = read_process(host.child_pid()).unwrap();
+        assert!(
+            child.is_none_or(|(_, _, state)| state != ProcessState::Running),
+            "the new host's child still runs: {message}"
+        );
+        assert!(message.contains("may still be running"), "{message}");
+        assert!(!message.contains("could not be swept"), "{message}");
+        RestartRow::Deleted.check(&sup, &id, 1).await;
+        assert!(
+            LaunchArtifacts::for_launch(state.path(), &id, 1)
+                .host()
+                .is_file()
+        );
+    }
+
+    /// Why: the sweep after a failed start trusts what the ended host said
+    /// about its child. A host that says its child runs, while the process
+    /// table shows none, must come back as unread and not as a host with no
+    /// child, or the cleanup would count as confirmed (R-TMNM3). And that
+    /// answer must not spare the host (R-FPGPW).
+    ///
+    /// Specified: ending such a host reports its child as unreadable, with
+    /// the child's pid, and has asked the host to shut down.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn a_new_hosts_unreadable_child_is_reported_and_the_host_is_still_asked_to_end() {
+        use crate::hosts::terminal::test_host::start_test_host_at;
+        use crate::hosts::{HostRole, HostTag};
+
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let sup = supervisor_with_scopes(&state, crate::scope::ScopeManager::disabled()).await;
+        let socket = crate::hosts::free_host_name(state.path())
+            .unwrap()
+            .socket_in(&crate::hosts::hosts_dir(state.path()));
+        let tag = HostTag {
+            session_id: id.clone(),
+            created_ns: crate::hosts::tag::creation_stamp(),
+            role: HostRole::Agent { generation: 1 },
+        };
+        let host = start_test_host_at(&socket, tag.encode().unwrap(), false);
+        host.kill_child();
+        let end = sup.end_host_tagged_for(&socket, &id).await;
+        let unread = end.child.expect_err("the child could not be read");
+        assert!(
+            unread.contains(&format!("its child {} runs", host.child_pid())),
+            "{unread}"
+        );
+        assert!(host.shutdown_seen(), "the host was asked to end");
+    }
+
+    /// Why: a host slow enough to fail its adoption can also go silent in the
+    /// middle of the cleanup. It has said by then that its child runs, and a
+    /// child that ignores the hangup outlives it, so calling that "no child"
+    /// would count the cleanup as confirmed and give the session's previous
+    /// run back over a live agent (R-KQHJK, R-TMNM3).
+    ///
+    /// Specified: ending a host that answers one `Info`, naming a running
+    /// child, and then ends the connection reports the child as unread, with
+    /// its pid. If that answer says the child has exited, there is no child.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn a_new_host_that_goes_silent_after_naming_a_running_child_leaves_it_unread() {
+        use crate::hosts::terminal::test_host::{TestHostSpec, start_test_host};
+        use crate::hosts::{HostRole, HostTag};
+
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let sup = supervisor_with_scopes(&state, crate::scope::ScopeManager::disabled()).await;
+        for exited in [None, Some(0)] {
+            let socket = crate::hosts::free_host_name(state.path())
+                .unwrap()
+                .socket_in(&crate::hosts::hosts_dir(state.path()));
+            let tag = HostTag {
+                session_id: id.clone(),
+                created_ns: crate::hosts::tag::creation_stamp(),
+                role: HostRole::Agent { generation: 1 },
+            };
+            let host = start_test_host(TestHostSpec {
+                socket: Some(socket.clone()),
+                tag: tag.encode().unwrap(),
+                exited,
+                ..TestHostSpec::default()
+            });
+            host.answer_one_info();
+            let end = sup.end_host_tagged_for(&socket, &id).await;
+            assert!(!host.shutdown_seen(), "premise: the host went silent first");
+            match exited {
+                None => {
+                    let unread = end.child.expect_err("the child was not read");
+                    assert!(
+                        unread.contains(&format!("its child {} runs", host.child_pid()))
+                            && unread.contains("stopped answering"),
+                        "{unread}"
+                    );
+                }
+                Some(_) => assert_eq!(end.child, Ok(None)),
+            }
+        }
     }
 
     /// A host starter can create a scope after an early check found it absent. The startup

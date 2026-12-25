@@ -163,7 +163,8 @@ impl Failing {
         std::fs::write(
             tree.join("agent.sh"),
             format!(
-                "if [ -e {dir}/plain ]; then exec sleep 600; fi\n{wait_for_pin}\n{}",
+                "if [ -e {dir}/plain ]; then : > {dir}/ordinary; exec sleep 600; fi\n\
+                 {wait_for_pin}\n{}",
                 unmarked_tree_script(&tree),
                 dir = tree.display(),
             ),
@@ -831,6 +832,260 @@ async fn roll_back_unread_host(agent_adoption_gate: Option<BoundaryGate>, reason
     assert!(swept.contains(reason), "{swept}");
     assert_eq!(unwound.child, None);
     host.task.abort();
+}
+
+/// Which start of a terminal agent a [`LosingHost`] fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Start {
+    Create,
+    Restart,
+}
+
+impl Start {
+    const BOTH: [Start; 2] = [Start::Create, Start::Restart];
+}
+
+/// The supervisor's own first connection to a new terminal host failing with
+/// its agent already running: once armed, the next host's adoption is held
+/// until the agent reported its tree and then gets no time for a reply. The
+/// host itself is a healthy one, so the rollback's connection reaches it.
+/// On a launch with no scope, that agent is unmarked and ignores the hangup.
+struct LosingHost {
+    failing: Failing,
+    /// The agent's report that the next adoption waits for; `None` until
+    /// [`Self::arm`].
+    lost_after: Arc<std::sync::Mutex<Option<PathBuf>>>,
+}
+
+impl LosingHost {
+    /// Not armed yet, and with `faults` beside the lost adoption.
+    async fn new(faults: FaultHooks) -> Self {
+        let lost_after: Arc<std::sync::Mutex<Option<PathBuf>>> = Arc::default();
+        let waits_for = Arc::clone(&lost_after);
+        let failing = Failing::new(
+            Kind::Terminal,
+            Confirmation::Refused,
+            ScopeManager::disabled(),
+            false,
+            FaultHooks {
+                host_terminal_options: Some(Arc::new(move |options| {
+                    let Some(reported) = waits_for.lock().unwrap().clone() else {
+                        return;
+                    };
+                    wait_for_report(&reported);
+                    options.deadlines.reply = Duration::ZERO;
+                })),
+                ..faults
+            },
+        )
+        .await;
+        LosingHost {
+            failing,
+            lost_after,
+        }
+    }
+
+    /// Make the next host start fail as [`LosingHost`] says.
+    fn arm(&self) {
+        *self.lost_after.lock().unwrap() = Some(self.failing.tree.join("agent"));
+    }
+
+    /// Fail `start` with the agent running. The error, and for a Restart the
+    /// session's id with the socket of the run it was to replace.
+    async fn fail(&self, start: Start) -> (String, Option<(String, PathBuf)>) {
+        match start {
+            Start::Create => {
+                self.arm();
+                (self.failing.refused_create().await.0, None)
+            }
+            Start::Restart => {
+                let (id, socket) = self.failing.ordinary_session().await;
+                self.arm();
+                let failed = self
+                    .failing
+                    .sup
+                    .restart_session(&id, true, None, None)
+                    .await;
+                let error = failed.expect_err("the Restart must fail");
+                (format!("{error:#}"), Some((id, socket)))
+            }
+        }
+    }
+}
+
+/// Block a synchronous test hook until an agent has reported at `reported`.
+fn wait_for_report(reported: &Path) {
+    tokio::task::block_in_place(|| {
+        tokio::runtime::Handle::current().block_on(super::host_terminals::poll_until(
+            "the agent to report its tree",
+            || reported.exists(),
+        ))
+    });
+}
+
+impl Failing {
+    /// Heal the faults and create a session whose agent is an ordinary one,
+    /// with a conversation a Restart can resume; the next agent is the
+    /// hangup-ignoring one again. Its id and its host's socket.
+    async fn ordinary_session(&self) -> (String, PathBuf) {
+        self.heal();
+        let created = self.create().await;
+        let ControlMsg::SessionCreated { session, .. } = created else {
+            panic!("premise: an ordinary create succeeds: {created:?}");
+        };
+        // Only once this agent has read the file. A create does not wait for
+        // its agent, which would otherwise be the hangup-ignoring kind too
+        // and report its tree in place of the next one's.
+        super::host_terminals::poll_until("the ordinary agent to start", || {
+            self.tree.join("ordinary").exists()
+        })
+        .await;
+        std::fs::remove_file(self.tree.join("plain")).unwrap();
+        self.sup
+            .record_conversation_for_test(&session.id, TEST_CONVERSATION)
+            .await;
+        let entry = self.sup.sessions.lock().await[&session.id].clone();
+        let terminal = (entry.terminal.as_ref()).expect("premise: it has a terminal");
+        (session.id, terminal.socket().to_path_buf())
+    }
+}
+
+/// Why: a new terminal host can report ready and then not be usable by the
+/// supervisor, with its agent already running. The rollback ended that host,
+/// which only hangs the agent up, and then looked for processes by marker
+/// alone. On a launch with no scope an agent that ignores the hangup and
+/// hides its marker ran on, while the create dropped its session, or the
+/// Restart gave the session its previous run back, as if nothing was left
+/// (R-KQHJK, R-FPGPW, R-SB991).
+///
+/// Specified, for a create and for a Restart: the supervisor's connection to
+/// the new host fails once such an agent runs. The agent and its child have
+/// ended when the request fails. The create leaves no session, and the
+/// session a Restart failed on is back on its previous terminal.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_terminal_start_that_fails_with_its_agent_running_ends_that_agent() {
+    for start in Start::BOTH {
+        let losing = LosingHost::new(FaultHooks::default()).await;
+        let (message, replaced) = losing.fail(start).await;
+        let failing = &losing.failing;
+        failing.assert_tree_ended(&format!("{start:?}: {message}"));
+        assert!(
+            message.contains("connecting to the session's new terminal host"),
+            "{start:?}: premise: {message}"
+        );
+        assert!(
+            !message.contains("may still be running") && !message.contains(TITLE),
+            "{start:?}: nothing is left: {message}"
+        );
+        match replaced {
+            None => {
+                assert!(failing.sup.sessions.lock().await.is_empty());
+                assert!(failing.sup.store.load_all().await.unwrap().is_empty());
+                assert!(!failing.profile().exists());
+            }
+            Some((id, previous)) => {
+                let row = failing.sup.store.session(&id).await.unwrap().unwrap();
+                assert_ne!(row.outcome, LastOutcome::Launching, "settled");
+                let entry = failing.sup.sessions.lock().await[&id].clone();
+                let terminal = (entry.terminal.as_ref()).expect("it has its terminal back");
+                assert_eq!(terminal.socket(), previous);
+            }
+        }
+    }
+}
+
+/// Why: a rollback that cannot read the agent process of its new host has
+/// nothing to sweep from, and a sweep that then finds nothing by marker does
+/// not show that the agent ended (R-TMNM3). Taking it for a success is what
+/// loses a running agent. Leaving the host running until it can be read is no
+/// answer either, since a failed start leaves no terminal host (R-FPGPW).
+///
+/// Specified, for a create and for a Restart: the new host is ended as in
+/// `a_terminal_start_that_fails_with_its_agent_running_ends_that_agent`, but
+/// its running agent could not be read. The host is ended all the same, and
+/// the failure says that the agent could not be checked on. A create keeps
+/// its session as a failed one (R-A2RY0, R-3ZX8N), and a Restart leaves its
+/// session on the new launch, unsettled (R-ZWW0Y).
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_terminal_start_whose_agent_cannot_be_read_is_not_confirmed_cleaned_up() {
+    for start in Start::BOTH {
+        let losing = LosingHost::new(FaultHooks {
+            failed_start_child_fault: Some(Arc::new(|| Err("injected: unreadable".to_string()))),
+            ..FaultHooks::default()
+        })
+        .await;
+        let (message, replaced) = losing.fail(start).await;
+        // Ends what is left of the tree, which nothing of the product can
+        // reach once its host is gone.
+        let _tree = losing.failing.left_tree().await;
+        assert!(
+            message.contains(
+                "could not check whether the new agent is still running (injected: unreadable)"
+            ),
+            "{start:?}: {message}"
+        );
+        assert!(
+            !message.contains("may still be running"),
+            "{start:?}: the host was ended: {message}"
+        );
+        match replaced {
+            None => {
+                losing.failing.assert_kept(&message).await;
+            }
+            Some((id, _)) => {
+                let row = losing.failing.sup.store.session(&id).await.unwrap();
+                let row = row.expect("the session is kept");
+                assert_eq!(row.outcome, LastOutcome::Launching);
+                assert_eq!(row.generation, 1, "on the new launch");
+            }
+        }
+    }
+}
+
+/// Why: a Restart that finds its session deleted tears its new launch down.
+/// It had adopted the new host, and so knew the agent process, but swept by
+/// marker alone, so on a launch with no scope an agent that hides its marker
+/// and ignores the hangup ran on with no session left to end it from
+/// (R-KQHJK, R-9A5TQ).
+///
+/// Specified: the row is deleted once the Restart's new agent, such a one,
+/// runs. The Restart fails saying that the new agent was torn back down, and
+/// that agent and its child have ended.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_terminal_restart_that_loses_to_a_delete_ends_the_agent_it_started() {
+    let rows: Arc<std::sync::Mutex<Option<(PathBuf, PathBuf)>>> = Arc::default();
+    let lost = Arc::clone(&rows);
+    let failing = Failing::new(
+        Kind::Terminal,
+        Confirmation::Refused,
+        ScopeManager::disabled(),
+        false,
+        FaultHooks {
+            host_restart_fault: Some(Arc::new(move |stage| {
+                if stage != HostRestartStage::ReplacementStarted {
+                    return Ok(());
+                }
+                let (reported, db) = lost.lock().unwrap().clone().expect("the test set it");
+                wait_for_report(&reported);
+                rusqlite::Connection::open(db)?.execute("DELETE FROM sessions", [])?;
+                Ok(())
+            })),
+            ..FaultHooks::default()
+        },
+    )
+    .await;
+    *rows.lock().unwrap() = Some((
+        failing.tree.join("agent"),
+        failing.state.path().join("supervisor.db"),
+    ));
+    let (id, _) = failing.ordinary_session().await;
+    let failed = failing.sup.restart_session(&id, true, None, None).await;
+    let message = format!("{:#}", failed.expect_err("its session is gone"));
+    failing.assert_tree_ended(&message);
+    assert!(
+        message.contains("the new agent was torn back down"),
+        "{message}"
+    );
 }
 
 /// What a user does next with a kept session.

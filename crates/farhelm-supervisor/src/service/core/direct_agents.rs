@@ -2054,6 +2054,7 @@ impl Supervisor {
                     artifacts,
                     error,
                     left,
+                    child: Ok(None),
                 }))
             }
         }

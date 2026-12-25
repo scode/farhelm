@@ -4549,7 +4549,7 @@ fn verdict_reported(
 
 /// Re-check `done` until it holds; fails after [`WAIT`]. For conditions
 /// that nothing announces, such as a spawned task's end.
-pub(super) async fn poll_until(what: &str, mut done: impl FnMut() -> bool) {
+pub(crate) async fn poll_until(what: &str, mut done: impl FnMut() -> bool) {
     let reached = tokio::time::timeout(WAIT, async {
         while !done() {
             // sleep-ok: the polling interval of this shared helper; a task's end has no notifier to wait on.
