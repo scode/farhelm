@@ -23,7 +23,7 @@ use super::tests::{
     type_a_checkout_draft,
 };
 use crate::hosts::tests::{aliased, connected, host, hosts};
-use crate::test_support::{any_open, click, focused_id, keys, settle};
+use crate::test_support::{any_open, click, focused_id, frame, keys, settle};
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
 
@@ -40,6 +40,11 @@ const ABOVE_DELETE: &str = "containers-leftover-podman_host:7-bbbbbbbbbbbbbbbbbb
 fn leftover(name: &str, host: Option<i64>) -> Value {
     json!({ "id": "a".repeat(64), "name": name, "place": { "kind": "podman_host", "host": 7 }, "role": "session",
             "host": host })
+}
+
+/// A whole listing as `GET /api/container-orphans` answers it: the leftovers, and the hosts the helm did not ask.
+fn listed(containers: Value, not_asked: &[&str]) -> Value {
+    json!({ "containers": containers, "not_asked": not_asked })
 }
 
 /// Container host `id` named `name` (its alias) as the hosts collection carries it: an ssh host whose check is running
@@ -189,7 +194,7 @@ fn containers_lists_the_pushed_container_hosts_reads_the_leftovers_once_and_chec
     );
     assert!(shown.contains("Checking for other containers…"), "{shown}");
 
-    helm.reply(first.leftovers, 200, Some(json!([])));
+    helm.reply(first.leftovers, 200, Some(listed(json!([]), &[])));
     settle(cx);
     assert!(painted(cx).contains("None found"));
     answer_checks(&mut helm, &first.checks, cx);
@@ -198,6 +203,106 @@ fn containers_lists_the_pushed_container_hosts_reads_the_leftovers_once_and_chec
     click(cx, section_button(Section::Hosts));
     click(cx, section_button(Section::Containers));
     assert_eq!(sent(&mut helm), [], "read and checked once per opening");
+}
+
+/// "None found" would be untrue of a container host the helm never asked, so the hosts it names show instead, also
+/// beside leftovers found elsewhere and beside the reason of a later read that failed. The names are the user's or a
+/// host's own, so a hidden character in one is spelled out. Specified: with no leftovers and two hosts not asked, the
+/// section reads "Not checked:" and both names, and not "None found"; a Refresh that finds a leftover and one host not
+/// asked shows both; a failed Refresh keeps them; and one that asked every host and found nothing reads "None found".
+#[gpui::test]
+fn hosts_the_listing_did_not_ask_show_instead_of_none_found(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail_with_hosts(
+        cx,
+        &[container_host(7, "build-box", false, Some((100, None)))],
+    );
+    show_containers_with(
+        &mut helm,
+        cx,
+        &[7],
+        listed(json!([]), &["build-box", "gpu\u{202e}1"]),
+    );
+    let shown = painted_words(cx);
+    assert!(
+        shown.contains("Not checked: build-box, gpu<U+202E>1"),
+        "{shown}"
+    );
+    assert!(!shown.contains("None found"), "{shown}");
+    let line = "containers-leftovers-not-checked";
+    let node = frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some(line));
+    let role = node.and_then(|node| node.role);
+    assert_eq!(role, Some(gpui::Role::Status), "as None found is");
+
+    click(cx, "containers-refresh");
+    let next = round(&mut helm, &[7]);
+    let found = listed(json!([leftover("build-check", None)]), &["gpu-1"]);
+    helm.reply(next.leftovers, 200, Some(found));
+    answer_checks(&mut helm, &next.checks, cx);
+    let both = |cx: &mut VisualTestContext| {
+        let shown = painted_words(cx);
+        shown.contains("build-check") && shown.contains("Not checked: gpu-1")
+    };
+    assert!(both(cx), "{}", painted_words(cx));
+
+    click(cx, "containers-refresh");
+    let next = round(&mut helm, &[7]);
+    helm.reply(next.leftovers, 502, Some(json!("the host is away")));
+    answer_checks(&mut helm, &next.checks, cx);
+    assert!(drawn(cx, "containers-leftovers-error"));
+    assert!(both(cx), "{}", painted_words(cx));
+
+    click(cx, "containers-refresh");
+    let next = round(&mut helm, &[7]);
+    helm.reply(next.leftovers, 200, Some(listed(json!([]), &[])));
+    answer_checks(&mut helm, &next.checks, cx);
+    let shown = painted_words(cx);
+    assert!(
+        shown.contains("None found") && !shown.contains("Not checked"),
+        "{shown}"
+    );
+}
+
+/// The listing is not read again when a host joins or moves, so its "None found" would then be claimed of a host the
+/// helm never asked. Specified: after a listing that asked every host and found nothing, gpu-1 pushed in shows as
+/// "Not checked" instead of "None found"; build-box moved to a new address joins it; moved back, and gpu-1 gone, the
+/// section reads "None found" again.
+#[gpui::test]
+fn a_host_the_listing_could_not_know_is_not_covered_by_none_found(cx: &mut TestAppContext) {
+    let ready = Some((100, None));
+    let build_box = container_host(7, "build-box", false, ready);
+    let (mut helm, cx, _gear) = open_rail_with_hosts(cx, std::slice::from_ref(&build_box));
+    show_containers_with(&mut helm, cx, &[7], listed(json!([]), &[]));
+    assert!(painted_words(cx).contains("None found"));
+
+    let gpu = container_host(8, "gpu-1", false, ready);
+    push_hosts(&mut helm, &[build_box.clone(), gpu.clone()], cx);
+    let shown = painted_words(cx);
+    assert!(
+        shown.contains("Not checked: gpu-1") && !shown.contains("None found"),
+        "{shown}"
+    );
+
+    let mut moved = build_box.clone();
+    moved.destination = Some("dev@moved.invalid".into());
+    push_hosts(&mut helm, &[moved, gpu], cx);
+    let shown = painted_words(cx);
+    assert!(shown.contains("Not checked: build-box, gpu-1"), "{shown}");
+
+    let only = hosts(&[build_box]);
+    helm.push(CollectionChanges {
+        collection: only.collection,
+        meta: only.meta,
+        upsert: only.entries,
+        remove: vec![HostView::key(8)],
+    });
+    settle(cx);
+    let shown = painted_words(cx);
+    assert!(
+        shown.contains("None found") && !shown.contains("Not checked"),
+        "{shown}"
+    );
 }
 
 /// The hosts collection pushes a host's check when it starts and when it ends, whoever started it, so the row must
@@ -214,7 +319,7 @@ fn a_pushed_result_changes_the_row_with_no_request_sent(cx: &mut TestAppContext)
             container_host(8, "gpu-1", false, Some((100, None))),
         ],
     );
-    show_containers_with(&mut helm, cx, &[7, 8], json!([]));
+    show_containers_with(&mut helm, cx, &[7, 8], listed(json!([]), &[]));
     let shown = painted_words(cx);
     assert!(
         shown.contains("build-box Needs a Podman check gpu-1 Ready"),
@@ -285,7 +390,7 @@ fn a_host_added_or_moved_while_shown_is_checked_once(cx: &mut TestAppContext) {
     let ready = Some((100, None));
     let build_box = container_host(7, "build-box", false, ready);
     let (mut helm, cx, _gear) = open_rail_with_hosts(cx, std::slice::from_ref(&build_box));
-    show_containers_with(&mut helm, cx, &[7], json!([]));
+    show_containers_with(&mut helm, cx, &[7], listed(json!([]), &[]));
 
     let gpu = container_host(8, "gpu-1", false, None);
     push_hosts(&mut helm, &[build_box.clone(), gpu.clone()], cx);
@@ -358,7 +463,7 @@ fn a_refused_check_shows_until_its_hosts_next_result(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) =
         open_rail_with_hosts(cx, &[ready(7, "build-box"), ready(8, "gpu-1")]);
     let first = show_containers(&mut helm, cx, &[7, 8]);
-    helm.reply(first.leftovers, 200, Some(json!([])));
+    helm.reply(first.leftovers, 200, Some(listed(json!([]), &[])));
     helm.reply(first.checks[0].id, 202, None);
     helm.reply(
         first.checks[1].id,
@@ -391,7 +496,7 @@ fn a_refused_check_shows_until_its_hosts_next_result(cx: &mut TestAppContext) {
 
     click(cx, "containers-refresh");
     let next = round(&mut helm, &[7, 8]);
-    helm.reply(next.leftovers, 200, Some(json!([])));
+    helm.reply(next.leftovers, 200, Some(listed(json!([]), &[])));
     helm.reply(next.checks[0].id, 202, None);
     helm.reply(next.checks[1].id, 503, Some(json!("fixture check refusal")));
     settle(cx);
@@ -402,7 +507,7 @@ fn a_refused_check_shows_until_its_hosts_next_result(cx: &mut TestAppContext) {
         !painted(cx).contains("fixture check refusal"),
         "Refresh starts over"
     );
-    helm.reply(last.leftovers, 200, Some(json!([])));
+    helm.reply(last.leftovers, 200, Some(listed(json!([]), &[])));
     answer_checks(&mut helm, &last.checks, cx);
 }
 
@@ -416,7 +521,7 @@ fn refresh_from_the_keyboard_takes_a_refusal_away_at_once(cx: &mut TestAppContex
     let (mut helm, cx, _gear) =
         open_rail_with_hosts(cx, &[ready(7, "build-box"), ready(8, "gpu-1")]);
     let first = show_containers(&mut helm, cx, &[7, 8]);
-    helm.reply(first.leftovers, 200, Some(json!([])));
+    helm.reply(first.leftovers, 200, Some(listed(json!([]), &[])));
     helm.reply(first.checks[0].id, 202, None);
     helm.reply(
         first.checks[1].id,
@@ -446,7 +551,7 @@ fn refresh_from_the_keyboard_takes_a_refusal_away_at_once(cx: &mut TestAppContex
             .any(|line| line.contains("fixture check refusal")),
         "{drawn:?}"
     );
-    helm.reply(next.leftovers, 200, Some(json!([])));
+    helm.reply(next.leftovers, 200, Some(listed(json!([]), &[])));
     answer_checks(&mut helm, &next.checks, cx);
 }
 
@@ -460,7 +565,7 @@ fn a_refused_checks_line_goes_with_its_host(cx: &mut TestAppContext) {
     let gpu = container_host(8, "gpu-1", false, Some((100, None)));
     let (mut helm, cx, _gear) = open_rail_with_hosts(cx, &[build_box.clone(), gpu]);
     let first = show_containers(&mut helm, cx, &[7, 8]);
-    helm.reply(first.leftovers, 200, Some(json!([])));
+    helm.reply(first.leftovers, 200, Some(listed(json!([]), &[])));
     helm.reply(first.checks[0].id, 202, None);
     helm.reply(
         first.checks[1].id,
@@ -536,7 +641,12 @@ fn failed_container_reads_show_their_reasons_and_never_none_found(cx: &mut TestA
 #[gpui::test]
 fn a_failed_refresh_keeps_the_previous_leftovers_until_a_read_succeeds(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
-    show_containers_with(&mut helm, cx, &[], json!([leftover("build-check", None)]));
+    show_containers_with(
+        &mut helm,
+        cx,
+        &[],
+        listed(json!([leftover("build-check", None)]), &[]),
+    );
     assert!(drawn(cx, LEFTOVER_DELETE));
 
     click(cx, "containers-refresh");
@@ -553,7 +663,7 @@ fn a_failed_refresh_keeps_the_previous_leftovers_until_a_read_succeeds(cx: &mut 
 
     click(cx, "containers-refresh");
     let recovered = round(&mut helm, &[]);
-    helm.reply(recovered.leftovers, 200, Some(json!([])));
+    helm.reply(recovered.leftovers, 200, Some(listed(json!([]), &[])));
     settle(cx);
     assert!(drawn(cx, "containers-leftovers-none"));
     assert!(!drawn(cx, "containers-leftovers-error"));
@@ -577,7 +687,7 @@ fn a_leftover_delete_asks_sends_its_place_and_id_and_shows_a_refusal(cx: &mut Te
         &mut helm,
         cx,
         &[],
-        json!([leftover("Interrupted launch", None)]),
+        listed(json!([leftover("Interrupted launch", None)]), &[]),
     );
     click(cx, LEFTOVER_DELETE);
     let shown = painted_words(cx);
@@ -666,12 +776,16 @@ fn focus_follows_a_container_and_goes_to_refresh_when_it_is_gone(cx: &mut TestAp
     for in_front in InFront::ALL {
         let mut app = cx.new_app();
         let (mut helm, cx, _gear) = open_rail(&mut app, &Preferences::default());
-        show_containers_with(&mut helm, cx, &[], json!([chosen, below]));
+        show_containers_with(&mut helm, cx, &[], listed(json!([chosen, below]), &[]));
 
         press(cx, "containers-refresh");
         let moved = round(&mut helm, &[]);
         reach(cx, LEFTOVER_DELETE);
-        helm.reply(moved.leftovers, 200, Some(json!([above, chosen, below])));
+        helm.reply(
+            moved.leftovers,
+            200,
+            Some(listed(json!([above, chosen, below]), &[])),
+        );
         settle(cx);
         assert!(painted(cx).contains("Above"));
         assert_eq!(
@@ -684,7 +798,11 @@ fn focus_follows_a_container_and_goes_to_refresh_when_it_is_gone(cx: &mut TestAp
         let gone = round(&mut helm, &[]);
         reach(cx, LEFTOVER_DELETE);
         in_front.open(cx, ABOVE_DELETE);
-        helm.reply(gone.leftovers, 200, Some(json!([above, below])));
+        helm.reply(
+            gone.leftovers,
+            200,
+            Some(listed(json!([above, below]), &[])),
+        );
         settle(cx);
         in_front.close(cx);
         assert_eq!(
@@ -711,7 +829,7 @@ fn a_closing_save_keeps_settings_open_while_a_leftover_delete_is_out(cx: &mut Te
         &mut helm,
         cx,
         &[],
-        json!([leftover("Interrupted launch", None)]),
+        listed(json!([leftover("Interrupted launch", None)]), &[]),
     );
     let save = start_a_closing_checkout_save(&mut helm, cx);
 
@@ -775,7 +893,7 @@ fn a_closing_save_keeps_settings_open_under_a_question_left_on_another_page(
         &mut helm,
         cx,
         &[],
-        json!([leftover("Interrupted launch", None)]),
+        listed(json!([leftover("Interrupted launch", None)]), &[]),
     );
     click(cx, LEFTOVER_DELETE);
     assert!(
@@ -819,7 +937,7 @@ fn an_import_is_refused_while_a_leftover_delete_question_is_open(cx: &mut TestAp
         &mut helm,
         cx,
         &[],
-        json!([leftover("Interrupted launch", None)]),
+        listed(json!([leftover("Interrupted launch", None)]), &[]),
     );
     click(cx, LEFTOVER_DELETE);
     assert!(
@@ -857,7 +975,7 @@ fn a_file_chosen_while_a_leftover_delete_question_waits_imports_nothing(cx: &mut
         &mut helm,
         cx,
         &[],
-        json!([leftover("Interrupted launch", None)]),
+        listed(json!([leftover("Interrupted launch", None)]), &[]),
     );
     click(cx, section_button(Section::Transfer));
     click(cx, super::transfer::IMPORT_ID);
@@ -891,7 +1009,7 @@ fn a_file_chosen_while_a_leftover_delete_question_waits_imports_nothing(cx: &mut
 #[gpui::test]
 fn an_ordinary_close_and_a_discard_do_not_wait_for_a_leftover_delete(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
-    let listed = json!([leftover("Interrupted launch", None)]);
+    let listed = listed(json!([leftover("Interrupted launch", None)]), &[]);
     show_containers_with(&mut helm, cx, &[], listed.clone());
     let first = confirm_the_leftover_delete(&mut helm, cx);
     click(cx, "settings-close");
@@ -928,7 +1046,7 @@ fn a_leftover_with_a_host_row_is_deleted_through_host_removal(cx: &mut TestAppCo
         &mut helm,
         cx,
         &[],
-        json!([leftover("farhelm-sess-recorded", Some(12))]),
+        listed(json!([leftover("farhelm-sess-recorded", Some(12))]), &[]),
     );
     click(cx, LEFTOVER_DELETE);
     click(cx, "prompt-confirm");
@@ -957,7 +1075,7 @@ fn a_refresh_drops_the_older_rounds_check_answers(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) =
         open_rail_with_hosts(cx, &[ready(7, "build-box"), ready(8, "gpu-1")]);
     let first = show_containers(&mut helm, cx, &[7, 8]);
-    helm.reply(first.leftovers, 200, Some(json!([])));
+    helm.reply(first.leftovers, 200, Some(listed(json!([]), &[])));
     settle(cx);
 
     click(cx, "containers-refresh");
@@ -979,7 +1097,7 @@ fn a_refresh_drops_the_older_rounds_check_answers(cx: &mut TestAppContext) {
         "the old round sends nothing after its checks"
     );
 
-    helm.reply(next.leftovers, 200, Some(json!([])));
+    helm.reply(next.leftovers, 200, Some(listed(json!([]), &[])));
     answer_checks(&mut helm, &next.checks, cx);
     assert!(painted_words(cx).contains("build-box Ready gpu-1 Ready"));
     assert_eq!(sent(&mut helm), [], "nothing more from either round");
@@ -1004,7 +1122,7 @@ fn an_older_rounds_leftovers_answering_after_a_refresh_are_dropped(cx: &mut Test
     helm.reply(
         first.leftovers,
         200,
-        Some(json!([leftover("stale-leftover", None)])),
+        Some(listed(json!([leftover("stale-leftover", None)]), &[])),
     );
     settle(cx);
     let shown = painted(cx);
@@ -1014,7 +1132,7 @@ fn an_older_rounds_leftovers_answering_after_a_refresh_are_dropped(cx: &mut Test
     );
     assert!(shown.contains("Checking for other containers…"), "{shown}");
 
-    helm.reply(reads[0].0, 200, Some(json!([])));
+    helm.reply(reads[0].0, 200, Some(listed(json!([]), &[])));
     settle(cx);
     assert!(painted(cx).contains("None found"));
 }
@@ -1034,7 +1152,7 @@ fn a_host_that_may_end_sessions_at_logout_says_so_and_offers_to_prevent_it(
 ) {
     let ready = container_host(8, "gpu-1", false, Some((100, None)));
     let (mut helm, cx, _gear) = open_rail_with_hosts(cx, &[warning_host(7, "build-box"), ready]);
-    show_containers_with(&mut helm, cx, &[7, 8], json!([]));
+    show_containers_with(&mut helm, cx, &[7, 8], listed(json!([]), &[]));
     let shown = painted_words(cx);
     assert!(shown.contains("build-box Ready"), "{shown}");
     assert!(shown.contains("gpu-1 Ready"), "{shown}");
@@ -1053,7 +1171,7 @@ fn a_host_that_may_end_sessions_at_logout_says_so_and_offers_to_prevent_it(
     // `round` checks that these are the only commands sent.
     click(cx, "containers-refresh");
     let again = round(&mut helm, &[7, 8]);
-    helm.reply(again.leftovers, 200, Some(json!([])));
+    helm.reply(again.leftovers, 200, Some(listed(json!([]), &[])));
     answer_checks(&mut helm, &again.checks, cx);
 
     click(cx, "containers-lingering-7-enable");
@@ -1079,7 +1197,7 @@ fn the_lingering_button_is_busy_then_shows_a_refusal_or_goes(cx: &mut TestAppCon
     const REFUSED: &str = "containers-lingering-7-refused";
     let settled = || container_host(7, "build-box", false, Some((200, None)));
     let (mut helm, cx, _gear) = open_rail_with_hosts(cx, &[warning_host(7, "build-box")]);
-    show_containers_with(&mut helm, cx, &[7], json!([]));
+    show_containers_with(&mut helm, cx, &[7], listed(json!([]), &[]));
 
     reach(cx, ENABLE);
     keys(cx, "space");
@@ -1140,7 +1258,7 @@ fn the_lingering_button_is_busy_then_shows_a_refusal_or_goes(cx: &mut TestAppCon
 fn a_refusal_that_arrives_after_the_warning_went_is_forgotten(cx: &mut TestAppContext) {
     let settled = container_host(7, "build-box", false, Some((200, None)));
     let (mut helm, cx, _gear) = open_rail_with_hosts(cx, &[warning_host(7, "build-box")]);
-    show_containers_with(&mut helm, cx, &[7], json!([]));
+    show_containers_with(&mut helm, cx, &[7], listed(json!([]), &[]));
     click(cx, "containers-lingering-7-enable");
     let pressed = sent(&mut helm);
     assert_eq!(pressed.len(), 1, "premise: the request is out: {pressed:?}");

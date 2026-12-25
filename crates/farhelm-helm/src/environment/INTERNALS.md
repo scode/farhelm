@@ -188,8 +188,9 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
   references.
 - R-14XRN: Image removal is non-forcing and label-checked; an image still in use stays recorded for later cleanup.
 - R-4M6VS: User-owned base images stay separate from Farhelm's committed layers.
-- R-ABRRK: Leftovers are found by Podman's label-filtered listing at usable cached places and at every place an
-  environment row references.
+- R-ABRRK: Leftovers are found by Podman's label-filtered listing at every place whose cached check found Podman
+  working, also one refused for new work (R-CWJ7Q), and at every place an environment row or a recipe's recorded images
+  or helpers refer to; the reply names every other container host.
 
 **Outbound tunnels**
 
@@ -759,7 +760,7 @@ enforced_by: test:podman/tests.rs::retired_images_wait_for_users_and_never_force
 
 ### R-ABRRK: Finding leftovers
 
-enforced_by: review
+enforced_by: test:podman/tests.rs::a_leftover_listing_names_every_container_host_it_did_not_ask, review
 
 ### R-PNGPJ: The connected-resource hook
 

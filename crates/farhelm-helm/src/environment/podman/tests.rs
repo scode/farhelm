@@ -1498,9 +1498,9 @@ async fn incomplete_session_rows_are_listed_and_refuse_rowless_cleanup() {
         .leftovers(std::future::ready(HashSet::new()), &Unanswered::default())
         .await
         .unwrap();
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].host, Some(host));
-    assert_eq!(listed[0].id, ID);
+    assert_eq!(listed.containers.len(), 1);
+    assert_eq!(listed.containers[0].host, Some(host));
+    assert_eq!(listed.containers[0].id, ID);
     assert!(provider.delete_leftover(place, ID).await.is_err());
     assert!(
         !commands
@@ -1558,9 +1558,9 @@ async fn a_second_ssh_route_cannot_list_or_delete_a_recorded_container_as_an_orp
         .unwrap();
     // The first route still offers it once, as the host's own (row-backed) leftover, so hiding it from the twin does
     // not hide it everywhere.
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].place, Place::PodmanHost(place));
-    assert_eq!(listed[0].host, Some(host));
+    assert_eq!(listed.containers.len(), 1);
+    assert_eq!(listed.containers[0].place, Place::PodmanHost(place));
+    assert_eq!(listed.containers[0].host, Some(host));
     let deletion = provider.delete_leftover(second, ID).await;
     let sent_rm = commands
         .model
@@ -1571,6 +1571,7 @@ async fn a_second_ssh_route_cannot_list_or_delete_a_recorded_container_as_an_orp
         .any(|argv| is_podman(argv, "rm"));
     assert!(
         !listed
+            .containers
             .iter()
             .any(|row| row.place == Place::PodmanHost(second)),
         "the second SSH place listed the container, delete returned {deletion:?}, rm sent: {sent_rm}"
@@ -2438,6 +2439,103 @@ async fn a_leftover_delete_answers_at_the_reply_bound_and_its_removal_finishes_a
     );
 }
 
+/// "None found" is only true if every container host was asked, so the listing
+/// must name each one it skipped. Specified: a host whose check has not run,
+/// one whose check got no answer and one whose Podman does not work are named,
+/// in the hosts list's order and by the name the user gave them, and none of
+/// them is sent a command. A host whose check found Podman working is asked and
+/// not named, until its check is dropped: having recorded its machine earlier
+/// does not make it asked. A host that a recipe's recorded image or a container
+/// refers to is asked and not named, whether its check never ran, failed or was
+/// dropped.
+#[farhelm_testtrace::test]
+async fn a_leftover_listing_names_every_container_host_it_did_not_ask() {
+    let (_directory, provider, commands, place) = fixture().await;
+    let store = &provider.0.store;
+    let mut skipped = Vec::new();
+    for (destination, fault) in [
+        ("unchecked.example", None),
+        ("silent.example", Some("-s")),
+        ("bare.example", Some("--format=json")),
+    ] {
+        let host = store.add_ssh_host(destination, None, None).await.unwrap();
+        if fault.is_some() {
+            commands.model.lock().unwrap().fail_probe_arg = fault;
+            assert!(
+                provider.0.places.runtime(store, host, None).await.is_err(),
+                "premise: the check of {destination} fails"
+            );
+            commands.model.lock().unwrap().fail_probe_arg = None;
+        }
+        skipped.push(host);
+    }
+    store
+        .update_alias(skipped[1], Some("quiet box"))
+        .await
+        .unwrap();
+    let list = || async {
+        provider
+            .leftovers(std::future::ready(HashSet::new()), &Unanswered::default())
+            .await
+            .unwrap()
+    };
+    let asked = || {
+        let model = commands.model.lock().unwrap();
+        let listings = model.commands.iter().filter(|argv| is_podman(argv, "ps"));
+        listings.count()
+    };
+
+    let listed = list().await;
+    assert!(listed.containers.is_empty());
+    assert_eq!(
+        listed.not_asked,
+        [
+            "this machine",
+            "unchecked.example",
+            "quiet box",
+            "bare.example"
+        ]
+    );
+    assert_eq!(asked(), 1, "only the checked host was asked");
+
+    provider
+        .edit("dev", skipped[0], |state| {
+            state.retired_images.push(ID.into())
+        })
+        .await
+        .unwrap();
+    assert!(
+        store.podman_place_identity(place).await.unwrap().is_some(),
+        "premise: the checked host's machine is on record"
+    );
+    provider.0.places.invalidate_check(place);
+    assert_eq!(
+        list().await.not_asked,
+        ["this machine", "place.example", "quiet box", "bare.example"]
+    );
+    assert_eq!(asked(), 2, "only the host the recipe refers to was asked");
+
+    provider
+        .edit("dev", skipped[1], |state| {
+            state.retired_images.push(ID.into())
+        })
+        .await
+        .unwrap();
+    store
+        .register_session_container(crate::store::NewPodmanHost {
+            name: "farhelm-sess-test".into(),
+            recipe: "dev".into(),
+            place_host: place,
+            user: "ubuntu".into(),
+            home: "/home/ubuntu".into(),
+            uid: 1000,
+        })
+        .await
+        .unwrap();
+    assert_eq!(list().await.not_asked, ["this machine", "bare.example"]);
+    assert_eq!(asked(), 5, "each of the three hosts referred to was asked");
+}
+
 /// The listing is bounded as a whole, so asking the container hosts one after another would make the bound cover the
 /// sum of their answer times: a fleet of slow but healthy hosts would get a 504 on every read, and "Containers not on
 /// this helm" could never show. Specified: with two container hosts whose `podman ps` each takes 15 seconds (together
@@ -2474,9 +2572,9 @@ async fn the_listing_asks_its_container_hosts_concurrently() {
         waited >= slow && waited < slow + Duration::from_secs(1),
         "the slowest host's time, not the sum: {waited:?}"
     );
-    let listed: Vec<farhelm_proto::environment::ContainerLeftoverView> =
+    let listed: farhelm_proto::environment::ContainerLeftoversView =
         serde_json::from_str(&body_text(response).await).unwrap();
-    let mut places: Vec<_> = listed.iter().map(|row| row.place).collect();
+    let mut places: Vec<_> = listed.containers.iter().map(|row| row.place).collect();
     places.sort_by_key(|place| place.container_host());
     assert_eq!(
         places,

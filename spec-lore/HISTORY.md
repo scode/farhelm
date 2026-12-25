@@ -707,6 +707,11 @@ retired: R-CVE73
   host that failed or did not answer. Showing results per host instead was the alternative not taken. The maintainer
   approved the wording the same day; source: triage outcome `unreachable-host-hides-all-leftover-containers.md`, "Fix
   all".
+- 2026-12-24 (R-DNXMR, R-TV9YX): the maintainer decided that the leftover containers list names the hosts it did not ask
+  instead of saying "None found". Rereading the list when the host checks finish, or asking hosts on record without
+  waiting for a check, were the alternatives not taken. The maintainer approved the wording the same day, and "was seen
+  working" was then narrowed to the latest check since Farhelm started, the case the outcome describes; source: triage
+  outcome `leftover-containers-falsely-none-found.md`, "Fix them all".
 
 ## Cleanup on quit
 

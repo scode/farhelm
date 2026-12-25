@@ -985,10 +985,9 @@ async fn normal_launch_preserves_ambiguous_send_or_failed_cleanup_after_waiter_l
                 let body = axum::body::to_bytes(response.into_body(), 1 << 20)
                     .await
                     .unwrap();
-                serde_json::from_slice::<Vec<farhelm_proto::environment::ContainerLeftoverView>>(
-                    &body,
-                )
-                .unwrap()
+                serde_json::from_slice::<farhelm_proto::environment::ContainerLeftoversView>(&body)
+                    .unwrap()
+                    .containers
             };
             assert!(
                 list()

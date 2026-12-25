@@ -508,6 +508,16 @@ pub struct EnvironmentHostView {
     pub setup_unfinished: bool,
 }
 
+/// The reply of `GET /api/container-orphans`. An empty `containers` proves that
+/// nothing is left behind only when `not_asked` is empty too.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContainerLeftoversView {
+    pub containers: Vec<ContainerLeftoverView>,
+    /// Display names of the container hosts this listing did not ask, in the
+    /// hosts list's order.
+    pub not_asked: Vec<String>,
+}
+
 /// Cleanup identifies confirmed owned resources separately from their names.
 /// Interrupted launches with a recorded host use ordinary whole-host removal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

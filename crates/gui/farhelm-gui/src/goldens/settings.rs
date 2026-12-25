@@ -443,14 +443,19 @@ fn answer_settings_reads(
                     }])
                 }
                 "/api/credentials" => serde_json::json!([]),
-                "/api/container-orphans" if container_leftover => serde_json::json!([{
-                    "id": "a".repeat(64),
-                    "name": "build-check",
-                    "place": { "kind": "podman_host", "host": 2 },
-                    "role": "session",
-                    "host": null,
-                }]),
-                "/api/container-orphans" => serde_json::json!([]),
+                "/api/container-orphans" if container_leftover => serde_json::json!({
+                    "containers": [{
+                        "id": "a".repeat(64),
+                        "name": "build-check",
+                        "place": { "kind": "podman_host", "host": 2 },
+                        "role": "session",
+                        "host": null,
+                    }],
+                    "not_asked": [],
+                }),
+                "/api/container-orphans" => {
+                    serde_json::json!({ "containers": [], "not_asked": [] })
+                }
                 // Credentials' and Tensorlake's key forms picture no key saved, as their references do; Recipes
                 // pictures rows that can build, which takes a saved key and Farhelm's SSH key. Tensorlake's list of
                 // sandboxes not on this helm takes a saved key too.

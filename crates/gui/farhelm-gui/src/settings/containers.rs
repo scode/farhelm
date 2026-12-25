@@ -32,7 +32,10 @@
 //! - **The leftovers are read when first shown, on Refresh and after a Delete.** They are not pushed, so the section
 //!   reads them (the pattern Agent trust follows), and a reply reaches only the section it was sent for. Each Refresh
 //!   starts a new round, and the answers of an older round are dropped (`Containers::round`). A failed read keeps
-//!   the earlier rows beside its reason. Only a successful listing can report that no leftovers were found.
+//!   the earlier rows beside its reason. Only a successful listing can report that no leftovers were found, and only
+//!   if the helm asked every container host. It names the hosts it did not ask, and they show as "Not checked", as
+//!   does a host added or given a new address since that listing (`Containers::listed_hosts`). A check that finishes
+//!   later does not reread the list; Refresh does.
 //! - **Delete always asks.** Delete asks inline, under the lists, naming the container, with focus on Cancel since the
 //!   removal cannot be undone; its answer acts on the row as it was asked about. A leftover with a host row goes through
 //!   ordinary host removal (`DELETE /api/hosts/{id}`), whose connection hold and provisioning lock it needs; one without
@@ -55,7 +58,7 @@
 //! new until its checks were asked for and its second read answered.
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
-use farhelm_proto::environment::ContainerLeftoverView;
+use farhelm_proto::environment::{ContainerLeftoverView, ContainerLeftoversView};
 use farhelm_proto::ui_channel::{Availability, Collection, ContainerCheckView, HostView};
 use gpui::{
     AnyWindowHandle, App, Context, Div, ElementId, InteractiveElement as _, IntoElement,
@@ -113,8 +116,11 @@ struct Refused {
 /// The Containers section, a view of its own that Settings makes the first time Containers shows in an opening and
 /// keeps until the dialog closes (see the module docs).
 pub(super) struct Containers {
-    /// Rows from the last completed listing, minus containers this section has since deleted.
-    leftovers: Option<Vec<ContainerLeftoverView>>,
+    /// The last completed listing, minus containers this section has since deleted.
+    leftovers: Option<ContainerLeftoversView>,
+    /// The container hosts in the store as that listing arrived. It says nothing about one that joined, or got another
+    /// address, since then. `None` if the store had no hosts list to go by.
+    listed_hosts: Option<HashSet<Address>>,
     /// The last failed listing's reason, kept beside the earlier rows until a listing succeeds.
     leftover_error: Option<HostText>,
     /// The first refusal among the current round's checks still not superseded by a pushed result ([`Refused`]).
@@ -143,7 +149,7 @@ impl Containers {
     /// Let the golden wait for a real leftover read before asking the same question as Delete.
     #[cfg(test)]
     pub(super) fn first_leftover_for_golden(&self) -> Option<ContainerLeftoverView> {
-        self.leftovers.as_ref()?.first().cloned()
+        self.leftovers.as_ref()?.containers.first().cloned()
     }
 
     /// Show a discovery refusal and the Delete question for an earlier row. The interaction tests exercise Refresh.
@@ -163,6 +169,7 @@ impl Containers {
     pub(super) fn new(surface: Option<(AnyWindowHandle, LayerId)>, cx: &mut Context<Self>) -> Self {
         let mut section = Containers {
             leftovers: None,
+            listed_hosts: None,
             leftover_error: None,
             refused: None,
             asked: None,
@@ -239,15 +246,12 @@ impl Containers {
         let asked = self.asked.get_or_insert_with(HashSet::new);
         // Remember only current addresses: the helm keeps one result per host, for its current address, so a host
         // moved away and back needs asking again, while one whose check never stores a result stays asked.
-        let current: HashSet<Address> = listed
-            .iter()
-            .map(|(host, _)| (host.id, host.destination.clone()))
-            .collect();
+        let current: HashSet<Address> = listed.iter().map(|(host, _)| address(host)).collect();
         asked.retain(|address| current.contains(address));
         let wanted: Vec<(Address, Option<u64>)> = listed
             .into_iter()
             .filter(|(_, check)| every || (check.checked_at.is_none() && !check.refreshing))
-            .map(|(host, check)| ((host.id, host.destination.clone()), check.checked_at))
+            .map(|(host, check)| (address(host), check.checked_at))
             .filter(|(address, _)| !asked.contains(address))
             .collect();
         let hosts: Vec<i64> = wanted.iter().map(|((host, _), _)| *host).collect();
@@ -286,12 +290,18 @@ impl Containers {
             ApiPath::api(&["container-orphans"]),
             "GET /api/container-orphans",
             cx,
-            move |answer: Result<Vec<ContainerLeftoverView>, HostText>, cx| {
+            move |answer: Result<ContainerLeftoversView, HostText>, cx| {
                 let _ = section.update(cx, |section, cx| {
                     if section.round == round {
                         match answer {
-                            Ok(rows) => {
-                                section.leftovers = Some(rows);
+                            Ok(listed) => {
+                                section.leftovers = Some(listed);
+                                section.listed_hosts = match container_hosts(cx) {
+                                    Hosts::Listed(hosts) => {
+                                        Some(hosts.iter().map(|(host, _)| address(host)).collect())
+                                    }
+                                    Hosts::Reading | Hosts::Unreadable(_) => None,
+                                };
                                 section.leftover_error = None;
                                 section.refresh_focus.take_over(cx);
                             }
@@ -302,6 +312,23 @@ impl Containers {
                 });
             },
         );
+    }
+
+    /// The names of the container hosts the last listing says nothing about: the ones the helm did not ask, then the
+    /// ones that joined or moved since ([`Containers::listed_hosts`]).
+    fn not_checked(&self, cx: &App) -> Vec<String> {
+        let Some(listed) = &self.leftovers else {
+            return Vec::new();
+        };
+        let mut names = listed.not_asked.clone();
+        if let (Some(known), Hosts::Listed(hosts)) = (&self.listed_hosts, container_hosts(cx)) {
+            for (host, _) in hosts {
+                if !known.contains(&address(host)) && !names.contains(&host.name) {
+                    names.push(host.name.clone());
+                }
+            }
+        }
+        names
     }
 
     /// The user pressed Delete on `row` at `mark`: ask, inline, whether to delete it (the module docs).
@@ -384,10 +411,12 @@ impl Containers {
                     match answer {
                         Ok(_) => {
                             // The follow-up read can fail. A container this section just deleted must stay gone.
-                            if let Some(rows) = &mut section.leftovers {
-                                rows.retain(|entry| entry.place != row.place || entry.id != row.id);
+                            if let Some(listed) = &mut section.leftovers {
+                                listed
+                                    .containers
+                                    .retain(|entry| entry.place != row.place || entry.id != row.id);
                                 // An empty cache after Delete says nothing about the next complete listing.
-                                if rows.is_empty() {
+                                if listed.containers.is_empty() {
                                     section.leftovers = None;
                                 }
                             }
@@ -557,6 +586,7 @@ impl Render for Containers {
             .id("containers-leftovers-heading")
             .role(Role::Heading)
             .aria_label(LEFTOVERS_LABEL);
+        let not_asked = self.not_checked(cx);
         let rows = match (&self.leftovers, &self.leftover_error) {
             (None, None) => vec![
                 Self::status(
@@ -566,12 +596,14 @@ impl Render for Containers {
                 )
                 .into_any_element(),
             ],
-            (Some(rows), None) if rows.is_empty() => {
+            (Some(listed), None) if listed.containers.is_empty() && not_asked.is_empty() => {
                 vec![Self::status("containers-leftovers-none", "None found", cx).into_any_element()]
             }
-            (Some(rows), _) => rows
+            (Some(listed), _) => listed
+                .containers
                 .iter()
                 .map(|row| self.leftover_row(row, cx).into_any_element())
+                .chain(not_checked_line(&not_asked, cx).map(IntoElement::into_any_element))
                 .collect(),
             (None, Some(_)) => Vec::new(),
         };
@@ -632,6 +664,39 @@ impl Render for Containers {
             )
             .child(leftovers)
     }
+}
+
+/// The line naming `hosts`, the container hosts the last listing says nothing about, if any: one of them may still
+/// hold a leftover. It stands where "None found" would, so it is a status as that is.
+fn not_checked_line(hosts: &[String], cx: &App) -> Option<impl IntoElement> {
+    const ID: &str = "containers-leftovers-not-checked";
+    if hosts.is_empty() {
+        return None;
+    }
+    let mut line =
+        HostSentence::new("containers-leftovers-not-checked-words").text("Not checked: ");
+    for (index, host) in hosts.iter().enumerate() {
+        if index > 0 {
+            line = line.text(", ");
+        }
+        line = line.host(&HostText::from_host(host.clone()));
+    }
+    let palette = theme::palette(cx);
+    Some(
+        div()
+            .id(ID)
+            .debug_selector(|| ID.to_owned())
+            .role(Role::Status)
+            .aria_label(line.accessible_name())
+            .text_size(metrics::TEXT_MD)
+            .text_color(theme::color(palette.fg_0))
+            .child(line),
+    )
+}
+
+/// `host` at its current address ([`Address`]).
+fn address(host: &HostView) -> Address {
+    (host.id, host.destination.clone())
 }
 
 /// The container hosts as the section lists them ([`container_hosts`]), borrowed from the store.
