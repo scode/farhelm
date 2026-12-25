@@ -59,6 +59,8 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
   setting authorizes the update without a confirmation prompt.
 - R-V0PFN: Update never downgrades: it installs the helm's own build, and a host reporting a newer build is refused with
   both versions named.
+- R-27MHZ: An Update that installed a release the helm downloaded fails, naming both versions, if the supervisor that
+  answers afterwards reports an older build.
 - R-XFK4F: Update refuses a host whose supervisor reports a database schema newer than the helm's build can open; that
   host needs a build at least that new.
 - R-DKVDX: The newer-schema refusal names the host's schema, and helms from v0.31.0 on refuse rather than install a
@@ -264,6 +266,15 @@ test:crates/gui/farhelm-gui/src/hosts/update/tests.rs::the_menus_update_plans_th
 The user updates the helm instead.
 
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::update_refuses_a_host_running_a_newer_farhelm
+
+### R-27MHZ: The old version still answers
+
+Another supervisor on the host, started by hand or by a desktop app there, can keep the state directory in use so that
+the updated service can't start. Update doesn't look for that supervisor or stop it (R-HNJRC). After an Update from a
+staged directory nothing is compared, because its files carry no version.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::an_update_fails_while_the_old_build_still_answers,
+test:crates/farhelm-helm/src/provisioning.rs::an_automatic_update_answered_by_the_old_build_is_not_repeated
 
 ### R-XFK4F: A newer database schema
 

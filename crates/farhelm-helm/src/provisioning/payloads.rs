@@ -87,7 +87,7 @@ pub trait PayloadSource: std::fmt::Debug + Send + Sync {
     /// Whether this source installs the running helm's own published release.
     /// Only then is [`Self::path`] a download the user may be waiting for,
     /// and only then is the installed version known: a staged directory's
-    /// files say nothing about theirs (R-TNAMC). `false` unless a source
+    /// files say nothing about theirs (R-27MHZ). `false` unless a source
     /// promises it, so a new one can't claim a version by accident.
     fn installs_own_release(&self) -> bool {
         false

@@ -734,10 +734,6 @@ consequences.
   automatic-update scan (`provisioning/automatic.rs:237`) ignores a failed Uninstall, so it can reinstall Farhelm on an
   out-of-date host the user asked to remove it from and replace the record of what was left (`R-C8FF5`).
 
-- [`update-succeeds-with-old-build-answering.md`](update-succeeds-with-old-build-answering.md) — `attach_supervisor`
-  (`provisioning/service.rs:4138`) never compares the answering build with the installed one, so on a host with a
-  hand-started old supervisor Update falsely succeeds and automatic updates can repeat, dropping sessions.
-
 - [`update-installs-on-unverified-silent-host.md`](update-installs-on-unverified-silent-host.md) — Update never compares
   the recorded identity when no supervisor answers (`provisioning/service.rs:2091`, `3522`), so it can install Farhelm
   on another machine now behind the destination before failing with the identity message.

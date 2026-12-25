@@ -2369,31 +2369,6 @@
   About 80 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/host-updates-land-safely.md`
 
-## update-succeeds-with-old-build-answering.md
-
-- Outcome: `fix code`
-- Assessment: A remote machine runs a Farhelm that someone started by hand, or that its own desktop app started. You
-  update it from here, and Farhelm says it is done, but the old version is still the one answering. With automatic
-  updates on it can update again and again, dropping your session views each time. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. Attach accepts any connected client with a new incarnation and
-  never compares versions (crates/farhelm-helm/src/provisioning/service.rs:4123-4140). The restart is only
-  `systemctl --user restart` of a simple service (provisioning/backend.rs:3439-3454), which succeeds even if the new
-  process then exits. A Completed run records no suppression, and an older build still counts as needing an update
-  (automatic.rs:167-172, 237-256). A supervisor started by a Linux desktop app is not the provisioned service either,
-  and only Macs refuse Update for a host with the app (R-5SQ6A). Not verified: How long it repeats: systemd's start
-  limit may fail a later update and stop the loop. Not observed. Bucket: `high`. `other` is defensible given the
-  uncommon setup. `high` holds because of the repeated disconnects and the false success.
-- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
-  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
-  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
-  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
-  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
-  part. For this finding that means `fix code`.
-- Completion criteria: After an update from a release, fail the run if the supervisor that answers still reports an
-  older version than the one installed, and name both. Limiting the check to downloaded releases avoids the obstacle
-  that stopped the earlier attempt. A failed run already stops automatic repeats. About 70 lines, tests included.
-- Execution: planned in `plans/queue/host-updates-land-safely.md`
-
 ## update-installs-on-unverified-silent-host.md
 
 - Outcome: `fix spec`
