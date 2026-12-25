@@ -158,3 +158,151 @@ Skipped:
 - Review of in-app wording: required to run on Gemini 4 Neon, which was signed out where this plan ran then, so the
   landing monitor ran it over the whole stack and sent back three findings. All three were taken word for word: the new
   sentence and the two older refusals it follows.
+
+### Landing
+
+#### What else landed
+
+This plan landed second in its round, after `menus-act-on-what-you-chose` (#6175 to #6179) and before
+`restored-backup-keeps-newer-work` (#6181 to #6183). The first one meets this plan in one place: it keeps an unfinished
+launch form until you come back to it. A container form that you filled in before accepting a new machine can therefore
+wait longer than before, and it still names that host. The plan had already left open forms out of scope. The other plan
+has nothing to do with this one's work.
+
+Main had gained more since this plan was built, and none of it upsets the plan: removed credentials that stay removed
+(#6136, #6137, #6149, #6158 and #6159), a warning when a Linux host may end your sessions at logout (#6138 and #6155),
+chat answers and `/clear` (#6168 to #6173), failed restarts (#6140, #6154 and #6163), and deletes that spare what you
+use (#6164 to #6166). The credential work also changed what happens when you accept a new machine. Both sets of steps
+now run together there, and either all of them are saved or none. The rest were records of plans and review findings
+(#6162, #6186 and #6189). The rebase changed none of this plan's code or rules.
+
+#### The landing's review
+
+Three reviewers shared the written rules between them, checked this plan against them, and read its code and tests for
+bugs. They worked by reading. They found nothing to fix, no bug that this plan brings in, and nothing that needs a
+decision from you. The landing changed nothing in this plan.
+
+The entry in `TODO.md` about your decision on renamed Tailscale hosts (#6167) still matches what lands.
+
+#### What changed in the report
+
+- The report says that the `containers-leave-nothing-behind` plan needs a small update before it runs. An executor has
+  since started on it, and its text still quotes the refusal as it was. That executor, or the landing of its work, has
+  to take over the new wording, the sentence about renaming with its tests, and the gap recorded in the rule. I left the
+  plan's text alone, because nobody may edit a plan that an executor is working on. I have noted the point in the
+  landing monitor's own log, so that the landing checks it.
+- The report's test results are from before the rebase. The results below are from after it.
+
+#### Leftovers
+
+The executor's other four follow-ups still stand, with the reasons given in the report: the app doesn't say that
+accepting a new machine disables its container templates, a template that was open or whose delete you undo can point at
+the new machine again, a machine shared from another tailnet can take or block a short name, and one written rule is
+less exact than the code. So does the point about the suggested folder that Replace as guarded instead still remembers.
+
+From the landing's reviewers. I left all four alone:
+
+- **A container launch that is running while you accept a new machine can put that host back among your recent setups,
+  and make it the last container host again.** The old connection would have to finish the launch around the moment you
+  accept. A reviewer found it by reading, and nobody reproduced it. It was possible before. I left it because it takes a
+  coincidence of moments, and no template starts anything because of it.
+- **The list of templates doesn't say plainly that a template is disabled.** It says "on host 0", and using the template
+  says that it names a place that is unavailable here. Only the editor says "Unavailable host". The report and the
+  release note's draft say that the templates tell you their container host is unavailable, which is a little more than
+  the list does. An import of settings has shown the same until now. I left it because the plan asked for the existing
+  words.
+- **If you import settings that list this very machine as a container host, its container templates can start on the
+  first installation that answers there.** Farhelm doesn't ask first, because the imported entry has no identity yet.
+  That was so before, and the plan doesn't cover imports, so I left it.
+- **When a whole tailnet gets a new domain name, the new hint suggests renaming the machine to the name it already
+  has.** This is new with the plan, because the refusal had no hint before. I left it because the sentence starts with
+  "If" and claims nothing false, and such a change is rare.
+
+The Manage hosts page of the docs still leaves out the disabled templates, for the reason given in the report.
+
+#### Checks
+
+Checks run now, on the three plans of this round together. What lands is the content of commit 065a22ad. Merging gives
+the commits new ids on main, which has meanwhile gained only planning documents, review findings and triage decisions.
+
+The tests ran on several commits, because the landing kept fixing `restored-backup-keeps-newer-work` in between. Commit
+44452dde has all three plans, with only what the rebase needed. The later ones add the landing's fixes: the menu tests
+of `menus-act-on-what-you-chose`, and what Restart does with a newer chat in `restored-backup-keeps-newer-work`. The
+last tests ran on the final code; after them only a comment, a sentence of a written rule and a history entry changed.
+
+On the test worker (Linux on arm64), on the final code:
+
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings`; both passed.
+- The supervisor's unit tests, `cargo nextest run --locked -p farhelm-supervisor --lib`; all 2356 passed, and the 12
+  others are ignored by design (run ff8a0762-da32-4e35-8b41-c34b97409d95).
+- The two new Restart tests alone; both passed (run d6c9203d-4f68-47b9-9b4d-41cb4eeafc73). I then broke the fix in four
+  ways on purpose, one at a time, and each time at least one of the two tests failed, as it should (runs
+  5ce80098-f591-4982-92e6-e973fa6f6357, 5e5a7f18-3470-421e-af55-0210b0d373d2, fdad4f11-f2b1-4e44-9053-c5b1220a6d17 and
+  8c0d4daa-b22c-4ed2-a603-9d446f01e8f3).
+
+On the test worker, on earlier commits. These still count, because the later fixes don't touch what they cover, or were
+tested again as listed here:
+
+- On 44452dde, all passed:
+  - the unit tests of the desktop app and of the terminal's data model,
+    `cargo nextest run --locked -p farhelm-gui -p farhelm-grid-model --lib`; 5418 passed, and the 19 others are ignored
+    by design (run 2413385b-0b38-494d-9900-a6b7acca96db);
+  - the tests of the app's package, `cargo nextest run --locked -p farhelm-desktop`; 189 passed (run
+    4de4ca7f-92a5-48d1-bad0-17fa1d07ef9a);
+  - the unit tests of the helm, the supervisor, the `farhelm` command and the code they share,
+    `cargo nextest run --locked -p farhelm-proto -p farhelm-common -p farhelm-helm -p farhelm-supervisor -p farhelm --lib --bins`;
+    5390 passed, and the 15 others are ignored by design (run 398d4611-e195-43ff-a374-668ec4bcf1cc);
+  - 405 end-to-end tests of attachments, new sessions, restarts, chat sessions, starting and stopping, terminals that
+    outlive the supervisor, and duplicate hosts (run 2d2f4c2a-b3eb-4451-b955-72526be808e9). One of them skipped the part
+    that needs zsh.
+- With the first version of the Restart fix, the two suites that drive the real app,
+  `scripts/test-worker/test-worker.sh gui smoke lifecycle`: 48 of 49 steps of the first passed, and the step that pastes
+  is always skipped on Linux (run 16753b45-7a78-44ba-90b3-c249babc8c6e); the second, which starts, updates and ends the
+  app, passed (run d47f3498-97d5-45de-ae81-d65b32304435).
+- After the menu tests had moved to the real fonts, the desktop app's unit tests again; all 5381 passed, and the 19
+  others are ignored by design (run ef7a2e81-654b-4a61-8aca-d4e18ae4d4f5).
+
+On a rented cloud machine (Linux on x86_64), twice, with an early and a nearly final version of the Restart fix: 254
+end-to-end tests of attachments, new sessions, restarts, chat sessions, starting and stopping, and duplicate hosts. The
+first time all passed (run 882493e6-7abd-46e6-b966-bb69e2c6c43a). The second time 253 passed and one failed (run
+2fa0cc18-2200-4a7d-be6c-ca48e93691df). Each time, the part of one test that needs zsh skipped itself.
+
+Runs that failed:
+
+- **One end-to-end test about jobs that a session starts in its own tmux server**, in that second run on the cloud
+  machine. It failed while it set itself up, before it reached anything that these plans change: tmux had not moved its
+  job to the place where the test expects it. The test passed in both earlier runs, and then 30 times in a row on its
+  own on the same machine. I don't know why it failed. Load on that machine is my guess, because the test ran there
+  beside others, but nothing I kept shows it. After a single failure I did not list it as an unreliable test.
+- **My own first version of a new Restart test**, twice, because it counted a message wrongly (run
+  1ce1f43d-7cb0-4bd8-a0b2-ca6e02c1b7d4 on the worker, and run f888ed40-b94d-4c24-a169-ff2bba39afa8 on the cloud machine;
+  every other test in them passed).
+- **An unfinished version of that test**, which did not compile, so nothing was tested (runs
+  f0d4567e-d218-4b8b-a394-93f839b83f0f and a50eca1d-c84c-494d-8573-a26b38852a66, and four with deliberate faults:
+  79948135-56c3-4979-8e7a-f6b075c22e76, 48ca3e9e-956e-4bde-921d-2b4404be0134, 8daa511e-44ed-4f46-acf0-2ca0bd2cfe76 and
+  43f3b8e3-d5c3-49f5-9a1c-200b04e4ea59).
+
+On the development machine:
+
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`, on 44452dde; nothing differs (run
+  22eca7ba-af75-4afa-9628-dd5e1780ca68).
+- These passed on commit 065a22ad, except the check of the desktop app's own lint rules (`check-gui-lints.py`), which
+  ran before the last fixes to the supervisor: `cargo fmt --all --check`, `python3 -B scripts/spec-for check`,
+  `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/test-gui-agent.py` and `python -B scripts/check-test-sleeps.py` with the isolated interpreter.
+- `dprint check` (Markdown formatting) passed on the Markdown files that the plans change, except the archive of triage
+  decisions, which fails on main too.
+
+Skipped:
+
+- A real Antigravity account, because it costs money and a real agent can't be made to fail at a chosen moment. The
+  tests use a stand-in.
+- A real backup of a real installation, and a real power loss. The tests build the same state themselves.
+- A real Tailscale network with a renamed machine. The tests use recorded answers.
+- The three tests that install or uninstall a real Farhelm. They skipped themselves and count as passed, because the
+  built program wasn't where they look for it. The plans don't change installing or uninstalling.
+- The rest of the end-to-end tests. The plans don't change what they cover.
+- Anything on a Mac, because none was available.
+- On-demand CI. Landing does not require it.

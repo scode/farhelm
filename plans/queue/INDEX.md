@@ -7,7 +7,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `always-ask-before-hidden-loss.md` — Ask before Replace, closing a tab or deleting a credential destroys something, also with confirmations skipped. (after `menus-act-on-what-you-chose.md`)
 - [in-flight e5111c] `keep-dictated-speech.md` — Keep a voice recording on the computer until it is delivered or discarded, through a lost microphone, an ended agent, a failed upload, a switch or a quit. (after `direct-agent-viewport-rendering.md`)
 - [held] `keep-typed-messages.md` — Bring back under Up every message an agent in the Farhelm interface never read, and keep a set-aside draft across session switches. (after `chat-answers-match-the-screen.md`, `failed-restart-keeps-conversation.md`)
-- [landing ab9aaa] `trust-stays-with-its-machine.md` — Keep trust, remembered commands and host names with the machine they were given to.
 - [complete] `restored-backup-keeps-newer-work.md` — After an older supervisor database is restored, keep newer attachments and recognize agents that still run from a later Restart.
 - [held] `accept-six-edge-cases.md` — Record six accepted edge cases in the rules, with no change in behavior.
 - [in-flight 776578] `direct-approvals-show-the-action.md` — Show an agent's whole request or cancel it, and refuse wrong conversations and unconfirmed settings in the Farhelm interface. (after `chat-answers-match-the-screen.md`)
