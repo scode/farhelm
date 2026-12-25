@@ -352,33 +352,43 @@ mod tests {
         assert_eq!(fake.decisions(), [FakeDecision::TakeBack]);
     }
 
-    /// A GUI test can stage either unordered reply first, even with ordered work outstanding. The recorded lane
-    /// also lets callers pin the scheduling choice at the GUI boundary.
+    /// A GUI test can stage either unordered reply first, even with ordered work outstanding, and can answer a session
+    /// query before an ordered command sent earlier (R-RQCY2). The recorded lane also lets callers pin the scheduling
+    /// choice at the GUI boundary.
     #[test]
     fn unordered_replies_can_pass_earlier_commands_in_the_fake() {
         let (mut fake, handle, mut events) = FakeHelm::new();
         fake.connect(vec![]);
-        let ordered =
-            handle.command_in_lane(Lane::Unordered, Method::Put, ApiPath::session_query(), None);
         let path = ApiPath::api(&["hosts"]).unwrap();
+        let held = handle.command(Method::Get, path.clone(), None);
+        // Asked for on the ordered lane, which a query never joins.
+        let filter =
+            handle.command_in_lane(Lane::Ordered, Method::Put, ApiPath::session_query(), None);
         let first = handle.command_in_lane(Lane::Unordered, Method::Get, path.clone(), None);
         let last = handle.command_in_lane(Lane::Unordered, Method::Get, path, None);
         let sent = fake.commands();
-        let [query, before, after] = &sent[..] else {
-            panic!("expected three commands");
+        let [ordered, query, before, after] = &sent[..] else {
+            panic!("expected four commands");
         };
         assert_eq!(
-            [query.lane, before.lane, after.lane],
-            [Lane::Ordered, Lane::Unordered, Lane::Unordered]
+            [ordered.lane, query.lane, before.lane, after.lane],
+            [
+                Lane::Ordered,
+                Lane::Unordered,
+                Lane::Unordered,
+                Lane::Unordered
+            ]
         );
         fake.reply(after.id, 201, None);
         fake.reply(before.id, 202, None);
-        fake.reply(query.id, 200, None);
+        fake.reply(query.id, 204, None);
+        fake.reply(ordered.id, 200, None);
         while events.try_recv().is_some() {}
         for (completion, sent, status) in [
             (last, after, 201),
             (first, before, 202),
-            (ordered, query, 200),
+            (filter, query, 204),
+            (held, ordered, 200),
         ] {
             let reply = completion.now_or_never().unwrap().unwrap();
             assert_eq!((reply.id, reply.status), (sent.id, status));

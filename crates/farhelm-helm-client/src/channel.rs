@@ -18,10 +18,11 @@
 //! - `HelmEnded` is final. The embedder reports it ([`ChannelHandle::helm_ended`]) when the helm it ran exited; a new
 //!   helm gets a new connection.
 //!
-//! The watchdog is the one liveness rule: the channel is broken when the snapshot, an admitted command, or a ping
-//! stays unanswered for [`ChannelConfig::watchdog`]. An ordered command's clock starts when the previous ordered
-//! reply arrives, or at send if that lane is empty. Every unordered command has its own clock from send. The
-//! earliest deadline wins. The default of 30 s sits above the helm's 20 s bound on waiting for a host.
+//! The watchdog is the one liveness rule: the channel is broken when the snapshot, an admitted command, or a ping stays
+//! unanswered for [`ChannelConfig::watchdog`]. An ordered command's clock starts when the previous ordered reply
+//! arrives, or at send if that lane is empty. Every unordered command, the session query among them (R-RQCY2), has its
+//! own clock from send. The earliest deadline wins. The default of 30 s sits above the helm's 20 s bound on waiting for
+//! a host.
 //!
 //! However the channel breaks, the GUI hears the new state first and only then sees its pending commands fail, all with
 //! the one opaque [`CommandError::Reset`] (R-XC6EG, R-B403W). The GUI drops its UI-session owner when it reads the
@@ -201,8 +202,9 @@ impl ChannelHandle {
         self.command_in_lane(Lane::Ordered, method, path, body)
     }
 
-    /// Send on a chosen lane with the same event-before-reply guarantee as [`Self::command`]. Unordered work
-    /// must be independent of unanswered commands. The channel-local session query is always ordered.
+    /// Send on a chosen lane with the same event-before-reply guarantee as [`Self::command`]. Unordered work must be
+    /// independent of unanswered commands. The channel-local session query never joins the ordered lane, whatever
+    /// `lane` says ([`Lane::for_path`]).
     pub fn command_in_lane(
         &self,
         lane: Lane,

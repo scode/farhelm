@@ -590,7 +590,7 @@ fn a_pending_stop_shows_beside_the_title_and_refuses_only_its_own_sessions_actio
     test_support::click(cx, "prompt-cancel");
     test_support::click(cx, "session-row-a");
     assert_eq!(selected(cx).as_deref(), Some("a"));
-    // The opening's writes (and the session query naming a) wait behind a's Stop, so they are read, not answered.
+    // The opening's writes are read, not answered: nothing here depends on their answers.
     // Leaving the running b sends b's on-leave seen mark, which is one of them.
     for (path, _) in sent(&mut fake) {
         assert!(

@@ -3,12 +3,17 @@ summary = "The helm-GUI API surface: UI channel envelopes, lanes and pushed coll
 depends = ["crates/farhelm-proto/src/launch"]
 wire_depends = ["website","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/tensorlake"]
 implements = ["helm-connection","hosts-connection","hosts-provisioning","tensorlake-hosts","agent-cli-approvals","agent-cli-core","notifications-alerts","notifications-notices","environments-credentials","environments-recipes","hosts-ui","file-links","attachments","destructive-consent","settings-and-preferences","feedback-announcements-help","session-identity","agent-cli-environments","agent-cli-launch","agent-integration","desktop-chrome-and-ui","launch-agent-options","launcher-flow","session-creation","session-list","sessions-lifecycle","session-status-row","session-view","terminal-core","environments-containers","environments-sandbox-sessions","checkouts","open-url-and-tunnels"]
-implements_rules = ["R-GTD84","R-CC2S1","R-6VHWT","R-2P4J5","R-AM5N4","R-CTAZT","R-PPJJJ","R-BBMQG"]
+implements_rules = ["R-GTD84","R-CC2S1","R-6VHWT","R-2P4J5","R-AM5N4","R-CTAZT","R-PPJJJ","R-BBMQG","R-AHFM9","R-1QVQG"]
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
 reason = "R-1Z8ZE keeps the host tunnel save precondition and bundle defaults visible alongside credentials and the shared bundle shape"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "the session query's own order (R-RQCY2) took the file 0.6 KB past 15.0 KB; the file covers the channel and the REST bodies, and splitting them needs a submodule, left for spec maintenance"
 
 [[owns]]
 path = "crates/farhelm-proto/src/announcements.rs"
@@ -109,11 +114,11 @@ See `crates/farhelm-proto/src/ui_channel.rs` and its `path` module for the chann
   Recording reports bypass both command lanes without a reply and replace or clear the channel's one hold, which ends on
   disconnect.
 - R-17MA0: Commands are ordered by default: each ordered command starts only after the preceding ordered command
-  replies, so a launch cannot overtake its template save.
+  replies, so a launch cannot overtake its template save. The session query is outside this order (R-RQCY2).
 - R-YYTPX: The GUI may mark independent commands Unordered; those start on arrival and may answer in any order,
   alongside ordered work.
-- R-RQCY2: The session query always stays ordered (it changes the channel's projection); Suspend's host activity read
-  uses the unordered lane.
+- R-RQCY2: The session query waits only for the session query before it, never for another command, whatever lane the
+  GUI names; Suspend's host activity read uses the unordered lane.
 - R-24ZQS: Queued ordered and in-flight unordered commands share one backlog limit; the channel serializes replies and
   pushes; heartbeats bypass both lanes.
 
@@ -163,7 +168,8 @@ test:crates/farhelm-helm/src/ui_channel_tests.rs::the_snapshot_on_open_holds_eve
 ### R-17MA0: Ordered by default
 
 Beyond R-E2H8W (the helm receives the window's commands in the order the user gave them): the channel starts each
-ordered command after the preceding ordered command replies, whether done, refused or accepted.
+ordered command after the preceding ordered command replies, whether done, refused or accepted. The session query has
+its own order (R-RQCY2), whatever lane the GUI asks for.
 
 enforced_by:
 test:crates/farhelm-helm/src/ui_channel_tests.rs::a_command_waits_for_the_one_before_it_while_heartbeats_are_answered,
@@ -177,9 +183,13 @@ test:crates/farhelm-helm-client/src/channel/tests.rs::unordered_replies_can_over
 
 ### R-RQCY2: Which lane two commands take
 
-Suspend's activity read reads the helm's session cache for that host.
+The session query changes only the channel's own projection, and no other command reads that, so its one order is
+against other session queries: the helm answers each as it arrives, and their replies come in the order they were sent.
+The GUI relies on that order to tell which choice a reply serves. Suspend's activity read reads the helm's session cache
+for that host.
 
-enforced_by: review
+enforced_by: test:crates/farhelm-helm/src/ui_channel_tests.rs::a_session_query_waits_only_for_the_query_before_it,
+review
 
 ### R-24ZQS: One backlog limit
 

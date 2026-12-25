@@ -499,7 +499,8 @@ async fn a_command_waits_for_the_one_before_it_while_heartbeats_are_answered() {
 }
 
 /// A slow ordered save leaves room for an independent command to push its changes and answer. The following
-/// ordered read still sees the saved value. A session query has the same order even when the wire asks otherwise.
+/// ordered read still sees the saved value. A session query doesn't wait for the save either, even when the wire asks
+/// for the ordered lane (R-RQCY2).
 #[farhelm_testtrace::test]
 async fn unordered_work_answers_with_its_changes_while_ordered_commands_stay_fifo() {
     let routes = Arc::new(TestRoutes::default());
@@ -515,7 +516,7 @@ async fn unordered_work_answers_with_its_changes_while_ordered_commands_stay_fif
     wait_at_save_gate(&routes, &release).await;
     for request in [
         command(2, "GET", "/api/test/value", None),
-        command_in_lane(Lane::Unordered, 3, "GET", SESSION_QUERY_PATH, None),
+        command_in_lane(Lane::Ordered, 3, "GET", SESSION_QUERY_PATH, None),
         command_in_lane(
             Lane::Unordered,
             4,
@@ -527,6 +528,15 @@ async fn unordered_work_answers_with_its_changes_while_ordered_commands_stay_fif
         driven.to_channel.send(request).await.unwrap();
     }
 
+    let ServerMessage::Reply(query) = next_while_save_is_held(&mut driven, &routes, &release).await
+    else {
+        panic!("the query is answered first, before the next command is even read");
+    };
+    assert_eq!(
+        (query.id, query.status),
+        (3, 405),
+        "the channel handled the query itself"
+    );
     let ServerMessage::Changes(changes) =
         next_while_save_is_held(&mut driven, &routes, &release).await
     else {
@@ -546,12 +556,6 @@ async fn unordered_work_answers_with_its_changes_while_ordered_commands_stay_fif
     assert_eq!((saved.id, saved.status), (1, 204));
     let read = next_reply(&mut driven).await;
     assert_eq!((read.id, read.body), (2, Some(serde_json::json!("saved"))));
-    let query = next_reply(&mut driven).await;
-    assert_eq!(
-        (query.id, query.status),
-        (3, 405),
-        "the channel handled the query itself"
-    );
     assert_eq!(routes.unrouted_hits.load(Ordering::SeqCst), 0);
 }
 
@@ -3073,6 +3077,83 @@ async fn the_session_query_filters_the_pushed_list_and_refusals_keep_the_old_one
         panic!("a refused query sends no changes");
     };
     assert_eq!((reply.id, reply.status), (2, 400));
+}
+
+/// Spec (R-RQCY2): a session query is answered, with the list it asked for,
+/// while an earlier ordered command is still waiting for its host. Queries sent
+/// one after another are answered in that order.
+///
+/// Why: a filter used to do nothing visible until a slow host had answered an
+/// unrelated Restart or Launch, up to 20 seconds. The order among queries matters because
+/// the GUI takes the last reply as the choice now in force.
+///
+/// A Stop is the simplest request to hold at the supervisor, so it stands in
+/// for them here, on the ordered lane. The app sends its own Stops unordered.
+#[farhelm_testtrace::test]
+async fn a_session_query_waits_only_for_the_query_before_it() {
+    let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
+    let peer = tokio::spawn(rest_harness::FakeSupervisor::accept(peer_side));
+    let mut harness = rest_harness::spliced_helm_listing(
+        client_side,
+        vec![
+            rest_harness::session("alpha", 100),
+            rest_harness::session("beta", 200),
+        ],
+    )
+    .await;
+    let mut supervisor = peer.await.unwrap();
+    let addr = harness.serve().await;
+    let alpha = harness.local_session_ref("alpha");
+    let stop = farhelm_proto::ui_channel::ApiPath::api(&["sessions", &alpha, "stop"]).unwrap();
+    let mut ws = WsTestClient::connect(addr, UI_CHANNEL).await;
+    let _snapshot = recv_message(&mut ws).await;
+
+    send_message(
+        &mut ws,
+        &command(1, "POST", stop.as_str(), Some(serde_json::json!({}))),
+    )
+    .await;
+    let farhelm_proto::ControlMsg::StopSession { req_id, .. } = supervisor.recv().await else {
+        panic!("the Stop must reach the supervisor");
+    };
+
+    let filtered = set_query(&mut ws, 2, serde_json::json!({ "title": "alp" })).await;
+    assert_eq!(filtered.remove, [harness.local_session_ref("beta")]);
+    for (id, query) in [
+        (3, serde_json::json!({ "title": "bet" })),
+        (4, serde_json::json!({ "sort": "sideways" })),
+        (5, serde_json::json!({})),
+    ] {
+        send_message(
+            &mut ws,
+            &command(id, "PUT", SESSION_QUERY_PATH, Some(query)),
+        )
+        .await;
+    }
+    let mut answered = Vec::new();
+    while answered.len() < 3 {
+        if let ServerMessage::Reply(reply) = recv_message(&mut ws).await {
+            answered.push((reply.id, reply.status));
+        }
+    }
+    assert_eq!(answered, [(3, 204), (4, 400), (5, 204)]);
+
+    supervisor
+        .send(&farhelm_proto::ControlMsg::SessionStopped {
+            req_id,
+            notice: None,
+        })
+        .await;
+    let stopped = loop {
+        if let ServerMessage::Reply(reply) = recv_message(&mut ws).await {
+            break reply;
+        }
+    };
+    assert_eq!(
+        (stopped.id, stopped.status),
+        (1, 200),
+        "the Stop was still out while the queries were answered"
+    );
 }
 
 /// Each accepted session query replaces the channel's whole query, so a field

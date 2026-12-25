@@ -10,8 +10,11 @@
 //! - **Ordered commands are admitted in receive order.** [`run`] starts one
 //!   after the previous ordered command replies, so a quick launch cannot
 //!   overtake its template save. The GUI can mark independent work unordered
-//!   to let it run concurrently. Heartbeats and voice recording state bypass
-//!   both lanes so a host wait can't delay the start of a recording's idle hold.
+//!   to let it run concurrently. The session query, which only this module
+//!   handles, is answered before the next message is read, so queries wait for
+//!   each other and for nothing else (R-RQCY2). Heartbeats and voice recording
+//!   state bypass both lanes so a host wait can't delay the start of a
+//!   recording's idle hold.
 //! - **There are no reads to race.** The GUI never polls. After every command
 //!   and every fleet feed bump, the channel re-runs each pushed collection's
 //!   existing GET handler in process and sends what differs from what it last
@@ -1011,10 +1014,10 @@ fn reply_body(body: &[u8]) -> Option<Value> {
 /// Serve one channel until the GUI goes away, the channel breaks, or another
 /// UI takes the seat.
 ///
-/// Ordered commands start in arrival order. Unordered requests run in this
-/// loop alongside them, so returning drops requests from both lanes. Owned
-/// work carries on and cancellable work stops, as for an HTTP caller that
-/// left. Heartbeats and fleet pushes can reach the GUI during a host wait.
+/// Ordered commands start in arrival order. A session query is answered as
+/// soon as it is received. Unordered requests run in this loop alongside them,
+/// so returning drops requests from both lanes. Owned work carries on and
+/// cancellable work stops, as for an HTTP caller that left. Heartbeats and fleet pushes can reach the GUI during a host wait.
 pub(crate) async fn run(
     mut channel: Channel,
     mut incoming: mpsc::Receiver<ClientMessage>,
@@ -1037,14 +1040,7 @@ pub(crate) async fn run(
             let Some(command) = ordered_queue.pop_front() else {
                 break;
             };
-            if command.path.as_str() == SESSION_QUERY_PATH {
-                let reply = channel.set_session_query(command).await;
-                if !finish_command(&mut channel, &mut feed, &outgoing, reply).await {
-                    return;
-                }
-            } else {
-                ordered_in_flight = Some(channel.start(command));
-            }
+            ordered_in_flight = Some(channel.start(command));
         }
         tokio::select! {
             biased;
@@ -1070,7 +1066,18 @@ pub(crate) async fn run(
                         );
                         return;
                     }
-                    match command.lane.for_path(&command.path) {
+                    // Finished here rather than handed to a lane: reading no
+                    // further message until the reply is queued is what keeps
+                    // queries in order. The wait is only for the helm's own
+                    // list route, never for a host.
+                    if command.path.as_str() == SESSION_QUERY_PATH {
+                        let reply = channel.set_session_query(command).await;
+                        if !finish_command(&mut channel, &mut feed, &outgoing, reply).await {
+                            return;
+                        }
+                        continue;
+                    }
+                    match command.lane {
                         Lane::Ordered => ordered_queue.push_back(command),
                         Lane::Unordered => unordered.push(channel.start(command)),
                     }

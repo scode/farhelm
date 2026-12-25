@@ -39,7 +39,8 @@ alert that is on by default. `other` is defensible, since the website documents 
 
 Possible cover: R-J5VZS (`CONTRACT/notifications-alerts.md`) specifies that status sounds follow the host selector and
 filters. Its detail gives no reason and does not call the missed bell accepted. R-2KP80 exempts only approval requests.
-`filter-change-waits-for-slow-commands.md` is about sounds muted while a filter change is unanswered, a different cause.
+`filter-change-waits-for-slow-commands.md`, which the plan `host-commands-do-not-wait` fixed, was about sounds muted
+while a filter change is unanswered, a different cause.
 
 This came from the whole-product user-experience review of Farhelm at the reviewed commit, which read source,
 specification and docs and ran nothing. Current main at the time of recording still has it.
