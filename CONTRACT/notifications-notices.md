@@ -46,8 +46,8 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 
 **Podman cleanup warnings**
 
-- R-1E79V: When Podman cleanup fails during Stop, Restart or a tab close, the session's warning names the affected
-  containers.
+- R-1E79V: When Podman cannot confirm that a container stopped during Stop, Restart or a tab close, the session's
+  warning names the affected containers.
 - R-0NRH2: A later Podman cleanup on the same launch that reports different containers updates the warning and makes it
   unread again.
 - R-SH76K: Resuming the agent's conversation leaves the Podman cleanup warning in place.
@@ -264,9 +264,10 @@ enforced_by:
 test:crates/farhelm-supervisor/src/store.rs::notification_resolution_guards_recurrence_without_trimming_history,
 test:crates/farhelm-supervisor/src/service/core.rs::codex_record_restoration_resolves_and_reopens_its_notification
 
-### R-1E79V: A failed Podman cleanup warns the session
+### R-1E79V: An unconfirmed container stop warns the session
 
-The Podman cleanup that can fail on Stop, Restart and tab close is in R-WJ1HG (the process-cleanup part).
+R-WJ1HG (the process-cleanup part) says when this happens. A container that stopped but could not be removed raises no
+warning (R-S3YVB).
 
 enforced_by: test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_without_failing_stop_or_tab_close,
 test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_on_restart_and_in_the_delete_reply

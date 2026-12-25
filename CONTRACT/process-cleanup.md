@@ -67,8 +67,8 @@ directory has vanished (R-2S528).
 
 - R-WTDKM: On Linux with systemd scopes, cleanup first asks Podman to stop containers whose main monitor belongs to a
   scope being cleaned (scope coverage per operation in detail).
-- R-S3YVB: Farhelm leaves container removal to Podman: `--rm` containers are removed, other stopped containers are kept,
-  including on Delete.
+- R-S3YVB: Farhelm leaves container removal to Podman: `--rm` containers are removed (accepted gap in detail), other
+  stopped containers are kept, including on Delete.
 - R-13V78: Farhelm ends a `podman exec` session's processes without stopping the container it joined; an exec without a
   terminal can keep running inside it.
 - R-A55V1: Docker, `sudo podman`, the macOS Podman machine and unscoped launches get no container cleanup, and a pod's
@@ -330,7 +330,12 @@ test:crates/farhelm/tests/e2e/scoped_podman.rs::lifecycle_stops_containers_in_th
 
 ### R-S3YVB: Container removal is Podman's
 
-enforced_by: test:crates/farhelm/tests/e2e/scoped_podman_real.rs::real_scoped_stop_respects_storage_auto_remove_and_exec
+Accepted gap: when Podman stops a `--rm` container but fails to remove it, the stopped container stays, and Farhelm only
+logs the failure.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/scoped_podman_real.rs::real_scoped_stop_respects_storage_auto_remove_and_exec,
+test:crates/farhelm-supervisor/src/service/sweep/podman/tests.rs::stop_checks_failed_state_and_finishes_auto_removal
 
 ### R-13V78: podman exec sessions
 

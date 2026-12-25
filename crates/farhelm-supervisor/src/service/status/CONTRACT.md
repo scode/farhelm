@@ -2,7 +2,7 @@
 summary = "What a session reads as: the ticker's sampled screens (sample-counted, provisional unknown after reload), a directly integrated agent's runtime status in their place, screen_yolo latch, last_activity_at and last_work_started_at dating, the never-started excerpt, session notifications."
 depends = ["crates/farhelm-proto","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store"]
 implements = ["session-status-row","session-creation","notifications-notices","host-operation-waits","sessions-restart","agent-integration","session-list","durability-and-upgrades","launch-agent-options","harness-omp","harness-grok","terminal-tabs","destructive-consent","harness-shells","hosts-provisioning","direct-agents"]
-implements_rules = ["R-K3WPG"]
+implements_rules = ["R-K3WPG","R-WJ1HG"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/notifications.rs"

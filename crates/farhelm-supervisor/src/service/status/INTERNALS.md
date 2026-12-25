@@ -43,8 +43,8 @@ the activity throttle and its fleet-wide flush, the work-start write, and the st
 - R-JZAHN: Resolve statements match the exact captured conversation and generation on the session row.
 - R-2Q321: Unresolved non-resolving and earlier-launch warnings stay as history; helm clearing deletes nothing in
   supervisor.
-- R-RZNNN: `podman_stop_failed` records failed Podman cleanup on Stop/Restart/tab close (never resolving on capture);
-  Delete returns it in its reply instead (detail).
+- R-RZNNN: `podman_stop_failed` records that Podman could not confirm a container stopped, on Stop, Restart or tab close
+  (never resolving on capture); Delete returns it in its reply instead (detail).
 
 ## Rules
 
@@ -233,10 +233,10 @@ test:crates/farhelm-supervisor/src/store.rs::notification_resolution_guards_recu
 ### R-RZNNN: `podman_stop_failed`
 
 Beyond R-SH76K (resuming the conversation leaves the Podman warning in place): `podman_stop_failed`
-(`NotificationKind::PodmanStopFailed`) records a failed Podman cleanup on Stop, Restart or tab close against the launch
-current at the reap, and never resolves on conversation capture. Delete carries the warning in its reply instead,
-because the row and its notifications go away together; the helm discards the reply's warning when it destroys the
-environment.
+(`NotificationKind::PodmanStopFailed`) records that Podman could not confirm a container stopped (a removal that failed
+after a confirmed stop is only logged, R-S3YVB) on Stop, Restart or tab close against the launch current at the reap,
+and never resolves on conversation capture. Delete carries the warning in its reply instead, because the row and its
+notifications go away together; the helm discards the reply's warning when it destroys the environment.
 
 enforced_by: test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_without_failing_stop_or_tab_close,
 test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_on_restart_and_in_the_delete_reply, review

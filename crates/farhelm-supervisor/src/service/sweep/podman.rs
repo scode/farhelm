@@ -203,59 +203,130 @@ fn discover(members: ScopeMembers, deadline: Instant) -> Vec<Container> {
     containers
 }
 
-/// Confirm the stop and honor auto-removal before signalling the scope.
-/// Only a failed stop needs a state read.
+/// What became of one container, for the warning and the log.
+///
+/// `NotRemoved` is a `--rm` container that Podman confirmed as stopped, but
+/// whose removal failed or was not confirmed, with the reason for the log. It
+/// can only run again if another client started it since, which is not a stop
+/// that failed.
+#[derive(Debug)]
+enum Outcome {
+    Unconfirmed,
+    Stopped,
+    NotRemoved(String),
+}
+
+impl Outcome {
+    /// Whether the user has to be warned that the container may still be
+    /// running (R-1E79V): only when its stop could not be confirmed. What
+    /// became of its removal does not matter (R-S3YVB).
+    fn stop_unconfirmed(&self) -> bool {
+        matches!(self, Outcome::Unconfirmed)
+    }
+}
+
+/// Stop one container, and remove it when it asked for that, before the
+/// scope is signalled.
+///
+/// Each half has its own bound at the shared `deadline`. One bound around
+/// both would let a removal that never answers discard the confirmed stop
+/// before it.
 async fn stop(
     podman: &Path,
     container: &Container,
     stop_deadline: Instant,
     deadline: Instant,
-) -> bool {
-    let stopped = container
-        .command(podman, &["stop", "--time", "5", "--"], stop_deadline)
-        .await
-        .is_ok_and(|result| result.status.success());
-    if !stopped {
-        let inspected = container
-            .command(
-                podman,
-                &[
-                    "container",
-                    "inspect",
-                    "--format",
-                    "{{.State.Status}}",
-                    "--",
-                ],
-                deadline,
-            )
-            .await;
-        if let Ok(out) = inspected
-            && out.status.success()
-        {
-            if !matches!(out.stdout.trim_ascii(), b"exited" | b"stopped") {
-                return false;
-            }
-        } else {
-            return container
-                .command(podman, &["container", "exists", "--"], deadline)
-                .await
-                .is_ok_and(|result| result.status.code() == Some(1));
-        }
+) -> Outcome {
+    let confirmed = timeout_at(
+        deadline,
+        confirm_stop(podman, container, stop_deadline, deadline),
+    )
+    .await
+    .unwrap_or(Confirmed::No);
+    match confirmed {
+        Confirmed::No => return Outcome::Unconfirmed,
+        Confirmed::Absent => return Outcome::Stopped,
+        Confirmed::Stopped if !container.auto_remove => return Outcome::Stopped,
+        Confirmed::Stopped => {}
     }
-
     // Podman 4.9 can return success before conmon finishes removing a
     // --rm container. Finish that removal while the scope is still live.
     // Ignore absence if conmon won the race. A non-forced rm refuses a
     // container another client has already started again.
-    !container.auto_remove
-        || container
-            .command(podman, &["rm", "--ignore", "--"], deadline)
-            .await
-            .is_ok_and(|result| result.status.success())
+    let removal = container.command(podman, &["rm", "--ignore", "--"], deadline);
+    match timeout_at(deadline, removal).await {
+        Ok(Ok(result)) if result.status.success() => Outcome::Stopped,
+        Ok(Ok(result)) => Outcome::NotRemoved(format!(
+            "{}: {}",
+            result.status,
+            String::from_utf8_lossy(&result.stderr).trim()
+        )),
+        Ok(Err(error)) => Outcome::NotRemoved(format!("{error:#}")),
+        Err(_) => Outcome::NotRemoved("Podman did not answer in time".to_string()),
+    }
+}
+
+/// What Podman could confirm about the stop itself. `Absent` is a container
+/// that is already gone, so nothing is left to remove.
+enum Confirmed {
+    No,
+    Stopped,
+    Absent,
+}
+
+/// Ask Podman to stop the container. Only a failed stop needs a state read:
+/// the command can fail over a container that has stopped or gone.
+async fn confirm_stop(
+    podman: &Path,
+    container: &Container,
+    stop_deadline: Instant,
+    deadline: Instant,
+) -> Confirmed {
+    let stopped = container
+        .command(podman, &["stop", "--time", "5", "--"], stop_deadline)
+        .await
+        .is_ok_and(|result| result.status.success());
+    if stopped {
+        return Confirmed::Stopped;
+    }
+    let inspected = container
+        .command(
+            podman,
+            &[
+                "container",
+                "inspect",
+                "--format",
+                "{{.State.Status}}",
+                "--",
+            ],
+            deadline,
+        )
+        .await;
+    if let Ok(out) = inspected
+        && out.status.success()
+    {
+        return if matches!(out.stdout.trim_ascii(), b"exited" | b"stopped") {
+            Confirmed::Stopped
+        } else {
+            Confirmed::No
+        };
+    }
+    let absent = container
+        .command(podman, &["container", "exists", "--"], deadline)
+        .await
+        .is_ok_and(|result| result.status.code() == Some(1));
+    if absent {
+        Confirmed::Absent
+    } else {
+        Confirmed::No
+    }
 }
 
 /// Start all discovered stops before signalling the scopes. Each timeout
 /// kills its own command group and leaves the existing reaper as backstop.
+///
+/// Returns the containers that may still be running, for the caller's
+/// warning. One that stopped but could not be removed is only logged.
 pub(super) async fn stop_before_signals(
     scopes: &ScopeManager,
     units: &[&String],
@@ -302,18 +373,15 @@ pub(super) async fn stop_before_signals(
                 let remaining = deadline.saturating_duration_since(now);
                 // Keep time for the state read even under startup's shorter budget.
                 let stop_deadline = now + STOP_BUDGET.min(remaining * 2 / 3);
-                let stopped =
-                    timeout_at(deadline, stop(&podman, &container, stop_deadline, deadline))
-                        .await
-                        .unwrap_or(false);
-                (container, stopped)
+                let outcome = stop(&podman, &container, stop_deadline, deadline).await;
+                (container, outcome)
             });
         }
     }
     let mut failures = Vec::new();
     while let Some(result) = stops.join_next().await {
         match result {
-            Ok((container, false)) => {
+            Ok((container, outcome)) if outcome.stop_unconfirmed() => {
                 warn!(
                     session = %session_id, container = %container.name, id = %container.id,
                     "Podman could not confirm the container stopped; continuing process cleanup"
@@ -325,7 +393,11 @@ pub(super) async fn stop_before_signals(
                 }
             }
             Err(error) => warn!(session = %session_id, %error, "Podman stop task did not complete"),
-            Ok((_, true)) => {}
+            Ok((container, Outcome::NotRemoved(reason))) => warn!(
+                session = %session_id, container = %container.name, id = %container.id, %reason,
+                "Podman stopped the container but its removal could not be confirmed"
+            ),
+            Ok((_, _)) => {}
         }
     }
     failures.sort_unstable();
