@@ -144,10 +144,17 @@ always lists the root files, resolves the interdiff `<prev>..<head>` — treatin
 the manifest itself rather than re-routing unchanged dependencies or unchanged-rule blast radius, and a
 `spec-lore/**/HISTORY.md` edit as its owning module's CONTRACT and INTERNALS plus that history file — and unions every
 entry newly routed, tier-escalated, remapped, or given a new trigger or manifest routing edge between `<base>..<prev>`
-and `<base>..<head>`. Spurious `depends on changed <module>` entries caused solely by a front-matter-only CONTRACT
-touch since `<prev>` are excluded, as are module specs pulled in solely by `[[bookkeeping]]` paths (they stay in the
-listing without marking spec routing as expanded). Newly routed entries are marked `(newly routed since <prev>)`, listed
-in JSON as `newly_routed`, and summarized in a top note so callers can tell mechanically whether routing expanded.
+and `<base>..<head>`. A file that several of these list is shown once, as the head mapping has it unless only the older
+mapping lists it that heavily, with every pinned rule any of them asks for. Its reasons are those of the interdiff and
+the ones new since `<prev>`, each once, so a rule the earlier review already had can appear without the reason it was
+pinned for. When the whole change lists the file at a heavier tier than the interdiff does, its older reasons are
+listed too, since one of them may be why. They are unmarked, except the main reason of a file that is newly routed for
+its tier, its mapping or its pinned rules, which is marked whatever its age. A reason of the interdiff marked
+"(base mapping)" is one the head mapping no longer gives for the files changed since `<prev>`; the rest of the change
+may still give it. Spurious `depends on changed <module>` entries caused solely by a front-matter-only CONTRACT touch
+since `<prev>` are excluded, as are module specs pulled in solely by `[[bookkeeping]]` paths (they stay in the listing
+without marking spec routing as expanded). Newly routed entries are marked `(newly routed since <prev>)`, listed in
+JSON as `newly_routed`, and summarized in a top note so callers can tell mechanically whether routing expanded.
 
 Budgets and summary caps
 ------------------------
@@ -2543,6 +2550,45 @@ def resolve_part(mapping: Mapping, name: str) -> Resolution:
     )
 
 
+def widen_index(kept: Entry, other: Entry, head_spec: SpecFile | None) -> Entry:
+    """`kept`, listing the rules of both index-tier entries of one file.
+
+    Two listings of a part that each pin a few of its rules ask for all of those rules, and one that asks for the
+    whole index asks for more than any pin. The text comes from `head_spec`, the file as it is at head. A pinned rule
+    that is gone there keeps the line the entry naming it has: dropping it would hide from the reader that a rule the
+    change relied on was removed.
+    """
+    if not kept.pinned_rules:
+        return kept
+    if not other.pinned_rules:
+        text = render_spec_index(head_spec) if head_spec is not None else other.index_text
+        size = len(text.encode())
+        details = max(0, kept.bytes - size) if head_spec is None or head_spec.kind != "index" else 0
+        return dataclasses.replace(kept, pinned_rules=(), index_text=text, index_bytes=size, detail_bytes=details)
+    pinned = tuple(dict.fromkeys((*kept.pinned_rules, *other.pinned_rules)))
+    if pinned == kept.pinned_rules:
+        return kept
+    text = kept.index_text
+    if head_spec is not None:
+        text = render_spec_index(head_spec, pinned)
+        lines = {
+            line[2:9]: line
+            for line in (*other.index_text.splitlines(), *kept.index_text.splitlines()) if line.startswith("- R-")
+        }
+        gone = [lines[r] for r in pinned if r not in head_spec.rules and r in lines]
+        if gone:
+            head_lines = text.rstrip("\n").split("\n")
+            total = sum(1 for r in pinned if r in head_spec.rules) + len(gone)
+            head_lines[0] = re.sub(
+                r"\(pinned: \d+ of (\d+) rules\)$", rf"(pinned: {total} of \1 rules)", head_lines[0]
+            )
+            text = "\n".join(head_lines + gone) + "\n"
+    size = len(text.encode())
+    return dataclasses.replace(
+        kept, pinned_rules=pinned, index_text=text, index_bytes=size, detail_bytes=max(0, kept.bytes - size)
+    )
+
+
 def merge_base(head: Resolution, base: Resolution, head_mapping: Mapping | None = None) -> Resolution:
     """Union a head resolution with a base resolution, marking base-only entries.
 
@@ -2592,53 +2638,11 @@ def merge_base(head: Resolution, base: Resolution, head_mapping: Mapping | None 
                     kept, tier=entry.tier, detail_bytes=new_details, summary_text=sum_text, index_text="",
                     pinned_rules=(), every_shard=kept.every_shard or entry.every_shard, also=also,
                 )
-            elif kept.tier == INDEX and entry.tier == INDEX and kept.pinned_rules:
+            elif kept.tier == INDEX and entry.tier == INDEX:
                 head_spec = head_mapping.specs.get(entry.path) if head_mapping is not None else None
-                if not entry.pinned_rules:
-                    # Base listed the whole file index while head only pinned a subset: widen to full file index.
-                    idx_text = render_spec_index(head_spec) if head_spec is not None else entry.index_text
-                    idx_bytes = len(idx_text.encode())
-                    new_details = (
-                        max(0, kept.bytes - idx_bytes)
-                        if (head_spec is None or head_spec.kind != "index")
-                        else 0
-                    )
-                    entries[position[entry.path]] = dataclasses.replace(
-                        kept, pinned_rules=(), index_text=idx_text, index_bytes=idx_bytes, detail_bytes=new_details,
-                        every_shard=kept.every_shard or entry.every_shard, also=also,
-                    )
-                else:
-                    merged_pinned = tuple(dict.fromkeys((*kept.pinned_rules, *entry.pinned_rules)))
-                    if merged_pinned != kept.pinned_rules:
-                        if head_spec is not None:
-                            idx_text = render_spec_index(head_spec, merged_pinned)
-                            missing_in_head = [r for r in merged_pinned if r not in head_spec.rules]
-                            if missing_in_head:
-                                base_lines = {
-                                    line[2:9]: line for line in entry.index_text.splitlines() if line.startswith("- R-")
-                                }
-                                extras = [base_lines[r] for r in missing_in_head if r in base_lines]
-                                if extras:
-                                    head_lines = idx_text.rstrip("\n").split("\n")
-                                    matched_total = sum(1 for r in merged_pinned if r in head_spec.rules) + len(extras)
-                                    head_lines[0] = re.sub(
-                                        r"\(pinned: \d+ of (\d+) rules\)$",
-                                        rf"(pinned: {matched_total} of \1 rules)",
-                                        head_lines[0],
-                                    )
-                                    idx_text = "\n".join(head_lines + extras) + "\n"
-                        else:
-                            idx_text = kept.index_text
-                        idx_bytes = len(idx_text.encode())
-                        new_details = max(0, kept.bytes - idx_bytes)
-                        entries[position[entry.path]] = dataclasses.replace(
-                            kept, pinned_rules=merged_pinned, index_text=idx_text, index_bytes=idx_bytes,
-                            detail_bytes=new_details, every_shard=kept.every_shard or entry.every_shard, also=also,
-                        )
-                    elif also is not kept.also or (entry.every_shard and not kept.every_shard):
-                        entries[position[entry.path]] = dataclasses.replace(
-                            kept, every_shard=kept.every_shard or entry.every_shard, also=also,
-                        )
+                entries[position[entry.path]] = dataclasses.replace(
+                    widen_index(kept, entry, head_spec), every_shard=kept.every_shard or entry.every_shard, also=also,
+                )
             elif also is not kept.also or (entry.every_shard and not kept.every_shard):
                 entries[position[entry.path]] = dataclasses.replace(
                     kept, every_shard=kept.every_shard or entry.every_shard, also=also,
@@ -3172,53 +3176,58 @@ def resolve_diff_since(
     root_files(head_mapping, base_listing)
     delta_entries: dict[str, Entry] = dict(base_listing.entries)
 
-    def merge_entry(entry: Entry, extra_reasons: Iterable[str] = ()) -> None:
-        """Insert or merge `entry` into `delta_entries`, upgrading tier when needed and preserving every reason."""
-        existing = delta_entries.get(entry.path)
-        if existing is None:
-            copied = dataclasses.replace(entry, also=list(entry.also), nonbinding=set(entry.nonbinding))
-            for reason in extra_reasons:
-                if reason != copied.reason and reason not in copied.also:
-                    copied.also.append(reason)
-            delta_entries[entry.path] = copied
-            return
-        if TIER_RANK.get(entry.tier, 0) > TIER_RANK.get(existing.tier, 0):
-            old_reasons = [existing.reason, *existing.also]
-            upgraded = dataclasses.replace(
-                entry,
-                every_shard=existing.every_shard or entry.every_shard,
-                also=list(entry.also),
-                nonbinding=set(entry.nonbinding),
-            )
-            for reason in [*old_reasons, *extra_reasons]:
-                if reason != upgraded.reason and reason not in upgraded.also:
-                    upgraded.also.append(reason)
-            delta_entries[entry.path] = upgraded
-            return
-        if entry.every_shard:
-            existing.every_shard = True
-        if existing.tier == INDEX and entry.tier == INDEX and existing.pinned_rules:
-            head_spec = head_mapping.specs.get(entry.path)
-            if not entry.pinned_rules:
-                existing.pinned_rules = ()
-                existing.index_text = render_spec_index(head_spec) if head_spec is not None else entry.index_text
-                existing.index_bytes = len(existing.index_text.encode())
-                existing.detail_bytes = (
-                    max(0, existing.bytes - existing.index_bytes)
-                    if (head_spec is None or head_spec.kind != "index")
-                    else 0
-                )
-            else:
-                merged_pinned = tuple(dict.fromkeys((*existing.pinned_rules, *entry.pinned_rules)))
-                if merged_pinned != existing.pinned_rules:
-                    existing.pinned_rules = merged_pinned
-                    if head_spec is not None:
-                        existing.index_text = render_spec_index(head_spec, merged_pinned)
-                    existing.index_bytes = len(existing.index_text.encode())
-                    existing.detail_bytes = max(0, existing.bytes - existing.index_bytes)
-        for reason in [entry.reason, *entry.also, *extra_reasons]:
-            if reason != existing.reason and reason not in existing.also:
-                existing.also.append(reason)
+    tag = f" (newly routed since {since_label})"
+    base_mark = " (base mapping)"
+
+    def replaces(entry: Entry, listed: Entry) -> bool:
+        """Whether `entry` takes the place of the `listed` entry of the same file rather than adding to it.
+
+        A heavier tier does. At the same tier an entry from the head mapping replaces one that only the older mapping
+        gave, because that one shows the file, its manifest included, as it was before the follow-up.
+        """
+        rank, listed_rank = TIER_RANK.get(entry.tier, 0), TIER_RANK.get(listed.tier, 0)
+        return rank > listed_rank or (rank == listed_rank and listed.mapping == "base" and entry.mapping == "head")
+
+    def add_reason(target: Entry, reason: str) -> None:
+        """Give `target` one more reason, or merge the marks when it has that reason already.
+
+        A reason listed twice would read as two, one of them dropped or old. The one that stays is marked as newly
+        routed if either is, and "(base mapping)" only if both are: if one of them has it from the head mapping, the
+        mark would be untrue.
+        """
+        plain = reason.removesuffix(tag).removesuffix(base_mark)
+        reasons = [target.reason, *target.also]
+        for i, known in enumerate(reasons):
+            if known.removesuffix(tag).removesuffix(base_mark) == plain:
+                both = (known, reason)
+                only_base = all(r.removesuffix(tag).endswith(base_mark) for r in both)
+                is_new = any(r.endswith(tag) for r in both)
+                reasons[i] = plain + (base_mark if only_base else "") + (tag if is_new else "")
+                target.reason, target.also = reasons[0], reasons[1:]
+                return
+        target.also.append(reason)
+
+    def merge_entry(entry: Entry) -> None:
+        """Insert `entry` into `delta_entries`, or merge it with the file's entry there.
+
+        One of the two is kept (`replaces`), with the reasons and pinned rules of both. The main reason of an entry
+        with `mapping="base"` carries no "(base mapping)" of its own (the output adds it), so it gets one here before
+        it becomes a reason of the other entry.
+        """
+        kept = dataclasses.replace(entry, also=list(entry.also), nonbinding=set(entry.nonbinding))
+        other = delta_entries.get(entry.path)
+        if other is not None:
+            if not replaces(entry, other):
+                kept, other = other, kept
+            if kept.tier == INDEX and other.tier == INDEX:
+                kept = widen_index(kept, other, head_mapping.specs.get(entry.path))
+            kept.every_shard = kept.every_shard or other.every_shard
+            main = other.reason
+            if other.mapping == "base" and not main.removesuffix(tag).endswith(base_mark):
+                main = main.removesuffix(tag) + base_mark + (tag if main.endswith(tag) else "")
+            for reason in (main, *other.also):
+                add_reason(kept, reason)
+        delta_entries[entry.path] = kept
 
     owners: list[str] = []
     base_owners: list[str] = []
@@ -3329,7 +3338,6 @@ def resolve_diff_since(
         return False
 
     newly_routed: list[str] = []
-    tag = f" (newly routed since {since_label})"
 
     for entry in r_head.entries:
         head_reasons = [r for r in (entry.reason, *entry.also) if not is_spurious_dep_reason(r)]
@@ -3376,31 +3384,14 @@ def resolve_diff_since(
                 return reason + tag
             return reason
 
-        tagged_primary = mark(head_reasons[0], primary=True)
-        tagged_also = [mark(r) for r in head_reasons[1:]]
-        delta_entry = dataclasses.replace(
-            entry, reason=tagged_primary, also=tagged_also, nonbinding=set(entry.nonbinding)
-        )
-        if entry.path in delta_entries:
-            existing = delta_entries[entry.path]
-            if TIER_RANK.get(entry.tier, 0) > TIER_RANK.get(existing.tier, 0) or is_pin_widened:
-                merge_entry(delta_entry)
-            else:
-                # Keep the entry's existing primary reason, tagging matching reasons in place instead of duplicating an
-                # unmarked reason with its tagged twin in `also`.
-                pairs = [(r, mark(r)) for r in new_reasons]
-                if not pairs and is_remapped:
-                    pairs = [(head_reasons[0], tagged_primary)]
-                for raw_reason, marked_reason in pairs:
-                    if marked_reason != raw_reason and existing.reason == raw_reason:
-                        existing.reason = marked_reason
-                    elif marked_reason != raw_reason and raw_reason in existing.also:
-                        idx = existing.also.index(raw_reason)
-                        existing.also[idx] = marked_reason
-                    elif marked_reason != existing.reason and marked_reason not in existing.also:
-                        existing.also.append(marked_reason)
-        else:
-            merge_entry(delta_entry)
+        reasons = [mark(head_reasons[0], primary=True), *(mark(r) for r in head_reasons[1:])]
+        listed = delta_entries.get(entry.path)
+        if listed is not None and TIER_RANK.get(entry.tier, 0) <= TIER_RANK.get(listed.tier, 0):
+            # The file is in the delta already, so only what is new since `<prev>` joins it. When the reasons are the
+            # same ones and the tier, the mapping or the pinned rules changed, the marked main reason stands for that.
+            # An entry that makes the file heavier brings all its reasons, since an old one may be why.
+            reasons = [mark(r) for r in new_reasons] or reasons[:1]
+        merge_entry(dataclasses.replace(entry, reason=reasons[0], also=reasons[1:]))
 
     # Preserve any base-only owners from r_head whose files entered the delta.
     add_unique(base_owners, [o for o in r_head.base_owners if o not in owners])
