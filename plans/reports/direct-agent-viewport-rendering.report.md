@@ -210,3 +210,141 @@ Skipped:
   that the plan lists and three small ones: the reading place is held in every conversation, one rule about revealing a
   focused control now says how it applies to rows that aren't drawn, and one about screen readers names the new test.
 - **Review of the user-facing wording**: skipped, because no text in the app changed.
+
+### Landing
+
+#### What else landed
+
+This was the only plan in its round. While it was being built, main gained two plans that change the same sessions: keys
+held down when the focus moves (`held-keys-stay-put`, #6126 to #6129), and questions and permission requests that wait
+for a fresh click (`questions-need-a-fresh-click`, #6120 to #6125). The executor's work and tests didn't include them.
+
+The reviewers traced how the three work together and found no conflict. Questions, permission requests, the message box
+and prompts that wait their turn are always drawn, and so are the headings, buttons and scrollbars of tables. Leaving
+rows out therefore never takes the focus away. It can only cancel a click in one unusual, harmless case: if you press on
+a link, or on a heading or line that opens and closes, scroll it far out of view and back with the button held, and let
+go, nothing happens. Before, that counted as a click.
+
+#### The landing's review
+
+Two reviewers shared the written rules between them, and a third looked only for bugs. They worked by reading and ran no
+tests. They found no wrong, missing or blank row, and nothing in the rules that needs you. They did find one slow case
+and two weak tests, which I fixed in #6134:
+
+- **One place where the app still drew everything.** It took a conversation that ends in a long table, and below it
+  waiting prompts taller than the pane. If you scrolled up within the prompts and stopped where only the last few pixels
+  of the table showed, every redraw drew the whole conversation, as before this plan. The working dots and the wheel now
+  redraw only what is near there. A test covers that spot. New output still redraws everything there (see "Leftovers").
+- **A screen reader test didn't test what it said.** It turned the wheel sideways over tables that fit the pane, so
+  nothing moved. The pane is now narrow enough for the tables to scroll sideways, and the test checks that they do. It
+  also goes through a wider pane now.
+- **The test of a pane that gets much wider** looked at the reader's place only after the last change. When I made it
+  look after each one, it failed, and that showed a mistake in the test itself: it turned the wheel at a point outside
+  the narrow pane, so it never left the end of the conversation. It now really starts in the middle, and passes there.
+  It also showed a limit of the app (see "Leftovers").
+
+A fourth reviewer, who didn't know the earlier findings, then read these fixes. They found them right, but noticed a
+slow case beside the first one (see "Leftovers") and suggested stricter checks in two tests, of which I added one. I
+left the other, about where a table's heading stands in the waiting prompts test, because that test already fails
+without the fix. After that I changed only tests: the pane test as described, and that one more check, in the screen
+reader test. Nobody reviewed those last changes.
+
+#### What changed in the report
+
+- **The older finding about the pinned heading is settled.** The report says that
+  `trailing-pinned-heading-threshold-jump` needs another look. You decided on 2026-12-24 to drop it, together with other
+  rare and harmless glitches, so there is nothing to do.
+- **The test results and the timings are from before main's two plans.** The tests ran again on the landed version (see
+  "Checks"). I also repeated the "after" side of the timings, on a faster machine than the executor's: a redraw takes
+  about 1.2 ms with the 2,000-row table and 0.6 ms with 8,000 short lines, and a new width takes 125 ms and 339 ms. All
+  steps were faster than in the report, as you would expect from the faster machine, so nothing suggests that main's two
+  plans slowed anything down. I didn't repeat the "before" side.
+
+#### Leftovers
+
+The landing leaves four small things behind:
+
+- New output is still slow in one place. If the waiting prompts below a long conversation are taller than the pane, and
+  you are reading them without having scrolled all the way down, every piece of new output draws the whole conversation
+  once. What you see is right, it only costs time. The last reviewer found this while reading the fix above. I left it
+  because the way to close it changes which row stays in place when something above changes height, which needs its own
+  tests.
+- What you are reading can still leave the view when the pane gets much wider. The app holds the start of the line or
+  table row at the top of the view in place. If you were deep into a very long paragraph, it gets much shorter in the
+  wider pane and can end above the view, so you see what comes after it. Conversations with tables did this before the
+  plan too, and in others the text moved away anyway, so nothing got worse. The same goes for the waiting prompts below
+  the conversation: if you are reading those, they can move when the pane's width changes, as they could before the
+  plan. I left both because holding the exact words, or something below the conversation, in place is a different
+  design. I added the first of them to the changelog draft.
+- No test scrolls a table sideways while rows are left out. A row that comes into view at the wrong sideways position
+  would pass every test. The reviewer who noticed saw no such mistake in the code, since such a row is built from the
+  same table with the same position. I left it because it needs new steps in the random comparison, which is more than a
+  correction.
+- The click that is cancelled when you scroll far away and back with the button held, described under "What else
+  landed". I left it because it takes an unusual gesture, and clicking again works.
+
+From the executor's list, these still stand, for the reasons given there:
+
+- Nobody has tried this with a real screen reader or on a Mac.
+- A conversation with very many tables still stutters, and new output near the size limits takes longer than in an
+  ordinary conversation.
+- Opening a very long conversation still takes 0.6 to 0.9 seconds.
+
+The executor's advice also stands: stop planning speed work here unless someone meets one of the slow cases. If you want
+the Codex plan to measure how small Codex's pieces of output are, add that to it before it starts. It is on hold at the
+moment.
+
+#### Checks
+
+Checks run now, on the plan as it landed, except where a line says otherwise. "Only tests changed after it" means that
+the code of the app was already the landed one. The changelog draft changed last, after all the tests.
+
+On the test worker (Linux on arm64):
+
+- All unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`; 5,314 passed (run
+  b1f0fd5a-fccf-4f21-925f-dc4c360f221c). The 19 others are ignored by design: the benchmarks and the long comparison
+  below, the reference pictures below, and a few tools that aren't tests.
+- The same tests one version earlier: 1 of 5,314 failed, the test of a much wider pane described above (run
+  7b05ff09-9391-4aa9-8495-b78407a33ad6). Only tests changed after it.
+- The 11 tests about left-out rows, while I corrected that test: it failed once more (run
+  407e2753-50c3-4f56-979b-da0c95e4d88b), then all 11 passed (run be14fed6-f90a-4e5c-84a5-9cb58f22ef01).
+- The test of the waiting prompts with the landing's fix taken out: it failed, as it should (run
+  eee6ac19-c241-4129-8278-e95fd3ad1430).
+- The long form of the random comparison, on an optimized build,
+  `cargo nextest run --locked -p farhelm-gui --lib --release --run-ignored only -E 'test(shows_in_nothing_for_long)'`;
+  passed (run 942fb021-c70a-45f6-b22b-18dd1b323ef7). Only tests changed after it.
+- The 14 benchmarks, on an optimized build,
+  `cargo nextest run --locked -p farhelm-gui --lib --release --run-ignored only -E 'test(/rendering::benchmark_/)' --no-capture`;
+  passed (run 96d75784-8f70-4f4b-bf31-b917b03ae0e2). Only tests changed after it.
+- The tests of the app's package, `cargo nextest run --locked -p farhelm-desktop`; 189 passed (run
+  8aa33d3f-10c0-489c-8eea-913c9fdceb23). Only tests changed after it.
+- The real app, driven from outside. In the smoke run 48 of 49 steps passed, and the paste step was skipped, as it
+  always is on Linux (run 220a5321-5823-477e-a41e-ea681eedcacb). In the lifecycle run, which quits and reopens the app,
+  every step passed (run 5fa6e423-6ea6-4663-93df-243248f96eb9). Neither opens one of these sessions, so they only show
+  that the rest of the app still works.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed before those last test changes, and
+  `cargo clippy --locked -p farhelm-gui --all-targets -- -D warnings` after them.
+
+On the development machine:
+
+- The app's reference pictures, all screens, `python3 scripts/check-gui-goldens.py`; all matched (run
+  bb50dda7-ba9e-4d29-892d-4261ed993296). Only tests changed after it.
+- These passed: `cargo fmt --all -- --check`, `python3 -B scripts/check-gui-lints.py`,
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter, `python3 -B scripts/spec-for check`,
+  `python3 scripts/check-agents-md.py`, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check` and `python3 -B scripts/test-gui-agent.py`. The formatting, lint, test-sleep
+  and changelog checks ran on the landed version. Some of the others ran before the last changes to the tests and the
+  changelog draft, which they don't read.
+- `dprint check` (Markdown formatting) complains about `.agents/validation.md` and `.agents/run-all-tests.md`, as it
+  already does on main. The plan's other documents pass.
+
+Reused: none.
+
+Skipped:
+
+- The tests of the helm, the supervisor and the `farhelm` command, and their end-to-end tests. The plan changes only the
+  desktop app.
+- The real Antigravity, because its turns use up a paid account and such tests run only when you ask for them.
+- A real screen reader, and anything on a Mac, because none was available.
+- On-demand CI. Landing does not require it.
