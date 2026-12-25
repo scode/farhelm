@@ -266,7 +266,7 @@ async fn forget_shown(
             .forget_deleted_host_locked(id, crate::provisioning::RunTask::Abort)
             .await;
         state.podman_places.invalidate_check(id);
-        crate::hosts::close_removed_host_locked(state, id).await;
+        crate::hosts::close_removed_host_locked(&state.tunnels, &state.manager, id).await;
     }
     drop(publication);
     drop(host_writes);

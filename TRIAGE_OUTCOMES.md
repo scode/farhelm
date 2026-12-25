@@ -8939,29 +8939,6 @@
   included.
 - Execution: planned in `plans/queue/tests-host-setup.md`
 
-## uninstall-leaves-host-tunnels-listening.md
-
-- Outcome: `fix code`
-- Assessment: You forwarded a port from a session on a host, then uninstalled Farhelm from that host. The host
-  disappears from Farhelm, but the local port stays taken until you quit. Links to it no longer work, and another
-  program can't use that port. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Remove
-  closes tunnels through close_removed_host_locked (crates/farhelm-helm/src/hosts.rs:1794-1797, 1816-1819). Uninstall's
-  last step (provisioning/service.rs, about 4056) calls delete_registered_host (2967) and forget_deleted_host_locked
-  (3005), and neither touches tunnels. The only other bulk closes are in preferences.rs:338, config_routes.rs:447 and at
-  shutdown (tunnels.rs:226). R-790N1 says uninstall forgets the host "under the same rules as Remove". R-C5RDQ keeps a
-  tunnel until its session is deleted, Farhelm quits or the user closes it. Not verified: Not run. Uninstall requires
-  that no sessions are running, so a leftover forward belongs to a session that had already stopped. Bucket: `other`.
-  `other` is right: a stuck local port that quitting Farhelm frees.
-- Decision: One question settled 16 findings: "Should Farhelm close the remaining gaps where something of yours is lost,
-  exposed, left running or left billing?" The maintainer chose "Close them all, and remember which key each sandbox
-  belongs to" on 2026-12-24: “Not found” counts as deleted only under a key that is known to reach the sandbox, build or
-  snapshot. Existing ones are checked once with the saved key. Saving a key that can't see some of them names those and
-  asks first. If the old key is gone for good, you can choose to forget an entry, after a warning that it may still cost
-  money. The size is a rough guess. For this finding that means `fix code`.
-- Completion criteria: Close the host's tunnels in the shared step that forgets a host, so Remove and uninstall behave
-  alike. About 45 lines, tests included.
-- Execution: planned in `plans/queue/host-uninstall-is-complete.md`
-
 ## linux-setup-skips-host-recheck.md
 
 - Outcome: `fix code`

@@ -2006,8 +2006,9 @@ pub(crate) fn provision_lock_or_busy(
 
 /// The one removal, shared by the GUI's remove and an agent's approved one:
 /// delete the row and its cached sessions, purge the host's provisioning
-/// memory, and stop its actor. The caller keeps the provisioning lock for the
-/// whole operation and any bookkeeping that depends on its result.
+/// memory, stop its actor and close its localhost tunnels. The caller keeps
+/// the provisioning lock for the whole operation and any bookkeeping that
+/// depends on its result.
 ///
 /// A Tensorlake host's sandbox is deleted first (D6), in an order that
 /// keeps the host's own connection out of the way: the connection is held
@@ -2079,10 +2080,6 @@ pub(crate) async fn forget_host_locked(
             return Err(error);
         }
     };
-    {
-        let _mutation = state.tunnels.mutation.lock().await;
-        close_removed_host_locked(state, host).await;
-    }
     tracing::info!(
         host,
         stopped,
@@ -2094,23 +2091,29 @@ pub(crate) async fn forget_host_locked(
 /// Close what a removed host leaves behind outside the registry and its
 /// actor: its sessions' localhost tunnels, and any seal outcome it reported.
 ///
-/// Host removal's ([`forget_host_locked`]). The caller must hold
-/// `state.tunnels.mutation`: a removed host has no session that can keep a
+/// The last step of forgetting a host, by Remove or by an uninstall
+/// (`ProvisioningService::delete_registered_host`), or by "Forget this host"
+/// for a container host (`environment/forget_host.rs`). The caller must hold
+/// `tunnels.mutation`: a removed host has no session that can keep a
 /// useful listener, and serializing with listener publication is what keeps
 /// an open already in flight from leaving a port behind after the actor and
 /// its cached sessions are gone. A configuration import does the same in two
 /// parts instead: [`forget_removed_host_seal`] for each removed host, and one
 /// close of every tunnel later, still under the gate.
-pub(crate) async fn close_removed_host_locked(state: &AppState, host: HostId) {
-    state.tunnels.close_host_locked(host).await;
-    forget_removed_host_seal(state, host);
+pub(crate) async fn close_removed_host_locked(
+    tunnels: &crate::tunnels::TunnelManager,
+    manager: &crate::manager::ConnectionManager,
+    host: HostId,
+) {
+    tunnels.close_host_locked(host).await;
+    forget_removed_host_seal(manager, host);
 }
 
 /// Forget any seal outcome a removed host reported: it is gone, so nothing
 /// is left to finish for that seal. Shared by host removal and a
 /// configuration import's teardown of each host it removed.
-pub(crate) fn forget_removed_host_seal(state: &AppState, host: HostId) {
-    state.manager.sealed_outcome(host, None);
+pub(crate) fn forget_removed_host_seal(manager: &crate::manager::ConnectionManager, host: HostId) {
+    manager.sealed_outcome(host, None);
 }
 
 /// The body of `POST /api/hosts/{id}/adopt`: the identity the user was

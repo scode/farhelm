@@ -761,9 +761,10 @@ test:crates/farhelm-helm/src/provisioning.rs::stale_setup_confirmation_preserves
 
 ### R-790N1: Uninstall's last step is a Remove
 
-The rules are R-09A25, R-RKE1Q and R-R1GH5.
+The rules are R-09A25, R-RKE1Q and R-R1GH5. Like Remove, it closes the host's localhost tunnels (R-C5RDQ).
 
-enforced_by: test:crates/farhelm-helm/src/provisioning.rs::a_confirmed_uninstall_runs_in_order_and_forgets_the_host
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::a_confirmed_uninstall_runs_in_order_and_forgets_the_host,
+test:crates/farhelm-helm/src/provisioning.rs::a_confirmed_uninstall_closes_the_hosts_tunnels
 
 ### R-8VFFN: The supported OpenSSH client
 

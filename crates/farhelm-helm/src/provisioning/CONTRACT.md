@@ -3,7 +3,7 @@ summary = "Discovery-first convergence of a supervisor installation on a machine
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
 wire_depends = ["crates/farhelm","crates/farhelm-supervisor","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status"]
 implements = ["hosts-provisioning","hosts-supported-setup","hosts-connection","host-operation-waits","durability-and-upgrades","environments-recipes","environments-sandbox-sessions","environments-containers","destructive-consent","security","tensorlake-hosts","hosts-ui","environments-credentials"]
-implements_rules = ["R-VH2PB"]
+implements_rules = ["R-VH2PB","R-C5RDQ"]
 mixed = ["crates/farhelm-helm/src/provisioning"]
 
 [[owns]]

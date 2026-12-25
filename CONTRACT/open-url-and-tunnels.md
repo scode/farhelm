@@ -87,8 +87,8 @@ terminal is in the terminal-links part.
   HTTP rewriting (address order in detail).
 - R-0FQEB: A tunnel is not an arbitrary dialer: only the helm may open a relay, and the supervisor independently
   confines its destination to loopback.
-- R-C5RDQ: A tunnel lives only in helm memory until the session is deleted, Farhelm quits or the user closes it; agent
-  stop and restart keep it, and reopening the same session and target reuses it.
+- R-C5RDQ: A tunnel lives only in helm memory until the session is deleted, its host is removed or uninstalled, Farhelm
+  quits or the user closes it; agent stop and restart keep it, and reopening the same session and target reuses it.
 - R-PSNSB: A host disconnect fails new tunnel connections until the host returns; an existing TCP stream is never
   replayed.
 
@@ -375,7 +375,9 @@ review
 ### R-C5RDQ: Tunnel lifetime
 
 enforced_by: test:crates/farhelm-helm/src/tunnels.rs::failed_delete_preserves_and_successful_delete_closes_active_relay,
-test:crates/farhelm-helm/src/tunnels.rs::close_revoke_and_shutdown_cancel_active_relays, review
+test:crates/farhelm-helm/src/tunnels.rs::close_revoke_and_shutdown_cancel_active_relays,
+test:crates/farhelm-helm/src/provisioning.rs::a_confirmed_uninstall_closes_the_hosts_tunnels,
+test:crates/farhelm-helm/src/tunnels.rs::identical_suffixes_keep_tunnel_reuse_lists_and_cleanup_entry_scoped, review
 
 ### R-PSNSB: Disconnects fail new connections
 
