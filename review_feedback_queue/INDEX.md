@@ -1931,15 +1931,6 @@ consequences.
   Spec manifest: `crates/farhelm-proto/src/direct_agent/CONTRACT.md` omits `implements_rules = ["R-MC1DX"]` despite
   enforcing the 10-minute (`600_000` ms) voice recording cap (`DIRECT_AGENT_MAX_RECORDING_MS`).
 
-- [`trailing-prompt-parts-misses-crlf-after-instruction.md`](trailing-prompt-parts-misses-crlf-after-instruction.md) —
-  `prompt_parts` (`direct_agent/transcript.rs:2051-2055`) strips `'\n'` but not `"\r\n"` after a folded voice
-  instruction, adding a spurious blank leading prompt row on CRLF text.
-
-- [`trailing-inline-markdown-unclosed-link-whitespace-break.md`](trailing-inline-markdown-unclosed-link-whitespace-break.md)
-  — `transcript::inline` (`direct_agent/transcript.rs:2292-2304`) executes `break;` after narrowing an unclosed
-  `[label](...` to whitespace, dropping later Markdown/links on the line and stripping `literal_link` protection from
-  later unfinished/unsupported links (`R-Z6HX9`).
-
 - [`trailing-links-linked-adjacent-label-touching-skips-path.md`](trailing-links-linked-adjacent-label-touching-skips-path.md)
   — `links::linked` (`direct_agent/links.rs:176-192`) checks containment only on the first touching Markdown label,
   skipping path shortening inside a second adjacent label when the first ends in a delimiter.
@@ -2463,10 +2454,6 @@ consequences.
 - [`refused-input-splits-streaming-reply.md`](refused-input-splits-streaming-reply.md) — A live refusal notice
   (`direct_agent/transcript.rs:1262`) splits the reply still streaming, so an open code block is forgotten and the text
   after it is drawn as code until a reconnect.
-
-- [`double-backtick-code-loses-backticks.md`](double-backtick-code-loses-backticks.md) — `transcript::inline`
-  (`direct_agent/transcript.rs:2985`) pairs backticks singly, so code in double backticks loses the backticks inside it
-  and a shown or copied command changes meaning.
 
 - [`overtaken-prompt-shows-turn-complete.md`](overtaken-prompt-shows-turn-complete.md) — A mid-turn prompt ends the open
   turn as finished (`acp.rs:3315`), so a prompt overtaken before the agent reacted shows `Turn complete · 0s`

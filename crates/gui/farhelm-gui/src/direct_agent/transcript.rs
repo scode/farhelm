@@ -2924,7 +2924,11 @@ pub(super) fn prompt_parts<'a>(text: &'a str, recordings: &[PromptRecording]) ->
     for range in ranges {
         let mut part = &text[start..range.start];
         if start > 0 {
-            part = part.strip_prefix('\n').unwrap_or(part);
+            // Pasted text can have Windows line breaks. A `\r` on its own is text and stays.
+            part = part
+                .strip_prefix("\r\n")
+                .or_else(|| part.strip_prefix('\n'))
+                .unwrap_or(part);
         }
         // Separators around a folded instruction don't warrant a blank prompt row.
         if first_prompt_line(part).is_some() {
@@ -3174,35 +3178,92 @@ struct Inline {
     cell: bool,
 }
 
-/// Parentheses inside URLs belong to the destination, even if the closing one
-/// arrives in a later chunk. Until then the whole link stays literal.
-fn destination(after: &str) -> Option<(&str, &str)> {
-    let mut depth = 1;
-    let end = after.find(|c| {
-        if c == '(' {
-            depth += 1;
-        } else if c == ')' {
-            depth -= 1;
-        }
-        depth == 0
-    })?;
-    Some((&after[..end], &after[end + 1..]))
+/// Which delimiters of a line belong together, found once per line.
+///
+/// [`inline`] and [`emphasis_end`] have to agree on what a code span or a link covers, so both ask here. Everything is
+/// keyed by its distance from the line's end, because both only ever hold a suffix of the line. Looking a partner up
+/// also bounds the work: a crafted line full of openers without one would otherwise be searched to its end for each.
+struct Pairs {
+    /// From a `[` to the length of the text before its `]`.
+    labels: HashMap<usize, usize>,
+    /// The same for `(` and `)`. Parentheses inside a URL nest, so they belong to the destination around them.
+    destinations: HashMap<usize, usize>,
+    /// From the start of a run of backticks to the start of the next run of the same length.
+    code: HashMap<usize, usize>,
 }
 
-/// Pair brackets by their distance from the end. Both scans consume suffixes, and an
-/// unmatched opener (as in a half-open range) mustn't hide a later pair. Looking up
-/// the pairs also avoids rescanning the whole suffix for every unmatched opener.
-fn labels(line: &str) -> impl Fn(&str) -> Option<usize> {
-    let mut stack = Vec::new();
-    let mut lengths = HashMap::new();
-    for (at, bracket) in line.match_indices(['[', ']']) {
-        if bracket == "[" {
-            stack.push(at);
-        } else if let Some(open) = stack.pop() {
-            lengths.insert(line.len() - open, at - open - 1);
+impl Pairs {
+    fn read(line: &str) -> Self {
+        let mut code = HashMap::new();
+        // Backwards, so that the last run seen of each length is the nearest one that can close.
+        let mut nearest = HashMap::new();
+        let mut before = line;
+        while let Some(last) = before.rfind('`') {
+            let start = before[..last].trim_end_matches('`').len();
+            let run = last + 1 - start;
+            if let Some(close) = nearest.insert(run, line.len() - start) {
+                code.insert(line.len() - start, close);
+            }
+            before = &line[..start];
+        }
+        Self {
+            labels: brackets(line, '[', ']'),
+            destinations: brackets(line, '(', ')'),
+            code,
         }
     }
-    move |rest| lengths.get(&rest.len()).copied()
+
+    /// The length of the label whose `[` starts `rest`.
+    fn label(&self, rest: &str) -> Option<usize> {
+        self.labels.get(&rest.len()).copied()
+    }
+
+    /// The destination whose `(` starts `rest`, and what follows its `)`. The closing one may still arrive in a later
+    /// chunk, and until then the whole link stays literal.
+    fn destination<'a>(&self, rest: &'a str) -> Option<(&'a str, &'a str)> {
+        let len = *self.destinations.get(&rest.len())?;
+        Some((&rest[1..1 + len], &rest[len + 2..]))
+    }
+
+    /// The code between the run of backticks that starts `rest` and the next one of the same length, and what follows.
+    /// Code that itself holds backticks is written between longer runs. Without a partner the whole run is text, and
+    /// only what comes after it is returned.
+    ///
+    /// One space at each end is padding, which is how code can start or end with a backtick.
+    fn code<'a>(&self, rest: &'a str) -> (Option<&'a str>, &'a str) {
+        let after = rest.trim_start_matches('`');
+        let Some(&close) = self.code.get(&rest.len()) else {
+            return (None, after);
+        };
+        let run = rest.len() - after.len();
+        let code = &after[..after.len() - close];
+        let unpadded = code
+            .strip_prefix(' ')
+            .and_then(|code| code.strip_suffix(' '))
+            .filter(|_| !code.trim_matches(' ').is_empty());
+        (Some(unpadded.unwrap_or(code)), &after[code.len() + run..])
+    }
+}
+
+/// Pair brackets by their distance from the end, with the length of what is between them. An unmatched opener (as in a
+/// half-open range) mustn't hide a later pair.
+fn brackets(line: &str, open: char, close: char) -> HashMap<usize, usize> {
+    let mut stack = Vec::new();
+    let mut lengths = HashMap::new();
+    for (at, bracket) in line.match_indices([open, close]) {
+        if bracket.starts_with(open) {
+            stack.push(at);
+        } else if let Some(start) = stack.pop() {
+            lengths.insert(line.len() - start, at - start - 1);
+        }
+    }
+    lengths
+}
+
+/// What follows a link that never closes, given what comes after its label. A space ends a possible destination, so
+/// only the text up to there keeps its spelling, and the rest of the line reads as usual.
+fn after_unfinished_link(dest: &str) -> &str {
+    &dest[dest.find(char::is_whitespace).unwrap_or(dest.len())..]
 }
 
 /// Whether a lone `*` or `_` between `prev` and `inner` can start italics. A slash or query
@@ -3221,28 +3282,26 @@ fn opens_italic(prev: Option<char>, inner: &str, marker: &str) -> bool {
 ///
 /// An error means the opener is text. It holds the offset where the search gave up: another
 /// opener, which any later closing marker belongs to, or the end of `inner`.
-fn emphasis_end(
-    inner: &str,
-    marker: &str,
-    label_len: &impl Fn(&str) -> Option<usize>,
-) -> Result<usize, usize> {
+fn emphasis_end(inner: &str, marker: &str, pairs: &Pairs) -> Result<usize, usize> {
     let mut rest = inner;
     while let Some(at) = rest.find(['`', '[', '*', '_']) {
         rest = &rest[at..];
         let after = &rest[1..];
-        if rest.starts_with('`')
-            && let Some((_, tail)) = after.split_once('`')
-        {
-            rest = tail;
+        if rest.starts_with('`') {
+            rest = pairs.code(rest).1;
         } else if rest.starts_with('[')
-            && let Some(len) = label_len(rest)
+            && let Some(len) = pairs.label(rest)
         {
             let tail = &after[len + 1..];
-            rest = match tail.strip_prefix('(') {
-                Some(dest) => destination(dest).ok_or(inner.len())?.1,
+            rest = if tail.starts_with('(') {
+                pairs
+                    .destination(tail)
+                    .map_or_else(|| after_unfinished_link(tail), |(_, tail)| tail)
+            } else if marker == "**" {
                 // As in `inline`, bold sees into brackets that start no link and italics don't.
-                None if marker == "**" => after,
-                None => tail,
+                after
+            } else {
+                tail
             };
         } else if marker == "*" && rest.starts_with("**") {
             rest = &rest[2..];
@@ -3287,7 +3346,7 @@ fn inline(line: &str, within: Inline, runs: &mut Vec<Span>) {
         ..Default::default()
     };
     let mut start = 0;
-    let label_len = labels(line);
+    let pairs = Pairs::read(line);
     // A lone `*` or `_` in a subscript such as `a[_]` is text, often part of an address, so
     // italics never start before this offset, the end of the last bracket that starts no link.
     let mut bracket_end = 0;
@@ -3304,37 +3363,37 @@ fn inline(line: &str, within: Inline, runs: &mut Vec<Span>) {
             }
             runs.push(span);
         };
-        if ch == '`'
-            && let Some(end) = after.find('`').filter(|&n| n > 0)
-        {
+        if ch == '`' {
+            let (code, tail) = pairs.code(rest);
+            rest = tail;
+            let Some(code) = code else {
+                continue;
+            };
             emit(Span {
                 code: true,
-                ..plain(&after[..end])
+                ..plain(code)
             });
-            rest = &after[end + 1..];
         } else if ch == '['
-            && let Some(len) = label_len(rest)
+            && let Some(len) = pairs.label(rest)
         {
             let label = &after[..len];
             // Only a destination makes this a link. Agents also bracket severities and lists of
             // code, whose own bold and code still count, so step past the bracket alone.
-            let Some(dest) = after[len + 1..].strip_prefix('(') else {
+            let dest = &after[len + 1..];
+            if !dest.starts_with('(') {
                 bracket_end = bracket_end.max(at + 1 + len);
                 rest = after;
                 continue;
-            };
-            let Some((target, tail)) = destination(dest) else {
-                // A space ends a possible destination. Don't exempt unrelated
-                // paths in the rest of a malformed line from shortening.
-                let end = dest
-                    .find(char::is_whitespace)
-                    .map_or(line.len(), |n| line.len() - dest.len() + n);
+            }
+            let Some((target, tail)) = pairs.destination(dest) else {
+                rest = after_unfinished_link(dest);
+                let end = line.len() - rest.len();
                 emit(Span {
                     literal_link: true,
                     ..plain(&line[at..end])
                 });
                 start = end;
-                break;
+                continue;
             };
             rest = tail;
             if prev == Some('!')
@@ -3391,7 +3450,7 @@ fn inline(line: &str, within: Inline, runs: &mut Vec<Span>) {
                 rest = inner;
                 continue;
             }
-            let end = match emphasis_end(inner, marker, &label_len) {
+            let end = match emphasis_end(inner, marker, &pairs) {
                 Ok(end) => end,
                 Err(stopped) => {
                     *skip_to = at + marker.len() + stopped;
@@ -3749,6 +3808,8 @@ mod tests {
         assert!(prompt_parts("Listen \n\n", &recordings).is_empty());
         assert_eq!(prompt_parts("Listen\u{85}", &recordings), ["\u{85}"]);
         assert_eq!(prompt_parts("Listen\n  mine ", &recordings), ["  mine "]);
+        assert_eq!(prompt_parts("Listen\r\nmine", &recordings), ["mine"]);
+        assert_eq!(prompt_parts("Listen\rmine", &recordings), ["\rmine"]);
     }
 
     /// A fold can put a control at a new line end. It must still separate a
@@ -6390,6 +6451,73 @@ mod tests {
         let runs = spans("_see [notes](docs/_index_.md) first_");
         assert_eq!(runs[1].target.as_deref(), Some("docs/_index_.md"));
         assert!(runs[1].italic && runs[2].italic && runs[2].text == " first");
+    }
+
+    /// A command with a backtick in it is written between longer runs, and losing the inner ones would show a different
+    /// command than the agent wrote. Specified: a run closes only at the next one of its length, one padding space goes
+    /// from each end unless the code is all spaces, and a run without a partner is text that hides no later code. Bold
+    /// and italics skip such code as they skip any other.
+    #[test]
+    fn longer_backtick_runs_quote_code_with_backticks() {
+        for (text, before, code, after) in [
+            ("Run ``echo `date` `` now", "Run ", "echo `date` ", " now"),
+            ("Run `` `date` `` now", "Run ", "`date`", " now"),
+            ("a ``b`c`` d", "a ", "b`c", " d"),
+            ("a `  ` b", "a ", "  ", " b"),
+            ("a ` b` c", "a ", " b", " c"),
+            ("a `` b `c` d", "a `` b ", "c", " d"),
+            ("a ``` b `` c `d` e", "a ``` b `` c ", "d", " e"),
+        ] {
+            let runs = spans(text);
+            let shown: Vec<_> = runs.iter().map(|span| (&*span.text, span.code)).collect();
+            assert_eq!(
+                shown,
+                [(before, false), (code, true), (after, false)],
+                "{text}"
+            );
+        }
+        for (text, strong) in [("**a ``b`**`c`` d**", true), ("*a ``b`* `c`` d*", false)] {
+            let runs = spans(text);
+            let shown: Vec<_> = runs.iter().map(|span| (&*span.text, span.code)).collect();
+            assert_eq!(shown[0], ("a ", false), "{text}");
+            assert!(shown[1].1, "{text}");
+            assert_eq!(shown[2], (" d", false), "{text}");
+            assert!(
+                runs.iter()
+                    .all(|span| span.strong == strong && span.italic != strong),
+                "{text}"
+            );
+        }
+    }
+
+    /// One missing parenthesis must not cost the rest of the line its formatting, nor let a later unfinished link's
+    /// path be shortened (R-Z6HX9). Specified: an unclosed link keeps its spelling up to the next whitespace, and the
+    /// line reads as usual from there, also inside bold and italics, whose markers inside that spelling don't count.
+    #[test]
+    fn an_unclosed_link_leaves_the_rest_of_the_line_alone() {
+        let runs = spans("[a](b *c* `d` [e](f) [g](/h/i");
+        let shown: Vec<_> = runs.iter().map(|span| &*span.text).collect();
+        assert_eq!(
+            shown,
+            ["[a](b", " ", "c", " ", "d", " ", "e", " ", "[g](/h/i"]
+        );
+        assert!(runs[0].literal_link && runs[8].literal_link);
+        assert!(runs[2].italic && runs[4].code);
+        assert_eq!(runs[6].target.as_deref(), Some("f"));
+        for (text, strong) in [("**[a](b** c** d", true), ("*[a](b* c* d", false)] {
+            let runs = spans(text);
+            let shown: Vec<_> = runs.iter().map(|span| &*span.text).collect();
+            let marker = if strong { "**" } else { "*" };
+            assert_eq!(shown, [&*format!("[a](b{marker}"), " c", " d"], "{text}");
+            assert!(runs[0].literal_link, "{text}");
+            assert!(
+                runs[..2]
+                    .iter()
+                    .all(|span| span.strong == strong && span.italic != strong),
+                "{text}"
+            );
+            assert!(!runs[2].strong && !runs[2].italic, "{text}");
+        }
     }
 
     /// Agents often bracket a severity or a list of code. Brackets that start no link must

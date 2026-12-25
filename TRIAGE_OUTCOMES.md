@@ -4125,39 +4125,6 @@
   `implements_rules = ["R-MC1DX"]` to that manifest and run the spec check. No code change.
 - Execution: planned in `plans/queue/rules-reach-their-code.md`
 
-## trailing-prompt-parts-misses-crlf-after-instruction.md
-
-- Outcome: `fix code`
-- Assessment: If you paste text with Windows-style line endings right after a voice instruction in a message, the sent
-  message shows an extra blank line between them. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. crates/gui/farhelm-gui/src/direct_agent/transcript.rs:2905 `prompt_parts` strips only a line feed after an
-  instruction, so a carriage return plus line feed leaves an empty first line. The composer keeps pasted Windows line
-  endings (components/text_input.rs:62-63 says so). The comment there says to skip a line break after an instruction so
-  the next line starts flush. Not verified: Read from source, not run. Bucket: `other`. other is right: one blank line.
-- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
-  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
-  `fix code`.
-- Completion criteria: Strip a carriage return plus line feed as well as a line feed, with one test line. About 8 lines,
-  tests included.
-- Execution: planned in `plans/queue/direct-transcript-reads-right.md`
-
-## trailing-inline-markdown-unclosed-link-whitespace-break.md
-
-- Outcome: `fix code`
-- Assessment: If an agent's line contains a link that is missing its closing bracket, the rest of that line loses its
-  formatting: bold text shows its asterisks and later links do not work. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. crates/gui/farhelm-gui/src/direct_agent/transcript.rs `inline` (about 3330): with no
-  destination it keeps the text up to the next whitespace as written and then leaves the loop, so the rest of the line
-  is one plain span. A second unfinished link's path can then be shortened, against R-Z6HX9 ("Other link syntax and
-  unfinished links show as written"). Not verified: Read from source, not run. Bucket: `other`. other is right: all text
-  is still shown.
-- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
-  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
-  `fix code`.
-- Completion criteria: Continue after the whitespace instead of leaving the loop, and remember that no closing bracket
-  follows so a crafted line cannot cause repeated scans. About 30 lines, tests included.
-- Execution: planned in `plans/queue/direct-transcript-reads-right.md`
-
 ## trailing-links-linked-adjacent-label-touching-skips-path.md
 
 - Outcome: `fix code`
@@ -6791,23 +6758,6 @@
   `fix code`.
 - Completion criteria: Let later text continue the reply or thought that was streaming when a notice only this viewer
   sees arrived, and draw the notice after it. About 50 lines, tests included.
-- Execution: planned in `plans/queue/direct-transcript-reads-right.md`
-
-## double-backtick-code-loses-backticks.md
-
-- Outcome: `fix code`
-- Assessment: An agent shows a short command that itself contains backticks, using the standard double-backtick form.
-  Farhelm drops all the backticks, so the command you read or copy is not the one the agent wrote. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/direct_agent/transcript.rs `inline`
-  (about 3300) and `emphasis_end` (about 3220) pair single backticks only. By reading, ``echo `date` `` becomes
-  `echo date`: the meaning changes. Permission requests do not use this reader, so approvals show the exact text. Not
-  verified: Read from source, not run; how often agents write this form was not measured. Bucket: `other`. other is
-  right: the user still reads and runs the command themselves; the most useful fix in this batch.
-- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
-  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
-  `fix code`.
-- Completion criteria: Match an opening run of backticks with a closing run of the same length, in both places, and drop
-  one padding space at each end as standard Markdown does; add tests. About 40 lines, tests included.
 - Execution: planned in `plans/queue/direct-transcript-reads-right.md`
 
 ## overtaken-prompt-shows-turn-complete.md
