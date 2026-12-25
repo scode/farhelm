@@ -88,7 +88,7 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 - R-2456G: When an agent switch automatically makes the shown permission more dangerous, a red banner names both modes,
   with Undo and dismiss (timing and motion in detail).
 - R-5RZZ4: Danger order is chat/approve, then smart approve/Guarded, then YOLO/custom; only a move to a later group
-  triggers the banner, never a direct permission choice (first-agent rule in detail).
+  triggers the banner, never a direct permission choice (first-agent and template-batch rules in detail).
 
 **What is remembered**
 
@@ -442,28 +442,36 @@ test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_default_yolo_does_not
 ### R-2456G: The danger banner
 
 When an agent switch automatically makes the shown permission more dangerous, a red banner slides down across the top of
-the launcher, naming both modes and explaining that the new agent does not support the previous mode. Undo restores the
-draft before the switch; dismiss closes the banner. The banner lasts about eight seconds, paused while hovered or
-focused, and is announced to screen readers. The permission control gets a thick red outline that fades after about two
-and a half seconds. Under reduced motion the banner does not slide, and the outline stays, without fading, for as long
-as the banner shows.
+the launcher, naming both modes and explaining that the new agent does not support the previous mode. When templates
+applied together end on an agent that does support the previous mode, the first agent included, the banner says instead
+that an earlier template switched agents or changed permissions. Undo restores the draft before the switch, or before
+all the templates when several were applied together; dismiss closes the banner. The banner lasts about eight seconds,
+paused while hovered or focused, and is announced to screen readers. The permission control gets a thick red outline
+that fades after about two and a half seconds. Under reduced motion the banner does not slide, and the outline stays,
+without fading, for as long as the banner shows.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::an_escalating_switch_shows_the_banner_and_undo_restores_the_draft,
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::the_banner_shows_eight_seconds_unless_hovered_or_focused,
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::dismiss_keeps_the_switch,
-test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::under_reduced_motion_the_outline_lasts_as_long_as_the_banner
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::under_reduced_motion_the_outline_lasts_as_long_as_the_banner,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::templates_that_return_to_the_first_agent_still_raise_the_banner,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::templates_that_end_on_another_agent_with_the_permission_say_they_dropped_it
 
 ### R-5RZZ4: The danger order
 
 Chat and approve are safest, then smart approve and Guarded, then YOLO and custom flags. Only a move to a later group
-triggers the banner, and choosing a permission directly never does. Choosing the first agent triggers it only when a
-permission was explicitly chosen before that agent; a displayed default or a remembered permission alone does not.
+triggers the banner, and choosing a permission directly never does. When templates applied together switch agents, only
+a permission set by the template that makes the last switch, or by a later one, counts as chosen directly; one an
+earlier template set can raise the banner. Choosing the first agent triggers it only when a permission was explicitly
+chosen before that agent; a displayed default or a remembered permission alone does not.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::an_equally_safe_switch_raises_no_banner_but_reports_the_switch,
 test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::a_direct_permission_choice_raises_no_banner,
-test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::the_first_agent_escalates_only_a_deliberate_choice
+test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::the_first_agent_escalates_only_a_deliberate_choice,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_permission_an_earlier_template_set_raises_the_banner_and_the_last_ones_does_not,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_permission_only_template_after_the_last_switch_raises_no_banner
 
 ### R-RMC2Y: Permission memory
 

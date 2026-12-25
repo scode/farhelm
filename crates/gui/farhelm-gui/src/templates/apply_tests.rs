@@ -1825,6 +1825,180 @@ fn a_later_edit_after_the_switch_keeps_the_switchs_banner() {
     assert_eq!(*escalation.undo, before);
 }
 
+/// A template that chooses the agent type `harness` and, when given, a permission with it.
+fn agent_template(harness: LaunchHarness, permission: Option<LaunchPermission>) -> LaunchTemplate {
+    template(
+        &format!("{harness:?}"),
+        TemplateFields {
+            agent: Some(harness),
+            permissions: permission.map(Some),
+            ..TemplateFields::default()
+        },
+    )
+}
+
+/// New with Goose set to ask before each action, the safest permission the tests below start from.
+fn goose_on_approve(fixture: &Fixture) -> LaunchDraft {
+    let mut draft = new_draft();
+    draft.choose_harness(LaunchHarness::Goose, Some(&fixture.catalog), None);
+    draft.choose_permissions(Some(LaunchPermission::Approve));
+    draft
+}
+
+/// R-4XYRN compares the draft after the batch's last agent switch with the one from before the batch, so a batch that
+/// ends on the agent it began with is judged like any other. Codex offers no Approve, and Goose comes back with its own
+/// default, YOLO: without the banner the session would run unasked and nothing would have said so. The usual reason,
+/// that the agent doesn't support Approve, would be false here (R-2456G). Specified: Goose on Approve, then a Codex and
+/// a Goose template together, warns of Approve to YOLO in the templates' own words, and its Undo is the first draft.
+#[test]
+fn templates_that_return_to_the_first_agent_still_raise_the_banner() {
+    let fixture = Fixture::new();
+    let mut draft = goose_on_approve(&fixture);
+    let before = draft.clone();
+    let applied = fixture
+        .apply(
+            &mut draft,
+            &[
+                agent_template(LaunchHarness::Codex, None),
+                agent_template(LaunchHarness::Goose, None),
+            ],
+        )
+        .unwrap();
+    assert_eq!(draft.agent.harness, before.agent.harness, "the premise");
+    let escalation = applied.escalation.expect("Approve to YOLO");
+    assert_eq!(
+        escalation.message(),
+        "Permissions changed: Approve → YOLO - an earlier template switched agents or changed permissions."
+    );
+    assert_eq!(*escalation.undo, before);
+}
+
+/// The templates' own reason is needed whenever the last agent offers the earlier permission, not only on a return to
+/// the first agent: OMP offers Approve too, so "OMP doesn't support Approve" would be as false (R-2456G). Specified:
+/// Goose on Approve, then Codex and OMP together, warns of Approve to Guarded in those words.
+#[test]
+fn templates_that_end_on_another_agent_with_the_permission_say_they_dropped_it() {
+    let fixture = Fixture::new();
+    let mut draft = goose_on_approve(&fixture);
+    let applied = fixture
+        .apply(
+            &mut draft,
+            &[
+                agent_template(LaunchHarness::Codex, None),
+                agent_template(LaunchHarness::Omp, None),
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        applied.escalation.expect("Approve to Guarded").message(),
+        "Permissions changed: Approve → Guarded - an earlier template switched agents or changed permissions."
+    );
+}
+
+/// R-5RZZ4: "only a permission set by the template that makes the last switch, or by a later one, counts as chosen
+/// directly; one an earlier template set can raise the banner". The user sees one action, and its result is more
+/// dangerous than what they had set, whichever template in the middle did it. Specified: Goose on Approve, then Codex
+/// with YOLO and Goose, warns; the same with the last template naming YOLO itself does not.
+#[test]
+fn a_permission_an_earlier_template_set_raises_the_banner_and_the_last_ones_does_not() {
+    let fixture = Fixture::new();
+    let codex = agent_template(LaunchHarness::Codex, Some(LaunchPermission::Yolo));
+    let mut draft = goose_on_approve(&fixture);
+    let applied = fixture
+        .apply(
+            &mut draft,
+            &[codex.clone(), agent_template(LaunchHarness::Goose, None)],
+        )
+        .unwrap();
+    let escalation = applied.escalation.expect("Approve to YOLO");
+    assert_eq!(
+        (escalation.before, escalation.after),
+        (
+            Some(LaunchPermission::Approve),
+            Some(LaunchPermission::Yolo)
+        )
+    );
+
+    let mut draft = goose_on_approve(&fixture);
+    let goose = agent_template(LaunchHarness::Goose, Some(LaunchPermission::Yolo));
+    let applied = fixture.apply(&mut draft, &[codex, goose]).unwrap();
+    assert_eq!(draft.agent.permissions, Some(LaunchPermission::Yolo));
+    assert!(applied.switched_agent);
+    assert_eq!(applied.escalation, None, "the last template's own choice");
+}
+
+/// R-5RZZ4 counts a permission set "by a later one" than the switching template as chosen directly too. Without that,
+/// the banner could say "Approve → YOLO" over a launcher that ends on Approve, or warn about a permission the user's
+/// own last template names. Specified: Goose on Approve, then Codex, Goose and a template with only a permission,
+/// whichever it is, warns of nothing, and the launcher ends on that permission.
+#[test]
+fn a_permission_only_template_after_the_last_switch_raises_no_banner() {
+    let fixture = Fixture::new();
+    for last in [LaunchPermission::Approve, LaunchPermission::Yolo] {
+        let there_and_back = [
+            agent_template(LaunchHarness::Codex, None),
+            agent_template(LaunchHarness::Goose, None),
+        ];
+        let mut draft = goose_on_approve(&fixture);
+        let applied = fixture.apply(&mut draft, &there_and_back).unwrap();
+        assert!(
+            applied.escalation.is_some(),
+            "the premise: the switches escalate"
+        );
+
+        let permission = template(
+            "permission",
+            TemplateFields {
+                permissions: Some(Some(last)),
+                ..TemplateFields::default()
+            },
+        );
+        let [codex, goose] = there_and_back;
+        let mut draft = goose_on_approve(&fixture);
+        let applied = fixture
+            .apply(&mut draft, &[codex, goose, permission])
+            .unwrap();
+        assert_eq!(draft.agent.permissions, Some(last));
+        assert!(applied.switched_agent);
+        assert_eq!(applied.escalation, None, "{last:?} was chosen directly");
+    }
+}
+
+/// Coming back to an agent is no warning by itself, and neither is a permission changed without a change of agent,
+/// which is a direct choice (R-5RZZ4). Specified: Codex, Claude and Codex again, Guarded throughout, raises nothing;
+/// a template that only sets YOLO on Goose raises nothing either.
+#[test]
+fn templates_that_change_no_permission_or_no_agent_raise_no_banner() {
+    let fixture = Fixture::new();
+    let mut draft = new_draft();
+    draft.choose_harness(LaunchHarness::Codex, Some(&fixture.catalog), None);
+    assert_eq!(
+        draft.agent.permissions,
+        Some(LaunchPermission::Guarded),
+        "the premise: a banner could be raised"
+    );
+    let there_and_back = [
+        agent_template(LaunchHarness::Claude, None),
+        agent_template(LaunchHarness::Codex, None),
+    ];
+    let applied = fixture.apply(&mut draft, &there_and_back).unwrap();
+    assert!(applied.switched_agent);
+    assert_eq!(draft.agent.permissions, Some(LaunchPermission::Guarded));
+    assert_eq!(applied.escalation, None);
+
+    let mut draft = goose_on_approve(&fixture);
+    let yolo = template(
+        "yolo",
+        TemplateFields {
+            permissions: Some(Some(LaunchPermission::Yolo)),
+            ..TemplateFields::default()
+        },
+    );
+    let applied = fixture.apply(&mut draft, &[yolo]).unwrap();
+    assert_eq!(draft.agent.permissions, Some(LaunchPermission::Yolo));
+    assert_eq!(applied.escalation, None);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Environment placements
 // ---------------------------------------------------------------------------------------------------------------------

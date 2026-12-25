@@ -1,14 +1,16 @@
 //! The permission-escalation banner: the red band across the top of the launcher when an agent switch made the shown
 //! permission more dangerous by itself, with Undo and Dismiss, and the permission control's red outline beside it.
 //!
-//! R-2456G: "When an agent switch automatically makes the shown permission more dangerous, a red banner
-//! slides down across the top of the launcher, naming both modes and explaining that the new agent does not support the
-//! previous mode. Undo restores the draft before the switch; dismiss closes the banner. The banner lasts about eight
-//! seconds, paused while hovered or focused, and is announced to screen readers. The permission control gets a thick red
-//! outline that fades after about two and a half seconds. Under reduced motion the banner does not slide, and the
-//! outline stays, without fading, for as long as the banner shows." Ported from the old launcher's
-//! `.permission-escalation-banner` (`list/create_form.rs` and `assets/app.css` at reference commit `24bc0580`). Here's
-//! the TLDR:
+//! R-2456G: "When an agent switch automatically makes the shown permission more dangerous, a red banner slides down
+//! across the top of the launcher, naming both modes and explaining that the new agent does not support the previous
+//! mode. When templates applied together end on an agent that does support the previous mode, the first agent included,
+//! the banner says instead that an earlier template switched agents or changed permissions. Undo restores the draft
+//! before the switch, or before all the templates when several were applied together; dismiss closes the banner. The
+//! banner lasts about eight seconds, paused while hovered or focused, and is announced to screen readers. The
+//! permission control gets a thick red outline that fades after about two and a half seconds. Under reduced motion the
+//! banner does not slide, and the outline stays, without fading, for as long as the banner shows."
+//! Ported from the old launcher's `.permission-escalation-banner` (`list/create_form.rs` and `assets/app.css` at
+//! reference commit `24bc0580`). Here's the TLDR:
 //!
 //! - **What raises it** is the draft's to say ([`Edit::escalation`], and a template batch's, judged once per batch):
 //!   only an agent switch the user did not aim at the permission, and only a move to a more dangerous group. The view

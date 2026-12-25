@@ -70200,3 +70200,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qorsskzottrk`, bookmark
   `plan/templates-apply-what-they-show/01-home-folder`,
   [#6292](https://github.com/scode/farhelm/pull/6292/changes).
+
+## stacked-templates-raise-permission-unwarned.md
+
+- Outcome: `fix code`
+- Assessment: In New you have Goose set to ask before each action. You apply two templates in one go, one choosing Codex
+  and the next choosing Goose. The form ends on Goose with approvals off, and the red warning you would get when
+  switching by hand does not appear. The permission control does show the new setting. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. apply() compares the draft after the last agent switch with the one
+  before the batch (templates/apply.rs:231-239), but escalation_since returns nothing when both name the same agent
+  (launcher/draft.rs:1076-1082). Codex does not offer Approve and falls back to Guarded, which is its default and so is
+  dropped on the way back, and Goose's default is YOLO (farhelm-proto/src/launcher.rs:177-186; launch.rs:623-640,
+  827-835). The notice under the agent controls still says the permission changed, unless the second template also names
+  a model, whose edit replaces that notice (apply.rs:585-588). Not verified: Not run. Whether the YOLO question at
+  Launch appears on this route was not traced. Bucket: `high`. `other` fits better: the setting is shown in the form and
+  the route is very unusual. It is a missing safety warning, so `high` is not wrong.
+- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
+  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
+  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
+  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
+  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
+  harmless twice in November. For this finding that means `fix code`.
+- Completion criteria: Judge the batch even when it ends on the agent it began with, and word the banner for that case.
+  Alternatively keep a permission the final agent supports, so nothing changes. About 60 lines, tests included.
+- Execution: Fixed as decided. Change `slkqvnwxyokk`, bookmark
+  `plan/templates-apply-what-they-show/02-permission-banner`,
+  [#6293](https://github.com/scode/farhelm/pull/6293/changes).

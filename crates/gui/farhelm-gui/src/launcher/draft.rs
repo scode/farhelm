@@ -374,14 +374,24 @@ impl Escalation {
     /// The banner's sentence: both modes, then why the switch changed them (R-2456G). The reason follows a hyphen
     /// rather than sitting in parentheses, since the agent's own name can end with one ("Antigravity (Farhelm)"). The
     /// maintainer chose a plain hyphen here over an em dash.
+    ///
+    /// Usually the new agent lacks the earlier permission. When it offers it, only templates applied together can have
+    /// got here: a switch by hand drops only a permission the new agent lacks, custom flags, or the old agent's default,
+    /// and the last two never end on a more dangerous permission where the new agent offers them. So a template before
+    /// the last switch either switched to an agent that dropped the permission, or set another one itself. The banner
+    /// does not know which, so the sentence names both.
     pub fn message(&self) -> String {
-        format!(
-            "Permissions changed: {} → {} - {} doesn't support {}.",
-            permission_name(self.before),
-            permission_name(self.after),
-            harness_label(self.harness),
-            permission_name(self.before),
-        )
+        let before = permission_name(self.before);
+        let after = permission_name(self.after);
+        let still_offered = self
+            .before
+            .is_some_and(|permission| self.harness.offers_permission(permission));
+        let reason = if still_offered {
+            "an earlier template switched agents or changed permissions".to_owned()
+        } else {
+            format!("{} doesn't support {before}", harness_label(self.harness))
+        };
+        format!("Permissions changed: {before} → {after} - {reason}.")
     }
 }
 
@@ -950,7 +960,9 @@ impl LaunchDraft {
         Edit {
             notice,
             switched_agent,
-            escalation: self.escalation_since(&before),
+            escalation: switched_agent
+                .then(|| self.escalation_since(&before))
+                .flatten(),
         }
     }
 
@@ -1145,12 +1157,15 @@ impl LaunchDraft {
     /// banner"). Before the first agent, only a permission chosen deliberately counts. A switch made from the Command
     /// tab, onto it, or between a shell and an agent compares no permissions for the shell.
     ///
+    /// Callers ask only after the agent type changed on the way here: a permission changed on one agent is a direct
+    /// choice, which never warns, and this cannot see the difference. The two drafts may still name the same agent,
+    /// because templates applied together can leave it and come back without the permission it had.
+    ///
     /// Public because a batch of edits that counts as one action compares once, from before the whole batch: applying
     /// a template is judged after all its edits (R-4XYRN), not edit by edit.
     pub fn escalation_since(&self, before: &LaunchDraft) -> Option<Escalation> {
         let harness = self.agent.harness?;
-        if before.agent.harness == Some(harness)
-            || harness.is_shell()
+        if harness.is_shell()
             || before.agent.harness.is_some_and(LaunchHarness::is_shell)
             || before.tab != Tab::Agent
             || self.tab != Tab::Agent

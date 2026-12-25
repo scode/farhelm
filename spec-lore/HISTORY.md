@@ -1973,6 +1973,10 @@ retired: R-M5WZD
 - 2026-12-24 (R-22S0V): the maintainer approved extending it to a prefix held after it cut the selection in a launcher
   field, which used to start a sequence. Source: triage outcome `held-cut-key-starts-template-sequence.md`, with the
   wording approved during planning of `template-editor-refuses-bad-values`.
+- 2026-12-24 (R-2456G, R-5RZZ4): the maintainer decided that templates applied together are judged for the permission
+  banner also when they end on the agent they began with, and also when an earlier one of them chose the more dangerous
+  permission itself; source: triage outcome `stacked-templates-raise-permission-unwarned.md` and the maintainer's answer
+  while it was planned.
 
 ## Settings and shared preferences
 

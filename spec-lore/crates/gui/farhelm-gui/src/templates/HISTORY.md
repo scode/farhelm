@@ -60,6 +60,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   model on an agent type without a model choice was saved before, and a test pinned it; a repository that does not parse
   was refused only on application. Source: triage outcomes `template-editor-saves-model-grok-build-refuses.md` and
   `template-editor-saves-invalid-repository.md`.
+- 2026-12-24 (R-4XYRN): the maintainer decided that templates applied together are judged for the permission banner also
+  when they end on the agent they began with, and also when an earlier one of them chose the more dangerous permission
+  itself; source: triage outcome `stacked-templates-raise-permission-unwarned.md` and the maintainer's answer while it
+  was planned.
 
 ## Retired old-app rules
 
