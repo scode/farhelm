@@ -188,7 +188,9 @@ user's own typing.
 
 For dictation and for an uploaded file's path the desktop app uses the status the session row carries, ignoring the
 blocked mark (R-3N5WK). After a supervisor restart the helm keeps the last known status, if it has one, while the
-supervisor reports unknown (R-PR742). A cached idle status therefore allows automatic Enter.
+supervisor doesn't know the status yet (R-PR742). A cached idle status therefore allows automatic Enter. If the
+supervisor refuses an agent's host for good, or cannot read a later launch's host (R-6EKEX), the helm drops the last
+known status instead.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_upload_shows_its_path_instead_of_typing_it_to_a_waiting_agent,

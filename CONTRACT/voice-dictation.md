@@ -341,8 +341,8 @@ Pointer motion with no button held does not count as terminal input, also when t
 pointer can cross a terminal that the user is not using (R-KAMR0).
 
 Status detection is heuristic (R-4MQ7F). After a supervisor restart the helm keeps the last known status, if any, while
-the supervisor reports unknown (R-PR742). An agent last seen idle can still get Enter during that interval. If Farhelm
-misses a permission question, the automatic Enter can approve an action the user never meant to authorize.
+the supervisor doesn't know the status yet (R-PR742). An agent last seen idle can still get Enter during that interval.
+If Farhelm misses a permission question, the automatic Enter can approve an action the user never meant to authorize.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_voice_upload_pastes_the_prompt_and_then_submits,

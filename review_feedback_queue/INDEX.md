@@ -1377,10 +1377,6 @@ consequences.
   (`direct_agent/view.rs:4871`), the unfinished text and attached files are sent as a prompt (`R-51AQN` is unclear,
   `R-5NHH8` may accept it).
 
-- [`trailing-refused-host-unknown-product-spec-conflict.md`](trailing-refused-host-unknown-product-spec-conflict.md) — A
-  session whose agent host is refused for good now lists as Unknown even after a recorded exit, but `R-CZ0W6` and
-  `R-4MQ7F` still promise the known status is kept.
-
 - [`trailing-linux-remote-loopback-link-unwarned.md`](trailing-linux-remote-loopback-link-unwarned.md) — In the Linux
   app, the approval card for a remote agent's localhost link says that the link points to the user's own machine, and
   Allow opens whatever runs there.
