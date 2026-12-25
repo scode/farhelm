@@ -2388,6 +2388,28 @@ fn the_guarded_answer_waits_for_the_new_preview_then_launches_once(cx: &mut Test
     );
 }
 
+/// R-JKVMN: the guarded answer is for the folder shown with the question. Another session can take that folder while the
+/// question is open. Specified: a new preview naming another folder sends no create, the alert says so beside that
+/// folder, and the next press launches there, guarded.
+#[gpui::test]
+fn the_guarded_answer_does_not_launch_in_another_folder(cx: &mut TestAppContext) {
+    let (mut helm, cx, preview) = guarded_waiting(cx);
+    let moved = preview_reply("/work/bar-2", "bar-2", 3);
+    helm.reply(preview.id, 200, Some(moved));
+    settle(cx);
+    assert!(to(&sent(&mut helm, cx), "/api/sessions").is_empty());
+    assert_eq!(shown_refusal(cx).as_deref(), Some(FOLDER_CHANGED));
+    assert_eq!(checkout_folder(cx), "/work/bar-2");
+    test_support::click(cx, "launcher-launch");
+    let creates = to(&sent(&mut helm, cx), "/api/sessions");
+    let [create] = &creates[..] else {
+        panic!("one create from the fresh press, not {}", creates.len());
+    };
+    let body = create.body.as_ref().unwrap();
+    assert_eq!(body["cwd"], "/work/bar-2");
+    assert_eq!(body["launch"]["permissions"], "guarded");
+}
+
 /// R-3AJV4: Launch re-previews, "never auto-submitting or picking another directory". A hidden quick launch follows
 /// its own base name's numbering, but the guarded answer's wait is in a launcher the user sees, whose name changing is
 /// for the user to look at before pressing Launch again. Specified: a guarded wait on a template base name `review`,
@@ -3572,10 +3594,21 @@ fn a_woken_checkout_can_preview_after_the_connection_deadline(cx: &mut TestAppCo
     settle(cx);
 }
 
-/// Bring back the original YOLO question after a verified checkout dispatch.
+const FOLDER_CHANGED: &str =
+    "Not launched. The checkout folder changed. Launch again to confirm the folder shown here.";
+
+/// The YOLO question's one-time answer and its guarded one.
+const YOLO_ONCE: &str = "prompt-confirm";
+const GUARDED: &str = "prompt-alternative-0";
+
+/// Bring back the original YOLO question, which offers both answers, after a verified checkout dispatch.
 fn checkout_yolo_question(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, HostView) {
     let (mut helm, cx, mut host) = suspended_checkout(cx, None);
-    edit(cx, |draft| draft.choose_command_yolo(true));
+    edit(cx, |draft| {
+        draft.choose_tab(Tab::Agent);
+        let _ = draft.choose_harness(farhelm_proto::LaunchHarness::Codex, None, None);
+        draft.choose_permissions(Some(farhelm_proto::LaunchPermission::Yolo));
+    });
     let resume = press_checkout_wake(&mut helm, cx);
     helm.reply(resume.id, 200, None);
     settle(cx);
@@ -3583,13 +3616,18 @@ fn checkout_yolo_question(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTest
     let preview = hold_woken_preview(&mut helm, cx, &host, "");
     let first = create_woken_checkout(&mut helm, cx, &host, preview, "bar-1");
     let body = first.body.as_ref().unwrap();
-    assert_eq!(body["command"]["yolo"], true);
+    assert_eq!(body["launch"]["permissions"], "yolo");
     assert!(
         body.get("confirm_yolo")
             .is_none_or(|value| value == &json!(false))
     );
     super::yolo_tests::refuse_for_yolo(&mut helm, cx, first.id);
-    assert!(name_of(cx, "prompt-confirm").is_some());
+    assert!(name_of(cx, YOLO_ONCE).is_some());
+    assert_eq!(
+        name_of(cx, GUARDED).as_deref(),
+        Some("Start guarded session instead"),
+        "the premise: that place holds the guarded answer"
+    );
     (helm, cx, host)
 }
 
@@ -3597,6 +3635,32 @@ fn checkout_yolo_question(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTest
 /// same installation. The new preview still has to name that directory.
 #[gpui::test]
 fn a_confirmed_checkout_keeps_yolo_consent_through_wake_and_preview(cx: &mut TestAppContext) {
+    answer_that_wakes_may_change_folder(cx, YOLO_ONCE);
+}
+
+/// The guarded answer may use another directory under the same condition, and gives no consent to YOLO.
+#[gpui::test]
+fn a_guarded_checkout_answer_may_change_folder_through_its_own_wake(cx: &mut TestAppContext) {
+    answer_that_wakes_may_change_folder(cx, GUARDED);
+}
+
+/// R-JKVMN: with the host already connected the same answer wakes nothing, so it is held to the folder shown.
+#[gpui::test]
+fn a_guarded_checkout_answer_keeps_its_folder_once_the_host_connected(cx: &mut TestAppContext) {
+    let (mut helm, cx, mut host) = yolo_question_beside_a_wake_notice(cx);
+    host.incarnation += 1;
+    let identity = host.identity.clone().unwrap();
+    let state = crate::hosts::tests::connected_with("0.40.0", &identity, 1);
+    answer_before_redraw(cx, &mut host, state, GUARDED);
+    answer_reopened_checkout_preview(&mut helm, cx, &host, "bar-2");
+    assert!(sent(&mut helm, cx).is_empty());
+    assert_eq!(shown_refusal(cx).as_deref(), Some(FOLDER_CHANGED));
+}
+
+/// The YOLO question on a frame that offers to wake the host, which was suspended while the question was open.
+fn yolo_question_beside_a_wake_notice(
+    cx: &mut TestAppContext,
+) -> (FakeHelm, &mut VisualTestContext, HostView) {
     let (mut helm, cx, mut host) = checkout_yolo_question(cx);
     super::wake_tests::push(
         &mut helm,
@@ -3623,7 +3687,14 @@ fn a_confirmed_checkout_keeps_yolo_consent_through_wake_and_preview(cx: &mut Tes
     }
     settle(cx);
     assert!(sent(&mut helm, cx).is_empty());
-    test_support::click(cx, "prompt-confirm");
+    (helm, cx, host)
+}
+
+/// Give `answer` beside the wake notice, and a new preview that names another folder: one create goes there, in the
+/// answer's mode and with consent to YOLO only from the YOLO answer.
+fn answer_that_wakes_may_change_folder(cx: &mut TestAppContext, answer: &'static str) {
+    let (mut helm, cx, mut host) = yolo_question_beside_a_wake_notice(cx);
+    test_support::click(cx, answer);
     let confirmed_resume = one_checkout_wake(&mut helm, cx);
     helm.reply(confirmed_resume.id, 200, None);
     settle(cx);
@@ -3634,7 +3705,11 @@ fn a_confirmed_checkout_keeps_yolo_consent_through_wake_and_preview(cx: &mut Tes
         "the new preview is still unanswered"
     );
     let create = create_woken_checkout(&mut helm, cx, &host, preview, "bar-2");
-    assert_eq!(create.body.as_ref().unwrap()["confirm_yolo"], true);
+    let body = create.body.as_ref().unwrap();
+    let yolo = answer == YOLO_ONCE;
+    assert_eq!(body["confirm_yolo"] == true, yolo);
+    let mode = if yolo { "yolo" } else { "guarded" };
+    assert_eq!(body["launch"]["permissions"], mode);
 }
 
 /// A reconnect outside the launcher also invalidates its old preview. The
@@ -3730,12 +3805,25 @@ fn checkout_yolo_consent_expires_when_a_ready_preview_changes_the_path(cx: &mut 
 /// not also give that press permission to Resume the host and let it pick a different directory.
 #[gpui::test]
 fn a_checkout_yolo_answer_before_the_wake_notice_cannot_resume(cx: &mut TestAppContext) {
-    let (mut helm, cx, mut host) = checkout_yolo_question(cx);
-    assert_eq!(checkout_folder(cx), "/work/bar-1");
-    assert!(name_of(cx, "prompt-confirm").is_some());
+    answer_before_the_wake_notice_cannot_resume(cx, YOLO_ONCE);
+}
+
+/// The guarded answer approves only that directory too.
+#[gpui::test]
+fn a_guarded_checkout_answer_before_the_wake_notice_cannot_resume(cx: &mut TestAppContext) {
+    answer_before_the_wake_notice_cannot_resume(cx, GUARDED);
+}
+
+/// Click `answer` on the frame drawn before the store holds `host` in `state`.
+fn answer_before_redraw(
+    cx: &mut VisualTestContext,
+    host: &mut HostView,
+    state: HostStateView,
+    answer: &'static str,
+) {
     test_support::show_next_frame(cx);
-    let confirm = test_support::center(cx, "prompt-confirm");
-    host.state = crate::session_list::environment_tests::suspended_at(100);
+    let confirm = test_support::center(cx, answer);
+    host.state = state;
     cx.update(|window, cx| {
         let store = crate::session::current_store(cx).unwrap();
         let meta = store
@@ -3749,7 +3837,7 @@ fn a_checkout_yolo_answer_before_the_wake_notice_cannot_resume(cx: &mut TestAppC
             meta,
             upsert: vec![KeyedEntry {
                 key: HostView::key(host.id),
-                value: serde_json::to_value(&host).unwrap(),
+                value: serde_json::to_value(&*host).unwrap(),
             }],
             remove: Vec::new(),
         })
@@ -3767,6 +3855,13 @@ fn a_checkout_yolo_answer_before_the_wake_notice_cannot_resume(cx: &mut TestAppC
         test_support::click_before_redraw(confirm, window, cx);
     });
     settle(cx);
+}
+
+fn answer_before_the_wake_notice_cannot_resume(cx: &mut TestAppContext, answer: &'static str) {
+    let (mut helm, cx, mut host) = checkout_yolo_question(cx);
+    assert_eq!(checkout_folder(cx), "/work/bar-1");
+    let suspended = crate::session_list::environment_tests::suspended_at(100);
+    answer_before_redraw(cx, &mut host, suspended, answer);
     assert_eq!(
         shown_refusal(cx).as_deref(),
         Some(

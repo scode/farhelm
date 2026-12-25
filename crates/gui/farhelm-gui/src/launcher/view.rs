@@ -677,10 +677,10 @@ struct SourceAction {
 /// An unread history reply can make Launch available without changing the displayed `~`.
 type DefaultFolderTarget = (Install, String, FolderDefault, bool);
 
-/// One YOLO answer follows its original target. For a checkout answered once, the first
-/// dispatch also establishes the exact connected destination the answer can use.
-struct YoloConsent {
-    target: YoloTarget,
+/// An answer to the YOLO question. Consent, which the guarded answer does not give, follows its original target. For a
+/// checkout answered once, the first dispatch also establishes the exact connected destination either answer can use.
+struct YoloAnswer {
+    consent: Option<YoloTarget>,
     checkout: Option<YoloCheckout>,
 }
 
@@ -1858,12 +1858,13 @@ impl Launcher {
                 .is_some_and(|host| target.applies_to(host))
     }
 
-    /// [`Launcher::press`], with the installation approved by the YOLO question or the scope approved by the
-    /// sandbox question. A plain press carries neither. `source` carries the warning's permission across a wait
-    /// and `mark` is the answer the reply's moved-on check counts from ([`launch::start`]).
+    /// [`Launcher::press`], with the answer to the YOLO question (the installation it approves, if it does, and the
+    /// checkout folder it is held to) or the scope approved by the sandbox question. A plain press carries neither.
+    /// `source` carries the warning's permission across a wait and `mark` is the answer the reply's moved-on check
+    /// counts from ([`launch::start`]).
     fn submit(
         &mut self,
-        yolo_consent: Option<YoloConsent>,
+        yolo_answer: Option<YoloAnswer>,
         confirmed_scope: Option<CreationScope>,
         source: SourceConsent,
         mark: Mark,
@@ -1879,16 +1880,13 @@ impl Launcher {
         // A press speaks for itself: a quick launch's or a shortcut's refusal said before it would hide its reason.
         self.note = None;
         self.launch_canceled = false;
-        if yolo_consent
-            .as_ref()
-            .is_some_and(|consent| !self.matches_yolo_target(&consent.target, cx))
-        {
+        let answer = yolo_answer.as_ref();
+        let yolo_consent = answer.and_then(|answer| answer.consent.as_ref());
+        if yolo_consent.is_some_and(|target| !self.matches_yolo_target(target, cx)) {
             self.yolo_installation_changed(cx);
             return;
         }
-        let checkout = yolo_consent
-            .as_ref()
-            .and_then(|consent| consent.checkout.as_ref());
+        let checkout = answer.and_then(|answer| answer.checkout.as_ref());
         if checkout.is_some_and(|checkout| !checkout.shown_wake)
             && self.checkout_wake_notice(cx).is_some()
         {
@@ -1899,13 +1897,7 @@ impl Launcher {
             );
             return;
         }
-        if self.begin_host_wake(
-            yolo_consent.as_ref().map(|consent| &consent.target),
-            source,
-            mark,
-            window,
-            cx,
-        ) {
+        if self.begin_host_wake(yolo_consent, source, mark, window, cx) {
             return;
         }
         let hosts = self.hosts(cx);
@@ -3746,11 +3738,11 @@ impl Launcher {
         {
             return self.start_or_wait_for_folder(mark, window, cx);
         }
-        let consent = yolo_consent.map(|installation| YoloConsent {
-            target: YoloTarget::Installation(installation),
+        let answer = yolo_consent.map(|installation| YoloAnswer {
+            consent: Some(YoloTarget::Installation(installation)),
             checkout: None,
         });
-        self.submit_or_wait_for_preview(consent, source, mark, window, cx)
+        self.submit_or_wait_for_preview(answer, source, mark, window, cx)
     }
 
     /// An unsuccessful preparation has sent no create or restart. Keep its reason for the mode's usual alert when

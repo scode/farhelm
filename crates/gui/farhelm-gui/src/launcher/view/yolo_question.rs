@@ -198,6 +198,16 @@ impl YoloState {
     }
 }
 
+impl YoloAsk {
+    /// The checkout folder that an answer given once is held to: the refused request's own, even if a reconnect has
+    /// made the form show another one beside the open question.
+    fn asked_checkout(&self) -> Option<super::YoloCheckout> {
+        let shown_wake = self.shown_checkout_wake;
+        let path = self.checkout_path.clone()?;
+        Some(super::YoloCheckout { path, shown_wake })
+    }
+}
+
 /// One answer button.
 fn answer(label: &'static str, help: &'static str, tier: Tier) -> Answer {
     Answer::new(label, HoverHelp::tooltip(help), tier)
@@ -320,9 +330,11 @@ impl Launcher {
                                 return;
                             }
                         }
-                        // Changing permission invalidates a managed checkout's preview.
+                        // Changing permission invalidates a managed checkout's preview. The new one has to name the
+                        // folder the question was asked about (R-JKVMN).
+                        let answer = super::YoloAnswer { consent: None, checkout: ask.asked_checkout() };
                         let _ = launcher.submit_or_wait_for_preview(
-                            None, ask.source.unwrap_or_default(), mark, window, cx,
+                            Some(answer), ask.source.unwrap_or_default(), mark, window, cx,
                         );
                     });
                 }),
@@ -548,16 +560,14 @@ fn launcher_owner(launcher: WeakEntity<Launcher>) -> Owner {
             let _ = launching.update(cx, |launcher, cx| {
                 if let Some(target) = ask.target.clone() {
                     let checkout = match kind {
-                        AnswerKind::Once => {
-                            ask.checkout_path.clone().map(|path| super::YoloCheckout {
-                                path,
-                                shown_wake: ask.shown_checkout_wake,
-                            })
-                        }
+                        AnswerKind::Once => ask.asked_checkout(),
                         AnswerKind::Permanent => None,
                     };
                     launcher.submit_or_wait_for_preview(
-                        Some(super::YoloConsent { target, checkout }),
+                        Some(super::YoloAnswer {
+                            consent: Some(target),
+                            checkout,
+                        }),
                         ask.source.unwrap_or_default(),
                         mark,
                         window,

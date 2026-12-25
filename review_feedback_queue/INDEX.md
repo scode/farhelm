@@ -2379,10 +2379,6 @@ consequences.
   (`hosts/INTERNALS.md:15`) ends with 'its displayed geometry counts in movement equality', a check that nothing
   implements any more.
 
-- [`guarded-answer-launches-in-unseen-checkout-folder.md`](guarded-answer-launches-in-unseen-checkout-folder.md) — The
-  guarded answer to the launcher's YOLO question launches an unnamed managed checkout on any ready preview
-  (launcher/view/checkout.rs:479), so it can start in a folder the user never saw (R-3AJV4, R-2FHV4).
-
 - [`second-launch-press-contradicts-answered-launch.md`](second-launch-press-contradicts-answered-launch.md) — No
   drawing code reads the launch armed for a checkout preview (`launcher/view/checkout.rs`), so after "Start guarded
   session instead" the form looks as if nothing had been pressed for up to 20 seconds.
