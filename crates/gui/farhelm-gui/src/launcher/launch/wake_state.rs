@@ -27,10 +27,14 @@ pub(super) enum Phase {
 /// being published again.
 pub(super) enum Observation {
     Connected,
-    Changing { resuming: bool },
+    Changing {
+        resuming: bool,
+    },
     Waiting,
     SuspendedAgain,
     Failed,
+    /// Nothing can launch on the host as it is now. Most of these states wait for the user, but a version mismatch may
+    /// clear by an automatic update, and a host that reports no identity is asked for it again.
     Unavailable,
 }
 
@@ -226,8 +230,10 @@ impl ResumeWait {
             return Advance::Fail(match failure {
                 ObservationFailure::Provider => words.diagnosed,
                 ObservationFailure::SuspendedAgain => words.suspended_again,
+                // One sentence that is true of every such state. What to do differs for each, and Hosts already
+                // says it (R-0GZCQ, R-7H7DZ).
                 ObservationFailure::Unavailable => {
-                    "This host is unavailable. Wait for it to reconnect before launching."
+                    "This host isn't ready and may need your attention. Open Hosts to see why, then try again."
                 }
             });
         }

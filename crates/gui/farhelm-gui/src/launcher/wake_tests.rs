@@ -859,6 +859,97 @@ fn a_folder_wake_releases_the_draft_after_the_connection_deadline(cx: &mut TestA
     assert!(wake_commands(&mut helm, cx).is_empty());
 }
 
+/// What a launch says when the host it woke cannot be launched on: the same words for every such state.
+const NEEDS_YOU: &str = "Not launched. This host isn't ready and may need your attention. \
+    Open Hosts to see why, then try again.";
+
+/// A state a woken host can come up in when the Farhelm in it is older than this helm. It was suspended through an
+/// update of Farhelm here, which is the ordinary way to meet one of these states.
+fn version_skew() -> HostStateView {
+    HostStateView::VersionSkew {
+        peer_protocol: 7,
+        peer_build: "0.39.0".into(),
+        our_protocol: 8,
+        our_build: "0.40.0".into(),
+        remediation: "Update the host to this helm's build".into(),
+        other_manager: None,
+    }
+}
+
+/// Every state in which a woken host is there but takes no launch.
+fn not_ready_states() -> [HostStateView; 8] {
+    [
+        HostStateView::SignInNeeded,
+        version_skew(),
+        HostStateView::IdentityMismatch {
+            recorded: "installation-1".into(),
+            reported: "installation-2".into(),
+        },
+        HostStateView::IdentityUnverified {
+            recorded: "installation-1".into(),
+        },
+        HostStateView::Duplicate {
+            twin: 1,
+            identity: "installation-1".into(),
+        },
+        HostStateView::OwnedElsewhere {
+            suspending_observed_at: None,
+            host_identity: "installation-1".into(),
+            owner: farhelm_proto::HelmOwnerRefusal {
+                tag: "cd34".into(),
+                owner_revision: "owner-1".into(),
+                connected: true,
+                last_connected_at: 42,
+            },
+        },
+        HostStateView::Retired {
+            reason: "the connection worker stopped".into(),
+        },
+        HostStateView::Deleting { failure: None },
+    ]
+}
+
+/// Why this matters: a woken host can turn out to need a sign-in, an update or a decision about its identity, and the
+/// launch used to say to wait for it to reconnect, which seldom helps there (R-0GZCQ, R-7H7DZ). Specified: for each
+/// state in which a woken host takes no launch, the push that brings it after an accepted Resume gives the draft back
+/// at once with the one sentence that points to Hosts, and sends no create.
+#[gpui::test]
+fn a_woken_host_that_needs_the_user_points_to_hosts(cx: &mut TestAppContext) {
+    let (mut helm, cx, mut host) = open(cx);
+    for (round, state) in not_ready_states().into_iter().enumerate() {
+        push(&mut helm, cx, &mut host, suspended_at(round as i64));
+        let resume = press(&mut helm, cx);
+        helm.reply(resume.id, 200, None);
+        settle(cx);
+        assert!(label(cx, "launch-wake").is_some(), "the premise: {state:?}");
+        push(&mut helm, cx, &mut host, state.clone());
+        assert_eq!(shown_refusal(cx).as_deref(), Some(NEEDS_YOU), "{state:?}");
+        assert!(label(cx, "launch-wake").is_none(), "{state:?}");
+        assert!(
+            label(cx, "launcher-launch").is_some(),
+            "{state:?}: the draft"
+        );
+        assert!(wake_commands(&mut helm, cx).is_empty(), "{state:?}");
+    }
+}
+
+/// Why this matters: the push and the Resume's reply travel separately, and the reply decides whether this launch goes
+/// on, so a host that came up needing the user before the reply must be neither reported early nor forgotten.
+/// Specified: a version mismatch pushed while the Resume is unanswered leaves the launch preparing; the accepting
+/// reply then gives the draft back with the sentence that points to Hosts, with no create sent.
+#[gpui::test]
+fn a_host_that_needs_the_user_before_the_resume_reply_is_reported_with_it(cx: &mut TestAppContext) {
+    let (mut helm, cx, mut host) = open(cx);
+    let resume = press(&mut helm, cx);
+    push(&mut helm, cx, &mut host, version_skew());
+    assert!(label(cx, "launch-wake").is_some(), "the reply decides");
+    helm.reply(resume.id, 200, None);
+    settle(cx);
+    assert_eq!(shown_refusal(cx).as_deref(), Some(NEEDS_YOU));
+    assert!(label(cx, "launch-wake").is_none());
+    assert!(wake_commands(&mut helm, cx).is_empty());
+}
+
 /// An ordinary Resume refusal is preparation failure. Matching a status or busy-looking prose alone would retry
 /// the wrong rejection and could subsequently launch an unwanted session.
 #[gpui::test]
