@@ -17,6 +17,9 @@ use std::sync::{
 use tokio::io::AsyncReadExt;
 use tokio::sync::{mpsc, watch};
 
+/// The refusal of a file over [`farhelm_proto::DOWNLOAD_LIMIT_BYTES`], found before the transfer or while it runs.
+const TOO_LARGE_TEXT: &str = "too large to download (100 MB limit)";
+
 /// A connection owns the cancellation handle and the receiver's credit. The
 /// sent counter rejects invented credit before it can release more file bytes.
 pub(crate) struct DownloadRoute {
@@ -178,6 +181,22 @@ fn io_status(error: &std::io::Error) -> DownloadFileStatus {
     }
 }
 
+/// Why a file with this status can't be downloaded, in the words the user reads. The app shows them as they are after
+/// "Download failed: ", or "Copy failed: " for a contents copy, so each is the end of that sentence and gives the
+/// concrete reason R-0GZCQ asks for. A hover normally keeps a user from clicking such a file, so most of these mean
+/// that the file changed since.
+fn status_refusal(status: &DownloadFileStatus) -> &'static str {
+    match status {
+        DownloadFileStatus::NotFound => "the file was not found",
+        DownloadFileStatus::Folder => "it is a folder, not a file",
+        DownloadFileStatus::TooLarge => TOO_LARGE_TEXT,
+        DownloadFileStatus::NotRegular => "it is not a regular file",
+        // A ready file comes with its open descriptor, so it is not refused. Should one ever lack it, that is a file
+        // that couldn't be read.
+        DownloadFileStatus::NotReadable | DownloadFileStatus::Ready => "the file could not be read",
+    }
+}
+
 /// A stat never occupies the connection reader while the filesystem answers.
 pub(crate) async fn stat(
     sup: Arc<Supervisor>,
@@ -218,10 +237,8 @@ pub(crate) fn start(
         let (info, file) = match opened {
             Ok((info, Some(file))) => (info, file),
             Ok((info, None)) => {
-                let error = RequestError::new(
-                    ErrorKind::InvalidRequest,
-                    format!("file is not downloadable: {:?}", info.status),
-                );
+                let error =
+                    RequestError::new(ErrorKind::InvalidRequest, status_refusal(&info.status));
                 let _ = bulk
                     .send(reply_frame(&refusal(req_id, &error.into())))
                     .await;
@@ -281,10 +298,7 @@ async fn stream(
         }
         chunk.truncate(count);
         total += count as u64;
-        anyhow::ensure!(
-            total <= farhelm_proto::DOWNLOAD_LIMIT_BYTES,
-            "too large to download (100 MB limit)"
-        );
+        anyhow::ensure!(total <= farhelm_proto::DOWNLOAD_LIMIT_BYTES, TOO_LARGE_TEXT);
         loop {
             let received = *credit.borrow_and_update();
             anyhow::ensure!(received != u64::MAX, "invalid download credit");
@@ -319,6 +333,36 @@ fn refusal(req_id: u64, error: &anyhow::Error) -> ControlMsg {
 mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};
+
+    /// Why this matters: the app prints these words as they are, so a status formatted for a programmer told the user
+    /// "NotRegular" and neither what happened nor what the limit is (R-0GZCQ).
+    ///
+    /// Specified: each status of a file that can't be downloaded has its own sentence, the size limit is named, and no
+    /// sentence contains the status's name in the code.
+    #[test]
+    fn every_refused_status_reads_as_a_sentence() {
+        for (status, words) in [
+            (DownloadFileStatus::NotFound, "the file was not found"),
+            (DownloadFileStatus::Folder, "it is a folder, not a file"),
+            (
+                DownloadFileStatus::TooLarge,
+                "too large to download (100 MB limit)",
+            ),
+            (
+                DownloadFileStatus::NotReadable,
+                "the file could not be read",
+            ),
+            (DownloadFileStatus::NotRegular, "it is not a regular file"),
+        ] {
+            assert_eq!(status_refusal(&status), words);
+            assert!(!words.contains(&format!("{status:?}")), "{words}");
+        }
+        assert_eq!(
+            farhelm_proto::DOWNLOAD_LIMIT_BYTES,
+            100_000_000,
+            "the limit the words name"
+        );
+    }
 
     /// A legal source whose reads stop at page boundaries, independent of the
     /// requested buffer. The signal marks read-ahead beyond the first window,

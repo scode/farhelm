@@ -3662,10 +3662,6 @@ consequences.
   `e2e/attachment_uploads.rs` (`:507`, `:1914`, `:2141`) do not observe that overrun bytes are never written, that a
   commit keeps its slot, or that Delete waits for every upload.
 
-- [`download-refusal-shows-code-word.md`](download-refusal-shows-code-word.md) — `start()` (`service/downloads.rs:223`)
-  formats the file status with `{:?}`, so a file that changed between hover and click gives 'Download failed: file is
-  not downloadable: NotRegular' (R-0GZCQ).
-
 - [`checkout-retry-tests-miss-duplicate-record.md`](checkout-retry-tests-miss-duplicate-record.md) — Test gap: two
   managed-checkout retry tests (`service/core.rs:37910`, `:41322`) claim no second ownership record is made, but
   `member_working_copy(...).is_some()` passes with any number of records.

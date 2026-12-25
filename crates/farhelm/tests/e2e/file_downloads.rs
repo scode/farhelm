@@ -7,7 +7,8 @@ use farhelm_proto::DownloadFileStatus;
 
 /// A file larger than the initial window proves acknowledgements route both
 /// ways. The exact body and resolved path prove reads use the session cwd;
-/// folders and vanished paths must be refused rather than produce empty files.
+/// folders and vanished paths must be refused rather than produce empty files,
+/// in words a user can read rather than the code's name for the status.
 #[farhelm_testtrace::test]
 async fn stat_and_credit_paced_download_use_the_session_host() {
     let h = harness().await;
@@ -38,7 +39,9 @@ async fn stat_and_credit_paced_download_use_the_session_host() {
         h.client.stat_file(&session.id, ".").await.unwrap().status,
         DownloadFileStatus::Folder
     );
-    assert!(h.client.begin_download(&session.id, ".").await.is_err());
+    let folder = h.client.begin_download(&session.id, ".").await.err();
+    let folder = format!("{:#}", folder.expect("a folder is refused"));
+    assert!(folder.contains("it is a folder, not a file"), "{folder}");
     tokio::fs::remove_file(&path).await.unwrap();
     assert!(!path.exists());
     assert_eq!(
@@ -49,12 +52,9 @@ async fn stat_and_credit_paced_download_use_the_session_host() {
             .status,
         DownloadFileStatus::NotFound
     );
-    assert!(
-        h.client
-            .begin_download(&session.id, "result.bin")
-            .await
-            .is_err()
-    );
+    let missing = h.client.begin_download(&session.id, "result.bin").await;
+    let missing = format!("{:#}", missing.err().expect("a missing file is refused"));
+    assert!(missing.contains("the file was not found"), "{missing}");
 }
 
 /// A download parked at its credit boundary must leave the shared connection

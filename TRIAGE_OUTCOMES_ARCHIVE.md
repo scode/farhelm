@@ -69001,3 +69001,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `mvvznwmktmmt`, bookmark
   `plan/files-arrive-whole/06-upload-outcome`,
   [#6286](https://github.com/scode/farhelm/pull/6286/changes).
+
+## download-refusal-shows-code-word.md
+
+- Outcome: `fix code`
+- Assessment: You click a file name in a terminal just after the file was deleted, replaced by a folder or grew past the
+  size limit. The app says 'Download failed: file is not downloadable: NotFound' or 'TooLarge' instead of saying in
+  plain words what happened or what the limit is. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. start() formats the status with {:?} (crates/farhelm-supervisor/src/service/downloads.rs, around 225), and
+  the terminal's status line prints it after 'Download failed: ' (crates/gui/farhelm-gui/src/terminal/files/download.rs,
+  around 173). Hovering normally filters these cases (terminal/files.rs, Check::from_stat), so the file has to change
+  between the hover check and the click. A file that grows during the transfer already gets 'too large to download (100
+  MB limit)' in the same file. Not verified: Not observed running. Bucket: `other`. other is right: wording only.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Turn each status into a short sentence through an exhaustive match, reusing the existing 100 MB
+  wording, with a unit test. About 35 lines, tests included.
+- Execution: Fixed as decided. Change `mmrpypkonmpp`, bookmark
+  `plan/files-arrive-whole/07-download-refusals`,
+  [#6287](https://github.com/scode/farhelm/pull/6287/changes).
