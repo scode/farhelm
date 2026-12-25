@@ -9,8 +9,8 @@ Rules for changing the UI channel client's watchdog and reply matching, and an a
 - R-5JX22: A terminal attachment's first message may take as long as the watchdog's period, and a directly integrated
   agent's 60 s (R-FCWQN), but only about 35 s while the supervisor has not answered the attach; after the first message,
   five seconds of silence ends the catch-up.
-- R-1Y0Y3: A reply must name the first pending ordered command or a pending unordered command; any other reply id breaks
-  the channel.
+- R-1Y0Y3: A reply must name the first pending ordered command or a pending unordered command (the session query counts
+  as unordered here); any other reply id breaks the channel.
 
 ## Rules
 
@@ -39,6 +39,8 @@ test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::a_reattach_t
 test:crates/farhelm-helm-client/src/terminal/tests/catch_up.rs::a_replay_that_goes_quiet_partway_ends_its_catch_up_on_what_arrived
 
 ### R-1Y0Y3: Reply ids that break the channel
+
+The session query counts as unordered for matching and for its watchdog clock (R-RQCY2, R-MGP5E).
 
 enforced_by: test:crates/farhelm-helm-client/src/channel/tests.rs::an_out_of_order_reply_breaks_the_channel,
 test:crates/farhelm-helm-client/src/channel/tests.rs::unknown_and_duplicate_reply_ids_break_the_channel

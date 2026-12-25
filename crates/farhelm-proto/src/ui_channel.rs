@@ -11,7 +11,8 @@
 //!   request it names, with the same handlers, validation and authentication.
 //! - The helm answers each command with one [`ServerMessage::Reply`]. Ordered
 //!   commands answer in arrival order. Commands marked unordered can run and
-//!   answer independently. Remaining changes are pushed before each reply,
+//!   answer independently. Session queries keep an order of their own
+//!   ([`SESSION_QUERY_PATH`]). Remaining changes are pushed before each reply,
 //!   so a GUI that sees "done" already shows the result.
 //!   A reply carries the routed response's status and body, and the helm-only
 //!   headers among its headers as [`HelmMarker`]s; no other header crosses.
@@ -52,8 +53,12 @@ pub const UI_CHANNEL_PATH: &str = "/api/ui";
 /// Outside `/api/` on purpose: the helm handles it in the channel itself
 /// rather than routing it, because the query is state of THIS channel (the
 /// helm keeps serving the filtered, sorted view, its counts and the open
-/// session after every change), not something any HTTP route owns. It always
-/// uses the ordered lane.
+/// session after every change), not something any HTTP route owns.
+///
+/// It waits for no other command, whatever lane the GUI names, so a filter
+/// changes the list while a slow Restart is still out. Queries are still answered
+/// in the order they were sent, because the GUI tells by that order which
+/// choice a reply serves (R-RQCY2).
 pub const SESSION_QUERY_PATH: &str = "/ui/session-query";
 
 /// A message from the GUI to the helm.
@@ -124,11 +129,15 @@ impl Lane {
         *self == Self::Ordered
     }
 
-    /// The session query changes the channel's own projection. Both peers
-    /// count it as ordered so its admission deadline agrees with dispatch.
+    /// The lane a command for `path` really takes when the GUI asked for this
+    /// one. The session query is never in the ordered sequence (R-RQCY2).
+    ///
+    /// The client decides by this, so it matches a query's reply by ID and
+    /// counts its time from when it was sent. The helm answers a query as it
+    /// arrives, whatever its lane.
     pub fn for_path(self, path: &ApiPath) -> Self {
         if path.as_str() == SESSION_QUERY_PATH {
-            Self::Ordered
+            Self::Unordered
         } else {
             self
         }

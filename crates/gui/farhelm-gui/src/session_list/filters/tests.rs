@@ -417,8 +417,8 @@ fn the_heading_and_segments_are_drawn_before_the_first_listing(cx: &mut TestAppC
 
 /// The helm carries only the session the query names, so the query has to follow the open session: a click on another
 /// row while a filter is in force must name the new session without widening or changing the filter, and choosing the
-/// open session again must not send anything (the channel admits one command at a time, so a spare send delays the
-/// next real one). Specified: the first settle at startup sends `{"selected": "a"}`; with Running chosen and answered,
+/// open session again must not send anything (the helm answers one query at a time, so a spare send delays the next
+/// real one). Specified: the first settle at startup sends `{"selected": "a"}`; with Running chosen and answered,
 /// a click on b sends `{"status": "running", "selected": "b"}`, a second click on b sends nothing, and Running stays
 /// checked.
 #[gpui::test]

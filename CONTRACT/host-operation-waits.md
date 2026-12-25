@@ -128,7 +128,7 @@ This holds for every session.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/handlers.rs::the_session_list_and_typing_work_while_management_slots_are_full,
-review
+test:crates/farhelm-helm/src/ui_channel_tests.rs::a_session_query_waits_only_for_the_query_before_it, review
 
 ### R-AHFM9: Other hosts never wait
 

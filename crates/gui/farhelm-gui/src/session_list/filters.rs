@@ -204,9 +204,9 @@ impl Query {
 /// What the list's query is in one UI session: the query the user chose and the query the helm last accepted, which
 /// differ while a query is in flight, the open session the last send named, and the helm's words for a refused one.
 ///
-/// Replies arrive in the order the queries were sent (the channel admits one command at a time), and each query
-/// replaces the whole previous one on the helm's side, so the helm serves the last query it accepted: that is
-/// `answered`. A refusal of the latest query puts the choice back to `answered`; a refusal of a query a later one
+/// Replies arrive in the order the queries were sent (the helm answers each session query before it reads the next
+/// message, R-RQCY2), and each query replaces the whole previous one on the helm's side, so the helm serves the last
+/// query it accepted: that is `answered`. A refusal of the latest query puts the choice back to `answered`; a refusal of a query a later one
 /// already superseded changes nothing, since the user has moved on from it and the later one is still on its way.
 ///
 /// The open session is part of what was sent but not of the choice: [`Query`] compares only the filters, so the

@@ -74440,3 +74440,32 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qotqquvv`, bookmark
   `plan/host-commands-do-not-wait/07-record-stop-and-tabs`,
   [#6447](https://github.com/scode/farhelm/pull/6447/changes).
+
+## filter-change-waits-for-slow-commands.md
+
+- Outcome: `fix spec+code`
+- Assessment: You restart or replace a session on a slow host and then pick another host or a status such as Waiting
+  above the session list. The filter shows your choice, but the list keeps its old rows until the first request answers,
+  up to 20 seconds per queued request, with no sign that it is waiting. A session that starts waiting for you in that
+  time makes no sound. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The helm runs a
+  list query only when no ordered command is in flight (crates/farhelm-helm/src/ui_channel.rs, the loop in run(), about
+  1035-1048), and the query is forced into that lane whatever the app asks (crates/farhelm-proto/src/ui_channel.rs,
+  Lane::for_path). Restart, Replace, Launch, Rename and tab open or close are ordered
+  (crates/gui/farhelm-gui/src/operations.rs:262-295); host replies are bounded at 20 s
+  (crates/farhelm-helm/src/sessions.rs:3961). While the query is unanswered the listing has no view number
+  (crates/gui/farhelm-gui/src/session_list/filters.rs:308), which the sounds treat as a view change. set_session_query
+  touches only the query and its sort flag (ui_channel.rs:890-928), so I agree that it needs no order against other
+  commands, only against other queries. Not verified: How long Restart or Replace usually takes; on a quick host the
+  delay is not noticeable. Bucket: `high`. Borderline. other is reasonable (a bounded delay and at most a missed sound);
+  high only if slow hosts are common.
+- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
+  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
+  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
+  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
+  `fix spec+code`. Rules to change: R-RQCY2, R-17MA0, R-1Y0Y3.
+- Completion criteria: Give list queries their own order: run each as soon as the previous query is answered, beside
+  other commands. The app and its helm match replies by position, so both sides change together. The cheaper shape keeps
+  the order and shows that the list is loading. About 150 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `zsvyqxko`, bookmark
+  `plan/host-commands-do-not-wait/08-query-own-order`,
+  [#6448](https://github.com/scode/farhelm/pull/6448/changes).
