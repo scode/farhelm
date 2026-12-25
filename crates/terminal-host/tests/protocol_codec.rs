@@ -10,9 +10,10 @@
 use proptest::prelude::*;
 use std::path::PathBuf;
 use terminal_host::protocol::{
-    ChildExit, ClientMessage, ErrorCode, HostMessage, Info, MAX_FRAME, MAX_INPUT, Malformed,
-    Position, Size, SnapshotRejection, Spawn, decode_client, decode_host, decode_spawn,
-    encode_client, encode_host, encode_spawn, split_frame,
+    ChildExit, ClientMessage, ErrorCode, HostMessage, Info, MAX_DIMENSION, MAX_ERROR_MESSAGE,
+    MAX_FRAME, MAX_INPUT, MAX_JOURNAL_CAP, MAX_OUTPUT_CHUNK, MAX_SNAPSHOT, MAX_TAG,
+    MIN_JOURNAL_CAP, Malformed, Position, Size, SnapshotRejection, Spawn, decode_client,
+    decode_host, decode_spawn, encode_client, encode_host, encode_spawn, split_frame,
 };
 
 fn golden_dir() -> PathBuf {
@@ -514,8 +515,14 @@ proptest! {
 /// a later version can still rely on; a lenient decoder would let peers
 /// depend on accidents. Spec: a frame of exactly the length limit splits;
 /// an empty frame, a length above the limit, a body with trailing bytes, a
-/// body cut short, a flag other than 0 or 1, a size of 0, empty input,
-/// input above the limit, and unknown kinds are all malformed.
+/// body cut short, a flag other than 0 or 1, a size of 0, a `Resize` with
+/// either dimension one past `MAX_DIMENSION` (at it, the frame decodes),
+/// empty input, input above the limit, and unknown kinds are all malformed.
+/// The one exception SPEC.md makes ("Framing") is not: a `Snapshot` whose
+/// blob is `MAX_SNAPSHOT + 1` bytes, or as large as `MAX_FRAME` lets a frame
+/// hold, splits under `MAX_FRAME` and decodes with its blob whole, so that
+/// the journal can answer it with "too large" on a connection that stays
+/// open rather than the host closing it as malformed.
 #[test]
 fn malformed_frames_are_refused() {
     let refused = |bytes: &[u8]| -> Malformed {
@@ -565,6 +572,55 @@ fn malformed_frames_are_refused() {
     // Unknown kinds, and a host kind sent by a client.
     refused(&[0, 0, 0, 1, 0x17]);
     refused(&[0, 0, 0, 1, 0x80]);
+    // Each dimension of a Resize at its limit and one past it, the other
+    // dimension ordinary, so that neither check stands in for the other.
+    let sizes: [fn(u16) -> Size; 2] = [
+        |cols| Size { cols, rows: 24 },
+        |rows| Size { cols: 80, rows },
+    ];
+    for size in sizes {
+        let at = encode_client(&ClientMessage::Resize(size(MAX_DIMENSION)));
+        assert_eq!(
+            decode_client(split_frame(&at, MAX_FRAME).unwrap().unwrap(), 1),
+            Ok(ClientMessage::Resize(size(MAX_DIMENSION)))
+        );
+        let past = size(MAX_DIMENSION + 1);
+        assert_eq!(
+            refused(&encode_client(&ClientMessage::Resize(past))),
+            Malformed("size out of range"),
+            "{past:?}"
+        );
+    }
+    // The exception: a snapshot over its limit is the journal's to reject.
+    // The decoder bounds its blob by the frame alone; a decoder that applied
+    // `MAX_SNAPSHOT` here would turn the "too large" reply into an `Error`
+    // that ends the connection. The largest blob a frame holds is the frame
+    // limit less the kind, the position and the blob's length field.
+    let position = Position {
+        offset: 7,
+        resizes: 1,
+    };
+    for size in [MAX_SNAPSHOT + 1, MAX_FRAME - 1 - 16 - 4] {
+        let bytes = encode_client(&ClientMessage::Snapshot {
+            position,
+            blob: vec![b's'; size],
+        });
+        let frame = split_frame(&bytes, MAX_FRAME)
+            .expect("an oversized snapshot is a frame within the limit")
+            .expect("whole frame");
+        match decode_client(frame, 1) {
+            Ok(ClientMessage::Snapshot { position: at, blob }) => {
+                assert_eq!(
+                    (at, blob.len()),
+                    (position, size),
+                    "the snapshot decodes whole"
+                );
+            }
+            // Not printed whole: the message holds megabytes.
+            Ok(_) => panic!("a snapshot of {size} bytes decoded as another message"),
+            Err(refusal) => panic!("a snapshot of {size} bytes was refused: {refusal}"),
+        }
+    }
 }
 
 /// The child spec is checked for everything SPEC.md requires of it.
@@ -574,7 +630,11 @@ fn malformed_frames_are_refused() {
 /// Spec: an empty argv, a NUL byte, a relative working directory, an
 /// environment entry without `=` (or with an empty name), a cap out of
 /// range, a size of 0, another spec version, and bytes after the frame are
-/// all refused.
+/// all refused. A tag of `MAX_TAG` bytes, an initial snapshot of
+/// `MAX_SNAPSHOT` bytes, a cap of `MIN_JOURNAL_CAP` or `MAX_JOURNAL_CAP` and
+/// a dimension of `MAX_DIMENSION` are accepted, and the value one past each
+/// of them is refused: a limit that moved by one either way would refuse a
+/// spec a client already out may send, or accept one no client may rely on.
 #[test]
 fn invalid_child_specs_are_refused() {
     let valid = Spawn {
@@ -615,12 +675,74 @@ fn invalid_child_specs_are_refused() {
         &|s| s.env = vec![b"=value".to_vec()],
         "environment entry is not NAME=value",
     );
-    refused(&|s| s.journal_cap = 1, "journal cap out of range");
-    refused(&|s| s.journal_cap = u64::MAX, "journal cap out of range");
     refused(
         &|s| s.size = Size { cols: 0, rows: 24 },
         "size out of range",
     );
+    // Each limit at its edge. Failures name the field and the value only:
+    // the specs hold up to 16 MiB.
+    type SetField = fn(&mut Spawn, u64);
+    let set_tag: SetField = |s, size| s.tag = vec![b't'; size as usize];
+    let set_snapshot: SetField = |s, size| s.initial_snapshot = Some(vec![b's'; size as usize]);
+    let set_cap: SetField = |s, cap| s.journal_cap = cap;
+    let set_cols: SetField = |s, cols| s.size.cols = cols as u16;
+    let set_rows: SetField = |s, rows| s.size.rows = rows as u16;
+    let (tag, snapshot, dimension) = (
+        MAX_TAG as u64,
+        MAX_SNAPSHOT as u64,
+        u64::from(MAX_DIMENSION),
+    );
+    for (field, set, at, past, reason) in [
+        ("tag bytes", set_tag, tag, tag + 1, "field too long"),
+        (
+            "initial snapshot bytes",
+            set_snapshot,
+            snapshot,
+            snapshot + 1,
+            "field too long",
+        ),
+        (
+            "smallest journal cap",
+            set_cap,
+            MIN_JOURNAL_CAP,
+            MIN_JOURNAL_CAP - 1,
+            "journal cap out of range",
+        ),
+        (
+            "largest journal cap",
+            set_cap,
+            MAX_JOURNAL_CAP,
+            MAX_JOURNAL_CAP + 1,
+            "journal cap out of range",
+        ),
+        (
+            "columns",
+            set_cols,
+            dimension,
+            dimension + 1,
+            "size out of range",
+        ),
+        (
+            "rows",
+            set_rows,
+            dimension,
+            dimension + 1,
+            "size out of range",
+        ),
+    ] {
+        // Whether the spec with this value decodes to itself, or why not.
+        let decodes = |value: u64| {
+            let mut spawn = valid.clone();
+            set(&mut spawn, value);
+            decode_spawn(&encode_spawn(&spawn)).map(|decoded| decoded == spawn)
+        };
+        assert_eq!(decodes(at), Ok(true), "{field}: {at}, at the limit");
+        assert_eq!(
+            decodes(past),
+            Err(Malformed(reason)),
+            "{field}: {past}, one past the limit"
+        );
+    }
     let mut trailing = encode_spawn(&valid);
     trailing.push(0);
     assert_eq!(
@@ -661,11 +783,20 @@ fn long_error_messages_are_cut_at_a_character_boundary() {
 ///
 /// Why: each is a promise that a version-1 peer never relies on that byte
 /// pattern; a refusal path that silently accepted would become one. Spec:
-/// a list count larger than the body, a list over its byte limit, an
-/// unknown exit kind, a frame of another kind given as a child spec, a
-/// running child with a nonzero exit field, an unknown child state, empty
-/// output, an unknown rejection reason, an unknown error code, a non-UTF-8
-/// error message and an unknown host kind are all malformed.
+/// a list count larger than the body, a child spec whose frame is over its
+/// limit (here for a large environment), an unknown exit kind, a frame of
+/// another kind given as a child spec, a running child with a nonzero exit
+/// field, an unknown child state, empty output, an unknown rejection reason,
+/// an unknown error code, a non-UTF-8 error message and an unknown host kind
+/// are all malformed. So is a host message with a field one byte over its
+/// limit (a `SnapshotRecord` blob over `MAX_SNAPSHOT`, `Output` data over
+/// `MAX_OUTPUT_CHUNK`, an `InfoReply` tag over `MAX_TAG`, an `Error` message
+/// over `MAX_ERROR_MESSAGE`), refused as "field too long" while the same
+/// message at exactly the limit decodes. Clients that are already out hold
+/// every host to these limits: the output and error ones belong to version
+/// 1, and the snapshot and tag ones hold on every connection whatever its
+/// version (SPEC.md, "Change policy"). Checking each at its edge is what
+/// keeps a decoder from silently letting one more byte through.
 #[test]
 fn invalid_bodies_are_refused() {
     let host = |kind: u8, body: &[u8]| -> Result<HostMessage, Malformed> {
@@ -737,8 +868,9 @@ fn invalid_bodies_are_refused() {
         tag: vec![],
         initial_snapshot: None,
     };
-    assert!(
-        decode_spawn(&encode_spawn(&big)).is_err(),
+    assert_eq!(
+        decode_spawn(&encode_spawn(&big)).err(),
+        Some(Malformed("frame too long")),
         "a spec beyond its limit"
     );
     // A host frame given as a child spec.
@@ -746,6 +878,67 @@ fn invalid_bodies_are_refused() {
         decode_spawn(&encode_host(&HostMessage::Busy)),
         Err(Malformed("not a child spec"))
     );
+    // Host fields at and one byte over their limits. The encoder does not
+    // check them (a host never builds such a message), which is what lets
+    // these frames be made here. `Error` is the exception: its encoder cuts
+    // the message to the limit, so the oversized one is built by hand.
+    let snapshot_record = |size: usize| {
+        encode_host(&HostMessage::SnapshotRecord {
+            position: Position::default(),
+            blob: vec![b's'; size],
+        })
+    };
+    let output = |size: usize| {
+        encode_host(&HostMessage::Output {
+            offset: 0,
+            data: vec![b'o'; size],
+        })
+    };
+    let info_reply = |size: usize| {
+        encode_host(&HostMessage::InfoReply(Info {
+            host_pid: 1,
+            child_pid: 2,
+            child_exit: None,
+            size: Size { cols: 80, rows: 24 },
+            initial_size: Size { cols: 80, rows: 24 },
+            snapshot: Position::default(),
+            tail_start: 0,
+            end: 0,
+            resizes: 0,
+            gap: false,
+            delivered_end: 0,
+            tag: vec![b't'; size],
+        }))
+    };
+    let error = |size: usize| {
+        let mut body = 1u16.to_be_bytes().to_vec();
+        body.extend((size as u32).to_be_bytes());
+        body.extend(vec![b'e'; size]);
+        let mut bytes = ((body.len() + 1) as u32).to_be_bytes().to_vec();
+        bytes.push(0x8c);
+        bytes.extend(body);
+        bytes
+    };
+    // Builds the frame whose field under test has the given size.
+    type FrameOf<'a> = &'a dyn Fn(usize) -> Vec<u8>;
+    let fields: [(&str, FrameOf, usize); 4] = [
+        ("SnapshotRecord blob", &snapshot_record, MAX_SNAPSHOT),
+        ("Output data", &output, MAX_OUTPUT_CHUNK),
+        ("InfoReply tag", &info_reply, MAX_TAG),
+        ("Error message", &error, MAX_ERROR_MESSAGE),
+    ];
+    for (field, frame, limit) in fields {
+        // Only the refusal is kept: the messages hold up to 16 MiB.
+        let refusal = |size: usize| {
+            decode_host(split_frame(&frame(size), MAX_FRAME).unwrap().unwrap(), 1).err()
+        };
+        assert_eq!(refusal(limit), None, "{field} of {limit} bytes, its limit");
+        assert_eq!(
+            refusal(limit + 1),
+            Some(Malformed("field too long")),
+            "{field} one byte over its limit of {limit}"
+        );
+    }
 }
 
 /// A cut that lands inside a three-byte character backs off to the

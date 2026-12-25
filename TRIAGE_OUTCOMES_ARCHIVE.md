@@ -73566,3 +73566,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   exited but a helper survives. About 90 lines, tests included.
 - Execution: Fixed as decided. Change `yvtnnzqmkvqv`, bookmark `plan/tests-protocol-and-hosts/03-group-hangup`,
   [#6435](https://github.com/scode/farhelm/pull/6435/changes).
+
+## terminal-host-decoder-limits-untested.md
+
+- Outcome: `fix code`
+- Assessment: A session's background process refuses oversized messages. If a later change dropped one of those limits,
+  no test would notice, and processes already running would keep the mistake after an update. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. The limits are in crates/terminal-host/src/protocol.rs:145,
+  539-541, 568 and 770-775. No decoder test uses the tag or dimension maximums; spec_bounds.rs:81-85 and 147-151 cover
+  the start description and journal_model.rs:755 and 1036 the journal. protocol_codec.rs:579 and :670 cover other
+  invalid values. The agent host has matching cases (its protocol_codec.rs:829 onward, 906-915, 1154-1161). Bucket:
+  `other`. The bucket fits, the limits work today.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Port the agent host's boundary cases for each limit. Alternative: add only the tag and dimension
+  cases to the existing invalid-message tables, about 30 lines. About 70 lines, tests included.
+- Execution: Fixed as decided. Change `spylutzmlkwn`, bookmark
+  `plan/tests-protocol-and-hosts/04-terminal-decoder-limits`,
+  [#6436](https://github.com/scode/farhelm/pull/6436/changes).
