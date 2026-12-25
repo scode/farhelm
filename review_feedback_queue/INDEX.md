@@ -1758,14 +1758,6 @@ consequences.
   for Farhelm's Grok and Antigravity hooks (`farhelm-gui/src/hook_setup.rs`, `consent()`) says that they quietly do
   nothing outside Farhelm, which stops being true once Farhelm is uninstalled.
 
-- [`mac-test-sweep-misses-private-tmp-hosts.md`](mac-test-sweep-misses-private-tmp-hosts.md) — Maintainer tooling:
-  `serving_process` (`farhelm-teststate/src/hosts.rs:347`) compares `/tmp` paths with the host's `/private/tmp` command
-  line on macOS, so the sweep strands a live but refusing host (`R-B7SE2`).
-
-- [`two-stream-flood-test-writes-too-little.md`](two-stream-flood-test-writes-too-little.md) — Test gap:
-  `bounds_stdout_and_stderr_floods` (`farhelm-teststate/src/process.rs:769`) writes 20,000 bytes per stream, below a
-  pipe's 64 KiB, so a runner that reads one stream to its end first would pass.
-
 - [`launch-test-helpers-leave-trace-slots.md`](launch-test-helpers-leave-trace-slots.md) — Maintainer tooling: helper
   copies re-executed by supervisor launch tests (`launch.rs:5435`, `:5661`) never finish their trace session, using
   about 79 of 128 trace slots in every passing recorded run.
@@ -2885,10 +2877,6 @@ consequences.
 - [`agent-host-group-hangup-untested.md`](agent-host-group-hangup-untested.md) — Test gap:
   `ending_the_host_hangs_up_the_child` (`agent-host/tests/host_lifecycle.rs:996`) has a lone child, so neither the
   process-group signal nor the guard for a reaped child is tested (`R-QKWRB`).
-
-- [`agent-host-sweep-test-races-process-exit.md`](agent-host-sweep-test-races-process-exit.md) — Test race:
-  `the_test_state_sweep_ends_agent_hosts` (`farhelm/tests/agent_host_entry.rs:315`) asserts the process is gone when the
-  sweep returns, but the sweep waits only for the socket file to go.
 
 - [`stale-installer-lock-cleanup-untested.md`](stale-installer-lock-cleanup-untested.md) — Test gap:
   `locks_held_by_others_refuse_before_anything_changes` (`installation/install/tests.rs:864`) never creates a marked

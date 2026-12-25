@@ -97,8 +97,7 @@ pub async fn start_raw_host(socket: &Path, spawn: &Spawn) {
 /// the child spec `spawn`, bounded and cleaned up exactly like
 /// [`start_raw_host`]: `socket` must lie inside a `farhelm_teststate` state
 /// directory the test owns (its `agents` directory), whose drop ends every
-/// host in it. The supervisor starts no agent host yet, so this is the only
-/// way a test gets one.
+/// host in it.
 pub async fn start_raw_agent_host(socket: &Path, spawn: &agent_host::protocol::Spawn) {
     start_raw(
         "agent-host",

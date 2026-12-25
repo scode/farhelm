@@ -764,10 +764,20 @@ mod tests {
     /// Both output pipes can flood without growing retained allocations or
     /// letting stdout hide stderr. The loop is intentionally shell-only so
     /// this fixture does not depend on a developer's `yes` or `head` binary.
+    ///
+    /// Each stream gets 256 KiB, well over the 64 KiB a pipe holds. A runner
+    /// that read one stream to its end before the other would leave the child
+    /// blocked on the full one and run into its time limit; with less output
+    /// the child would finish anyway, and this test would not notice. The
+    /// byte counts are not compared in full, because what is still in the
+    /// pipes when the child exits is read only within its own budget.
     #[test]
     fn bounds_stdout_and_stderr_floods() {
-        let mut command =
-            shell("i=0; while [ \"$i\" -lt 20000 ]; do printf x; printf y >&2; i=$((i + 1)); done");
+        // Whole chunks: that many single bytes would not fit in the time limit.
+        let mut command = shell(
+            "chunk=$(printf '%01024d' 0); i=0; while [ \"$i\" -lt 256 ]; do \
+             printf %s \"$chunk\"; printf %s \"$chunk\" >&2; i=$((i + 1)); done",
+        );
         let outcome = run_bounded(&mut command, &limits(64, 32)).unwrap();
 
         assert!(outcome.status.unwrap().success());
