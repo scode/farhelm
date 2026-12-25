@@ -834,3 +834,88 @@ approved. Where another plan has changed the same sentence on `main` first, keep
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim 3f9b83).
+
+### What is done
+
+This plan is about uninstalling Farhelm, from the computer you sit at or from a remote host. Ten review findings
+described cases where the uninstall said something untrue, gave advice that can't work, left something behind without
+saying so, or stopped the wrong background service. On 2026-12-24 you decided to fix them, and you approved the new rule
+texts. (Two of the ten were recorded without asking you, because existing rules already require the behavior.)
+
+All of it is built, in six draft pull requests: [#6384](https://github.com/scode/farhelm/pull/6384/changes),
+[#6386](https://github.com/scode/farhelm/pull/6386/changes),
+[#6387](https://github.com/scode/farhelm/pull/6387/changes),
+[#6388](https://github.com/scode/farhelm/pull/6388/changes), [#6389](https://github.com/scode/farhelm/pull/6389/changes)
+and [#6390](https://github.com/scode/farhelm/pull/6390/changes). The tests pass, and the code reviews and the
+spec-compliance review are finished. Two things are missing that can't be done on the machine this plan ran on.
+
+### First: one reading of macOS output was never checked on a Mac
+
+Uninstalling a host stops the Farhelm service on it. If the same account also runs a second Farhelm, started by hand,
+the app can be connected to that one, and uninstall would stop the other. It now compares the data folders of the two
+and refuses when they differ, or when it can't find out.
+
+On a Mac it finds the folder in the output of `launchctl print`. Apple doesn't document the layout of that output, and I
+wrote the reading from knowledge of the tool. If it is wrong, **every uninstall of a remote Mac is refused**, with the
+message that Farhelm can't tell which data folder the service is running on. Nothing would be damaged, and Remove would
+still take the host off the list. The plan says that this part isn't finished before it was tried on a real Mac. The
+on-demand macOS test run doesn't cover it, because it never starts a background service.
+
+1. **Run the check on a Mac.** It is one small script, `check-mac-job.sh`, in this plan's record
+   (`plan/host-uninstall-is-complete`, among the notes). It needs no Farhelm on that Mac and doesn't touch one that is
+   there: it starts a background job that only sleeps, reads its folder with the code of the pull request, removes the
+   job again and prints PASS or FAIL. To get it, run `cargo xtask records path plan/host-uninstall-is-complete` in a
+   Farhelm checkout set up for the plan records; that prints the record's folder. Copy `notes/check-mac-job.sh` from
+   there to the Mac and run `sh check-mac-job.sh`. On PASS nothing changes. On FAIL it also prints the real layout,
+   unless macOS refused to start the job, and the next agent corrects the reading from that. The script replaces its own
+   paths and the user name in what it prints, so the output can go into the answer; look it over first, because the
+   answer is public.
+2. **Ship the check for Linux hosts only.** Uninstalling a remote Mac then works as today: with a second Farhelm on the
+   account it can stop the wrong service, whose sessions nobody checked. The finding stays open for Macs.
+
+Recommendation: the first. It takes a minute, and without it a mistake would break an operation that works today.
+
+### Second: the wording review
+
+Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
+on the machine this plan ran on, and signing in needs your account. So nobody has done that review. These are the main
+texts; a few smaller refusals and retry hints changed in the same style and aren't listed:
+
+- **What stays, in the plan and in the final message of `farhelm uninstall`:** "retain data under <folder>" for each
+  data folder there is, or "no Farhelm data folder was found", and at the end "User data was retained under <folders>."
+- **Agent hooks, in both uninstalls:** "Hooks Farhelm set up for Grok Build 2.x stay in <file>; delete that file to
+  remove them." and the same for Antigravity, with "folder".
+- **When a Mac uninstall fails partway after it stopped the background service:** "uninstall had already stopped the
+  desktop app's supervisor; finish the uninstall, or reinstall Farhelm and open it to start the supervisor again".
+- **When it refuses before it removed anything:** no more "Uninstall is incomplete", but the reason, "nothing was
+  removed" and what to do, for example "fix the problem, then run uninstall again". If one background service had
+  already stopped, it adds "Also, uninstall had already stopped the desktop app's supervisor using <folder>; opening
+  Farhelm with that data folder starts it again".
+- **On Linux, instead of the advice to rerun the installer:** "if the Farhelm app set this computer up as a host,
+  uninstall it from that host's menu in the app; otherwise stop Farhelm, then delete <files> by hand".
+- **On a Mac that is only a host:** "<program> was set up by the Farhelm app on the computer that uses this one as a
+  host; uninstall it from this host's menu in that app. That is refused while this Mac also has Farhelm.app; if it does,
+  remove Farhelm.app first (`~/.local/bin/farhelm uninstall`)".
+- **When uninstalling a host would stop the wrong service:** "the supervisor running under <service> uses <folder>, but
+  Farhelm is connected to the one using <folder>; uninstall would stop the wrong one. To stop using this host without
+  uninstalling, remove it from the list instead". When Farhelm can't find out, it says so, names what it knows and says
+  "Choose uninstall again."
+
+1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer.** It covers the
+   whole stack, commits `9b4974773..87b4882af`. Its prompt is ready in this plan's record, among the notes. Earlier
+   plans that stopped for the same reason were settled this way. The next agent to take this plan applies the findings
+   and delivers. If no machine is signed in, it costs you one sign-in to Antigravity.
+2. **Accept the wording of the whole stack as it is, the smaller texts not listed above included, as an exception to
+   that rule for this plan only.** The report will say so. The risk is small, because the texts can be reworded later.
+
+Recommendation: the first. If no machine is signed in and that can't change for a while, the second is reasonable.
+
+### The questions
+
+Did the Mac check print PASS or FAIL (on FAIL, with its output), or should the check ship for Linux hosts only? And what
+did the wording review find, or is the wording accepted as it is?
