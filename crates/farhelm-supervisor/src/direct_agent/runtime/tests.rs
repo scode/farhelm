@@ -2088,6 +2088,163 @@ fn a_checkout_notice_during_a_load_survives_the_load_failing() {
     );
 }
 
+/// Why: R-MG4R6. A call the agent starts while a `session/resume` is out
+/// lands in the transcript that the fallback `session/load` sets aside, and
+/// the driver forgets it as the load goes out. When the load fails too, that
+/// transcript comes back, and the step would read as running in a session
+/// that never started.
+///
+/// Specified: a Restart whose resume fails after the agent started one call
+/// and finished another, and whose load then replays a call of its own and
+/// fails, has the carried history first in its snapshot, then the two calls,
+/// with one undated cancelled finish for the one left open, ahead of the
+/// failure's notice. The finished call keeps its one ending, and nothing of
+/// the replay is left.
+#[test]
+fn a_call_left_open_by_a_failed_resume_and_load_reads_cancelled() {
+    use std::collections::HashMap;
+
+    use farhelm_proto::direct_agent::ToolOutcome;
+
+    let carried = vec![
+        DirectAgentOutput::UserPrompt {
+            text: "earlier prompt".to_string(),
+            attachments: Vec::new(),
+            recordings: Vec::new(),
+            prompt_id: None,
+        },
+        DirectAgentOutput::Notice {
+            kind: NoticeKind::Info,
+            text: RESTART_SEPARATOR.to_string(),
+        },
+    ];
+    let (driver, protocol) = new_driver(
+        AgentKind::AntigravityAcp,
+        crate::direct_agent::TEST_RUN_TAG,
+        QueuedPromptIds::starting_at_one(),
+    )
+    .expect("direct");
+    let mut core = Core::fresh(
+        LaunchPlan {
+            initial_prompt: None,
+            model: None,
+            effort: None,
+            guarded: false,
+            conversation: Some("c-1".to_string()),
+            restart: true,
+            ..fixture_plan()
+        },
+        protocol,
+        driver,
+        carried.clone(),
+    );
+    let said = |update: serde_json::Value| {
+        let mut line = serde_json::json!({ "jsonrpc": "2.0", "method": "session/update",
+            "params": { "sessionId": "c-1", "update": update } })
+        .to_string()
+        .into_bytes();
+        line.push(b'\n');
+        line
+    };
+    let started = |id: &str| {
+        said(
+            serde_json::json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": id,
+                                 "kind": "execute", "status": "in_progress" }),
+        )
+    };
+    core.begin(1);
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{\"loadSession\":true,\"sessionCapabilities\":{\"resume\":{}}}}}\n",
+        2,
+    );
+    stdout(&mut core, &started("done"), 3);
+    stdout(
+        &mut core,
+        &said(
+            serde_json::json!({ "sessionUpdate": "tool_call_update", "toolCallId": "done",
+                                 "status": "completed" }),
+        ),
+        4,
+    );
+    stdout(&mut core, &started("open"), 5);
+    assert!(
+        core.set_aside.is_none(),
+        "the premise: the resume is still out"
+    );
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32000,\"message\":\"cannot resume\"}}\n",
+        6,
+    );
+    assert!(
+        core.set_aside.is_some(),
+        "the premise: the load is out, and set the calls aside"
+    );
+    stdout(&mut core, &started("replayed"), 7);
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-32000,\"message\":\"cannot load\"}}\n",
+        8,
+    );
+    let DirectAgentOutput::Snapshot(snapshot) = core.snapshot() else {
+        panic!("snapshot() makes a snapshot");
+    };
+    assert_eq!(snapshot.phase, DirectAgentPhase::Failed, "the premise");
+    assert!(
+        snapshot.transcript.starts_with(&carried),
+        "{:?}",
+        snapshot.transcript
+    );
+    let ids: HashMap<&str, &str> = snapshot
+        .transcript
+        .iter()
+        .filter_map(|event| match event {
+            DirectAgentOutput::ToolCallStarted { id, title, .. } => {
+                Some((title.as_str(), id.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids.len(), 2, "nothing of the replay is left: {ids:?}");
+    let endings: Vec<_> = snapshot
+        .transcript
+        .iter()
+        .enumerate()
+        .filter_map(|(at, event)| match event {
+            DirectAgentOutput::ToolCallFinished {
+                id,
+                outcome,
+                finished_at_ms,
+                ..
+            } => Some((at, id.as_str(), *outcome, *finished_at_ms)),
+            _ => None,
+        })
+        .collect();
+    let [
+        (_, done, ToolOutcome::Completed, _),
+        (at, open, ToolOutcome::Cancelled, None),
+    ] = endings.as_slice()
+    else {
+        panic!("one ending per call, the open one's undated: {endings:?}");
+    };
+    assert_eq!((*done, *open), (ids["done"], ids["open"]));
+    let failure = snapshot
+        .transcript
+        .iter()
+        .position(|event| {
+            matches!(
+                event,
+                DirectAgentOutput::Notice {
+                    kind: NoticeKind::Error,
+                    ..
+                }
+            )
+        })
+        .expect("the failure is said");
+    assert!(*at < failure, "the call ends before the failure is said");
+}
+
 /// Why: R-6A50T and R-ZE9PQ. A viewer tells a `session/load`'s replayed
 /// prompts from a prompt going to the agent by what follows: a replayed
 /// `UserPrompt` comes while the agent starts with no turn after it, and one

@@ -2538,10 +2538,6 @@ consequences.
   (`direct_agent/transcript.rs:1262`) splits the reply still streaming, so an open code block is forgotten and the text
   after it is drawn as code until a reconnect.
 
-- [`between-turns-call-runs-after-agent-end.md`](between-turns-call-runs-after-agent-end.md) — `on_end`
-  (`crates/farhelm-supervisor/src/direct_agent/acp.rs:5113`) cancels running calls only with a turn open, so a call
-  started between turns still reads `running` after the agent ended (route `likely`).
-
 - [`double-backtick-code-loses-backticks.md`](double-backtick-code-loses-backticks.md) — `transcript::inline`
   (`direct_agent/transcript.rs:2985`) pairs backticks singly, so code in double backticks loses the backticks inside it
   and a shown or copied command changes meaning.
@@ -3835,10 +3831,6 @@ consequences.
 - [`permission-choices-cut-or-left-out.md`](permission-choices-cut-or-left-out.md) — `on_request` cuts option labels at
   1 KiB and drops options past 64 without a notice (`direct_agent/acp.rs:4004`), although `R-N40W8` promises exact
   untruncated options (`highest` if an agent puts the scope in such a label).
-
-- [`tool-between-turns-stays-running-after-exit.md`](tool-between-turns-stays-running-after-exit.md) — `on_end` cancels
-  running tool calls only through an open turn's end (`direct_agent/acp.rs:5113`), so a call the agent started between
-  turns stays drawn as running after the agent has exited.
 
 - [`restart-adopts-different-conversation-silently.md`](restart-adopts-different-conversation-silently.md) — `opened`
   takes whatever conversation ID a resume or load answer names (`direct_agent/acp.rs:2124`) without comparing it to the

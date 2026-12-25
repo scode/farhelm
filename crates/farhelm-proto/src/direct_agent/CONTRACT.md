@@ -100,12 +100,15 @@ work leaves the block's time alone.
 
 A tool first reported complete has neither `ToolCallStarted.started_at_ms` nor `ToolCallFinished.finished_at_ms`.
 Reporting a running call again (R-5B6V2) keeps its original start, even if undated or trimmed, and can supply its first
-live finish. A tool cancelled solely because the turn ended, a load replay finished, or output was lost has no observed
-finish, even when that happens live. Duplicate finishes never revise the measured duration.
-`PermissionRequest.requested_at_ms` and `PermissionResolved.resolved_at_ms` date the wait. A withdrawal ends it without
-implying the user answered. `same_ask_content` compares every request field except the time, including option order
-(R-N40W8). `QuestionRequest.requested_at_ms` and `QuestionResolved.resolved_at_ms` date a question the same way, are
-live observations only, and never identify it: its `request_id` does.
+live finish. A tool cancelled solely because the turn ended, the agent ended, its protocol session failed or was lost, a
+load replay finished, or output was lost has no observed finish, even when that happens live. The agent's end and a
+failed or lost session cancel every running tool the supervisor still tracks (R-2G0T3), with or without an open turn. A
+tool reported only by a `session/load` replay that is taken back (R-A6JEC) leaves with the replay and gets no finish.
+Duplicate finishes never revise the measured duration. `PermissionRequest.requested_at_ms` and
+`PermissionResolved.resolved_at_ms` date the wait. A withdrawal ends it without implying the user answered.
+`same_ask_content` compares every request field except the time, including option order (R-N40W8).
+`QuestionRequest.requested_at_ms` and `QuestionResolved.resolved_at_ms` date a question the same way, are live
+observations only, and never identify it: its `request_id` does.
 
 `TurnUncertain` names the open turn whose continuity was lost. From then on the turn has no measurable duration. Even a
 live completion, cancellation or supersession leaves `TurnFinished.finished_at_ms` absent for that turn. The
@@ -141,6 +144,9 @@ test:crates/farhelm-proto/src/direct_agent/question/tests.rs::the_json_shape_of_
 test:crates/farhelm-proto/src/direct_agent/question/tests.rs::values_that_look_empty_survive_the_wire,
 test:crates/farhelm-proto/src/direct_agent/question/tests.rs::a_resolved_question_is_self_consistent,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::after_a_gap_only_a_call_started_since_can_be_asked_about,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_call_started_between_turns_ends_with_the_run,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_agent_ending_during_a_load_reports_no_endings_for_replayed_calls,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_call_left_open_by_a_failed_resume_and_load_reads_cancelled,
 review
 
 ### R-5B6V2: A tool call's ID

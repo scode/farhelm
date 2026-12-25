@@ -4548,6 +4548,142 @@ fn the_agent_ending_resolves_everything_it_was_waiting_on() {
     );
 }
 
+/// Why: an agent may start a tool call with no turn open, and only a turn's
+/// end used to cancel running calls. Such a step then went on reading as
+/// running in a session that had ended, until a Restart closed it
+/// (R-MG4R6).
+///
+/// Specified: a call started after the turn's answer is reported cancelled,
+/// once and without a finish time, when the agent ends, when it breaks its
+/// protocol (the agent's end after that adds nothing), and when the setup of
+/// a Guarded `/clear` fails after the new conversation started the call. A
+/// call that had ended by then gets no second ending. The failed `/clear`
+/// leaves the agent's process alive, so it may report the step again: that
+/// one too is reported cancelled, at once.
+#[test]
+fn a_call_started_between_turns_ends_with_the_run() {
+    let started = |id: &str| {
+        json!({ "sessionUpdate": "tool_call", "toolCallId": id, "title": "Late build",
+                "kind": "execute", "status": "in_progress" })
+    };
+    let cancelled = |events: &[DirectAgentOutput]| {
+        let finishes: Vec<_> = events
+            .iter()
+            .filter(|event| matches!(event, DirectAgentOutput::ToolCallFinished { .. }))
+            .cloned()
+            .collect();
+        let [
+            DirectAgentOutput::ToolCallFinished {
+                id,
+                outcome: ToolOutcome::Cancelled,
+                finished_at_ms: None,
+                body: None,
+            },
+        ] = finishes.as_slice()
+        else {
+            panic!("one undated cancellation: {finishes:?}");
+        };
+        id.clone()
+    };
+
+    for why in [SessionEnd::AgentEnded, SessionEnd::ProtocolBroken] {
+        let mut agent = idle(plan());
+        agent.input(prompt("go")).expect("prompt");
+        agent.answer("session/prompt", json!({ "stopReason": "end_turn" }));
+        assert!(agent.driver.view().turn.is_none(), "premise: no turn");
+        let from = agent.events.len();
+        agent.update(started("done"));
+        agent.update(
+            json!({ "sessionUpdate": "tool_call_update", "toolCallId": "done",
+                             "status": "completed" }),
+        );
+        agent.update(started("late"));
+        let began = tool_events(&events_since(&agent, from));
+        let Some(("start", late)) = began.last() else {
+            panic!("premise: the late call runs: {began:?}");
+        };
+
+        let from = agent.events.len();
+        let mut out = agent.live_step();
+        agent.driver.on_end(why, agent.now, &mut out);
+        agent.take(out);
+        assert_eq!(cancelled(&events_since(&agent, from)), *late, "{why:?}");
+
+        let from = agent.events.len();
+        agent.end();
+        assert_eq!(tool_events(&events_since(&agent, from)), [], "{why:?}");
+    }
+
+    let mut agent = idle(LaunchPlan {
+        guarded: true,
+        ..plan()
+    });
+    agent
+        .input(DirectAgentInput::NewConversation)
+        .expect("an idle session clears");
+    agent.answer(
+        "session/new",
+        json!({ "sessionId": "s2", "configOptions": with_mode(config(), mode_option("yolo")) }),
+    );
+    let from = agent.events.len();
+    agent.line(json!({ "jsonrpc": "2.0", "method": "session/update",
+                        "params": { "sessionId": "s2", "update": started("late") } }));
+    let began = tool_events(&events_since(&agent, from));
+    let [("start", late)] = began.as_slice() else {
+        panic!("premise: the new conversation's call runs: {began:?}");
+    };
+    let from = agent.events.len();
+    agent.fail("session/set_config_option", "not now");
+    assert!(
+        matches!(agent.driver.view().phase, DriverPhase::Failed(_)),
+        "premise: the clear's setup failed the run"
+    );
+    assert_eq!(cancelled(&events_since(&agent, from)), *late);
+
+    let from = agent.events.len();
+    agent.line(json!({ "jsonrpc": "2.0", "method": "session/update",
+                        "params": { "sessionId": "s2", "update": started("late") } }));
+    let events = events_since(&agent, from);
+    let Some(("start", again)) = tool_events(&events).first().cloned() else {
+        panic!("premise: the failed run's agent is still heard: {events:?}");
+    };
+    assert_eq!(cancelled(&events), again);
+}
+
+/// Why: a `session/load` replays the earlier run's calls, and one that never
+/// finishes gives the carried transcript back, which holds none of them. An
+/// ending for a replayed call would name a call viewers don't have
+/// (R-MG4R6, R-A6JEC).
+///
+/// Specified: an agent that ends while a load has replayed a running call
+/// gives the carried transcript back and reports no ending for that call,
+/// neither then nor when the end is told again.
+#[test]
+fn an_agent_ending_during_a_load_reports_no_endings_for_replayed_calls() {
+    let mut agent = Agent::new(continuing(true));
+    agent.begin();
+    agent.answer(
+        "initialize",
+        json!({ "agentCapabilities": { "loadSession": true } }),
+    );
+    agent.expect_request("session/load");
+    let from = agent.events.len();
+    agent.line(json!({ "jsonrpc": "2.0", "method": "session/update",
+                       "params": { "sessionId": "c-42", "update": {
+                           "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Old build",
+                           "kind": "execute", "status": "in_progress" } } }));
+    assert_eq!(
+        tool_events(&events_since(&agent, from)),
+        [("start", call(0))],
+        "premise: the replayed call runs"
+    );
+    let from = agent.events.len();
+    agent.end();
+    assert_eq!(agent.rehydrate, vec![Rehydrate::Begin, Rehydrate::Failed]);
+    agent.end();
+    assert_eq!(tool_events(&events_since(&agent, from)), []);
+}
+
 /// Why: a checkpoint's driver state is untrusted input on restore; a blob
 /// with the stream's own parts in a shape this build cannot read must cost
 /// those parts, while a malformed frozen part is refused.

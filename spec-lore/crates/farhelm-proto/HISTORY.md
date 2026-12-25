@@ -262,6 +262,12 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   and a spawn's placement each lose the field. The list filter that read it is gone, and so is the rule about it. No
   control ever offered the filter, so the maintainer chose to remove the tracking rather than make it useful; source:
   maintainer decision 2026-12-23, planning of the `remove-session-parent-tracking` plan.
+- 2026-12-25 (R-MG4R6): A tool still running when the agent ends, or when its session fails or is lost, is now cancelled
+  whether or not a turn is open. The rule used to name only the turn's end, a finished load and lost output, so a step
+  that an agent had started between turns went on reading as running in a session that had ended, until a Restart. The
+  maintainer decided on 2026-12-24 that a message is tied to what it is about and goes away with it; source: triage of
+  `between-turns-call-runs-after-agent-end` and `tool-between-turns-stays-running-after-exit`, plan
+  direct-approvals-show-the-action.
 
 retired: R-8R7K7
 
