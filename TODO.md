@@ -35,6 +35,11 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan decisions to revisit
 
+- **Revisit the size of two screen reader fixes.** One makes warnings, refused starts, slow starts and failed
+  attachments spoken when they appear. The other lets a screen reader find all of a question before you answer it. On
+  2026-12-25 the landing monitor accepted them on your behalf at 153 and 145 added lines, about half of them tests,
+  instead of the about 100 set in triage. The alternatives were to cut parts out, which would then stay silent or
+  unreadable, or to put the review findings back in the queue. From plan `screen-readers-hear-changes`.
 - **Revisit the size of the microphone name fix.** A microphone's name comes from outside Farhelm, so it could contain
   characters that reorder the text around it. Farhelm now draws such names so that they can't. On 2026-12-25 the landing
   monitor accepted this fix on your behalf at about 175 changed lines, 38 of them its test, instead of the about 100 set
