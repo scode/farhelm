@@ -350,7 +350,7 @@
 
 ## recalled-agent-clear-runs-farhelm-clear.md
 
-- Outcome: `fix spec`
+- Outcome: `fix spec+code`
 - Assessment: You pick the agent's own /clear from the menu, cancel with Ctrl+C, then bring the line back with Up and
   press Enter. Farhelm's /clear runs instead. Partly correct: the box says /clear and that runs. No agent offering its
   own /clear was checked. Checked on main (`c755f4a1f`) by source inspection, not reproduced. Bucket: Looks like
@@ -358,22 +358,28 @@
 - Decision: One question settled 7 findings: "Are these seven acceptable as they are, and should Farhelm's rules say
   so?" The maintainer chose "Accept six, fix the outdated approval" on 2026-12-24: Six stay as they are, with the reason
   written into the rules. For the last one (an outdated approval after an update), Farhelm withholds Allow when an older
-  chat session lost output. About 30 lines of rules and 40–80 of code. Rules to change: R-51AQN.
-- Completion criteria: The rule says this behavior is accepted, and why. No code change.
-- Execution: planned in `plans/queue/accept-six-edge-cases.md`
+  chat session lost output. About 30 lines of rules and 40–80 of code. Rules to change: R-51AQN. Replaced later on
+  2026-12-24, when the maintainer approved the redesign in `efforts/direct-agent-slash-and-clear.md`: a draft now
+  records which command was picked, which covers this case without extra work, so it is fixed instead of accepted.
+- Completion criteria: The agent's own `/clear`, picked, set aside with Ctrl+C and brought back with Up, runs as the
+  agent's. Covered by a test. The rule states the behavior.
+- Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
 ## ctrl-c-interrupts-next-queued-turn.md
 
-- Outcome: `fix spec`
+- Outcome: `fix spec+code`
 - Assessment: You press Ctrl+C just as the agent finishes, and it stops your next waiting message's work instead. Partly
   correct. A very short window; the stopped message can be recalled with Up. An existing rule accepts early input like
   this, but not by name. Checked on main (`c755f4a1f`) by source inspection, not reproduced. Bucket: Looks like `other`.
 - Decision: One question settled 7 findings: "Are these seven acceptable as they are, and should Farhelm's rules say
   so?" The maintainer chose "Accept six, fix the outdated approval" on 2026-12-24: Six stay as they are, with the reason
   written into the rules. For the last one (an outdated approval after an update), Farhelm withholds Allow when an older
-  chat session lost output. About 30 lines of rules and 40–80 of code. Rules to change: R-HCKBW.
-- Completion criteria: The rule says this behavior is accepted, and why. No code change.
-- Execution: planned in `plans/queue/accept-six-edge-cases.md`
+  chat session lost output. About 30 lines of rules and 40–80 of code. Rules to change: R-HCKBW. Replaced later on
+  2026-12-24, when the maintainer approved the redesign in `efforts/direct-agent-slash-and-clear.md`: a stop now names
+  the turn it is aimed at, which covers this case without extra work, so it is fixed instead of accepted.
+- Completion criteria: Ctrl+C, Escape and Stop turn never stop a turn that began after the one on screen. Covered by a
+  test. The rule states the behavior.
+- Execution: planned in `plans/queue/stop-first-then-clear.md`
 
 ## trailing-grok-enrichment-overwrites-resumable.md
 
@@ -586,7 +592,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Tie the record to the current connection and clear it when the view goes inert or loses its
   connection, as the queued plan does for the clear command. About 70 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/stop-first-then-clear.md`
 
 ## trailing-stale-report-file-terminal-less-spin-loop.md
 
@@ -907,7 +913,7 @@
   harmless twice in November. For this finding that means `fix code`.
 - Completion criteria: Hand the unsaved messages and unsaved removals over along with the queued prompts, and at the
   first adoption give the same warnings as after a lost connection. About 130 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/keep-typed-messages.md`
 
 ## trailing-cutoff-prompt-note-claims-not-received.md
 
@@ -933,7 +939,7 @@
 - Completion criteria: Word the note as unconfirmed ("Connection dropped before this prompt was confirmed. It's back in
   the editor.") and keep the "wasn't sent" words for prompts that surely never went. Optional second step: when earlier
   rows are missing, keep the message under Up instead of in the box, as for a take-back. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/keep-typed-messages.md`
 
 ## trailing-broken-line-permission-request-unanswered.md
 
@@ -963,7 +969,7 @@
 
 ## trailing-retracting-missing-before-clear.md
 
-- Outcome: `fix spec`
+- Outcome: `fix spec+code`
 - Assessment: In Farhelm's chat view you take back a waiting message with Escape, run /clear right away, and the
   connection drops before either is confirmed. The message then returns to the box of the new conversation as if the
   agent never got it. If the agent had in fact already run it, Enter runs it again. Confirmed. Checked on main
@@ -979,11 +985,13 @@
   so?" The maintainer chose "Change two in the app, accept the rest" on 2026-12-24: The unread mark survives a restart
   (about 80 lines), and files saved on a Mac get the normal warning for downloads (about 40 lines). The other 16 are
   written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-A70GF, R-DBDAA.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Extend the
-  accepted gap to the user's own /clear: the message comes back as unconfirmed, which is true in both cases. The shared
-  note's wording is corrected under `trailing-cutoff-prompt-note-claims-not-received.md`, so do this with or after it.
-  No code change.
-- Execution: pending
+  Replaced later on 2026-12-24, when the maintainer approved the redesign in `efforts/direct-agent-slash-and-clear.md`:
+  the host now records what became of each message, which covers this case without extra work, so it is fixed instead of
+  accepted.
+- Completion criteria: After the reconnect the app settles the message by the host's record: it comes back if it was
+  taken back or never arrived, and is otherwise dropped or called possibly delivered. Covered by a test. The rule states
+  the behavior.
+- Execution: planned in `plans/queue/keep-typed-messages.md`
 
 ## trailing-rehydrate-failed-discards-recovery-warnings.md
 
@@ -1008,7 +1016,7 @@
 - Completion criteria: Issue the kept warnings again after the old transcript is restored, or copy them into the kept
   transcript when they are made, as checkout notices already are. It could be folded into the held plan's PR 5. About 40
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/keep-typed-messages.md`
 
 ## trailing-restart-fallback-stale-queued-warnings.md
 
@@ -1031,8 +1039,9 @@
 - Completion criteria: Build the warnings from the old run's queue as it stood at close, even when the transcript falls
   back to the earlier copy. It could be folded into the held plan's PR 6. About 55 lines, tests included. Size gate: if
   the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the
-  changelog fragment), execution blocks and brings the item back to the maintainer.
-- Execution: pending
+  changelog fragment), execution blocks and brings the item back to the maintainer. The size gate was for a fix of its
+  own and does not apply inside the plan named below.
+- Execution: planned in `plans/queue/keep-typed-messages.md`
 
 ## trailing-hung-shell-tab-blocks-close-and-delete.md
 
@@ -1407,7 +1416,7 @@
   `fix spec+code`. Rules to change: R-51AQN.
 - Completion criteria: Highlight a command whose name equals the typed text ahead of the first row, built-in commands
   first. About 35 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
 ## host-menu-opens-on-remove.md
 
@@ -3066,7 +3075,7 @@
 - Completion criteria: (a) Save accepted input one last time on an orderly stop, and state the remaining crash case in
   the rule. (b) Show a message only once it is saved, which also covers crashes but delays every message slightly. About
   100 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/keep-typed-messages.md`
 
 ## stale-tab-sockets-delay-startup.md
 
@@ -4425,7 +4434,7 @@
 - Completion criteria: Let the held plan do it: its closed-run note counts these too. Alternative without the plan: send
   maybe-sent take-backs through the closed run's existing drop path. About 45 lines, tests included. The rule states the
   behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/keep-typed-messages.md`
 
 ## trailing-status-line-hints-highlighted-row-when-none.md
 
@@ -4443,7 +4452,7 @@
   that means `fix code`.
 - Completion criteria: Show the menu hint only when a row is highlighted, and otherwise only 'Esc closes'; one test.
   About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
 ## trailing-direct-agent-async-text-paste-closed.md
 
@@ -5777,7 +5786,7 @@
 - Completion criteria: Refuse the first Enter too when the row on screen has gone, state it in the rule, and add a test.
   Fits beside enter-on-closing-choice-menu-sends-command.md and enter-follows-unshown-menu-visibility.md. About 50
   lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
 ## trailing-wider-pane-moves-panned-table-links.md
 
@@ -8144,7 +8153,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Refuse Enter while the shown frame still has a menu that is closing; best done with
   trailing-enter-sends-fragment-when-default-withdrawn.md. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
 ## enter-follows-unshown-menu-visibility.md
 
@@ -8166,7 +8175,7 @@
   Rules to change: R-51AQN.
 - Completion criteria: Let Enter require the same shown placement a click already requires; one test. Fits beside
   trailing-enter-sends-fragment-when-default-withdrawn.md. About 40 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
 ## recording-clock-test-misses-second-clock.md
 
@@ -15171,7 +15180,7 @@
   `fix code`.
 - Completion criteria: Point 1 only: serve the core in a handle, call its real close, then read the carry. Leave points
   2 and 3 to the plan and finding that fix those defects. About 12 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/keep-typed-messages.md`
 
 ## reload-first-stage-test-stand-in-unsignalable.md
 

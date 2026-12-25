@@ -1,7 +1,14 @@
 # Add experimental Codex (Farhelm) with the host's existing sign-in
 
-Dependency: wait until `direct-agent-viewport-rendering.md` has landed on `main` (which transitively waits for
-`direct-agent-compact-prompt.md` and `direct-agent-adaptive-table-widths.md`).
+Dependency: wait until `keep-typed-messages.md` and `slash-menu-keeps-the-pick.md` have landed on `main`. They wait for
+`stop-first-then-clear.md` and, through others, for `direct-agent-viewport-rendering.md`.
+
+NOTE: Those three plans rework how the chat view keeps, stops and clears prompts, and this plan was revised for them on
+2026-12-24, before any of them was built. Before PR 2, read their work on `main`: the module docs of
+`crates/farhelm-supervisor/src/direct_agent/prompts.rs`, the outbox in `crates/gui/farhelm-gui/src/drafts.rs`, `Stop` in
+`crates/farhelm-proto/src/direct_agent.rs`, and R-HCKBW, R-BWGME, R-ATSYP, R-QHC43, R-A70GF and R-51AQN as they are
+then. Where a name or a detail differs from this file, `main` wins. Their reports, under `plans/reports/`, say what
+changed.
 
 ## The goal
 
@@ -33,8 +40,8 @@ exposing **Codex (Farhelm)** only in the final PR after launch and recovery chec
     `capabilities.experimentalApi: true`, enabled only if PR 1 proves complete `additionalPermissions` and
     `availableDecisions`).
   - Once-only input delivery, mid-turn steering (`Enter` -> `turn/steer` with `expectedTurnId`, continuing the active
-    turn and elapsed clock), explicit host-side **Queue** (`Ctrl+Enter` while busy, hidden when idle), non-destructive
-    stale-steer recovery beside the draft, turn-bound `turn/interrupt`, explicit next-turn `/model` and `/effort`
+    turn and elapsed clock), explicit host-side **Queue** (`Ctrl+Enter` while busy, hidden when idle), stale steers
+    given back without touching a newer draft, turn-bound `turn/interrupt`, explicit next-turn `/model` and `/effort`
     selection (`model/rerouted` handled separately), and verified session-upload provenance for
     `localImage`/`localAudio` with voice recording race guards.
   - Uniformly keyed replies and thoughts (atomic in-place replacement/withdrawal, moderation display withholding) across
@@ -62,7 +69,7 @@ exposing **Codex (Farhelm)** only in the final PR after launch and recovery chec
 
 ## Decisions already made
 
-The maintainer settled these ten planning decisions (and the 2026-12-24 decisions in
+The maintainer settled these eleven planning decisions (and the 2026-12-24 decisions in
 `efforts/direct-agent-experience.md`). Do not reverse them silently.
 
 1. **Workspace trust (`Settings → Agents → Codex` shared switch):** `Settings → Agents → Codex`'s existing
@@ -135,20 +142,26 @@ The maintainer settled these ten planning decisions (and the 2026-12-24 decision
    - Ambiguous-origin / connector-consent forms over `item/tool/requestUserInput` are treated as consequential (explicit
      selection and Submit with full scope visible, no preselected grant, no single-key acceptance, refuse unclear
      effects).
-8. **Queue ordering and keyed wire shape:** One 7-PR plan ordered `(after direct-agent-viewport-rendering.md)`. Reuse
-   `ToolCall*` and `PlanUpdated` (adding only narrow typed fields Codex needs) and make replies (`AssistantTextDelta`)
-   and thoughts (`ThoughtDelta`) uniformly keyed across both ACP and Codex under the protocol bump so the desktop
-   transcript has one keyed path with no dual keyed/unkeyed branch.
+8. **Queue ordering and keyed wire shape:** One 7-PR plan, ordered after `keep-typed-messages.md` and
+   `slash-menu-keeps-the-pick.md` since the maintainer approved that redesign on 2026-12-24. Reuse `ToolCall*` and
+   `PlanUpdated` (adding only narrow typed fields Codex needs) and make replies (`AssistantTextDelta`) and thoughts
+   (`ThoughtDelta`) uniformly keyed across both ACP and Codex under the protocol bump so the desktop transcript has one
+   keyed path with no dual keyed/unkeyed branch.
 9. **Per-PR review gate:** Option 1 — single fresh-context agent with the general charter below on `opus` at `high`
    effort.
 10. **Release note:** `No release note needed.` (recorded verbatim in `## Release note` below).
+11. **`/clear` on a busy agent (2026-12-24):** "Generally speaking, I agree with respect to clear refusing on a busy
+    agent. That's okay as long as we're talking about the kind of busy where I can simply hit Escape enough and it
+    becomes unbusy." On the planning page of the same day, about work that goes on after a turn, such as a dev server or
+    a subagent, the maintainer chose "/clear goes ahead": the new conversation opens with a warning that names what is
+    still running and says that Restart ends it (PR 6).
 
 ## Implementation outline and requirement sources
 
 ### Requirement sources
 
 1. **Maintainer request and settled decisions:** The verbatim `TODO.md` entry above, the 2026-12-24 decisions and
-   implementation sequence in `efforts/direct-agent-experience.md`, and Decisions 1–10 above (note that Decision 5
+   implementation sequence in `efforts/direct-agent-experience.md`, and Decisions 1–11 above (note that Decision 5
    supersedes the brief's earlier `thread/inject_items` choice after Codex `0.180.0` probes showed `thread/inject_items`
    is dropped on compaction while `config/read` + `developerInstructions` is automatically re-injected by Codex on every
    compaction over the stable API).
@@ -160,7 +173,7 @@ The maintainer settled these ten planning decisions (and the 2026-12-24 decision
      no `$CODEX_HOME/config.toml` mutation (`R-3WWNF`, `R-ZED3J`), no stored/shipped OAuth or consumer credentials
      (`CONTRACT/global.md`, `R-RCF9H`).
    - Keep `crates/agent-host` binary/wire contract intact (`crates/agent-host/CONTRACT.md`) and keep checkpoint formats
-     1–8 and their golden fixtures frozen (`R-AE47K`, `R-FTVTY`); map legacy format 1–8
+     already on `main` and their golden fixtures frozen (`R-AE47K`, `R-FTVTY`); map their
      `SessionMeta.mid_turn_prompts: true` to `MidTurnBehavior::Split` on restore.
    - Bump `PROTOCOL_VERSION` whenever a PR lands wire changes atop a shipped protocol version (`R-Y8JWQ`, `R-GHG95`,
      `R-62WE3`, `R-BHMV9`, `R-1JE66`, `R-5ED51`); default-decode `SessionInfo.has_background_work: false` for cached
@@ -188,7 +201,7 @@ The maintainer settled these ten planning decisions (and the 2026-12-24 decision
      ID (mapped to a separate supervisor-minted `clientUserMessageId` for Codex per `R-QEZRK`).
    - Keep `LaunchHarness::CodexDirect` unoffered during PRs 1–6 via central exhaustive gating (`LaunchCompatibility` /
      `BUILT_INS` / `require_offered()`) rather than scattered `!= CodexDirect` checks, and introduce frozen checkpoint
-     `FORMAT_V9` (or next sequential number on `main`) once in PR 2 with all needed `LaunchPlan` fields (including
+     format (the next free number on `main`) once in PR 2 with all needed `LaunchPlan` fields (including
      `guarded_reviewer`) to avoid format churn across PRs 3–6.
    - Handle `DirectAgentDriver` bounded RPC deadlines via optional default-no-op trait methods (`next_deadline_ms` /
      `on_deadline`) wired into `runtime.rs`'s existing `tokio::select!`.
@@ -257,9 +270,12 @@ In addition to the new `crates/farhelm-supervisor/src/direct_agent/codex/` files
      and containment), strict root-thread filtering (keeping child traffic out of root transcript), typed client/server
      JSON-RPC ID namespaces, bounded outstanding request table + deadline hook in `runtime.rs`, and structured JSON-RPC
      error translation (`R-R73TB`).
-   - Add frozen checkpoint `FORMAT_V9` (or next sequential number on `main`) with `CheckpointProtocol::Codex`
-     (`"codex"`) and golden adoption fixtures for both ACP and Codex while keeping formats 1–8 immutable (`R-AE47K`,
-     `R-FTVTY`).
+   - Add a frozen checkpoint format (the next free number on `main`) with `CheckpointProtocol::Codex` (`"codex"`) and
+     golden adoption fixtures for both ACP and Codex while keeping every earlier format immutable (`R-AE47K`,
+     `R-FTVTY`). It keeps the record and list of prompts, the conversation number and the write-ahead prompt ID as
+     `keep-typed-messages` stores them, for both protocols, and already has what PR 3 needs: the turn a held steer is
+     bound to, all prompt IDs of a turn, `clientUserMessageId` in the write-ahead record, `PromptIntent` and the state
+     `Refused`. A field found missing after the format has shipped takes the next number.
    - Add durable capture confirmation distinction (`ActiveUnconfirmed` vs. `Confirmed`) with synchronous
      generation-fenced pre-publish capture withdrawal so an unused or newly cleared root stays unconfirmed (`Restart`
      unavailable, blocking `R-BQ832`'s uncommitted-conversation fallback) until its first user turn is
@@ -277,25 +293,53 @@ In addition to the new `crates/farhelm-supervisor/src/direct_agent/codex/` files
      `CONTRACT/session-status-row.md` (`R-X68AF`, `R-X3YRS`), and `CONTRACT/sessions-restart.md` (`R-3XDE5`, `R-S249S`).
 3. **PR 3 (`03-codex-input-steer-queue`) — Once-only input, steering, explicit Queue, next-turn settings, and
    attachments:**
-   - Extend `farhelm-proto::direct_agent`: replace `SessionMeta.mid_turn_prompts` with 3-way `MidTurnBehavior` (`Wait`,
-     `Split`, `Steer`) while mapping legacy format 1–8 checkpoints' `mid_turn_prompts: true` to `Split` on restore
-     (`R-AE47K`, `R-FTVTY`); add `PromptIntent` (`Default` / `Queue`) and observed `(run, turn)` target binding on
-     `SendPrompt` and `CancelTurn`; reuse `prompt_id` as the single Farhelm submission ID and add bounded per-submission
-     disposition/stale-steer recovery notices; bump `PROTOCOL_VERSION` if shipped (`R-GHG95`, `R-62WE3`, `R-BHMV9`).
+   - The host's record of every prompt's fate, the `Stop` input and the app's outbox are on `main` since
+     `keep-typed-messages`, protocol-neutral in `crates/farhelm-supervisor/src/direct_agent/prompts.rs`. Build on them.
+     Do not add a second disposition list, a second submission ID or a retraction key. `SendPrompt` already has the
+     prompt ID. It gains `PromptIntent` (`Default` / `Queue`) and, for a steer, the turn number the viewer saw. Replace
+     `SessionMeta.mid_turn_prompts` with 3-way `MidTurnBehavior` (`Wait`, `Split`, `Steer`), mapping every earlier
+     checkpoint format's `mid_turn_prompts: true` to `Split` on restore (`R-AE47K`, `R-FTVTY`). Bump `PROTOCOL_VERSION`
+     if shipped (`R-GHG95`, `R-62WE3`, `R-BHMV9`).
+   - How a steer settles in that record:
+
+     | What happens                                                           | State and what the user sees                                                                      |
+     | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+     | It arrives and its turn is over, or no steer is possible               | refused by ID. The app gives it back as any refused prompt                                        |
+     | It is held (a root permission waits, an earlier steer is unanswered)   | `Waiting`, in the one `PromptQueue`, bound to its turn. `Stop::Queued` takes it back              |
+     | Its turn ends while it is held                                         | refused by ID, as above. It never goes to the next turn                                           |
+     | It is written                                                          | `Sent`, still listed, no longer retractable                                                       |
+     | Codex accepts it                                                       | its `UserPrompt` row appears inside the turn                                                      |
+     | Codex rejects it (`expectedTurnId` mismatch, `activeTurnNotSteerable`) | refused by ID, after the write: the one place where a written prompt is known not to have arrived |
+     | The run ends, or output is lost, before Codex answers                  | `Uncertain`, unless its `clientUserMessageId` is found in the history that PR 6 reads             |
+
+     A refused steer is settled in the record as `Refused`, a state that this plan adds, and is not in the undelivered
+     list, unless the attachment that sent it has ended, whoever is attached now: then it is settled as `Undelivered`
+     and goes there. The outbox table gains a row: `Refused`, saved: the app gives it back. Test a steer that Codex
+     rejects after another viewer took over, and one whose refusal is lost with the connection. The outbox entry of a
+     steer ends with its row, its refusal or its place in that list, not already when it is saved. So a rejected steer
+     comes back with its files, into an empty editor or under Up beside a note, and Enter sends it as a new turn.
+     Nothing overwrites a newer draft. For `turn/start`, Codex's reply or the echoed `clientUserMessageId` is the proof
+     that Codex read the prompt, which each driver reports in its own way. A steer's proof is its accepted reply.
+   - `Turn` holds the IDs of all prompts in it, since a steered turn has several. `Stop::Prompt(id)` for a steer that
+     was accepted means the turn that it joined. `Stop::Turn(n)` sends `turn/interrupt` for that turn and no other.
+     `Stop::Request` and `Stop::Pending` do for Codex what they do for ACP: answer one waiting request between turns as
+     cancelled, and give up on an unanswered setting change or `/clear`.
    - In `codex.rs`: mint a separate opaque supervisor `clientUserMessageId` per submission mapped back to `prompt_id`
-     (never sending `prompt_id` to Codex, `R-QEZRK`); implement `turn/start`, `turn/steer` (`expectedTurnId`), explicit
-     host-side Queue, ordered rapid steers, non-destructive stale-steer recovery beside the prompt without overwriting a
-     newer draft, target-bound `turn/interrupt`, unsolicited root turns, paged `model/list` after gateway check, and
-     explicit next-turn `/model` and `/effort` (pending shown separately from active, settled only from confirmed thread
-     settings, `model/rerouted` handled separately, explicit fate of unsent pending selection on rejection — cleared
-     preserving last settled state, retraction — retained until next turn starts, `/clear` — cleared unless settled, and
-     Restart — never persisted to `direct_config_overrides` until confirmed).
+     (never sending `prompt_id` to Codex, `R-QEZRK`), kept with the write-ahead record; implement `turn/start`,
+     `turn/steer` (`expectedTurnId`), explicit host-side Queue, ordered rapid steers, unsolicited root turns, paged
+     `model/list` after gateway check, and explicit next-turn `/model` and `/effort` (pending shown separately from
+     active, settled only from confirmed thread settings, `model/rerouted` handled separately, explicit fate of unsent
+     pending selection on rejection — cleared preserving last settled state, retraction — retained until next turn
+     starts, `/clear` — cleared unless settled, and Restart — never persisted to `direct_config_overrides` until
+     confirmed).
    - Verify on the supervisor that every attachment belongs to this session's completed uploads before handing
      `localImage`/`localAudio` paths to Codex (`R-MQ6EB`), keep positive audio-support checks and voice recording race
      guards.
    - Update GUI `DirectAgentView` composer for explicit `Queue` (`Ctrl+Enter` while busy, hidden when idle; bounded tab
-     order `R-7Q1B1`), pending next-turn Model/Effort display, and stale-steer recovery note while keeping Antigravity
-     (`Split`) and `Wait` unchanged.
+     order `R-7Q1B1`), pending next-turn Model/Effort display, and the outbox's note for a steer given back, while
+     keeping Antigravity (`Split`) and `Wait` unchanged. `/model` and `/effort` go through the menu and the draft kinds
+     of `slash-menu-keeps-the-pick`. Extend the generated test `one_prompt_has_one_fate` to the Codex driver with
+     steers, rejected steers, Queue and a turn that ends under a held steer.
    - **Spec & manifest edits in PR 3:** `CONTRACT/direct-agents.md` (`R-ATSYP`, `R-QHC43`), `CONTRACT/harness-codex.md`
      (steering, Queue, next-turn controls rule), `crates/farhelm-proto/src/direct_agent/CONTRACT.md` (`R-MG4R6`,
      `R-6A50T`, `R-77XBE`, `R-7KWMV`, `R-MQ6EB`), `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` (`R-AE47K`,
@@ -308,10 +352,10 @@ In addition to the new `crates/farhelm-supervisor/src/direct_agent/codex/` files
      withdrawal, reusing `ToolCall*` (adding narrow fields: command `exit_code`/status for command folding, and typed
      unified-patch file-change `ToolBody` with proposed/applied/failed states without fabricating `old_text`/`new_text`
      per `R-BGGMT`) and `PlanUpdated` (`turn/plan/updated`); bump `PROTOCOL_VERSION` if shipped (`R-GHG95`, `R-62WE3`).
-   - Preserve frozen format 1–8 golden checkpoint adoption (`R-AE47K`, `R-HADPJ`): in `checkpoint::decode_event` /
+   - Preserve golden checkpoint adoption of every earlier format (`R-AE47K`, `R-HADPJ`): in `checkpoint::decode_event` /
      `restore_events`, synthesize stable legacy item keys and monotonic revisions for unkeyed `assistant_text_delta` and
-     `thought_delta` events from formats 1–8 and seed ACP's key counter past them so no retained replies or thoughts are
-     dropped across upgrades.
+     `thought_delta` events from earlier formats and seed ACP's key counter past them so no retained replies or thoughts
+     are dropped across upgrades.
    - Map `userMessage`, `agentMessage` (honoring `moderation.display` hide/block atomically with zero leakage through
      transcript, copy, search, or accessibility), `reasoning.summary` only, `commandExecution` + `commandActions`,
      `fileChange` + `patchUpdated` (no duplicate cumulative `turn/diff/updated`), `mcpToolCall`, web search, and image
@@ -325,8 +369,8 @@ In addition to the new `crates/farhelm-supervisor/src/direct_agent/codex/` files
    - **Spec edits in PR 4:** `CONTRACT/direct-agents.md` (`R-P2FZ3`, `R-3WY57`, `R-PW8TS`, `R-Z6HX9`, plus new
      moderation-display withholding rule), `crates/farhelm-proto/src/direct_agent/CONTRACT.md` (`R-5B6V2`, `R-MG4R6`,
      `R-77XBE`, `R-BGGMT`), `crates/farhelm-supervisor/src/direct_agent/CONTRACT.md` (`R-AE47K`, `R-PS4ZX`, `R-ZE9PQ`
-     snapshot shedding priority for dispositions), and `crates/gui/farhelm-gui/src/direct_agent/{CONTRACT,INTERNALS}.md`
-     (`R-F20D9`, `R-W4Y0S`, `R-Q76YA`, `R-9AFFA`, `R-NZ6AQ`, `R-NFHM0`).
+     snapshot shedding priority), and `crates/gui/farhelm-gui/src/direct_agent/{CONTRACT,INTERNALS}.md` (`R-F20D9`,
+     `R-W4Y0S`, `R-Q76YA`, `R-9AFFA`, `R-NZ6AQ`, `R-NFHM0`).
 5. **PR 5 (`05-codex-decisions-and-children`) — Decisions, nonblocking forms, pinned subagents, and Waiting+background
    work:**
    - Implement bounded server-request registry keyed by `(generation, typed JSON-RPC request ID)` separate from
@@ -351,7 +395,8 @@ In addition to the new `crates/farhelm-supervisor/src/direct_agent/codex/` files
      auto-suspend (`R-AM9XZ`, `R-0AT2H`, `R-4EN7D`, `R-0QQ0X`, `R-N0VYH` — keeping post-gap unknown child coverage
      conservative for auto-suspend). Show `Working` + background count with no root clock when root is idle and
      confirmed background work continues; keep `Waiting` prioritized. Define `R-ZE9PQ` snapshot shedding order so
-     pending requests, waiting questions, and held prompts never shed ahead of subagents/dispositions.
+     pending requests, waiting questions, and held prompts never shed ahead of subagents (their record and list travel
+     beside the snapshot, `R-ACCKR`).
    - **Spec & manifest edits in PR 5:** `CONTRACT/direct-agents.md` (`R-N40W8`, `R-YC4WY`, `R-ATSYP`, `R-QHC43`,
      `R-P2FZ3`, `R-3WY57`, `R-TVR0D`), `CONTRACT/harness-codex.md` (decisions, safe refusals, linked children rule),
      `CONTRACT/destructive-consent.md` (`R-9BG71`), `CONTRACT/sessions-restart.md` (`R-ZHVGQ`, `R-2AHS7`),
@@ -395,9 +440,18 @@ In addition to the new `crates/farhelm-supervisor/src/direct_agent/codex/` files
      if shipped (`R-GHG95`, `R-BHMV9`, `R-5ED51`).
    - Implement atomic candidate-thread `/clear` (`sessionStartSource: "clear"`, `config/read({ cwd })` +
      `developerInstructions`, effective settings check, synchronous generation-fenced withdrawal of pre-clear capture in
-     `supervisor.db` before exposing switch, unsubscribe retired thread after commit, refuse while turns, requests,
-     blocking forms, setting changes, or confirmed background work could be stranded, keep `R-BWGME` Restart refusal
-     while clear holds input).
+     `supervisor.db` before exposing switch, unsubscribe retired thread after commit). It is refused as `R-BWGME` says
+     since `stop-first-then-clear`: while a turn, a waiting prompt, a request, a blocking form or an unanswered setting
+     change is in the way, or another clear is under way, with nothing lost. The app keeps the user's messages until the
+     switch is committed: only then does the conversation number go up and the pending clear count as named. Another
+     agent's prompt waits at the host and goes to the conversation that the clear leaves, the old one when the candidate
+     fails, as R-BWGME says. Restart is not refused meanwhile and carries them. A `Stop::Pending` before the candidate
+     is committed drops it.
+   - Background work and `/clear` (Decision 11): it does not refuse `/clear`. The new conversation opens with a warning
+     that names the old one's subagents and commands that go on running, and says that Restart ends them, or Stop where
+     Restart isn't offered. They still count as `has_background_work`. Escape does not end them: it stops a turn, not a
+     dev server that was meant to go on. So nothing refuses `/clear` that Escape cannot end. Test it with work that goes
+     on.
    - Add crash tests on both sides of clear commit and first prompt, stale viewer rejection across clear and Restart,
      supervisor restart/adoption mid-frame, and automatic goal turn racing queued start.
    - **Spec & manifest edits in PR 6:** `CONTRACT/durability-and-upgrades.md` (`R-W0R12`, `R-2DFP2`),
@@ -577,7 +631,7 @@ considered.
 
 Unattended means no questions (`plans/AGENTS.md`, "Unattended means no questions"): never ask the maintainer anything in
 conversation — no question tool, no approval prompt, no closing "should I...?" or menu of optional next steps. Resolve
-routine implementation forks within the agreed scope, Decisions 1–10, and the module specs, log them as `DECISION`, and
+routine implementation forks within the agreed scope, Decisions 1–11, and the module specs, log them as `DECISION`, and
 keep moving. If a fork requires a maintainer-only decision — a material scope expansion, weakened guarantee, omitted
 required behavior, an unlisted maintainer-gated spec change (`.agents/spec-compliance-review.md`, "Rules that need the
 maintainer"), or a conflict that needs a product call — push everything consistent and block per
@@ -654,10 +708,10 @@ local text and spec corrections do not restart ordinary code review, scope reass
     `R-QT4W7`, `R-VZT7S`, `R-3F6RH`: Pure launch compilation; YOLO re-composition guards; tag-only direct-stream
     inspection and 1 MiB / 64 KiB frame bounds; `helm.db` `session_cache` backward decode; shared REST/relay handlers.
   - `R-AE47K`, `R-HADPJ`, `R-FTVTY`, `R-893NT`, `R-HQJ57`, `R-SQ6T4`, `R-E956A`, `R-PDDWJ`, `R-R68CG`, `R-SC37A`,
-    `R-ZBTJ4`, `R-XA5BZ`: Formats 1–8 and ACP golden fixtures stay immutable (mapping legacy `mid_turn_prompts: true` to
-    `MidTurnBehavior::Split` and synthesizing legacy item keys/revisions for unkeyed format 1–8 replies/thoughts while
-    seeding ACP's counter past them); live terminal `Codex` `codex:` locators checked for live-owner conflict;
-    `agent_host` handover/reclaim invariants preserved.
+    `R-ZBTJ4`, `R-XA5BZ`: Earlier formats and ACP golden fixtures stay immutable (mapping legacy
+    `mid_turn_prompts: true` to `MidTurnBehavior::Split` and synthesizing legacy item keys/revisions for unkeyed
+    earlier-format replies/thoughts while seeding ACP's counter past them); live terminal `Codex` `codex:` locators
+    checked for live-owner conflict; `agent_host` handover/reclaim invariants preserved.
   - `R-GB343`, `R-MQKCY`, `R-0STE1`, `R-Q52B9`, `R-RRTQ6`, `R-VVYHG`, `R-0HQSX`, `R-98DHP`, `R-QTED7`, `R-N4N6K`,
     `R-6PJ1J`, `R-NDFEJ`, `R-YA7TT`, `R-B42JS`, `R-1QBY8`, `R-T8V44`, `R-5N5HH`, `R-QXVGM`, `R-PGWZB`, `R-PRYFD`,
     `R-3N6VC`, `R-A24HN`, `R-80P3Q`, `R-6VHWT`, `R-2P4J5`, `R-MC1DX`, `R-GY219`, `R-5TEBF`, `R-8XZ82`, `R-07RYQ`,
@@ -766,6 +820,26 @@ local text and spec corrections do not restart ordinary code review, scope reass
     single-key acceptance, explicit selection + Submit with full scope visible) on ambiguous-origin / connector-consent
     forms; add `Codex (Farhelm)` to `R-E7RV8`'s Waiting-capable list in PR 7.
 
+#### Texts for the message handling revised on 2026-12-24
+
+They follow from Decision 11 and from the rules as `keep-typed-messages` leaves them. Read those first and fit these in.
+
+- **R-ACCKR** (PR 3): "A prompt that the agent's protocol rejects was not delivered, though it was written. One bound to
+  a turn that ends before it was sent was not delivered either. Both are refused by their ID while the run goes on, and
+  are listed as undelivered only when the attachment that sent them has ended."
+- **R-A70GF** (PR 3): "A prompt sent into a running turn is kept until its row appears, it is refused or it is listed as
+  undelivered."
+- **R-HCKBW** (PR 3): the turn that a stop aimed at a prompt cancels is "the turn it started or was taken into".
+- **R-S4ME6** (PR 3): "For an agent that steers, a prompt during a turn joins the open turn, which goes on. If the agent
+  refuses it, it comes back and starts no turn."
+- **R-ATSYP** (PR 3): "sent in order once the agent is ready or the turn ends" gains "except a message for the running
+  turn, which comes back when that turn ends first". Escape on an accepted steer stops the turn it joined, here and in
+  **R-DBDAA**.
+- **R-BWGME** and **R-QHC43** (PR 6): "Background work of the old conversation does not refuse `/clear`. The new
+  conversation opens with a warning that names what goes on running and says that Restart ends it, or Stop where Restart
+  isn't offered."
+- **R-ZE9PQ** (PR 5): "Held prompts never give way. The prompts' record and list travel beside the snapshot (R-ACCKR)."
+
 #### Follows directly from settled behavior
 
 - **Codex (Farhelm) product rules (`CONTRACT/harness-codex.md`, PRs 1–6):**
@@ -802,12 +876,11 @@ local text and spec corrections do not restart ordinary code review, scope reass
   - **Planned:** Add `guarded_reviewer`, `SessionInfo.has_background_work`, and `InspectResumeGoal` / goal-consent
     precondition rules; extend `R-5B6V2` to uniformly keyed replies (`AssistantTextDelta`) and thoughts (`ThoughtDelta`)
     with supervisor-minted local keys and monotonic content revisions; update `R-6A50T` for steered `UserPrompt` inside
-    an active turn without `TurnStarted`, unsolicited `TurnStarted` without `UserPrompt`, explicit `(run, turn)` target
-    binding on `SendPrompt`/`CancelTurn`, and live-only disposition/subagent updates in snapshots (and refused in
-    transcripts); update `R-MG4R6`, `R-77XBE`, `R-7KWMV` for `MidTurnBehavior`, `PromptIntent::Queue`, subagents,
-    dispositions, and nonblocking/`isOther` questions; extend `R-BGGMT` with typed unified-patch file changes; update
-    `R-MQ6EB` for Codex supervisor-side session-upload provenance checks; include Codex (Farhelm) in
-    `R-50PZM`/`R-TZYXB`.
+    an active turn without `TurnStarted`, unsolicited `TurnStarted` without `UserPrompt`, the observed turn on a
+    steering `SendPrompt`, and live-only subagent updates in snapshots (and refused in transcripts); update `R-MG4R6`,
+    `R-77XBE`, `R-7KWMV` for `MidTurnBehavior`, `PromptIntent::Queue`, subagents, and nonblocking/`isOther` questions;
+    extend `R-BGGMT` with typed unified-patch file changes; update `R-MQ6EB` for Codex supervisor-side session-upload
+    provenance checks; include Codex (Farhelm) in `R-50PZM`/`R-TZYXB`.
 - **Helm & supervisor launch, capture, store, status, and core modules
   (`crates/farhelm-helm/src/launches/{CONTRACT,INTERNALS}.md` `R-DHX8N`, `R-HZQNR`, `R-XAPXM`, `R-Q3STY`, `R-B6R2W`,
   `R-5JQT6`, `R-T25SQ`, new `R-TW6AZ` sibling; `crates/farhelm-helm/src/sessions/CONTRACT.md` new bounded
@@ -826,9 +899,10 @@ local text and spec corrections do not restart ordinary code review, scope reass
   - **Current:** Describe terminal Codex or ACP-only direct-agent mechanics.
   - **Planned:** Scope terminal-Codex rules (including `R-Q3STY`, `R-B4ZCE`) to `AgentKind::Codex`; extend
     `with_workspace_trust` (`R-B6R2W`) for direct launches; document Codex (Farhelm) compilation, driver lifecycle,
-    `FORMAT_V9`+ checkpointing (with format 1–8 key synthesis), `MidTurnBehavior`/Queue/next-turn settings (`R-ZRWZT`
-    confirmed-only persistence), `R-ZE9PQ` shedding order, `InspectResumeGoal` & cold-metadata `GroupChild` probe
-    bounds, runtime-derived `has_background_work`, captured-root live-owner/cwd/goal rechecks, and atomic `/clear`.
+    checkpointing in the new format (with key synthesis for earlier ones), `MidTurnBehavior`/Queue/next-turn settings
+    (`R-ZRWZT` confirmed-only persistence), `R-ZE9PQ` shedding order, `InspectResumeGoal` & cold-metadata `GroupChild`
+    probe bounds, runtime-derived `has_background_work`, captured-root live-owner/cwd/goal rechecks, and atomic
+    `/clear`.
 - **Direct pane, CLI, session creation/restart/view, focus, and notices (`CONTRACT/direct-agents.md` intro, `R-X7A0R`,
   `R-ATSYP`, `R-QHC43`, `R-P2FZ3`, `R-3WY57`, `R-PW8TS`, `R-Z6HX9`, `R-TVR0D`, new moderation-display withholding rule;
   `CONTRACT/launch-agent-options.md` `R-GGZXH`; `CONTRACT/agent-cli-launch.md` `R-26DT9`, `R-HQ0R3`, `R-CYK8Y`;
@@ -878,8 +952,8 @@ local text and spec corrections do not restart ordinary code review, scope reass
   `crates/farhelm-supervisor/src/service/core/host_handover/INTERNALS.md`.
 - **`R-C5698` (installer and updater layout):** No.
 - **Older/newer wire, protocol version, persisted row/file format, defaults, snapshot fixtures:** Yes —
-  `PROTOCOL_VERSION` bumps (`R-GHG95`/`R-62WE3`/`R-BHMV9`), frozen `FORMAT_V9`+ with golden fixtures keeping formats 1–8
-  readable (`R-AE47K`/`R-FTVTY`), omitted default `LaunchSelection.guarded_reviewer`, default-false
+  `PROTOCOL_VERSION` bumps (`R-GHG95`/`R-62WE3`/`R-BHMV9`), a new frozen format with golden fixtures keeping earlier
+  ones readable (`R-AE47K`/`R-FTVTY`), omitted default `LaunchSelection.guarded_reviewer`, default-false
   `SessionInfo.has_background_work`, and `supervisor.db` capture confirmation state.
 - **Surviving restarts or updates:** Yes — `agent-host` adoption without re-initializing, pending requests, write-ahead
   input reconciliation, atomic `/clear`, and pre-publish capture withdrawal across supervisor restart/reboot.

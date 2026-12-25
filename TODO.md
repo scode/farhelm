@@ -52,6 +52,18 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Immediate
 
+- **Let Escape always stop a chat-view agent, and make `/clear` refuse instead of discarding.** In the Farhelm
+  interface, `/clear` on a busy agent throws away every waiting message and leaves the old conversation open. Make it
+  refuse and lose nothing, and make Escape reach idle from every state a user can be in: with a draft typed, a form
+  open, a permission request waiting, or a setting change or `/clear` the agent never answered. Say so when the agent
+  does not stop. Effort: `efforts/direct-agent-slash-and-clear.md`. Plan: `plans/queue/stop-first-then-clear.md`.
+
+- **Rebuild the chat view's slash menu so that a pick stays a pick.** The menu works out what Enter means from the
+  draft's text, the agent's current command list and the last few frames, and its rule needs about 3,400 words of
+  exceptions. Record what the draft is (typed text, a picked command, or a message sent before) beside its text, keep
+  the rows still while the menu is open, and use one check for Enter, Tab and a click. Effort:
+  `efforts/direct-agent-slash-and-clear.md`. Plan: `plans/queue/slash-menu-keeps-the-pick.md`.
+
 - **Add experimental Codex (Farhelm) with the host's existing sign-in.** Follow the
   [implementation sequence](efforts/direct-agent-experience.md#codex-implementation-sequence) through one complete
   conversation. Include steering, explicit queueing, supported decisions, safe refusals, linked child activity,
@@ -119,9 +131,17 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   2026-12-23 (`product-council/decisions/2026-12-23-unsent-messages-when-agent-exits.md`). Settle in planning what
   happens to a prompt that never reached the host because the connection was down. Also queued in
   `review_feedback_queue/trailing-closed-run-discards-later-in-flight-prompts.md`. From plan
-  `returned-prompt-count-first`. Plan: `plans/queue/keep-typed-messages.md`.
+  `returned-prompt-count-first`. Effort: `efforts/direct-agent-slash-and-clear.md`. Plan:
+  `plans/queue/keep-typed-messages.md`.
 
 ## Near term
+
+- **Prepare the new conversation of an Antigravity (Farhelm) `/clear` in the background.** Today the old conversation is
+  given up as soon as the agent names a new one, before its permission mode, model and effort are set, so a `/clear`
+  that goes wrong halfway can leave a session that only Restart gets out of. Set up the new conversation beside the live
+  one, switch when it is ready, and drop it when anything fails. Plan this after experimental Codex (Farhelm), which
+  needs the same thing. First check on a real agent that one process keeps two conversations apart, permission mode
+  included. Effort: `efforts/direct-agent-slash-and-clear.md`.
 
 - **Make the main agent tab closeable like any other terminal tab.** Allow closing the main agent tab on its own while
   keeping the session and any open shell tabs alive, with Restart/Replace recreating the agent tab and its only special
