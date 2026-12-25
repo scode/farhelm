@@ -595,3 +595,52 @@ R-CCZG5.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim 250e81).
+
+### What is done
+
+This plan fixes eleven review findings about the texts, cards and questions around a session, and about a few presses
+and keys in the sidebar. Everything is built, tested and reviewed, in six draft pull requests,
+[#6600](https://github.com/scode/farhelm/pull/6600/changes) to
+[#6605](https://github.com/scode/farhelm/pull/6605/changes). A finished draft of the delivery report is in the notes of
+the plan's record (`plan/session-pane-cards-offer-help`).
+
+One step is left that this run can't do itself: the review of the wording.
+
+### Question: how should the wording review be settled?
+
+Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
+on the machine this plan ran on, and signing in needs your account.
+
+These are the texts that change. On 2026-12-24 you decided that every message that says something untrue, or gives
+advice that can't work, gets the smallest correction that makes it true.
+
+- **The hint about conversation tracking**, before: "Farhelm couldn't track this session's conversation automatically."
+  Now: "Conversation tracking isn't turned on for this session." Its second sentence stays.
+- **The hover help of that hint's "Don't show again"**, before: "Don't show this reminder again for this agent". Now:
+  "Don't show this hint, or the setup offer when launching this agent, again".
+- **The card over a session whose sandbox or container could not be deleted** named a Retry button that isn't on it.
+  Now: "Deleting this session's sandbox failed, so its actions are unavailable. Open Hosts to retry deleting it." The
+  app already uses this sentence as the reason on the session's unavailable buttons. For a container it says
+  "container".
+- **The hover help of a host on the host rail** while it waits for a sign-in, before: "Waiting for sign-in". Now the
+  connection state stands in front of it, for example "Connected; waiting for sign-in".
+- **The Stop question in the middle of the window** now stays open when the Stop can't be sent, and shows the reason.
+  The reasons reuse words the app already has, for example "Not started: another operation was in progress. Try again."
+  One is new and should almost never show: "Farhelm couldn't send the Stop."
+- **For screen readers only**: in the Rename and New group dialogs, the text that can appear below the name field, such
+  as the reason a rename was refused, can now be reached with Tab. It is announced as "Rename details" or "New group
+  details". It had no name before.
+
+1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
+   The range is `888a4013343d4aadd6892b1a234889ef4f04387d..af0346ee7ec236407f99e27747b04a3e284b90ce`. Earlier plans that
+   stopped for this reason were settled this way, on the machine of the agent that lands the plans. It needs nothing
+   from you while that machine is signed in, and one sign-in to Antigravity otherwise.
+2. **Accept the texts as they are, for this plan only.** The next agent delivers without the review, and the report says
+   so. The risk is small: the texts are short, and most of them reuse words the app already has.
+
+If no machine is signed in and that can't change soon, take the second.
