@@ -2144,8 +2144,8 @@ impl Render for SettingsDialog {
         .tier(Tier::Neutral)
         .focus(&self.close_focus)
         .on_click(dismiss(weak.clone()));
-        // An open editor owns the row even if another form on this page is dirty. Delete confirmation replaces
-        // the recipe editor's controls until the question is answered.
+        // An open editor owns the row even if another form on this page is dirty. Its Delete question replaces its
+        // controls until the question is answered.
         let editor_footer = match (searching, &self.shown) {
             (false, Section::Recipes) => self
                 .recipes

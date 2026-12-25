@@ -67232,3 +67232,21 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qtpnzolyxykx`, bookmark
   `plan/always-ask-before-hidden-loss/03-cmd-w-after-tab`,
   [#6255](https://github.com/scode/farhelm/pull/6255/changes).
+
+## credential-delete-asks-nothing.md
+
+- Outcome: `fix spec+code`
+- Assessment: In Settings, Delete sits beside Cancel and Save. One wrong click erases a saved token, which Farhelm never
+  shows again. This happens whatever the setting. Confirmed. Only unused credentials can be deleted, and most tokens can
+  be reissued. Checked on main (`c755f4a1f`) by source inspection, not reproduced.
+- Decision: One question settled 4 findings: "With confirmations turned off, should Farhelm still ask before the most
+  damaging actions?" The maintainer chose "Ask in all four" on 2026-12-24: Replace asks when tabs are open, as Delete
+  does. Cmd+W asks once right after a tab vanishes. Deleting a credential asks, like deleting a recipe does. Roughly 350
+  lines. On the council's opinion they wrote: "as long as the circumstances under which we still require confirmation
+  are sufficiently rare, justified, not unreasonable, and not annoying, exceptions are acceptable." Rules to change:
+  R-RW2E7.
+- Completion criteria: Ask in place, starting on Cancel; about 100–150 lines. Covered by a test. The rule states the
+  behavior. The added question must stay rare: ask only in the case described.
+- Execution: Fixed as decided. Change `qnkmtlzlxvpn`, bookmark
+  `plan/always-ask-before-hidden-loss/04-credential-delete`,
+  [#6256](https://github.com/scode/farhelm/pull/6256/changes).

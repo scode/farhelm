@@ -5,7 +5,9 @@
 //! words; the rules are in the parent module's docs ([`super`]). The old editor's agent login choice, its `auth.json`
 //! box and its file picker are gone with agent subscription logins.
 //!
-//! The answers and operation outcomes sit in Settings' pinned footer.
+//! The answers and operation outcomes sit in Settings' pinned footer. Delete asks there too, in the buttons' place,
+//! whatever **Skip session confirmations** says (R-RW2E7): Farhelm never shows a saved token again, and Delete sits
+//! beside Cancel and Save, so one slip could cost the only copy. The question starts on Cancel (R-4PAGG).
 
 use farhelm_helm_client::Method;
 use farhelm_proto::credentials::{Credential, CredentialKind};
@@ -22,8 +24,9 @@ use super::{
 use crate::components::{Button, HoverHelp, TextInput, TextInputEvent, TextInputState, Tier};
 use crate::drafts::DraftInput;
 use crate::focus::Mark;
-use crate::host_text::HostText;
+use crate::host_text::{HostSentence, HostText};
 use crate::operations::{NotStarted, OpKey, Outcome};
+use crate::prompt::{self, Answer, Inline, Question};
 use crate::session;
 use crate::theme;
 
@@ -51,6 +54,11 @@ pub(in crate::settings) struct Editor {
     error: Option<(HostText, String)>,
     /// Whether the editor's Delete is out.
     deleting: bool,
+    /// The Delete question, while it is up in the footer's place, frozen on the credential's name.
+    delete_question: Option<Inline<String>>,
+    /// Delete's focus handle. The question replaces the button while it is up, and an answer returns focus to what
+    /// held it when the question opened, so the handle has to outlive the frames that do not draw the button.
+    delete_focus: FocusHandle,
     /// The name field's edits, which drop the last error. The secret field has no such watch of the editor's own: a
     /// text field's state takes one subscription (`TextInputState::subscribe`), which the draft holds, and a second one
     /// would never see an edit. The editor compares the draft's value for errors instead.
@@ -89,6 +97,8 @@ impl Editor {
             name,
             error: None,
             deleting: false,
+            delete_question: None,
+            delete_focus: cx.focus_handle().tab_stop(true),
             _name_edits: name_edits,
         }
     }
@@ -242,6 +252,9 @@ impl Editor {
             },
         );
         if started.is_ok() {
+            // Only Settings' "Save changes before closing?" can save while the Delete question owns the footer. Its
+            // answer is the newer decision, so the question goes unanswered (R-T2QB1).
+            self.delete_question = None;
             self.name.set_read_only(true, cx);
         }
         let sent = started.is_ok();
@@ -249,27 +262,75 @@ impl Editor {
         sent
     }
 
-    /// Delete the saved credential under its key. Does nothing for a new one, while busy, or while a recipe or an
-    /// ordinary SSH host uses it (R-CQFT2), when Delete is drawn unavailable or not at all. No question, as in the old
-    /// editor.
-    fn delete(&mut self, cx: &mut Context<Self>) {
-        let Some(existing) = &self.existing else {
+    /// The saved credential, while Delete is available: `None` for a new one, while busy, or while a recipe or an
+    /// ordinary SSH host uses it (R-CQFT2), when Delete is drawn unavailable or not at all.
+    fn deletable(&self) -> Option<&Credential> {
+        self.existing
+            .as_ref()
+            .filter(|existing| !self.busy() && !in_use(existing))
+    }
+
+    /// Delete: ask the inline question in the footer's place (the module docs). Nothing while Delete is unavailable.
+    fn ask_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self.deletable().map(|existing| existing.name.clone()) else {
             return;
         };
-        if self.busy() || in_use(existing) {
+        let mark = Mark::take(cx);
+        let question = Question::new(
+            "Delete this credential?",
+            Answer::new(
+                "Delete",
+                HoverHelp::tooltip("Delete this saved credential"),
+                Tier::Danger,
+            ),
+            name.clone(),
+        )
+        .line(
+            HostSentence::new("credential-delete-consequence")
+                .text("Delete ")
+                .host(&HostText::from_host(name))
+                .text("? Farhelm can't show or restore its token."),
+        )
+        .cancel_answer(Answer::new(
+            "Cancel",
+            HoverHelp::tooltip("Keep this credential"),
+            Tier::Neutral,
+        ))
+        .starts_on_cancel();
+        let editor = cx.weak_entity();
+        self.delete_question = Some(prompt::ask_inline(
+            question,
+            &mark,
+            move |name, _, cx| {
+                let _ = editor.update(cx, |editor, cx| editor.delete(&name, cx));
+            },
+            window,
+            cx,
+        ));
+        cx.notify();
+    }
+
+    /// The confirmed Delete of the credential `name`, the one its question was frozen on, under its key. Sends nothing
+    /// if Delete became unavailable while the question was open, because a fresh read shows a recipe or SSH host using
+    /// the credential now: the footer's buttons are back then, and the editor says why Delete is unavailable.
+    fn delete(&mut self, name: &str, cx: &mut Context<Self>) {
+        if self
+            .deletable()
+            .is_none_or(|existing| existing.name != name)
+        {
             return;
         }
         let Some(operations) = session::current_operations(cx) else {
             return;
         };
-        let command = match super::path(Some(&existing.name)) {
+        let command = match super::path(Some(name)) {
             Ok(path) => super::command(Method::Delete, path, None),
             Err(error) => {
                 tracing::debug!(?error, "credential delete not built");
                 return;
             }
         };
-        let key = OpKey::credential(&existing.name);
+        let key = OpKey::credential(name);
         let mark = Mark::take(cx);
         let group = self.group;
         let editor = cx.weak_entity();
@@ -330,8 +391,9 @@ impl Editor {
         });
     }
 
-    /// Keep the editor's commands and their outcomes in the dialog footer. The overview's hidden key draft
-    /// keeps its state but does not take over these buttons while the editor is open.
+    /// Keep the editor's commands and their outcomes in the dialog footer, or the Delete question in the commands'
+    /// place, which the last value says. The overview's hidden key draft keeps its state but does not take over these
+    /// buttons while the editor is open.
     pub(in crate::settings) fn footer(
         editor: &Entity<Editor>,
         cx: &App,
@@ -350,10 +412,11 @@ impl Editor {
                 Role::Button,
             )
             .tier(Tier::DangerGhost)
+            .focus(&this.delete_focus)
             .disabled(in_use)
             .busy(busy)
-            .on_click(move |_, _, cx| {
-                let _ = weak.update(cx, |editor, cx| editor.delete(cx));
+            .on_click(move |_, window, cx| {
+                let _ = weak.update(cx, |editor, cx| editor.ask_delete(window, cx));
             })
         });
         let cancel = {
@@ -384,14 +447,23 @@ impl Editor {
             let _ = weak.update(cx, |editor, cx| editor.save(window, cx));
         });
 
-        let row = div()
-            .flex()
-            .justify_end()
-            .gap(px(8.))
-            .children(delete)
-            .child(cancel)
-            .child(save)
-            .into_any_element();
+        // The pinned action row sizes its children by their contents. Give the whole question the available width so
+        // its consequence wraps inside the footer, as the recipe and custom agent editors do.
+        let question = this
+            .delete_question
+            .as_ref()
+            .filter(|question| question.is_open(cx))
+            .map(|question| div().min_w_0().w_full().child(question.clone()));
+        let confirming = question.is_some();
+        let row = question.unwrap_or_else(|| {
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(8.))
+                .children(delete)
+                .child(cancel)
+                .child(save)
+        });
         let error = this.error();
         let outcome = (error.is_some() || busy).then(|| {
             let palette = theme::palette(cx);
@@ -413,7 +485,7 @@ impl Editor {
                 }))
                 .into_any_element()
         });
-        (row, outcome, false)
+        (row.into_any_element(), outcome, confirming)
     }
 
     /// A fresh read listed `catalog`: a saved credential's editor takes its row, so the use line and Delete's

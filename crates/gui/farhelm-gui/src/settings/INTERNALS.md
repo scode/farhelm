@@ -143,12 +143,13 @@ enforced_by: test:recipe_editor_tests.rs::tab_from_the_editors_fields_reaches_it
 A page's own footer Save and Discard—including custom agent editor pages—act only on the page and the draft versions
 they were drawn offering, once the window has presented them (the shared action frame), and their element ids (including
 custom agent Delete) name the page or registration, so a pointer press held across a page change cannot finish on the
-next page's buttons. A recipe's or custom agent's inline Delete question can replace that footer row.
+next page's buttons. A recipe's, custom agent's or credential's inline Delete question can replace that footer row.
 
 enforced_by: test:tests.rs::a_press_held_across_a_page_change_saves_nothing,
 test:tests.rs::a_footer_drawn_but_not_yet_shown_takes_no_press,
 test:tests.rs::a_press_held_across_custom_agent_pages_saves_and_discards_nothing,
-test:tests.rs::a_custom_agent_footer_drawn_but_not_yet_shown_takes_no_press
+test:tests.rs::a_custom_agent_footer_drawn_but_not_yet_shown_takes_no_press,
+test:credential_tests.rs::deleting_a_credential_asks_first_even_with_confirmations_skipped
 
 ### R-JT9J7: Pages hold their own card bodies
 

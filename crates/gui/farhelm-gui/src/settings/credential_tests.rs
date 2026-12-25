@@ -80,6 +80,9 @@ fn show_credentials(helm: &mut FakeHelm, cx: &mut VisualTestContext, catalog: Va
     settle(cx);
 }
 
+/// The heading of the question Delete asks in the editor's footer.
+const DELETE_ASKED: &str = "Delete this credential?";
+
 /// The one command sent since the last call: its id, method, path and body.
 fn one_command(helm: &mut FakeHelm) -> (u64, Method, String, Value) {
     let sent = sent(helm);
@@ -98,6 +101,12 @@ fn one_command(helm: &mut FakeHelm) -> (u64, Method, String, Value) {
 fn press(cx: &mut VisualTestContext, id: &str) {
     reach(cx, id);
     keys(cx, "space");
+}
+
+/// Delete the open editor's credential: press Delete and confirm its question.
+fn delete_credential(cx: &mut VisualTestContext) {
+    press(cx, "credential-delete");
+    click(cx, "prompt-confirm");
 }
 
 /// Whether focus is where the open editor starts it: on Name for a new credential, on the secret for a saved one.
@@ -229,7 +238,7 @@ fn a_close_waits_for_a_credential_delete(cx: &mut TestAppContext) {
         json!([entry("free", "endpoint_token", 1, &[])]),
     );
     press(cx, "credential-edit-free");
-    press(cx, "credential-delete");
+    delete_credential(cx);
     let (delete, method, _, _) = one_command(&mut helm);
     assert_eq!(method, Method::Delete, "the premise: the Delete is out");
     keys(cx, "escape");
@@ -255,7 +264,7 @@ fn a_refused_credential_delete_stops_the_close_that_waited_for_it(cx: &mut TestA
         json!([entry("free", "endpoint_token", 1, &[])]),
     );
     press(cx, "credential-edit-free");
-    press(cx, "credential-delete");
+    delete_credential(cx);
     let (delete, method, _, _) = one_command(&mut helm);
     assert_eq!(method, Method::Delete, "the premise: the Delete is out");
     // Away from Credentials, so the refusal has to bring the editor back rather than find it already shown.
@@ -1151,9 +1160,9 @@ fn the_editor_checks_the_name_and_the_secret_before_sending(cx: &mut TestAppCont
 
 /// R-CQFT2: "Delete is unavailable while a recipe uses a credential, with the recipe names shown", and a deleted
 /// credential must leave the list, which only a fresh read shows. Specified: the editor of a credential a recipe uses
-/// names the recipe, says why Delete is unavailable, and its Delete sends nothing; the editor of an unused one sends
-/// `DELETE /api/credentials/<name>` under its key, and the done answer closes the editor and reads the catalog again;
-/// a refused Delete keeps the editor with the helm's words.
+/// names the recipe, says why Delete is unavailable, and its Delete sends nothing; the confirmed Delete of an unused
+/// one sends `DELETE /api/credentials/<name>` under its key, and the done answer closes the editor and reads the
+/// catalog again; a refused Delete keeps the editor with the helm's words and focus on Delete.
 #[gpui::test]
 fn delete_is_unavailable_while_a_recipe_uses_the_credential(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
@@ -1177,8 +1186,7 @@ fn delete_is_unavailable_while_a_recipe_uses_the_credential(cx: &mut TestAppCont
     settle(cx);
 
     press(cx, "credential-edit-free");
-    reach(cx, "credential-delete");
-    keys(cx, "space");
+    delete_credential(cx);
     let (id, method, path, _) = one_command(&mut helm);
     assert_eq!(
         (method, path.as_str()),
@@ -1192,7 +1200,12 @@ fn delete_is_unavailable_while_a_recipe_uses_the_credential(cx: &mut TestAppCont
         Some("a recipe uses this credential")
     );
 
-    keys(cx, "space");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("credential-delete"),
+        "the answered question returned focus to Delete"
+    );
+    delete_credential(cx);
     let (id, _, _, _) = one_command(&mut helm);
     helm.reply(id, 200, Some(json!({})));
     settle(cx);
@@ -1202,6 +1215,130 @@ fn delete_is_unavailable_while_a_recipe_uses_the_credential(cx: &mut TestAppCont
         (method, path.as_str()),
         (Method::Get, "/api/credentials"),
         "read again"
+    );
+}
+
+/// R-RW2E7, R-4PAGG: Farhelm never shows a saved token again, so a slip on Delete, which sits beside Cancel and Save,
+/// would cost the only copy it has. Skip session confirmations is about sessions and must not take this question away.
+/// Specified: with the switch on, Delete sends nothing and asks in the footer's place, naming the credential, with
+/// focus on Cancel; Enter right away keeps the credential and returns focus to Delete, and so does Escape, which leaves
+/// Settings open; pressed again and confirmed, one `DELETE /api/credentials/free` goes out.
+#[gpui::test]
+fn deleting_a_credential_asks_first_even_with_confirmations_skipped(cx: &mut TestAppContext) {
+    let preferences = Preferences {
+        skip_session_confirmations: Some(true),
+        ..Preferences::default()
+    };
+    let (mut helm, cx, _gear) = open_rail(cx, &preferences);
+    show_credentials(
+        &mut helm,
+        cx,
+        json!([entry("free", "endpoint_token", 1, &[])]),
+    );
+    press(cx, "credential-edit-free");
+    for keep in ["enter", "escape"] {
+        press(cx, "credential-delete");
+        assert_eq!(label_of(cx, "prompt").as_deref(), Some(DELETE_ASKED));
+        assert_eq!(
+            label_of(cx, "credential-delete-consequence").as_deref(),
+            Some("Delete free? Farhelm can't show or restore its token.")
+        );
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        assert!(
+            !drawn(cx, "credential-save") && !drawn(cx, "settings-footer-close"),
+            "the question owns the footer"
+        );
+        keys(cx, keep);
+        assert!(!drawn(cx, "prompt"), "{keep} answers the question");
+        assert!(
+            drawn(cx, "credential-editor"),
+            "{keep} keeps the editor open"
+        );
+        assert_eq!(focused_id(cx).as_deref(), Some("credential-delete"));
+        assert_eq!(sent(&mut helm), [], "{keep} deletes nothing");
+    }
+    delete_credential(cx);
+    let (_, method, path, _) = one_command(&mut helm);
+    assert_eq!(
+        (method, path.as_str()),
+        (Method::Delete, "/api/credentials/free")
+    );
+}
+
+/// R-T2QB1, R-2805S: a Delete still answerable after the user chose to save that credential could delete what they just
+/// kept, as for a recipe or a custom agent. Specified: with a new secret typed and Delete's question unanswered, Escape
+/// in the secret field asks whether to save before closing, over that question; its Save sends the replacement, and the
+/// Delete question is gone.
+#[gpui::test]
+fn a_close_save_takes_an_unanswered_credential_delete_question_away(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_credentials(
+        &mut helm,
+        cx,
+        json!([entry("free", "endpoint_token", 1, &[])]),
+    );
+    press(cx, "credential-edit-free");
+    fill(cx, "credential-secret", "fictional-replacement");
+    press(cx, "credential-delete");
+    click(cx, "credential-secret");
+    assert_eq!(
+        label_of(cx, "prompt").as_deref(),
+        Some(DELETE_ASKED),
+        "the premise: the Delete question is unanswered"
+    );
+    keys(cx, "escape");
+    assert!(
+        painted(cx).contains("Save changes before closing?"),
+        "the premise: the close asks"
+    );
+    // Both questions have a `prompt-confirm`; the close question starts on its own.
+    keys(cx, "enter");
+    let (_, method, path, _) = one_command(&mut helm);
+    assert_eq!(
+        (method, path.as_str()),
+        (Method::Put, "/api/credentials/free"),
+        "the close question's Save sent the replacement"
+    );
+    assert!(!painted(cx).contains(DELETE_ASKED), "the question is gone");
+}
+
+/// R-CQFT2: a recipe can start using the credential while its Delete question is open, and the answer must not send a
+/// Delete that the editor by then shows as unavailable. Specified: with the question of `free` open, Sessions and then
+/// Credentials again, whose read lists `free` as used by a recipe; confirming the question sends nothing, and the
+/// editor shows Delete unavailable and says why.
+#[gpui::test]
+fn a_credential_delete_confirmed_after_a_recipe_began_using_it_sends_nothing(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_credentials(
+        &mut helm,
+        cx,
+        json!([entry("free", "endpoint_token", 1, &[])]),
+    );
+    press(cx, "credential-edit-free");
+    press(cx, "credential-delete");
+    click_section(cx, Section::Sessions);
+    click_section(cx, Section::Credentials);
+    let reads = sent(&mut helm);
+    answer(
+        &mut helm,
+        reads,
+        &json!([entry("free", "endpoint_token", 1, &["inference"])]),
+    );
+    settle(cx);
+    assert_eq!(
+        label_of(cx, "prompt").as_deref(),
+        Some(DELETE_ASKED),
+        "the premise: the question is still open"
+    );
+    click(cx, "prompt-confirm");
+    assert_eq!(sent(&mut helm), [], "nothing was deleted");
+    assert_eq!(available(cx, "credential-delete"), Some(false));
+    reach(cx, "credential-cancel");
+    assert!(
+        painted(cx)
+            .contains("Delete is unavailable while a recipe or SSH host uses this credential.")
     );
 }
 
@@ -1334,7 +1471,7 @@ fn back_and_cancel_wait_for_a_save_or_delete(cx: &mut TestAppContext) {
     settle(cx);
 
     press(cx, "credential-edit-ci-token");
-    press(cx, "credential-delete");
+    delete_credential(cx);
     let (delete, method, _, _) = one_command(&mut helm);
     assert_eq!(method, Method::Delete, "the premise: the Delete is out");
     assert_eq!(available(cx, "credential-back"), Some(false));
