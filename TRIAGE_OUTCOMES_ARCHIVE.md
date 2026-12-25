@@ -70922,3 +70922,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   which also silences every later reconnect. About 60 lines, tests included.
 - Execution: Fixed as decided. Change `tmnswskq`, bookmark `plan/status-follows-the-agent/10-quiet-first-list`,
   [#6382](https://github.com/scode/farhelm/pull/6382/changes).
+
+## notification-time-called-last-activity.md
+
+- Outcome: `fix code`
+- Assessment: You hover over the time on a notification to see exactly when it was sent. The help says "Last activity"
+  and the time, which reads as when the session last did something. Screen readers hear the same words. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. notices_bell.rs entry() (about 636) reuses the
+  session row's age helper, whose full text is "Last activity {stamp}" (session_list/age.rs:51-52), for both the hover
+  help and the accessible name. R-ACM8Z says "The full time is available on the entry the same way the row's activity
+  age has it", which covers how the time is reached, not these words. Paths under crates/gui/farhelm-gui/src/. Not
+  verified: The finding says the test entries_are_newest_first_... pins the current words; I did not confirm that.
+  Bucket: `other`. `other` is right: misleading words, no lost work.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Give notifications their own wording, such as "Sent {time}", or show the bare time. About 15
+  lines, tests included.
+- Execution: Fixed as decided. Change `oqknnnlq`, bookmark `plan/status-follows-the-agent/11-notification-sent-time`,
+  [#6383](https://github.com/scode/farhelm/pull/6383/changes).

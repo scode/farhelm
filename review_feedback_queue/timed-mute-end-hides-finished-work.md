@@ -17,9 +17,9 @@ This came from the whole-product user-experience review. It rests on reading the
 
 The helm's timer ends a due mute in `expire` (`crates/farhelm-helm/src/session_mute.rs:75-94`). It calls
 `unmute_session` (`crates/farhelm-helm/src/store/session_mutes.rs:160-193`), which advances the seen record to the
-latest activity, exactly as the manual Unmute does. The row then has nothing newer than its seen record and is drawn as
-read idle (`crates/gui/farhelm-gui/src/session_list/status.rs:341`, `unseen`). During the mute the row never shows
-unread work either (R-EYMQM), and the turn-finished sound is held back (R-A6A1B), so at no point is the finished work
+latest activity up to the deadline (R-5PHKR). The row then has nothing newer than its seen record and is drawn as read
+idle (`crates/gui/farhelm-gui/src/session_list/status.rs:341`, `unseen`). During the mute the row never shows unread
+work either (R-EYMQM), and the turn-finished sound is held back (R-A6A1B), so at no point is the finished work
 announced. A session waiting for an answer does break through.
 
 The duration lines read "Ends" and a time (`crates/gui/farhelm-gui/src/session_list/mute.rs:82`). Only the manual
@@ -40,5 +40,5 @@ Suggested bucket: `other`. The result is intact, its age is right, and the user 
 because the unread mark is how finished work is found and the loss is silent.
 
 Possible cover: R-QCJP5 says that when a mute ends, "including by expiry", the helm marks the session seen, and R-5PHKR
-describes how. Neither gives a reason or accepts the hidden result. A fix changes both rules.
-`late-mute-expiry-marks-later-output-seen.md` and its planned fix concern only output that arrives after the deadline.
+describes how. Neither gives a reason or accepts the hidden result. A fix changes both rules. R-5PHKR already leaves
+output from after the deadline unseen; this finding is about output from before it.

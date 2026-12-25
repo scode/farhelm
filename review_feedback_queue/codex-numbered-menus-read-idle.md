@@ -33,11 +33,6 @@ The other two: `crates/farhelm/tests/e2e/real_agent_capture/drift/model_selectio
 retirement notice ("1. try new model", "2. use existing model", "enter/esc confirm"). `conversation_rotation.rs` in the
 same directory, about 1724, holds "approaching rate limits" with "enter confirm · esc back".
 
-A further effect: Enter in such a menu counts as the first prompt, because `note_first_input`
-(`crates/farhelm-supervisor/src/service/capture.rs:222`) skips an Enter only when the screen reads Waiting. If the user
-then takes over a minute, Farhelm warns that Codex should have reported its conversation.
-`plans/queue/status-follows-the-agent.md`, PR 5, removes that warning by starting its clock at recognized work.
-
 Verify by feeding the three screens to the reader in a unit test, then with real captures.
 
 Fix: read a numbered menu that replaces the input box and ends in a confirm hint as Waiting, except menus the user

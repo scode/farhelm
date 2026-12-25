@@ -21,18 +21,18 @@ reading only; nothing was executed.
 Coverage check when recorded: not covered.
 
 - The plan `deletes-finish-or-say-why` ends hung terminal tabs only, and keeps refusing over an unreadable agent host.
-- The plan `status-follows-the-agent` makes the supervisor report this state as provisionally unknown, but the app keeps
-  showing the exit. The plan notes that Delete refuses the same session and leaves that alone.
-- `trailing-refused-host-exited-after-supervisor-restart.md` is the Uninstall side of the same state.
+- The plan `status-follows-the-agent` made the supervisor report this state as provisionally unknown, but the app keeps
+  showing the exit. Delete still refuses the session.
+- The Uninstall side of the same state is fixed: Uninstall refuses while the process cannot be read (R-N0Z5E, R-K8PV2).
 - No TODO.md or BUGS.md entry covers it. For R-1P2ZG, see "Possible cover".
 
 Location: `crates/farhelm-supervisor/src/service/core.rs:15081` (`still_alive_for_delete`) and
 `crates/farhelm-supervisor/src/service/core/direct_agents.rs:1112` (`unreadable_direct_delete_refusal`)
 
 After the restart, the new runtime connects to the agent host. A hung host's socket accepts and never answers, so the
-runtime retries without end, and its `agent_running()` (`direct_agent/runtime.rs:2615`) stays `None`. The listing still
-shows the recorded exit (`service/status.rs`, `session_status`). An exit that the current runtime saw itself survives a
-lost connection, so the supervisor restart is part of the route.
+runtime retries without end, and its `agent_running()` (`direct_agent/runtime.rs:2615`) stays `None`. The supervisor
+lists the session as provisionally unknown (R-N0Z5E), and the helm keeps showing the exit it had cached (R-PR742). An
+exit that the current runtime saw itself survives a lost connection, so the supervisor restart is part of the route.
 
 For a row that shows an ended agent, `DeleteGuard::for_session` (`farhelm-proto/src/lib.rs`) gives a guard that requires
 the agent to have ended: `NothingAlive`, or `AgentEnded` if the row lists tabs. `still_alive_for_delete` then finds
