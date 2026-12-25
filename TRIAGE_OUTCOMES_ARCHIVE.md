@@ -67043,3 +67043,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `rxtqwvqyyywk`, bookmark
   `plan/host-updates-land-safely/04-own-failures`,
   [#6199](https://github.com/scode/farhelm/pull/6199/changes).
+
+## host-setup-probe-hides-hello-error.md
+
+- Outcome: `fix code`
+- Assessment: You add a host whose login script prints a message, or that answers with something Farhelm can't
+  understand. Farhelm knows the exact problem, but only says that the connection closed early or didn't end. You get no
+  hint that your login script is the cause. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. handshake_io_failure (crates/farhelm-helm/src/provisioning/backend.rs:2768-2770) treats every error except
+  InvalidData as a broken connection. The protocol reader never produces InvalidData; it uses Error::other for garbled
+  or oversized frames (crates/farhelm-proto/src/io.rs:169, 229, 251, 458, 513, 533, 569, 579). The transport arm drops
+  the error and prints "closed without a hello but did not exit" (3061) or "closed before hello completion with …"
+  (3147). The arm meant to report bad data (about 3158) can't be reached for these. Not verified: That login script
+  output really arrives ahead of the probe's reply on a given host; this is common SSH behavior but was not run. Bucket:
+  `other`. `other` is right: setup fails either way, only the explanation is wrong.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Treat only real end-of-stream errors as a closed connection, keep the existing check for a
+  missing program, and show the reader's own message for the rest. About 30 lines, tests included.
+- Execution: Fixed as decided. Change `sqmqrmoosxmq`, bookmark
+  `plan/host-updates-land-safely/05-unreadable-answer`,
+  [#6200](https://github.com/scode/farhelm/pull/6200/changes).

@@ -2811,11 +2811,28 @@ async fn stop_probe(child: &mut tokio::process::Child, stderr: ProbeStderrReader
     stderr.finish(Duration::from_secs(2)).await
 }
 
-/// Only transport failures are eligible for positive-absence exit
-/// classification. A decoded but malformed protocol reply remains a protocol
-/// error even if the child happens to exit with the reserved status later.
+/// Whether the hello failed because the connection ended, as opposed to the
+/// host having answered something the reader couldn't understand.
+///
+/// Only these failures are eligible for positive-absence exit
+/// classification, and only for them is "closed before hello completion" the
+/// truth. Everything else is the reader's own complaint about what arrived (a
+/// login script's banner, malformed JSON), which stays the reported reason
+/// even if the child happens to exit with the reserved status later. The kinds
+/// are listed rather than excluded because the reader reports bad data as
+/// `ErrorKind::Other`.
+///
+/// Two kinds of unreadable answer still land here. A banner of fewer than four
+/// bytes, followed by the end of the stream, is a cut-off frame to the reader.
+/// And a program that prints a banner and exits before this helm's own hello is
+/// written fails that write with a broken pipe before the banner is read.
 fn handshake_io_failure(error: &std::io::Error) -> bool {
-    ClosedBeforeHello::is_cause_of(error) || error.kind() != std::io::ErrorKind::InvalidData
+    use std::io::ErrorKind;
+    ClosedBeforeHello::is_cause_of(error)
+        || matches!(
+            error.kind(),
+            ErrorKind::UnexpectedEof | ErrorKind::BrokenPipe | ErrorKind::ConnectionReset
+        )
 }
 
 #[async_trait]
@@ -3030,15 +3047,14 @@ impl ProvisioningBackend for SystemBackend {
                     database_schema,
                 })
             }
-            // A version-skew refusal must be recognized BEFORE the
-            // transport-failure classification below: `handshake` returns
-            // it as an `io::Error` of kind `Other`, which
-            // `handshake_io_failure` would happily claim — and did, until
-            // 2026-09-01, when that misclassification surfaced as "closed
-            // before hello completion with exit status 0" on the first
-            // cross-protocol UPDATE attempt. The hello DID complete; the
-            // peer was refused for speaking another protocol, which is a
-            // positive presence observation, not a failure.
+            // A version-skew refusal must be recognized BEFORE the failure
+            // arms below: `handshake` returns it as an error, and any of them
+            // would turn a supervisor that is there into a failed probe.
+            // Until 2026-09-01 one did, and the first cross-protocol UPDATE
+            // attempt ended in "closed before hello completion with exit
+            // status 0". The hello DID complete; the peer was refused for
+            // speaking another protocol, which is a positive presence
+            // observation, not a failure.
             Ok(Err(error)) if VersionSkew::cause_of(&error).is_some() => {
                 let skew =
                     VersionSkew::cause_of(&error).expect("guard established the skew payload");
@@ -3211,14 +3227,18 @@ impl ProvisioningBackend for SystemBackend {
                 Err(BackendFailure::new(detail, stderr.diagnostic()))
             }
             result => {
+                // Both descriptions can repeat what the host sent, and
+                // `rendered` bounds and escapes only the stderr part.
                 let message = match result {
-                    Ok(Ok(other)) => {
-                        format!("the supervisor probe returned a malformed hello: {other:?}")
-                    }
+                    Ok(Ok(other)) => format!(
+                        "Couldn't understand the host's response while checking for a supervisor ({})",
+                        peer_text(&format!("{other:?}"))
+                    ),
                     Err(_) => "the supervisor probe timed out".to_string(),
-                    Ok(Err(error)) => {
-                        format!("the supervisor probe hello failed: {error:#}")
-                    }
+                    Ok(Err(error)) => format!(
+                        "Couldn't read the host's response while checking for a supervisor ({})",
+                        peer_text(&error.to_string())
+                    ),
                 };
                 let stderr = stop_probe(&mut child, stderr_task).await;
                 Err(BackendFailure::new(message, stderr.diagnostic()))

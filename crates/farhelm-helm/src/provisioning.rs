@@ -10201,6 +10201,54 @@ if gate.exists():
         }
     }
 
+    /// An answer the hello reader can't understand is reported with the
+    /// reader's own reason, bounded and escaped, rather than as a connection
+    /// that closed.
+    ///
+    /// Why it matters: a login script that prints a banner on stdout can make
+    /// setup fail, and "closed before hello completion" sent the user looking
+    /// for a connection problem. The reason can repeat
+    /// what the host sent, which must not reach the screen raw or at any
+    /// length. Specified: text in place of a frame, and a control message of
+    /// an unknown type, each fail with the reader's message. The scripts keep
+    /// stdin open afterwards, so the helm's own hello can't fail first with a
+    /// broken pipe, which would really be a closed connection.
+    #[farhelm_testtrace::test]
+    async fn an_answer_that_is_not_a_hello_is_reported_with_the_readers_reason() {
+        let root = tempfile::tempdir().unwrap();
+        let target = ProbeTarget {
+            transport: ProvisioningTarget::Local,
+            probe_farhelm: PathBuf::from("scripted-local"),
+            probe_state_dir: None,
+        };
+        let probe = async |script: String| {
+            let mut backend = test_system_backend(root.path());
+            backend.launcher = ScriptLauncher::new([format!("{script}; cat >/dev/null")]);
+            backend.probe(&target).await.unwrap_err().rendered()
+        };
+
+        let banner = b"Welcome to the machine room\n";
+        let expected = farhelm_proto::Frame::decode(banner)
+            .expect_err("premise: the banner is not a frame")
+            .to_string();
+        let message = probe("printf 'Welcome to the machine room\\n'".into()).await;
+        assert!(message.contains(&expected), "{message}");
+        assert!(!message.contains("closed"), "{message}");
+
+        let kind = format!("\\u001b[31m{}", "x".repeat(4096));
+        let message = probe(frame_script(farhelm_proto::Frame {
+            kind: farhelm_proto::FrameKind::Control,
+            channel: 0,
+            body: format!(r#"{{"type":"{kind}"}}"#).into_bytes(),
+        }))
+        .await;
+        assert!(message.contains("unknown variant"), "{message}");
+        assert!(message.contains("(truncated)"), "{message}");
+        assert!(message.contains("\\u{1b}[31m"), "{message}");
+        assert!(!message.contains('\u{1b}'), "{message}");
+        assert!(message.len() < 2048, "{message}");
+    }
+
     /// A peer that answers the hello with a DIFFERENT protocol version is a
     /// POSITIVE presence observation, not a probe failure: only a live
     /// supervisor sends a hello at all, and the skew payload names its
