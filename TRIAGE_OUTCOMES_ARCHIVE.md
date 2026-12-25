@@ -75584,3 +75584,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `nssnwmxtwwvu`, bookmark
   `plan/voice-stops-and-sends/05-microphone-close`,
   [#6481](https://github.com/scode/farhelm/pull/6481/changes).
+
+## trailing-voice-host-text-drops-bidi-isolation.md
+
+- Outcome: `fix code`
+- Assessment: Your microphone has a name in Hebrew or Arabic, or an error message contains such text. In the microphone
+  button's hover text and in the message that changing the microphone failed, that name can swap the order of Farhelm's
+  own words around it, which makes the line hard to read. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
+  not reproduced. voice/controller.rs `open` and voice/overlay.rs `devices` turn a device name into a plain string with
+  accessible_name(), which leaves out the direction isolates. overlay.rs Picker::render joins it as "Microphone:
+  {label}" for the hover help, and picker_error joins "{action} {reason}" for the notice, which main_view.rs:628 draws
+  as plain text. The names are still escaped, so hidden characters cannot spoof anything. The button's own text, the
+  menu rows and the Settings list draw the name alone, which is not a visible problem. Not verified: How such a name is
+  really drawn was not checked. Bucket: `other`. other is right: characters are escaped, so there is no spoofing. What
+  settles it: R-N9C6S (components/CONTRACT.md): "Host text is never concatenated with the app's words in any other way
+  than a host sentence." R-95RYK: "Hover help may name a host value ... only as a host sentence". R-WJQ5D: "Treat device
+  names as external text when displaying them".
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Keep device names as host text and build the hover help and the failure notice as host sentences.
+  About 90 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
+  `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
+  maintainer.
+- Execution: Fixed as decided. Change `luqvtszvpnyx`, bookmark
+  `plan/voice-stops-and-sends/06-host-text`,
+  [#6482](https://github.com/scode/farhelm/pull/6482/changes).

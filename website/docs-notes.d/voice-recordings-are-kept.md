@@ -12,3 +12,7 @@ of an attachment error or a path to copy (R-MC1DX, R-D30DP).
 
 Switching away right after Send doesn't stop the upload, but the prompt isn't typed until the user comes back and
 presses Send again (R-D30DP, R-27FD6).
+
+The page also doesn't say that nothing is typed at an agent whose session reads as ended (R-D30DP), that a `/clear` after
+Send leaves a chat prompt in the message box (R-27FD6), or that a microphone that hasn't closed ten seconds after Send
+keeps the recording instead of sending it (R-MC1DX).

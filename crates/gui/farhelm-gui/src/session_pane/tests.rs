@@ -2184,6 +2184,8 @@ mod voice {
     #[derive(Default)]
     struct Mic {
         starts: RefCell<Vec<Start>>,
+        /// What macOS calls the one device, or "USB".
+        name: Cell<Option<&'static str>>,
     }
 
     struct Start {
@@ -2204,7 +2206,7 @@ mod voice {
         fn devices(&self) -> Result<Vec<InputDevice>, String> {
             Ok(vec![InputDevice {
                 uid: "usb".into(),
-                name: "USB".into(),
+                name: self.name.get().unwrap_or("USB").into(),
             }])
         }
         fn start(
@@ -2392,7 +2394,7 @@ mod voice {
         assert!(fleet.cx.update(|_, cx| {
             crate::notices::posted(cx)
                 .iter()
-                .any(|notice| matches!(notice, crate::notices::Notice::VoiceInputFailed(_)))
+                .any(|notice| matches!(notice, Notice::MicrophoneNotChanged(..)))
         }));
         assert!(!mic.starts.borrow()[0].stopped.get());
         click(fleet.cx, "voice-cancel");
@@ -2818,6 +2820,40 @@ mod voice {
             controller::status(cx).unwrap().phase,
             controller::Phase::Opening
         )));
+    }
+
+    /// Host text meets Farhelm's own words only in a host sentence (R-N9C6S,
+    /// R-95RYK), which isolates its direction wherever it stands in the line.
+    /// Screen readers get the same words without the marks.
+    #[gpui::test]
+    fn voice_hebrew_names_and_refusals_are_isolated(cx: &mut TestAppContext) {
+        use crate::session_list::tests::{acknowledge_commands, texts_within};
+        let (mut fleet, mic, _transfers) = live(cx);
+        let (name, reason) = ("מיקרופון", "אין הרשאה");
+        mic.name.set(Some(name));
+        acknowledge_commands(&mut fleet.helm);
+        switch_with_audio(&mut fleet, &mic);
+        let isolated = |cx: &mut VisualTestContext, id: &str, value| {
+            let texts = texts_within(&frame(cx), id);
+            let apart = |text| crate::host_text::tests::paints_isolated(text, value);
+            assert!(texts.iter().any(|line| apart(&line.text)));
+        };
+        let help = hover_help(fleet.cx, "voice-input").unwrap();
+        assert_eq!(help, format!("Microphone: {name}"));
+        assert_eq!(test_support::label(fleet.cx, "voice-input"), Some(help));
+        isolated(fleet.cx, "voice-mic", name);
+
+        click(fleet.cx, "voice-input");
+        click(fleet.cx, "voice-device-usb");
+        settle(fleet.cx);
+        let (id, _) = test_support::one_command(&mut fleet.helm, Method::Put, "/api/preferences");
+        fleet.helm.reply(id, 400, Some(serde_json::json!(reason)));
+        settle(fleet.cx);
+        let text = format!("Couldn’t change the microphone. {reason}").into();
+        assert!(frame(fleet.cx).iter().any(|node| {
+            node.role == Some(gpui::Role::Label) && node.value.as_ref() == Some(&text)
+        }));
+        isolated(fleet.cx, "window-notice-banners", reason);
     }
 
     /// A stalled switch must let the host sleep without costing the user what

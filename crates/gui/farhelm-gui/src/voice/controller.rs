@@ -26,7 +26,7 @@ use super::recordings::{self, RecordingId, Subject};
 use super::{Level, MAX_SAMPLES, Recording, VoiceEvent, recorder};
 use crate::direct_agent::DirectAgentView;
 use crate::focus::Mark;
-use crate::host_text::HostText;
+use crate::host_text::{HostSentence, HostText, Line};
 use crate::notices::{self, Notice};
 use crate::session_pane::SessionPane;
 use crate::terminal::attached::AttachedTerminal;
@@ -266,9 +266,10 @@ pub(crate) struct Status {
     /// Remember the gesture across microphone switches and preference changes.
     lone_modifier: bool,
     pub uid: Option<String>,
-    /// Empty until we try to open an input. A refusal before then says
-    /// nothing about whether the user's microphone is available.
-    pub label: String,
+    /// `None` until we try to open an input. A refusal before then says
+    /// nothing about whether the user's microphone is available. A device's
+    /// name stays host text until it is drawn (R-7KPFS, R-N9C6S).
+    pub label: Option<Line>,
     /// Gives a replacement stream its own meter even if Opening lasted less than a frame.
     pub stream: u64,
     pub phase: Phase,
@@ -291,14 +292,14 @@ impl Status {
     }
 
     /// The pill of a recording that goes on from its bar. No key is held, and
-    /// the label stays empty until an input is looked up.
+    /// there is no label until an input is looked up.
     fn for_kept(target: EntityId, uid: Option<String>) -> Self {
         Self {
             target,
             toggle: true,
             lone_modifier: false,
             uid,
-            label: String::new(),
+            label: None,
             stream: 0,
             phase: Phase::Opening,
         }
@@ -443,7 +444,7 @@ pub(crate) fn show_listening(target: EntityId, held: bool, cx: &mut App) {
         toggle: !held,
         lone_modifier: true,
         uid: None,
-        label: "Studio USB Microphone with a long device name".into(),
+        label: Some("Studio USB Microphone with a long device name".into()),
         stream: 1,
         phase: Phase::Listening {
             since: ticker::wall_now(cx),
@@ -516,7 +517,7 @@ fn press_shortcut(lone_modifier: bool, window: &mut Window, cx: &mut App) -> boo
     let status = Status {
         target: surface.id(),
         stream: 0,
-        label: String::new(),
+        label: None,
         toggle: false,
         lone_modifier,
         phase: Phase::Opening,
@@ -1175,21 +1176,20 @@ impl Controller {
         let level = Level::default();
         let remaining = MAX_SAMPLES.saturating_sub(capture.recorded(cx));
         let status = &mut capture.status;
-        status.label = "Unavailable".into();
+        status.label = Some("Unavailable".into());
         let start = || {
             let backend = recorder(cx).ok_or("Voice dictation is unavailable.")?;
             let devices = backend.devices()?;
-            status.label = if let Some(uid) = &status.uid {
+            status.label = Some(if let Some(uid) = &status.uid {
                 let device = devices.into_iter().find(|d| &d.uid == uid).ok_or(
                     "Microphone disconnected. Choose another microphone or System Default.",
                 )?;
-                crate::host_text::HostSentence::new("voice-mic")
-                    .host(&crate::host_text::HostText::from_host(device.name))
-                    .accessible_name()
-                    .to_string()
+                HostSentence::new("voice-mic")
+                    .host(&HostText::from_host(device.name))
+                    .into()
             } else {
                 "System Default".into()
-            };
+            });
             backend.start(status.uid.clone(), remaining, level.clone(), tx)
         };
         let handle = match start() {
