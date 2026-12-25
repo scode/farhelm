@@ -1534,6 +1534,34 @@ impl Harness<'_> {
         lines.into_iter().next()
     }
 
+    /// The accessible name of the card's reason line, `None` when no line is drawn. Checks that the line and its name
+    /// come and go together. The painted words are looked for in the whole frame, because the frame files them under an
+    /// element inside the named one.
+    fn reason_line(&mut self) -> Option<String> {
+        let nodes = test_support::frame(self.cx);
+        let name = nodes
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(RECONNECT_REASON_ID))
+            .and_then(|node| node.label.as_ref().map(ToString::to_string));
+        let painted = crate::session_list::tests::painted(&nodes);
+        assert_eq!(
+            painted
+                .iter()
+                .any(|text| text.contains("Last attempt failed: ")),
+            name.is_some(),
+            "the line and its name go together: {painted:?}"
+        );
+        name
+    }
+
+    /// Open the next attempt's socket and refuse the attach on it with `why`, as the helm does for a host that is not
+    /// connected or a host that has no such session.
+    fn refuse_attach(&mut self, why: &str) {
+        self.fake().attach();
+        self.fake().detach(Some(DetachCode::Other), why);
+        settle(self.cx);
+    }
+
     /// The stream's attempt number the owner holds for its card, which the probing lines do not show.
     fn shown_attempt(&mut self) -> Option<u32> {
         self.read(|owner, _| owner.reconnect_status())
@@ -1622,6 +1650,72 @@ fn a_dropped_stream_shows_the_reconnect_card_over_the_kept_screen(cx: &mut TestA
         h.hover_help(RECONNECT_NOW_ID).as_deref(),
         Some("Try reconnecting right away")
     );
+}
+
+/// The card says why the last attempt was refused, in the refuser's words, and stops saying it once another attempt has
+/// ended or attached (R-48MNQ).
+///
+/// Why: a host that is off refuses every attach with an explanation, and the card used to promise a reconnect without
+/// it. The words can be a host's, so an invisible or direction-changing character in them must show, on screen and to a
+/// screen reader (R-07RYQ). A reason left standing after a later attempt could be untrue.
+///
+/// Specified: a dropped link shows the card without a reason line. An attach the helm then refuses, because the host is
+/// not connected, adds one with the helm's words, and no red band. A refusal whose text holds a right-to-left override
+/// shows it spelled out, in the drawn line and in its accessible name. An attempt that cannot reach the helm takes the
+/// line away and the retries go on. A refusal followed by an attempt that attaches takes it away as soon as that
+/// attachment begins, while the card still covers its replay.
+#[gpui::test]
+fn the_reconnect_card_gives_the_last_refusals_reason(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_showing("screen");
+    h.fake().drop_link();
+    settle(h.cx);
+    assert!(h.card_drawn(), "the premise: the card shows");
+    assert_eq!(h.reason_line(), None, "a lost link has no reason");
+
+    h.refuse_attach("host is disconnected");
+    assert_eq!(
+        h.reason_line().as_deref(),
+        Some("Last attempt failed: host is disconnected")
+    );
+    assert!(!h.banner_drawn(), "no red band while it retries");
+    assert_eq!(
+        h.phase_line().as_deref(),
+        Some("Reconnecting in 1s (attempt 2 of 6)…")
+    );
+
+    h.refuse_attach("no session\u{202e}");
+    assert_eq!(
+        h.reason_line().as_deref(),
+        Some("Last attempt failed: no session<U+202E>")
+    );
+    let painted = h.painted();
+    assert!(
+        painted.iter().any(|text| text.contains("<U+202E>"))
+            && !painted.iter().any(|text| text.contains('\u{202e}')),
+        "the override is drawn spelled out: {painted:?}"
+    );
+
+    h.fake().drop_link();
+    settle(h.cx);
+    assert_eq!(
+        h.reason_line(),
+        None,
+        "the next attempt's result is unknown"
+    );
+    assert_eq!(
+        h.phase_line().as_deref(),
+        Some("Reconnecting in 4s (attempt 4 of 6)…")
+    );
+
+    h.refuse_attach("host is disconnected");
+    assert!(h.reason_line().is_some(), "the premise: a reason shows");
+    let asked = h.fake().attach();
+    let replay = screen(asked.cols, asked.rows, "back", serde_json::Value::Null);
+    h.fake().output(replay[0].clone());
+    settle(h.cx);
+    assert!(h.card_drawn(), "the premise: the replay is still coming");
+    assert_eq!(h.reason_line(), None, "this attempt was not refused");
 }
 
 /// Reconnect now exists so a user who knows their network is back need not sit out a backoff they can see on screen

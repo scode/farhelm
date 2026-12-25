@@ -8351,32 +8351,6 @@
   limit in the rule and suggest `Host` or `Match originalhost`. No code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
-## reconnect-card-hides-host-refusal-reason.md
-
-- Outcome: `fix code`
-- Assessment: You open a session whose terminal the machine's Farhelm service can no longer read. The machine answers
-  with the reason, and may say that only restarting the service will help, but the app shows only that it will reconnect
-  once the connection is back. Reconnect now changes nothing, and you look for a network problem that isn't there.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. host_attach_refusal gives two texts, the
-  lasting one ending 'will not be until the supervisor restarts'
-  (crates/farhelm-supervisor/src/service/handlers.rs:1727-1743). The helm copies it into the detach reason and sets
-  tab_unavailable only for a shell tab (crates/farhelm-helm/src/terminal.rs:347-365). The client logs it at debug and
-  drops it (crates/farhelm-helm-client/src/terminal.rs, the second Detached arm in serve). The card's words are fixed
-  (crates/gui/farhelm-gui/src/terminal/chrome.rs:54, reconnect_line at 214). R-NVPBC requires the retries, and R-48MNQ
-  fixes the title but does not say the reason may be withheld. Directly integrated agents lose their reason the same
-  way. Not verified: How often a real installation reaches a lasting reason, and whether another notice in the window
-  names the cause. Bucket: `other`. other fits: rare, nothing lost, and the retries are right.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
-  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
-  versus extreme complexity tradeoff."
-- Completion criteria: Carry the last refusal's text in the reconnect status and show it as an extra line on the card,
-  keeping the retries. The text already reaches the app, so no protocol change is needed. About 120 lines, tests
-  included.
-- Execution: planned in `plans/queue/hosts-reconnect-with-reasons.md`
-
 ## upload-starves-session-attach-on-slow-uplink.md
 
 - Outcome: `fix code`

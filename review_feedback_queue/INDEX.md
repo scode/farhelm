@@ -2827,9 +2827,10 @@ consequences.
   `TailscaleSshAccess::options` passes `-o HostName=` with the Tailscale IP (`ssh/tailscale.rs:153`), so `Match host`
   blocks and `%h` in the user's SSH config no longer see the host's name and their login, key or port is ignored.
 
-- [`reconnect-card-hides-host-refusal-reason.md`](reconnect-card-hides-host-refusal-reason.md) — The client logs an
-  `other` detach reason only at debug (`farhelm-helm-client/src/terminal.rs:880`), so a terminal that stays unreadable
-  until the host's service restarts shows an endless reconnect card that blames the network.
+- [`reconnect-card-hides-host-refusal-reason.md`](reconnect-card-hides-host-refusal-reason.md) — The reconnect card's
+  words (`farhelm-gui/src/terminal/chrome.rs`) promise an automatic reconnect even when the host's refusal is lasting,
+  and name no way out. A detach that ends a live attachment, such as one that warns of lost input, still shows no
+  reason.
 
 - [`upload-starves-session-attach-on-slow-uplink.md`](upload-starves-session-attach-on-slow-uplink.md) — An attach waits
   behind up to a few MiB of upload data on the host's one connection, and the client gives up on a terminal after 5 s

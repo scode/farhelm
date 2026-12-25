@@ -42,7 +42,8 @@ filters in the session-list part, and the terminal's own behavior in the termina
 - R-58N4A: When the host returns, retained terminals retry promptly and automatically; a rebooted session still shows
   its interrupted card.
 - R-48MNQ: A dropped terminal stream between window and helm shows the same card with
-  `Session unavailable — reconnecting` and Reconnect now, not a red banner (exceptions in detail).
+  `Session unavailable — reconnecting`, the reason if the last attempt was refused with one, and Reconnect now, not a
+  red banner (exceptions in detail).
 
 **The empty pane**
 
@@ -238,14 +239,18 @@ test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_host_back_w
 ### R-48MNQ: A dropped window-helm stream
 
 A dropped terminal stream between the window and the helm uses the same card with `Session unavailable — reconnecting`
-and a neutral `Reconnect now` button. Recoverable drops show no red detach banner.
+and a neutral `Reconnect now` button. Recoverable drops show no red detach banner. When the last attempt was refused
+with a reason, whether the host or the helm gave it, the card also shows that reason while the retries go on. The next
+attempt's result replaces or removes it.
 
 Exceptions: the recovery card (R-ZW3YM) takes over in the main tab's place when a reachable host reports no agent
 terminal; stall decisions keep their explicit banners; and a window displaced from the seat says so in place of
 everything else (the helm-connection part's one GUI at a time).
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_refused_delete_shows_the_notices_it_held,
-test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::detached_and_refused_offer_reconnect, review
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::detached_and_refused_offer_reconnect,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_reconnect_card_gives_the_last_refusals_reason,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_reconnect_card_gives_the_last_refusals_reason, review
 
 ### R-H0KM3: Welcome to Farhelm
 

@@ -3,12 +3,17 @@ summary = "The desktop app's connection to its helm: UI channel client (heartbea
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-helm","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
 implements = ["helm-connection","terminal-core","attachments","file-links","direct-agents"]
-implements_rules = ["R-GTD84","R-D49ES","R-CC2S1","R-2CQ24","R-5YFKT","R-2P4J5","R-AM9XZ","R-RSRBF"]
+implements_rules = ["R-GTD84","R-D49ES","R-CC2S1","R-2CQ24","R-5YFKT","R-2P4J5","R-AM9XZ","R-RSRBF","R-48MNQ"]
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
 reason = "14 rule summaries come to 2.7 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "The reconnect card's reason for a refused attempt came with the tests that check it, which takes the file just over 15 KB. It belongs to the rule on what the card is told."
 +++
 
 # The helm client
@@ -56,7 +61,7 @@ side of the UI channel is the helm's.
   UI channel keeps its own 1-8 s doubling; an attach whose first message does not come in time is a failed attempt
   (exceptions in detail).
 - R-GRV1B: The reconnect card is told each wait and attempt: attempt number, the six retries it counts against, the
-  phase (retrying or probing) and the next delay.
+  phase (retrying or probing), the next delay, and the reason if the last attempt was refused with one.
 - R-MSPRF: A 5xx answer to a terminal or direct-agent attach's upgrade is retried on the ladder; any other refusal stops
   and waits for the user.
 - R-NVPBC: The desktop app reattaches after a `replaced`, `taken_over` or `other` detach (a `tab_unavailable` one waits
@@ -200,9 +205,11 @@ test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::an_attach_th
 
 Beyond R-X2Z4P (the recovery phase is visible in the terminal with an immediate retry): the stream reports each wait and
 each attempt to the terminal's or direct agent's reconnect card as it goes, with the attempt number, the six retries it
-counts against, the phase (retrying or probing) and the next attempt's delay.
+counts against, the phase (retrying or probing), the next attempt's delay, and the reason if the last attempt was
+refused with one. Every ended attempt replaces the reason, with nothing when it had none.
 
 enforced_by:
+test:crates/farhelm-helm-client/src/terminal/tests.rs::a_refused_attach_gives_its_reason_until_the_next_attempt_ends,
 test:crates/farhelm-helm-client/src/terminal/tests/ladder.rs::an_unreachable_terminal_climbs_the_ladder_then_probes_every_30_s,
 test:crates/farhelm-helm-client/src/fake/terminal.rs::the_fake_shows_each_wait_and_attempt_on_the_ladder,
 test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::an_unreachable_direct_agent_climbs_the_terminal_ladder

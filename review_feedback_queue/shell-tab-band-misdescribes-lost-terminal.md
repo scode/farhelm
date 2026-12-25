@@ -30,8 +30,7 @@ for it on a remote host).
 How often a saved screen or protocol from a newer Farhelm occurs is not established. At this commit only one
 saved-screen format exists, so that case waits for the next one.
 
-The words will soon reach more people. The plan `hosts-reconnect-with-reasons` shows this same text on the reconnect
-card of a session's main terminal, from `reconnect-card-hides-host-refusal-reason.md`. It does not change the text.
+The words reach more people than that: the reconnect card of a session's main terminal shows this same text (R-48MNQ).
 
 Other failures use the same vocabulary, for example "starting the session's terminal host: the terminal host did not
 start" for a launch or Restart on a strained machine (`crates/farhelm-supervisor/src/hosts/spawn.rs`,

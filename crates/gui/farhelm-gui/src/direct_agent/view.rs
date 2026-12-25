@@ -446,7 +446,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use farhelm_helm_client::terminal::{
     Attachment, AttachmentLease, DirectAgentAttach, DirectAgentEvent, DirectAgentEvents,
-    DirectAgentHandle, ReconnectStatus, StreamEvent, StreamState,
+    DirectAgentHandle, StreamEvent, StreamState,
 };
 use farhelm_input_mapping::Platform;
 use farhelm_proto::FailedRun;
@@ -2194,8 +2194,8 @@ pub struct DirectAgentView {
     /// Forgets the fault count once a restart has stayed live for [`chrome::FAULTS_FORGOTTEN_AFTER`].
     forget_faults: Option<ticker::Deadline>,
     stream: StreamState,
-    /// The stream's report while it comes back by itself (the reconnect card's phase line).
-    recovery: Option<ReconnectStatus>,
+    /// The stream's report while it comes back by itself (the reconnect card's phase and reason lines).
+    recovery: Option<chrome::Recovery>,
     /// The owner's hold covered the card as this recovery began (the terminal's rule: a Restart's own reattach).
     recovery_held: bool,
     /// The stream error once protocol faults ran past the restarts' bound.
@@ -3794,12 +3794,17 @@ impl DirectAgentView {
             self.answering = None;
         }
         match &state {
-            StreamState::Reconnecting(status) => {
+            StreamState::Reconnecting { status, reason } => {
                 let reattach_dropped =
                     self.recovery.is_some() && matches!(self.stream, StreamState::Attached(_));
-                self.recovering(*status, reattach_dropped, cx);
+                let recovery = chrome::Recovery::reported(*status, reason.as_deref());
+                self.recovering(recovery, reattach_dropped, cx);
             }
-            StreamState::Attached(_) => {}
+            StreamState::Attached(_) => {
+                if let Some(recovery) = &mut self.recovery {
+                    recovery.reason = None;
+                }
+            }
             StreamState::Attaching if self.recovery.is_some() => {}
             StreamState::Attaching
             | StreamState::Detached { .. }
@@ -3812,16 +3817,16 @@ impl DirectAgentView {
         self.stream = state;
     }
 
-    /// The surface is coming back by itself, and `status` is where its recovery stands (the terminal's `recovering`).
-    fn recovering(&mut self, status: ReconnectStatus, failed: bool, cx: &mut Context<Self>) {
+    /// The surface is coming back by itself, and `recovery` is where that stands (the terminal's `recovering`).
+    fn recovering(&mut self, recovery: chrome::Recovery, failed: bool, cx: &mut Context<Self>) {
         if self.recovery.is_none() {
             self.card_scroll = ScrollHandle::new();
             self.recovery_held = self.held(cx) == Hold::ReconnectCard;
         }
-        if status.attempt > 1 || failed {
+        if recovery.status.attempt > 1 || failed {
             self.recovery_held = false;
         }
-        self.recovery = Some(status);
+        self.recovery = Some(recovery);
     }
 
     /// The catch-up broke its shape, or the helm client could not decode a message (`error` says which, in the app's
@@ -3848,7 +3853,7 @@ impl DirectAgentView {
         );
         match restart {
             Some(status) => {
-                self.recovering(status, failed, cx);
+                self.recovering(status.into(), failed, cx);
                 let view = cx.weak_entity();
                 let wait = status.next_attempt_in.unwrap_or_default();
                 self.restart = Some(ticker::after(wait, cx, move |cx| {
@@ -3867,8 +3872,8 @@ impl DirectAgentView {
     /// A restart's wait is over (or the user skipped it): open the next stream.
     fn restart_stream(&mut self, cx: &mut Context<Self>) {
         self.restart = None;
-        if let Some(status) = &mut self.recovery {
-            status.next_attempt_in = None;
+        if let Some(recovery) = &mut self.recovery {
+            recovery.status.next_attempt_in = None;
         }
         self.open(cx);
         cx.notify();
@@ -9914,12 +9919,12 @@ impl Render for DirectAgentView {
         if moves != self.dots.is_some() {
             self.dots = moves.then(|| ticker::pulse(window, cx));
         }
-        let card = self.recovery.filter(|_| card).map(|status| {
+        let card = self.recovery.clone().filter(|_| card).map(|recovery| {
             let step = self.spinner.as_ref().map_or(0, |spinner| spinner.step(cx));
             let view = cx.weak_entity();
             chrome::reconnect_card(
                 step,
-                status,
+                &recovery,
                 &self.card_scroll,
                 move |cx| {
                     let _ = view.update(cx, |view, cx| view.reconnect_now(cx));
