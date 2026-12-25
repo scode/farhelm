@@ -1459,48 +1459,6 @@
   keeps the entry one logical host. No code change.
 - Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
-## checkout-detour-drops-folder-machine-check.md
-
-- Outcome: `fix code`
-- Assessment: In New you pick a recent folder, look at Managed checkout and switch back to Folder. The same folder is
-  still filled in, but Farhelm has forgotten which machine it came from. If the host entry then comes to mean a
-  different machine, Launch starts the agent in the same-named folder there instead of refusing. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. launcher/draft.rs:1304-1318 (choose_destination) and 1346-1352
-  (choose_repository) clear folder_install when the folder was touched and keep its text. folder_installation_moved
-  (1230-1235) already ignores the tie while a checkout is chosen, so the clearing is not needed. The code comment, "A
-  folder the user took gives up its installation", and 6fc711ef6's message ("or switches to a managed checkout") show
-  that it is deliberate. a_history_folder_stays_on_its_installation (draft_tests.rs:1217) checks only the outbound
-  switch. R-AQDRR: "until the user chooses the host or folder again". Not verified: Whether pressing Folder counts as
-  choosing the folder again. R-RQJD1 only says that it "restores the prior editable path". Bucket: `high`. `other` would
-  do on likelihood, but by the bucket rules rarity does not lower it, so `high` stands.
-- Decision: One question settled 21 findings: "Should Farhelm always use what you typed or chose last, and never take it
-  away?" The maintainer chose "Fix them all" on 2026-12-24: Your last choice wins, Launch waits for or includes what you
-  see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
-- Completion criteria: Stop clearing the tie on that detour (remove the two small blocks) and add the return trip to the
-  existing test. About 25 lines, tests included.
-- Execution: planned in `plans/queue/folders-stay-with-their-machine.md`
-
-## recent-folder-click-binds-live-machine.md
-
-- Outcome: `fix code`
-- Assessment: You click a recent folder in the launcher in the very instant that the host entry changes to a different
-  machine. Farhelm records the old machine's folder as belonging to the new one. A later Launch then starts the agent in
-  the same-named folder there, without the usual refusal. Partly correct. Checked on main (`230cbcdb1`) by reading the
-  code, not reproduced. launcher/view/folder_list.rs (choose_folder) passes a bare path to take_history_folder
-  (view/history.rs:389-395), which ties it to the chosen host as it stands at the click. Search refuses in that moment
-  (view/search.rs:498-503), and so do recent setups (view/recents.rs:73-91). The keyboard is safe, because GPUI redraws
-  before handling a key when something changed (vendor/gpui/src/window.rs:7250), and I found no such redraw for mouse
-  clicks. So the binding is confirmed and the window is under one frame. R-CK99T: "The recorded installation comes from
-  the frame or keypress that offered the pick." Not verified: That a click really can land between the change arriving
-  and the next frame. The user must also not notice the changed host before pressing Launch. Bucket: `high`. `other`
-  fits better: that the click can arrive in that frame is not shown, and no harm to work is established.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: Refuse the click when the host's current history no longer lists the folder, as search does. Or
-  carry the machine with the drawn row. About 35 lines, tests included.
-- Execution: planned in `plans/queue/folders-stay-with-their-machine.md`
-
 ## pasted-line-endings-lock-prompt.md
 
 - Outcome: `fix spec+code`

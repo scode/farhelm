@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-EJQPF): the maintainer decided that a folder from a host's history stays bound to its installation when
+  the user switches to a managed checkout and back, and approved the wording. Until then the launcher dropped the tie
+  there on purpose. Source: triage outcome `checkout-detour-drops-folder-machine-check.md`, plan
+  `folders-stay-with-their-machine`.
 - 2026-12-24 (R-QTED7): the maintainer decided that Claude's `--settings` is reserved in Custom permission flags too, as
   Grok's leader flags and Codex's profile flag already were. Farhelm passes that flag itself, and a user's own beside it
   could leave one of the two unused with nothing said. Which one Claude honors was not checked; refusing is right either

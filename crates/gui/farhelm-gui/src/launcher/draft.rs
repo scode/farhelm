@@ -1308,18 +1308,17 @@ impl LaunchDraft {
     }
 
     /// The Where row's choice: a folder, or a managed checkout. Choosing Folder brings back the folder the draft held
-    /// before, untouched by the checkout; choosing Managed checkout starts with an empty repository field. Choosing the
-    /// kind already chosen changes nothing, so it never drops a chosen repository. Replace with and Restart with hold
-    /// their destination, so there it changes nothing.
+    /// before, untouched by the checkout and still bound to the installation it came from (R-EJQPF: "Switching to a
+    /// managed checkout and back does not end that"); choosing Managed checkout starts with an empty repository field.
+    /// Choosing the kind already chosen changes nothing, so it never drops a chosen repository. Replace with and Restart
+    /// with hold their destination, so there it changes nothing.
     pub fn choose_destination(&mut self, kind: DestinationKind) {
         if self.holds(Field::Destination) || kind == self.destination_kind() {
             return;
         }
-        // A folder the user took gives up its installation; an untouched default keeps it, so a retarget while it is put
-        // aside behind a managed checkout still decides it again.
-        if self.folder.is_touched() {
-            self.folder_install = None;
-        }
+        // The folder keeps the installation it came from while it is put aside behind a managed checkout
+        // ([`Self::folder_install`]): coming back to it is not choosing it again, so a retarget meanwhile still refuses
+        // a folder the user took and decides an untouched default again.
         self.checkout = match kind {
             DestinationKind::Folder => None,
             DestinationKind::Checkout => Some(Checkout::default()),
@@ -1356,9 +1355,6 @@ impl LaunchDraft {
     pub fn choose_repository(&mut self, repo: GithubRepo) {
         if self.holds(Field::Destination) {
             return;
-        }
-        if self.folder.is_touched() {
-            self.folder_install = None;
         }
         let previous = self.checkout.take();
         let chosen = previous.as_ref().map_or(0, |checkout| checkout.chosen) + 1;

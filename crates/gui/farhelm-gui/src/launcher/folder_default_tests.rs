@@ -563,10 +563,8 @@ pub(crate) fn edit_draft(cx: &mut VisualTestContext, edit: impl FnOnce(&mut Laun
     settle(cx);
 }
 
-/// A launcher on a draft like New's, on host1 in `/tmp`, where the strip offers its setups, whose history holds the two recent setups (Codex in
-/// `/tmp` first) and the saved folder `/srv/saved`. The folder starts untouched and bound to nothing, so only taking a
-/// folder from the history binds it.
-fn new_with_history(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+/// Host1's history as [`new_with_history`] answers it: two recent setups and the saved folder `/srv/saved`.
+fn history_with_saved() -> Value {
     let mut history = super::recents_view_tests::two_setups();
     history["folders"] = json!([{
         "host": 1,
@@ -576,6 +574,14 @@ fn new_with_history(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContex
         "created_at": 1,
         "creation_seq": null,
     }]);
+    history
+}
+
+/// A launcher on a draft like New's, on host1 in `/tmp`, where the strip offers its setups, whose history holds the two
+/// recent setups (Codex in `/tmp` first) and the saved folder `/srv/saved`. The folder starts untouched and bound to
+/// nothing, so only taking a folder from the history binds it.
+fn new_with_history(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let history = history_with_saved();
     let (mut helm, cx) = super::view_tests::launcher_with_hosts(
         cx,
         LaunchDraft::new(Some(1), "/tmp".into(), None),
@@ -586,21 +592,37 @@ fn new_with_history(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContex
 }
 
 /// Take a folder from host1's history one way, retarget host1's row onto another installation, and press Launch:
-/// it is refused, beside Launch and under the host, and nothing is sent. Returns the folder taken.
+/// it is refused, as [`refused_after`] checks. Returns the folder taken.
 fn refused_after_retarget(
     cx: &mut TestAppContext,
     take: impl FnOnce(&mut VisualTestContext),
 ) -> (FakeHelm, &mut VisualTestContext, String) {
+    refused_after(cx, |helm, cx| {
+        take(cx);
+        assert!(
+            draft(cx).folder_install.is_some(),
+            "the premise: the folder was bound before the retarget"
+        );
+        push_host(helm, cx, &[0], "1", true);
+        assert!(answer(helm, cx, Some(&remote_history())).is_empty());
+    })
+}
+
+/// Run `steps` on a launcher with host1's history, which take a folder from it and retarget host1's row in whatever
+/// order, then press Launch: it is refused, beside Launch and under the host, and nothing is sent. Returns the folder
+/// taken.
+fn refused_after(
+    cx: &mut TestAppContext,
+    steps: impl FnOnce(&mut FakeHelm, &mut VisualTestContext),
+) -> (FakeHelm, &mut VisualTestContext, String) {
     let (mut helm, cx) = new_with_history(cx);
-    take(cx);
+    steps(&mut helm, cx);
     let taken = draft(cx);
     assert!(
         taken.folder.is_touched() && taken.folder_install.is_some(),
         "the premise: a folder taken from the history, bound to its installation"
     );
     let folder = taken.folder.value().clone();
-    push_host(&mut helm, cx, &[0], "1", true);
-    assert!(answer(&mut helm, cx, Some(&remote_history())).is_empty());
     test_support::click(cx, "launcher-launch");
     assert_eq!(shown_refusal(cx), Some(format!("Not launched. {MOVED}")));
     assert_eq!(
@@ -663,6 +685,35 @@ fn a_recent_folder_from_the_folder_list_refuses_launch_on_a_retargeted_host(
             "the premise: the list offers the saved folder first"
         );
         test_support::click(cx, "launcher-folder-0");
+    });
+    assert_eq!(folder, "/srv/saved");
+}
+
+/// A click on a recent folder that lands after the host row started naming another installation takes the folder for the
+/// installation whose list offered the row, so Launch refuses it, even though the new installation lists the same path.
+/// Why: R-CK99T: the binding "comes from the frame or keypress that offered the pick". Binding to the row as it stands
+/// at the click would call the old machine's folder the new one's, and Launch would start in different work unasked.
+/// The click is taken from the row before the change and delivered after it, since a test cannot hold back the redraw.
+#[gpui::test]
+fn a_recent_folder_click_after_a_retarget_keeps_the_offering_installation(cx: &mut TestAppContext) {
+    let (_helm, _cx, folder) = refused_after(cx, |helm, cx| {
+        click_in_body(cx, "launcher-folder");
+        let click = read(cx, |launcher, _, cx| {
+            launcher.folder_row_click_for_tests(0, cx)
+        });
+        push_host(helm, cx, &[0], "1", true);
+        assert!(answer(helm, cx, Some(&history_with_saved())).is_empty());
+        assert_eq!(
+            name_of(cx, "launcher-folder-0").as_deref(),
+            Some("/srv/saved"),
+            "the premise: the new installation lists the same folder"
+        );
+        cx.update(|window, cx| {
+            layers::last_opened::<super::view::Launcher>(cx)
+                .expect("a launcher is open")
+                .update(cx, |launcher, cx| click(launcher, window, cx));
+        });
+        settle(cx);
     });
     assert_eq!(folder, "/srv/saved");
 }

@@ -260,15 +260,17 @@ enforced_by: review
 ### R-EJQPF: A history folder stays on its installation
 
 A folder the user took from a host's history (a recent setup, a saved folder), and New's folder from the open session or
-the history, stays bound to the installation it came from. Once that host row names another installation, a folder the
-user took is refused at Launch with "This host now connects to a different machine or Farhelm setup than the one that
-folder came from. Pick the host or folder again before launching.", said under the host too, until the user chooses the
-host or a folder again. New's folder, while untouched, is instead decided again for the new installation.
+the history, stays bound to the installation it came from. Switching to a managed checkout and back does not end that.
+Once that host row names another installation, a folder the user took is refused at Launch with "This host now connects
+to a different machine or Farhelm setup than the one that folder came from. Choose the host or folder again before
+launching.", said under the host too, until the user chooses the host or a folder again. New's folder, while untouched,
+is instead decided again for the new installation.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_recent_setups_folder_refuses_launch_on_a_retargeted_host,
 test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_saved_folder_from_search_refuses_launch_on_a_retargeted_host,
-test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_default_is_decided_again_on_a_retargeted_host
+test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_default_is_decided_again_on_a_retargeted_host,
+test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_history_folder_stays_on_its_installation
 
 ### R-YX48Z: Why folders are bound to installations
 
