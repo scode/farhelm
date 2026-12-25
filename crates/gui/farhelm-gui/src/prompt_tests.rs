@@ -30,8 +30,9 @@ use crate::host_text::{HostSentence, HostText, Line};
 use crate::layers::{self, Anchor, Dialog, LayerId, Subject};
 use crate::prompt::{self, Answer, Presentation, Question};
 use crate::test_support::{
-    Thing, advance, any_open, bounds, button, center, check, click, focused, focused_id, frame,
-    handle, is_open, keys, label, open, question, redraw, settle, show_next_frame,
+    Thing, advance, any_open, bounds, button, center, check, click, click_again, focused,
+    focused_id, frame, handle, is_open, keys, label, open, question, redraw, settle,
+    show_next_frame,
 };
 
 // ---- The prompt ------------------------------------------------------------------------------------------------------
@@ -300,6 +301,110 @@ fn a_question_takes_no_answer_until_it_is_on_screen(
         let ran = Ran::default();
         let inline = ask_inline_in(cx, &launcher, question_with_extra(&ran), &ran);
         assert_waits_for_the_screen(cx, "inline", early, &ran, |cx| {
+            cx.update(|_, cx| inline.is_open(cx))
+        });
+    }
+}
+
+/// One way to answer a question after a double-click's second click: that click's target, what then answers (a key, or
+/// `None` for a separate click on the same target), and what the answer runs (`None` for Cancel).
+type AfterDoubleClick = (&'static str, Option<&'static str>, Option<&'static str>);
+
+const AFTER_DOUBLE_CLICKS: [AfterDoubleClick; 4] = [
+    ("prompt-confirm", None, Some("confirmed alpha")),
+    ("prompt-confirm", Some("enter"), Some("confirmed alpha")),
+    ("prompt-alternative-0", None, Some("kept alpha")),
+    ("prompt-cancel", None, None),
+];
+
+/// Put the second click of a double-click on an answer of the open question and check that it answers nothing and
+/// leaves focus on Confirm, where the question started, then answer as `case` says and check that this did.
+fn assert_ignores_a_second_click(
+    cx: &mut VisualTestContext,
+    kind: &str,
+    case: AfterDoubleClick,
+    ran: &Ran,
+    is_open: impl Fn(&mut VisualTestContext) -> bool,
+) {
+    let (target, key, runs) = case;
+    show_next_frame(cx);
+    let at = center(cx, target);
+    click_again(cx, at);
+    assert!(
+        ran.borrow().is_empty(),
+        "{kind}: the second click on {target} ran {:?}",
+        ran.borrow()
+    );
+    assert!(
+        is_open(cx),
+        "{kind}: the second click on {target} left the question open"
+    );
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("prompt-confirm"),
+        "{kind}: the second click on {target} moved no focus"
+    );
+
+    match key {
+        Some(key) => keys(cx, key),
+        None => click(cx, target),
+    }
+    assert_eq!(
+        ran.borrow().first().map(String::as_str),
+        runs,
+        "{kind}: what {key:?} on {target} ran (none is a separate click)"
+    );
+    assert!(ran.borrow().len() < 2, "{kind}: at most one answer ran");
+    assert!(!is_open(cx), "{kind}: and it closed the question");
+}
+
+/// Why this matters: a question can open right where the user clicked, and people double-click out of habit. Without
+/// this guard the second click answers a question nobody has read, which could start a billed sandbox or delete one
+/// (R-45WFZ). The wait for the screen doesn't help, since the question is on screen by then. Cancel ignores such a click
+/// too, or the warning would be gone before it was read. The other half matters as much: a deliberate click or key
+/// right after it must still answer (R-6V6DF), or the question would look stuck.
+///
+/// Specified for centered, anchored and inline questions that are on screen, with an extra answer and focus starting on
+/// Confirm: a press with a click count of 2 on Confirm, the extra answer or Cancel runs nothing and leaves the question
+/// open. A separate click on the same answer then runs it once and closes the question, and so does Enter on Confirm.
+/// The ignored press leaves focus alone too. Where a click focuses what it hits (Linux), it would otherwise carry focus
+/// from Cancel to the answer under the pointer, and the user's next Enter would give that answer.
+///
+/// The inline question gets an app of its own, because its launcher harness and the row's each bootstrap one.
+#[gpui::test]
+fn the_second_click_of_a_double_click_answers_nothing(
+    cx: &mut TestAppContext,
+    launcher_cx: &mut TestAppContext,
+) {
+    let (cx, row) = open_row(cx);
+    for (kind, presentation) in row.presentations() {
+        for case in AFTER_DOUBLE_CLICKS {
+            let ran = Ran::default();
+            let (presentation, confirmed) = (presentation.clone(), ran.clone());
+            let question = question_with_extra(&ran);
+            let asked = cx.update(|window, cx| {
+                let mark = Mark::take(cx);
+                prompt::ask_for_test(
+                    presentation,
+                    question,
+                    None,
+                    &mark,
+                    move |frozen, _, _| confirmed.borrow_mut().push(format!("confirmed {frozen}")),
+                    window,
+                    cx,
+                )
+            });
+            settle(cx);
+            let layer = asked.expect("the question opened").layer;
+            assert_ignores_a_second_click(cx, kind, case, &ran, |cx| is_open(cx, layer));
+        }
+    }
+
+    let (cx, launcher) = open_launcher(launcher_cx);
+    for case in AFTER_DOUBLE_CLICKS {
+        let ran = Ran::default();
+        let inline = ask_inline_in(cx, &launcher, question_with_extra(&ran), &ran);
+        assert_ignores_a_second_click(cx, "inline", case, &ran, |cx| {
             cx.update(|_, cx| inline.is_open(cx))
         });
     }

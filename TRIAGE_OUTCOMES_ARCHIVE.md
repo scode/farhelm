@@ -61727,3 +61727,40 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   back.
 - Execution: Fixed as decided. Change `oyuzmrml`, bookmark `plan/held-keys-stay-put/04-answer-key-pause`,
   [#6129](https://github.com/scode/farhelm/pull/6129/changes).
+
+## double-click-recipe-delete-skips-second-warning.md
+
+- Outcome: `fix code`
+- Assessment: You double-click to confirm deleting a recipe. If Farhelm then asks a second question about an image that
+  would be left behind, the second click can answer it before you have read it. Confirmed. Checked on main (`230cbcdb1`)
+  by reading the code, not reproduced. settings/recipes/editor/leaving.rs:310-321 raises the second question in the same
+  place, and environment/recipes.rs:1357 decides it from local state, so it appears at once. Nothing there refuses the
+  second click of a double-click. Only a leftover image is at stake; no work is lost. Not verified: Whether both buttons
+  are drawn at the same spot; not measured. Bucket: `other`. other is right. Remove the item when that plan lands.
+- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
+  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
+  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
+- Completion criteria: The queued plan that covers double-clicks on questions removes the cause. Once it has landed,
+  confirm that it covers this question, adding at most one test. About 25 lines, tests included.
+- Execution: Fixed as decided. Change `usqlrxnz`, bookmark `plan/questions-need-a-fresh-click/01-double-click-launch`,
+  [#6120](https://github.com/scode/farhelm/pull/6120/changes).
+
+## double-click-launch-answers-its-warning.md
+
+- Outcome: `fix spec+code`
+- Assessment: You double-click Launch. A warning opens (this creates a paid sandbox, or starts an agent that acts
+  without asking) with its confirm button where Launch was, and the second click accepts it unread. Confirmed for the
+  sandbox warning, likely for the other. Plausible in normal use. The overlap is worked out from the layout, not
+  measured. Checked on main (`c755f4a1f`) by source inspection, not reproduced.
+- Decision: One question settled 21 findings: "When a click or key lands on something other than what you aimed at,
+  should Farhelm ignore it?" The maintainer chose "Ignore stray input everywhere" on 2026-12-24: Fix all 21 with a
+  handful of small shared guards: a press counts only for what it began on, the second half of a double-click never
+  answers a question, a menu closes if its items change, and a held key counts only where it was first pressed. About 12
+  small changes, roughly 1,300 lines with tests. On the council's opinion they wrote: "As a principle, it is clearly
+  correct. The only reason we would not fix something like this is if the consequences are tiny and it's a ton of
+  complexity to actually make it completely correct." Rules to change: R-45WFZ.
+- Completion criteria: The second click of a double-click never answers a question; about 65 lines, shared with the next
+  two. Covered by a test. The rule states the behavior. If this turns out to need a lot of complexity for a tiny
+  consequence, block and bring it back.
+- Execution: Fixed as decided. Change `usqlrxnz`, bookmark `plan/questions-need-a-fresh-click/01-double-click-launch`,
+  [#6120](https://github.com/scode/farhelm/pull/6120/changes).

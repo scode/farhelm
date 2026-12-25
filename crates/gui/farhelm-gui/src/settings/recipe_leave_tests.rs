@@ -22,7 +22,9 @@ use crate::host_text::tests::paints_isolated;
 use crate::hosts::tests::{connected, host, made_from};
 use crate::operations::{HelmMarker, OpKey, Work};
 use crate::session;
-use crate::test_support::{any_open, bounds, center, click, focused_id, frame, keys, settle};
+use crate::test_support::{
+    any_open, bounds, center, click, click_again, focused_id, frame, keys, settle,
+};
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
 
@@ -427,11 +429,15 @@ fn delete_asks_then_deletes_under_the_recipes_key(cx: &mut TestAppContext) {
 /// Only a second explicit answer lets the helm forget a capture whose image
 /// is absent. Cancel is the default and leaves the recipe open without
 /// resending Delete. Confirm uses the existing recipe operation key.
+///
+/// The second question takes the first one's place, so the rest of a double-click on Delete lands on "Delete anyway"
+/// before anyone can have read the warning. It answers nothing (R-45WFZ).
 #[gpui::test]
 fn an_unconfirmed_recipe_capture_requires_delete_anyway(cx: &mut TestAppContext) {
     let (mut helm, cx) = edit_rust_dev(cx);
     for confirm in [false, true] {
         click(cx, "recipe-delete");
+        let pressed = center(cx, "prompt-confirm");
         click(cx, "prompt-confirm");
         let request = one_command(&mut helm);
         assert_eq!(
@@ -453,6 +459,13 @@ fn an_unconfirmed_recipe_capture_requires_delete_anyway(cx: &mut TestAppContext)
         assert_eq!(answers, ["Cancel", "Delete anyway"]);
         assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
         assert_eq!(recipe_key(cx, "rust-dev"), (None, None));
+        assert!(
+            bounds(cx, "prompt-confirm").contains(&pressed),
+            "the premise: Delete anyway is where Delete was"
+        );
+        click_again(cx, pressed);
+        assert_eq!(sent(&mut helm), [], "the rest of a double-click");
+        assert!(question(cx).is_some(), "and the warning stays up");
         if !confirm {
             click(cx, "prompt-cancel");
             assert!(drawn(cx, "recipe-editor"));

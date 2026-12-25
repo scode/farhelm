@@ -508,7 +508,9 @@ fn the_create(sent: &[FakeCommand]) -> (&FakeCommand, Value) {
 /// the user answers. Specified: a press in New sandbox on `ready` sends nothing and asks the question in the launcher,
 /// titled "Create a sandbox for this session?", naming "Recipe ready" and "2 CPUs · 4 GB memory · 20 GB disk", with the
 /// billing terms, both idle timeouts and how to delete a sandbox left without sessions. Its answers are Cancel and
-/// "Create and launch", focus on Cancel. The pricing link opens the pricing page and leaves the question up.
+/// "Create and launch", focus on Cancel. The pricing link opens the pricing page and leaves the question up. So does the
+/// second click of a double-click on Launch, on whichever answer it lands: the question opens around where Launch was,
+/// so without R-45WFZ's guard a double-click could start a billed sandbox before anyone read what it costs.
 #[gpui::test]
 fn a_press_asks_before_creating_a_sandbox_with_cancel_focused(cx: &mut TestAppContext) {
     let (mut helm, cx) = opened(cx, &usable());
@@ -566,6 +568,25 @@ fn a_press_asks_before_creating_a_sandbox_with_cancel_focused(cx: &mut TestAppCo
         cx.debug_bounds("prompt-confirm").is_some(),
         "and leaves the question up"
     );
+    for answer in ["prompt-confirm", "prompt-cancel"] {
+        let at = test_support::center(cx, answer);
+        let focus = focused_id(cx);
+        test_support::click_again(cx, at);
+        assert_eq!(
+            environment_creates(&mut helm, cx, &usable()),
+            [],
+            "a double-click's second click on {answer} creates nothing"
+        );
+        assert!(
+            cx.debug_bounds(answer).is_some(),
+            "and leaves the question up"
+        );
+        assert_eq!(
+            focused_id(cx),
+            focus,
+            "and moves focus to no answer, so the next Enter creates nothing either"
+        );
+    }
 }
 
 /// A delayed host write still needs to disclose its effect when the user has moved on to a billed sandbox. Moving the

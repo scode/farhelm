@@ -899,6 +899,10 @@ retired: R-976QA
   during planning for `voice-dictated-prompts` (R-SMCM7). The shortcut and active dictation's Escape precede terminal or
   editor input. Escape cancellation arms the same half-second guard as closing the last menu. Ordinary typing stays live
   in toggle mode. Reconciled the guard, layer order and editor rules under R-4DGJ9.
+- 2026-12-24 (R-6V6DF): the maintainer decided that the second click of a double-click never answers a question
+  (R-45WFZ), which narrows the ordinary input after a dismissal that they had confirmed on 2026-11-10; source: triage
+  outcomes `double-click-launch-answers-its-warning.md` and `double-click-delete-session-deletes-sandbox.md`, executed
+  by the `questions-need-a-fresh-click` plan.
 
 ## Input that arrives before the screen catches up
 

@@ -377,6 +377,19 @@ pub fn click(cx: &mut VisualTestContext, selector: &'static str) {
     check(cx);
 }
 
+/// The second click of a double-click at `at`, against the presented UI, and check. A real one comes back to the same
+/// spot whatever is there by then, so this takes a point rather than a selector.
+///
+/// Its release has the click count 0 that macOS reports when the button was held for a while. Linux repeats the press's
+/// count there, so a guard that reads the release would pass on Linux and miss such a click on a Mac.
+pub(crate) fn click_again(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    show_next_frame(cx);
+    for event in counted_click_at(at, 2, 0) {
+        cx.update(|window, cx| window.dispatch_event(event, cx));
+        settle(cx);
+    }
+}
+
 /// Where the element drawn under `selector` (its `debug_selector`, or a component's id) was last drawn. Panics if
 /// nothing was, since every caller's next step would otherwise act on a point that is not the element.
 pub fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
@@ -937,6 +950,16 @@ pub(crate) fn withdraw_presented_choice<T: farhelm_helm_client::collections::Pus
 
 /// The pair of platform events for a left click. Tests can put several of these in the same frame.
 pub(crate) fn click_at(position: Point<Pixels>) -> [gpui::PlatformInput; 2] {
+    counted_click_at(position, 1, 1)
+}
+
+/// [`click_at`] with the click counts the platform reports on the press and the release: a press's 2 is the second
+/// click of a double-click.
+fn counted_click_at(
+    position: Point<Pixels>,
+    pressed: usize,
+    released: usize,
+) -> [gpui::PlatformInput; 2] {
     use gpui::{MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
 
     [
@@ -944,14 +967,14 @@ pub(crate) fn click_at(position: Point<Pixels>) -> [gpui::PlatformInput; 2] {
             position,
             button: MouseButton::Left,
             modifiers: Modifiers::none(),
-            click_count: 1,
+            click_count: pressed,
             first_mouse: false,
         }),
         PlatformInput::MouseUp(MouseUpEvent {
             position,
             button: MouseButton::Left,
             modifiers: Modifiers::none(),
-            click_count: 1,
+            click_count: released,
         }),
     ]
 }
