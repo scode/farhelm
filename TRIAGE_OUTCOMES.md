@@ -296,19 +296,6 @@
   out to need a lot of complexity for something rare that matters little, block and bring it back.
 - Execution: planned in `plans/queue/keep-typed-messages.md`
 
-## folder-trust-off-lost-on-power-loss.md
-
-- Outcome: `fix spec+code`
-- Assessment: You turn off automatic folder trust and the machine loses power moments later. After a restart it is on
-  again. Confirmed that this setting is saved less safely than its neighbors. Very unlikely. Checked on main
-  (`c755f4a1f`) by source inspection, not reproduced.
-- Decision: One question settled 17 findings: "Should Farhelm close the rare gaps that leave a secret or permission in
-  place, or destroy files and work?" The maintainer chose "Close them all" on 2026-12-24: Each gets its smallest fix.
-  Two credential gaps share one change, and so do the two checkout folder ones. About 14 changes, roughly 1,400 lines.
-  Rules to change: R-7D4YH.
-- Completion criteria: Save it the same way; about 40 lines. Covered by a test. The rule states the behavior.
-- Execution: planned in `plans/queue/trust-stays-with-its-machine.md`
-
 ## startup-sweep-deletes-attachments-after-db-restore.md
 
 - Outcome: `fix code`

@@ -23399,8 +23399,8 @@ mod tests {
     /// A power loss could bring back a withdrawn grant or send a rotated
     /// token to a host that no longer uses it. Check FULL inside each
     /// credential save, outbound tunnel edit, adoption, permission change,
-    /// tunnel consent change and host removal, and NORMAL for unrelated
-    /// preferences. SQLite cannot change
+    /// tunnel consent change, agent folder trust or hook-setup change and host
+    /// removal, and NORMAL for unrelated preferences. SQLite cannot change
     /// synchronous within a transaction, so the trigger sees the setting
     /// the commit will use even though the store restores it before returning.
     #[farhelm_testtrace::test]
@@ -23427,8 +23427,41 @@ mod tests {
                  CREATE TEMP TRIGGER observe_tunnel_trust BEFORE UPDATE ON main.preferences
                  WHEN (SELECT synchronous FROM pragma_synchronous) !=
                    CASE WHEN NEW.tunnel_consent IS OLD.tunnel_consent THEN 1 ELSE 2 END
-                 BEGIN SELECT RAISE(ABORT, 'wrong tunnel-consent sync'); END;",
+                 BEGIN SELECT RAISE(ABORT, 'wrong tunnel-consent sync'); END;
+                 CREATE TEMP TRIGGER observe_agent_consent BEFORE UPDATE OF
+                   claude_trust, codex_trust, muse_trust, pi_trust, antigravity_trust,
+                   grok_hook_setup, antigravity_hook_setup ON main.checkout_config
+                 WHEN (SELECT synchronous FROM pragma_synchronous) != 2
+                 BEGIN SELECT RAISE(ABORT, 'agent trust and hook-setup writes need FULL'); END;",
             ).unwrap();
+        }
+        for agent in [
+            farhelm_proto::LaunchHarness::Claude,
+            farhelm_proto::LaunchHarness::Codex,
+            farhelm_proto::LaunchHarness::Muse,
+            farhelm_proto::LaunchHarness::Pi,
+            farhelm_proto::LaunchHarness::Antigravity,
+        ] {
+            for trusted in [true, false] {
+                store.set_agent_trust(agent, trusted).await.unwrap();
+                let saved = store.checkout_config_snapshot(None).await.unwrap();
+                let any = saved.claude_trust
+                    || saved.codex_trust
+                    || saved.muse_trust
+                    || saved.pi_trust
+                    || saved.antigravity_trust;
+                assert_eq!(any, trusted, "{agent:?} is the only agent that can be on");
+            }
+        }
+        for agent in [
+            farhelm_proto::AgentKind::Grok,
+            farhelm_proto::AgentKind::Antigravity,
+        ] {
+            for consented in [true, false] {
+                store.set_agent_hook_setup(agent, consented).await.unwrap();
+                let saved = store.agent_hook_setup_opt_ins().await.unwrap();
+                assert_eq!(saved.grok || saved.antigravity, consented, "{agent:?}");
+            }
         }
         for selected in [Some("gh"), None] {
             let choices = selected.map(github_choice).unwrap_or_default();

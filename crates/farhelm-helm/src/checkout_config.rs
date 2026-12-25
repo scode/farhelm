@@ -1365,23 +1365,32 @@ impl HelmStore {
 
     /// Save one global opt-in without invalidating path previews. Unsupported
     /// harnesses fail before any write; accepted creates retain their snapshot.
+    ///
+    /// Committed at FULL sync, unlike [`HelmStore::set_keep_spare`] beside it:
+    /// turning trust off withdraws a permission, and a power loss must not
+    /// bring back one the app already showed as off (R-7D4YH). Turning it on
+    /// takes the same path, since one rare write costs nothing worth a branch.
     pub async fn set_agent_trust(
         &self,
         harness: LaunchHarness,
         enabled: bool,
     ) -> anyhow::Result<()> {
         let column = trust_column(harness)?;
-        let conn = self.conn();
-        tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-            conn.lock().execute(
-                &format!("UPDATE checkout_config SET {column} = ?1 WHERE singleton = 1"),
-                [enabled],
-            )?;
-            Ok(())
-        })
-        .await
-        .context("agent trust setting write task panicked")?
+        self.conn()
+            .call_full_sync_if(
+                true,
+                "agent trust setting write task panicked",
+                move |conn| {
+                    conn.execute(
+                        &format!("UPDATE checkout_config SET {column} = ?1 WHERE singleton = 1"),
+                        [enabled],
+                    )?;
+                    Ok(())
+                },
+            )
+            .await
     }
+
     /// Read everything stored for one scope in one database snapshot. No
     /// caching: every call re-reads, so a value is never served stale
     /// against a write another connection just committed.

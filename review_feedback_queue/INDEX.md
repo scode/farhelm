@@ -102,10 +102,6 @@ consequences.
   Uninstall's mount check (`provisioning/macos.rs:407`) silently skips a volume whose mount line has a second `on` or
   ` (`, so `rm -rf` deletes the files on it when it sits in Farhelm's folder (`R-KKKEH`).
 
-- [`folder-trust-off-lost-on-power-loss.md`](folder-trust-off-lost-on-power-loss.md) — `set_agent_trust`
-  (`checkout_config.rs:1361`) saves at NORMAL sync, unlike the other trust revocations, so a power loss can turn folder
-  trust back on after it was turned off (`R-7D4YH`; `R-ZVRRD` may accept it).
-
 - [`agent-stop-approval-ends-newer-run.md`](agent-stop-approval-ends-newer-run.md) — An approved agent Stop
   (`agent_requests.rs:654`) carries no run or status guard, so Allow ends an agent restarted while the card waited
   (`R-2ABHP` and `R-1K60C` may specify it; borderline `highest`/`other`).
