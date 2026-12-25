@@ -13707,10 +13707,31 @@ impl Supervisor {
             )
             .into());
         };
+        // One reading for the check and the reason below: a runtime that
+        // settles between two would leave the refusal without its reason.
+        let reading = entry.direct.as_ref().map(|direct| direct.reading());
         // An idle session can restart unasked on its own. A batch never
         // included a live, idle session, so refuse if one started while
         // this row waited, even when that agent is doing no work.
-        if bulk && !super::status::entry_info(&entry).bulk_startable() {
+        if bulk && !super::status::entry_info_with_direct(&entry, reading.as_ref()).bulk_startable()
+        {
+            // An exit whose host the runtime has yet to read counts as not
+            // ended, but nothing about the session changed. Give the refusal
+            // an unmarked Restart gives, which says what is wrong and names a
+            // folder the user has to fix (R-0GZCQ).
+            if let (Some(direct), Some(reading)) = (&entry.direct, &reading)
+                && direct_agents::direct_runtime_retrying(&reading.status)
+            {
+                return Err(RequestError::new(
+                    ErrorKind::Conflict,
+                    direct_agents::retrying_host_refusal(
+                        direct.socket(),
+                        "this session's",
+                        "this session was not restarted",
+                    ),
+                )
+                .into());
+            }
             return Err(RequestError::new(
                 ErrorKind::Conflict,
                 "The session changed while it waited. Check its status before restarting.",

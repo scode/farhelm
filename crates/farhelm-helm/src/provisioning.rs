@@ -9417,11 +9417,41 @@ if gate.exists():
             assert!(!refusal.contains(cleared), "{refusal}");
         }
         assert!(
-            refusal.contains("Stop those sessions and close their tabs"),
+            refusal.contains("Stop any session that hasn't ended and close all terminal tabs"),
             "{refusal}"
         );
         assert!(!refusal.contains("delete such sessions"), "{refusal}");
+        // "beta" is a session nobody could check yet. It may show as exited
+        // in the list, where "stop it" is no advice.
+        assert!(
+            refusal.contains("hasn't finished checking")
+                && refusal.contains("wait a moment, then choose uninstall again"),
+            "{refusal}"
+        );
         assert!(backend.operations.lock().unwrap().is_empty());
+
+        // Waiting settles neither a running session nor a host refused for
+        // good, so without an unchecked one the refusal does not suggest it.
+        let (_harness, host, _root, _backend, service) = uninstall_fixture(
+            vec![uninstall_session("alpha", SessionStatus::Running, 0), {
+                let mut refused = direct("iota", SessionStatus::Unknown, 0);
+                refused.unknown_authoritative = true;
+                refused
+            }],
+            false,
+        )
+        .await;
+        let refusal = refusal_text(service.plan_uninstall(host).await.unwrap_err());
+        assert!(
+            refusal.contains("alpha") && refusal.contains("iota"),
+            "{refusal}"
+        );
+        assert!(
+            refusal
+                .contains("Stop those sessions and close their tabs, then choose uninstall again"),
+            "{refusal}"
+        );
+        assert!(!refusal.contains("wait a moment"), "{refusal}");
 
         // With only ended sessions left, the ended failed agent among them,
         // planning succeeds.

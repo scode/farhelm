@@ -27012,34 +27012,46 @@ mod tests {
     /// Specified, for each writer: an authoritative `Unknown` replaces a
     /// cached `Exited` and is stored with its mark; a definite status later
     /// replaces it and clears the mark; a provisional `Unknown` after that
-    /// keeps the definite status, still without a mark.
+    /// keeps the definite status, still without a mark. That last one takes
+    /// its annotation from the reply, which is why the supervisor sends "stopped
+    /// by user" along with it: the exit the row keeps showing reads the same
+    /// before and after (R-ZKTPS).
     #[farhelm_testtrace::test]
     async fn an_authoritative_unknown_replaces_a_cached_exit_through_both_writers() {
         for listing in [true, false] {
             let (_dir, store) = fresh_store().await;
             let host = host_with_identity(&store, "refused@host", "refused-identity").await;
-            let row = |status: SessionStatus, unknown_authoritative: bool| SessionInfo {
-                status,
-                unknown_authoritative,
-                ..session("s1", 100)
+            let row = |status: SessionStatus, unknown_authoritative: bool, note: Option<&str>| {
+                SessionInfo {
+                    status,
+                    unknown_authoritative,
+                    annotation: note.map(str::to_string),
+                    ..session("s1", 100)
+                }
             };
+            let stopped = Some("stopped by user");
             let exited = SessionStatus::Exited { exit_code: Some(0) };
             store
                 .replace_host_sessions(
                     host,
                     "refused-identity",
-                    admitted_rows(host, vec![row(exited.clone(), false)]),
+                    admitted_rows(host, vec![row(exited.clone(), false, stopped)]),
                     false,
                 )
                 .await
                 .expect("cache the exit");
+            // The last reply's annotation differs from the cached row's, or
+            // it could not be told which of the two the row then shows.
             for (incoming, expected) in [
                 (
-                    row(SessionStatus::Unknown, true),
+                    row(SessionStatus::Unknown, true, None),
                     (SessionStatus::Unknown, true),
                 ),
-                (row(exited.clone(), false), (exited.clone(), false)),
-                (row(SessionStatus::Unknown, false), (exited.clone(), false)),
+                (row(exited.clone(), false, None), (exited.clone(), false)),
+                (
+                    row(SessionStatus::Unknown, false, stopped),
+                    (exited.clone(), false),
+                ),
             ] {
                 if listing {
                     store
@@ -27065,6 +27077,11 @@ mod tests {
                 assert_eq!(
                     (cached.status, cached.unknown_authoritative),
                     expected,
+                    "listing: {listing}, incoming: {:?}",
+                    incoming.status
+                );
+                assert_eq!(
+                    cached.annotation, incoming.annotation,
                     "listing: {listing}, incoming: {:?}",
                     incoming.status
                 );

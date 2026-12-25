@@ -2,7 +2,7 @@
 summary = "Directly integrated agents in the supervisor: the runtime that drives an agent host and speaks the agent's protocol (ACP for Antigravity (Farhelm)), status derivation, checkpoints readable forever, write-ahead delivery of what the user does, the bounded transcript, pending permission requests and question forms across reconnects, viewers served a snapshot and live events, prompts delivered by other agents; and the lifecycle side: re-adoption across supervisor restarts, Restart, Stop, Delete, protocol capture and the agent-host orphan reclaim."
 depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/agent-host"]
 implements = ["direct-agents","environments-credentials","agent-integration","agent-cli-launch","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts","destructive-consent","host-operation-waits","hosts-provisioning","session-view"]
-implements_rules = ["R-CH7N8", "R-07RYQ", "R-G9KB0", "R-1E79V", "R-0NRH2"]
+implements_rules = ["R-CH7N8", "R-07RYQ", "R-G9KB0", "R-1E79V", "R-0NRH2", "R-AM9XZ"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/direct_agent.rs"
@@ -610,10 +610,11 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 **Status**
 
 - R-N0Z5E: Status comes from the runtime (Waiting, Running, Idle, Exited, Error on setup/protocol/guard failure even
-  after exit; Unknown until adopted and while connecting or reconnecting unless an exit or failure is already recorded,
-  or while closed without permanent refusal unless a durable exit or failure is recorded, and authoritative Unknown once
-  refused for good unless Error applies (a gone host reads Exited); Stop while starting, `agent_ended`, and R-BDDCN
-  precedence in detail).
+  after exit; provisional Unknown while an open runtime cannot tell whether the agent runs, a recorded exit included,
+  unless a failure, an interruption or an exit from before a restart of the computer is recorded, or its core witnessed
+  the exit; Unknown while closed without permanent refusal unless a durable exit, interruption or failure is recorded;
+  and authoritative Unknown once refused for good unless Error applies (a gone host reads Exited); Stop while starting,
+  `agent_ended`, and R-BDDCN precedence in detail).
 - R-KS6WW: `terminal_missing` is set once nothing serves the agent's host or no runtime runs for it.
 - R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting stderr, unless the run already failed;
   stderr closing is not; while starting, up to 40 nonblank stderr lines show as checkout-preparation notices, and
@@ -719,14 +720,20 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 A running agent reads Waiting while a permission request, with or without a turn open, or a form (R-FW5K0) waits for the
 user. Otherwise it reads Running while it starts or has a turn open, and Idle at rest.
 
-The runtime's status takes the precedence terminals' does, with R-BDDCN's two direct-agent exceptions, so an ordinary
-exit keeps the stop annotation and exit code the session's record holds. A runtime still connecting or reconnecting has
-no fresh status to report, so without a previous reading or a settled outcome the session shows provisional Unknown.
-Only a runtime connected to its host can say what the agent is doing: one that is connecting, catching up, reconnecting
-or closed (without a permanent refusal) reads provisional Unknown even while it keeps the core it served before, so the
-session list changes when the connection does, while a recorded failure, a durable exit, or (while not closed) an exit
-that core witnessed still shows. A closed runtime's own core exit is unattributed per R-1PMHJ, so only a durable exit
-still shows.
+The runtime's status takes the precedence terminals' does, with R-BDDCN's three direct-agent exceptions, so an ordinary
+exit keeps the stop annotation and exit code the session's record holds. Only a runtime connected to its host can say
+what the agent is doing: one that is connecting, catching up, reconnecting or closed (without a permanent refusal) reads
+provisional Unknown even while it keeps the core it served before, so the session list changes when the connection does.
+A recorded failure or Interrupted still shows, as does, while the runtime is not closed, an exit that core witnessed. A
+closed runtime's own core exit is unattributed per R-1PMHJ, so only a durable exit still shows.
+
+A durable exit alone does not show while a runtime that is not closed cannot say that the agent ended, as after a
+supervisor restart: nobody has read that process, and an earlier refusal of it is not remembered. The session reads
+provisional Unknown and still carries the recorded stop annotation, so the session list keeps the status it last had,
+normally that exit as it was worded (R-PR742, R-ZKTPS); a list that had not yet seen the exit goes on showing the older
+status until the process is read or found gone. What reads the live listing counts the session as not ended: Uninstall
+refuses (R-K8PV2) and idle suspension waits (R-AM9XZ). A recorded Interrupted still shows, since it is recorded for a
+restart of the computer, which ended the process. So does a durable exit from before such a restart.
 
 Once a runtime refuses its host for good, including after it is later closed, it reads authoritative Unknown even over a
 previous cached reading, a witnessed exit, or a durably recorded non-Error outcome (Exited or Interrupted; R-BDDCN,
@@ -775,7 +782,9 @@ test:crates/farhelm-supervisor/src/service/status.rs::a_stop_during_a_direct_age
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_restarts_error_outlives_its_agents_exit,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_early_end_is_flagged_whatever_stderr_it_quotes,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_start_whose_input_breaks_fails_unless_the_agent_ends,
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_records_an_exited_direct_agents_exit_code
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_records_an_exited_direct_agents_exit_code,
+test:crates/farhelm-supervisor/src/service/status.rs::a_recorded_exit_waits_for_an_open_runtime_to_read_its_host,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_exited_session_in_front_of_a_hung_host_is_not_called_ended
 
 ### R-KS6WW: `terminal_missing`
 
