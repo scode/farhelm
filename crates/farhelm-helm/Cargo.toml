@@ -58,6 +58,10 @@ unicase = "2.10"
 url.workspace = true
 uuid.workspace = true
 
+# Only the macOS download mark on saved files needs it (`downloads.rs`).
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix.workspace = true
+
 [dev-dependencies]
 # Test-only, and only for tests that run the supervisor's own runtime in-process: a
 # real supervisor serving a connection (the manager and Tensorlake tunnel tests),

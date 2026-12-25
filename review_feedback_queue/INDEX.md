@@ -3307,10 +3307,6 @@ consequences.
   send `?filename=` but ignore the name the peer receives (`uploads.rs:470`), so a helm that dropped every name would
   pass.
 
-- [`saved-files-lack-macos-quarantine.md`](saved-files-lack-macos-quarantine.md) — `save_download` (`downloads.rs:376`)
-  sets no macOS quarantine attribute, so opening a file saved from a host shows no download prompt; `R-4NRBB` states
-  this as deliberate but gives no reason.
-
 - [`ssh-sign-in-collections-round-trip-untested.md`](ssh-sign-in-collections-round-trip-untested.md) — Test gap:
   `every_pushed_collection_round_trips_through_its_proto_type` (`ui_channel_tests.rs:3698`) omits `SshQuestions` and
   `SshSignInCompletions`, and no channel test pushes a sign-in completion.

@@ -10947,29 +10947,6 @@
   lines, tests included.
 - Execution: planned in `plans/queue/tests-helm-connections.md`
 
-## saved-files-lack-macos-quarantine.md
-
-- Outcome: `fix spec+code`
-- Assessment: On a Mac you save a file that an agent wrote on another machine. When you open it later from Finder, macOS
-  does not show the warning it shows for files downloaded in a browser, so a harmful file gets one check fewer.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. save_download writes and publishes the
-  file without setting any attribute (crates/farhelm-helm/src/downloads.rs, around 376-396). A search for quarantine in
-  the code, scripts and packaging finds nothing that sets one. The rule says so on purpose: R-4NRBB, 'The desktop app
-  deliberately does not set the macOS quarantine flag on files it downloads'. That choice dates from the feature itself
-  (1dc0bde65, #2034), but neither the old spec, the rule nor the commit message gives a reason. The user still has to
-  open the file, or have listed its type for automatic opening. Not verified: The effect on macOS prompts was not
-  observed; it is taken from the rule's text. Bucket: `other`. other is defensible: a missing system warning causes no
-  compromise without the user's own act. It is security-adjacent, so the maintainer should see it as a choice about
-  protection.
-- Decision: One question settled 18 findings: "Is this behavior fine, so that Farhelm's written rules should just say
-  so?" The maintainer chose "Change two in the app, accept the rest" on 2026-12-24: The unread mark survives a restart
-  (about 80 lines), and files saved on a Mac get the normal warning for downloads (about 40 lines). The other 16 are
-  written into the rules, with the reason. For this finding that means `fix spec+code`. Rules to change: R-4NRBB.
-- Completion criteria: On a Mac, set the quarantine attribute on the staged file before publishing it, and reverse the
-  sentence in R-4NRBB that says Farhelm deliberately doesn't. About 40 lines, tests included. The rule states the
-  behavior.
-- Execution: planned in `plans/queue/files-arrive-whole.md`
-
 ## ssh-sign-in-collections-round-trip-untested.md
 
 - Outcome: `fix code`
