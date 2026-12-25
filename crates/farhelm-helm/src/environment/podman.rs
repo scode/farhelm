@@ -1049,13 +1049,19 @@ impl Podman {
     /// partial list would claim that the hosts it could not ask have no
     /// leftovers ([`listing`]). The error names the host it came from.
     ///
+    /// A host is asked if its latest check found Podman working or something on
+    /// record refers to it. Every other host that can hold containers is named
+    /// in the reply, whatever its check says: its check may not have finished,
+    /// may have failed, or may have found no usable Podman, and none of these
+    /// says that it holds no leftover.
+    ///
     /// `unanswered` holds the hosts still being asked, so a caller that gives
     /// up on this future can say which ones it was waiting for.
     async fn leftovers(
         &self,
         hosts_adding: impl Future<Output = HashSet<HostId>>,
         unanswered: &Unanswered,
-    ) -> anyhow::Result<Vec<farhelm_proto::environment::ContainerLeftoverView>> {
+    ) -> anyhow::Result<farhelm_proto::environment::ContainerLeftoversView> {
         let rows = self.0.store.list_hosts().await?;
         let recipes = self.0.store.tensorlake_recipe_rows().await?;
         let mut places = std::collections::BTreeSet::new();
@@ -1102,7 +1108,17 @@ impl Podman {
         let recipes = self.0.store.tensorlake_recipe_rows().await?;
         let rows = self.0.store.list_hosts().await?;
         let hosts_adding = hosts_adding.await;
-        let mut result = Vec::new();
+        // From the same later read: a container host added while the others
+        // answered was not asked either.
+        let not_asked = rows
+            .iter()
+            .filter(|row| {
+                row.kind.can_host_environments()
+                    && !discovered.iter().any(|(place, _)| *place == row.id)
+            })
+            .map(|row| row.display_name())
+            .collect();
+        let mut containers = Vec::new();
         for (place, owned) in discovered {
             'container: for item in owned {
                 if recipes
@@ -1128,7 +1144,7 @@ impl Podman {
                 {
                     continue;
                 }
-                result.push(farhelm_proto::environment::ContainerLeftoverView {
+                containers.push(farhelm_proto::environment::ContainerLeftoverView {
                     id: item.id,
                     name: item.name,
                     place: item.place,
@@ -1137,7 +1153,10 @@ impl Podman {
                 });
             }
         }
-        Ok(result)
+        Ok(farhelm_proto::environment::ContainerLeftoversView {
+            containers,
+            not_asked,
+        })
     }
 }
 
@@ -1172,7 +1191,7 @@ impl Unanswered {
 
 /// `GET /api/container-orphans`: the containers this helm owns on its
 /// container hosts that no session or in-flight Add on this helm holds, for
-/// Settings → Containers.
+/// Settings → Containers, and the names of the container hosts it did not ask.
 ///
 /// The provider-owned Containers adapter uses the same concrete service
 /// installed in the manager registry. Injected assemblies without it answer
@@ -1202,7 +1221,8 @@ pub(crate) async fn list_leftovers(
 ///
 /// A listing that reaches the bound is dropped and answers 504 naming the
 /// hosts it was still waiting for: a read leaves nothing to finish, and a
-/// partial list would claim that those hosts have no leftovers. Every other
+/// partial list would claim that those hosts have no leftovers. Hosts that were
+/// never asked are another matter: a successful reply names them. Every other
 /// failure keeps its 502 with the failing host's name and the provider's
 /// reason, so a failed discovery stays an error rather than an empty list.
 async fn listing(
@@ -1220,7 +1240,7 @@ async fn listing(
     let unanswered = Unanswered::default();
     let read = async {
         Ok(match podman.leftovers(hosts_adding, &unanswered).await {
-            Ok(items) => axum::Json(items).into_response(),
+            Ok(listed) => axum::Json(listed).into_response(),
             Err(error) => (
                 axum::http::StatusCode::BAD_GATEWAY,
                 format!("could not list this helm's container leftovers: {error:#}"),

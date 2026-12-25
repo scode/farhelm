@@ -3340,10 +3340,6 @@ consequences.
   `lost_session_create_records_login_and_refuses_an_automatic_second_run` (`podman/tests.rs:530`) retries with `None`,
   which fails anyway, so it passes without the settle-window refusal it names.
 
-- [`leftover-containers-falsely-none-found.md`](leftover-containers-falsely-none-found.md) — After a start,
-  `Podman::leftovers` (`environment/podman.rs:1059`) silently skips container hosts without a finished check, so
-  Settings -> Containers says 'None found' until the user presses Refresh.
-
 - [`untouched-destination-save-reverts-pending-change.md`](untouched-destination-save-reverts-pending-change.md) —
   `save_field` skips an untouched alias but not an untouched destination (`hosts/settings.rs:993`), so saving the old
   address again queues behind a waiting change and reverts it.

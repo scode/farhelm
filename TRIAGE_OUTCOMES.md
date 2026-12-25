@@ -11143,27 +11143,6 @@
 - Completion criteria: Retry with a prepared image and assert the refusal's text. About 12 lines, tests included.
 - Execution: planned in `plans/queue/tests-helm-store.md`
 
-## leftover-containers-falsely-none-found.md
-
-- Outcome: `fix code`
-- Assessment: Soon after Farhelm starts, or when a container host's last check failed, the leftover list can say none
-  were found although that host was never asked. Leftovers there keep using disk while you believe there are none.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm-helm/src/environment/podman.rs:1058-1073 skips hosts whose runtime_observed is false: the cache is
-  empty after every start, and a failed check clears it. The app reads leftovers before starting the host checks
-  (crates/gui/farhelm-gui/src/settings/containers.rs about :187-205), never rereads when they finish, and draws an empty
-  reply as 'None found' (about :536). The reply is a plain list that cannot say a host was skipped. After a failed
-  check, Refresh also succeeds without that host and replaces earlier rows. Bucket: `other`. Fits the upper end of
-  `other`.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Report which hosts were not asked and show that instead of 'None found'. Alternatives: reread
-  when the checks finish, or ask hosts that have a stored record without waiting for a check. About 70 lines, tests
-  included.
-- Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
-
 ## untouched-destination-save-reverts-pending-change.md
 
 - Outcome: `fix spec+code`

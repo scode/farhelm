@@ -149,11 +149,13 @@ credentials in the environments-credentials part.
 **Settings → Containers and leftovers**
 
 - R-DNXMR: Settings → Containers shows probe status per host and a refreshable **Containers not on this helm** list with
-  confirmed Delete and retryable failure; an error reading the list names a container host that failed. When a refresh
-  drops the container whose Delete has focus (or would get it back when a dialog or Delete question closes), focus goes
-  to Refresh.
-- R-TV9YX: The leftovers list asks every container host at once; a listing waiting over 20 seconds names the hosts that
-  did not answer, and a Delete waiting that long says its host did not answer and carries on.
+  confirmed Delete and retryable failure; an error reading the list names a container host that failed. The list names
+  the container hosts it did not ask. When a refresh drops the container whose Delete has focus (or would get it back
+  when a dialog or Delete question closes), focus goes to Refresh.
+- R-TV9YX: The leftovers list asks at once every container host whose latest Podman check since Farhelm started found it
+  working, or that a container, recipe image or helper on record refers to (R-DNXMR covers the rest); a listing waiting
+  over 20 seconds names the hosts that did not answer, and a Delete waiting that long says its host did not answer and
+  carries on.
 - R-0Z07M: Deleting a container's own host answers within the same 20-second bound; failures after the reply show by
   whether the container was known sealed (in detail).
 - R-DBW0W: Podman leftover cleanup asks to delete a container only if it carries this helm's `farhelm.helm=<tag>` label
@@ -672,24 +674,32 @@ enforced_by: review
 
 **Settings → Containers** shows cached probe results per host and a refreshable **Containers not on this helm** list
 with confirmed Delete and retryable failure, following the sandbox-leftovers pattern, also for where focus goes when a
-refresh drops a container (R-F17SX). When a container host cannot be listed, the error names it; when several cannot, it
-names the first to fail (R-TV9YX covers hosts that do not answer in time). A failed Delete's reason in this list lasts
-only for the current Settings opening; Hosts keeps its own reason and Retry for a known sealed host (R-0Z07M). The
-sandbox counterpart, in Settings → Tensorlake, is in the environments-recipes part.
+refresh drops a container (R-F17SX). It says that none were found only when it asked every container host. A host is not
+asked, and so is named, if no Podman check has found it working since Farhelm started or its latest check failed, and no
+container, recipe image or helper on record refers to it. When a container host cannot be listed, the error names it;
+when several cannot, it names the first to fail (R-TV9YX covers hosts that do not answer in time). A failed Delete's
+reason in this list lasts only for the current Settings opening; Hosts keeps its own reason and Retry for a known sealed
+host (R-0Z07M). The sandbox counterpart, in Settings → Tensorlake, is in the environments-recipes part.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::containers_lists_the_pushed_container_hosts_reads_the_leftovers_once_and_checks_each_host,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_leftover_delete_asks_sends_its_place_and_id_and_shows_a_refusal,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::focus_follows_a_container_and_goes_to_refresh_when_it_is_gone,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::hosts_the_listing_did_not_ask_show_instead_of_none_found,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_host_the_listing_could_not_know_is_not_covered_by_none_found,
+test:crates/farhelm-helm/src/environment/podman/tests.rs::a_leftover_listing_names_every_container_host_it_did_not_ask,
 test:crates/farhelm-helm/src/environment/podman/tests.rs::a_failed_leftover_listing_names_the_host_that_failed
 
 ### R-TV9YX: Listing and deleting leftovers within the bound
 
-The **Containers not on this helm** list asks every container host at once. A listing that waits for more than 20
-seconds names the container hosts that did not answer in time. A Delete that waits that long says the host did not
-answer in time. Such a Delete carries on, and the list shows whether the container is gone when it is read again.
+The **Containers not on this helm** list asks at once every container host whose latest Podman check since Farhelm
+started found it working, or that a container, recipe image or helper on record refers to (R-DNXMR covers the rest). A
+listing that waits for more than 20 seconds names the container hosts that did not answer in time. A Delete that waits
+that long says the host did not answer in time. Such a Delete carries on, and the list shows whether the container is
+gone when it is read again.
 
 enforced_by:
+test:crates/farhelm-helm/src/environment/podman/tests.rs::a_leftover_listing_names_every_container_host_it_did_not_ask,
 test:crates/farhelm-helm/src/environment/podman/tests.rs::the_listing_asks_its_container_hosts_concurrently,
 test:crates/farhelm-helm/src/environment/podman/tests.rs::a_leftover_listing_answers_at_the_reply_bound_when_its_host_stalls,
 test:crates/farhelm-helm/src/environment/podman/tests.rs::a_leftover_delete_answers_at_the_reply_bound_and_its_removal_finishes_after
