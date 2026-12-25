@@ -267,14 +267,16 @@ pub(crate) fn confirmation_text(batches: &[Batch]) -> Vec<HostSentence> {
     }
     if unchecked > 0 {
         let noun = if unchecked == 1 { "entry" } else { "entries" };
+        // "Also" needs the checkouts' sentence before it.
+        let attempt = if count > 0 { "Also try" } else { "Try" };
         lines.push(
             names(
                 |totals| totals.unchecked,
                 HostSentence::new("trash-confirm-unchecked").text(format!(
-                    "Also try to delete {unchecked} unchecked {noun} on "
+                    "{attempt} to delete {unchecked} unchecked {noun} on "
                 )),
             )
-            .text("."),
+            .text("?"),
         );
         lines.push(HostSentence::new("trash-confirm-unchecked-rest").text(
             "Farhelm will delete any of these it can verify, permanently losing any uncommitted or unpushed work in \
