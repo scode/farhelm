@@ -70817,3 +70817,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   lines, tests included. The rule states the behavior.
 - Execution: Fixed as decided. Change `tqrpskmz`, bookmark `plan/status-follows-the-agent/05-silent-hook-clock`,
   [#6377](https://github.com/scode/farhelm/pull/6377/changes).
+
+## trailing-refused-host-exited-after-supervisor-restart.md
+
+- Outcome: `fix code`
+- Assessment: Farhelm has given up reading a directly integrated agent, so removing Farhelm from that machine is refused
+  in case the agent is still running. After Farhelm's background service restarts there, the session shows as exited
+  again until the agent's process has been re-checked. If that process hangs, Uninstall goes ahead in the meantime.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The refusal lives only in memory
+  (crates/farhelm-supervisor/src/direct_agent/runtime.rs:2579, 2663); a reload starts in the connecting state without
+  it. session_status in service/status.rs then falls through to the recorded exit. Uninstall's
+  require_no_running_sessions (crates/farhelm-helm/src/provisioning/service.rs:4361, filter at 4394) counts a session
+  unless its agent is known ended and it has no tabs, judged from that live list. Nothing there asks whether the agent's
+  process has been read yet. Not verified: Neither the reviewer nor I found a route to an agent that still runs behind a
+  recorded exit, and I can't rule one out. How long such a hang lasts was not measured. Bucket: `other`. `other` is
+  right as long as no route to an agent running behind a recorded exit is known; with one it would be `highest`.
+- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
+  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
+  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
+  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
+  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
+  harmless twice in November. For this finding that means `fix code`.
+- Completion criteria: Either save the refusal so that it survives a restart, or mark a session whose agent process
+  hasn't been read yet so that Uninstall waits or refuses. About 90 lines, tests included.
+- Execution: Fixed as decided. Change `mwolxqyo`, bookmark `plan/status-follows-the-agent/06-uninstall-unread-agent`,
+  [#6378](https://github.com/scode/farhelm/pull/6378/changes).

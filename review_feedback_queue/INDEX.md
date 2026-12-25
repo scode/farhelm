@@ -1922,10 +1922,6 @@ consequences.
   `host_values_over_the_length_limit_are_refused_everywhere` (`farhelm-helm/src/store.rs:23507`) searches for `xx`,
   which its path fixture never contains, so an error echoing a path would pass.
 
-- [`trailing-refused-host-exited-after-supervisor-restart.md`](trailing-refused-host-exited-after-supervisor-restart.md)
-  — The permanent refusal of an agent host is kept only in memory, so after a supervisor restart its session lists as
-  Exited again (`service/status.rs:331`) and Uninstall stops refusing for as long as the host hangs.
-
 - [`undeletable-spare-blocks-preparation.md`](undeletable-spare-blocks-preparation.md) — One spare that cannot be
   removed (over 32 folders deep, or with a mount inside) makes `sweep_namespace` (`spare_checkouts.rs:557`) fail every
   time, which ends spare preparation and cache cleanup for that repository.

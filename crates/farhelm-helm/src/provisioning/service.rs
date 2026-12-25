@@ -4649,6 +4649,12 @@ impl ProvisioningService {
 /// or has stopped using for good, is not listed ended, so a Stop leaves the
 /// session counted; for a host stopped for good, Stop's refusal names the
 /// way out, if there is one.
+///
+/// A provisional Unknown can also belong to a session the user sees as
+/// exited, since the session list keeps the last definite status
+/// (`session_cache::merged_status`). Telling them to stop it would help
+/// nobody, so the refusal then says what Farhelm is waiting for, and what
+/// ends the wait if the agent's host never answers (R-0GZCQ).
 async fn require_no_running_sessions(
     client: &crate::client::SupervisorClient,
     target: &ProvisioningTarget,
@@ -4699,10 +4705,20 @@ async fn require_no_running_sessions(
             running.len() - UNINSTALL_REFUSAL_NAMED_SESSIONS
         ));
     }
+    let advice = if running
+        .iter()
+        .any(|session| session.has_provisional_unknown_status())
+    {
+        "Farhelm hasn't finished checking whether every agent on this host has ended, even if a \
+         session shows as exited. Stop any session that hasn't ended and close all terminal tabs, \
+         wait a moment, then choose uninstall again. If this keeps happening, reboot this \
+         host first."
+    } else {
+        "Stop those sessions and close their tabs, then choose uninstall again"
+    };
     Err(refused(format!(
         "uninstall is refused while sessions on this host have not ended or still have terminal \
-         tabs open: {named}. Stop those sessions and close their tabs, then choose uninstall \
-         again"
+         tabs open: {named}. {advice}"
     )))
 }
 

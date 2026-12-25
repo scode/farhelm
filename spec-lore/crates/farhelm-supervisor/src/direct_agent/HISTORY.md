@@ -133,6 +133,14 @@ cited rule; nothing here is a current rule.
   ended. Such a session now lists as an Unknown marked authoritative, whose Delete asks first; the exit still settles
   the launch's hold wait; source: the maintainer's triage of `trailing-exited-unusable-direct-agent-delete-deadlock` and
   planning answers of 2026-12-22 for the `exited-unusable-direct-agent-unknown` plan.
+- 2026-12-24 (R-N0Z5E): a durable exit stopped showing while an open runtime cannot say that the agent ended, as after a
+  supervisor restart, which forgets an earlier refusal of the host. The session reads provisional Unknown with its stop
+  annotation until the host is read or found gone, or the computer has restarted, so the session list goes on showing
+  the exit while Uninstall waits. No route to an agent still running behind a recorded exit was found; the change closes
+  the gap in case there is one. The maintainer approved the rule's new wording the same day. The exception for an exit
+  from before a restart of the computer was added while the change was made, for the reason the approved wording gives
+  for Interrupted: the restart ended the process. Source: triage outcome
+  `trailing-refused-host-exited-after-supervisor-restart.md`, plan `status-follows-the-agent`.
 
 ## Delete
 

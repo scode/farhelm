@@ -1443,6 +1443,11 @@ pub struct SessionInfo {
     /// `ControlMsg::CreateSession::title` already relies on elsewhere in
     /// this file; `SessionInfo`'s OWN `title` above is a required
     /// `String`, not a comparable case).
+    ///
+    /// It also comes with a provisional `Unknown` that stands in for a
+    /// recorded exit nobody could confirm yet (R-N0Z5E), for the `Exited` the
+    /// helm goes on showing (R-PR742). A reader shows it only beside an
+    /// `Exited` status.
     pub annotation: Option<String>,
     /// Whether restarting THIS session can currently resume its own
     /// conversation, and why not when it cannot — see [`RestartOffer`]'s

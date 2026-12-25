@@ -5663,6 +5663,94 @@ async fn a_failed_delete_keeps_a_refused_host_s_session_unknown() {
     reopened.close();
 }
 
+/// Why: a supervisor that has just started has read nobody's host. An
+/// exited session whose old process hangs listed as Exited all the same, and
+/// an Uninstall passed over it (R-N0Z5E). The other half is the user who
+/// marked that session for a Restart: told that "the session changed", they
+/// had nothing to act on (R-0GZCQ).
+///
+/// Specified, for a session the user stopped, with a runtime as a reload
+/// starts it, in front of a socket that never answers: it lists as a
+/// provisional Unknown with its stop annotation, and a marked Restart is
+/// refused with the reason an unmarked one gives, that the host cannot be
+/// read. Once the socket is gone the session lists as Exited.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn an_exited_session_in_front_of_a_hung_host_is_not_called_ended() {
+    use crate::direct_agent::runtime::tests::{config_at, until};
+    use crate::direct_agent::runtime::{KnownRun, Link};
+    use crate::service::status::entry_info;
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .expect("supervisor");
+    let agents = crate::hosts::ensure_agents_dir(state.path()).expect("the agent socket directory");
+    let socket = crate::hosts::HostName::random()
+        .expect("a socket name")
+        .socket_in(&agents);
+    // Accepted by the kernel and never answered, as with a host that hangs.
+    let hung = std::os::unix::net::UnixListener::bind(&socket).expect("bind the hung host");
+    let runtime = DirectAgentHandle::start(config_at(socket, KnownRun::default()));
+    let stopped = LastOutcome::Exited {
+        exit_code: Some(0),
+        annotation: Some("stopped by user".to_string()),
+    };
+    let mut row = direct_row("s1", 0);
+    row.outcome = stopped.clone();
+    row.captured_conversation = Some("c-1".to_string());
+    let launch = row.launch.clone();
+    sup.store
+        .insert_session(row, None)
+        .await
+        .expect("insert the session's row");
+    let mut entry = entry_with(None, stopped);
+    entry.info.id = "s1".to_string();
+    entry.info.agent_kind = AgentKind::AntigravityAcp;
+    entry.info.launch = launch.clone();
+    entry.snapshot = crate::agent_kind::IntegrationSnapshot::of(&launch);
+    entry.direct = Some(runtime.clone());
+    let entry = Arc::new(entry);
+    sup.sessions
+        .lock()
+        .await
+        .insert("s1".to_string(), Arc::clone(&entry));
+
+    let shown = entry_info(&entry);
+    assert_eq!(shown.status, SessionStatus::Unknown);
+    assert!(shown.has_provisional_unknown_status());
+    assert_eq!(shown.annotation.as_deref(), Some("stopped by user"));
+
+    let refused = super::host_terminals::control_reply(
+        &sup,
+        ControlMsg::RestartSession {
+            req_id: 1,
+            session_id: "s1".into(),
+            bulk: true,
+            stop_if_running: false,
+            with: None,
+            named_start: None,
+            extra_instructions: None,
+            expected_launch: None,
+            setup_persistent_hooks: Default::default(),
+        },
+    )
+    .await;
+    assert!(
+        matches!(&refused, ControlMsg::Error { message, .. }
+            if message.contains("agent host cannot be read right now, so this session was not restarted")),
+        "{refused:?}"
+    );
+
+    drop(hung);
+    until(&runtime, "the host to be found gone", |status| {
+        status.link == Link::Gone
+    })
+    .await;
+    let shown = entry_info(&entry);
+    assert_eq!(shown.status, SessionStatus::Exited { exit_code: Some(0) });
+    assert_eq!(shown.annotation.as_deref(), Some("stopped by user"));
+    runtime.close();
+}
+
 /// Refuse the removal of any session's row in `state`'s database, and so
 /// fail a Delete at its last step, once it has ended the session's hosts.
 #[cfg(target_os = "linux")]

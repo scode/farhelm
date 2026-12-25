@@ -56,8 +56,11 @@
 //! outcome further down. A host that cannot be read
 //! ([`TerminalEvidence::Unattributed`]) sits beside that ladder rather than
 //! on it: nothing is inferred or recorded from it, and an unsettled outcome
-//! reads as unknown. `session_status` and `observe_entry` carry the two
-//! halves of that order and must agree.
+//! reads as unknown. So does a recorded exit of a directly integrated agent
+//! while its open runtime cannot tell whether the agent runs.
+//! `session_status` and `observe_entry` carry the two halves of that order
+//! and must agree.
+//!
 //! Keeping them in one module is what makes "a `SessionRenamed` reply
 //! describes a session exactly as `ListSessions` would" a property of the
 //! code rather than a promise maintained by hand.
@@ -269,6 +272,17 @@ pub(crate) fn direct_evidence(status: &crate::direct_agent::DirectStatus) -> Ter
 /// agent. [`entry_info_with_direct`] marks that `Unknown` authoritative, so
 /// the helm drops the `Exited` it had cached.
 ///
+/// Rule 3 has one exception, for a recorded `Exited` of a directly integrated
+/// agent whose runtime is open but can neither read the host nor say that it
+/// is gone, as right after a supervisor restart (R-N0Z5E). Such a host may
+/// be one that an earlier supervisor process refused, a refusal nothing
+/// remembers, so the record alone does not let an Uninstall pass over it. The
+/// session is a provisional `Unknown`, which the helm answers by keeping the
+/// status it had cached (R-PR742), normally that same exit. A launch proven to
+/// have no host left ([`super::core::RunCells::known_to_have_no_host`]) needs
+/// no such reading, so its exit shows: without that, a host socket whose
+/// folder cannot be used would block Uninstall even after a reboot.
+///
 /// ## Which live status (PLAN_M6_75.md item 2)
 ///
 /// Rule 2 gives terminal evidence precedence for a live reading. The runtime
@@ -281,9 +295,12 @@ pub(crate) fn direct_evidence(status: &crate::direct_agent::DirectStatus) -> Ter
 /// The annotation returned alongside the status is R-ZKTPS's user-legible
 /// qualifier ("stopped by user"), which lives with the recorded outcome
 /// and therefore survives restarts and reboots. It is returned only for a
-/// status that ends up `Exited`: a session that has since been relaunched
-/// into a live terminal must not still be labelled with how its PREVIOUS
-/// run ended.
+/// status that ends up `Exited`, or for the provisional `Unknown` that stands
+/// in for a recorded exit: the helm keeps its cached `Exited` there but takes
+/// every other field from this reply (R-PR742), so leaving the annotation out
+/// would turn "stopped by user" into a plain exit. A session that has since
+/// been relaunched into a live terminal must not still be labelled with how
+/// its PREVIOUS run ended.
 ///
 /// `direct` is one status of the entry's runtime, when it has one.
 fn session_status(
@@ -340,7 +357,23 @@ fn session_status(
         TerminalEvidence::Unattributed if !recorded.is_terminal() => {
             return (SessionStatus::Unknown, None);
         }
-        TerminalEvidence::Unattributed => None,
+        // Except an exit that an open runtime has yet to confirm. An exit its
+        // core witnessed is evidence and never gets here, and a closed
+        // runtime will not look at the host again, so there the record keeps
+        // speaking. An interruption does too: the reboot it stands for ended
+        // the process. So does an exit recorded before a reboot.
+        TerminalEvidence::Unattributed => match (&*recorded, direct) {
+            (LastOutcome::Exited { annotation, .. }, Some(status))
+                if !entry.run.known_to_have_no_host()
+                    && !matches!(
+                        status.link,
+                        crate::direct_agent::runtime::Link::Closed { .. }
+                    ) =>
+            {
+                return (SessionStatus::Unknown, annotation.clone());
+            }
+            _ => None,
+        },
     };
     match (&*recorded, live) {
         // A reload or a retry after partial teardown can reach Gone before
@@ -1899,8 +1932,8 @@ mod tests {
     /// - a durable, runtime-reported or cached launch error still lists as
     ///   that Error, without the mark and without claiming the agent ended.
     ///
-    /// A runtime still connecting, or closed without a refusal, marks
-    /// nothing, and the record's exit still shows.
+    /// A runtime that has not refused its host marks nothing; what it lists
+    /// is `a_recorded_exit_waits_for_an_open_runtime_to_read_its_host`.
     #[farhelm_testtrace::test]
     fn a_host_refused_for_good_lists_as_an_authoritative_unknown() {
         use crate::direct_agent::checkpoint::ExitV1;
@@ -2013,19 +2046,127 @@ mod tests {
                 assert!(!shown.unknown_authoritative, "an error {what} on {link:?}");
             }
         }
+    }
 
-        for link in [Link::Connecting, Link::Closed { refused: false }] {
-            let unread = entry_info(&entry(LastOutcome::Running, &link, None));
-            assert_eq!(unread.status, SessionStatus::Unknown, "{link:?}");
-            assert!(!unread.unknown_authoritative, "{link:?}");
-            let ended = entry_info(&entry(stopped.clone(), &link, None));
+    /// Why: after a supervisor restart nobody has looked at an exited direct
+    /// agent's host yet, and an earlier refusal of that host is forgotten.
+    /// The session read `Exited` all the same, so an Uninstall could remove
+    /// Farhelm from under a process nobody had checked (R-N0Z5E, R-K8PV2).
+    ///
+    /// Specified, for a session stopped by the user: while its runtime is
+    /// open and cannot tell whether the agent runs, it lists as a
+    /// provisional Unknown that still carries "stopped by user", which the
+    /// helm needs for the exit it keeps showing. It lists as Exited once the
+    /// host is found gone, when the runtime itself witnessed the exit, and
+    /// behind a closed runtime, which looks no further. An interruption shows
+    /// on every link without a witnessed exit, and an exit from before a
+    /// reboot on every link at all: the reboot ended the process, and the
+    /// advice Uninstall gives ("reboot this host") has to work. A session
+    /// last recorded as running reads Unknown until the same evidence says
+    /// that it ended.
+    #[farhelm_testtrace::test]
+    fn a_recorded_exit_waits_for_an_open_runtime_to_read_its_host() {
+        use crate::direct_agent::checkpoint::ExitV1;
+        use crate::direct_agent::driver::DriverPhase;
+        use crate::direct_agent::runtime::{CoreStatus, Link};
+        use crate::direct_agent::{DirectAgentHandle, DirectStatus};
+
+        let core = |exited: bool| {
+            Some(CoreStatus {
+                run_id: None,
+                phase: DriverPhase::Ready,
+                turn: None,
+                waiting: false,
+                exit: exited.then_some(ExitV1 {
+                    code: Some(0),
+                    signal: None,
+                }),
+                error: None,
+                last_activity_ms: 0,
+                conversation: None,
+                yolo_latched: false,
+                ended_before_opening: false,
+            })
+        };
+        let retrying = Link::Unavailable {
+            reason: "the connection was lost".into(),
+            stopped: None,
+            run_id: None,
+        };
+        let closed = Link::Closed { refused: false };
+        let exited = SessionStatus::Exited { exit_code: Some(0) };
+        for (link, core, expected, running) in [
+            (
+                Link::Connecting,
+                None,
+                SessionStatus::Unknown,
+                SessionStatus::Unknown,
+            ),
+            (
+                Link::Connected,
+                None,
+                SessionStatus::Unknown,
+                SessionStatus::Unknown,
+            ),
+            (
+                retrying.clone(),
+                None,
+                SessionStatus::Unknown,
+                SessionStatus::Unknown,
+            ),
+            (
+                retrying.clone(),
+                core(false),
+                SessionStatus::Unknown,
+                SessionStatus::Unknown,
+            ),
+            (retrying, core(true), exited.clone(), exited.clone()),
+            (Link::Connected, core(true), exited.clone(), exited.clone()),
+            (closed, None, exited.clone(), SessionStatus::Unknown),
+            (
+                Link::Gone,
+                None,
+                exited.clone(),
+                SessionStatus::Exited { exit_code: None },
+            ),
+        ] {
+            let shown_after = |rebooted: bool, recorded: LastOutcome| {
+                let mut entry = entry_with(None, recorded);
+                entry.info.agent_kind = AgentKind::AntigravityAcp;
+                entry.run.launch_boot_ended = rebooted;
+                entry.direct = Some(DirectAgentHandle::reporting(DirectStatus {
+                    link: link.clone(),
+                    core: core.clone(),
+                    refused_before: false,
+                }));
+                entry_info(&entry)
+            };
+            let shown = |recorded: LastOutcome| shown_after(false, recorded);
+            let what = format!("{link:?} with {core:?}");
+            let stop = LastOutcome::Exited {
+                exit_code: Some(0),
+                annotation: Some("stopped by user".to_string()),
+            };
+            assert_eq!(shown_after(true, stop.clone()).status, exited, "{what}");
+            let stopped = shown(stop);
+            assert_eq!(stopped.status, expected, "{what}");
             assert_eq!(
-                ended.status,
-                SessionStatus::Exited { exit_code: Some(0) },
-                "{link:?}"
+                stopped.annotation.as_deref(),
+                Some("stopped by user"),
+                "{what}"
             );
-            assert!(!ended.unknown_authoritative, "{link:?}");
-            assert_eq!(ended.annotation.as_deref(), Some("stopped by user"));
+            assert!(!stopped.unknown_authoritative, "{what}");
+            assert_eq!(stopped.agent_known_ended(), expected == exited, "{what}");
+            let unsettled = shown(LastOutcome::Running);
+            assert_eq!(unsettled.status, running, "{what}");
+            assert!(!unsettled.unknown_authoritative, "{what}");
+            if !core.as_ref().is_some_and(|core| core.exit.is_some()) {
+                assert_eq!(
+                    shown(LastOutcome::Interrupted).status,
+                    SessionStatus::Interrupted,
+                    "{what}"
+                );
+            }
         }
     }
 

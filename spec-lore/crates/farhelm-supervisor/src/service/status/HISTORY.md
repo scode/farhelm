@@ -46,3 +46,9 @@ retired: R-9Q1JR
   and above every other outcome, durable ones included; source: the maintainer's triage of
   `trailing-exited-unusable-direct-agent-delete-deadlock` and planning answers of 2026-12-22 for the
   `exited-unusable-direct-agent-unknown` plan.
+- 2026-12-24 (R-BDDCN): a recorded exit that an open runtime has yet to confirm became the third exception. Until then
+  the record spoke whenever the host could not be read, so after a supervisor restart Uninstall passed over a process
+  nobody had checked. Saving the refusal in the database was the alternative and was not taken. The maintainer approved
+  the rule's new wording the same day; the exception for an exit from before a restart of the computer was added while
+  the change was made (see R-N0Z5E's entry). Source: triage outcome
+  `trailing-refused-host-exited-after-supervisor-restart.md`, plan `status-follows-the-agent`.
