@@ -3656,22 +3656,6 @@ consequences.
   (`tensorlake_add.rs:1214`) appends 'run setup again to continue' to every failure, even when the sandbox is gone or
   the message just said to delete the host.
 
-- [`setup-rerun-confirmation-contradicts-itself.md`](setup-rerun-confirmation-contradicts-itself.md) —
-  `prepared_host_steps` (`tensorlake_add.rs:261`) ignores a recorded sandbox, so rerunning setup lists steps that may
-  create a sandbox or build a snapshot while the billing text says that it will not.
-
-- [`sandbox-ssh-wait-stops-at-first-hang.md`](sandbox-ssh-wait-stops-at-first-hang.md) — `wait_sandbox_ssh`
-  (`tensorlake_backend.rs:67`) retries for 60 s only when an attempt fails fast; one that hangs hits its 15 s limit and
-  ends the wait, failing the setup or launch (`R-40V4W`).
-
-- [`failed-setup-still-shows-setting-up.md`](failed-setup-still-shows-setting-up.md) — After a failed first setup, the
-  kept connection hold (`tensorlake_add.rs:1204`) still shows 'Unreachable, retrying' and 'Farhelm is setting up this
-  Tensorlake sandbox', and Retry reports success but does nothing.
-
-- [`dropped-connection-reported-as-copied-farhelm.md`](dropped-connection-reported-as-copied-farhelm.md) —
-  `check_copied_state` (`tensorlake_backend.rs:202`) reports a dropped SSH connection as 'already contains Farhelm
-  supervisor state', telling the user to replace an image that is fine.
-
 - [`host-flush-deadline-wakeup-untested.md`](host-flush-deadline-wakeup-untested.md) — Test gap: no test covers
   `flush_deadline` in `poll_timeout` (`terminal-host/src/host.rs:426`, `agent-host/src/host.rs:553`); the tests of that
   limit force the deadline or run in a mode that wakes every 20 ms.
@@ -4160,10 +4144,6 @@ consequences.
 - [`tensorlake-page-claims-live-updates.md`](tensorlake-page-claims-live-updates.md) — `has_live_choices`
   (`settings/frame.rs:156`) makes the Tensorlake heading promise live changes from the command line or an agent; the
   page reads its values once, and no such command was found (R-A39SS covers preferences only).
-
-- [`one-cpu-plural-in-sandbox-setup-steps.md`](one-cpu-plural-in-sandbox-setup-steps.md) — `steps`
-  (`provisioning/tensorlake_add.rs:204`) always writes "CPUs", so the setup steps of a one-CPU sandbox say "with 1 CPUs"
-  (no rule covers it).
 
 - [`app-switch-closes-launcher-search.md`](app-switch-closes-launcher-search.md) — The launcher's `search_blur`
   (`launcher/view.rs:882`) treats the window losing activation as leaving the field, so switching apps closes the search

@@ -4146,7 +4146,9 @@ mod tests {
 
         for refusal in [update, probe] {
             assert!(
-                refusal.to_string().contains("initial container setup"),
+                refusal
+                    .to_string()
+                    .contains("Setup for this container hasn't finished"),
                 "{refusal:#}"
             );
         }
@@ -6140,7 +6142,7 @@ mod tests {
         drop(sandbox_service);
         drop(tensorlake);
         let harness = harness.restart_with(|_| {}).await;
-        harness.await_state(row.id, |state| matches!(state, HostState::Unreachable { last_error, .. } if last_error.contains("supervisor state check"))).await;
+        harness.await_state(row.id, |state| matches!(state, HostState::Unreachable { last_error, .. } if last_error.contains("hasn't finished"))).await;
         let restarted = harness
             .store
             .list_hosts()

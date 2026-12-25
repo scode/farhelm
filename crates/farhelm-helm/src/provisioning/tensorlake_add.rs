@@ -52,6 +52,17 @@ pub(super) struct TensorlakeAddPlan {
     tensorlake: Tensorlake,
 }
 
+impl TensorlakeAddPlan {
+    /// Whether this is a rerun on a sandbox Farhelm has already recorded.
+    /// Setup never replaces such a sandbox, so neither the question nor the
+    /// progress may name a snapshot or a new sandbox (R-GD1VE, R-GR876).
+    fn recorded_sandbox(&self) -> bool {
+        self.recovery
+            .as_ref()
+            .is_some_and(|binding| binding.sandbox_id.is_some())
+    }
+}
+
 /// Adapt the existing operation view to provider creation without giving the
 /// provider ownership of a session task or a second progress registry.
 struct CreationProgress<'a> {
@@ -179,7 +190,10 @@ fn steps(
     let size = recipe.sandbox_size()?;
     let mut descriptions = vec![];
     let snapshot = if recorded_sandbox {
-        "Use the host's recorded sandbox (no snapshot build)".into()
+        // This says "was created" rather than "exists": nothing has asked
+        // Tensorlake, and the sandbox may have been deleted there since. The
+        // next step then finds it gone and fails.
+        "Skip snapshot build (this host's sandbox was already created)".into()
     } else if rerun {
         if ready {
             format!(
@@ -201,15 +215,16 @@ fn steps(
     descriptions.push((
         "create-sandbox",
         format!(
-            "{} sandbox {sandbox} with {} CPUs, {} GB memory and {} GB disk",
+            "{} sandbox {sandbox} with {} {}, {} GB memory and {} GB disk",
             if recorded_sandbox {
-                "Use the recorded"
+                "Use existing"
             } else if rerun {
                 "Find or create"
             } else {
                 "Create"
             },
             size.cpus,
+            if size.cpus == 1 { "CPU" } else { "CPUs" },
             size.memory_gb,
             size.disk_gb
         ),
@@ -259,6 +274,9 @@ fn steps(
 /// Describe the cold-clone path without promising an installation per host.
 /// Existing sandboxes retain the ordinary setup plan instead; recovery can
 /// select that plan once its ownership lookup establishes what already exists.
+/// The exception is a clone whose create was recorded but whose setup never
+/// finished. It keeps this path, and `recorded_sandbox` makes its steps say
+/// that the clone is used, since nothing is created from a snapshot again.
 fn prepared_host_steps(
     sandbox: &str,
     name: &str,
@@ -266,8 +284,9 @@ fn prepared_host_steps(
     built: bool,
     rerun: bool,
     preparation_needed: bool,
+    recorded_sandbox: bool,
 ) -> anyhow::Result<PlanSteps> {
-    let mut plan = steps(sandbox, name, recipe, built, rerun, false)?;
+    let mut plan = steps(sandbox, name, recipe, built, rerun, recorded_sandbox)?;
     plan.steps.retain(|step| {
         matches!(
             step.id.as_str(),
@@ -277,10 +296,11 @@ fn prepared_host_steps(
     if preparation_needed {
         plan.steps.insert(1, preparation_step());
     }
-    if let Some(create) = plan
-        .steps
-        .iter_mut()
-        .find(|step| step.id == "create-sandbox")
+    if !recorded_sandbox
+        && let Some(create) = plan
+            .steps
+            .iter_mut()
+            .find(|step| step.id == "create-sandbox")
     {
         create.name.push_str(" from the prepared snapshot");
     }
@@ -962,6 +982,7 @@ impl ProvisioningService {
                         .fresh_prepared_snapshot(&recipe_name)
                         .await?
                         .is_none(),
+                recorded_sandbox,
             )
         } else {
             steps(
@@ -1230,12 +1251,24 @@ impl ProvisioningService {
             // Initial failures keep the admission hold. Missing install
             // coordinates also gate dialing after a manager restart; only
             // the copied-state check may open that durable gate.
-            if self
-                .host_row(host)
-                .await
-                .is_ok_and(|row| row.remote_state_dir.is_some() && row.remote_farhelm.is_some())
-            {
-                self.manager.release_hold(host, true);
+            // An unreadable row says neither, so it changes nothing.
+            if let Ok(row) = self.host_row(host).await {
+                if row.remote_state_dir.is_some() && row.remote_farhelm.is_some() {
+                    self.manager.release_hold(host, true);
+                } else if let Some(binding) = row.environment_binding() {
+                    // Nothing is setting the sandbox up any more. A held
+                    // connection does not correct its own text, so say what a
+                    // restarted helm would, before the failure can be read.
+                    self.manager
+                        .hold_connection(
+                            host,
+                            HostState::Unreachable {
+                                cause: crate::manager::UnreachableCause::TransportFailure,
+                                last_error: binding.handle.initial_setup_refusal().into(),
+                            },
+                        )
+                        .await;
+                }
             }
             let message = format!("{}; run setup again to continue", error);
             self.set_step(host, index, StepStatus::Failed, Some(message.clone()))
@@ -1577,6 +1610,7 @@ impl ProvisioningService {
                 built,
                 plan.host.is_some(),
                 prepare_visible,
+                plan.recorded_sandbox(),
             )?,
         )
         .await;
@@ -1643,6 +1677,7 @@ impl ProvisioningService {
                                 true,
                                 plan.host.is_some(),
                                 true,
+                                plan.recorded_sandbox(),
                             )?,
                         )
                         .await;
