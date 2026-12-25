@@ -176,8 +176,8 @@ fn shifted(at: Point<Pixels>, dx: f32) -> Point<Pixels> {
 
 /// The header is the window's identity: the wordmark says which app this is, and the version says which build, which is
 /// the first thing a bug report needs. Specified: the header draws an image named "farhelm" and a readout named and
-/// painted as this build's version, whose hover help is what [`version_help`] says of it; for a development build that
-/// is "This is a development build of Farhelm, not a release.", and for a release "This is Farhelm <version>.".
+/// painted as this build's version, whose hover help is what [`version_help`] says of it. The words themselves are
+/// `a_window_without_an_updater_names_its_build_without_update_advice`'s.
 #[gpui::test]
 fn the_header_shows_the_wordmark_and_the_build_with_its_hover_help(cx: &mut TestAppContext) {
     let (_fake, cx) = open(cx, None);
@@ -205,11 +205,22 @@ fn the_header_shows_the_wordmark_and_the_build_with_its_hover_help(cx: &mut Test
         .update(|window, cx| layers::shown_tooltip(window, cx))
         .map(|shown| shown.text.to_string());
     assert_eq!(help, Some(version_help(BUILD_VERSION)));
-    assert_eq!(
-        version_help("0.0.0-unreleased"),
-        "This is a development build of Farhelm, not a release."
-    );
-    assert_eq!(version_help("1.4.2"), "This is Farhelm 1.4.2.");
+}
+
+/// A window without an updater has no update to promise, so its hover says only which build it is. Specified: a release,
+/// a release candidate and a dev release are each named by their version, and a development build is said to be one,
+/// since its stamp names no release.
+#[test]
+fn a_window_without_an_updater_names_its_build_without_update_advice() {
+    for release in ["1.2.3", "1.2.3-rc.1", "1.2.3-dev.1"] {
+        assert_eq!(version_help(release), format!("This is Farhelm {release}."));
+    }
+    for development in ["0.0.0-unreleased", "0.0.0-dev.1+build"] {
+        assert_eq!(
+            version_help(development),
+            "This is a development build of Farhelm, not a release."
+        );
+    }
 }
 
 /// The two wordmark files differ only in their colors, so drawing the wrong one for the ground leaves a mark that

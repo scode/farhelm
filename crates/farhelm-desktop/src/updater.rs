@@ -639,7 +639,7 @@ fn activity_readout(state: &UpdaterState) -> farhelm_gui::update_readout::Readou
             "Running Farhelm {}. Check for updates to refresh release status.",
             state.running
         ),
-        Activity::Idle => farhelm_gui::update_readout::idle_tooltip(&state.running, true),
+        Activity::Idle => farhelm_gui::update_readout::idle_tooltip(&state.running),
     };
     farhelm_gui::update_readout::Readout {
         update_ready: ready,

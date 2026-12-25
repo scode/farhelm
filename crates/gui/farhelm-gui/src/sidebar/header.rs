@@ -131,8 +131,7 @@ pub(super) fn wordmark(palette: &Palette) -> &'static str {
     }
 }
 
-/// What the version readout's hover help says about the build `version`: the old app's words for a window with no
-/// updater and no helm of another build.
+/// What the version readout's hover help says about the build `version` in a window with no updater.
 pub(super) fn version_help(version: &str) -> String {
     if is_development_build(version) {
         "This is a development build of Farhelm, not a release.".to_owned()
