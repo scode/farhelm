@@ -271,7 +271,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 
-use super::attachments::{self, Attachments, Offered, Paste, Uploaded};
+use super::attachments::{self, Attachments, Offered, Paste, Unready, Uploaded};
 use super::disclosure::{self, Hidden};
 use super::files::{ClickAction, FileDisclosureView, FileLinks, LinkRange, StatusShown};
 use super::tunnels::{self, TunnelPill, Tunnels};
@@ -1227,7 +1227,7 @@ impl AttachedTerminal {
                         }));
                 }
                 cx.notify();
-                // The attachments' not-connected refusal asked for exactly this, so it goes.
+                // What a refusal said about the terminal may no longer hold, so it goes.
                 self.attachments
                     .update(cx, |attachments, cx| attachments.live(cx));
                 // As for a state change in `output`: a reconnect that goes live in a hidden window draws nothing.
@@ -1616,7 +1616,7 @@ impl AttachedTerminal {
 
     /// The user's Paste ([`actions::Paste`], from a key or a menu): send the clipboard's text to the program as one
     /// paste, or attach the files or the image it holds. Text goes nowhere unless the terminal is live; files and an
-    /// image pasted while it is not are refused visibly ([`AttachedTerminal::pasted`]).
+    /// image are refused visibly while it can't take their paths ([`AttachedTerminal::unready`]).
     ///
     /// Which it is, is the attachments' rule ([`attachments::classify`]): files first, then images, then text, so a
     /// Finder copy on macOS, which carries the file's path as text too, attaches the file and types no path. An attached
@@ -1679,8 +1679,8 @@ impl AttachedTerminal {
     /// typed as text or handed to the attachments ([`attachments::classify`]). Text keeps the paste's stamp, so it goes
     /// nowhere if another attachment is live by now, or if none was; an attachment's path is typed into whichever is
     /// live when its upload completes. Files or an image go where a drop's do ([`AttachedTerminal::offer`]), and so
-    /// does text when `as_file` says to upload it: then, like a file, it is refused visibly by a terminal that is not
-    /// connected rather than dropped, since the user asked for an upload and would otherwise see nothing happen. (An
+    /// does text when `as_file` says to upload it: then, like a file, it is refused visibly by a terminal that can't
+    /// take a path rather than dropped, since the user asked for an upload and would otherwise see nothing happen. (An
     /// inert terminal takes no paste at all: it registers no actions, and going inert drops a read still in flight.)
     fn pasted(
         &mut self,
@@ -1709,17 +1709,34 @@ impl AttachedTerminal {
         }
     }
 
+    /// Why this terminal can't take a path now, or `None` when it can. A live stream isn't enough: the last screen of a
+    /// program that has ended stays connected (R-7BF1B), and the supervisor discards what is typed there without a word.
+    fn unready(&self, cx: &App) -> Option<Unready> {
+        if self.inert {
+            return Some(Unready::Inert);
+        }
+        if !self.is_live() {
+            return Some(Unready::Detached);
+        }
+        // A live terminal can lack a state while it shows a screen that never arrived whole. Nothing says then that its
+        // program has ended, so it takes the path as usual.
+        let ended = self
+            .committed
+            .as_ref()
+            .and_then(|view| view.read(cx).state)
+            .is_some_and(|state| state.exit.is_some());
+        ended.then_some(Unready::Ended)
+    }
+
     /// Paste and drop can upload files only when the terminal can take their paths. A new replay or the veil lifting
     /// from a live terminal clears a refusal.
     fn offer(&mut self, offered: Vec<Offered>, cx: &mut Context<Self>) {
-        let live = self.is_live() && !self.inert;
-        self.attachments.update(cx, |attachments, cx| {
-            if live {
-                attachments.attach(offered, cx);
-            } else {
-                attachments.refuse(self.inert, cx);
-            }
-        });
+        let unready = self.unready(cx);
+        self.attachments
+            .update(cx, |attachments, cx| match unready {
+                None => attachments.attach(offered, cx),
+                Some(why) => attachments.refuse(why, cx),
+            });
     }
 
     /// Only the grid itself can start a recording. A composing key belongs to the input method.
@@ -1924,8 +1941,9 @@ impl AttachedTerminal {
         Ok(group)
     }
 
-    /// Type at the current cursor (R-FSQB0). If the terminal can't take input, show a file's landed path instead. A
-    /// recording that can't be typed safely stays at its session, where a new Send uses the same path.
+    /// Type at the current cursor (R-FSQB0). If the terminal can't take input, its program ended included, show a file's
+    /// landed path instead. A recording that can't be typed safely stays at its session, where a new Send uses the same
+    /// path.
     fn attachment_uploaded(
         &mut self,
         attachments: Entity<Attachments>,
@@ -1933,7 +1951,8 @@ impl AttachedTerminal {
         cx: &mut Context<Self>,
     ) {
         let input = self.upload_input(uploaded, cx);
-        let attachment = self.attachment.filter(|_| self.is_live() && !self.inert);
+        let unready = self.unready(cx);
+        let attachment = self.attachment.filter(|_| unready.is_none());
         match (attachment, input, uploaded.recording()) {
             (Some(attachment), Ok(group), recording) => {
                 self.send_user(attachment, group, cx);
@@ -1944,7 +1963,10 @@ impl AttachedTerminal {
             (_, Err(why), Some(id)) => recordings::not_sent(id, why, cx),
             (None, _, Some(id)) => recordings::not_sent(id, Undelivered::Disconnected, cx),
             (_, _, None) => {
-                attachments.update(cx, |attachments, cx| attachments.not_typed(uploaded, cx));
+                let why = unready.map_or(attachments::LANDED_NOT_TYPED, Unready::landed);
+                attachments.update(cx, |attachments, cx| {
+                    attachments.not_typed(uploaded, why, cx)
+                });
             }
         }
     }

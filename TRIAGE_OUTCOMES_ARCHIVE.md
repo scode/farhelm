@@ -68886,3 +68886,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `psrprkrqwonq`, bookmark
   `plan/files-arrive-whole/01-attachment-messages`,
   [#6281](https://github.com/scode/farhelm/pull/6281/changes).
+
+## upload-into-ended-terminal-vanishes.md
+
+- Outcome: `fix code`
+- Assessment: The agent has ended but its last screen is still shown. You drop or paste a file there; it uploads, and
+  then nothing appears: no path and no message, so you cannot tell what became of it. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. is_live (crates/gui/farhelm-gui/src/terminal/attached.rs ~795) is
+  about the connection only; offer (1697-1706) and attachment_uploaded (1892-1905) rely on it, while the voice path and
+  alt_click also check state.exit. The supervisor discards input to an exited program without an error
+  (crates/farhelm-supervisor/src/service/grid_stream.rs:149-151, 1296-1299), so the not-typed message is never reached.
+  stage_claimed (service/uploads.rs:923) requires only an active launch. Applies to the agent's terminal; an ended
+  shell's tab goes away. Bucket: `other`. Other is defensible since the original file is untouched, but it is among the
+  stronger ones here and could be high.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Treat an ended program as unable to take input: refuse the file when it is offered, and show the
+  saved path when the program ended during the upload. About 70 lines, tests included.
+- Execution: Fixed as decided. Change `wzkvrvvpklyw`, bookmark
+  `plan/files-arrive-whole/02-ended-terminal-uploads`,
+  [#6282](https://github.com/scode/farhelm/pull/6282/changes).

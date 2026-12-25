@@ -3108,10 +3108,6 @@ consequences.
   (`terminal/attached.rs:1743`) leaves `window_focus` true, so a program in mode 1004 gets no focus-out when its tab is
   left and no focus-in on return; the existing test uses a layout the product lacks.
 
-- [`upload-into-ended-terminal-vanishes.md`](upload-into-ended-terminal-vanishes.md) — `offer` and `attachment_uploaded`
-  (`terminal/attached.rs:1697`, `:1892`) check only that the stream is live, not that the program exited, so an upload's
-  path is typed to nobody and never shown (`R-EDBS2`).
-
 - [`scrollbar-stuck-after-tab-switch.md`](scrollbar-stuck-after-tab-switch.md) — `tab_hidden`
   (`terminal/attached.rs:1743`) does not reset `pointer_over`, so a tab left by shortcut and returned to with the
   pointer elsewhere keeps its scrollbar showing; cosmetic.

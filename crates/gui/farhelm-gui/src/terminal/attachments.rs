@@ -24,8 +24,8 @@
 //!   ([`Attachments::supersede`]), never on a timer, and outlives its terminal ([`Carried`]). On a direct agent's
 //!   surface the strip is a row of its own below the transcript ([`InFlowStrip`]), so it never covers the newest rows: a
 //!   capped one that Tab reaches and the scroll keys scroll, with its newest line in view.
-//! - Files or an image offered to a terminal that is not live, or text pasted via file upload there, are refused
-//!   ([`DETACHED_TEXT`]), and the refusal goes once the terminal is live again.
+//! - Files or an image offered to a terminal that can't take a path, or text pasted via file upload there, are refused
+//!   with the reason ([`Unready`]), and the refusal goes once the terminal is live again.
 //! - A terminal that goes away with uploads running or waiting preserves each outcome ([`Attachments::hand_over`]).
 //!   The next terminal can report them while the session stays open. Leaving the session puts them in the notice
 //!   center so the user learns about the interruption even after the session is gone.
@@ -299,14 +299,52 @@ pub(crate) const DETACHED_TEXT: &str =
 /// own word rather than leaving the user to guess why the drop did nothing.
 const INERT_TEXT: &str = "This session is unavailable, so nothing was attached";
 
+/// The same for a terminal whose program has ended. Its last screen stays up and its stream stays connected (R-7BF1B),
+/// so without this the file would upload and its path be typed to nobody.
+const ENDED_TEXT: &str = "This terminal's program has ended, so nothing was attached";
+
+/// Why a terminal, or a direct agent's surface, can't take a path now. Files are refused with this reason when they are
+/// offered, and a path that arrives meanwhile is shown with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unready {
+    /// Not connected, or connected but not yet showing the program's screen.
+    Detached,
+    /// The "Session unavailable" veil covers it.
+    Inert,
+    /// Only for terminals. A direct agent's surface has its own words for an agent that ended.
+    Ended,
+}
+
+impl Unready {
+    /// The whole line that refuses an offer.
+    fn refusal(self) -> &'static str {
+        match self {
+            Self::Detached => DETACHED_TEXT,
+            Self::Inert => INERT_TEXT,
+            Self::Ended => ENDED_TEXT,
+        }
+    }
+
+    /// What [`Attachments::not_typed`] says after the path.
+    pub(crate) fn landed(self) -> &'static str {
+        match self {
+            Self::Detached | Self::Inert => LANDED_NOT_TYPED,
+            Self::Ended => LANDED_AFTER_END,
+        }
+    }
+}
+
 /// Between the name and the host path of a finished upload whose path could not be typed (the old `LANDED_TEXT`'s
 /// start). The file is published, so the line names the path.
 const LANDED_AT: &str = " uploaded to ";
 
 /// The end of that line. The old line said "terminal detached" and "copy it from here"; this one is shown for a
 /// terminal that is reconnecting or inert too, and the strip's text cannot be selected, so it says neither.
-const LANDED_NOT_TYPED: &str =
+pub(crate) const LANDED_NOT_TYPED: &str =
     " — the terminal wasn't ready for input, so the path wasn't inserted";
+
+/// The end of that line when the program ended during the upload.
+const LANDED_AFTER_END: &str = " — the terminal's program had ended, so the path wasn't inserted";
 
 /// The end of the line for an upload the terminal's going away stopped before it started (the old
 /// `INTERRUPTED_UNSENT_TEXT`'s ending): nothing reached the helm.
@@ -774,7 +812,7 @@ struct Line {
     /// Its place among all lines ever added here, which tells the lines that stood when an offer was made from those
     /// that came later ([`Attachments::supersede`]).
     number: u64,
-    /// The not-connected refusal, which goes once the terminal is live and never moves to another terminal.
+    /// The refusal of an offer ([`Unready`]), which goes once the terminal is live and never moves to another terminal.
     refusal: bool,
 }
 
@@ -964,19 +1002,18 @@ impl Attachments {
         self.lines.retain(|line| line.number >= added);
     }
 
-    /// Files, an image or text to upload were offered to a terminal or a direct agent's surface that is disconnected or
-    /// inert: say so instead. Nothing is uploaded, so an earlier line stays until something is. It can be the only
+    /// Files, an image or text to upload were offered to a terminal or a direct agent's surface that can't take a path:
+    /// say why instead. Nothing is uploaded, so an earlier line stays until something is. It can be the only
     /// record of where a file landed, and the state that refuses this offer is one that also leaves landed paths
     /// untyped. Only the previous refusal gives way, so repeated ones don't pile up.
-    pub(crate) fn refuse(&mut self, inert: bool, cx: &mut Context<Self>) {
-        let reason = if inert { INERT_TEXT } else { DETACHED_TEXT };
+    pub(crate) fn refuse(&mut self, why: Unready, cx: &mut Context<Self>) {
         self.lines.retain(|line| !line.refusal);
-        self.add(HostSentence::new(line_id()).text(reason), true);
+        self.add(HostSentence::new(line_id()).text(why.refusal()), true);
         cx.notify();
     }
 
-    /// The terminal is live again: the not-connected refusal, which asked for exactly this, goes. Every other line
-    /// stays.
+    /// The terminal is live again: a refusal goes, since what it said about the terminal may no longer hold. Every other
+    /// line stays.
     pub(crate) fn live(&mut self, cx: &mut Context<Self>) {
         let before = self.lines.len();
         self.lines.retain(|line| !line.refusal);
@@ -1146,14 +1183,19 @@ impl Attachments {
         self.next(cx);
     }
 
-    /// Keep a published file within reach when the owner can't insert its path.
-    pub(crate) fn not_typed(&mut self, uploaded: &Uploaded, cx: &mut Context<Self>) {
+    /// Keep a published file within reach when the owner can't insert its path. `why` ends the line, and says so.
+    pub(crate) fn not_typed(
+        &mut self,
+        uploaded: &Uploaded,
+        why: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         let path = HostText::from_host(uploaded.path.as_str());
         let line = HostSentence::new(line_id())
             .host(&uploaded.name)
             .text(LANDED_AT)
             .mono(&path)
-            .text(LANDED_NOT_TYPED);
+            .text(why);
         self.add(line, false);
         cx.notify();
     }

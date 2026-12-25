@@ -29,8 +29,8 @@ Fix: once the terminal's state carries an exit, draw the cursor as inactive or n
 selection alone on a key, and have the closing line or a short notice on the first key say that the program has ended
 and that Restart continues the session, where Restart is offered.
 
-Related: `upload-into-ended-terminal-vanishes.md` is the same missing check for files dropped or pasted there, and the
-plan `files-arrive-whole` fixes that part. Keys and pasted text are not in its scope.
+Related: files dropped or pasted there are refused, by `AttachedTerminal::unready` in `terminal/attached.rs`, which came
+from the settled finding `upload-into-ended-terminal-vanishes.md`. Keys and pasted text don't ask it.
 
 Possible cover: R-7BF1B and R-DQE5Y keep the ended terminal viewable and say nothing about typing.
 
