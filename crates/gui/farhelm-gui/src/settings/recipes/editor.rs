@@ -14,9 +14,9 @@
 //!   whether an error still applies, and to save. Nothing mirrors keystrokes; an edit only redraws. The draft the
 //!   editor opened with is its baseline, and the form has unsaved changes exactly when the two differ.
 //! - **The credential choices are chosen by name.** The GitHub token and each agent's mode and endpoint come
-//!   from the helm's credential catalog, read once as the editor opens ([`credentials`] has their rules). The editor
-//!   loads every one of them from the recipe it opens, so Edit then Save sends back exactly what it loaded, the
-//!   choices the user did not touch included.
+//!   from the helm's credential catalog, read as the editor opens and, in Settings, whenever Recipes is shown again
+//!   ([`credentials`] has their rules). The editor loads every one of them from the recipe it opens, so Edit then Save
+//!   sends back exactly what it loaded, the choices the user did not touch included.
 //! - **Save is the recipe's own work.** It checks a new name and the whole draft first, with the helm's shared rules,
 //!   and says why it sent nothing; otherwise it creates (`POST /api/tensorlake/recipes`) or updates (`PUT
 //!   /api/tensorlake/recipes/<name>`) through the operation store under [`OpKey::recipe`], the key the row's build

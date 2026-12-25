@@ -569,6 +569,15 @@ impl Recipes {
         self.clock = None;
     }
 
+    /// The section is shown after its first time: an open editor reads the credential catalog again, which is not pushed
+    /// and may have changed on another page (R-C5M7F). Without an editor there is nothing to read, since an editor reads
+    /// it as it opens.
+    pub(super) fn shown_again(&mut self, cx: &mut Context<Self>) {
+        if let Some(editor) = &self.editor {
+            editor.update(cx, |editor, cx| editor.read_credentials(cx));
+        }
+    }
+
     /// The open editor, if any: what Settings asks to pin its answers ([`Editor::actions`]) while Recipes is shown.
     pub(super) fn editor(&self) -> Option<Entity<Editor>> {
         self.editor.clone()

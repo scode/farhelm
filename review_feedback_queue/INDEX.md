@@ -1494,10 +1494,6 @@ consequences.
   Refresh are drawn disabled, not busy, while a deletion runs (`settings/containers.rs:457`), so a confirmed Delete
   loses keyboard focus (`R-DK175`); the sandbox list does it right.
 
-- [`recipe-editor-misses-new-credential.md`](recipe-editor-misses-new-credential.md) — The recipe editor reads saved
-  credentials once (`settings/recipes/editor.rs:381`), so a token added in Credentials, as its own help directs, isn't
-  offered until it is reopened (a recorded port decision, not a rule).
-
 - [`leftover-cleanup-message-never-clears.md`](leftover-cleanup-message-never-clears.md) — In Settings, Containers
   (`settings/containers.rs:299`) and Tensorlake (`tensorlake_sandboxes.rs:252`), a failed or timed-out Delete's message
   stays after Refresh shows the container or sandbox is gone.

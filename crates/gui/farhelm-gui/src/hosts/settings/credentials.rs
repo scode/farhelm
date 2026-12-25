@@ -12,8 +12,8 @@
 //!   the layout and the save are this section's. The section does not depend on the recipe editor: those shared pieces,
 //!   through that one module, are all it has in common with it, so the dialog never carries the editor's state. It
 //!   never sees a secret: the helm's [`HostCredentialsView`] holds names and URLs only.
-//! - **The catalog is read once per opening**, when the dialog opens, as the recipe editor reads it; a credential added
-//!   in Settings while the dialog stays open shows at its next opening.
+//! - **The catalog is read once per opening**, when the dialog opens; a credential added in Settings while the dialog
+//!   stays open shows at its next opening.
 //! - **Drafts follow pushes until touched** (R-67WK1, R-RBT5F). Each choice (the GitHub token, each agent's mode, URL
 //!   and token) is a draft of its own over the host's pushed [`HostView::credentials`]: an untouched one follows a push
 //!   (another client's save, an adoption that reset the host), a touched one keeps what the user chose. Switching an

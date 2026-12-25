@@ -13,9 +13,11 @@
 //!   of its kind, and nothing here sees a secret.
 //! - **The endpoint keeps its draft.** An agent's endpoint URL and token and its mode are separate fields that switching
 //!   modes never clears; the draft model sends only the selected mode's choice ([`super::draft`]).
-//! - **One catalog read per opening.** The catalog is not pushed, so the editor reads `GET /api/credentials` once when
-//!   it opens, as the old one loaded it on mounting; a credential added in Credentials while the editor stays open
-//!   shows at the editor's next opening.
+//! - **The catalog is read as the editor opens and as its page is shown again.** The catalog is not pushed, so the
+//!   editor reads `GET /api/credentials` when it opens. The help here sends the user to Settings → Credentials, so an
+//!   editor left open in Settings reads it again whenever Recipes is shown (R-C5M7F): a credential added or removed
+//!   there shows, and the draft and its chosen names stay as they are. In Add host, which has no pages to return to,
+//!   the editor reads it once.
 //!
 //! The catalog read with its loading and Retry lines, the picker with its "(unavailable)" choice, and the endpoint
 //! draft and mode are shared with an ordinary SSH host's credential choices in Host settings
@@ -135,7 +137,7 @@ pub(super) struct AgentChoice {
 
 /// The editor's credential choices and the catalog they are chosen from (see the module docs).
 pub(super) struct Choices {
-    /// The credential catalog the pickers offer, read when the editor opens.
+    /// The credential catalog the pickers offer, as last read (the module docs).
     catalog: Catalog,
     /// The GitHub token's name, empty for None.
     github: String,
@@ -240,7 +242,7 @@ impl Pick {
 
 impl Editor {
     /// Read the credential catalog (the module docs); its answer replaces what the pickers offer.
-    pub(super) fn read_credentials(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::settings::recipes) fn read_credentials(&mut self, cx: &mut Context<Self>) {
         Catalog::read(self, |editor| &mut editor.choices.catalog, cx);
     }
 

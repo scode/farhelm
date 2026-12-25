@@ -81841,3 +81841,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `utzyntsslqxw`, bookmark
   `plan/recipes-and-containers-settings/04-running-preparation-first`,
   [#6686](https://github.com/scode/farhelm/pull/6686/changes).
+
+## recipe-editor-misses-new-credential.md
+
+- Outcome: `fix code`
+- Assessment: While editing a recipe you go to the Credentials page to add the token it needs, as the recipe page
+  suggests. Back in the recipe the new token isn't in the list until you leave the recipe and open it again. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. settings/recipes/editor.rs:381 reads the
+  credentials once when the editor opens. settings.rs, show(), rereads on entering Credentials but not on entering
+  Recipes. The help text sends the user to Settings → Credentials. Catalog::read keeps names already chosen, so a reread
+  is safe for the draft. Bucket: `other`. other is defensible because reopening the recipe works; high is arguable, as
+  the workaround means saving or giving up the draft first.
+- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
+  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
+  For this finding that means `fix code`.
+- Completion criteria: Read the credentials again when the Recipes page is shown with an editor open. About 50 lines,
+  tests included.
+- Execution: Fixed as decided. Change `mkrykmsnzzuu`, bookmark
+  `plan/recipes-and-containers-settings/05-editor-reads-credentials`,
+  [#6687](https://github.com/scode/farhelm/pull/6687/changes).
