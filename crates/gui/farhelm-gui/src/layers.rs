@@ -24,12 +24,12 @@
 //! - **An overlay closes when its subject is gone, not when it moves.** A popover is anchored to an element through an
 //!   [`Anchor`], state the anchor element keeps in its element state: it follows the element wherever it is drawn
 //!   (unless placed at a point, below), and closes when the element is no longer drawn (a deleted row's menu). A layer
-//!   may also name a [`Subject`]: an entity whose release closes it, or a session the helm's listing proves gone
-//!   (`Subject::session`, a confirmation about a session that was deleted elsewhere). Every overlay is anchored to an
-//!   element. The one menu R-0R196 opens at a pointer position, a session row's, marked selection's or group header's
-//!   context menu opened by a right press, is still anchored to its row's ⋯ button and only placed at the press
-//!   ([`Anchor::at_point`]), so it closes with its row as any row menu does, but stays at the press when the row moves
-//!   (R-MRDFC, R-SH3DN).
+//!   may also name a [`Subject`]: an entity whose release closes it, or something that entity holds (a terminal tab),
+//!   or a session the helm's listing proves gone (`Subject::session`, a confirmation about a session that was deleted
+//!   elsewhere). Every overlay is anchored to an element. The one menu R-0R196 opens at a pointer position, a session
+//!   row's, marked selection's or group header's context menu opened by a right press, is still anchored to its row's ⋯
+//!   button and only placed at the press ([`Anchor::at_point`]), so it closes with its row as any row menu does, but
+//!   stays at the press when the row moves (R-MRDFC, R-SH3DN).
 //! - **Three kinds of layer.** A dialog is centered over a veil (or near the window's top, for an opener that asks:
 //!   [`Dialog::placement`]). A popover (a menu, opened from [`Popover::menu`]) is drawn below its anchor, or
 //!   beside it when the anchor asks for that ([`Anchor::beside`], the session row's menu flying out beside the
@@ -538,8 +538,9 @@ fn stack(window: &Window, cx: &App) -> Option<Entity<LayerStack>> {
 /// open, except when the thing it is about is gone".
 ///
 /// Two kinds of subject. An entity ([`Subject::of`]) is gone when it is released. Something an entity holds
-/// ([`Subject::when`]) is gone when its owner says so: a session, an entry in the store the channel feeds with no entity
-/// of its own, is gone when the helm's listing proves it (`Subject::session`, which [`crate::session`] supplies).
+/// ([`Subject::when`]) is gone when its owner says so, or is released itself: a session, an entry in the store the
+/// channel feeds with no entity of its own, is gone when the helm's listing proves it (`Subject::session`, which
+/// [`crate::session`] supplies).
 pub struct Subject(Watch);
 
 /// Starts watching a subject for the layer with the given id: the subscription that closes it once the subject is gone.
@@ -554,10 +555,11 @@ impl Subject {
         }))
     }
 
-    /// The layer is about something `entity` holds: it closes once `gone` says it is gone, checked when the layer
-    /// opens (a question about something already gone closes at once) and each time `entity` notifies. For things that
-    /// have no entity of their own, such as a session, which is an entry in the store the channel feeds; the owner of
-    /// that state supplies `gone` (`Subject::session` in [`crate::session`]), so the layer manager knows nothing of it.
+    /// The layer is about something `entity` holds: it closes once `gone` says it is gone, checked when the layer opens
+    /// (a question about something already gone closes at once) and each time `entity` notifies, or once `entity` is
+    /// released, since nothing holds the thing then. For things that have no entity of their own, such as a session,
+    /// which is an entry in the store the channel feeds; the owner of that state supplies `gone` (`Subject::session` in
+    /// [`crate::session`]), so the layer manager knows nothing of it.
     ///
     /// `gone` runs on every notification of `entity` for as long as the layer is open, so it should be cheap.
     pub fn when<T: 'static>(entity: Entity<T>, gone: impl Fn(&T, &App) -> bool + 'static) -> Self {
@@ -565,11 +567,13 @@ impl Subject {
             if gone(entity.read(cx), cx) {
                 close_later(window, id, cx);
             }
-            cx.observe(&entity, move |_, entity, cx| {
+            let released = cx.observe_release(&entity, move |_, _, cx| close_later(window, id, cx));
+            let changed = cx.observe(&entity, move |_, entity, cx| {
                 if gone(entity.read(cx), cx) {
                     close_later(window, id, cx);
                 }
-            })
+            });
+            Subscription::join(changed, released)
         }))
     }
 }

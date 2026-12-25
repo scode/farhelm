@@ -2867,6 +2867,59 @@ fn a_close_question_without_its_anchor_opens_in_the_middle_of_the_window(cx: &mu
     assert_eq!(deleted(&mut window.helm), ["t2"]);
 }
 
+/// A shell can end by itself while its close question waits. The question must go with it (R-2805S, R-GQ2XD): left
+/// open, it would name a tab that has gone, or, once the strip renumbers, one that is another shell, and confirming it
+/// would do nothing and say nothing. The strip's own × goes with its tab and takes the question along, so what needs
+/// proof is a question that hangs elsewhere. Specified: with twenty tabs, Terminal 3's question asked from the all-tabs
+/// list goes when a push drops t3, although the all-tabs button it hangs from is still drawn; asked against an anchor
+/// that is not drawn, so in the middle of the window, Terminal 2's stays when a push drops another tab and goes when
+/// one drops t2, and Terminal 1's goes when the user opens another session, which drops the whole set. Nothing is sent.
+#[gpui::test]
+fn a_close_question_goes_when_its_tab_does_wherever_it_hangs(cx: &mut TestAppContext) {
+    use super::ALL_TABS_ID;
+    let ids = tab_ids(20);
+    let mut refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let mut window = open(cx, snapshot(&refs));
+    tab_requests(&mut window.helm);
+    let set = window.set();
+    let gone = window
+        .cx
+        .update(|_, cx| set.read(cx).close_anchors.borrow()["t3"].clone());
+    click(window.cx, ALL_TABS_ID);
+    click(window.cx, "session-terminal-all-tabs-close-t3");
+    assert_eq!(
+        window.questions(),
+        (Some("Close Terminal 3?".to_owned()), 1)
+    );
+    refs.retain(|id| *id != "t3");
+    window.push_tabs(&refs);
+    assert_eq!(window.questions(), (None, 0), "gone with t3");
+    assert!(drawn(window.cx, ALL_TABS_ID), "its anchor is still there");
+
+    let ask = |window: &mut Window, set: &Entity<TerminalSet>, id: &str, label: &str| {
+        assert!(gone.drawn_bounds().is_none(), "the premise: no anchor");
+        window
+            .cx
+            .update(|w, cx| super::ask_to_close(set, id, label, false, &gone, w, cx));
+        settle(window.cx);
+        assert_eq!(window.questions(), (Some(format!("Close {label}?")), 1));
+    };
+    ask(&mut window, &set, "t2", "Terminal 2");
+    window.push_tabs(&["t1", "t2"]);
+    assert_eq!(window.questions().1, 1, "another tab's end leaves it open");
+    window.push_tabs(&["t1"]);
+    assert_eq!(window.questions(), (None, 0), "gone with t2");
+
+    ask(&mut window, &set, "t1", "Terminal 1");
+    drop(set);
+    window
+        .cx
+        .update(|_, cx| assert!(crate::local_state::select("b", cx)));
+    settle(window.cx);
+    assert_eq!(window.questions(), (None, 0), "gone with the whole set");
+    assert_eq!(deleted(&mut window.helm), [] as [String; 0]);
+}
+
 /// Keyboard focus reaches a × or a tab scrolled only just into view, against the strip's edge, where an edge fade
 /// starts fully opaque; Shift+Tab back through an overflowing strip would land on controls half painted over, focus
 /// ring and all. So a fade yields to the control focus is on, and only that one. Specified, for a scrolling part 400

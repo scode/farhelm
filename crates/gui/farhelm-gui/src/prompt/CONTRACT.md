@@ -351,7 +351,8 @@ question open, so the anchor's own handler must allow for a question that is alr
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_press_on_a_tabs_close_leaves_its_one_question_open,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_anchored_question_sits_below_its_anchor_and_closes_like_a_menu,
-test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_closes_when_its_subject_is_gone
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_closes_when_its_subject_is_gone,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_close_question_goes_when_its_tab_does_wherever_it_hangs
 
 ### R-BW9DK: Rewording in place
 

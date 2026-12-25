@@ -9372,31 +9372,6 @@
   the queue removal or the changelog fragment), execution blocks and brings the item back to the maintainer.
 - Execution: planned in `plans/queue/terminal-scrolls-and-draws.md`
 
-## all-tabs-close-question-outlives-tab.md
-
-- Outcome: `fix code`
-- Assessment: You have so many terminal tabs that you use the list of all tabs, and you press the close button beside
-  Terminal 3 there. If that shell exits before you answer, the question stays up although the tabs have renumbered.
-  Confirming it does nothing and says nothing. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. terminal/set.rs:755 gives the question Subject::of(set), the whole set of tabs, so the tab's end never
-  closes it. AllTabsMenu::close_tab (set.rs:3060-3073) anchors it to the all-tabs button, which stays drawn while tabs
-  overflow, or asks it centered with no anchor. close_tab (set.rs:2835) does not check that the tab is still listed, and
-  render (set.rs:2886-2908) draws refusals only for listed tabs, so the 'not found' answer (host_tabs.rs:993-998) is
-  silent. Subject::when exists for this (layers.rs:563). Tab ids are never reused, so no other tab can be closed. Not
-  verified: Not run. Bucket: `other`. other is right: a stale question and a silent no-op, nothing is lost. What settles
-  it: R-2805S (CONTRACT/keyboard-focus.md): "Each dialog, menu, popup list or confirmation goes away when the user
-  closes it, when whatever opened it closes it, or when the thing it is about is gone". R-GQ2XD: "An anchored question
-  closes when the user presses outside it, which nothing can veto, when its subject is gone, and when its anchor ...
-  goes". Same answer in the 2026-11-24 triage. Possible objection: R-NX2GG accepts using a stale control the helm
-  refuses, but it says nothing about keeping a question open, and here the refusal is not shown.
-- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": the text quoted above states the required behavior, and main contradicts it.
-- Completion criteria: Give the question a subject that counts as gone once the tab is no longer listed (Subject::when),
-  and test it with the all-tabs button as anchor and centered. About 50 lines, tests included. Size gate: if the diff
-  goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog
-  fragment), execution blocks and brings the item back to the maintainer.
-- Execution: planned in `plans/queue/tab-closes-ask-and-report.md`
-
 ## stop-and-tab-replies-beat-list.md
 
 - Outcome: `fix code`
