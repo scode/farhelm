@@ -325,7 +325,7 @@ fn focus_starts_on_the_first_edit(cx: &mut TestAppContext) {
 /// which refuses it on a host that owns containers (R-TJPYT).
 ///
 /// Specified: for each of the two, Enter on Edit opens the field with focus in it. Its repeats send nothing and leave
-/// the field open. A fresh Enter in the untouched alias closes it, so Enter does act there; Escape closes the destination.
+/// the field open. A fresh Enter in the untouched field closes it, so Enter does act there.
 #[gpui::test]
 fn enter_held_on_edit_leaves_the_field_open(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box(cx);
@@ -350,13 +350,8 @@ fn enter_held_on_edit_leaves_the_field_open(cx: &mut TestAppContext) {
         press(cx, "enter", true);
         assert_eq!(editing(cx), Some(field), "the field stays open");
         assert!(helm.commands().is_empty(), "{field:?}: nothing was sent");
-        // The destination's fresh Enter would send it to the helm, which is another test's subject.
-        let closes = match field {
-            Field::Alias => "enter",
-            Field::Destination => "escape",
-        };
-        press(cx, closes, false);
-        assert_eq!(editing(cx), None, "{field:?}: a fresh {closes} closes it");
+        press(cx, "enter", false);
+        assert_eq!(editing(cx), None, "{field:?}: a fresh Enter closes it");
     }
 }
 
@@ -940,6 +935,59 @@ fn saving_an_untouched_alias_closes_it_without_writing(cx: &mut TestAppContext) 
     assert!(any_open(cx), "host settings stay open");
     assert_eq!(editing(cx), None);
     assert_eq!(focused_id(cx).as_deref(), Some("host-settings-edit-alias"));
+}
+
+/// Why this matters: a destination save the helm answered with a timeout may still be waiting for the host's locks, and
+/// the store keeps the old value until it is applied. Save on a field opened with that old value would undo the change
+/// the user made a moment before (R-G409B).
+///
+/// Specified: Save on an open, untouched destination sends nothing and closes the field, with focus back on its Edit. A
+/// launch in flight does not matter, since nothing is sent: the field closes without the line that says the change
+/// waits for the launch. After a refusal, Save sends the same typed value again.
+#[gpui::test]
+fn saving_an_untouched_destination_closes_it_without_writing(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    let editor = dialog(cx);
+    let open_untouched = |cx: &mut VisualTestContext| {
+        click(cx, "host-settings-edit-destination");
+        assert!(field_focused(cx, Field::Destination), "the premise: open");
+        cx.update(|_, cx| {
+            let draft = editor.read(cx).destination.draft();
+            assert_eq!(draft.value(), "dev@build-box");
+            assert!(!draft.is_touched(), "the premise: untouched");
+        });
+    };
+    let edit = Some("host-settings-edit-destination");
+
+    open_untouched(cx);
+    click(cx, "host-settings-destination-save");
+    assert!(helm.commands().is_empty(), "no stale destination was sent");
+    assert!(any_open(cx), "host settings stay open");
+    assert_eq!(editing(cx), None);
+    assert_eq!(focused_id(cx).as_deref(), edit);
+
+    let launch = start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+    open_untouched(cx);
+    click(cx, "host-settings-destination-save");
+    assert_eq!(editing(cx), None, "closed during a launch too");
+    assert_eq!(label(cx, "host-settings-destination-launch"), None);
+    helm.reply(launch, 200, None);
+    settle(cx);
+
+    click(cx, "host-settings-edit-destination");
+    select_all_text(cx);
+    keys(cx, "n e w b o x enter");
+    let (id, _, _) = one_command(&mut helm);
+    helm.reply(id, 409, Some(json!("another host is already at newbox")));
+    settle(cx);
+    click(cx, "host-settings-destination-save");
+    let (_, path, body) = one_command(&mut helm);
+    assert_eq!(path, "/api/hosts/2/destination");
+    assert_eq!(
+        body,
+        json!({ "ssh": "newbox" }),
+        "a refused value is sent again"
+    );
 }
 
 /// Why this matters: the local host takes an alias too (R-SD8RV: "the local host may have one"), and
@@ -1608,19 +1656,32 @@ fn saves_on_the_host_wait_for_each_other_without_locking_the_folder(cx: &mut Tes
 /// Why this matters: each permission's help says what its current choice does, so a help that kept the words of the
 /// other choice would tell the user the opposite of what the host now allows, and the own-sessions switch must say
 /// whether the fleet-wide switch already covers it, since both can be on (the old "host-settings-yolo-without-asking"
-/// and "host-settings-own-sessions-without-asking"). Specified: with every permission off, the help reads that Farhelm
-/// asks before each YOLO launch, that the own-sessions setting lets agents do nothing without asking, and that Run
-/// farhelm commands without asking also includes these actions; with YOLO and commands pushed on, it reads that YOLO
-/// sessions start without asking, no longer that Farhelm asks, and that the fleet-wide switch already covers the
-/// own-sessions actions, the switch keeping its own value; with own sessions pushed on too, that agents act on this
-/// same host without asking.
+/// and "host-settings-own-sessions-without-asking"). While it does, a help that still said "must ask", or that other
+/// hosts need an approval, would claim a protection the host does not have (R-4WE27).
+///
+/// Specified: with every permission off, the help reads that Farhelm asks before each YOLO launch, that agents must ask
+/// before managing sessions on this host, and that Run farhelm commands without asking would cover it. With YOLO and
+/// commands pushed on, it reads that YOLO sessions start without asking and no longer that Farhelm asks. The
+/// own-sessions help then says that agents can already manage sessions on any host and that this setting takes effect
+/// if that is turned off, and nothing about asking or approvals for sessions, whichever way the switch stands. With own
+/// sessions alone pushed on, it reads that agents act on this same host without asking and that other hosts still need
+/// an approval.
 #[gpui::test]
 fn each_permissions_help_follows_its_switch(cx: &mut TestAppContext) {
     const ASKS: &str = "Farhelm asks you to confirm each YOLO launch on this host.";
     let (mut helm, cx) = open_build_box(cx);
     show(cx, Page::Permissions);
+    // The own-sessions help while the fleet-wide switch covers it, and what the page must not say then.
+    const COVERED: &str = "\"Run farhelm commands without asking\" is on, so agents on this host can already \
+                           manage sessions on any host without asking. Your setting here takes effect if you turn that \
+                           off. Host changes always require your approval.";
+    const UNCOVERED: [&str; 3] = [
+        "must ask before managing sessions",
+        "still need your approval",
+        "(Already covered",
+    ];
     // Words only that state's help reads, short of each help's whole text.
-    let states: [(Stores, &[&str]); 3] = [
+    let states: [(Stores, &[&str]); 4] = [
         (
             |_| {},
             &[
@@ -1634,10 +1695,7 @@ fn each_permissions_help_follows_its_switch(cx: &mut TestAppContext) {
                 host.yolo_without_asking = true;
                 host.commands_without_asking = true;
             },
-            &[
-                "YOLO sessions on this host start without asking.",
-                "(Already covered because \"Run farhelm commands without asking\" is on.)",
-            ],
+            &["YOLO sessions on this host start without asking.", COVERED],
         ),
         (
             |host| {
@@ -1645,7 +1703,18 @@ fn each_permissions_help_follows_its_switch(cx: &mut TestAppContext) {
                 host.commands_without_asking = true;
                 host.own_sessions_without_asking = true;
             },
-            &["can manage sessions on this same host without asking."],
+            &[COVERED],
+        ),
+        (
+            |host| {
+                host.yolo_without_asking = true;
+                host.own_sessions_without_asking = true;
+            },
+            &[
+                "can manage sessions on this same host without asking. Other hosts, launch templates, and host \
+                 changes still need your approval.",
+                "(Already covered when \"Run farhelm commands without asking\" is on.)",
+            ],
         ),
     ];
     for (n, (stores, words)) in states.into_iter().enumerate() {
@@ -1659,6 +1728,14 @@ fn each_permissions_help_follows_its_switch(cx: &mut TestAppContext) {
             n == 0,
             "state {n}: whether Farhelm asks before YOLO launches"
         );
+        if words.contains(&COVERED) {
+            for wrong in UNCOVERED {
+                assert!(
+                    !shown.contains(wrong),
+                    "state {n}: {wrong:?} is not true now"
+                );
+            }
+        }
     }
 }
 
@@ -2850,9 +2927,13 @@ fn the_sidebar_lists_the_sections_in_order_and_shows_one_page_at_a_time(cx: &mut
 /// on Credentials and a folder typed on Checkouts, both sidebar buttons are named "<page> (unsaved changes)" while
 /// Connection's is not; after Permissions is shown, Checkouts shows the typed folder and Credentials the chosen token;
 /// the footer leads with "Credentials has unsaved changes" on Credentials and shows its note on Permissions.
+///
+/// Connection follows its open field, by the same state the close question uses: opening Destination does not mark it,
+/// typing does, and typing the stored value back takes the mark away, while the footer keeps its note throughout, since
+/// the field has its own Save. A save that is out marks it, seen from another page too, and so does the refused one.
 #[gpui::test]
 fn switching_pages_keeps_drafts_and_marks_unsaved_pages(cx: &mut TestAppContext) {
-    let (_helm, cx) = open_build_box_with_catalog(cx);
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
     choose(
         cx,
         "host-credentials-github",
@@ -2895,6 +2976,41 @@ fn switching_pages_keeps_drafts_and_marks_unsaved_pages(cx: &mut TestAppContext)
         label(cx, "host-settings-unsaved").as_deref(),
         Some("Credentials has unsaved changes")
     );
+
+    let connection = |cx: &mut VisualTestContext| {
+        label(cx, page_button(Page::Connection)).expect("Connection is listed")
+    };
+    let marked = "Connection (unsaved changes)";
+    show(cx, Page::Connection);
+    click(cx, "host-settings-edit-destination");
+    assert!(field_focused(cx, Field::Destination), "the premise: open");
+    assert_eq!(
+        connection(cx),
+        "Connection",
+        "an open field is not a change"
+    );
+    keys(cx, "end x");
+    assert_eq!(connection(cx), marked, "typing marks it");
+    assert!(
+        !drawn(cx, "host-settings-unsaved"),
+        "the footer offers nothing for a field with its own Save"
+    );
+    keys(cx, "backspace");
+    assert_eq!(connection(cx), "Connection", "the stored value typed back");
+    select_all_text(cx);
+    keys(cx, "n e w b o x enter");
+    let (id, path, _) = one_command(&mut helm);
+    assert_eq!(
+        path, "/api/hosts/2/destination",
+        "the premise: a save is out"
+    );
+    assert_eq!(connection(cx), marked, "while it is being saved");
+    show(cx, Page::Permissions);
+    assert_eq!(connection(cx), marked, "seen from another page");
+    helm.reply(id, 409, Some(json!("another host is already at newbox")));
+    settle(cx);
+    assert_eq!(host_work(cx), None, "the premise: the save settled");
+    assert_eq!(connection(cx), marked, "the refused value is still unsaved");
 }
 
 /// Why this matters: Checkouts and Credentials wait for Save, so like Settings' pages they need a way back to what the

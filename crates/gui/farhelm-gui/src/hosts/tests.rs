@@ -511,8 +511,10 @@ fn a_host_list_not_read_yet_says_it_is_loading(cx: &mut TestAppContext) {
 
 /// Why this matters: a failed read is no evidence that a host went (R-7M61P: a failed registry refresh retains the
 /// hosts, a failed first read invents none), and the user must be told that what they see may be stale. Specified: a
-/// refresh that fails over listed hosts keeps every row under "Showing the last state this client read; the refresh
-/// failed: <error>"; a failed first read lists no rows and says "The hosts list could not be loaded: <error>".
+/// refresh that fails over listed hosts keeps every row and the count in the heading, under "Showing the last known
+/// host list. Refresh failed: <error>". A failed first read lists no rows and says "Couldn't load the hosts list:
+/// <error>", and the heading reads "Hosts" without a number: "0 hosts" would claim there are none, which nobody has
+/// found out.
 #[gpui::test]
 fn a_failed_read_keeps_the_rows_it_had_and_says_so(cx: &mut TestAppContext) {
     let (mut fake, _, cx) = open_panel(cx, vec![hosts(&reference_hosts())]);
@@ -534,6 +536,7 @@ fn a_failed_read_keeps_the_rows_it_had_and_says_so(cx: &mut TestAppContext) {
         label(&nodes, "hosts-load-error"),
         "Showing the last known host list. Refresh failed: registry locked"
     );
+    assert_eq!(label(&nodes, "host-count"), "3 hosts");
     for id in 1..=3 {
         assert!(
             node(&nodes, &format!("host-row-{id}")).is_some(),
@@ -553,6 +556,7 @@ fn a_failed_read_keeps_the_rows_it_had_and_says_so(cx: &mut TestAppContext) {
         label(&nodes, "hosts-load-error"),
         "Couldn't load the hosts list: registry locked"
     );
+    assert_eq!(label(&nodes, "host-count"), "Hosts");
     assert!(node(&nodes, "host-row-1").is_none());
 }
 

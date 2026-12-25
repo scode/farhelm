@@ -589,8 +589,7 @@ pub enum HostState {
     /// Connects nothing (R-JWFRY: Farhelm never connects two entries to one
     /// machine and never resolves this on its own), so the machine is
     /// reached only through `twin`, while this entry stays visible with a
-    /// message that names `twin` and asks the user to remove it or change
-    /// this entry's destination, then press Retry.
+    /// message that names `twin` and a way out where there is a safe one.
     ///
     /// Entered on the STORE's answer, not on a check this side made first:
     /// the identity claim is resolved inside the same transaction that

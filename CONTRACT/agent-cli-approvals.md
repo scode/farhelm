@@ -402,7 +402,7 @@ The host settings Permissions section places **Manage sessions on this host with
 sessions without asking** and **Run farhelm commands without asking**. Its help explains the covered session actions,
 the requests that still ask, and that the fleet-wide permission already covers these actions.
 
-enforced_by: review
+enforced_by: test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::each_permissions_help_follows_its_switch, review
 
 ### R-532BN: Each switch shows its own value
 

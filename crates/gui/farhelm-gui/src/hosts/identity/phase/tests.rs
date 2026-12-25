@@ -6,12 +6,13 @@
 
 use farhelm_proto::recipes::RecipeSize;
 use farhelm_proto::tensorlake::recipes::Tunnel;
-use farhelm_proto::ui_channel::{ConnectionStage, HostStateView, RefreshView};
+use farhelm_proto::ui_channel::{ConnectionStage, HostStateView, HostView, RefreshView};
 use farhelm_proto::{LifecycleDirection, TunnelState, TunnelView};
 
 use super::{Kind, Tone, detail_lines, host_tone, hover, tone, tunnel_warning, words};
-use crate::host_text::HostText;
-use crate::hosts::tests::{LOCAL_DIAL_FAILURE, connected, connecting, host, local_down, skew};
+use crate::hosts::tests::{
+    LOCAL_DIAL_FAILURE, aliased, connected, connecting, host, local_down, skew,
+};
 use crate::local_time::Zone;
 
 /// The detail lines of `state` on an unaliased SSH host, each as (its kind, its accessible name), times in UTC.
@@ -27,10 +28,10 @@ fn lines_in(state: HostStateView, zone: Zone) -> Vec<(Kind, String)> {
         .collect()
 }
 
-/// [`lines_of`] with `twin` naming hosts by id.
-fn lines_with_twin(
+/// [`lines_of`] with `twin` finding hosts by id.
+fn lines_with_twin<'a>(
     state: HostStateView,
-    twin: impl Fn(i64) -> Option<HostText>,
+    twin: impl Fn(i64) -> Option<&'a HostView>,
 ) -> Vec<(Kind, String)> {
     detail_lines(&host(2, "ssh", state), twin, Zone::UTC)
         .into_iter()
@@ -400,9 +401,9 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
         twin: 3,
         identity: "id-9".into(),
     };
+    let gpu = aliased(host(3, "ssh", connected()), "gpu-1", "dev@gpu-1.invalid");
     assert_eq!(
-        lines_with_twin(duplicate.clone(), |id| (id == 3)
-            .then(|| HostText::from_host("gpu-1"))),
+        lines_with_twin(duplicate.clone(), |id| (id == 3).then_some(&gpu)),
         [
             (
                 Kind::Evidence,
@@ -549,6 +550,42 @@ fn install_ids_are_spelled_so_two_ids_never_look_alike() {
         duplicate[0].1.contains(&format!("(host ID {spelled}),")),
         "{duplicate:?}"
     );
+}
+
+/// Why this matters: an SSH address can lead back to the computer Farhelm runs on, or to a sandbox or container it
+/// manages. "Remove Local (this machine)" cannot be followed, since that entry has no Remove, and following "Remove
+/// build-sandbox" would delete the sandbox and what is in it. The entry to give up is the new one (R-JWFRY).
+///
+/// Specified: for an SSH entry that duplicates the local host, a sandbox, a container or a host of a kind this build
+/// does not know, the remedy is to remove this host or change its SSH destination, and the evidence still names the
+/// other entry. The two cases where the other entry can be given up, an SSH host and one no longer listed, are
+/// [`phases_that_wait_for_a_person_say_what_to_do`]'s.
+#[test]
+fn a_duplicate_never_advises_removing_a_host_that_is_not_just_forgotten() {
+    for kind in ["local", "tensorlake", "podman", "future-kind"] {
+        let mut other = host(3, kind, connected());
+        other.name = "the-other".into();
+        let duplicate = HostStateView::Duplicate {
+            twin: 3,
+            identity: "id-9".into(),
+        };
+        assert_eq!(
+            lines_with_twin(duplicate, |id| (id == 3).then_some(&other)),
+            [
+                (
+                    Kind::Evidence,
+                    "This address points to the same machine as the-other (host ID id-9), so Farhelm didn't connect \
+                     it again."
+                        .to_owned()
+                ),
+                (
+                    Kind::Remedy,
+                    "Remove this host, or change its SSH destination and choose Retry.".to_owned()
+                ),
+            ],
+            "{kind}"
+        );
+    }
 }
 
 // ---- Sandboxes and containers --------------------------------------------------------------------------------------

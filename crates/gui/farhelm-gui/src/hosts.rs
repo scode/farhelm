@@ -174,8 +174,8 @@ use crate::render_count;
 use crate::session::{self, PerSession};
 use crate::theme::{self, Palette, Token, metrics};
 use crate::ticker;
+use identity::host_mark;
 use identity::phase::{self, Kind, Tone};
-use identity::{display_name, host_mark};
 use offers::{HostKind, Locality};
 
 /// `.hosts-heading`'s padding (vertical then horizontal) and the gap between its parts.
@@ -547,7 +547,7 @@ impl Render for HostsPanel {
         let mut status = None;
         let mut drawn: Vec<AnyElement> = Vec::new();
         let mut reveal_failure = None;
-        // `None` until the hosts collection arrived: the count is not known yet.
+        // `None` while no read of the hosts has succeeded: the count is not known.
         let mut count = None;
         // Whether any host's Update is available now, which makes Update all available.
         let mut any_updatable = false;
@@ -555,7 +555,12 @@ impl Render for HostsPanel {
             let collections = store.read(cx).collections();
             if let Some(meta) = collections.meta(Collection::Hosts) {
                 let hosts = collections.ordered::<HostView>();
-                count = Some(hosts.len());
+                // A first read that failed lists no hosts either, but it found nothing out: "0" would claim there are
+                // none (R-7M61P).
+                count = match &meta.availability {
+                    Availability::Unavailable { .. } if hosts.is_empty() => None,
+                    Availability::Available | Availability::Unavailable { .. } => Some(hosts.len()),
+                };
                 status = match &meta.availability {
                     Availability::Available => None,
                     // A failed read is no evidence that a host went: the rows it had stay, under a line that says so.
@@ -569,13 +574,8 @@ impl Render for HostsPanel {
                     )),
                 };
                 let operations = operations.as_ref().map(|operations| operations.read(cx));
-                // A duplicate's details identify the other entry by its full registry name.
-                let twin = |id: i64| {
-                    hosts
-                        .iter()
-                        .find(|host| host.id == id)
-                        .map(|host| display_name(host))
-                };
+                // A duplicate's details name the other entry and word their advice by its kind.
+                let twin = |id: i64| hosts.iter().copied().find(|host| host.id == id);
                 drawn = hosts
                     .iter()
                     .enumerate()
@@ -860,12 +860,12 @@ impl HostsPanel {
 
     /// One host's row (`.host-row`): its header line ending in its menu `toggle` (with the inline status of a run in
     /// progress under it), then any disclosed connection failure, its details while open, the last refusal of work
-    /// on it (open or not), then a run's steps while open. `twin` names a host by id for a duplicate's details; `panel` is
-    /// what a run's Collapse folds it in, and `pulse` the running pulse's opacity for this frame.
-    fn row(
+    /// on it (open or not), then a run's steps while open. `twin` finds a host by id for a duplicate's details; `panel`
+    /// is what a run's Collapse folds it in, and `pulse` the running pulse's opacity for this frame.
+    fn row<'a>(
         &self,
         input: &RowInput,
-        twin: &impl Fn(i64) -> Option<HostText>,
+        twin: &impl Fn(i64) -> Option<&'a HostView>,
         toggle: Option<AnyElement>,
         panel: &WeakEntity<HostsPanel>,
         pulse: f32,

@@ -56,12 +56,12 @@ these rules add to.
 
 **Host settings**
 
-- R-G409B: In host settings, saving an untouched alias closes its editor without writing.
-- R-VJ0D4: Checkouts, Credentials and Tunnels keep drafts for the dialog's lifetime, mark unsaved sections and offer
-  pinned Discard and Save for the shown draft only. They save under the host key and hold close while saving. Dismissal
-  asks once about all unsaved sections including Connection (Escape exception and Discard guards in detail). Credentials
-  and Tunnels follow pushes only for untouched drafts and freeze saves on identity change. Distinguish saving from
-  delivery or live status, and warn about shared-host access (R-WTKZZ, R-35CEX).
+- R-G409B: In host settings, saving an untouched alias or destination closes its editor without writing.
+- R-VJ0D4: Checkouts, Credentials and Tunnels keep drafts for the dialog's lifetime, mark unsaved sections (Connection
+  too) and offer pinned Discard and Save for the shown draft only. They save under the host key and hold close while
+  saving. Dismissal asks once about all unsaved sections including Connection (Escape exception and Discard guards in
+  detail). Credentials and Tunnels follow pushes only for untouched drafts and freeze saves on identity change.
+  Distinguish saving from delivery or live status, and warn about shared-host access (R-WTKZZ, R-35CEX).
 
 **The local host without a supervisor**
 
@@ -203,13 +203,14 @@ enforced_by: test:settings/tests.rs::an_appearance_choice_saves_icon_and_color_t
 
 enforced_by: review
 
-### R-G409B: An untouched alias writes nothing
+### R-G409B: An untouched alias or destination writes nothing
 
-Save on an alias the user did not change closes the alias editor as Cancel does, sending no write. An agent's rename may
-still be waiting for the host's locks at that moment; the code's doc on `save_field`
-(`crates/gui/farhelm-gui/src/hosts/settings.rs`) says sending the old value could undo it.
+Save on an alias or destination the user did not change closes its editor as Cancel does, sending no write. An earlier
+change (an agent's rename, or a destination save that timed out) may still be waiting for the host's locks at that
+moment, and sending the old value could undo it.
 
-enforced_by: test:settings/tests.rs::saving_an_untouched_alias_closes_it_without_writing
+enforced_by: test:settings/tests.rs::saving_an_untouched_alias_closes_it_without_writing,
+test:settings/tests.rs::saving_an_untouched_destination_closes_it_without_writing
 
 ### R-VJ0D4: Host settings drafts and dismissal
 
@@ -224,8 +225,9 @@ saving changes, as Settings' pages do. Each button carries its page's own id and
 showed (R-G9KB0, R-2JC9M). The `ActionFrame` guards the whole credential selection, the raw tunnel rows or the folder's
 typed value and load revision, so a press held across a page switch or beaten by an edit does nothing. Discard puts only
 the shown page's in-memory draft back as stored, sends nothing, and is not offered while that page's save is out. The
-sidebar marks each page with Settings' unsaved dot while it holds unsaved or saving changes. **Use default** sits on the
-Checkouts card heading while the host has a folder of its own, keeping the field's read guard (R-ZHDR3).
+sidebar marks each of these pages with Settings' unsaved dot while it holds unsaved or saving changes, and Connection
+while an open Destination or Alias field does; a switch or an icon choice being saved shows no dot. **Use default** sits
+on the Checkouts card heading while the host has a folder of its own, keeping the field's read guard (R-ZHDR3).
 
 **Save** runs as `Work::Save` under `OpKey::host` and draws busy, not disabled, while it is out. While it runs, both of
 the dialog's close controls and Escape leave Host settings open: they go through the same dismissal hook as Escape
@@ -271,6 +273,7 @@ test:settings/tests.rs::credentials_follow_permissions_on_an_ssh_host_only,
 test:settings/tests.rs::saving_tunnels_holds_close_and_waits_for_a_launch,
 test:settings/tests.rs::tunnels_follow_pushes_until_edited_and_freeze_on_identity_change,
 test:settings/tests.rs::tunnel_discard_waits_for_presentation_after_an_identity_refusal,
+test:settings/tests.rs::switching_pages_keeps_drafts_and_marks_unsaved_pages,
 test:settings/tests.rs::save_credentials_sends_the_selection_and_holds_the_dialog_while_out,
 test:settings/tests.rs::the_close_controls_pass_an_open_field_but_not_its_save,
 test:settings/tests.rs::unsaved_credential_choices_ask_before_a_close_discards_them,

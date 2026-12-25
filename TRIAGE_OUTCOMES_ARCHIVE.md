@@ -72270,3 +72270,104 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `rvtrpqxsvnkn`, bookmark
   `plan/hosts-reconnect-with-reasons/09-other-owner-remembered`,
   [#6412](https://github.com/scode/farhelm/pull/6412/changes).
+
+## trailing-host-own-sessions-help-contradicts-commands.md
+
+- Outcome: `fix code`
+- Assessment: In a host's settings you turned on "Run farhelm commands without asking". The text under the switch above
+  it still says that agents must ask before managing sessions on this host, and that other hosts and launch templates
+  need your approval. Neither is true any more, and a bracketed remark at the end is the only hint. Confirmed. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced. hosts/settings.rs, Permission::help (about 633-650): the
+  OwnSessions text depends only on its own switch and appends "(Already covered because …)" when Commands is on. The
+  Commands arm right below does adapt to the other switch and says that agents "can manage sessions on any host and edit
+  or delete launch templates without asking". The function's doc promises "the behavior the shown values give".
+  each_permissions_help_follows_its_switch (hosts/settings/tests.rs:1532-1577) pins the current words. R-4WE27 wants the
+  help to explain "the requests that still ask". Introduced by 6add9ae0f. Bucket: `high`. `other` fits better: the
+  switch that grants the access describes it correctly right below, and the bracketed remark flags the overlap. No route
+  to a wrong security setting is established.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: When the broader switch is on, replace the text with one sentence, for example: "Run farhelm
+  commands without asking" is on, so agents on this host already manage sessions on any host without asking. This switch
+  keeps its own value for when that is off. About 30 lines, tests included.
+- Execution: Fixed as decided. Change `szrovvut`, bookmark `plan/host-settings-keep-edits/01-small-host-corrections`,
+  [#6415](https://github.com/scode/farhelm/pull/6415/changes).
+
+## trailing-host-settings-connection-sidebar-omits-unsaved-dot.md
+
+- Outcome: `fix spec+code`
+- Assessment: In a machine's settings, pages with unsaved changes get a dot in the sidebar, except the Connection page.
+  If you edit the address and switch pages, nothing in the sidebar reminds you. Partly correct. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/hosts/settings.rs:1714-1727
+  (`page_edited`) returns false for Connection, although `connection_unsaved` (:1201) knows about its edits and closing
+  the dialog (:1172) does ask about them, so no edit is lost silently. Correction: the false comment the finding cites
+  was already fixed by 0b965189a (#5782). R-VJ0D4's detail says each page with unsaved changes is marked, while its
+  summary names only Checkouts, Credentials and Tunnels. Not verified: Not run. Bucket: `other`.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix spec+code`. Rules to change: R-VJ0D4.
+- Completion criteria: Mark Connection from the state the close question already uses, and name it in the rule's
+  summary. Alternative: keep the exception and state it in the rule's detail. About 25 lines, tests included. The rule
+  states the behavior.
+- Execution: Fixed as decided. Change `szrovvut`, bookmark `plan/host-settings-keep-edits/01-small-host-corrections`,
+  [#6415](https://github.com/scode/farhelm/pull/6415/changes).
+
+## untouched-destination-save-reverts-pending-change.md
+
+- Outcome: `fix spec+code`
+- Assessment: You change a machine's address while it is busy, and the change waits. If you open the field again and
+  save without editing, the old address it still shows is sent too and undoes your change. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/hosts/settings.rs:1033 (`save_field`)
+  skips an untouched save only for the alias, not for the destination. crates/farhelm-helm/src/hosts.rs around
+  :1113-1163 keeps the first change waiting after answering that it is still waiting, so the second queues behind it and
+  lands last. R-G409B states the protection only for the alias. Not verified: Not run; the order in which the two
+  waiting changes land is read from the code. Bucket: `other`.
+- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
+  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
+  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
+  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
+  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
+  part. For this finding that means `fix spec+code`. Rules to change: R-G409B.
+- Completion criteria: Treat saving an untouched destination as Cancel, as for the alias, and extend the rule to it.
+  About 25 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `szrovvut`, bookmark `plan/host-settings-keep-edits/01-small-host-corrections`,
+  [#6415](https://github.com/scode/farhelm/pull/6415/changes).
+
+## unread-host-list-claims-zero-hosts.md
+
+- Outcome: `fix code`
+- Assessment: If the list of hosts cannot be read at startup, the Hosts panel's heading counts zero hosts. The error
+  below it is right, but the heading suggests your machines are gone. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. crates/gui/farhelm-gui/src/hosts.rs around :546-566 sets the count before looking at
+  whether the list is available; the error is drawn below it. R-7M61P says a failed first read invents no hosts, and
+  does not mention the count. Not verified: Not run. Bucket: `other`.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Show no count while the list is unavailable and nothing was ever read, and assert that in the
+  existing test. About 10 lines, tests included.
+- Execution: Fixed as decided. Change `szrovvut`, bookmark `plan/host-settings-keep-edits/01-small-host-corrections`,
+  [#6415](https://github.com/scode/farhelm/pull/6415/changes).
+
+## duplicate-host-advice-removes-local-host.md
+
+- Outcome: `fix spec+code`
+- Assessment: If you add an address that turns out to be the computer Farhelm runs on, the message tells you to remove
+  the other entry. That entry is this computer, which has no Remove. Confirmed. Checked on main (`230cbcdb1`) by reading
+  the code, not reproduced. crates/gui/farhelm-gui/src/hosts/identity/phase.rs around :712-720 gives the same advice for
+  every twin; the twin comes from hosts.rs around :568-573; hosts/offers.rs around :97-104 offers no Remove for this
+  machine. The advice follows R-JWFRY's words: "asks the user to remove that entry or change this one's destination and
+  then press Retry". The other half, changing the destination, does work. The helm already treats this case apart for
+  uninstall (farhelm-helm/src/provisioning.rs around :9142). Not verified: Not run. Bucket: `other`.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix spec+code`. Rules to change: R-JWFRY.
+- Completion criteria: When the other entry is this computer, advise removing this entry or changing its destination,
+  and say so in the rule. About 25 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `szrovvut`, bookmark `plan/host-settings-keep-edits/01-small-host-corrections`,
+  [#6415](https://github.com/scode/farhelm/pull/6415/changes).

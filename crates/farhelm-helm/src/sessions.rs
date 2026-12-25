@@ -920,10 +920,13 @@ fn refusal_text(
         ),
         // The other entry is named by id, not display name: this text is
         // built without a registry read, and the UI, which holds the host
-        // list, names it properly in its own host details.
+        // list, names it properly in its own host details. The other entry's
+        // kind isn't known here either, and it decides whether that entry may
+        // be removed (R-JWFRY), so the advice, Retry included, is left to
+        // Hosts.
         manager::HostState::Duplicate { twin, .. } => format!(
             "this entry reaches the machine host {twin} already holds, so nothing is connected; \
-             remove that entry or change this one's destination, then press Retry"
+             open Hosts to see what you can do about it"
         ),
         manager::HostState::Stopped { start_failed } => {
             crate::environment::stopped_refusal(provider, start_failed.as_deref())

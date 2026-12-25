@@ -28,7 +28,8 @@
 //!   will not store). Success closes the field; a refusal keeps the draft with the helm's words under it, including the
 //!   helm's answer that the change waits for a setup or Update running on the host. Escape closes an open field rather
 //!   than the dialog, and does nothing while its save is in flight. A container host's new address can first need an
-//!   SSH sign-in, whose question shows under the field ([`new_address`]).
+//!   SSH sign-in, whose question shows under the field ([`new_address`]). Saving a field the user has not touched only
+//!   closes it (R-G409B).
 //!   SSH hosts also have a Tailscale switch, which saves on its own route and reconnects the host on success.
 //! - **During a launch.** Destination, Tailscale and tunnel saves wait while a session launch is in flight.
 //!   A destination's Save sends nothing while a session launch is in flight
@@ -55,10 +56,11 @@
 //!   guard and rules for replacing the list live in [`tunnels`].
 //! - **The footer.** On a page with an explicit footer Save, unsaved or saving changes bring up that page's Discard
 //!   and Save beside "<page> has unsaved changes", as Settings' does, and the sidebar marks the page with Settings'
-//!   unsaved dot. The buttons' ids are the page's own and each press acts only on the draft its frame showed
-//!   (R-G9KB0), so a press held across a page switch, or beaten by an edit, does nothing. Otherwise the footer shows
-//!   the note that the checkout folder and an SSH host's credentials and tunnels need Save while everything else
-//!   saves as you make it.
+//!   unsaved dot. Connection has the dot too while its open field holds unsaved typing or its save is out, but that
+//!   field has its own Save, so the footer offers nothing for it. The buttons' ids are the page's own and each press
+//!   acts only on the draft its frame showed (R-G9KB0), so a press held across a page switch, or beaten by an edit,
+//!   does nothing. Otherwise the footer shows the note that the checkout folder and an SSH host's credentials and
+//!   tunnels need Save while everything else saves as you make it.
 //! - **Saving.** Everything saves through the operation store under the host's key ([`OpKey::host`]), the checkout
 //!   folder included, which admits one request at a time: a press while another save on this host is in flight sends
 //!   nothing, whichever control it is on, and a line beside that control says so ([`Refused`]). A switch or a choice
@@ -623,7 +625,9 @@ impl Permission {
 
     /// The help under the switch, explaining the behavior the shown values give (`shown` reads any switch's): the old
     /// dialog's `yolo_help`, `own_sessions_help` and `commands_help`. The two agent-command grants overlap, so each
-    /// one's help also says what the other one shown covers.
+    /// one's help also says what the other one shown covers. While the broader one is on, this host's own switch decides
+    /// nothing, so its help says only that and when its setting counts: "must ask" or "other hosts still need your
+    /// approval" would be false then, whichever way the switch stands.
     fn help(self, shown: impl Fn(Permission) -> bool) -> String {
         let on = shown(self);
         match self {
@@ -637,6 +641,12 @@ impl Permission {
                     "YOLO skips an agent's safety prompts (custom flags are treated the same way). {tail}"
                 )
             }
+            Permission::OwnSessions if shown(Permission::Commands) => {
+                "\"Run farhelm commands without asking\" is on, so agents on this host can already manage sessions on \
+                 any host without asking. Your setting here takes effect if you turn that off. Host changes always \
+                 require your approval."
+                    .to_owned()
+            }
             Permission::OwnSessions => {
                 let choice = if on {
                     "Agents on this host can manage sessions on this same host without asking. Other hosts, launch \
@@ -645,12 +655,7 @@ impl Permission {
                     "Agents on this host must ask before managing sessions on this same host. Other hosts, launch \
                      templates, and host changes also need your approval."
                 };
-                let overlap = if shown(Permission::Commands) {
-                    "(Already covered because \"Run farhelm commands without asking\" is on.)"
-                } else {
-                    "(Already covered when \"Run farhelm commands without asking\" is on.)"
-                };
-                format!("{choice} {overlap}")
+                format!("{choice} (Already covered when \"Run farhelm commands without asking\" is on.)")
             }
             Permission::Commands if on => {
                 "Agents on this host can manage sessions on any host and edit or delete launch templates without \
@@ -1041,18 +1046,19 @@ impl HostSettingsDialog {
 
     /// Cancel: close the open field. Refused while its save is in flight.
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let saving = self
-            .editing
-            .is_some_and(|field| self.input(field).draft().is_saving());
-        if !saving {
+        if !self.field_saving() {
             let mark = Mark::take(cx);
             self.leave_editor(&mark, window, cx);
         }
     }
 
-    /// Save the open `field` as typed. Success closes it and a refusal stays on the row. An untouched alias closes
-    /// like Cancel because sending its old value could undo a rename still waiting for the host's locks. A Destination
-    /// that waits for its sign-in saves by itself after it, so a press does nothing then.
+    /// Save the open `field` as typed. Success closes it and a refusal stays on the row, where Save sends the same
+    /// value again, since a refused draft stays touched.
+    ///
+    /// An untouched field closes like Cancel, before anything else is checked: an earlier change to it (an agent's
+    /// rename, or a destination save that timed out) may still be waiting for the host's locks, and sending the value
+    /// the field opened with could undo it (R-G409B). A Destination that waits for its sign-in saves by itself after
+    /// it, so a press does nothing then.
     fn save_field(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing != Some(field)
             || self.input(field).draft().is_saving()
@@ -1060,7 +1066,7 @@ impl HostSettingsDialog {
         {
             return;
         }
-        if field == Field::Alias && !self.input(field).draft().is_touched() {
+        if !self.input(field).draft().is_touched() {
             self.cancel(window, cx);
             return;
         }
@@ -1210,14 +1216,11 @@ impl HostSettingsDialog {
     /// What a dismissal reads now (R-DBKX9): whether a save the dialog waits for is out (an open field's, shown or not,
     /// the checkout folder's, credentials' or tunnels'), and which sections hold unsaved changes.
     fn close_state(&self, cx: &App) -> (bool, Unsaved) {
-        let field_saving = self
-            .editing
-            .is_some_and(|field| self.input(field).draft().is_saving());
         let section = self.credentials.as_ref().map(|section| section.read(cx));
         let tunnels = self.tunnels.as_ref().map(|section| section.read(cx));
         let folder = self.checkout.read(cx).edit_state();
         (
-            field_saving
+            self.field_saving()
                 || folder == EditState::Saving
                 || section.is_some_and(|section| section.saving())
                 || tunnels.is_some_and(|section| section.saving()),
@@ -1228,6 +1231,12 @@ impl HostSettingsDialog {
                 tunnels: tunnels.is_some_and(|section| section.unsaved(cx)),
             },
         )
+    }
+
+    /// Whether the open Destination or Alias field's save is out, whichever page is shown.
+    fn field_saving(&self) -> bool {
+        self.editing
+            .is_some_and(|field| self.input(field).draft().is_saving())
     }
 
     /// Whether the open Destination or Alias field holds typing a close would drop: the user touched it and its text
@@ -1760,8 +1769,10 @@ impl HostSettingsDialog {
         })
     }
 
-    /// Whether `page` holds changes the user has not saved, or a save still out: the folder field's draft on Checkouts
-    /// or the selection on Credentials or Tunnels. Other pages have no footer save.
+    /// Whether `page` holds changes the user has not saved, or a save still out: the folder field's draft on Checkouts,
+    /// the selection on Credentials or Tunnels, or the open field on Connection, as the close question judges it
+    /// ([`Self::connection_unsaved`]), so the dot and the question never disagree. A switch and an icon choice save as
+    /// they are made and get no dot, on any page.
     fn page_edited(&self, page: Page, cx: &App) -> bool {
         match page {
             Page::Checkouts => self.checkout.read(cx).edit_state() != EditState::Clean,
@@ -1773,7 +1784,8 @@ impl HostSettingsDialog {
                 .tunnels
                 .as_ref()
                 .is_some_and(|section| section.read(cx).edited(cx)),
-            Page::Connection | Page::Appearance | Page::Permissions => false,
+            Page::Connection => self.field_saving() || self.connection_unsaved(cx),
+            Page::Appearance | Page::Permissions => false,
         }
     }
 

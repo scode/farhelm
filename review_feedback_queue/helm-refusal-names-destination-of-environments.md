@@ -22,29 +22,32 @@ old words. No accepted gap, TODO.md entry or BUGS.md entry covers it.
 Location: `crates/farhelm-helm/src/sessions.rs:884` (`refusal_text`)
 
 `refusal_text` words the refusal of an operation on a session whose host isn't connected. It gets the host's provider,
-but uses it only for stopped and suspended environments. Three other states name a destination for every kind of host:
+but uses it only for stopped and suspended environments. Two other states name a destination for every kind of host:
 
 - changed ID (906): "adopt the new identity or fix the destination";
-- no ID reported (914): "fix the host so it reports its identity, or retarget or remove this entry";
-- duplicate (922): "remove that entry or change this one's destination, then press Retry".
+- no ID reported (914): "fix the host so it reports its identity, or retarget or remove this entry".
+
+A third, the duplicate, did so too until `host-settings-keep-edits` changed it to point to Hosts.
+
+The refusals of a setup or update say the same for these two states (`attach_refusal`, `changed_identity_refusal` and
+`unverified_identity_remedy` in `crates/farhelm-helm/src/provisioning/service.rs`). That plan's reviewers found them.
 
 In the app, `edits_destination` (`crates/gui/farhelm-gui/src/hosts/offers.rs`) offers a destination for SSH hosts only.
 The address of a sandbox or container is Farhelm's to manage, and the helm's own machine has none.
 
 What the rules say: R-85V5V (`crates/farhelm-helm/src/sessions/CONTRACT.md`) wants the refusal to name the state, which
-it does. R-0GZCQ asks for an actionable error. R-NEN0F and R-JWFRY (`CONTRACT/hosts-connection.md`) themselves say "fix
-the destination" and "change this one's destination" without telling kinds of host apart. The plan above changes both
-rules to do so.
+it does. R-0GZCQ asks for an actionable error. R-NEN0F (`CONTRACT/hosts-connection.md`) itself says "fix the
+destination" without telling kinds of host apart. The plan above changes it to do so.
 
-Verify: a unit test of `refusal_text` with a provider and each of the three states, checking that the text doesn't
-mention a destination or retargeting.
+Verify: a unit test of `refusal_text` with a provider and each of the two states, checking that the text doesn't mention
+a destination or retargeting.
 
-Fix: word the three states by kind of host, using the provider the function already gets and matching what the app says
+Fix: word the two states by kind of host, using the provider the function already gets and matching what the app says
 after the plan above. A test in `sessions_tests.rs` already calls the function with six states and no provider, so SSH
 hosts keep their words.
 
 Confidence: confirmed from source; not executed. How a sandbox reaches a changed ID is taken from
-`sandbox-identity-advice-names-ssh-settings.md`. I did not establish that one can reach the other two states.
+`sandbox-identity-advice-names-ssh-settings.md`. I did not establish that one can reach the other state.
 
-Possible cover: R-NEN0F and R-JWFRY as worded today, though neither says why such advice would be right for a host
-without a destination.
+Possible cover: R-NEN0F as worded today, though it doesn't say why such advice would be right for a host without a
+destination.

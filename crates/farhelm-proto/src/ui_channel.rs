@@ -1488,8 +1488,8 @@ pub enum HostStateView {
     #[serde(rename = "identity-unverified")]
     IdentityUnverified { recorded: String },
     /// This ENTRY reaches a machine another entry already holds. Nothing is
-    /// connected through it; the user removes the other entry or changes
-    /// this one's destination, then presses Retry.
+    /// connected through it until the user resolves it (R-JWFRY says how) and
+    /// presses Retry.
     #[serde(rename = "duplicate")]
     Duplicate { twin: i64, identity: String },
     /// A transition, including a suspension first observed at the provider.

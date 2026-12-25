@@ -22,6 +22,7 @@ use gpui::SharedString;
 
 use crate::environment_ui::ProviderUi;
 use crate::host_text::{HostSentence, HostText};
+use crate::hosts::identity::display_name;
 use crate::hosts::offers::{HostKind, runs_newer_version};
 use crate::local_time::{self, Zone};
 
@@ -271,15 +272,15 @@ pub(crate) enum Kind {
 /// An environment's details open with its name, recipe, container host and size. On both environment
 /// and ordinary SSH hosts, live tunnel health and one line per mapping precede any credential delivery
 /// warning. Then come the destination behind an alias, the evidence for the phase and the remedy where
-/// waiting will not help. `twin` names another host by id, as the duplicate lines mention the entry that holds the
-/// same machine, or `None` when the registry does not list it. `zone` is the viewer's time zone, for the times the
-/// evidence gives.
+/// waiting will not help. `twin` finds another host by id, since the duplicate lines name the entry that holds the
+/// same machine and advise by its kind, or gives `None` when the registry does not list it. `zone` is the viewer's
+/// time zone, for the times the evidence gives.
 ///
 /// Each line is drawn under `host-detail-<host id>-<n>`, numbered from 0 in this order, which is how the panel's tests
 /// and the agent bridge find a row's lines.
-pub(crate) fn detail_lines(
+pub(crate) fn detail_lines<'a>(
     host: &HostView,
-    twin: impl Fn(i64) -> Option<HostText>,
+    twin: impl Fn(i64) -> Option<&'a HostView>,
     zone: Zone,
 ) -> Vec<(Kind, HostSentence)> {
     let id = host.id;
@@ -320,12 +321,12 @@ pub(crate) fn detail_lines(
 /// The progress card's connection detail for `host`, drawn under `id`: what the helm knows about its phase, the same
 /// line its row's details show ([`detail_lines`]' evidence), or `None` while it is connected, when the card has no
 /// connection section (the old card's `host_state_detail`, shown only while `!is_connected`). The card follows the host
-/// entry, not the run, so a host that reconnects mid-run loses the section at the next push. `twin` names a duplicate's
+/// entry, not the run, so a host that reconnects mid-run loses the section at the next push. `twin` finds a duplicate's
 /// other entry, as for the row, and `zone` is the viewer's, for the times the line gives.
-pub(crate) fn connection_line(
+pub(crate) fn connection_line<'a>(
     host: &HostView,
     id: impl Into<gpui::ElementId>,
-    twin: impl Fn(i64) -> Option<HostText>,
+    twin: impl Fn(i64) -> Option<&'a HostView>,
     zone: Zone,
 ) -> Option<HostSentence> {
     match host.state {
@@ -398,10 +399,10 @@ fn lifecycle_infinitive(direction: &LifecycleDirection, starting: bool) -> &'sta
 /// Hosts and the unavailable session card share the provider's wording for transitions, suspensions and deletions.
 /// A stopped container's start has its own verb even though the lifecycle direction is Resuming. Other phases and
 /// hosts without a provider use [`evidence`] directly.
-pub(crate) fn host_evidence(
+pub(crate) fn host_evidence<'a>(
     line: HostSentence,
     host: &HostView,
-    twin: &impl Fn(i64) -> Option<HostText>,
+    twin: &impl Fn(i64) -> Option<&'a HostView>,
     zone: Zone,
 ) -> HostSentence {
     match (&host.state, HostKind::of(host).provider()) {
@@ -464,10 +465,10 @@ fn stopped_line(line: HostSentence, start_failed: Option<&str>) -> HostSentence 
 /// whose smaller diagnostics line is this one after the host's name, as the old card's was. The progress card reaches it
 /// through [`connection_line`]. The times it gives (when a suspension was noticed, when a provider was asked) are the
 /// viewer's local time in `zone`.
-pub(crate) fn evidence(
+pub(crate) fn evidence<'a>(
     line: HostSentence,
     state: &HostStateView,
-    twin: &impl Fn(i64) -> Option<HostText>,
+    twin: &impl Fn(i64) -> Option<&'a HostView>,
     zone: Zone,
 ) -> HostSentence {
     match state {
@@ -579,9 +580,9 @@ pub(crate) fn evidence(
             .text(")."),
         HostStateView::Duplicate { twin: id, identity } => {
             let line = match twin(*id) {
-                Some(name) => line
+                Some(other) => line
                     .text("This address points to the same machine as ")
-                    .host(&name),
+                    .host(&display_name(other)),
                 None => line.text(format!(
                     "This address points to the same machine as host {id}"
                 )),
@@ -672,12 +673,16 @@ pub(crate) fn fixed_in_settings(host: &HostView) -> bool {
 /// remote host with no supervisor, the helm names the start command itself, from that host entry's program and state
 /// directory.)
 ///
+/// A duplicate's advice is to remove the other entry only where that merely forgets it
+/// ([`HostKind::removal_only_forgets`]). The computer Farhelm runs on has no Remove at all, and removing a sandbox or a
+/// container deletes its machine, so beside one of those the entry to give up is this one (R-JWFRY).
+///
 /// The remedy is appended to `line`. Visible to the crate for the session pane's unavailable card, which explains an
 /// unreachable session with it where there is one, as the old card did.
-pub(crate) fn remedy(
+pub(crate) fn remedy<'a>(
     line: HostSentence,
     state: &HostStateView,
-    twin: &impl Fn(i64) -> Option<HostText>,
+    twin: &impl Fn(i64) -> Option<&'a HostView>,
 ) -> Option<HostSentence> {
     match state {
         HostStateView::Connecting { stage: ConnectionStage::WaitingForSignIn, .. } => {
@@ -709,9 +714,12 @@ pub(crate) fn remedy(
              retrying and will reconnect automatically once it reports its ID again.",
         )),
         HostStateView::Duplicate { twin: id, .. } => Some(match twin(*id) {
-            Some(name) => line
+            Some(other) if !HostKind::of(other).removal_only_forgets() => {
+                line.text("Remove this host, or change its SSH destination and choose Retry.")
+            }
+            Some(other) => line
                 .text("Remove ")
-                .host(&name)
+                .host(&display_name(other))
                 .text(" or change this host's SSH destination, then choose Retry."),
             None => line.text(
                 "Remove the other host or change this host's SSH destination, then choose Retry.",
