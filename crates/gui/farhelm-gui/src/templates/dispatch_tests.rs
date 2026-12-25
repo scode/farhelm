@@ -20,7 +20,7 @@ use farhelm_proto::ui_channel::{
     Availability, Collection, CollectionChanges, CollectionMeta, CollectionState, HostStateView,
     HostView, KeyedEntry, Preferences, SessionRow,
 };
-use farhelm_proto::{LaunchHarness, LaunchTarget, Place};
+use farhelm_proto::{LaunchHarness, LaunchPermission, LaunchTarget, Place};
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::json;
 
@@ -2687,11 +2687,18 @@ fn with_yolo_go() -> CollectionState {
 
 /// The templates collection of [`templates`], available, with `extra` added last.
 fn templates_with(extra: LaunchTemplate) -> CollectionState {
+    templates_with_all(vec![extra])
+}
+
+/// [`templates_with`] several added, in order.
+fn templates_with_all(extra: Vec<LaunchTemplate>) -> CollectionState {
     let mut state = templates(Availability::Available);
-    state.entries.push(KeyedEntry {
-        key: extra.name.clone(),
-        value: serde_json::to_value(&extra).unwrap(),
-    });
+    state
+        .entries
+        .extend(extra.into_iter().map(|extra| KeyedEntry {
+            key: extra.name.clone(),
+            value: serde_json::to_value(&extra).unwrap(),
+        }));
     let keys: Vec<String> = state
         .entries
         .iter()
@@ -3363,6 +3370,69 @@ fn a_shortcut_removing_the_focused_control_moves_focus_to_the_search(cx: &mut Te
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
 }
 
+/// Why this matters: the permission warning comes and goes by itself around a control the user may be on. If focus went
+/// elsewhere then, their next Enter would choose something they were not looking at (R-1AA63). A shortcut would send it
+/// to the search box although the option it was on is still there (R-ESBSE).
+///
+/// Specified: in New on Codex with Guarded chosen, focus is on YOLO, which is not chosen. Key 1 applies a template for
+/// OpenCode, which cannot run Guarded, so the warning shows. It runs out. Key 2 applies one for Codex with Guarded, and
+/// key 1 brings the warning back. Key 2 takes it away again while it shows. YOLO is offered throughout, and it has
+/// focus after every step, under the same handle: a new one would mean that focus was lost and found again. Nothing is
+/// launched.
+#[gpui::test]
+fn a_permission_option_keeps_focus_while_the_warning_comes_and_goes(cx: &mut TestAppContext) {
+    use crate::launcher::escalation_tests::banner as warning;
+
+    const YOLO: &str = "launcher-permissions-YOLO";
+    let (mut helm, cx) = window(cx, None);
+    let guarded = TemplateFields {
+        agent: Some(LaunchHarness::Codex),
+        permissions: Some(Some(LaunchPermission::Guarded)),
+        ..TemplateFields::default()
+    };
+    let opencode = TemplateFields {
+        agent: Some(LaunchHarness::OpenCode),
+        ..TemplateFields::default()
+    };
+    push(
+        &mut helm,
+        cx,
+        templates_with_all(vec![
+            template("guarded", guarded),
+            template("opencode", opencode),
+        ]),
+    );
+    push(
+        &mut helm,
+        cx,
+        bound(None, &[("1", "opencode"), ("2", "guarded")]),
+    );
+    open_with_the_catalog_read(&mut helm, cx, codex_draft(), &json!({}));
+    launcher::view_tests::click_in_body(cx, "launcher-permissions-Guarded");
+    keys(cx, "tab");
+    let held = cx.update(|window, cx| window.focused(cx));
+
+    let steps: [(&str, Press, bool); 6] = [
+        ("the start", |_| (), false),
+        ("a warning", |cx| number_key(cx, 1), true),
+        (
+            "its time runs out",
+            |cx| test_support::advance(cx, Duration::from_secs(9)),
+            false,
+        ),
+        ("back to Guarded", |cx| number_key(cx, 2), false),
+        ("another warning", |cx| number_key(cx, 1), true),
+        ("taken away", |cx| number_key(cx, 2), false),
+    ];
+    for (step, act, warned) in steps {
+        act(cx);
+        assert!(creates(&mut helm, cx).is_empty(), "{step}");
+        assert_eq!(warning(cx).is_some(), warned, "{step}: the premise");
+        assert_eq!(focused_id(cx).as_deref(), Some(YOLO), "{step}");
+        assert!(cx.update(|window, cx| window.focused(cx)) == held, "{step}");
+    }
+}
+
 /// R-DBAH9: "Outside the launcher an unbound number key opens Templates with a binding hint", and a key bound to a name
 /// no template has is as unusable (the old dispatcher fell back to the hint for both). A key that did nothing would
 /// leave the user guessing how to give it a template. Specified: with 1 on `deleted` and 0 unbound, each key sends no
@@ -3593,7 +3663,7 @@ pub(super) fn unreadable(error: &str) -> CollectionState {
     }
 }
 
-/// A template shortcut press, as a test makes it: the ⚡ chord or one number key.
+/// One thing a test does to the window: usually a template shortcut press, the ⚡ chord or one number key.
 type Press = fn(&mut VisualTestContext);
 
 /// The real main view over a fake helm that has pushed no preferences at all: the sessions, hosts and templates of
