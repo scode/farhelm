@@ -208,8 +208,8 @@
 //!   (R-TJPYT) before they get here, and `map_key` holds back nothing else.
 //!
 //! NOTE: On Linux a key's text reaches text input only when at most Shift is held (GPUI's Linux rule, on Wayland and
-//! X11 alike), so a key the mapping leaves to text input with Alt or Ctrl+Alt held types nothing there. The old app
-//! never had a Linux window to compare with; the gap is recorded, not built around.
+//! X11 alike), so a key the mapping leaves to text input with Ctrl+Alt held, or a keypad key with Alt, types nothing
+//! there. The old app never had a Linux window to compare with; the gap is recorded, not built around.
 //!
 //! An input method's composition in progress (marked text) is not shown at the cursor, and its candidate window sits
 //! wherever the platform puts it for a field it cannot locate, as in the old app: input method work stays at what
@@ -2222,13 +2222,14 @@ enum KeyRoute {
 
 /// What becomes of a key that is the program's, typed on `platform`: sent as a key, left to text input, or nothing.
 ///
-/// `map_key` (`farhelm-input-mapping`, ported from the old app's key handling) decides. A key it sends is one `Key`
-/// message. A key it leaves to text input (a Shift letter, a space, an Option character on a Mac, a dead key, a key
-/// typed while an input method composes) goes to the platform's text input, which commits text through the input
-/// handler, as the old app's hidden input element got its text from the browser. A key it cancels and anything it does
-/// not handle send nothing. Its paging decision covers Shift+PageUp and Shift+PageDown with any further modifiers, as
-/// the old app's key handling did; the keymap binds only the plain chords, so the others page from here. Select all is
-/// the keymap's to make, which already gave its key to the terminal, so it sends nothing here.
+/// `map_key` (`farhelm-input-mapping`, ported from the old app's key handling) decides. A key it sends is one
+/// message: a `Key`, or a `Text` for Alt with a character no US key types. A key it leaves to text input (a Shift
+/// letter, a space, an Option character on a Mac, a dead key, a key typed while an input method composes) goes to the
+/// platform's text input, which commits text through the input handler, as the old app's hidden input element got its
+/// text from the browser. A key it cancels and anything it does not handle send nothing. Its paging decision covers
+/// Shift+PageUp and Shift+PageDown with any further modifiers, as the old app's key handling did; the keymap binds only
+/// the plain chords, so the others page from here. Select all is the keymap's to make, which already gave its key to the
+/// terminal, so it sends nothing here.
 ///
 /// NOTE: A key routed to text input must keep propagating (GPUI hands a key's text to the input handler only then),
 /// and a key sent here must not (or its text would arrive a second time through the handler). The listener's

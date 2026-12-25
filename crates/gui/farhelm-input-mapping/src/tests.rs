@@ -770,37 +770,241 @@ fn meaningful_native_chords_have_exact_supervisor_bytes() {
     }
 }
 
-/// AppKit gives Enter a newline key_char even though it is a named terminal key.
-/// The text-difference filter must apply only to printable keys, otherwise even
-/// an ordinary native Mac Enter would accidentally become text input.
+/// AppKit gives Enter a newline key_char, and Tab a tab, even though they are named terminal keys, and whatever
+/// modifiers are held. The text-difference filters must apply only to printable keys, otherwise even an ordinary native
+/// Mac Enter would accidentally become text input, and Ctrl+Option+Enter would never reach a program that binds it.
 #[test]
 fn appkit_named_key_character_does_not_bypass_key_mapping() {
-    for shift in [false, true] {
-        let e = KeyDown {
-            key_char: Some("\n"),
-            modifiers: Modifiers {
-                shift,
-                ..Modifiers::default()
-            },
-            ..event("enter")
-        };
-        let Decision::Send(message) =
-            map_key(e, Platform::Mac, &mut Composition::default(), terminal())
-        else {
-            panic!("AppKit Enter not sent");
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+    let control_option = Modifiers {
+        control: true,
+        alt: true,
+        ..Modifiers::default()
+    };
+    for (key, text, modifiers, bytes) in [
+        ("enter", "\n", Modifiers::default(), "0d"),
+        ("enter", "\n", shift, "1b0d"),
+        ("enter", "\n", control_option, "1b0d"),
+        ("tab", "\t", control_option, "09"),
+    ] {
+        let press = KeyDown {
+            key_char: Some(text),
+            modifiers,
+            ..event(key)
         };
         assert_eq!(
-            hex(&InputEncoder::new()
-                .encode(
-                    &message,
-                    &modes(false),
-                    Size {
-                        columns: 80,
-                        lines: 24
-                    }
-                )
-                .unwrap()),
-            if shift { "1b0d" } else { "0d" }
+            sent_bytes(press, Platform::Mac),
+            Some(bytes.into()),
+            "{key} with {modifiers:?}"
+        );
+    }
+}
+
+/// The bytes a program reads for a press of a key in a focused terminal, by the supervisor's real encoder, or `None`
+/// when the press isn't sent and is left to text input.
+fn sent_bytes(press: KeyDown<'_>, platform: Platform) -> Option<String> {
+    match map_key(press, platform, &mut Composition::default(), terminal()) {
+        Decision::Send(message) => {
+            message.validate().unwrap();
+            let size = Size {
+                columns: 80,
+                lines: 24,
+            };
+            let bytes = InputEncoder::new().encode(&message, &modes(false), size);
+            Some(hex(&bytes.unwrap()))
+        }
+        Decision::Text { cancel: false } => None,
+        other => panic!("{press:?} gave {other:?}"),
+    }
+}
+
+/// A key press as GPUI's Linux backend reports it: the key's position, what it is labeled, what it types, and the Shift
+/// really held. GPUI drops Shift from the logical modifiers of a symbol, so the callers leave it out there.
+fn linux_press<'a>(
+    position: &'a str,
+    key: &'a str,
+    key_char: Option<&'a str>,
+    shift: bool,
+    modifiers: Modifiers,
+) -> KeyDown<'a> {
+    KeyDown {
+        native: Some(NativeKey {
+            identity: NativeIdentity::Xkb(position),
+            shift,
+        }),
+        key_char,
+        modifiers,
+        ..event(key)
+    }
+}
+
+const ALT: Modifiers = Modifiers {
+    control: false,
+    alt: true,
+    shift: false,
+    platform: false,
+    function: false,
+};
+const CONTROL: Modifiers = Modifiers {
+    control: true,
+    alt: false,
+    shift: false,
+    platform: false,
+    function: false,
+};
+
+/// Without an input method, GPUI's Linux backend delivers each key of a Compose sequence as a press with no text, and
+/// the composed character with the last one. Sending those presses put an apostrophe in front of every é.
+///
+/// Specified: a printable press without text is left to text input, Shift held or not. The same press with its text is
+/// sent (a space goes to the program too, by its key code). A Ctrl chord whose text would be a control
+/// character has none on Linux and is still sent, and so are named keys.
+#[test]
+fn a_compose_step_is_not_typed() {
+    let plain = Modifiers::default();
+    for (position, key, text, shift, typed) in [
+        ("AC11", "'", "'", false, "27"),
+        ("AC11", "\"", "\"", true, "22"),
+        ("AD03", "e", "e", false, "65"),
+    ] {
+        let step = linux_press(position, key, None, shift, plain);
+        assert_eq!(
+            sent_bytes(step, Platform::Linux),
+            None,
+            "{key} mid-sequence"
+        );
+        let press = linux_press(position, key, Some(text), shift, plain);
+        assert_eq!(sent_bytes(press, Platform::Linux), Some(typed.into()));
+    }
+    let space = linux_press("SPCE", "space", None, false, plain);
+    assert_eq!(sent_bytes(space, Platform::Linux), None);
+    let control_e = linux_press("AD03", "e", None, false, CONTROL);
+    assert_eq!(sent_bytes(control_e, Platform::Linux), Some("05".into()));
+    let escape = linux_press("ESC", "escape", None, false, plain);
+    assert_eq!(sent_bytes(escape, Platform::Linux), Some("1b".into()));
+}
+
+/// Alt+B jumps back a word in a shell, and has to on a Russian layout too, where the key types и. A character no US key
+/// types can't go out as a key, because the supervisor would encode the US key at that position: German Alt+ö would
+/// arrive as Alt+;.
+///
+/// Specified: with Alt alone, a non-Latin letter, or the combining mark a Hindi or Thai letter key can have in its place,
+/// sends Escape and the letter a US keyboard has there (with its case). Any other character outside ASCII, a Latin
+/// letter such as Igbo ụ or a sign such as €, sends Escape and itself. Without Alt all of them stay with text input. The
+/// first press after a dead key sends nothing, as for every other key.
+#[test]
+fn alt_reaches_the_program_on_layouts_beyond_ascii() {
+    for (position, key, text, shift, bytes) in [
+        ("AB05", "b", "и", false, "1b62"),
+        ("AB05", "b", "И", true, "1b42"),
+        ("AB08", ",", "б", false, "1b2c"),
+        ("AB08", "<", "Б", true, "1b3c"),
+        ("AC03", "d", "\u{94d}", false, "1b64"),
+        ("AC06", "h", "\u{e49}", false, "1b68"),
+        ("AC10", ";", "ö", false, "1bc3b6"),
+        ("AC10", ";", "ụ", false, "1be1bba5"),
+        ("AD03", "e", "€", false, "1be282ac"),
+        ("AE02", "eacute", "é", false, "1bc3a9"),
+        ("TLDE", "twosuperior", "²", false, "1bc2b2"),
+    ] {
+        let modifiers = Modifiers {
+            shift: shift && key == "b",
+            ..ALT
+        };
+        let press = linux_press(position, key, Some(text), shift, modifiers);
+        assert_eq!(
+            sent_bytes(press, Platform::Linux),
+            Some(bytes.into()),
+            "Alt+{text}"
+        );
+        let typed = KeyDown {
+            modifiers: Modifiers {
+                alt: false,
+                ..modifiers
+            },
+            ..press
+        };
+        assert_eq!(sent_bytes(typed, Platform::Linux), None, "{text}");
+    }
+    let mut after_dead_key = Composition {
+        marked: false,
+        dead_pending: true,
+    };
+    let press = linux_press("AC10", ";", Some("ö"), false, ALT);
+    assert_eq!(
+        map_key(press, Platform::Linux, &mut after_dead_key, terminal()),
+        Decision::Text { cancel: false }
+    );
+    assert!(!after_dead_key.dead_pending);
+}
+
+/// The supervisor encodes a key by the US layout, so Alt with a symbol has to name the US key and Shift that type it.
+/// On a French layout & is unshifted where the US keyboard has 1, and the digits take Shift. Sending the Shift really
+/// held turned Alt+& into Alt+7.
+///
+/// Specified: Alt with a symbol or digit sends Escape and that character. What a US layout, the keypad and the function
+/// keys send is unchanged: a keypad digit still sends nothing with Alt, and Alt+Shift+F5 keeps its Shift.
+#[test]
+fn alt_with_a_symbol_sends_the_symbol_the_key_types() {
+    for (layout, position, key, shift, bytes) in [
+        ("French", "AE01", "&", false, Some("1b26")),
+        ("French", "AE01", "1", true, Some("1b31")),
+        ("German", "AE07", "/", true, Some("1b2f")),
+        ("US", "AE01", "1", false, Some("1b31")),
+        ("US", "AE01", "!", true, Some("1b21")),
+        ("US", "KP1", "1", false, None),
+    ] {
+        let press = linux_press(position, key, Some(key), shift, ALT);
+        assert_eq!(
+            sent_bytes(press, Platform::Linux),
+            bytes.map(String::from),
+            "{layout} Alt+{key}"
+        );
+    }
+    let alt_shift = Modifiers { shift: true, ..ALT };
+    let f5 = linux_press("FK05", "f5", None, true, alt_shift);
+    assert_eq!(
+        sent_bytes(f5, Platform::Linux),
+        Some("1b5b31353b347e".into())
+    );
+}
+
+/// Ctrl+/ is undo in many shells and editors, and terminals send byte 1f for it. Where / takes Shift, Shift can't be
+/// left out of the chord, so it must not change the bytes.
+///
+/// Specified: Ctrl with a key labeled / sends 1f, Shift held or not, on both platforms. Ctrl+Shift with the key labeled
+/// ? (a US keyboard) sends nothing, as before.
+#[test]
+fn control_slash_is_sent_wherever_the_layout_has_the_slash() {
+    let mac = |code, key, shift| KeyDown {
+        native: Some(NativeKey {
+            identity: NativeIdentity::Mac(code),
+            shift,
+        }),
+        modifiers: CONTROL,
+        ..event(key)
+    };
+    let linux = |position, key, shift| linux_press(position, key, None, shift, CONTROL);
+    for (layout, platform, press, bytes) in [
+        ("US", Platform::Linux, linux("AB10", "/", false), Some("1f")),
+        ("US", Platform::Mac, mac(0x2c, "/", false), Some("1f")),
+        (
+            "French",
+            Platform::Linux,
+            linux("AB09", "/", true),
+            Some("1f"),
+        ),
+        ("German", Platform::Mac, mac(0x1a, "/", true), Some("1f")),
+        ("US", Platform::Linux, linux("AB10", "?", true), None),
+        ("US", Platform::Mac, mac(0x2c, "?", true), None),
+    ] {
+        assert_eq!(
+            sent_bytes(press, platform),
+            bytes.map(String::from),
+            "{layout} {platform:?} {press:?}"
         );
     }
 }

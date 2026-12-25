@@ -75609,3 +75609,124 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `luqvtszvpnyx`, bookmark
   `plan/voice-stops-and-sends/06-host-text`,
   [#6482](https://github.com/scode/farhelm/pull/6482/changes).
+
+## compose-key-types-intermediate-keys.md
+
+- Outcome: `fix code`
+- Assessment: You use Farhelm on a Linux desktop without an input method running and type é with the Compose key, an
+  apostrophe and e. The agent or shell receives the apostrophe and then the é. You see the extra character and have to
+  delete it each time. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced. While a
+  sequence is in progress, both Linux backends clear the key's text, send empty marked text and still deliver the key
+  press (vendor/gpui_platform_linux/src/linux/wayland/client.rs:2225-2235, x11/client.rs:1185-1196). Empty marked text
+  records no composition (terminal/attached.rs:4550-4552), so the guard at
+  crates/gui/farhelm-input-mapping/src/keys.rs:125 does not apply, and every fallback to text input at keys.rs:162-188
+  needs the text that was cleared. An unmodified printable key is then sent (keys.rs:460-468). Dead keys with a visible
+  accent are safe because their marked text is not empty. Marked partly because the app side is confirmed but which
+  desktops hit it is not. Not verified: Never observed running. Which desktops deliver raw keys rather than composing
+  through an input method, and whether a compose table loads there, need a real try. Bucket: `high`. `high` is right if
+  it is confirmed on a common desktop. The extra characters are visible and nothing is lost.
+- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
+  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
+  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
+  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
+  this finding that means `fix code`.
+- Completion criteria: Treat a printable key that arrives without its text and without Ctrl, Alt or Cmd as part of a
+  composition, and leave it to text input. Alternatively have the Linux backend mark such key presses. About 45 lines,
+  tests included.
+- Execution: Fixed as decided. Change `lxzrltutnqks`, bookmark `plan/keyboards-type-their-letters/01-key-mapping`,
+  [#6497](https://github.com/scode/farhelm/pull/6497/changes).
+
+## alt-letters-dead-on-non-latin-layouts.md
+
+- Outcome: `fix code`
+- Assessment: You use Farhelm on Linux with the keyboard switched to Russian, Greek or another non-Latin layout. In a
+  terminal, Alt+B to jump back a word, or any other Alt and letter shortcut, does nothing. Ctrl shortcuts still work,
+  and so does Alt once you switch layout. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  A key whose character is not ASCII and differs from its label is left to text input unless Ctrl or Cmd is held; Alt is
+  not excluded (crates/gui/farhelm-input-mapping/src/keys.rs:170-174). Linux text input accepts a key only with at most
+  Shift held (vendor/gpui_platform_linux/src/linux/wayland/window.rs:1625, x11/window.rs:1232), so it is dropped. The
+  label itself is guessed from the key's position (platform.rs guess_ascii, about 1430-1481), so the information needed
+  is there, and client_action would send Alt with a letter (keys.rs:448-453). The gap is known: "the gap is recorded,
+  not built around" (terminal/attached.rs:209-211), though that note does not mention losing every Alt shortcut. Not
+  verified: Not run. That the keyboard library reports the plain letter while Alt is held, on layouts where Alt selects
+  no level, was not checked. Bucket: `high`. `high` fits affected users, for whom it is constant; `other` is arguable,
+  because nothing wrong is sent.
+- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
+  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
+  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
+  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
+  this finding that means `fix code`.
+- Completion criteria: On Linux, send Alt chords as keys when the label is ASCII. Accented keys with no ASCII label need
+  the character sent after Escape, and could be left out. About 40 lines, tests included.
+- Execution: Fixed as decided. Change `lxzrltutnqks`, bookmark `plan/keyboards-type-their-letters/01-key-mapping`,
+  [#6497](https://github.com/scode/farhelm/pull/6497/changes).
+
+## alt-symbols-wrong-on-non-us-layouts.md
+
+- Outcome: `fix code`
+- Assessment: In the Linux app with a French or German keyboard, you press Alt with a digit or symbol in a terminal. The
+  program receives a different one: Alt+& arrives as Alt+7, for example. Your editor or shell then runs another
+  shortcut, or none. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  farhelm-input-mapping/src/keys.rs: infer() finds the US key that prints the symbol (& is Shift+7), then map_key resets
+  the implied Shift and uses the Shift really held (keys.rs, `key.mods = 0` for native events). The supervisor turns
+  that key number and Shift into a character by the US layout (farhelm-supervisor/src/grid_input.rs:517, 547-573), so &
+  becomes 7, and a shifted 1 on a French keyboard becomes an exclamation mark. The tests use a US layout only. Letters
+  are unaffected, and on a Mac Option types characters instead. The Linux app has no installer yet (R-8QWNH). Not
+  verified: Not run on such a keyboard; the layouts are from general knowledge. Bucket: `other`. other is right today;
+  it could count as high once the Linux app is released, since it would be ordinary use on those keyboards.
+- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
+  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
+  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
+  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
+  this finding that means `fix code`.
+- Completion criteria: When Alt is held and the key prints a symbol or digit, keep the Shift that belongs to that symbol
+  on the US layout, so that the pair names the typed character; leave letters and Ctrl as they are. About 45 lines,
+  tests included.
+- Execution: Fixed as decided. Change `lxzrltutnqks`, bookmark `plan/keyboards-type-their-letters/01-key-mapping`,
+  [#6497](https://github.com/scode/farhelm/pull/6497/changes).
+
+## mac-ctrl-option-enter-not-sent.md
+
+- Outcome: `fix code`
+- Assessment: On a Mac you press Ctrl+Option+Enter or Ctrl+Option+Tab in a terminal, for example because you bound it in
+  your editor. The program does not get that key from Farhelm. The same keys work in the Linux app. Partly correct.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. The Mac backend gives Enter and Tab a character
+  whatever modifiers are held (vendor/gpui_platform_macos/src/events.rs:387-394). In map_key
+  (farhelm-input-mapping/src/keys.rs:175-179) the rule for Ctrl plus Alt then sees text that differs from the key's name
+  and treats the key as text input. Its neighbours are limited to printable keys; this one is not. The test
+  appkit_named_key_character_does_not_bypass_key_mapping (src/tests.rs:777) states the intent but tries only plain and
+  Shift Enter. Linux leaves out control characters. The key then goes to the Mac's text input system
+  (gpui_platform_macos/src/window.rs:3137-3146). Not verified: What macOS then does with the key: it may type a line end
+  or tab after all, or nothing. Needs a Mac. Bucket: `other`. other is right: rare chords.
+- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
+  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
+  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
+  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
+  this finding that means `fix code`.
+- Completion criteria: Limit that rule to printable keys, as its neighbours are, and extend the existing test to these
+  modifiers. About 25 lines, tests included.
+- Execution: Fixed as decided. Change `lxzrltutnqks`, bookmark `plan/keyboards-type-their-letters/01-key-mapping`,
+  [#6497](https://github.com/scode/farhelm/pull/6497/changes).
+
+## ctrl-slash-sends-nothing.md
+
+- Outcome: `fix code`
+- Assessment: You press Ctrl+/ in a session, for example to undo in a shell or editor or to trigger a shortcut in an
+  agent. Nothing reaches the program and nothing tells you why. Confirmed. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. crates/gui/farhelm-input-mapping/src/keys.rs client_action: the Ctrl arm accepts key codes
+  65-90, 32, 51-56 and 219-221; slash (191) is missing, so it passes through.
+  crates/farhelm-supervisor/src/grid_input.rs other_key has no Ctrl case for it and returns nothing. The fixture
+  crates/farhelm-supervisor/tests/fixtures/grid-keys.jsonl:1184 pins empty output. No app shortcut uses the chord.
+  R-CAP7W says what works over plain SSH must work here, apart from the limits in R-PT2FR, whose list is 'the whole set
+  of accepted divergences'; Ctrl+/ is not on it. R-Y5AV7 accepts only Ctrl+_ on Linux. Not verified: That common
+  terminals send byte 0x1f for Ctrl+/ was not tested here, nor what macOS does with the chord before Farhelm sees it.
+  Bucket: `other`. The bucket fits: one chord, no lost work.
+- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
+  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
+  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
+  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
+  this finding that means `fix code`.
+- Completion criteria: Map Ctrl+/ to byte 0x1f in both key mappings and update both key fixtures. Alternative: list the
+  chord as an accepted limit in R-PT2FR. About 20 lines, tests included.
+- Execution: Fixed as decided. Change `lxzrltutnqks`, bookmark `plan/keyboards-type-their-letters/01-key-mapping`,
+  [#6497](https://github.com/scode/farhelm/pull/6497/changes).

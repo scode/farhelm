@@ -93,10 +93,10 @@ fn hex(text: &str) -> Vec<u8> {
 /// the Shift+Enter merge, for every key code below 256 (and the keys and
 /// codes the rules read), every modifier set, both platforms and both
 /// cursor-key modes. Every row must match: a difference is a key that types
-/// something other than what shells and agents expect, and other than what
-/// Farhelm's terminals have always typed. The table was first computed from
-/// the xterm.js code Farhelm's terminals used before the grid (its own
-/// `evaluateKeyboardEvent`), and the GUI's input mapping
+/// something other than what shells and agents expect, and, except for
+/// Ctrl+/, other than what Farhelm's terminals have always typed. The table
+/// was first computed from the xterm.js code Farhelm's terminals used before
+/// the grid (its own `evaluateKeyboardEvent`), and the GUI's input mapping
 /// (`crates/gui/farhelm-input-mapping`) holds its half of the rules to the
 /// same table. Which keydowns are sent at all is the grid client's to
 /// decide and test, so the table covers keydowns it would drop too.

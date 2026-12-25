@@ -1603,7 +1603,9 @@ pub enum GridInput {
         mac: bool,
     },
     /// Text to type as is: the printable characters that do not arrive as
-    /// `key` (see there), and composition results.
+    /// `key` (see there), composition results, and ESC with a character for
+    /// Alt with a key whose character no US key types (Alt+ö on Linux), which
+    /// a `key` message cannot name.
     Text { data: String },
     /// One part of a paste. The supervisor wraps the whole paste, from the
     /// first part through the one with `last` set, in bracketed-paste markers

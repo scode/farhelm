@@ -415,17 +415,9 @@ consequences.
   (`farhelm-grid-model/src/links.rs:21`, `paths.rs:66`) know only ASCII punctuation, so in Chinese or Japanese replies a
   following `，` or `。` breaks the web or file link (borderline `high`/`other`).
 
-- [`compose-key-types-intermediate-keys.md`](compose-key-types-intermediate-keys.md) — On Linux without an input method,
-  `map_key` (`farhelm-input-mapping/src/keys.rs:151`) sends a Compose sequence's intermediate keys to the program, so
-  Compose `'` `e` types `'é` instead of `é` (`R-CAP7W`).
-
 - [`mac-ascii-dead-keys-sent-uncomposed.md`](mac-ascii-dead-keys-sent-uncomposed.md) — On macOS, dead keys with an ASCII
   accent go straight to the program (`farhelm-input-mapping/src/keys.rs:151`), so on French or US International layouts
   `^` then `e` types `^e` instead of `ê` (`R-CAP7W`; not tried on a Mac).
-
-- [`alt-letters-dead-on-non-latin-layouts.md`](alt-letters-dead-on-non-latin-layouts.md) — `map_key`
-  (`farhelm-input-mapping/src/keys.rs:170`) treats Alt plus a non-ASCII letter as text that Linux then drops, so Alt
-  shortcuts do nothing on Cyrillic, Greek and similar layouts (borderline `high`/`other`).
 
 - [`smooth-scroll-sends-full-steps.md`](smooth-scroll-sends-full-steps.md) — `WheelAccumulator::consume`
   (`farhelm-input-mapping/src/pointer.rs:189`) does not add up fractions of a line, so on Linux an X11 touchpad or
@@ -1751,18 +1743,6 @@ consequences.
 - [`bold-markdown-address-keeps-asterisk.md`](bold-markdown-address-keeps-asterisk.md) — The last character class of
   `URLS` (`farhelm-grid-model/src/links.rs:23`) allows `*`, so clicking `**https://example.test/a**` opens `.../a*`, and
   a bold `http://localhost:5173` is not a link.
-
-- [`mac-ctrl-option-enter-not-sent.md`](mac-ctrl-option-enter-not-sent.md) — On macOS the Ctrl+Alt text rule
-  (`farhelm-input-mapping/src/keys.rs:175`) also catches named keys, so Ctrl+Option+Enter and Ctrl+Option+Tab are not
-  sent to the program, though the pinned key table sends them.
-
-- [`alt-symbols-wrong-on-non-us-layouts.md`](alt-symbols-wrong-on-non-us-layouts.md) — `map_key`
-  (`farhelm-input-mapping/src/keys.rs:156`) pairs a US key code with the real Shift state, so on a French Linux layout
-  Alt+1 sends Alt+! and Alt+& sends Alt+7 (`R-CAP7W`).
-
-- [`ctrl-slash-sends-nothing.md`](ctrl-slash-sends-nothing.md) — Ctrl+/ is passed over
-  (`farhelm-input-mapping/src/keys.rs:446`), so the undo character common terminals send never arrives; on Linux
-  `R-Y5AV7` also gives Ctrl+_ to text size, so neither undo chord works.
 
 - [`wheel-notch-scrolls-history-threefold.md`](wheel-notch-scrolls-history-threefold.md) — `wheel_pixels`
   (`farhelm-input-mapping/src/pointer.rs:214`) takes one line as one notch, but GPUI on Linux sends three lines per

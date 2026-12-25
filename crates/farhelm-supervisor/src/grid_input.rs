@@ -13,10 +13,10 @@
 //! R-Y35VV promise Shift+Enter's and Escape's behavior), and they are byte for byte what
 //! Farhelm's terminals sent before this encoder existed, when the browser's
 //! xterm.js encoded input, so programs read the keys and clicks they always
-//! have. Pastes are an exception: they lose more control characters than they
-//! did then. The key and mouse encodings are ported from xterm.js 6.0.0 (each
-//! ported function says what it came from), and the checked-in key and mouse
-//! tables pin them:
+//! have. There are two exceptions: pastes lose more control characters than
+//! they did then, and Ctrl+/ sends 0x1f, where it sent nothing. The key and
+//! mouse encodings are ported from xterm.js 6.0.0 (each ported function says
+//! what it came from), and the checked-in key and mouse tables pin them:
 //!
 //! - **Keys** ([`encode_key`]): for a keydown with a sequence of its own,
 //!   that sequence in the legacy xterm encoding only (the kitty keyboard
@@ -327,7 +327,8 @@ pub fn encode_key(
 /// where it sends nothing (including Shift+PageUp/PageDown, which scroll
 /// locally, and Cmd+A on a Mac, which selects locally). Kept in the ported
 /// original's shape rather than simplified, since its value is giving
-/// exactly xterm.js's bytes; the key table holds it to them.
+/// exactly xterm.js's bytes, apart from Ctrl+/; the key table holds it to
+/// them.
 ///
 /// Ported from xterm.js 6.0.0's `evaluateKeyboardEvent`
 /// (src/common/input/Keyboard.ts), MIT; THIRD_PARTY_NOTICES.md, "Code ported
@@ -467,8 +468,8 @@ fn key_sequence(
 /// `evaluateKeyboardEvent`'s default case: every key code the switch does
 /// not name.
 ///
-/// Ported from the default case of xterm.js 6.0.0's `evaluateKeyboardEvent`,
-/// MIT; THIRD_PARTY_NOTICES.md, "Code ported from xterm.js".
+/// Ported from the default case of xterm.js 6.0.0's `evaluateKeyboardEvent`
+/// (Ctrl+/ is added), MIT; THIRD_PARTY_NOTICES.md, "Code ported from xterm.js".
 #[allow(clippy::too_many_arguments)]
 fn other_key(
     key: &str,
@@ -488,6 +489,9 @@ fn other_key(
             32 => 0,
             51..=55 => kc - 51 + 27,
             56 => 0x7f,
+            // Ctrl+/ is Farhelm's addition: xterm.js sends nothing for it, terminals commonly send 0x1f, and what works
+            // over plain SSH has to work here (R-CAP7W).
+            191 => 0x1f,
             219 => 0x1b,
             220 => 0x1c,
             221 => 0x1d,
