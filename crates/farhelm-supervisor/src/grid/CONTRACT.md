@@ -1,8 +1,9 @@
 +++
 summary = "Viewer pipeline: an emulator's screen and history as grid messages, viewer input as program bytes from the program's modes, and the grid stream sender's pacing, stall timeout and coalescing."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/capture","crates/farhelm-terminal-emulator","crates/terminal-host"]
+wire_depends = ["crates/farhelm-helm-client"]
 implements = ["terminal-core","terminal-links","host-operation-waits","keyboard-focus"]
-implements_rules = ["R-C7QWK","R-DMFXM"]
+implements_rules = ["R-C7QWK","R-DMFXM","R-RSRBF"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/examples/grid_stream_bench.rs"
@@ -81,8 +82,10 @@ screen and history are paced to a viewer, and what happens to the input a viewer
 - R-07JHA: The terminal's starting size at create is clamped to at least one column and one row.
 - R-YP71A: An attach to a host that cannot be read is refused as `Unavailable` before any takeover, with a message
   saying whether re-adoption can make it attachable or only a supervisor restart.
-- R-M37BD: An attach waits up to a second for the viewer's size, then sends `hello`, `state`, the visible screen, the
-  history once oldest first in messages of about 32 KiB, and `ReplayComplete`.
+- R-M37BD: An attach waits up to three seconds for a terminal still replaying its journal to catch up, then up to a
+  second for the viewer's size, then sends `hello`, `state`, the visible screen, the history once oldest first in
+  messages of about 32 KiB, and `ReplayComplete`. After a longer replay the viewer's input can still be encoded for a
+  past screen (accepted gap).
 - R-TZ3PE: The attach's catch-up ends early when history changes shape under it, leaving the reset to the live settle
   rule, and is followed at once by a live cycle.
 
@@ -149,12 +152,25 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_grid_
 
 ### R-M37BD: The attach sequence
 
-Beyond R-6F2BJ: an attach waits up to a second for the viewer's size to take effect, then sends `hello`, `state`, the
-visible screen, the history once (oldest first, in messages of about 32 KiB, which bounds what one attachment can have
-queued on the connection), and `ReplayComplete`.
+Beyond R-6F2BJ: while the runtime is still catching up with its host's journal (after a supervisor restart, or after a
+running supervisor adopted the host again, R-WQRM7), an attach first waits up to three seconds for it. It then waits up
+to a second for the viewer's size to take effect, and sends `hello`, `state`, the visible screen, the history once
+(oldest first, in messages of about 32 KiB, which bounds what one attachment can have queued on the connection), and
+`ReplayComplete`. The catch-up comes first because a new size takes effect only after the replayed output.
+
+Why: a viewer types once it has `ReplayComplete`, and before the catch-up the modes are a past screen's (R-21907), so a
+paste of several lines could run line by line. The waits together stay under the five seconds after which a viewer that
+got no message gives the attempt up (R-FCWQN).
+
+Accepted gap: when the replay takes longer than the wait, the viewer goes live anyway, and until the replay ends its
+keys, pastes and mouse input can be encoded for a past screen's modes.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::an_attach_during_output_sends_the_screen_then_the_history,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::an_attach_during_a_replay_waits_for_its_end,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::an_attach_during_a_replay_waits_for_its_size_after_it,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::an_attach_during_a_replay_that_does_not_end_goes_ahead,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::an_attach_during_a_replay_ends_with_the_runtime,
 test:crates/farhelm/tests/e2e/host_terminals.rs::a_host_agent_attaches_as_a_grid
 
 ### R-TZ3PE: The catch-up hands over to the live path
@@ -274,6 +290,7 @@ any such loss fails it, and the viewer attaches again.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::broken_input_is_refused,
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::a_paused_stream_ends_when_its_input_fails,
+test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::an_attach_during_a_replay_ends_when_its_input_fails,
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::a_paste_past_the_backlog_writes_nothing
 
 ### R-JK0YV: The pump ends with the attachment

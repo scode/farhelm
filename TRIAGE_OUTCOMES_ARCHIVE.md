@@ -72143,3 +72143,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `nwypnwrt`, bookmark
   `plan/hosts-reconnect-with-reasons/04-gap-drops-cut-sequence`,
   [#6407](https://github.com/scode/farhelm/pull/6407/changes).
+
+## input-encoded-before-replay-ends.md
+
+- Outcome: `fix spec+code`
+- Assessment: Farhelm has just restarted and is still catching up on a terminal's recent output. If you paste or press a
+  key at that moment, it may be sent the way an earlier program expected, so a multi-line paste could run line by line.
+  Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced. `send_input` (grid_stream.rs
+  around 1065) encodes from the current modes without checking `caught_up`; attach catch-up (426) waits only for the
+  size, and attach refuses only unavailable hosts (handlers.rs:1732). Agent prompts do check it (core.rs:13236).
+  Narrowed: adoption restores the last snapshot first (hosts/terminal.rs:1758-1773), so modes are wrong only if they
+  changed after that snapshot. Not verified: Whether a viewer can really be attached and typing before the replay ends;
+  that needs a timed run. Bucket: `other`. `other` fits while the timing is unproven. It would be `highest` if a viewer
+  were shown to go live before the replay ends.
+- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
+  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
+  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
+  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
+  this finding that means `fix spec+code`. Rules to change: R-M37BD.
+- Completion criteria: Have a new viewer wait, up to a limit, until the terminal has caught up before it is shown as
+  live; state that in the attach rule. About 60 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `vouvnuwk`, bookmark
+  `plan/hosts-reconnect-with-reasons/05-attach-waits-for-catch-up`,
+  [#6408](https://github.com/scode/farhelm/pull/6408/changes).

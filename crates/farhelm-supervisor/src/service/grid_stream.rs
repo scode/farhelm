@@ -25,10 +25,14 @@
 //! - **Attach** ([`GridStream::catch_up`]): `hello`, `state`, the whole
 //!   visible screen, then the history once, oldest first, then the existing
 //!   `ReplayComplete` control message, then live updates (the format's
-//!   attach sequence). The viewer's size is asked for before the sender
-//!   starts, and the sender waits briefly ([`ATTACH_SIZE_WAIT`]) for it to
-//!   take effect, so that the history is not sent at the old width only to
-//!   be reflowed and sent again. The catch-up ends once every history line
+//!   attach sequence). Two bounded waits come first (R-M37BD). A runtime
+//!   still replaying its host's journal holds a past screen with past modes,
+//!   and a viewer types as soon as it has `ReplayComplete`, so the sender
+//!   waits a while ([`CATCH_UP_WAIT`]) for the replay to end. Then, as the
+//!   viewer's size was asked for before the sender started, it waits
+//!   briefly ([`ATTACH_SIZE_WAIT`]) for that to take effect, so that the
+//!   history is not sent at the old width only to be reflowed and sent
+//!   again. The viewer's catch-up ends once every history line
 //!   that was held when it started has been sent or has scrolled off the
 //!   far end, or as soon as history's layout changes under it: the reset
 //!   and the history again are then the live path's to send, after the
@@ -197,6 +201,21 @@ use crate::hosts::{
 /// history at the old width, and then all of it again once the resize
 /// reflowed it. Past the wait it goes ahead at whatever size is in force.
 pub(crate) const ATTACH_SIZE_WAIT: Duration = Duration::from_secs(1);
+
+/// How long an attach waits for a runtime that is still replaying its
+/// host's journal (`HostStatus::caught_up`) before it reads the screen it
+/// starts with. Until the replay ends, the modes a viewer's input is
+/// encoded with are a past screen's, and a paste of several lines could
+/// reach the program as typed lines. A terminal that has caught up, which
+/// is nearly every attach, waits for nothing. Past the wait the attach goes
+/// ahead with what the runtime has (R-M37BD's accepted gap).
+///
+/// A viewer gives an attempt up after five seconds without a message
+/// (R-FCWQN; `replay_idle` in `crates/farhelm-helm-client/src/channel.rs`),
+/// so this and [`ATTACH_SIZE_WAIT`] together have to stay below that. Only
+/// these two waits are promised to: the emulator can be away for a snapshot
+/// when they are over (R-0FVFV), and a viewer that gave up tries again.
+pub(crate) const CATCH_UP_WAIT: Duration = Duration::from_secs(3);
 
 /// History lines read per emulator read while an attach catches up, and so
 /// per round of messages: enough that 12,000 lines take a dozen rounds, few
@@ -421,9 +440,15 @@ impl GridStream {
         self.live().await
     }
 
-    /// The attach sequence: `hello`, `state`, the screen, the history once,
-    /// and `ReplayComplete` (module docs, "Attach").
+    /// The attach sequence: the waits before it, then `hello`, `state`, the
+    /// screen, the history once, and `ReplayComplete` (module docs,
+    /// "Attach").
+    ///
+    /// The replay is waited for before the size, because the runtime
+    /// processes the host's records in order: a new size's record comes
+    /// after the replayed output, so the size cannot take effect first.
     async fn catch_up(&mut self) -> Result<(), ForwarderEnd> {
+        self.await_replay_end().await;
         self.await_attach_size().await;
         // Out of `self` while the read borrows it; put back below.
         let mut history = std::mem::take(&mut self.history);
@@ -500,21 +525,45 @@ impl GridStream {
         self.send_replay_complete().await
     }
 
+    /// Wait, at most [`CATCH_UP_WAIT`], until the runtime has caught up with
+    /// its host's journal. A terminal whose runtime ended meanwhile never
+    /// will, so its attachment goes on at once, to be ended as any other
+    /// whose host is gone or unavailable.
+    async fn await_replay_end(&mut self) {
+        self.await_status(CATCH_UP_WAIT, |status| {
+            status.caught_up
+                || matches!(
+                    status.liveness,
+                    Liveness::Gone | Liveness::Unavailable { .. }
+                )
+        })
+        .await;
+    }
+
     /// Wait, at most [`ATTACH_SIZE_WAIT`], until the terminal has the size
-    /// the viewer attached with, as its status says (never the emulator).
+    /// the viewer attached with.
     async fn await_attach_size(&mut self) {
         let Some(size) = self.attach_size else {
             return;
         };
-        let status = &mut self.status;
-        let _ = tokio::time::timeout(ATTACH_SIZE_WAIT, async {
-            while status.borrow().size != size {
-                if status.changed().await.is_err() {
-                    return;
-                }
+        self.await_status(ATTACH_SIZE_WAIT, |status| status.size == size)
+            .await;
+    }
+
+    /// Wait until the terminal's status satisfies `reached`, for at most
+    /// `limit`, only while the runtime still publishes one, and only until
+    /// the attachment's input fails. It reports nothing, since an attach goes
+    /// ahead either way (after a failed input to [`Self::read_home`], which
+    /// ends it), and it reads the status alone, never the emulator, which may
+    /// be away.
+    async fn await_status(&mut self, limit: Duration, reached: impl FnMut(&HostStatus) -> bool) {
+        let waited = async {
+            tokio::select! {
+                _ = self.status.wait_for(reached) => {}
+                _ = input_failed(&mut self.input_failure) => {}
             }
-        })
-        .await;
+        };
+        let _ = tokio::time::timeout(limit, waited).await;
     }
 
     /// Read the emulator with `read` once it is home, with the status as

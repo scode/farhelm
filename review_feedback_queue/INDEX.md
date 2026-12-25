@@ -3242,10 +3242,6 @@ consequences.
   when its socket file is missing, while `R-HQRVS` never judges a socket gone while a live process names it; the code
   (`host_handover.rs:1259`) follows the first.
 
-- [`input-encoded-before-replay-ends.md`](input-encoded-before-replay-ends.md) — `HostAttach::send_input`
-  (`service/grid_stream.rs:1073`) never checks `caught_up`, so just after a supervisor restart a multi-line paste can be
-  encoded from past modes and run line by line (window length unverified).
-
 - [`resize-drag-test-skips-settle-rule.md`](resize-drag-test-skips-settle-rule.md) — Test gap:
   `a_resize_drag_resets_history_once_it_settles` (`grid_stream/tests.rs:638`), cited by R-7MX1P, can finish its eight
   resizes within one or two sender cycles, so it likely passes without the settle rule.
