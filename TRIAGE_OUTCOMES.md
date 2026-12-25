@@ -1836,21 +1836,6 @@
   terminal host module to both dependency lists. No code change.
 - Execution: planned in `plans/queue/rules-reach-their-code.md`
 
-## trailing-boat-tests-renew-toctou-usable-members.md
-
-- Outcome: `fix code`
-- Assessment: A developer extends the time on a pool of rented test machines. If one breaks while the command runs, it
-  is extended too, which wastes a little of the budget. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
-  not reproduced. scripts/boat/boat-tests.ts runRenew takes the pool lock twice, and the second time it does not call
-  renewMembers to check again which machines are usable. Bucket: `other`. The bucket fits, very rare and cheap.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: Recompute the usable machines inside the second lock, with one test. About 12 lines, tests
-  included.
-- Execution: planned in `plans/queue/tools-release-checks.md`
-
 ## trailing-config-replaced-stale-refusals.md
 
 - Outcome: `fix code`
