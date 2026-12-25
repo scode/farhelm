@@ -1711,31 +1711,6 @@
   show the link clearly. About 180 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/ssh-sign-in-completes.md`
 
-## stuck-image-tag-blocks-image-cleanup.md
-
-- Outcome: `fix code`
-- Assessment: The connection to your container host drops while Farhelm is saving a container image. From then on
-  Farhelm stops deleting old images for that recipe there. Each later refresh leaves another large image on the host's
-  disk, and only deleting the recipe cleans them up. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. commit() records a pending tag before the save (crates/farhelm-helm/src/environment/podman.rs:719-726) and
-  keeps it when the outcome is unknown (podman.rs:742-760). retire_images_unlocked walks the list in order and returns
-  at the first absent tag (crates/farhelm-helm/src/environment/podman/build.rs:969, 1024-1031). Newer images are
-  appended after it (build.rs:553-556), so they are never reached. Only recipe Delete may forget the tag
-  (build.rs:1078). The failed-Rebuild cleanup uses the same function (build.rs:391). The tests plant the tag as the only
-  entry (podman/tests.rs:1007-1041). Bucket: `high`. `high` is acceptable because gigabytes pile up unseen on the user's
-  machine; `other` is arguable, since each refresh adds one image and nothing breaks at first. What settles it: R-APDPJ:
-  "Superseded Farhelm-built images are removed once no container uses them." R-JG8M4, after a failed Rebuild: "the
-  staged images are removed". R-FXS85 only says that the unanswered capture "keeps its ownership tag", which the fix
-  preserves.
-- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": the text quoted above states the required behavior, and main contradicts it.
-- Completion criteria: On an absent tag, keep it, go on with the remaining images, and report the unconfirmed save after
-  the loop. Add a test with an unused image after the stuck tag. Collecting other per-image errors the same way is
-  optional. About 50 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not
-  counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back
-  to the maintainer.
-- Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
-
 ## stopped-container-waits-for-host-farhelm.md
 
 - Outcome: `fix spec+code`
