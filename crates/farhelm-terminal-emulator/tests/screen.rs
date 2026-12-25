@@ -202,7 +202,8 @@ fn titles_read_as_the_program_set_them() {
 /// Tabs read as the format says: one tab character for a tab over blank
 /// cells, spaces for a tab whose cells were written over since, nothing for
 /// a tab sent from the last column, and a tab after a pending wrap starting
-/// the next row.
+/// the next row. Blanks printed under a link or with an underline color are
+/// blank cells like any other.
 ///
 /// Why: Codex's prompt rules look at a row's first characters and
 /// indentation, where a stray tab or missing spaces changes the reading.
@@ -216,6 +217,13 @@ fn tabs_read_as_their_spans() {
         (10, 3, "abcdefghij\tX", "abcdefghij\nX\n\n"),
         (20, 3, "abcdefghi\t", "abcdefghi\t\n\n\n"),
         (20, 6, "a\tb\r\x1b[5GX", "a   X   b\n\n\n\n\n\n"),
+        (
+            20,
+            3,
+            "\x1b]8;;http://x\x1b\\        \x1b]8;;\x1b\\\r\tZ",
+            "\tZ\n\n\n",
+        ),
+        (20, 3, "\x1b[58;5;1m        \x1b[59m\r\tZ", "\tZ\n\n\n"),
     ]);
 }
 

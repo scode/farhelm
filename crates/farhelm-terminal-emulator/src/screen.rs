@@ -116,9 +116,11 @@ fn tab_landings(tab_stops: &[bool], columns: usize) -> Vec<usize> {
     landings
 }
 
-/// Whether a cell holds nothing a capture would show but a space.
+/// Whether a cell holds nothing a capture would show but a space. The text
+/// carries no styling, so a blank with a link or an underline color counts too.
+/// Such a cell has a list of combining characters, but an empty one.
 fn is_blank(cell: &Cell) -> bool {
-    cell.c == ' ' && cell.zerowidth().is_none()
+    cell.c == ' ' && cell.zerowidth().is_none_or(<[char]>::is_empty)
 }
 
 /// The last `max_bytes` of a screen text after trimming trailing whitespace:
