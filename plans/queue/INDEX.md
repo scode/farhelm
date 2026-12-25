@@ -43,3 +43,14 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `host-settings-keep-edits.md` — Keep Host settings open until changes are saved, and make messages about hosts and their sessions true and useful.
 - [pending] `app-starts-and-explains.md` — Open the Mac app in cases where it refuses today, and make its startup and crash messages say what happened. (after `config-transfer-is-safe.md`)
 - [pending] `app-updates-keep-choices.md` — Stop a background update when automatic updates are turned off, and make update checks say what happened, also to screen readers.
+- [pending] `launcher-lists-stay-steady.md` — Keep clicks, Enter and highlights in the launcher's side column and the switcher on the row you chose, and explain refused rows. (after `launch-answers-tell-the-truth.md`)
+- [pending] `tools-release-checks.md` — Make release tests report what really happened and stop getting stuck, and drop retired Cursor from the introduction's drawing.
+- [pending] `tools-spec-lookup.md` — Make the tool that lists the rules for a change stop missing or hiding some of them, with no change to the app.
+- [pending] `tests-restart-and-launch.md` — Repair eleven tests and test tools for restarts, launches and pastes, with no change to the app.
+- [pending] `tests-protocol-and-hosts.md` — Make the tests of typing, long agent messages, stopping agents and connection messages catch the mistakes they claim to.
+- [pending] `tests-end-to-end.md` — Make whole-system tests of uploads, tabs, take-overs, Stop and Delete catch the mistakes they are named after.
+- [pending] `tests-supervisor-store.md` — Repair 15 tests so that mistakes in saved session data or in what Restart brings back are caught before a release.
+- [pending] `tests-supervisor-sessions.md` — Make thirteen tests of creating, restarting, stopping and deleting sessions fail when that behavior breaks.
+- [pending] `tests-supervisor-stops.md` — Make the tests of uploads, Delete, cleanup and conversation reports on a host catch the mistakes they are named after. (after `restored-backup-keeps-newer-work.md`, `tests-supervisor-sessions.md`)
+- [pending] `tests-helm-connections.md` — Make twelve tests of the app's and hosts' connections catch the faults they were written for. (after `config-transfer-is-safe.md`, `ssh-sign-in-completes.md`, `containers-leave-nothing-behind.md`)
+- [pending] `tests-agent-requests.md` — Add tests that notice when agents' farhelm commands reach, show or approve the wrong thing.

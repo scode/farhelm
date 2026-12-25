@@ -3399,3 +3399,75 @@ consequences.
 - [`terminal-second-click-refused-file-silent.md`](terminal-second-click-refused-file-silent.md) — `link_released`
   (`terminal/attached.rs:2890`) doesn't mark a refused file link as held back, so a second click without moving the
   pointer clears the explanation and shows nothing (R-FAJVX; R-M5XPE read strictly allows it).
+
+- [`host-suspend-dropped-when-session-starts.md`](host-suspend-dropped-when-session-starts.md) — `ask` and `send`
+  (`hosts/lifecycle.rs:176`, `:257`) drop a Suspend without a message when a launch takes the host during the activity
+  check, so the sandbox keeps billing (R-ETMN8, R-97RYH, R-0GZCQ).
+
+- [`failed-uninstall-reported-only-in-hosts.md`](failed-uninstall-reported-only-in-hosts.md) — an uninstall run that
+  fails with Hosts closed raises no warning mark, attention row or notice (`hosts/status.rs:258`,
+  `hosts/uninstall.rs:483`) (R-0GZCQ, R-C8FF5; R-6V03Q leaves uninstall out; borderline `high`/`other`).
+
+- [`unconfirmed-trash-delete-called-failed.md`](unconfirmed-trash-delete-called-failed.md) — `help`
+  (`trash/listing.rs:591`) says "Some checkouts could not be deleted" also when the answer never came or the helm only
+  failed to save its notices (R-S3KCS, R-WC0GZ).
+
+- [`checkout-deleted-elsewhere-stays-failed.md`](checkout-deleted-elsewhere-stays-failed.md) — a checkout already
+  deleted by another client is answered with "no recorded archive with this id" (`checkout_trash.rs:685`), which
+  `record_outcome` (`trash/listing.rs:321`) keeps as a refusal that nothing in the dialog clears (R-WC0GZ, R-4D4AN).
+
+- [`trash-total-turns-partial-while-reading.md`](trash-total-turns-partial-while-reading.md) — `total`
+  (`trash/listing.rs:630`) calls the sum partial during every read, also when all sizes are held from the last one
+  (R-DNR1S).
+
+- [`discard-keeps-already-saving-line.md`](discard-keeps-already-saving-line.md) — `discard` in the ntfy, Tensorlake key
+  and checkout forms (`settings/ntfy.rs:867`, `tensorlake_key.rs:457`, `checkout_field.rs:432`) leaves "Not saved:
+  another change was already saving. Try again." on the page (no rule covers it).
+
+- [`refused-close-save-pulls-user-back.md`](refused-close-save-pulls-user-back.md) — `edit_finished`
+  (`settings/editing.rs:909`) switches to the refused page and clears the search even if the user moved on after
+  choosing Save in the close question (R-MBG7X and R-4ZHP5 against R-V4P1S and R-8E0C9; needs a decision).
+
+- [`tensorlake-page-claims-live-updates.md`](tensorlake-page-claims-live-updates.md) — `has_live_choices`
+  (`settings/frame.rs:156`) makes the Tensorlake heading promise live changes from the command line or an agent; the
+  page reads its values once, and no such command was found (R-A39SS covers preferences only).
+
+- [`one-cpu-plural-in-sandbox-setup-steps.md`](one-cpu-plural-in-sandbox-setup-steps.md) — `steps`
+  (`provisioning/tensorlake_add.rs:204`) always writes "CPUs", so the setup steps of a one-CPU sandbox say "with 1 CPUs"
+  (no rule covers it).
+
+- [`app-switch-closes-launcher-search.md`](app-switch-closes-launcher-search.md) — The launcher's `search_blur`
+  (`launcher/view.rs:882`) treats the window losing activation as leaving the field, so switching apps closes the search
+  results and forgets the row picked with the arrows (R-W091R; R-9TKH5 names only Escape and outside clicks).
+
+- [`app-switch-resets-launcher-lists.md`](app-switch-resets-launcher-lists.md) — Switching apps drops the highlighted
+  row in the launcher's folder, host and repository lists, closes the host list and reopens the other two even after
+  Escape (`launcher/view.rs:891`, `:930`, `launcher/view/checkout.rs:223`; R-NE0C2 may accept part of it).
+
+- [`model-search-says-no-match-after-failed-list.md`](model-search-says-no-match-after-failed-list.md) — `empty_message`
+  (`launcher/search.rs:970`) answers a model search with "No model matches" also when the model list could not be loaded
+  (R-PZ31S).
+
+- [`switcher-field-says-name-starts-session.md`](switcher-field-says-name-starts-session.md) — The quick switcher's
+  empty field says "type a name to start one" (`quick_switcher.rs:555`), but Enter only opens New with that name
+  (R-C13SA); the hint below it has its own item.
+
+- [`approval-cards-name-local-host-differently.md`](approval-cards-name-local-host-differently.md) — Approval cards draw
+  the helm's raw host name (`approvals/model.rs:180`, `approvals/region.rs:549`), so the local host reads "this machine"
+  instead of "Local (this machine)" (R-TNNA4, R-Y12FT).
+
+- [`trash-names-local-host-differently.md`](trash-names-local-host-differently.md) — The Trash takes the registry's raw
+  host name (`trash.rs:437`), so its headings, delete buttons and questions say "this machine" instead of "Local (this
+  machine)" (R-TNNA4, R-Y12FT).
+
+- [`capture-refresh-rule-names-two-agents.md`](capture-refresh-rule-names-two-agents.md) — Spec text: R-GFACF says that
+  capture passes reconcile Goose and Pi only, but `refresh_report_only_captures` (`service/capture.rs:298`) covers every
+  kind whose conversation came from a hook.
+
+- [`spec-for-hides-dropped-dependency-warning.md`](spec-for-hides-dropped-dependency-warning.md) — Maintainer tooling:
+  `scripts/spec-for check --warnings --diff` hides check 17's warnings when a change only removes a manifest's `depends`
+  entry, since their text (`:4856`) doesn't name the manifest.
+
+- [`spec-for-diff-fails-on-folder-named-branch.md`](spec-for-diff-fails-on-folder-named-branch.md) — Maintainer tooling:
+  `diff_inputs` (`scripts/spec-for:2958`) calls `git diff` without `--`, so `--diff` with a branch named like a
+  top-level folder ends in git's ambiguous-argument error.
