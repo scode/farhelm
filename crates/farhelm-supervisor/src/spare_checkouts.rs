@@ -1533,27 +1533,30 @@ mod tests {
     }
 
     /// Resource refusal retains ownership and content rather than parsing a
-    /// truncated record or treating an incomplete namespace as empty.
+    /// truncated record or treating an incomplete namespace as empty. The
+    /// oversized record is otherwise a valid one, so only the byte limit
+    /// (R-RX9VA) can refuse it.
     #[farhelm_testtrace::test]
     fn oversized_record_and_incomplete_namespace_scan_fail_closed() {
         let fixture = Fixture::new(1);
         let building = fixture.building();
         fixture.remember(vec![fixture.location.clone()]);
         let record_path = fixture.cache.with_extension("spare.json");
-        fs::OpenOptions::new()
-            .write(true)
-            .open(&record_path)
-            .unwrap()
-            .set_len(MAX_RECORD_BYTES + 1)
-            .unwrap();
-        assert_eq!(
-            fs::metadata(&record_path).unwrap().len(),
-            MAX_RECORD_BYTES + 1
+        let mut oversized = fs::read(&record_path).unwrap();
+        oversized.resize(usize::try_from(MAX_RECORD_BYTES).unwrap() + 1, b' ');
+        assert!(serde_json::from_slice::<SpareRecord>(&oversized).is_ok());
+        fs::write(&record_path, &oversized).unwrap();
+        let error = sweep(&fixture.cache, &fixture.repo, &LiveClaims::default(), false)
+            .expect_err("an oversized record was accepted");
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("exceeds the {MAX_RECORD_BYTES}-byte limit")),
+            "{error:#}"
         );
-        assert!(sweep(&fixture.cache, &fixture.repo, &LiveClaims::default(), false).is_err());
-        assert_eq!(
-            fs::metadata(&record_path).unwrap().len(),
-            MAX_RECORD_BYTES + 1
+        assert!(
+            fs::read(&record_path).unwrap() == oversized,
+            "the refused record must stay as it was"
         );
         assert_eq!(
             fs::read_to_string(building.join("partial")).unwrap(),
