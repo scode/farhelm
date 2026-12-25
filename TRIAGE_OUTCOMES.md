@@ -3151,29 +3151,6 @@
   require the session to list as live. About 20 lines, tests included.
 - Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
-## ambient-tab-marker-test-inert.md
-
-- Outcome: `fix code`
-- Assessment: You run Farhelm inside a Farhelm terminal tab and press Stop on a session of the inner one. Its agent must
-  end, and it does. If a later change let such an agent survive Stop, the end-to-end test written for this case would
-  still pass. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The test
-  (crates/farhelm/tests/e2e/marker_model.rs:29-103) puts a foreign tab label into the launch environment, but the launch
-  shim removes it before the agent starts (scrub_preparation_authority,
-  crates/farhelm-supervisor/src/launch.rs:2518-2527), and the test never checks the agent's environment. The unit test
-  each_sweep_target_claims_exactly_what_its_operation_promises (service/sweep.rs) covers the selection rule, so R-2YZEB
-  keeps real cover. The second half also holds: stopping_a_wrapper_session_reaps_the_wrapper_and_the_agent
-  (crates/farhelm/tests/e2e/wrapper_launch.rs:826) can pass without the descent it describes, because its processes
-  carry the session's label and the kernel hangs up the same process group. Not verified: Neither test was run against a
-  broken sweep. Bucket: `other`. `other` is right: only a test is affected and the shipped code reads correct.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Give the existing decoy process this session's agent label plus a foreign tab label and require
-  Stop to end it, and correct the docs of both tests. The wrapper half is mostly repaired by the fixture change proposed
-  for process-tree-tests-pass-on-hangup.md. About 45 lines, tests included.
-- Execution: planned in `plans/queue/tests-end-to-end.md`
-
 ## exit-code-classification-untested.md
 
 - Outcome: `fix code`

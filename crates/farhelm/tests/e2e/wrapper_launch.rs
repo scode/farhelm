@@ -809,11 +809,12 @@ async fn a_wrapper_gets_the_literal_spelling_at_create_and_the_verified_path_on_
 /// under the wrapper the tree is wrapper → agent → `sh` → `sleep`. The last
 /// two ignore SIGHUP (checked before the stop), so the kernel's hangup after
 /// the wrapper's death doesn't end them for the sweep. Checking only the
-/// wrapper and the agent would let a
-/// sweep that stopped descending — at a depth limit, or at the first
-/// process it could not classify — pass while leaking the leaves, and the
-/// extra level a wrapper adds is exactly the kind of change that would
-/// push a tree past such a limit.
+/// wrapper and the agent would let a sweep that leaked the leaves pass.
+///
+/// NOTE: this does not show how the sweep found each process. It selects by
+/// the session's markers as well as by descent from the terminal's process,
+/// and all four processes carry the markers, so a walk that stopped at the
+/// wrapper would still pass here.
 ///
 /// Residency is asserted first, and it is not a formality: it is the
 /// property [`WRAPPER_SCRIPT`]'s trailing `; exit $?` exists to produce,
