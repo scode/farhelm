@@ -76,7 +76,7 @@ use tokio::sync::watch;
 
 use super::api::{
     ApiKey, CreateSandbox, Resources, SandboxSource, SandboxStatus, SnapshotStatus, SnapshotType,
-    TensorlakeApi, TensorlakeError,
+    StatusPolls, TensorlakeApi, TensorlakeError,
 };
 use super::build_script;
 use super::config::helm_tag;
@@ -1054,39 +1054,47 @@ impl RecipeBuilds {
         Ok(())
     }
 
-    /// Step 3: wait for the builder to run.
+    /// Step 3: wait for the builder to run. A read that fails in passing
+    /// ([`StatusPolls`]) does not end the wait: the builder already bills, and
+    /// failing the build would delete it.
     async fn wait_running(&self, ctx: &BuildContext, id: &str) -> Result<(), Stop> {
         let step = BuildStep::Starting;
         let deadline = tokio::time::Instant::now() + self.snapshots.timings.start;
+        let mut polls = StatusPolls::default();
+        // Why Tensorlake last said the builder is not running yet. A failed
+        // read keeps it, since it is still the best explanation of the wait.
+        let mut waiting = String::new();
         loop {
-            let info = self
+            let read = self
                 .remote(ctx, self.snapshots.api.get_sandbox(&ctx.key, id))
-                .await?
-                .map_err(|error| failed(step, error))?;
-            match info.status {
-                SandboxStatus::Running => return Ok(()),
-                SandboxStatus::Terminated => {
-                    let reason = info
-                        .termination_reason
-                        .or(info.error_details)
-                        .unwrap_or_else(|| "no reason given".into());
-                    return Err(failed(
-                        step,
-                        format!("Tensorlake ended the build sandbox ({reason})"),
-                    ));
+                .await?;
+            if let Some(info) = polls.settle(read).map_err(|error| failed(step, error))? {
+                match info.status {
+                    SandboxStatus::Running => return Ok(()),
+                    SandboxStatus::Terminated => {
+                        let reason = info
+                            .termination_reason
+                            .or(info.error_details)
+                            .unwrap_or_else(|| "no reason given".into());
+                        return Err(failed(
+                            step,
+                            format!("Tensorlake ended the build sandbox ({reason})"),
+                        ));
+                    }
+                    _ => {}
                 }
-                _ => {}
-            }
-            if tokio::time::Instant::now() >= deadline {
-                let waiting = info
+                waiting = info
                     .pending_reason
                     .map(|reason| format!(" ({reason})"))
                     .unwrap_or_default();
+            }
+            if tokio::time::Instant::now() >= deadline {
                 return Err(failed(
                     step,
                     format!(
-                        "the build sandbox did not start within {} minutes{waiting}",
-                        self.snapshots.timings.start.as_secs() / 60
+                        "the build sandbox did not start within {} minutes{waiting}{}",
+                        self.snapshots.timings.start.as_secs() / 60,
+                        polls.failure_note()
                     ),
                 ));
             }
@@ -1153,7 +1161,9 @@ impl RecipeBuilds {
     }
 
     /// Step 8: take a filesystem snapshot and wait until Tensorlake has it
-    /// durably (`completed`, not merely `local_ready`).
+    /// durably (`completed`, not merely `local_ready`). The request is sent
+    /// once; only the status reads after it may fail in passing
+    /// ([`StatusPolls`]).
     ///
     /// The snapshot's ID is not recorded until it completes; a build that
     /// stops before then leaves it attributable by its source, the builder,
@@ -1171,24 +1181,26 @@ impl RecipeBuilds {
             .map_err(|error| failed(step, error))?
             .snapshot_id;
         let deadline = tokio::time::Instant::now() + self.snapshots.timings.snapshot;
+        let mut polls = StatusPolls::default();
         loop {
-            let info = self
+            let read = self
                 .remote(ctx, self.snapshots.api.get_snapshot(&ctx.key, &snapshot))
-                .await?
-                .map_err(|error| failed(step, error))?;
-            match info.status {
-                SnapshotStatus::Completed => return Ok(snapshot),
-                SnapshotStatus::Failed => {
+                .await?;
+            let info = polls.settle(read).map_err(|error| failed(step, error))?;
+            match info.map(|info| info.status) {
+                Some(SnapshotStatus::Completed) => return Ok(snapshot),
+                Some(SnapshotStatus::Failed) => {
                     return Err(failed(step, "Tensorlake could not complete the snapshot"));
                 }
-                SnapshotStatus::LocalReady | SnapshotStatus::Unknown => {}
+                Some(SnapshotStatus::LocalReady | SnapshotStatus::Unknown) | None => {}
             }
             if tokio::time::Instant::now() >= deadline {
                 return Err(failed(
                     step,
                     format!(
-                        "the snapshot did not complete within {} minutes",
-                        self.snapshots.timings.snapshot.as_secs() / 60
+                        "the snapshot did not complete within {} minutes{}",
+                        self.snapshots.timings.snapshot.as_secs() / 60,
+                        polls.failure_note()
                     ),
                 ));
             }
@@ -1827,15 +1839,20 @@ impl RecipeBuilds {
         }
         let id = self.create_preparer(ctx, &source, sandbox).await?;
         ctx.enter(PrepareStep::Starting);
+        // Both waits below outlive a read that fails in passing, like the
+        // build's own: the preparer already bills by then.
         let deadline = tokio::time::Instant::now() + self.snapshots.timings.start;
+        let mut polls = StatusPolls::default();
         loop {
-            let info = self
+            let read = self
                 .prepare_remote(ctx, self.snapshots.api.get_sandbox(&ctx.key, &id))
-                .await?
+                .await?;
+            let info = polls
+                .settle(read)
                 .map_err(|error| prepare_failed(PrepareStep::Starting, error))?;
-            match info.status {
-                SandboxStatus::Running => break,
-                SandboxStatus::Terminated => {
+            match info.map(|info| info.status) {
+                Some(SandboxStatus::Running) => break,
+                Some(SandboxStatus::Terminated) => {
                     return Err(prepare_failed(
                         PrepareStep::Starting,
                         "Tensorlake ended the preparation sandbox",
@@ -1846,7 +1863,10 @@ impl RecipeBuilds {
             if tokio::time::Instant::now() >= deadline {
                 return Err(prepare_failed(
                     PrepareStep::Starting,
-                    "the preparation sandbox did not start in time",
+                    format!(
+                        "the preparation sandbox did not start in time{}",
+                        polls.failure_note()
+                    ),
                 ));
             }
             self.prepare_remote(ctx, tokio::time::sleep(self.snapshots.timings.poll))
@@ -1883,14 +1903,17 @@ impl RecipeBuilds {
             .map_err(|error| prepare_failed(PrepareStep::Snapshotting, error))?
             .snapshot_id;
         let deadline = tokio::time::Instant::now() + self.snapshots.timings.snapshot;
+        let mut polls = StatusPolls::default();
         loop {
-            let info = self
+            let read = self
                 .prepare_remote(ctx, self.snapshots.api.get_snapshot(&ctx.key, &snapshot))
-                .await?
+                .await?;
+            let info = polls
+                .settle(read)
                 .map_err(|error| prepare_failed(PrepareStep::Snapshotting, error))?;
-            match info.status {
-                SnapshotStatus::Completed => break,
-                SnapshotStatus::Failed => {
+            match info.map(|info| info.status) {
+                Some(SnapshotStatus::Completed) => break,
+                Some(SnapshotStatus::Failed) => {
                     return Err(prepare_failed(
                         PrepareStep::Snapshotting,
                         "Tensorlake could not complete the prepared snapshot",
@@ -1901,7 +1924,10 @@ impl RecipeBuilds {
             if tokio::time::Instant::now() >= deadline {
                 return Err(prepare_failed(
                     PrepareStep::Snapshotting,
-                    "the prepared snapshot did not complete in time",
+                    format!(
+                        "the prepared snapshot did not complete in time{}",
+                        polls.failure_note()
+                    ),
                 ));
             }
             self.prepare_remote(ctx, tokio::time::sleep(self.snapshots.timings.poll))

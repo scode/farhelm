@@ -8,7 +8,7 @@
 
 use super::api::{
     ApiKey, CreateSandbox, Resources, SandboxSource, SandboxStatus, SnapshotStatus, SnapshotType,
-    TensorlakeApi, TensorlakeError, list_all_sandboxes,
+    StatusPolls, TensorlakeApi, TensorlakeError, list_all_sandboxes,
 };
 use super::config::{Config, helm_tag};
 use super::e2e::E2eTensorlake;
@@ -349,6 +349,43 @@ async fn replies_decode_leniently() {
     let snapshots = api.list_snapshots(&key()).await.unwrap();
     assert_eq!(snapshots.snapshots[0].status, SnapshotStatus::Unknown);
     assert_eq!(snapshots.snapshots[0].sandbox_id, None);
+}
+
+/// Spec: a wait goes on after a transport failure, an unreadable reply, a 429
+/// and any 5xx, and ends on every other failure. Its time-out note names the
+/// last read's failure, and is empty once a later read has been answered.
+///
+/// Why: the waits of a build and a preparation for a sandbox to start and for a
+/// snapshot to complete share this one judgment (R-1T7K3). A status wrongly taken as passing would hide a final
+/// answer for many minutes. An old failure in the note would blame the
+/// connection for a sandbox that Tensorlake simply never started.
+#[test]
+fn a_wait_outlives_only_failures_that_say_nothing_about_its_resource() {
+    let status = |status| TensorlakeError::from_status(status, "why".into());
+    let lost = TensorlakeError::Transport("connection reset".into());
+    for error in [
+        lost.clone(),
+        TensorlakeError::Decode,
+        status(429),
+        status(500),
+        status(599),
+    ] {
+        let mut polls = StatusPolls::default();
+        assert_eq!(polls.settle::<()>(Err(error.clone())), Ok(None), "{error}");
+        assert_eq!(
+            polls.failure_note(),
+            format!("; the last status check failed: {error}")
+        );
+    }
+    for code in [400, 401, 403, 404, 409, 410, 422, 428, 430, 499, 600] {
+        let mut polls = StatusPolls::default();
+        assert_eq!(polls.settle::<()>(Err(status(code))), Err(status(code)));
+    }
+
+    let mut polls = StatusPolls::default();
+    assert_eq!(polls.settle::<()>(Err(lost)), Ok(None));
+    assert_eq!(polls.settle(Ok("pending")), Ok(Some("pending")));
+    assert_eq!(polls.failure_note(), "");
 }
 
 /// Why: callers branch on the kind of failure (a removal treats "not found"

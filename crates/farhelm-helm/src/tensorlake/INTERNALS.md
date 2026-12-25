@@ -240,7 +240,21 @@ enforced_by: review
 
 ### R-1T7K3: No redirects, no retries
 
-enforced_by: review
+The waits for a builder or preparer to start and for a snapshot to complete go on after a failed connection, a server
+error, a rate limit or an undecodable reply, until their own deadline. A wait that ends there also reports the error of
+its last read, if that read failed. Any other error, such as a rejected key, a missing resource or a refused request,
+ends them at once. The waits for a termination and for a build or preparation name to come free end at the first failed
+read.
+
+enforced_by: review,
+test:crates/farhelm-helm/src/tensorlake/tests.rs::a_wait_outlives_only_failures_that_say_nothing_about_its_resource,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_status_read_that_fails_in_passing_does_not_end_a_build,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::status_reads_that_keep_failing_end_a_build_at_its_deadline,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_failed_last_read_keeps_the_reason_the_builder_is_pending,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_final_answer_ends_a_build_after_one_read,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_status_read_that_fails_in_passing_does_not_end_a_preparation,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::status_reads_that_keep_failing_end_a_preparation_at_its_deadline,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_final_answer_ends_a_preparation_after_one_read
 
 ### R-7JSGJ: A create timeout is not "not created"
 
@@ -880,7 +894,8 @@ enforced_by: test:crates/farhelm-helm/src/tensorlake/build_tests.rs::deleting_du
 Everything a cancelled build created is therefore recorded before the delete reads the state.
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/build_tests.rs::deleting_during_a_build_cancels_it_and_cleans_up,
-test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_during_a_create_waits_for_its_answer_and_cleans_up
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_during_a_create_waits_for_its_answer_and_cleans_up,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::cancelling_a_build_does_not_wait_for_its_failing_reads
 
 ### R-K9DPW: Bounded script output
 
@@ -1039,7 +1054,8 @@ Beyond R-YT976 (recipe deletion cancels and cleans both build and preparation): 
 first, and the store forgets the row last.
 
 enforced_by:
-test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::recipe_deletion_cancels_preparation_and_cleans_both_roles
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::recipe_deletion_cancels_preparation_and_cleans_both_roles,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::cancelling_a_preparation_does_not_wait_for_its_failing_reads
 
 ### R-2AHN9: Source exclusion
 

@@ -40,6 +40,11 @@ struct MemoryApi {
     ops: StdMutex<Vec<String>>,
     fail: StdMutex<HashMap<String, TensorlakeError>>,
     fail_once: StdMutex<HashMap<String, TensorlakeError>>,
+    /// Failures for the next status reads of one operation, by resource ID
+    /// ([`MemoryApi::fail_polls`]).
+    poll_failures: StdMutex<HashMap<&'static str, VecDeque<TensorlakeError>>>,
+    /// While set, a sandbox read by its ID is still pending, for this reason.
+    pending: StdMutex<Option<String>>,
     create_reply: StdMutex<Option<TensorlakeError>>,
     hold_create: watch::Sender<bool>,
     create_committed: watch::Sender<bool>,
@@ -55,6 +60,8 @@ impl Default for MemoryApi {
             ops: StdMutex::default(),
             fail: StdMutex::default(),
             fail_once: StdMutex::default(),
+            poll_failures: StdMutex::default(),
+            pending: StdMutex::default(),
             create_reply: StdMutex::default(),
             hold_create: watch::channel(false).0,
             create_committed: watch::channel(false).0,
@@ -71,6 +78,18 @@ impl MemoryApi {
         if let Some(error) = self.fail_once.lock().unwrap().remove(&entry) {
             return Err(error);
         }
+        // An ID is letters and digits only; the names a build looks up have
+        // hyphens.
+        if !argument.contains('-')
+            && let Some(error) = self
+                .poll_failures
+                .lock()
+                .unwrap()
+                .get_mut(op)
+                .and_then(VecDeque::pop_front)
+        {
+            return Err(error);
+        }
         match self.fail.lock().unwrap().get(&entry) {
             Some(error) => Err(error.clone()),
             None => Ok(()),
@@ -79,6 +98,48 @@ impl MemoryApi {
 
     fn fail_once(&self, entry: &str, error: TensorlakeError) {
         self.fail_once.lock().unwrap().insert(entry.into(), error);
+    }
+
+    /// Fail the next `times` calls of `op` that name a resource by its ID.
+    ///
+    /// The waits under test read an ID that exists only once the job runs, so
+    /// a test cannot name the call beforehand as [`Self::fail_once`] needs.
+    /// Lookups by name, which are not part of those waits, stay unaffected.
+    fn fail_polls(&self, op: &'static str, error: &TensorlakeError, times: usize) {
+        self.poll_failures
+            .lock()
+            .unwrap()
+            .entry(op)
+            .or_default()
+            .extend(std::iter::repeat_n(error.clone(), times));
+    }
+
+    /// How many of the failures set by [`Self::fail_polls`] are still unused.
+    fn unused_poll_failures(&self, op: &str) -> usize {
+        let failures = self.poll_failures.lock().unwrap();
+        failures.get(op).map_or(0, VecDeque::len)
+    }
+
+    /// How many logged calls of `op` there were, whatever they named.
+    fn count(&self, op: &str) -> usize {
+        let ops = self.ops();
+        ops.iter()
+            .filter(|entry| entry.split(' ').next() == Some(op))
+            .count()
+    }
+
+    /// Wait until `op` was called `count` times, for a test that needs a wait to
+    /// be under way. Only meaningful under paused time, where it returns as
+    /// soon as the job has nothing else to do.
+    async fn called(&self, op: &str, count: usize) {
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while self.count(op) < count {
+                // sleep-ok: paused time; lets the engine's own poll timer run.
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{op} was called {} times", self.count(op)));
     }
 
     fn ops(&self) -> Vec<String> {
@@ -113,7 +174,14 @@ impl TensorlakeApi for MemoryApi {
     }
     async fn get_sandbox(&self, _: &ApiKey, sandbox: &str) -> Result<SandboxInfo, TensorlakeError> {
         self.call("get_sandbox", sandbox)?;
-        self.model().get(sandbox)
+        let mut info = self.model().get(sandbox)?;
+        if info.id == sandbox
+            && let Some(reason) = self.pending.lock().unwrap().clone()
+        {
+            info.status = SandboxStatus::Pending;
+            info.pending_reason = Some(reason);
+        }
+        Ok(info)
     }
     async fn create_sandbox(
         &self,
@@ -1625,6 +1693,159 @@ async fn a_failed_snapshot_fails_the_build() {
     assert_eq!(state.last_failure.unwrap().step, BuildStep::Snapshotting);
     assert_eq!(state.snapshot, None);
     assert!(f.snapshot_ids().is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// Failed status reads
+// ---------------------------------------------------------------------------
+
+/// More failed reads than any wait makes before its deadline, so a wait that
+/// uses them up has outlived its limit.
+const MORE_THAN_ANY_WAIT: usize = 10_000;
+
+/// One failure of each kind that says nothing about the resource: a broken
+/// connection, a server error and a rate limit.
+fn passing_failures() -> [TensorlakeError; 3] {
+    [
+        TensorlakeError::Transport("connection reset".into()),
+        TensorlakeError::from_status(503, "busy".into()),
+        TensorlakeError::from_status(429, "slow down".into()),
+    ]
+}
+
+/// One failure of each kind that asking again cannot change, 410 standing for
+/// a status Farhelm has no special meaning for.
+fn final_failures() -> [TensorlakeError; 4] {
+    [401, 404, 422, 410].map(|status| TensorlakeError::from_status(status, "no".into()))
+}
+
+/// Spec: one failed status read, whether by a broken connection, a 503 or a
+/// 429, ends neither the wait for the builder to start nor the wait for its
+/// snapshot. The build finishes with one builder and one snapshot request.
+///
+/// Why: a build takes many minutes and is billed. Failing it for one lost
+/// reply throws away the builder and its work, although Tensorlake was still
+/// getting on with it. The single create and snapshot requests show that the
+/// build waited on, rather than starting over (R-1T7K3).
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_status_read_that_fails_in_passing_does_not_end_a_build() {
+    for op in ["get_sandbox", "get_snapshot"] {
+        for error in passing_failures() {
+            let f = fixture().await;
+            f.api.fail_polls(op, &error, 1);
+            f.build().await;
+            let state = f.state().await;
+            assert_eq!(state.last_failure, None, "{op}: {error}");
+            assert!(state.snapshot.is_some(), "{op}: {error}");
+            assert_eq!(f.api.unused_poll_failures(op), 0, "{op}: {error}");
+            assert_eq!(f.api.count("create_sandbox"), 1, "{op}: {error}");
+            assert_eq!(f.api.count("create_snapshot"), 1, "{op}: {error}");
+        }
+    }
+}
+
+/// Spec: when every status read fails until the wait's own deadline, the build
+/// fails at that step, and the message gives the time limit and the last
+/// error.
+///
+/// Why: tolerating failed reads must not remove the limit on a billed wait,
+/// and "did not start in time" alone would blame Tensorlake's capacity for
+/// what was a connection problem.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn status_reads_that_keep_failing_end_a_build_at_its_deadline() {
+    let busy = TensorlakeError::from_status(503, "busy".into());
+    for (op, step, message) in [
+        (
+            "get_sandbox",
+            BuildStep::Starting,
+            "the build sandbox did not start within 15 minutes; the last status check failed: \
+             Tensorlake answered HTTP 503: busy",
+        ),
+        (
+            "get_snapshot",
+            BuildStep::Snapshotting,
+            "the snapshot did not complete within 30 minutes; the last status check failed: \
+             Tensorlake answered HTTP 503: busy",
+        ),
+    ] {
+        let f = fixture().await;
+        f.api.fail_polls(op, &busy, MORE_THAN_ANY_WAIT);
+        f.build().await;
+        let failure = f.state().await.last_failure.expect("the build failed");
+        assert_eq!((failure.step, failure.message.as_str()), (step, message));
+    }
+}
+
+/// Spec: when Tensorlake said why the builder is still pending and the reads
+/// after that fail, the time-out gives that reason as well as the last error.
+///
+/// Why: with only the error, a wait of 15 minutes for free capacity would look
+/// like a connection problem.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_failed_last_read_keeps_the_reason_the_builder_is_pending() {
+    let f = fixture().await;
+    *f.api.pending.lock().unwrap() = Some("no_resources_available".into());
+    f.start().await;
+    f.api.called("get_sandbox", 3).await;
+    let busy = TensorlakeError::from_status(503, "busy".into());
+    f.api.fail_polls("get_sandbox", &busy, MORE_THAN_ANY_WAIT);
+    f.finish().await;
+    let failure = f.state().await.last_failure.expect("the build failed");
+    assert_eq!(
+        failure.message,
+        "the build sandbox did not start within 15 minutes (no_resources_available); the last \
+         status check failed: Tensorlake answered HTTP 503: busy"
+    );
+}
+
+/// Spec: a rejected key, a missing resource, a refused request and a status
+/// without a special meaning each end the wait after a single read, with
+/// Tensorlake's answer as the reason.
+///
+/// Why: waiting on would keep the user, and possibly a billed builder, waiting
+/// up to half an hour for an answer that cannot change. Only one failure is
+/// injected, so a wait that went on would finish the build.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_final_answer_ends_a_build_after_one_read() {
+    for (op, step) in [
+        ("get_sandbox", BuildStep::Starting),
+        ("get_snapshot", BuildStep::Snapshotting),
+    ] {
+        for error in final_failures() {
+            let f = fixture().await;
+            f.api.fail_polls(op, &error, 1);
+            f.build().await;
+            let state = f.state().await;
+            let failure = state.last_failure.expect("the build failed");
+            assert_eq!((failure.step, failure.message), (step, error.to_string()));
+            assert_eq!(state.snapshot, None, "{op}: {error}");
+        }
+    }
+}
+
+/// Spec: deleting a recipe while its build's status reads keep failing cancels
+/// the build within a poll or two and cleans up, long before the wait's
+/// 30-minute deadline.
+///
+/// Why: a wait that rides out failures must still be cancellable (R-A4JWA), or
+/// Delete would hang for as long as Tensorlake is unreachable.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn cancelling_a_build_does_not_wait_for_its_failing_reads() {
+    let f = fixture().await;
+    let lost = TensorlakeError::Transport("connection reset".into());
+    f.api.fail_polls("get_snapshot", &lost, MORE_THAN_ANY_WAIT);
+    f.start().await;
+    f.api.called("get_snapshot", 3).await;
+    assert!(f.builds.is_building(RECIPE));
+    let cancelled = tokio::time::Instant::now();
+    let _guard = f
+        .builds
+        .clean_for_delete(RECIPE)
+        .await
+        .expect("the cleanup succeeds");
+    assert!(cancelled.elapsed() < Duration::from_secs(60));
+    assert!(!f.builds.is_building(RECIPE));
+    assert!(!f.state().await.needs_cleanup(), "{:?}", f.state().await);
 }
 
 // ---------------------------------------------------------------------------
