@@ -40,10 +40,12 @@ links are found and followed.
   survives, and prune both group folds with the members they are on. A closed work group is one row whose contents are
   not laid out. Rebuild rows on generation bumps, reusing unchanged index entries. A work-group header is the same row
   only while everything it says is the same. Clock ticks leave generation, row identity and selection alone (detail).
-  Recompute geometry separately from content. Panning redraws without rebuilding row content. Keep sparse rows sparse,
-  bound per-table adaptive sizing evidence and live rescoring (retaining no `ShapedLine` per cell, zero rescoring on
-  clock/spinner ticks), and retire horizontal and sizing state with its table occurrence (dropping stale evidence on
-  replacement, eviction or metric change). A waiting form is held apart from the items too, and a trim never touches it.
+  Keep each row's exact height from frame to frame, apart from its content and from what is drawn, and measure it again
+  only once something it depends on may have changed (detail). Panning redraws without rebuilding row content. Keep
+  sparse rows sparse, bound per-table adaptive sizing evidence and live rescoring (retaining no `ShapedLine` per cell,
+  zero rescoring on clock/spinner ticks), and retire horizontal and sizing state with its table occurrence (dropping
+  stale evidence on replacement, eviction or metric change). A waiting form is held apart from the items too, and a trim
+  never touches it.
 
 **Focus**
 
@@ -113,12 +115,12 @@ links are found and followed.
   link, with its disclosure visible when it has one. A clamped self-covering display is held back like a terminal's
   (R-8CCXS), and a refused click's explanation is raised above approval cards while its link is held back (cancellation,
   hold and tunnel rules in detail). Within tables recognize across styles only inside one cell, applying length limits
-  to the original line. Never link an altered target or fragment. Use clipped painted probes and require the whole
-  target in view. Discard stale hits, checks and presses on pan or reflow. Apply the toggle hold to links moved under
-  the pointer by table layout or pan, keeping ordinary vertical scroll hover refresh. When the gap above a short
-  transcript changes (R-Q76YA), drop a link press under way, a click that would open or close a line, a drawer or a
-  group, and a hover whose link left the pointer, but arm no hold: a link that new output brings under a still pointer
-  gets its hover.
+  to the original line. Never link an altered target or fragment. Use clipped painted probes, only for rows and cells
+  with a link, and require the whole target in view. Discard stale hits, checks and presses on pan or reflow. Apply the
+  toggle hold to links moved under the pointer by table layout or pan, keeping ordinary vertical scroll hover refresh.
+  When the gap above a short transcript changes (R-Q76YA), drop a link press under way, a click that would open or close
+  a line, a drawer or a group, and a hover whose link left the pointer, but arm no hold: a link that new output brings
+  under a still pointer gets its hover.
 
 ## Rules
 
@@ -441,11 +443,11 @@ goes once neither the call nor that line is retained.
 Laying out rows, building their host sentences and finding their links is the costly part of a frame. So a closed work
 group lays out nothing but its header, and working out which items belong to which group takes one pass over the
 retained items per change, not one per call or per frame. Model changes bump the row generation. Reuse sentences and
-link targets for unchanged entries at the same index. A completed delimiter can also change the preceding row. Recompute
-geometry separately from content. Panning redraws without rebuilding row content. Keep sparse rows sparse and retire
-horizontal and sizing state with its table occurrence. The selection is dropped when one of its rows changes, or a row
-above it, since its indices could then name other rows. A work group's header above it is the exception: it changes with
-every call the agent makes, moves nothing, and the user may be copying from that very work.
+link targets for unchanged entries at the same index. A completed delimiter can also change the preceding row. Panning
+redraws without rebuilding row content. Keep sparse rows sparse and retire horizontal and sizing state with its table
+occurrence. The selection is dropped when one of its rows changes, or a row above it, since its indices could then name
+other rows. A work group's header above it is the exception: it changes with every call the agent makes, moves nothing,
+and the user may be copying from that very work.
 
 What a table's rows say about its columns (R-PW8TS) is kept per table in `Sizes`. Measure each complete row once, at
 most 4,096 bytes of a cell, and keep only the widths of the pieces its lines can break into, never a `ShapedLine`. Keep
@@ -463,6 +465,27 @@ and says nothing new about the reply.
 
 Keep the timing metadata on the stable row. Format ages and elapsed times at draw time outside `RowCache`. A clock tick
 redraws the visible values without bumping `Transcript::generation`, changing row identity or clearing selection.
+
+Where every row is follows from the rows' heights, and those are kept from frame to frame (`Geometry`) so that it can be
+told without laying a row out. A height is measured once and holds until something it depends on changes: what the row
+says or how it is folded, whether it ends a prompt's band, the pane's width, the text size, the display's scale, the
+columns of its table, or the number of characters in the time beside it. Panning, a selection, a hover, a pulse and a
+tick that changes no such number measure nothing. Keep heights as whole numbers of the display's own pixels, which is
+how GPUI lays rows out, so that adding them up drifts at no display scale. The gap above a short transcript (R-Q76YA) is
+part of every place, once. Keep nothing of a finished frame's layout, no GPUI `LayoutId` in particular. Every frame
+still lays out every row, and in debug builds checks the kept heights and the places against that.
+
+A model change keeps the heights of the rows at the beginning and at the end that are the same rows saying the same, and
+measures those in between. That also goes for a trim, a replacing snapshot and `/clear`, which usually leave neither end
+as it was, except that the line saying that earlier transcript isn't shown can keep its height. Nothing looks for other
+rows that stayed. A view that is made again starts without any height. A height never passes to another row with the
+same text, index or length.
+
+Which times are about to get another number of characters is kept by when they will (`Clocks`), and so is whether the
+view needs the ages' clock, the one-second clock or neither (R-S3PJN). While the model stays the same, a frame on which
+nothing is due goes through no timed row for either. Read all of them again after a model change, when the wall clock
+was set back, and when the stream comes or goes, since work still open shows no time without one. When a time changes
+next is said beside the function that formats it, so the two can't disagree.
 
 A waiting form (R-YC4WY) is no item either. The model keeps each one whole, in the order they came, until it is settled
 or a snapshot leaves it out. The settled form's row is an ordinary item and goes with a trim as any other does.
@@ -486,7 +509,15 @@ test:transcript.rs::a_trim_keeps_the_choice_about_a_call_that_is_reported_again,
 test:transcript.rs::a_trim_forgets_a_refusal_once_nothing_holds_it,
 test:tests/tables.rs::a_redraw_leaves_the_columns_alone, test:tests/tables.rs::only_what_a_row_says_sizes_its_columns,
 test:columns.rs::a_long_table_defers_what_it_cannot_weigh, test:columns.rs::huge_cells_are_not_gone_through_again,
-test:columns.rs::a_complete_table_does_not_depend_on_how_it_arrived, review
+test:columns.rs::a_complete_table_does_not_depend_on_how_it_arrived, test:tests/geometry.rs::a_height_is_measured_once,
+test:tests/geometry.rs::a_new_width_size_or_scale_measures_every_row,
+test:tests/geometry.rs::moved_columns_measure_their_own_table, test:tests/geometry.rs::a_fold_measures_what_it_shows,
+test:tests/geometry.rs::an_open_destination_measures_its_row,
+test:tests/geometry.rs::a_time_is_measured_again_when_it_gets_wider,
+test:tests/geometry.rs::a_clock_set_back_makes_times_narrower,
+test:tests/geometry.rs::nothing_is_left_of_rows_that_were_replaced,
+test:crates/gui/farhelm-gui/src/session_list/age.rs::an_age_keeps_its_width_until_it_is_said_to_change,
+test:crates/gui/farhelm-gui/src/components/tests/clock.rs::a_clock_keeps_its_width_until_it_is_said_to_change, review
 
 ### R-40VYY: Focus goes on to the editor
 
@@ -1285,47 +1316,50 @@ the link, a click on a table's address or path that is cut off does nothing, and
 
 The pointer is mapped to a link by the row's drawn text itself (`TextProbe`: the GPUI text layout of the last painted
 frame), never by measuring the monospace face, so wrapping and emphasis cannot shift a link from where it is drawn. A
-probe answers nothing until its row has been painted. A hover is the row, the link's number in the row and what it does;
-a redraw in which the row does not hold that link at that number ends it. The display, and an Escape that puts it away,
-belong to that hovered copy, so another copy of the same address gets its own display. Scrolling, following new output
-and rows rebuilt in place move text under a pointer that has not moved, so after every paint, while the pointer rests
-over the transcript with no press or selection drag under way, the hover is looked up again where the pointer is: a link
-that moved away loses its hover and its display, and one that moved under the pointer gains them unless opening or
-closing a line, a drawer or a group, or a table's layout or pan, put it there (R-Q76YA's scrolling is untouched). A
-change of the gap above a short transcript (R-Q76YA) moves its rows too: new output, a fold, a resize. It drops a link
-press under way and keeps the release from opening or closing a line, a drawer or a group, since what the user pressed
-is elsewhere now, and a hover ends if its link left the pointer. It doesn't arm the hold: a link that new output brings
-under a resting pointer this way gets its usual hover. A fraction of a pixel, as a fractional display scale can produce
-with nothing changed, is no move. The same link found again keeps its hover, its check and any hold, except that all
-three go when the table under the pointer is panned or its columns change, or when the rows move because a pinned
-heading comes, goes or changes its height.
+probe answers nothing until its row has been painted. Only a row or cell that holds a link gets a probe, and the links
+are kept only for the rows with one, by row index (`TranscriptLinks`), so looking for the link under the pointer never
+goes through a long transcript without links. A hover, a press and a refusal's hold are on the row by index and by
+identity (`RowIdentity`), the link's number in the row and what it does; a redraw in which that row does not hold that
+link at that number ends them. The display, and an Escape that puts it away, belong to that hovered copy, so another
+copy of the same address gets its own display. Scrolling, following new output and rows rebuilt in place move text under
+a pointer that has not moved, so after every paint, while the pointer rests over the transcript with no press or
+selection drag under way, the hover is looked up again where the pointer is: a link that moved away loses its hover and
+its display, and one that moved under the pointer gains them unless opening or closing a line, a drawer or a group, or a
+table's layout or pan, put it there (R-Q76YA's scrolling is untouched). A change of the gap above a short transcript
+(R-Q76YA) moves its rows too: new output, a fold, a resize. It drops a link press under way and keeps the release from
+opening or closing a line, a drawer or a group, since what the user pressed is elsewhere now, and a hover ends if its
+link left the pointer. It doesn't arm the hold: a link that new output brings under a resting pointer this way gets its
+usual hover. A fraction of a pixel, as a fractional display scale can produce with nothing changed, is no move. The same
+link found again keeps its hover, its check and any hold, except that all three go when the table under the pointer is
+panned or its columns change, or when the rows move because a pinned heading comes, goes or changes its height.
 
 A link click needs one primary press and its matching release on the same link. The press also starts a row selection.
 Another press or a release of a different button anywhere in the window cancels both the pending click and the
-unfinished selection. So does the set choosing a shell tab, which also withdraws the row probes until the next draw, so
-a press dispatched to the old frame starts nothing. The window losing focus cancels both as well, since the release can
-then go to another window. A completed selection survives either while its rows stay the same. A drag past the selection
-threshold, movement past the click jitter anywhere in the window or going inert cancels the click. Going inert also ends
-the selection and the link's hover, which closes its display and withdraws its check; while inert, a press or move that
-reaches the rows of the frame drawn before the veil starts no click, selection or hover, and a repaint looks no hover
-up.
+unfinished selection. So does the set choosing a shell tab, which also withdraws the row probes and marks the transcript
+as not drawn until the next draw, so a press dispatched to the old frame starts nothing: no link, no selection, no fold,
+no opened line, no drag of a table's scrollbar and no Copy table, whether or not the row pressed has a link. The window
+losing focus cancels both as well, since the release can then go to another window. A completed selection survives
+either while its rows stay the same. A drag past the selection threshold, movement past the click jitter anywhere in the
+window or going inert cancels the click. Going inert also ends the selection and the link's hover, which closes its
+display and withdraws its check; while inert, a press or move that reaches the rows of the frame drawn before the veil
+starts no click, selection or hover, and a repaint looks no hover up.
 
 The terminal's file links take the row, byte range in the row's shown text and path as printed. They handle the check,
 display, click, refusals, save, copy and status line. The display opens by the pointer.
 
 A refused click holds its link back, web or file: no display opens for it and no new check starts until the pointer
 reaches another link or leaves, the surface goes inert, or a redraw draws another link, or none, at its place (a row
-rebuilt with other text ends the hold with the hover, so a different link drawn there is never held back), so a second
-click with the pointer still in place is refused again rather than borrowing a display that reopened under it. A display
-drawn over a pointer that has not moved (taller than the room above and below it, so the layer manager's clamp pushed it
-back over the pointer) holds its link back the same way, as a terminal's does (R-8CCXS, R-5V0FF), and a click on the
-link then gets the "not visible" refusal, except on a file over the download limit, whose click stays silent. A refusal
-takes the file status line's place, and a newer file status (a save or copy starting or finishing) replaces the refusal
-and ends the hold. While the hold lasts the explanation is raised above the approval cards through the layer manager's
-refusal slot (R-FV5SS), sharing the terminal's handoff between the ordinary line and the raised copy, both set in the
-transcript's terminal font and line height so raising it changes neither its look nor its wrapping; the hold also keeps
-the display closed, so the raised line never covers it (R-2B4KQ). A new press in the transcript takes the explanation
-down.
+rebuilt with other text ends the hold with the hover, and so does another row there with the same link, so a different
+link drawn there is never held back), so a second click with the pointer still in place is refused again rather than
+borrowing a display that reopened under it. A display drawn over a pointer that has not moved (taller than the room
+above and below it, so the layer manager's clamp pushed it back over the pointer) holds its link back the same way, as a
+terminal's does (R-8CCXS, R-5V0FF), and a click on the link then gets the "not visible" refusal, except on a file over
+the download limit, whose click stays silent. A refusal takes the file status line's place, and a newer file status (a
+save or copy starting or finishing) replaces the refusal and ends the hold. While the hold lasts the explanation is
+raised above the approval cards through the layer manager's refusal slot (R-FV5SS), sharing the terminal's handoff
+between the ordinary line and the raised copy, both set in the transcript's terminal font and line height so raising it
+changes neither its look nor its wrapping; the hold also keeps the display closed, so the raised line never covers it
+(R-2B4KQ). A new press in the transcript takes the explanation down.
 
 A web address opens as printed except for the disclosure and tunnel rules in R-99F5K. In the Mac app, hovering over a
 loopback address (its parsed host in R-RN9SB's set, whether or not it can be tunneled) reads the session's tunnels
@@ -1349,6 +1383,8 @@ test:tests/bottom.rs::a_link_lifted_by_output_loses_its_press_and_the_next_one_g
 test:tests/bottom.rs::a_heading_that_moves_while_pressed_does_not_open,
 test:tests/bottom.rs::opening_a_thought_holds_back_the_link_it_lifts,
 test:tests/bottom.rs::a_frame_that_changes_nothing_moves_nothing,
+test:tests/tables.rs::rows_without_links_work_until_they_are_hidden,
+test:tests/tables.rs::a_press_is_not_for_the_same_link_in_another_row,
 test:tests.rs::a_printed_url_keeps_its_underscores_on_click,
 test:tests.rs::only_plain_paths_shorten_and_later_links_keep_their_positions,
 test:view.rs::attachment_links_require_the_entire_filename, test:view.rs::an_opened_recording_keeps_its_whole_path,

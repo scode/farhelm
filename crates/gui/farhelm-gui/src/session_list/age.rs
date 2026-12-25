@@ -29,6 +29,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::local_time::{self, Zone};
 
+const MINUTE: i64 = 60;
+const HOUR: i64 = 60 * MINUTE;
+const DAY: i64 = 24 * HOUR;
+
 /// A session's age as its row draws it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Age {
@@ -56,9 +60,6 @@ pub(crate) fn of(stamp: i64, now: Option<i64>, zone: Zone) -> Option<Age> {
 /// Bucket age independently of the timestamp hover so other views can supply their own wording.
 /// Pass whole seconds since the observation. A future stamp gives a negative age and reads `now`.
 pub(crate) fn relative(elapsed: i64) -> String {
-    const MINUTE: i64 = 60;
-    const HOUR: i64 = 60 * MINUTE;
-    const DAY: i64 = 24 * HOUR;
     match elapsed.max(0) {
         elapsed if elapsed < 10 => "now".to_owned(),
         elapsed if elapsed < MINUTE => "<1m".to_owned(),
@@ -66,6 +67,22 @@ pub(crate) fn relative(elapsed: i64) -> String {
         elapsed if elapsed < DAY => format!("{}h", elapsed / HOUR),
         elapsed => format!("{}d", elapsed / DAY),
     }
+}
+
+/// The first time after `elapsed` at which [`relative`] says something with another number of characters, which is when
+/// it can take another place in a line. It says something else in between, `5m` after `4m`.
+pub(crate) fn next_change(elapsed: i64) -> i64 {
+    // `now` and `<1m` are both three characters. From there each unit starts with one digit.
+    for edge in [MINUTE, 10 * MINUTE, HOUR, 10 * HOUR, DAY] {
+        if elapsed < edge {
+            return edge;
+        }
+    }
+    let mut days: i64 = 10;
+    while elapsed / DAY >= days {
+        days *= 10;
+    }
+    days * DAY
 }
 
 /// The viewer's clock in whole seconds since the epoch, as [`of`] takes it: `None` for a reading at or before the
@@ -104,6 +121,28 @@ mod tests {
         ];
         for (elapsed, shown) in cases {
             assert_eq!(relative(elapsed), shown, "{elapsed} s");
+        }
+    }
+
+    /// Why: the transcript keeps the height of a row whose text wraps beside an age, and measures it again only when
+    /// [`next_change`] says so. One edge missed, or off by a second, and the row keeps the wrong height for as long as
+    /// the age stays that wide.
+    ///
+    /// Spec: from one second to the next, over a day, and from one hour to the next, over a thousand days, either the
+    /// age keeps its number of characters and the named second stays the same, or the later one is the one that was
+    /// named. A stamp in the viewer's future counts as `now`.
+    #[test]
+    fn an_age_keeps_its_width_until_it_is_said_to_change() {
+        let width = |elapsed| relative(elapsed).chars().count();
+        let seconds = (-5..DAY).map(|elapsed| (elapsed, elapsed + 1));
+        let hours = (24..1_001 * 24).map(|hour| (hour * HOUR, (hour + 1) * HOUR));
+        for (elapsed, later) in seconds.chain(hours) {
+            let next = next_change(elapsed);
+            if width(later) == width(elapsed) {
+                assert_eq!(next, next_change(later), "{elapsed} s");
+            } else {
+                assert_eq!(next, later, "{elapsed} s");
+            }
         }
     }
 

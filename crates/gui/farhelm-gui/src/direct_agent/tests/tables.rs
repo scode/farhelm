@@ -5,6 +5,7 @@
 
 use super::super::columns::tests::{WORKERS, settled_workers};
 use super::super::grid::{MEASURED_ROWS, WEIGHED_TABLES};
+use super::super::tally::Stage;
 use super::super::transcript::RowText;
 use super::*;
 
@@ -2045,6 +2046,131 @@ fn a_changed_text_size_or_width_leaves_no_old_layout_behind() {
         );
         for (moved, fresh) in moved.iter().zip(&fresh) {
             assert_eq!(moved, fresh, "at {points} points and {width} pixels");
+        }
+    }
+}
+
+/// Why this matters: a click belongs to the row that was pressed. After a reconnect another row can be in its place and
+/// happen to have the same link, and a user who pressed the old one never saw the new one before they let go (R-NFHM0).
+///
+/// Specified: a link is pressed, and the conversation is replaced by one that has a row with the same text at the same
+/// place before the button is released. The release opens nothing. Without the replacement it opens the link.
+#[gpui::test]
+fn a_press_is_not_for_the_same_link_in_another_row(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let conversation = || snapshot(vec![reply("See https://example.com/a")], None, Vec::new());
+    h.attach(conversation());
+    let link = h.visible_link().expect("the premise: a link in view");
+    for replaced in [true, false] {
+        h.rest_on(link);
+        h.cx.simulate_mouse_down(link, MouseButton::Left, Modifiers::none());
+        let before = h.rows();
+        if replaced {
+            h.fake().drop_proven_link();
+            h.attach(conversation());
+        }
+        let after = h.rows();
+        assert_eq!(after[0].text, before[0].text, "the premise: the same text");
+        assert_eq!(after[0].source != before[0].source, replaced);
+        assert_eq!(h.visible_link(), Some(link), "the premise: the same place");
+        h.cx.simulate_mouse_up(link, MouseButton::Left, Modifiers::none());
+        settle(h.cx);
+        let opened = h.cx.opened_url();
+        assert_eq!(opened.is_none(), replaced, "{opened:?}");
+    }
+}
+
+/// Why this matters: whether the transcript was still on screen used to be read off the rows' link probes, which rows
+/// without a link no longer have. A press that reaches the frame from before a shell tab came in front must go on doing
+/// nothing there, and the same rows must go on working while they are on screen (R-NFHM0).
+///
+/// Specified: in a transcript without a single link, no probe is made, and a drag over a line of prose, a click on a
+/// call, a drag of a wide table's scrollbar and a click on Copy table each do their work. Sent to the last frame right
+/// after a shell tab hid the transcript, the same events select, open, pan and copy nothing, also once it is back.
+#[gpui::test]
+fn rows_without_links_work_until_they_are_hidden(cx: &mut TestAppContext) {
+    /// What the four gestures can change: the rows drawn, the selection, how far the table is panned, the clipboard.
+    fn state(h: &mut Harness) -> (usize, bool, gpui::Pixels, Option<String>) {
+        (
+            h.rows().len(),
+            h.read(|view, _| view.selected_rows().is_some()),
+            h.place("Title 0").left(),
+            h.clipboard(),
+        )
+    }
+    let mut h = harness(cx);
+    let transcript = vec![
+        running_read("c1"),
+        reply(&format!("plain words\n\n{}", wide(2))),
+        notice("after"),
+    ];
+    h.attach(snapshot(transcript, turn_one(), Vec::new()));
+    h.open_work();
+    let made = h.work_of(|h| h.present());
+    assert!(
+        made.total(Stage::RowsBuilt) > 0,
+        "the premise: it was drawn"
+    );
+    assert_eq!(made.total(Stage::ProbesMade), 0);
+    let rows = h.rows();
+    let call = rows.iter().rposition(|row| row.drawer.is_some()).unwrap();
+    let call = super::super::view::control_id(
+        super::super::view::DRAWER_ID,
+        rows[call].drawer.as_ref().unwrap(),
+    );
+    // The drag over prose is last, since what it selects would keep a click from opening the call.
+    for gesture in ["call", "scrollbar", "Copy table", "prose"] {
+        let (from, to) = match gesture {
+            "prose" => {
+                let row = h.place("plain words");
+                (row.center(), row.center() + gpui::point(px(40.), px(0.)))
+            }
+            "call" => {
+                let nodes = test_support::frame(h.cx);
+                let node = nodes
+                    .iter()
+                    .find(|node| node.element_id.as_ref() == Some(&call));
+                let at = node.expect("the call's row").bounds.center();
+                (at, at)
+            }
+            "scrollbar" => {
+                let bar = h.place("Table columns");
+                let from = gpui::point(bar.left() + px(20.), bar.center().y);
+                (from, from + gpui::point(px(30.), px(0.)))
+            }
+            _ => {
+                let at = h.place("Copy table").center();
+                (at, at)
+            }
+        };
+        let before = state(&mut h);
+        assert!(!before.1, "the premise: nothing is selected");
+        for hidden in [true, false] {
+            let view = h.view.clone();
+            h.cx.update(|window, cx| {
+                if hidden {
+                    view.update(cx, |view, cx| view.tab_hidden(cx));
+                }
+                let [down, up] = test_support::click_at(from);
+                let moved = gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                    position: to,
+                    pressed_button: Some(MouseButton::Left),
+                    modifiers: Modifiers::none(),
+                });
+                window.dispatch_event(down, cx);
+                if from != to {
+                    window.dispatch_event(moved, cx);
+                }
+                window.dispatch_event(up, cx);
+            });
+            // Drawing again is coming back to it.
+            h.present();
+            let after = state(&mut h);
+            assert_eq!(
+                after == before,
+                hidden,
+                "{gesture}, hidden {hidden}: {after:?}"
+            );
         }
     }
 }

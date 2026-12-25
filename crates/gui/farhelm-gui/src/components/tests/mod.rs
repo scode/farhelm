@@ -15,8 +15,9 @@
 //! `hover_help.rs` (hover help and its tooltip), `enter_choice.rs` (the choice controls' Enter rule) and
 //! `focus_stop.rs` (the focus stop under every scroll stop, with a handle its caller owns). `transition.rs` tests the
 //! one-shot entrance (`components/transition.rs`), and `spinner.rs` the stepped spinner's turn
-//! (`components/spinner.rs`); neither draws a control. `menu_keys.rs` tests a toggled menu's shared key handlers
-//! (`components/menu_keys.rs`), which draw nothing either. A new control's tests go in a new file here, declared below.
+//! (`components/spinner.rs`); neither draws a control. `clock.rs` tests when a running clock gets wider, and
+//! `menu_keys.rs` a toggled menu's shared key handlers (`components/menu_keys.rs`). Those draw nothing either. A new
+//! control's tests go in a new file here, declared below.
 //!
 //! This file holds the steps that tests of more than one component use: waiting out the hover delay, reading a tooltip
 //! or an element's painted text, driving a scroll stop, and drawing a frame after key input. The raw key-down and
@@ -26,6 +27,7 @@
 
 mod button;
 mod checkbox;
+mod clock;
 mod command_well;
 mod copy_button;
 mod copy_field;

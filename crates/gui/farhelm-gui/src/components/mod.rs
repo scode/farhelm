@@ -146,6 +146,21 @@ pub(crate) fn elapsed_clock(elapsed: Duration) -> String {
     }
 }
 
+/// The first span after `elapsed` at which [`elapsed_clock`] has another number of characters, which is when it can take
+/// another place in a line.
+pub(crate) fn clock_next_change(elapsed: Duration) -> Duration {
+    let minutes = elapsed.as_secs() / 60;
+    // `9:59` gets a digit, and then hours in front, which get digits of their own.
+    let mut edge = 10;
+    if minutes >= edge {
+        edge = 60;
+        while minutes >= edge {
+            edge *= 10;
+        }
+    }
+    Duration::from_secs(edge * 60)
+}
+
 /// Capitalize a local validation reason's first character when it is an ASCII
 /// letter. The old app's notices preserved leading punctuation, whitespace,
 /// and non-ASCII characters.

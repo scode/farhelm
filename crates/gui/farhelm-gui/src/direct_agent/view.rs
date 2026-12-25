@@ -312,9 +312,9 @@
 //! ## Links
 //!
 //! Printed web addresses and file paths in the agent's text are clickable (R-Z6HX9), found by the terminal's own rules
-//! and followed through the terminal's file links; [`links`] has the rules. Each row's sentence carries its links and a
-//! probe of its drawn text, the row's pointer handlers ask the probe which link is under the pointer, and the
-//! transcript draws the file display's anchor and the refusal or status line over its top. A press on a link still
+//! and followed through the terminal's file links; [`links`] has the rules. Each row's sentence carries its links and, if
+//! it has any, a probe of its drawn text. The row's pointer handlers ask the probe which link is under the pointer, and
+//! the transcript draws the file display's anchor and the refusal or status line over its top. A press on a link still
 //! starts a row selection; a click on a link in a drawer's head is the link's, not a fold.
 //!
 //! In a table each cell is matched and probed by itself. Panning can cut an address off so that the rest looks like a
@@ -404,6 +404,9 @@
 //! A table's columns are not in it. They depend on the pane and the text size too, and [`super::grid`] keeps what it
 //! has measured by table instead, so neither a resize nor a pan rebuilds a row.
 //!
+//! How high the rows are and where that puts them isn't in it either, for the same reason. [`super::geometry`] keeps
+//! that, and what makes it forget a height.
+//!
 //! Every string a host or agent wrote is drawn through the host-text module, escaped (R-07RYQ, R-TVR0D): rows,
 //! answers, the ask's title and options, the mode name.
 //!
@@ -422,7 +425,7 @@ pub(crate) mod prompt_strip;
 pub(crate) mod question_dock;
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -453,6 +456,7 @@ use gpui::{
 };
 
 use super::columns::{PADDING, SLACK};
+use super::geometry::{Cadence, Clocks, Geometry, Room, RowIdentity, ends_prompt};
 use super::grid::{Face, Grid, PINNED, RAIL, TableBlock, Tables};
 use super::links::{self, LinkTarget, RowLinks, TranscriptLinks};
 use super::pan::{TableId, Wheel};
@@ -1618,6 +1622,8 @@ impl Closed {
 struct RowCache {
     /// The tables among `rows`.
     tables: Vec<TableRows>,
+    /// The times beside `rows`.
+    clocks: Clocks,
     /// The last row is a delimiter that may still go away ([`super::transcript::Layout::pending`]).
     pending: bool,
     generation: u64,
@@ -1721,7 +1727,6 @@ impl RowPlaces {
     /// Take the rows' places from the layout just computed, given where in the window the scrolled content would start
     /// at offset zero.
     fn read(&self, origin: Pixels, window: &mut Window) {
-        tally::count(Stage::PlacesRead, self.ids.borrow().len());
         let was = self.top(0);
         *self.places.borrow_mut() = self
             .ids
@@ -1745,6 +1750,25 @@ impl RowPlaces {
     /// transcript grows or shrinks. Scrolling doesn't count: places are measured in the content, not on screen.
     fn take_moved(&self) -> bool {
         self.moved.take()
+    }
+
+    /// Whether `geometry` places every row where the layout did. It adds heights up where this takes each place from the
+    /// layout, so they can only agree if it knows of everything between the rows and forgot every height that changed.
+    ///
+    /// They are compared in the display's own pixels, of which there are `scale` to one of GPUI's. Its lengths have too
+    /// few digits for the parts of a pixel at the end of a very long transcript.
+    fn agree_with(&self, geometry: &Geometry, scale: f32) -> bool {
+        let dots = |length: Pixels| (f32::from(length) * scale).round();
+        let same = |a: Option<Pixels>, b: Pixels| a.map(dots) == Some(dots(b));
+        let places = self.places.borrow();
+        places.iter().enumerate().all(|(row, place)| {
+            let height = place.end - place.start;
+            // Not at the edges, where the two may round to different sides.
+            let inside = place.start + height / 2.;
+            same(geometry.top(row), place.start)
+                && same(geometry.height(row), height)
+                && geometry.first_below(inside) == self.first_below(inside)
+        }) && geometry.top(places.len()).is_none()
     }
 
     fn top(&self, row: usize) -> Option<Pixels> {
@@ -1786,7 +1810,6 @@ impl gpui::Element for PlacedRow {
         window: &mut Window,
         cx: &mut App,
     ) -> (gpui::LayoutId, ()) {
-        tally::count(Stage::RowsLaidOut, 1);
         let id = self.child.request_layout(window, cx);
         self.ids.borrow_mut().push(id);
         (id, ())
@@ -1800,7 +1823,6 @@ impl gpui::Element for PlacedRow {
         window: &mut Window,
         cx: &mut App,
     ) {
-        tally::count(Stage::RowsPrepainted, 1);
         self.child.prepaint(window, cx);
     }
     fn paint(
@@ -1813,7 +1835,6 @@ impl gpui::Element for PlacedRow {
         window: &mut Window,
         cx: &mut App,
     ) {
-        tally::count(Stage::RowsPainted, 1);
         self.child.paint(window, cx);
     }
 }
@@ -2292,6 +2313,8 @@ pub struct DirectAgentView {
     /// Where the rows were in the last frame that placed them. [`Self::follow_tail`] looks up rows here by the indexes
     /// of the positions [`Transcript::mark_drawn`] kept, so both have to be of the same frame.
     places: RowPlaces,
+    /// What `places` says too, but without having to lay every row out for it.
+    geometry: Geometry,
     /// How the transcript's tables are laid out and panned.
     tables: Tables,
     /// Draws again once a table that was being panned, or whose pane was being resized, may move its columns.
@@ -2478,6 +2501,7 @@ impl DirectAgentView {
             uncertain_before_clear: None,
             cache: None,
             places: RowPlaces::default(),
+            geometry: Geometry::default(),
             tables: Tables::default(),
             table_wake: None,
             table_room: px(0.),
@@ -2592,7 +2616,7 @@ impl DirectAgentView {
         // run that row, `/clear` included, on the hidden conversation. `cancel_gesture` is only about the transcript's
         // own link press and row drag.
         self.slash.pressed = None;
-        self.links.drawn(Vec::new(), cx);
+        self.links.hidden(cx);
         self.clock = None;
         self.spinner = None;
         self.dots = None;
@@ -2652,6 +2676,12 @@ impl DirectAgentView {
     #[cfg(test)]
     pub(super) fn attachment(&self) -> Option<Attachment> {
         self.attachment
+    }
+
+    /// Where the last frame's rows are, for tests of what is kept from frame to frame.
+    #[cfg(test)]
+    pub(super) fn geometry(&self) -> &Geometry {
+        &self.geometry
     }
 
     /// Whether the current attachment's snapshot has not arrived yet, for tests that draw a frame in that gap.
@@ -6184,10 +6214,11 @@ impl DirectAgentView {
         } = self.transcript.layout();
         // A reply gains an age when the next item arrives. That has no bearing on what the user selected or on the
         // sentence, so normalize it on the outgoing cache before both comparisons below. Any other time belongs to
-        // something that ended or changed, and then the row is another one to them.
+        // something that ended or changed, and then the row is another one to them. Rows below a fold are at other
+        // indexes than before, and the row at one of them now has nothing to say about the row that was there.
         if let Some(old) = &mut self.cache {
             for (before, after) in old.rows.iter_mut().zip(&rows) {
-                if matches!(after.timing, Some(Timing::Reply(_))) {
+                if before.source == after.source && matches!(after.timing, Some(Timing::Reply(_))) {
                     before.timing = after.timing;
                 }
             }
@@ -6208,15 +6239,20 @@ impl DirectAgentView {
             self.cache.take().map_or((Vec::new(), Vec::new()), |cache| {
                 (cache.rows, cache.sentences)
             });
+        let clocks = Clocks::new(&rows, self.drawn_at, self.is_live());
+        let unchanged = self.geometry.follow(&old_rows, &rows, &clocks);
         let mut old_sentences = old_sentences.into_iter().map(Some).collect::<Vec<_>>();
         let sentences = rows
             .iter()
             .enumerate()
             .map(|(index, row)| {
-                let kept = (old_rows.get(index) == Some(row))
+                let same = index < unchanged || {
+                    tally::count(Stage::RowsCompared, 1);
+                    old_rows.get(index) == Some(row)
+                };
+                let kept = same
                     .then(|| old_sentences.get_mut(index).and_then(Option::take))
                     .flatten();
-                tally::count(Stage::RowsCompared, 1);
                 kept.unwrap_or_else(|| {
                     tally::count(Stage::SentencesMade, 1);
                     row_sentence(index, row)
@@ -6229,6 +6265,7 @@ impl DirectAgentView {
             positions,
             tables,
             pending,
+            clocks,
             sentences,
         });
     }
@@ -6408,17 +6445,13 @@ fn pinned_budget_sample(span: Duration) -> String {
     }
 }
 
-/// Seconds refresh the ages too while any one live count is on screen.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Cadence {
-    Ages,
-    Seconds,
-}
-
 impl Timing {
     /// The suffix the reader sees and copies. Only an age or an unfinished call depends on the
     /// viewer's clock. A finished span has both endpoints on the host.
-    fn shown(self, now: SystemTime) -> Option<String> {
+    ///
+    /// An unfinished call has a time only while the stream is `live`. Its end reaches us through the stream, so without
+    /// one the count could run on long after the work finished. A reply is already over, so its age goes on.
+    pub(super) fn shown(self, now: SystemTime, live: bool) -> Option<String> {
         use crate::components::elapsed_clock as clock;
         // Unix milliseconds divided by 1000 fit in i64 even for u64::MAX.
         Some(match self {
@@ -6426,10 +6459,30 @@ impl Timing {
             Self::Reply(ms) | Self::Settled(ms) => {
                 age::relative(age::seconds(now)? - (ms / 1000) as i64)
             }
-            Self::ToolStarted(ms) => return elapsed(ms, now),
+            Self::ToolStarted(ms) => return elapsed(ms, now).filter(|_| live),
             Self::Tool(span) | Self::Turn(span) => clock(span),
             Self::Waited(span) => format!("waited {}", clock(span)),
         })
+    }
+
+    /// The first time after `now` at which [`Self::shown`] can have another number of characters. A clock that can't be
+    /// right shows nothing, and is asked again once it moves.
+    pub(super) fn next_change(self, now: SystemTime) -> Option<SystemTime> {
+        let due = match self {
+            Self::Reply(ms) | Self::Settled(ms) if ms < 1000 => return None,
+            Self::Reply(ms) | Self::Settled(ms) => {
+                let stamp = (ms / 1000) as i64;
+                let due = age::seconds(now).map_or(1, |now| stamp + age::next_change(now - stamp));
+                Duration::from_secs(due.unsigned_abs())
+            }
+            Self::ToolStarted(0) => return None,
+            Self::ToolStarted(ms) => elapsed_duration(ms, now)
+                .map_or(Duration::from_nanos(1), |span| {
+                    Duration::from_millis(ms) + crate::components::clock_next_change(span)
+                }),
+            Self::Tool(_) | Self::Turn(_) | Self::Waited(_) => return None,
+        };
+        UNIX_EPOCH.checked_add(due)
     }
 
     /// The age alone gets a tooltip. Its exact time belongs in the accessible name too, since
@@ -6476,6 +6529,14 @@ impl Timing {
             Self::Waited(_) => format!("Approval {text}"),
         };
         label.aria_label(name).child(text).into_any_element()
+    }
+}
+
+/// `sentence`, reporting where the pointer is in it if it has links.
+fn probed(sentence: HostSentence, probe: Option<TextProbe>) -> HostSentence {
+    match probe {
+        Some(probe) => sentence.probe(probe),
+        None => sentence,
     }
 }
 
@@ -6823,7 +6884,7 @@ impl DirectAgentView {
         sentence: HostSentence,
         color: Hsla,
         stat: Option<(String, gpui::Stateful<gpui::Div>)>,
-        probe: TextProbe,
+        probe: Option<TextProbe>,
         underline: Option<usize>,
     ) -> AnyElement {
         let metrics = self.metrics;
@@ -6854,7 +6915,7 @@ impl DirectAgentView {
                 let sentence = if width < wanted {
                     sentence
                 } else {
-                    sentence.probe(probe).underline_link(underline)
+                    probed(sentence, probe).underline_link(underline)
                 };
                 let mut line = div()
                     .flex()
@@ -7055,11 +7116,12 @@ impl DirectAgentView {
         timing: Option<(Pixels, AnyElement)>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (AnyElement, RowLinks) {
+    ) -> (AnyElement, Option<RowLinks>) {
         tally::count(Stage::RowsBuilt, 1);
-        tally::count(Stage::ProbesMade, 1);
         let (sentence, _) = &texts[0];
-        let probe = TextProbe::default();
+        // Only a link asks where the pointer is in the text.
+        let probe = (!targets.is_empty()).then(TextProbe::default);
+        tally::count(Stage::ProbesMade, usize::from(probe.is_some()));
         let underline = self.links.underlined(index, cx);
         let dim = tone_color(Tone::Dim);
         let color = match row.tone {
@@ -7099,8 +7161,7 @@ impl DirectAgentView {
                 underline,
             )
         } else {
-            title_sentence
-                .probe(probe.clone())
+            probed(title_sentence, probe.clone())
                 .underline_link(underline)
                 .into_any_element()
         };
@@ -7129,12 +7190,10 @@ impl DirectAgentView {
             && row.block != Block::Prompt;
         // Only sent prompts get a band, including continuation lines and attachment paths.
         // Keep all spacing inside the measured row so it counts for anchoring but not copying.
-        let prompt_end = row.block == Block::Prompt
-            && !self
-                .cache
-                .as_ref()
-                .and_then(|cache| cache.rows.get(index + 1))
-                .is_some_and(|next| next.block == Block::Prompt && next.mark != Mark::Prompt);
+        let prompt_end = self
+            .cache
+            .as_ref()
+            .is_some_and(|cache| ends_prompt(&cache.rows, index));
         let line = div()
             .flex()
             .w_full()
@@ -7260,7 +7319,7 @@ impl DirectAgentView {
                                 // A hidden row has lost its link probes. Don't mistake a late click on a link for a
                                 // click to fold the drawer. A selection drag also leaves the drawer alone.
                                 if view.inert
-                                    || !view.links.row_drawn(index)
+                                    || !view.links.is_drawn()
                                     || view.selected_rows().is_some()
                                     || view.links.on_link(index, event.position())
                                 {
@@ -7305,11 +7364,11 @@ impl DirectAgentView {
         };
         (
             element,
-            RowLinks {
+            probe.map(|probe| RowLinks {
                 texts: vec![(probe, targets.len())],
                 targets: targets.clone(),
                 whole: false,
-            },
+            }),
         )
     }
 
@@ -7355,7 +7414,7 @@ impl DirectAgentView {
                 cx.listener(move |view, event: &MouseDownEvent, window, cx| {
                     // The last frame drawn before the scrim can still take a press. An inert surface starts no
                     // selection and no link press from it, so neither comes back after `set_inert` ended them.
-                    if view.inert || !view.links.row_drawn(index) {
+                    if view.inert || !view.links.is_drawn() {
                         return;
                     }
                     view.select_start(index, event, cx);
@@ -7412,8 +7471,7 @@ impl DirectAgentView {
                 }),
             Some(Rc::new(cx.listener(
                 move |view, event: &gpui::ClickEvent, _, cx| {
-                    if view.inert || !view.links.row_drawn(index) || view.selected_rows().is_some()
-                    {
+                    if view.inert || !view.links.is_drawn() || view.selected_rows().is_some() {
                         return;
                     }
                     if let gpui::ClickEvent::Mouse(click) = event
@@ -7515,18 +7573,25 @@ impl DirectAgentView {
         rows.contains(&self.places.first_below(position.y - top))
     }
 
+    /// `child` as row `row`, reporting where it is.
+    fn placed(&self, row: usize, child: AnyElement) -> AnyElement {
+        let child = self.places.row(child).into_any_element();
+        self.geometry.row(row, child).into_any_element()
+    }
+
     /// The transcript rows of table `grid` as one block: a line with its size and Copy table, the rows, and a scrollbar
     /// if the table is wider than the pane. Such a table is a Tab stop too. Left and Right pan it there and every other
     /// scroll key scrolls the transcript (R-2ZY9Q).
     ///
     /// The heading's `timing`, the reply's when the table leads it, goes on that line with the reply's mark. In the
-    /// grid it would take room from every row. The rows' links are added to `links`.
+    /// grid it would take room from every row. The rows' links are added to `links`. `nth` is the table's number in the
+    /// transcript.
     fn table(
         &self,
-        grid: &Grid,
+        (nth, grid): (usize, &Grid),
         cache: &RowCache,
         timing: Option<(Pixels, AnyElement)>,
-        links: &mut Vec<RowLinks>,
+        links: &mut BTreeMap<usize, (RowIdentity, RowLinks)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -7542,23 +7607,24 @@ impl DirectAgentView {
             .collect();
         let mut row = |index, window: &mut Window, cx: &mut Context<Self>| {
             let (row, found) = self.table_row(grid, &titles, index, cache, window, cx);
-            links.push(found);
-            row
+            links.extend(found.map(|found| (index, (RowIdentity::of(&cache.rows[index]), found))));
+            self.placed(index, row)
         };
         let tools = self
             .table_tools(grid, &id, &cache.rows[first], timing, cx)
             .into_any_element();
-        let head = self.places.row(row(first, window, cx)).into_any_element();
+        let tools = self.geometry.tools(nth, tools).into_any_element();
+        let head = row(first, window, cx);
         let body = (first + 1..grid.rows.end)
             .map(|index| {
                 tally::count(Stage::BodyRowsBuilt, 1);
-                let child = row(index, window, cx);
-                self.places.row(child).into_any_element()
+                row(index, window, cx)
             })
             .collect();
         let rail = grid
             .overflows()
-            .then(|| self.table_rail(grid, &id, &cache.rows[first], window, cx));
+            .then(|| self.table_rail(grid, &id, &cache.rows[first], window, cx))
+            .map(|rail| self.geometry.rail(nth, rail).into_any_element());
         let block = div()
             .id(ElementId::Name(format!("{id}-grid").into()))
             .w_full()
@@ -7732,13 +7798,12 @@ impl DirectAgentView {
         cache: &RowCache,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (AnyElement, RowLinks) {
+    ) -> (AnyElement, Option<RowLinks>) {
         let row = &cache.rows[index];
         let RowSentence { texts, targets } = &cache.sentences[index];
         tally::count(Stage::RowsVisited, 1);
         tally::count(Stage::RowsBuilt, 1);
         tally::count(Stage::CellsBuilt, texts.len());
-        tally::count(Stage::ProbesMade, texts.len());
         let id = row_id("direct-agent-table-row", row);
         let nth = index - grid.rows.start;
         let heading = nth == 0;
@@ -7750,12 +7815,12 @@ impl DirectAgentView {
             .as_ref()
             .filter(|(_, open)| *open || targets.contains(&LinkTarget::Label));
         let mut underline = self.links.underlined(index, cx);
-        let mut probed = Vec::with_capacity(texts.len());
+        let mut linked = Vec::new();
         let mut names = Vec::with_capacity(texts.len());
         let mut cells = Vec::with_capacity(texts.len());
         for (column, (text, count)) in texts.iter().enumerate() {
-            let probe = TextProbe::default();
-            probed.push((probe.clone(), *count));
+            let probe = (*count > 0).then(TextProbe::default);
+            linked.extend(probe.clone().map(|probe| (probe, *count)));
             let own = underline.filter(|link| link < count);
             underline = underline.and_then(|link| link.checked_sub(*count));
             let value = text.accessible_name();
@@ -7763,11 +7828,7 @@ impl DirectAgentView {
                 Some(title) if in_grid && !heading => HostSentence::name_in_column(title, &value),
                 _ => value,
             };
-            let text = text
-                .clone()
-                .named_by_parent()
-                .probe(probe)
-                .underline_link(own);
+            let text = probed(text.clone().named_by_parent(), probe).underline_link(own);
             let drawn = div()
                 .id(ElementId::Name(format!("{id}-{column}").into()))
                 .py(px(3.))
@@ -7840,6 +7901,7 @@ impl DirectAgentView {
             }
             None => line.into_any_element(),
         };
+        tally::count(Stage::ProbesMade, linked.len());
         let element = div()
             .id(ElementId::Name(id))
             .w_full()
@@ -7849,11 +7911,11 @@ impl DirectAgentView {
             .into_any_element();
         (
             element,
-            RowLinks {
-                texts: probed,
+            (!linked.is_empty()).then(|| RowLinks {
+                texts: linked,
                 targets: targets.clone(),
                 whole: true,
-            },
+            }),
         )
     }
 
@@ -7926,7 +7988,7 @@ impl DirectAgentView {
                 ScrollbarEvent::Scroll(to) => {
                     // The last frame's bar still hears the pointer after the surface went inert or out of view. That
                     // ended the drag, and the bar won't be there to report another end.
-                    if view.inert || !view.links.row_drawn(0) {
+                    if view.inert || !view.links.is_drawn() {
                         return;
                     }
                     view.tables.dragged = Some(table);
@@ -8035,7 +8097,7 @@ impl DirectAgentView {
     /// (R-Z6HX9). An open row copies what it shows, as it does in a selection.
     fn copy_table(&mut self, id: TableId, cx: &mut Context<Self>) {
         // As a row's press does, a click on the last frame's button does nothing once the surface is inert or hidden.
-        if self.inert || !self.links.row_drawn(0) {
+        if self.inert || !self.links.is_drawn() {
             return;
         }
         self.refresh_rows();
@@ -8327,17 +8389,9 @@ impl DirectAgentView {
             .map(crate::components::elapsed_clock)
     }
 
-    /// A row's time as this frame shows it, on screen and on the clipboard alike. A tool still open counts as
-    /// [`DirectAgentView::running_for`] says. A reply's age goes on without a stream because the reply is already over.
+    /// A row's time as this frame shows it, on screen and on the clipboard alike.
     fn time_shown(&self, time: Timing) -> Option<String> {
-        match time {
-            Timing::ToolStarted(ms) => self.running_for(ms),
-            Timing::Reply(_)
-            | Timing::Settled(_)
-            | Timing::Tool(_)
-            | Timing::Turn(_)
-            | Timing::Waited(_) => time.shown(self.drawn_at),
-        }
+        time.shown(self.drawn_at, self.is_live())
     }
 
     /// Pin the oldest waiting request above the editor (R-N40W8), showing the action exactly as the request carries
@@ -9091,7 +9145,7 @@ impl DirectAgentView {
                 tone_color(Tone::Dim),
                 // The row's own name already ends with the status, so it gets no label here.
                 Some((status.to_owned(), div().id("status").child(status))),
-                TextProbe::default(),
+                None,
                 None,
             ))
             .into_any_element()
@@ -9537,22 +9591,22 @@ impl Render for DirectAgentView {
         });
         self.places.begin();
         let grids = self.table_grids(window, cx);
+        let live = self.is_live();
+        if let Some(cache) = &mut self.cache {
+            let changed = cache.clocks.follow(self.drawn_at, live);
+            self.geometry.begin(&grids, &cache.clocks, &changed);
+            cadence = cadence.max(cache.clocks.cadence());
+        }
         let mut rows: Vec<AnyElement> = Vec::new();
-        let mut row_links: Vec<RowLinks> = Vec::with_capacity(row_count);
+        let mut row_links = BTreeMap::new();
         if let Some(cache) = &self.cache {
-            let mut grids = grids.iter().peekable();
-            while let Some(row) = cache.rows.get(row_links.len()) {
-                let index = row_links.len();
+            let mut grids = grids.iter().enumerate().peekable();
+            let mut next = 0;
+            while let Some(row) = cache.rows.get(next) {
+                let index = next;
                 let timing = row.timing.and_then(|time| {
                     let text = self.time_shown(time)?;
                     tally::count(Stage::TimesShown, 1);
-                    match time {
-                        Timing::Reply(_) | Timing::Settled(_) => {
-                            cadence.get_or_insert(Cadence::Ages);
-                        }
-                        Timing::ToolStarted(_) => cadence = Some(Cadence::Seconds),
-                        Timing::Tool(_) | Timing::Turn(_) | Timing::Waited(_) => {}
-                    }
                     let width = terminal_width(
                         window,
                         text.clone().into(),
@@ -9566,14 +9620,16 @@ impl Render for DirectAgentView {
                     };
                     Some((width, time.label(row, text, zone, window, cx)))
                 });
-                if let Some(grid) = grids.next_if(|grid| grid.rows.start == index) {
-                    rows.push(self.table(grid, cache, timing, &mut row_links, window, cx));
+                if let Some(table) = grids.next_if(|(_, grid)| grid.rows.start == index) {
+                    next = table.1.rows.end;
+                    rows.push(self.table(table, cache, timing, &mut row_links, window, cx));
                 } else {
+                    next += 1;
                     tally::count(Stage::RowsVisited, 1);
                     let sentence = &cache.sentences[index];
                     let (child, links) = self.row(index, row, sentence, timing, window, cx);
-                    rows.push(self.places.row(child).into_any_element());
-                    row_links.push(links);
+                    rows.push(self.placed(index, child));
+                    row_links.extend(links.map(|links| (index, (RowIdentity::of(row), links))));
                 }
             }
         }
@@ -9739,11 +9795,20 @@ impl Render for DirectAgentView {
             .child({
                 let scroll = self.scroll.clone();
                 let places = self.places.clone();
+                let geometry = self.geometry.clone();
+                let metrics = self.metrics;
                 let shown = self.tables.shown.clone();
                 canvas(
                     move |bounds, window, _| {
                         shown.clear();
                         places.read(bounds.top(), window);
+                        let room = Room {
+                            width: bounds.size.width,
+                            metrics,
+                            scale: window.scale_factor(),
+                        };
+                        geometry.read(bounds.top(), room, window);
+                        debug_assert!(places.agree_with(&geometry, room.scale));
                         if let Some(anchor) = anchor
                             && let Some(top) = places.top(anchor.row)
                         {

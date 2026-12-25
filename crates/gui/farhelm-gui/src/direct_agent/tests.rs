@@ -57,6 +57,7 @@ use crate::test_support::{self, advance, click, keys, settle};
 use crate::{focus, root};
 
 mod bottom;
+mod geometry;
 mod pinned_time;
 pub(crate) mod questions;
 mod rendering;
