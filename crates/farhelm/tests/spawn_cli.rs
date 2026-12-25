@@ -7,8 +7,9 @@
 
 use farhelm_proto::{ControlMsg, RestartOffer, SessionInfo, SessionStatus, TabInfo};
 use std::ffi::OsString;
+use std::io::Write as _;
 use std::os::unix::ffi::OsStringExt;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 mod cli_support;
 use cli_support::output_with_timeout;
@@ -490,6 +491,51 @@ fn a_slow_answer_prints_one_waiting_line_on_stderr() {
         "exactly one waiting line: {stderr}"
     );
     assert!(stderr.contains("approve this request"), "{stderr}");
+}
+
+/// Spec: a relayed spawn whose stderr nobody reads any more still waits for a slow answer, prints the id on stdout and
+/// exits 0 (R-MCNT4).
+///
+/// Why: the waiting line used to panic on such a stderr while the request was already with the helm. The user could then
+/// approve a create that the agent had been told failed, and the agent would ask for a second one.
+#[farhelm_testtrace::test]
+async fn a_closed_stderr_does_not_lose_a_slow_answer() {
+    let temp = farhelm_teststate::tempdir().unwrap();
+    let socket = temp.path().join("supervisor.sock");
+    let (done, server) = mock_supervisor(&socket, move |request| {
+        let (req_id, cwd, ..) = inheriting_spawn(request);
+        // sleep-ok: the stimulus is an answer slower than the CLI's notice delay (2 s), so that it has a line to print.
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        created_reply(req_id, cwd.unwrap_or_default(), "running")
+    });
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    drop(reader);
+    assert_eq!(
+        writer.write(b"x").unwrap_err().kind(),
+        std::io::ErrorKind::BrokenPipe,
+        "the fixture's stderr must refuse every write"
+    );
+    let mut command = spawn_command();
+    command
+        .args(["--cwd", "/tmp", "--inherit-agent"])
+        .env("FARHELM_SESSION_ID", "parent-123")
+        .env("FARHELM_SESSION_TOKEN", "secret")
+        .env("FARHELM_SUPERVISOR_SOCK", &socket)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(writer);
+    // Not `output_with_timeout`, which reads stderr itself.
+    let child = tokio::process::Command::from(command)
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn the CLI");
+    let output = tokio::time::timeout(std::time::Duration::from_secs(10), child.wait_with_output())
+        .await
+        .expect("the CLI did not finish")
+        .expect("collect the CLI's output");
+    finish_server(done, server);
+    assert!(output.status.success(), "{}", output.status);
+    assert_eq!(output.stdout, b"child-123\n");
 }
 
 /// A successful inheriting spawn emits exactly one id line and maps every

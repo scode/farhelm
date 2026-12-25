@@ -475,48 +475,6 @@
   the limit. About 20 lines, tests included.
 - Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
-## stdio-proxy-drops-connection-error-cause.md
-
-- Outcome: `fix code`
-- Assessment: The connection to a remote machine breaks. In some cases Farhelm's record of the error says only that
-  copying data failed, without the reason, so you or a helper have less to go on. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm/src/main.rs:3238 prints only the outermost error,
-  while line 3148 prints the full chain. The errors for data going to the remote side have context added, so their cause
-  is lost. Correction: errors in the other direction have no added context and keep their cause. The helm copies this
-  output into its log and the host's diagnostics (crates/farhelm-helm/src/transport.rs ~1085-1160). Bucket: `other`.
-  `other` is right: diagnostics only.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
-  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
-  versus extreme complexity tradeoff."
-- Completion criteria: Print the full error chain, as the neighboring command does. About 2 lines, tests included.
-- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
-
-## approval-notice-panics-on-closed-stderr.md
-
-- Outcome: `fix code`
-- Assessment: An agent asks to do something that needs your approval, from a script that has closed the command's error
-  output. The command crashes when it tries to say it is waiting, so the agent sees a failure, while the request may
-  already have reached you. You could approve something the agent believes failed and then asks for again. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm/src/agent_client.rs:552 prints the
-  waiting notice with eprintln!, which panics if the error output is closed, and only then waits for the answer.
-  Delete's message after success (crates/farhelm/src/main.rs:2842-2846) and the truncation notice (3014) have the same
-  weakness. The restart warning (2771) comes before anything is sent. Create and clone already use a write that ignores
-  the failure, with a comment explaining why (~2876-2903). Not verified: Whether a request in flight is withdrawn when
-  the command crashes; not run. Bucket: `other`. `other` is acceptable since a closed error output is unusual; not
-  `highest`.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
-  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
-  versus extreme complexity tradeoff."
-- Completion criteria: Print these notices with a write that ignores failure, as create and clone do. Optionally widen
-  the rule to every notice printed around an accepted request. About 30 lines, tests included.
-- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
-
 ## agent-json-listings-print-raw-hidden-characters.md
 
 - Outcome: `fix code`
@@ -552,25 +510,6 @@
   makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
   that means `fix code`.
 - Completion criteria: Change both lines to say the source session's folder and title. About 2 lines, tests included.
-- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
-
-## licenses-output-panics-on-closed-pipe.md
-
-- Outcome: `fix code`
-- Assessment: You print Farhelm's license texts into a pager or show only the first lines. When the reader closes early,
-  Farhelm prints a crash message instead of stopping quietly. Nothing is damaged. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm/src/main.rs:2054 uses print!, which panics when the
-  output is closed, and there is no broken-pipe handling (the panic hooks at 2046, 2348 and 2414 are for the hook
-  commands). The text is far larger than a pipe's buffer, so quitting a pager early triggers it. Not verified: Not run.
-  The text's size, about 900 KB, is taken from the finding. Bucket: `other`. `other` is right: cosmetic.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
-  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
-  versus extreme complexity tradeoff."
-- Completion criteria: Write the text with a call that treats a closed output as a normal end and reports other
-  failures. About 15 lines, tests included.
 - Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
 ## checkout-config-host-number-not-shown.md
