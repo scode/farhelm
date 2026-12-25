@@ -3807,10 +3807,6 @@ consequences.
   `cancel_running_calls` at the turn's end drops each call's kept action (`direct_agent/acp.rs:3436`), so a later
   permission request about such a call can show only its summary with Allow (`highest` if an agent sends one).
 
-- [`permission-choices-cut-or-left-out.md`](permission-choices-cut-or-left-out.md) — `on_request` cuts option labels at
-  1 KiB and drops options past 64 without a notice (`direct_agent/acp.rs:4004`), although `R-N40W8` promises exact
-  untruncated options (`highest` if an agent puts the scope in such a label).
-
 - [`bytes-cut-marker-reports-whole-size.md`](bytes-cut-marker-reports-whole-size.md) — `clamp_text`
   (`direct_agent/transcript.rs:92`) puts the text's whole length into "[N bytes cut]", so a label one byte over its
   limit claims about 1025 bytes were cut.

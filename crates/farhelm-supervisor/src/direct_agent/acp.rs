@@ -162,8 +162,8 @@ use super::driver::{
     SessionEnd, StepBound, held_prompt_label, is_false,
 };
 use super::transcript::{
-    MAX_KEPT_LIST, OUTPUT_LOST_TEXT, clamp_label, clamp_text, fit_body, fit_locations,
-    fits_stream_id, tool_wire_id, wire_id, wire_path,
+    MAX_KEPT_LABEL, MAX_KEPT_LIST, OUTPUT_LOST_TEXT, clamp_label, clamp_text, fit_body,
+    fit_locations, fits_stream_id, tool_wire_id, wire_id, wire_path,
 };
 use crate::store::DirectConfigOverrides;
 
@@ -1647,7 +1647,7 @@ impl AcpDriver {
             if let Call::LoadSession {
                 after_resume: Some(why),
             } = &mut request.call
-                && why.len() > super::transcript::MAX_KEPT_LABEL
+                && why.len() > MAX_KEPT_LABEL
             {
                 *why = clamp_label(why);
             }
@@ -3980,7 +3980,9 @@ impl AcpDriver {
     /// `MAX_INPUT`, and wedge the session (R-PS4ZX). A request whose `id`
     /// does not fit cannot be answered without echoing it, so it is dropped
     /// with a notice; one whose `id` fits but whose options do not is
-    /// answered as cancelled, with a notice.
+    /// answered as cancelled, with a notice. So is one with more options
+    /// than [`MAX_KEPT_LIST`] or one worded past [`MAX_KEPT_LABEL`]: an
+    /// answer is shown whole or not at all (R-2G0T3).
     ///
     /// An `id` another waiting request already has breaks the protocol
     /// ([`Effects::protocol_broken`]). Whatever is sent under it could
@@ -4079,13 +4081,24 @@ impl AcpDriver {
             Some("while too many requests were waiting")
         } else if params.options.is_empty() {
             Some("and offered no choice")
+        } else if params.options.len() > MAX_KEPT_LIST {
+            // Never the first ones alone: the user would answer without
+            // knowing that there was another choice (R-N40W8, R-2G0T3).
+            Some("with more choices than Farhelm can show")
         } else if !params
             .options
             .iter()
-            .take(MAX_KEPT_LIST)
             .all(|option| fits_agent_id(&option.option_id) && fits_agent_id(&option.kind))
         {
             Some("with a choice whose id or kind is too long")
+        } else if params
+            .options
+            .iter()
+            .any(|option| option.name.len() > MAX_KEPT_LABEL)
+        {
+            // Never a cut one: the missing part may say what the choice
+            // allows beyond this one action.
+            Some("with a choice too long for Farhelm to show")
         } else {
             None
         };
@@ -4227,12 +4240,13 @@ impl AcpDriver {
         let options: Vec<WaitOption> = params
             .options
             .iter()
-            .take(MAX_KEPT_LIST)
             .enumerate()
             .map(|(index, option)| WaitOption {
                 id: format!("o{index}"),
                 acp_id: option.option_id.clone(),
-                label: clamp_label(&option.name),
+                // Every choice, whole: the refusals above hold the list and
+                // each wording to their bounds.
+                label: option.name.clone(),
                 kind: option.kind.clone(),
             })
             .collect();

@@ -68423,3 +68423,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   tests included.
 - Execution: Fixed as decided. Change `tonrwmsm`, bookmark `plan/direct-approvals-show-the-action/03-setting-answers`,
   [#6250](https://github.com/scode/farhelm/pull/6250/changes).
+
+## permission-choices-cut-or-left-out.md
+
+- Outcome: `fix code`
+- Assessment: An agent asks for permission and offers answers with very long wording, or more than 64 of them. Farhelm
+  cuts the long ones and leaves out the rest without a clear notice, so you might choose an answer whose full meaning
+  you did not see. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. on_request keeps the
+  first 64 options and cuts each label to 1 KiB (direct_agent/acp.rs:4139-4149, limits in direct_agent/transcript.rs:80,
+  84). The check that refuses unusable options also looks only at those 64 (acp.rs:3997-3998). The title, paths and
+  body, by contrast, are never cut: a request that does not fit is cancelled with a warning. Not verified: No agent is
+  known to send such long labels or so many options. Bucket: `other`. `other` fits what is established. It would be
+  `highest` if an agent were shown putting the scope of a permission in such a label.
+- Decision: One question settled 13 findings: "Should a question or approval always show everything you are agreeing
+  to?" The maintainer chose "Fix all" on 2026-12-24: Every question and card shows the whole action and what it leads
+  to, or says what it can't show. Where Farhelm no longer knows what was reported, it withdraws the request and says so.
+  For this finding that means `fix code`.
+- Completion criteria: Cancel a request with more than 64 options or an over-long label, with a warning, as is done for
+  an action that does not fit. Alternative: keep labels up to the larger limit the app accepts and cancel only beyond
+  it. About 40 lines, tests included.
+- Execution: Fixed as decided. Change `xwrzswnl`, bookmark
+  `plan/direct-approvals-show-the-action/04-refuse-cut-answers`,
+  [#6251](https://github.com/scode/farhelm/pull/6251/changes).
