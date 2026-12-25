@@ -66085,3 +66085,18 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `rxvuwrqkmkrv`, bookmark
   `plan/deletes-spare-what-you-use/01-refuse-trash-roots`,
   [#6164](https://github.com/scode/farhelm/pull/6164/changes).
+
+## spare-cleanup-destroys-nested-checkouts.md
+
+- Outcome: `fix code`
+- Assessment: Your checkout folder is set inside one of Farhelm's hidden ready-made clones. A later cleanup deletes the
+  clone and all your checkouts in it. Confirmed. Extremely unlikely, for the same reason. Checked on main (`c755f4a1f`)
+  by source inspection, not reproduced.
+- Decision: One question settled 17 findings: "Should Farhelm close the rare gaps that leave a secret or permission in
+  place, or destroy files and work?" The maintainer chose "Close them all" on 2026-12-24: Each gets its smallest fix.
+  Two credential gaps share one change, and so do the two checkout folder ones. About 14 changes, roughly 1,400 lines.
+- Completion criteria: The same refusal. Covered by a test. Related fix: see `trash-delete-destroys-nested-archives.md`
+  (here or in the archive).
+- Execution: Fixed as decided. Change `orstxzktrvxm`, bookmark
+  `plan/deletes-spare-what-you-use/02-refuse-spare-roots`,
+  [#6165](https://github.com/scode/farhelm/pull/6165/changes).

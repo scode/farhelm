@@ -43,10 +43,6 @@ consequences.
   Multiple prompts in flight before `/clear` drop `before_clear[1..]` from `UNCERTAIN_ID` and `self.cleared`, and
   `direct_agent/tests.rs:9441` enshrines that omission.
 
-- [`spare-cleanup-destroys-nested-checkouts.md`](spare-cleanup-destroys-nested-checkouts.md) — A checkout folder set
-  inside `.farhelm-spares` is accepted, and every spare cleanup (`spare_checkouts.rs:518`) deletes the ready checkout
-  whole, with the live checkouts and uncommitted work inside it.
-
 - [`lost-microphone-discards-dictation.md`](lost-microphone-discards-dictation.md) — If a microphone disconnects or
   stalls mid-dictation, `voice.rs:205` drops up to ten minutes of recorded speech that is still intact in memory; no
   rule lists this as a discard (borderline `highest`/`other`, raised from `other`).

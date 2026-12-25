@@ -3617,6 +3617,7 @@ mod tests {
                 "--ignored",
                 "--nocapture",
             ])
+            .env_remove(TRACE_DIR_VARIABLE)
             .env(
                 "FARHELM_PROTOCOL_STDIO_CHILD_ARGV",
                 serde_json::to_string(&window).unwrap(),
@@ -3796,6 +3797,7 @@ mod tests {
                 "--ignored",
                 "--nocapture",
             ])
+            .env_remove(TRACE_DIR_VARIABLE)
             .env(EXEC_FAILURE_CHILD_SPEC, spec_path)
             .env(EXEC_FAILURE_CHILD_KIND, kind)
             .output()
@@ -3810,6 +3812,16 @@ mod tests {
         std::fs::read_to_string(exec_failure_child_result_path(spec_path))
             .expect("the exec-failure child must leave its error report")
     }
+
+    /// Where a recorded run keeps its test traces. Every child that this module
+    /// re-runs the test binary as drops it.
+    ///
+    /// These children replace themselves with another program, call `_exit` or
+    /// are killed, so they never reach the teardown that frees their trace slot.
+    /// A run has a fixed number of slots, and once abandoned ones fill them,
+    /// every later test's capture is incomplete and a test that reads its own
+    /// capture fails. The parents own the verdict and keep their own traces.
+    const TRACE_DIR_VARIABLE: &str = "FARHELM_TEST_TRACE_DIR";
 
     /// Drive one real failed exec, record its result for the parent, and exit.
     ///
@@ -3861,6 +3873,7 @@ mod tests {
                 "--ignored",
                 "--nocapture",
             ])
+            .env_remove(TRACE_DIR_VARIABLE)
             .env("FARHELM_WRAPPED_CHILD_SPEC", spec)
             .env("FARHELM_WRAPPED_CHILD_EXE", farhelm_exe)
             .env(
@@ -5443,6 +5456,7 @@ exec sleep 60
                     "--ignored",
                     "--nocapture",
                 ])
+                .env_remove(TRACE_DIR_VARIABLE)
                 .env(PREP_CHILD_SPEC, &self.spec_path)
                 .env(PREP_CHILD_KIND, "real");
             let path_value = path_override
@@ -5531,6 +5545,7 @@ exec sleep 60
                     "--ignored",
                     "--nocapture",
                 ])
+                .env_remove(TRACE_DIR_VARIABLE)
                 .env(PREP_CHILD_SPEC, &self.spec_path)
                 .env(PREP_CHILD_KIND, "real")
                 .env("PATH", self.bin_dir())
@@ -6838,6 +6853,7 @@ esac
                 "--ignored",
                 "--nocapture",
             ])
+            .env_remove(TRACE_DIR_VARIABLE)
             .env(PREP_CHILD_SPEC, &fixture.spec_path)
             .env(PREP_CHILD_KIND, "fail-at-write")
             .env("PATH", fixture.bin_dir())
