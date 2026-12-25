@@ -9550,13 +9550,23 @@ impl HelmStore {
             .await
     }
 
-    /// Refuse a change that would disturb existing container resources before
-    /// parking the host. The transaction checks ownership again before writing.
-    pub(crate) async fn check_ssh_tailscale_edit(&self, host: HostId) -> anyhow::Result<()> {
+    /// Why containers or recipe images on `host` stand in the way of changing
+    /// or removing it, naming what to clean up, or `None` when nothing there
+    /// needs the host. An error means the answer could not be read.
+    ///
+    /// For an operation that does something else first (parking the host's
+    /// connection, removing files there) and should refuse before that. The
+    /// transaction that finally writes checks again, since a container can be
+    /// registered in between.
+    pub(crate) async fn referenced_place_reason(
+        &self,
+        host: HostId,
+    ) -> anyhow::Result<Option<String>> {
         self.conn
-            .call("check Tailscale SSH edit task panicked", move |conn| {
-                podman::refuse_referenced_place(conn, host)
-            })
+            .call(
+                "check referenced container host task panicked",
+                move |conn| podman::referenced_place_reason(conn, host),
+            )
             .await
     }
 

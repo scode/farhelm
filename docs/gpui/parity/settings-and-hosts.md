@@ -953,11 +953,12 @@ tests, in `crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs` unless named oth
   returns focus to the row's toggle), and end to end, step 61 of `scripts/gui-e2e-smoke.py` over the scripted backend.
   Folding the running row: `hosts/progress/tests.rs` `a_running_setup_opens_its_row_until_folded`.
 - "uninstall and Update planning refusals open framed dialogs" (its uninstall half), and the refusals the product spec
-  lists (R-X4H7J; sessions or tabs on the host, not connected, a `farhelm helm setup` unit, a foreign supervisor path, a
-  symlinked lib directory): `a_refused_plan_opens_the_refusal_dialog_with_remove_only_when_marked`. The helm words each
-  refusal and marks the ones that offer Remove; its own tests pin which
-  (`crates/farhelm-helm/src/provisioning/uninstall_refusal.rs` and the uninstall tests in
-  `crates/farhelm-helm/src/provisioning.rs`). End to end, step 61 opens the helm's not-connected refusal of a fake host.
+  lists (R-X4H7J; sessions or tabs on the host, containers or recipe images on it, not connected, a `farhelm helm setup`
+  unit, a foreign supervisor path, a symlinked lib directory):
+  `a_refused_plan_opens_the_refusal_dialog_with_remove_only_when_marked`. The helm words each refusal and marks the ones
+  that offer Remove; its own tests pin which (`crates/farhelm-helm/src/provisioning/uninstall_refusal.rs` and the
+  uninstall tests in `crates/farhelm-helm/src/provisioning.rs`). End to end, step 61 opens the helm's not-connected
+  refusal of a fake host.
 - "confirmed uninstall refusal reopens its dialog": `a_refused_confirmation_opens_the_refusal_and_withdraws_the_notice`.
 - "confirmed uninstall refusal survives a vanished host row":
   `a_refusal_after_the_host_vanished_still_opens_and_takes_the_notice_back` (the dialog names the host from the plan,

@@ -68744,3 +68744,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   included.
 - Execution: Fixed as decided. Change `txrvzpoq`, bookmark `plan/containers-leave-nothing-behind/07-busy-start-retried`,
   [#6240](https://github.com/scode/farhelm/pull/6240/changes).
+
+## uninstall-ignores-containers-until-last-step.md
+
+- Outcome: `fix spec+code`
+- Assessment: You uninstall Farhelm from a machine that still holds containers you use with Farhelm. It stops and
+  deletes Farhelm there, and only at the last step says that the containers must be deleted first. The host stays listed
+  without Farhelm, and trying again fails the same way. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
+  not reproduced. The refusal is only in remove_host_row (crates/farhelm-helm/src/store.rs:9941;
+  store/podman.rs:331-376), reached by the plan's last action. uninstall_plan checks sessions, connection, identity,
+  service and paths, never containers (crates/farhelm-helm/src/provisioning/service.rs:2437-2745). A Tailscale edit
+  already asks the same question first (store.rs:9478). The refusal itself is clear and names what to delete. Not
+  verified: Not run. Bucket: `high`. `high` is right: ordinary use, a misleading plan and a half-removed host. Nothing
+  is lost, so not `highest`.
+- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
+  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
+  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
+  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
+  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
+  part. For this finding that means `fix spec+code`. Rules to change: R-S6JK2.
+- Completion criteria: Ask the same question when planning Uninstall and again at confirmation, and refuse with the
+  existing message before anything changes. Add one clause to the rule. About 50 lines, tests included. The rule states
+  the behavior.
+- Execution: Fixed as decided. Change `olozkmnk`, bookmark `plan/containers-leave-nothing-behind/08-uninstall-asks-first`,
+  [#6241](https://github.com/scode/farhelm/pull/6241/changes).

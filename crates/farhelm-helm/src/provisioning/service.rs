@@ -2485,6 +2485,18 @@ impl ProvisioningService {
         Ok(())
     }
 
+    /// Refuse to uninstall from a host that containers or recipe images still
+    /// refer to, in the words Remove uses for the same reason. A failed read is
+    /// an error of its own, never taken for "nothing there".
+    async fn refuse_uninstall_of_referenced_place(&self, host: HostId) -> anyhow::Result<()> {
+        match self.store.referenced_place_reason(host).await? {
+            Some(reason) => Err(anyhow::Error::new(ProvisioningRequestError::Refused(
+                reason,
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// Decide whether Farhelm may be removed from `row`'s host right now,
     /// and freeze the plan that would do it.
     ///
@@ -2509,6 +2521,12 @@ impl ProvisioningService {
     /// an identity problem) is refused outright, because something is
     /// running there and, for an identity problem, the destination may now
     /// reach a different machine.
+    ///
+    /// A host that containers or recipe images refer to is refused before
+    /// anything else is asked of it (R-S6JK2): it could not be forgotten at the
+    /// end, which would leave it listed with Farhelm already gone. A host in
+    /// one of the broken states above gets that state's refusal instead, since
+    /// that one offers Remove (R-RZVT2).
     async fn uninstall_plan(
         &self,
         host: HostId,
@@ -2526,6 +2544,7 @@ impl ProvisioningService {
         let mut target = self.probe_target_for_row(row).await?;
         let (dialed, state_dir) = match &client {
             Some(client) => {
+                self.refuse_uninstall_of_referenced_place(host).await?;
                 self.pin_uninstall_target(&mut target.transport, expected)
                     .await?;
                 require_no_running_sessions(client, &target.transport).await?;
@@ -2613,6 +2632,7 @@ impl ProvisioningService {
                         )));
                     }
                 }
+                self.refuse_uninstall_of_referenced_place(host).await?;
                 self.pin_uninstall_target(&mut target.transport, expected)
                     .await?;
                 self.sign_in_for_uninstall(&target.transport, row, expected.is_some())
@@ -3657,6 +3677,12 @@ impl ProvisioningService {
                         "",
                     ));
                 }
+                // Asked once more, last: the replan can wait minutes for the
+                // user to sign in, and a launch that puts a container on this
+                // host meanwhile takes no lock here (R-S6JK2).
+                self.refuse_uninstall_of_referenced_place(host)
+                    .await
+                    .map_err(|error| BackendFailure::new(format!("{error:#}"), ""))?;
                 // The confirmed commands must use the peer just verified by this replan.
                 pending.plan = replanned;
                 Ok(Revalidation::Execute)

@@ -68,8 +68,8 @@ payload cache and key files, and the one test that runs it against another distr
   is this build's bound, not a promise across releases.
 - R-F8F56: Home normalization replaces only a resolved path's home-equivalent prefix with the login home's spelling, and
   keeps it only if both full paths are the same file (exceptions in detail).
-- R-YWXCQ: Planning refuses a lib directory that is itself a symlink, dangling included, before any other check; the
-  removal tests `-L` again in the `rm`'s shell.
+- R-YWXCQ: Planning refuses a lib directory that is itself a symlink, dangling included, before any other check of what
+  the host inspection found; the removal tests `-L` again in the `rm`'s shell.
 - R-83Q3Z: The state check also refuses when the state directory is inside the lib directory in either spelling, before
   or after home normalization.
 - R-ETZKV: The state check also refuses when the host's same-folder test finds the state directory's unnormalized path,

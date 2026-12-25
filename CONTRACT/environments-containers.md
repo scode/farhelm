@@ -54,8 +54,8 @@ credentials in the environments-credentials part.
   another machine or account while it holds container resources, or a refused Farhelm connection; existing containers
   keep using the host.
 - R-H69T6: Podman claims that still hold containers, images or helpers stay in place for cleanup.
-- R-S6JK2: A container host cannot be removed or retargeted while environment rows or recipe images or helpers reference
-  it; the refusal names what to clean up.
+- R-S6JK2: While environment rows or recipe images or helpers reference a container host, it cannot be removed or
+  retargeted and Farhelm cannot be uninstalled from it; the refusal names what to clean up.
 - R-45WQF: A container's session-owned host appears in Hosts, update eligibility (once its launch has recorded the
   installation) and the attention area, but has no rail icon and is no launch, template or agent destination.
 - R-A4AXM: If an SSH alias changes outside Farhelm, cleanup of a container with a recorded machine and account still
@@ -338,9 +338,10 @@ enforced_by: test:crates/farhelm-helm/src/store/podman.rs::podman_place_claim_fo
 
 ### R-S6JK2: Removing or retargeting a container host
 
-A container host cannot be removed or retargeted while any environment row references it, including stopped environments
-and cleanup leftovers, or while recipe state records images or helpers there. The refusal names the environments or
-recipes to clean up first.
+A container host cannot be removed or retargeted, and Farhelm cannot be uninstalled from it, while any environment row
+references it, including stopped environments and cleanup leftovers, or while recipe state records images or helpers
+there. The refusal names the environments or recipes to clean up first. Uninstall asks this when it is planned and again
+at confirmation, before anything on the host changes.
 
 Why: it keeps the route available for confirmed resource cleanup.
 
@@ -351,7 +352,9 @@ so.
 
 enforced_by: test:crates/farhelm-helm/src/store/podman.rs::place_removal_and_retarget_name_all_referring_containers,
 test:crates/farhelm-helm/src/store/podman.rs::refusing_a_new_address_names_the_tailscale_rename,
-test:crates/farhelm-helm/src/environment/podman/tests.rs::recipe_artifacts_keep_their_place_reachable_until_cleanup
+test:crates/farhelm-helm/src/environment/podman/tests.rs::recipe_artifacts_keep_their_place_reachable_until_cleanup,
+test:crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_a_host_that_containers_refer_to,
+test:crates/farhelm-helm/src/provisioning.rs::a_container_registered_after_planning_fails_the_run_before_any_change
 
 ### R-45WQF: Where a container's host appears
 
