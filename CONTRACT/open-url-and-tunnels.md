@@ -118,7 +118,8 @@ terminal is in the terminal-links part.
 
 The command is `farhelm agent open-url -- <url>`.
 
-enforced_by: test:crates/farhelm-helm/src/browser.rs::browser_url_rule_preserves_the_terminal_link_boundary
+enforced_by: test:crates/farhelm-helm/src/browser.rs::browser_url_rule_preserves_the_terminal_link_boundary,
+test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_bounds_a_link
 
 ### R-5Q2Z8: Raw characters are refused before parsing
 

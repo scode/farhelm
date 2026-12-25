@@ -1352,10 +1352,6 @@ consequences.
   prints text, the host can't be added or updated, and the error neither names that likely cause nor says what to do; it
   can even call the operating system unsupported (`provisioning/backend.rs`).
 
-- [`agent-open-url-request-unbounded.md`](agent-open-url-request-unbounded.md) — `validate_agent_verb`
-  (`service/handlers.rs:3921`) does not bound `OpenUrl`, and `HelmLink::upcall` never checks the frame size, so a
-  request near 8 MiB drops the whole host connection.
-
 - [`closed-run-carry-test-never-closes.md`](closed-run-carry-test-never-closes.md) — Test gap:
   `a_restart_carries_the_prompts_still_held` (`direct_agent/runtime/tests.rs:3559`) never closes the run, and no test
   covers an event after the close or a clear that changes conversation during a Restart.

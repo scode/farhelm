@@ -7,6 +7,7 @@ use crate::{
     GridModel, GridRow, GridRun, Link, Position, Selection, SelectionMode, colors, constant_regex,
     paths::{MAX_TEXT_UNITS, MAX_WRAP_ROWS},
 };
+use farhelm_proto::MAX_URL_BYTES;
 use regex::Regex;
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
@@ -183,10 +184,6 @@ pub fn web_target(uri: &str, plain: bool) -> Option<Url> {
     .then_some(parsed)
 }
 
-/// The longest link, in UTF-8 bytes, that a tunnel is offered for: the helm's own cap on a URL it opens (its
-/// "the URL is too long (maximum 4096 bytes)" refusal), so the offer never promises what the helm refuses.
-const TUNNEL_URL_MAX: usize = 4096;
-
 /// The port a browser would connect to when `target` (what [`web_target`] returned) names the loopback of whatever
 /// machine opens it (R-RN9SB); `None` for any other host. In a remote session such a link means the session's host, so
 /// opening it on this Mac reaches the wrong machine (R-47Y29).
@@ -215,12 +212,13 @@ pub fn loopback_port(target: &Url) -> Option<u16> {
 /// `None` for any other link, including a loopback one the helm would refuse to tunnel.
 ///
 /// The raw link must be a plain web address by [`web_target`]'s strict rule, whatever kind of link it is (the old app's
-/// `tunnelTarget` held OSC 8 hyperlinks to it too), at most 4096 bytes long, and must not name port 0.
+/// `tunnelTarget` held OSC 8 hyperlinks to it too), at most [`MAX_URL_BYTES`] long, and must not name port 0. The helm
+/// refuses a longer link, so offering a tunnel for one would promise what the helm won't do.
 ///
 /// This only decides the offer. The helm classifies the link again when asked to open the tunnel and is the authority.
 /// `None` does not make a link safe to open on this Mac: ask [`loopback_port`] about its parsed target for that.
 pub fn tunnel_port(uri: &str) -> Option<u16> {
-    if uri.len() > TUNNEL_URL_MAX {
+    if uri.len() > MAX_URL_BYTES {
         return None;
     }
     loopback_port(&web_target(uri, true)?).filter(|port| *port != 0)
