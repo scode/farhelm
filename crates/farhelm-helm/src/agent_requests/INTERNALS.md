@@ -283,8 +283,8 @@ review
 
 The host write lock is the one the alias, retarget and appearance routes all write under; the provisioning lock is the
 one every retarget holds, and the alias route takes it first too. A remove takes it without waiting so a busy host gets
-the GUI remove's prompt refusal. A test-only gate in the approval table (`HostWriteGate`) parks an approved change just
-before it takes the locks, so the tests can land a GUI write in that window.
+the GUI remove's prompt refusal. A test-only gate in the approval table (`HostWriteGate`, whose docs say where it stops)
+lets the tests land a GUI write between the Allow and the locks.
 
 Why: a comparison made before taking the locks would let a GUI retarget or appearance change land after the check and
 then be overwritten or acted on.

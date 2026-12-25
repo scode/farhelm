@@ -2371,9 +2371,6 @@ consequences.
   the drag-copy notice (`terminal/attached.rs:3627`), just when the user tries to copy; `R-5QGED` says it shows on every
   such drag, `R-35JH4` causes the refusal.
 
-- [`approved-request-origin-recheck-untested.md`](approved-request-origin-recheck-untested.md) — Test gap: neither test
-  `R-XC261` cites reaches the origin recheck in `approved()` (`agent_requests.rs:3199`), so removing it would pass.
-
 - [`agent-environment-launch-success-untested.md`](agent-environment-launch-success-untested.md) — Test gap: every test
   that allows an agent's environment launch ends in failure (such as `agent_requests.rs:17173`, the only one `R-4K56R`
   cites), so the reply with the new session ID is never checked.

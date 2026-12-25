@@ -152,7 +152,7 @@ pub(crate) struct Approvals {
     /// [`Inner::deleting`]. It carries no value: a waiter reads the table
     /// itself, which stays the one record of what is being deleted.
     launch_waits_ended: watch::Sender<()>,
-    /// Where a test parks an approved host change; see [`HostWriteGate`].
+    /// Where a test parks an approved request; see [`HostWriteGate`].
     #[cfg(test)]
     host_write_gate: Mutex<Option<std::sync::Arc<HostWriteGate>>>,
 }
@@ -205,9 +205,8 @@ impl Approvals {
         }
     }
 
-    /// Park the next approved host change for `host` at its gate: see
-    /// [`HostWriteGate`]. One-shot, so the competing write the test then
-    /// sends through the GUI's route does not stop at it too.
+    /// Park the next approved request that reaches a gate for `host`: see [`HostWriteGate`]. One-shot, so the competing
+    /// write the test then sends through the GUI's route does not stop at it too.
     #[cfg(test)]
     pub(crate) fn install_host_write_gate(
         &self,
@@ -226,9 +225,8 @@ impl Approvals {
         gate
     }
 
-    /// Stop at the installed [`HostWriteGate`], if it is for `host`, until
-    /// the test releases it. Host edits and removes stop before taking
-    /// their locks. Creates stop before dispatch resolves the connection.
+    /// Stop at the installed [`HostWriteGate`], if it is for `host`, until the test releases it. Its docs list the
+    /// places that call this and which host each one passes.
     #[cfg(test)]
     pub(crate) async fn hold_at_host_write_gate(&self, host: crate::store::HostId) {
         let gate = self
@@ -385,25 +383,31 @@ impl Approvals {
     }
 }
 
-/// Test-only gate at a host change's last approval boundary. Edits/removals
-/// stop before taking the host's write locks. Additions stop before their
-/// final origin check and receipt. A Create stops after approval, before
-/// dispatch resolves its target. Tests can settle a competing operation
-/// or replace a connection in that window without a scheduling sleep.
+/// Test-only gate at the boundaries between an Allow and what it permits. Tests can settle a competing operation or
+/// replace a connection there without a scheduling sleep.
 ///
-/// The window is where an unprotected comparison of the host against its
-/// card used to sit: a check made there passed, and a GUI retarget or
-/// appearance change could still land before the write. Timing alone cannot
-/// place a write there reliably, and production has no reason to pause, so
-/// the gate exists only in tests, per helm rather than process-wide so
-/// concurrently running fixtures cannot see each other's gate (the same
+/// The gate is for one host and holds one request, at the first of these places that the request reaches for that host:
+///
+/// - Before the check that the asking host is still connected, for the asking host. Every approved request stops here
+///   except opening a link, which makes that check itself.
+/// - Before taking the host's write locks, for the host that an edit or a removal changes.
+/// - Before dispatch resolves its target, for the target of a create. One that makes a managed checkout or starts a new
+///   environment goes another way and never stops here.
+///
+/// So a test of the window before a host write asks from another host than the one it changes. Asked from the same
+/// host, an edit would be held at the first place instead, with the locks and the comparison still ahead of it.
+///
+/// The window before a host write is where an unprotected comparison of the host against its card used to sit: a check
+/// made there passed, and a GUI retarget or appearance change could still land before the write. Timing alone cannot
+/// place an event in any of these windows reliably, and production has no reason to pause, so the gate exists only in
+/// tests, per helm rather than process-wide so concurrently running fixtures cannot see each other's gate (the same
 /// shape as the manager's publication gates).
 #[cfg(test)]
 pub(crate) struct HostWriteGate {
     host: crate::store::HostId,
-    /// Notified when the change reaches the gate.
+    /// Notified when the request reaches the gate.
     pub(crate) reached: tokio::sync::Notify,
-    /// Notified by the test to let the change go on.
+    /// Notified by the test to let the request go on.
     pub(crate) release: tokio::sync::Notify,
 }
 
