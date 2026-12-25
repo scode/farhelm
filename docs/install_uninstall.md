@@ -63,7 +63,8 @@ dialog (the gear at the foot of the navigation rail). The running app also pause
 cannot read the saved setting. You can still check on demand or run the installer yourself. With automatic updates on, a
 version you pinned with `FARHELM_VERSION` that is older than the latest stable release is replaced by it at the next
 automatic check, which includes the one at startup. This applies only to the app installed at
-`~/Applications/Farhelm.app`; a build from main never updates itself.
+`~/Applications/Farhelm.app`; a build from main never updates itself. If you move the app out of `~/Applications` while
+it runs, a check you ask for fails and says that this copy can't be updated.
 
 You can update while Farhelm is open. The running Farhelm keeps working as it was, on the version it started with:
 sessions keep running, new sessions start, and agents' `farhelm` commands and conversation tracking keep working. Quit
