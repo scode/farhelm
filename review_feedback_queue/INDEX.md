@@ -3433,10 +3433,6 @@ consequences.
   cites for unfinished pastes (`grid_stream/tests.rs:1091`) cancel the input pump before it first runs, so they would
   pass even if paste parts were written one by one.
 
-- [`spare-checkout-dirty-file-fails-launch.md`](spare-checkout-dirty-file-fails-launch.md) — `take_with_rename`
-  (`spare_take.rs:182`) moves a ready checkout into place before `merge --ff-only` can fail on files the user's Git hook
-  changed, so the launch errors where a plain clone would work (`R-WM8AM`).
-
 - [`process-reader-tests-cannot-fail.md`](process-reader-tests-cannot-fail.md) — Test gap: `procs.rs:2362` accepts any
   non-empty argv, `procs.rs:2159` asserts something always true, and Linux's over-budget and unterminated argv refusals
   (`procs.rs:1113`) have no test in that module.

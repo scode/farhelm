@@ -109,15 +109,17 @@ directory. It keeps the allocated directory's identity. The configured post-clon
 Preparing the spare uses your login shell and ordinary Git configuration, without a terminal or credential prompts, at
 low CPU priority with a deadline of about ten minutes. If it fails, the next launch can clone normally. A failed
 launch-time update instead stops the clone stage visibly, without another clone and credential prompt. A missing or
-structurally unusable spare falls back before moving content; a failure after moving content keeps the partial checkout
-and refuses automatic repetition.
+structurally unusable spare, or one with changed or untracked files (ignored ones aside) that the update would
+overwrite, falls back before moving content; a failure after moving content keeps the partial checkout and refuses
+automatic repetition.
 
 This uses one extra checkout's disk space per repository and host, in addition to the cache. It is a clone made earlier:
 unchanged files keep older modification times, its reflog shows the clone and update, `FETCH_HEAD` and `ORIG_HEAD`
 exist, and objects from deleted branches can remain until Git cleans them up. Git hooks and checkout filters run while
 the spare is prepared in another directory, then only for the update in the final directory, using `post-merge` rather
-than `post-checkout`. Git 2.48 and later notices a renamed default branch and clones normally; older capable Git may
-keep the original default branch until the next spare. A deleted branch falls back on every version.
+than `post-checkout`. The check for files that the update would overwrite can also run a clean filter, before the move.
+Git 2.48 and later notices a renamed default branch and clones normally; older capable Git may keep the original default
+branch until the next spare. A deleted branch falls back on every version.
 
 Changing the switch affects future creates; accepted requests keep their choice. With the switch off, a repository's
 spare is discarded at its next create on that host, or with its cache after 30 days unused. Configuring another checkout

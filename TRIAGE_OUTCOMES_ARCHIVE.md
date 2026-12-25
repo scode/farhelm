@@ -70991,3 +70991,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `krrnvnzynwzy`, bookmark
   `plan/checkout-spares-never-block/02-signature-setting`,
   [#6327](https://github.com/scode/farhelm/pull/6327/changes).
+
+## spare-checkout-dirty-file-fails-launch.md
+
+- Outcome: `fix spec+code`
+- Assessment: Your setup command changes a tracked file in each new checkout, and Farhelm keeps such a checkout ready.
+  If someone has since changed the same file in the repository, starting a session with the ready checkout fails with a
+  Git error. An ordinary fresh clone would have worked. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
+  not reproduced. take_with_rename in crates/farhelm-supervisor/src/spare_take.rs moves the checkout without looking for
+  changed files and only then runs the fast-forward merge, which Git refuses when it would overwrite them. The test
+  spare_take_final_merge_failure_retains_checkout_and_refuses_restart (launch.rs:7838) pins the failure and names a user
+  hook as a cause. R-WM8AM says a dirty spare is not refused for being dirty; R-8DTSD explains why a take must not fail
+  after the move. Not verified: Not run. Bucket: `other`. `other` is acceptable for its rarity; a launch that fails
+  outright is the reason one might say `high`.
+- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
+  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
+  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
+  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
+  `fix spec+code`. Rules to change: R-WM8AM.
+- Completion criteria: Before moving, compare the changed and untracked files with what the update would touch, and fall
+  back to a normal clone when they overlap. Simpler: decline any dirty checkout that isn't already up to date. About 75
+  lines, tests included. The rule states the behavior. One fallback to an ordinary clone covers all three. (With
+  `spare-checkout-moved-tag-fails-launch.md`, `spare-checkout-signature-setting-fails-launch.md`.)
+- Execution: Fixed as decided. Change `twmmpzmqtkqx`, bookmark
+  `plan/checkout-spares-never-block/03-files-in-the-way`,
+  [#6328](https://github.com/scode/farhelm/pull/6328/changes).

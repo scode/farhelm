@@ -81,8 +81,8 @@ scheduler, the guarded build and spare publication. The code lives in `crates/fa
 
 - R-KK22G: A take runs inside the durable `CloneStarted` stage and the preparation lock, and never reads the recovery
   record or takes the cache lock.
-- R-JZFWY: The take's Git metadata queries are silent and bounded (4096 stdout bytes, one second); the fetch and merge
-  have no timeout (known gap in detail).
+- R-JZFWY: The take's Git metadata queries are silent and bounded (4096 stdout bytes; one second, or ten for the check
+  for files in the way); the fetch and merge have no timeout (known gap in detail).
 - R-4W9RX: The shim claims a spare with one no-replace rename to a claim named from its own launch-status file, after
   checking the session against the spec.
 - R-YDC3X: The take opens the namespace and the allocated destination below the canonical root without crossing links or
@@ -90,7 +90,8 @@ scheduler, the guarded build and spare publication. The code lives in `crates/fa
 - R-RAMW3: Branch, remote and upstream tracking ref are read from the claimed clone itself, including non-`origin`
   remotes.
 - R-WM8AM: Gitfiles, bare repositories, redirected directories and leftover alternates refuse a take; hooks and filters
-  stay, and a dirty spare is not refused for being dirty.
+  stay. Changed or untracked files refuse it when the update would overwrite them (ignored files aside), not merely for
+  being there.
 - R-EEY1T: Before moving, the shim rechecks the destination's identity and emptiness and checks the claim's top-level
   entries for mount or filesystem crossings.
 - R-HQY29: The shim moves `.git` first, then each other entry, with directory-relative no-replace renames, keeping the
@@ -378,10 +379,15 @@ review
 The queries run with stdin closed and stderr discarded, and the existing bounded process-group runner owns kill and
 reap. The actual fetch and merge inherit the terminal.
 
-Known gap: the ancestry check (R-8DTSD) shares the bound although it walks the newly fetched history, so on a very large
-fetch it can time out and decline to an ordinary clone after the fetch.
+The check for files in the way (R-WM8AM) gets ten seconds because it reads the whole file list on every take; under one
+second, large repositories would never use their ready checkout.
 
-enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_bounded_queries_decline_and_reap
+Known gap: the ancestry check (R-8DTSD) walks the newly fetched history within one second, so on a very large fetch it
+can time out and decline to an ordinary clone after the fetch. The check for files in the way can do the same on an
+extremely large repository, a very slow disk or with a slow clean filter.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_bounded_queries_decline_and_reap,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_keeps_hook_changes_the_update_does_not_touch
 
 ### R-4W9RX: Claiming a spare
 
@@ -400,11 +406,23 @@ enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_unsafe_des
 
 enforced_by: review
 
-### R-WM8AM: Structural refusals
+### R-WM8AM: Refusals before the move
 
 Beyond R-KTMR7: these are refusals of the take, not metadata the shim rewrites.
 
-enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_refuses_unsupported_git_layouts_before_fetch
+After the fetch and before the move, Git itself says whether the update would overwrite anything, through a dry run of
+the fast-forward's two-tree update: `git -c core.fsmonitor= read-tree -n -m -u HEAD <full tracking ref>`. Any other
+answer than success, a timeout included, refuses the take. That can also refuse a file that only looks changed to Git,
+which costs an ordinary clone. An ignored file in the way need not refuse the take; the fast-forward then replaces it.
+
+To compare a changed file, Git may run its clean filter in the claimed folder. The check runs no smudge filter or hook
+there, nor a program set as `core.fsmonitor`.
+
+Why: after the move the fast-forward would fail on such a file, when an ordinary clone is no longer possible.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_files_in_the_way_fall_back_to_real_clone,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_keeps_hook_changes_the_update_does_not_touch,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_refuses_unsupported_git_layouts_before_fetch
 
 ### R-EEY1T: Checks before the move
 

@@ -7361,10 +7361,12 @@ esac
         }
 
         /// Advance the original branch and add, delete and move refs, while
-        /// leaving the default branch unchanged for a valid take.
+        /// leaving the default branch unchanged for a valid take. The new commit
+        /// changes `changed.txt`, adds `added.md` and leaves `unchanged.txt`.
         fn advance(&self) {
             std::fs::write(self.seed.join("changed.txt"), "after\n").unwrap();
-            self.command(&self.seed, &["add", "changed.txt"]);
+            std::fs::write(self.seed.join("added.md"), "from upstream\n").unwrap();
+            self.command(&self.seed, &["add", "changed.txt", "added.md"]);
             self.command(&self.seed, &["commit", "-qm", "advance"]);
             self.command(&self.seed, &["tag", "new-tag"]);
             self.command(&self.seed, &["tag", "--force", "moving-tag"]);
@@ -7869,6 +7871,135 @@ esac
         assert!(!calls.contains("merge --ff-only"), "{calls}");
     }
 
+    /// A Git hook may leave files in the spare that the update would overwrite,
+    /// which an ordinary clone doesn't have to deal with (R-KTMR7, R-WM8AM). The
+    /// fast-forward refuses such an update, and it runs after the move, so the
+    /// launch would fail where a clone works.
+    ///
+    /// Specified: for a changed tracked file and for a new file that upstream
+    /// has added meanwhile, the real shim ends Ready through an ordinary clone
+    /// of the newer commit. The spare is fetched exactly once, nothing is moved
+    /// or merged, and the claimed copy keeps the hook's file for the
+    /// supervisor's cleanup.
+    #[farhelm_testtrace::test]
+    fn spare_take_files_in_the_way_fall_back_to_real_clone() {
+        for (name, updated) in [("changed.txt", "after\n"), ("added.md", "from upstream\n")] {
+            let fixture = SpareFixture::new();
+            std::fs::write(fixture.slot.join(name), "from the hook\n").unwrap();
+            fixture.advance();
+            let new_commit = fixture.command(&fixture.upstream, &["rev-parse", "refs/heads/trunk"]);
+            assert_ne!(
+                fixture.command(&fixture.slot, &["rev-parse", "HEAD"]),
+                new_commit,
+                "premise: an update is due"
+            );
+            let (report, terminal, status) = fixture.prep.run_shim_in_child();
+            assert!(
+                status.success() && report.is_empty(),
+                "{name}: {report} {terminal}"
+            );
+            assert_eq!(fixture.prep.state().unwrap(), PreparationState::Ready);
+            let cwd = Path::new(&fixture.prep.preparation.cwd);
+            assert_eq!(fixture.command(cwd, &["rev-parse", "HEAD"]), new_commit);
+            assert_eq!(std::fs::read_to_string(cwd.join(name)).unwrap(), updated);
+            let calls = fixture.calls();
+            assert_eq!(
+                calls
+                    .lines()
+                    .filter(|line| line.contains("followRemoteHEAD=always fetch "))
+                    .count(),
+                1,
+                "{name}: {calls}"
+            );
+            assert!(
+                calls.contains("read-tree -n -m -u HEAD"),
+                "the check itself declined, not a step before it: {name}: {calls}"
+            );
+            assert!(calls.contains("--dissociate"), "{name}: {calls}");
+            assert!(!calls.contains("merge --ff-only"), "{name}: {calls}");
+            let claimed = std::fs::read_dir(fixture.slot.parent().unwrap())
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| path.to_string_lossy().contains(":claimed-"))
+                .expect("the declined copy stays claimed for the supervisor's cleanup");
+            assert_eq!(
+                std::fs::read_to_string(claimed.join(name)).unwrap(),
+                "from the hook\n"
+            );
+        }
+    }
+
+    /// Files a hook changed or added don't cost the user the spare as long as
+    /// the update leaves them alone (R-WM8AM): the take succeeds, brings the
+    /// update in and keeps the hook's content.
+    ///
+    /// The check for files in the way is a silent inspection, so it must not
+    /// start the program a user set as `core.fsmonitor` either. The premise is
+    /// that the same Git command does start it without the override. Other
+    /// steps of the take may start it: the visible fetch does so in the claimed
+    /// copy, and the fast-forward in the final folder. So the program records
+    /// its folder, and the Git wrapper empties that record right before the
+    /// check. A claimed folder in it afterwards comes from the check alone.
+    ///
+    /// The wrapper also makes the check take longer than the one second that the
+    /// other queries get, as a large repository would, and the take must still
+    /// succeed (R-JZFWY).
+    #[farhelm_testtrace::test]
+    fn spare_take_keeps_hook_changes_the_update_does_not_touch() {
+        let fixture = SpareFixture::new();
+        let record = fixture.home.join("fsmonitor-folders");
+        let monitor = fixture.home.join("fsmonitor");
+        std::fs::write(
+            &monitor,
+            format!(
+                "#!/bin/sh\npwd >> {}\nexit 1\n",
+                farhelm_proto::text::shell_quote(record.to_str().unwrap())
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&monitor, std::fs::Permissions::from_mode(0o700)).unwrap();
+        fixture.command(
+            &fixture.slot,
+            &["config", "core.fsmonitor", monitor.to_str().unwrap()],
+        );
+        fixture.command(
+            &fixture.slot,
+            &["read-tree", "-n", "-m", "-u", "HEAD", "HEAD"],
+        );
+        assert_eq!(
+            std::fs::read_to_string(&record).unwrap().lines().next(),
+            fixture.slot.to_str(),
+            "premise: Git starts the program for this command"
+        );
+        fixture.install_wrapper(&format!(
+            "if [ \"$3\" = read-tree ]; then : > {}; /bin/sleep 1.5; fi",
+            farhelm_proto::text::shell_quote(record.to_str().unwrap())
+        ));
+        std::fs::write(fixture.slot.join("unchanged.txt"), "from the hook\n").unwrap();
+        std::fs::write(fixture.slot.join("generated"), "by the hook\n").unwrap();
+        fixture.advance();
+
+        assert!(fixture.take().unwrap());
+        let cwd = Path::new(&fixture.prep.preparation.cwd);
+        for (name, content) in [
+            ("changed.txt", "after\n"),
+            ("added.md", "from upstream\n"),
+            ("unchanged.txt", "from the hook\n"),
+            ("generated", "by the hook\n"),
+        ] {
+            assert_eq!(std::fs::read_to_string(cwd.join(name)).unwrap(), content);
+        }
+        assert!(
+            fixture
+                .calls()
+                .contains("-c core.fsmonitor= read-tree -n -m -u HEAD"),
+            "premise: the check ran: {}",
+            fixture.calls()
+        );
+        let folders = std::fs::read_to_string(&record).unwrap();
+        assert!(!folders.contains(":claimed-"), "{folders}");
+    }
+
     /// Renaming HEAD without deleting the old branch is detected only on new
     /// Git; older versions intentionally accept the clone-time HEAD value.
     #[farhelm_testtrace::test]
@@ -8092,20 +8223,24 @@ esac
         }
     }
 
-    /// A user hook may dirty files in the earlier clone. A conflicting update
-    /// fails after moving, retains that content, and never runs later steps.
+    /// A fast-forward that fails after the move has nothing to fall back to:
+    /// the launch fails, keeps the moved content, a hook's changes included,
+    /// and never runs later steps or repeats itself on Restart. The wrapper
+    /// supplies the failure, because the check before the move already catches
+    /// the files that would make a real fast-forward refuse.
     #[farhelm_testtrace::test]
     fn spare_take_final_merge_failure_retains_checkout_and_refuses_restart() {
         let fixture = SpareFixture::new();
-        std::fs::write(fixture.slot.join("changed.txt"), "local hook edits\n").unwrap();
+        fixture.install_wrapper("if [ \"$5\" = merge ]; then exit 24; fi");
+        std::fs::write(fixture.slot.join("unchanged.txt"), "local hook edits\n").unwrap();
         fixture.advance();
         let (report, terminal, _) = fixture.prep.run_shim_in_child();
         assert!(
-            report.contains("spare fast-forward exited with status"),
+            report.contains("spare fast-forward exited with status 24"),
             "{report} {terminal}"
         );
         assert_eq!(
-            std::fs::read_to_string(Path::new(&fixture.prep.preparation.cwd).join("changed.txt"))
+            std::fs::read_to_string(Path::new(&fixture.prep.preparation.cwd).join("unchanged.txt"))
                 .unwrap(),
             "local hook edits\n"
         );

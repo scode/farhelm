@@ -142,8 +142,8 @@ checkouts, sessions-delete and checkouts-trash parts; the rules here add the sup
   the spare's HEAD.
 - R-GEQ3K: Git below 2.17, or version output Farhelm does not recognize, uses the ordinary clone; 2.17 is the take's
   floor, not Farhelm's minimum.
-- R-9ZF76: A structural refusal before any content moves falls back to an ordinary clone; a failed spare fetch fails the
-  clone stage with no second clone or credential prompt.
+- R-9ZF76: A refusal before any content moves, structural or for files the update would overwrite, falls back to an
+  ordinary clone; a failed spare fetch fails the clone stage with no second clone or credential prompt.
 - R-R11AS: Once any entry has moved, a failed take keeps the partial checkout and fails preparation without rollback;
   the shim never recursively deletes a claimed tree.
 - R-G98RR: Background attempts are scheduled only for the supervisor's lifetime: no persisted schedule, no automatic
@@ -394,11 +394,12 @@ enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_off_old_un
 
 ### R-9ZF76: Falling back before the move
 
-Beyond R-VVXAA: a structural refusal leaves the claim for supervisor cleanup and clones into the still-empty allocation.
-A successful take makes exactly one fetch; a successful fetch followed by a structural refusal may then use the
-explicitly required ordinary clone.
+Beyond R-VVXAA: a refusal before the move leaves the claim for supervisor cleanup and clones into the still-empty
+allocation. A successful take makes exactly one fetch; a successful fetch followed by such a refusal (structural, or
+files in the way, R-WM8AM) may then use the explicitly required ordinary clone.
 
-enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_fetch_failure_never_clones_or_runs_later_steps,
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_files_in_the_way_fall_back_to_real_clone,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_fetch_failure_never_clones_or_runs_later_steps,
 test:crates/farhelm-supervisor/src/launch.rs::spare_take_refuses_unsupported_git_layouts_before_fetch
 
 ### R-R11AS: A failed move keeps what moved
