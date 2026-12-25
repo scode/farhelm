@@ -1319,10 +1319,6 @@ consequences.
   open question about replacing it, its greyed buttons say to wait for an action, though only an answer frees them, and
   the question can be scrolled out of view (what is left of a finding fixed otherwise).
 
-- [`new-group-dead-end-when-session-gone.md`](new-group-dead-end-when-session-gone.md) — `Subject::NewGroup`
-  (`session_list/rename.rs:358`) keeps sending its original list, so one session deleted while the dialog is open makes
-  every Create fail without naming it, and the marks are already cleared.
-
 - [`narrow-row-test-cannot-see-age-pushed-out.md`](narrow-row-test-cannot-see-age-pushed-out.md) — Test gap:
   `a_long_title_directory_and_error_stay_inside_the_row_at_the_narrowest_sidebar` (`session_list/row_tests.rs:690`)
   compares clipped bounds, so it passes even when a long title pushes the age out.

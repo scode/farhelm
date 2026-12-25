@@ -9,9 +9,10 @@ use farhelm_proto::ui_channel::{CollectionState, SessionGroup};
 use gpui::{Modifiers, TestAppContext};
 use serde_json::json;
 
+use super::host_rail::tests::filtered;
 use super::menu_tests::{any_layer, drawn, label_of, snapshot};
 use super::row_tests::node;
-use super::tests::{Fixture, change, listing_meta, open_main, row_order, session};
+use super::tests::{Fixture, change, listing_meta, open_main, painted_frame, row_order, session};
 use crate::operations::{OpKey, Work};
 use crate::session;
 use crate::test_support::{self, focused_id, frame};
@@ -451,6 +452,219 @@ fn a_new_group_that_finds_another_in_progress_says_it_was_not_created(cx: &mut T
     );
     test_support::keys(cx, "escape");
     assert!(drawn(cx, MENU_TOGGLE_ID), "both sessions are still marked");
+}
+
+/// New group's dialog open for a, b and c, marked in a list that shows them and d, with the list's own requests
+/// answered.
+fn new_group_for_three(cx: &mut TestAppContext) -> (FakeHelm, &mut gpui::VisualTestContext) {
+    use super::marking::{Gesture, MENU_TOGGLE_ID};
+    let rows = ["a", "b", "c", "d"].map(session);
+    let (mut fake, list, cx) =
+        super::marking_tests::open_list(cx, grouped_snapshot(&rows, Vec::new()));
+    let _ = group_commands(&mut fake);
+    cx.update(|_, cx| {
+        list.update(cx, |list, cx| {
+            for key in ["a", "b", "c"] {
+                list.row_clicked(key, Gesture::Toggle, cx);
+            }
+        })
+    });
+    test_support::settle(cx);
+    test_support::click(cx, MENU_TOGGLE_ID);
+    test_support::click(cx, "session-marked-menu-group");
+    test_support::click(cx, "session-marked-menu-group-new");
+    assert!(drawn(cx, "rename-field"), "the premise: the dialog is open");
+    assert_eq!(left_out_line(cx), None, "the premise: all three are listed");
+    (fake, cx)
+}
+
+/// What the naming dialog says about the sessions that are gone, some of them or all, as assistive technology hears it
+/// (R-R6TZG): text drawn without a role would still be seen but never announced.
+fn left_out_line(cx: &mut gpui::VisualTestContext) -> Option<String> {
+    label_of(cx, "rename-unavailable").or_else(|| label_of(cx, "rename-left-out"))
+}
+
+/// The sessions named by the one new group sent since the last look, and the request's id.
+fn created_with(fake: &mut FakeHelm) -> (u64, serde_json::Value) {
+    let [create] = &group_commands(fake)[..] else {
+        panic!("one new group is sent");
+    };
+    assert_eq!(create.path, "/api/session-groups");
+    (create.id, create.body.as_ref().unwrap()["sessions"].clone())
+}
+
+/// Why this matters: the helm refuses a whole new group over one missing session, and its refusal did not say which.
+/// The dialog went on sending the same list, so Create could never work again, and the marks that made the list were
+/// already gone (R-YF39B).
+///
+/// Specified: New group is open for a, b and c when b is deleted. The dialog says that one of the three will be left
+/// out, and Create sends a and c.
+#[gpui::test]
+fn new_group_leaves_out_a_session_that_went_while_it_was_open(cx: &mut TestAppContext) {
+    let (mut fake, cx) = new_group_for_three(cx);
+    fake.push(change(
+        listing_meta(&["a", "c", "d"], 3, false),
+        &[],
+        &["b"],
+    ));
+    test_support::settle(cx);
+    assert_eq!(
+        left_out_line(cx).as_deref(),
+        Some("1 of the 3 sessions is no longer available and will be left out.")
+    );
+    test_support::keys(cx, "w o r k enter");
+    assert_eq!(created_with(&mut fake).1, json!(["a", "c"]));
+}
+
+/// Why this matters: with none of its sessions left there is no group to make, and a Create that is refused each time
+/// explains nothing. The name the user typed stays, since it may be worth keeping (R-YF39B, R-NNG26). Focus stays too
+/// (R-WNTDZ): if it passed from Create to Cancel, an Enter meant for Create would throw the name away.
+///
+/// Specified: New group is open for a, b and c. Once two of them are gone the line counts both. Once all are gone it
+/// says so, Create, which held focus, still holds it, and Create and Enter send nothing. The typed name is still in
+/// the field.
+#[gpui::test]
+fn new_group_is_unavailable_once_all_its_sessions_went(cx: &mut TestAppContext) {
+    let (mut fake, cx) = new_group_for_three(cx);
+    test_support::keys(cx, "w o r k");
+    fake.push(change(
+        listing_meta(&["a", "d"], 2, false),
+        &[],
+        &["b", "c"],
+    ));
+    test_support::settle(cx);
+    assert_eq!(
+        left_out_line(cx).as_deref(),
+        Some("2 of the 3 sessions are no longer available and will be left out.")
+    );
+    // The line that counts the missing sessions takes focus too, so it comes before Cancel and Create.
+    test_support::keys(cx, "tab tab tab");
+    let create = Some("rename-save");
+    let premise = "the premise: Create holds focus";
+    assert_eq!(test_support::focused_id(cx).as_deref(), create, "{premise}");
+    fake.push(change(listing_meta(&["d"], 1, false), &[], &["a"]));
+    test_support::settle(cx);
+    assert_eq!(test_support::focused_id(cx).as_deref(), create);
+    assert_eq!(
+        left_out_line(cx).as_deref(),
+        Some("These sessions are no longer available. You can copy the name or cancel.")
+    );
+    test_support::keys(cx, "enter");
+    test_support::click(cx, "rename-save");
+    assert!(group_commands(&mut fake).is_empty(), "nothing to create");
+    assert!(
+        painted_frame(cx).iter().any(|text| text == "work"),
+        "the name stays"
+    );
+}
+
+/// Why this matters: a row's own New group item passes its session as it was when the menu was drawn, so the session
+/// can be gone before the dialog opens. Waiting for the next push to notice would leave a dialog that sends a request
+/// it already knows to fail (R-YF39B).
+///
+/// Specified: the list has a, b, c and d, and none of x and y. New group opened for x alone says so in the words for
+/// one session, and Enter sends nothing. Opened for a and y, it says that one of the two will be left out, and Create
+/// sends a.
+#[gpui::test]
+fn new_group_leaves_out_a_session_that_went_before_it_opened(cx: &mut TestAppContext) {
+    let (mut fake, cx) = new_group_for_three(cx);
+    test_support::keys(cx, "escape");
+    let open = |cx: &mut gpui::VisualTestContext, keys: &[&str]| {
+        let keys = keys.iter().map(|key| key.to_string()).collect();
+        cx.update(|window, cx| {
+            let mark = crate::focus::Mark::take(cx);
+            super::rename::group(
+                None,
+                keys,
+                None,
+                crate::focus::ReturnTo::Home,
+                &mark,
+                window,
+                cx,
+            )
+        })
+        .expect("the dialog opens");
+        test_support::settle(cx);
+    };
+    open(cx, &["x"]);
+    assert_eq!(
+        left_out_line(cx).as_deref(),
+        Some("This session is no longer available. You can copy the name or cancel.")
+    );
+    test_support::keys(cx, "w o r k enter");
+    assert!(group_commands(&mut fake).is_empty(), "nothing to create");
+    test_support::keys(cx, "escape");
+
+    open(cx, &["a", "y"]);
+    assert_eq!(
+        left_out_line(cx).as_deref(),
+        Some("1 of the 2 sessions is no longer available and will be left out.")
+    );
+    test_support::keys(cx, "w o r k enter");
+    assert_eq!(created_with(&mut fake).1, json!(["a"]));
+}
+
+/// Why this matters: a filter or the listing's cap hides sessions that still exist, and dropping those would make a
+/// group smaller than the user asked for (R-YF39B, R-269TH). What the list cannot prove is the helm's to refuse, and
+/// the user must see that refusal.
+///
+/// Specified: New group is open for a, b and c. With b missing from a filtered listing, and then from a cut one, the
+/// dialog leaves nothing out and Create sends all three; the helm's refusal shows, and the dialog stays.
+#[gpui::test]
+fn a_filtered_or_cut_list_leaves_no_session_out_of_a_new_group(cx: &mut TestAppContext) {
+    let (mut fake, cx) = new_group_for_three(cx);
+    test_support::keys(cx, "w o r k");
+    for (listing, removed) in [
+        (filtered(&["a", "c"], 4, 2), &["b", "d"][..]),
+        (listing_meta(&["a", "c"], 4, true), &[][..]),
+    ] {
+        fake.push(change(listing, &[], removed));
+        test_support::settle(cx);
+        assert_eq!(left_out_line(cx), None);
+        test_support::keys(cx, "enter");
+        let (create, sessions) = created_with(&mut fake);
+        assert_eq!(sessions, json!(["a", "b", "c"]));
+        fake.reply(create, 404, Some(json!("no such session")));
+        test_support::settle(cx);
+        assert_eq!(
+            label_of(cx, "rename-refusal").as_deref(),
+            Some("no such session")
+        );
+    }
+}
+
+/// Why this matters: a listing that cannot prove anything must not undo what an earlier one proved, or the refusal the
+/// dialog just avoided comes back (R-YF39B).
+///
+/// Specified: New group is open for a, b and c, and b is replaced by n. After that a filtered, a cut and a failed
+/// listing arrive; the dialog still says that one session will be left out, and Create sends a and c.
+#[gpui::test]
+fn a_session_proven_gone_stays_out_of_a_new_group(cx: &mut TestAppContext) {
+    let (mut fake, cx) = new_group_for_three(cx);
+    fake.push(change(
+        listing_meta(&["n", "a", "c", "d"], 4, false),
+        &[session("n")],
+        &["b"],
+    ));
+    test_support::settle(cx);
+    let mut failed = listing_meta(&[], 0, false);
+    failed.availability = farhelm_proto::ui_channel::Availability::Unavailable {
+        error: "the session list could not be read".into(),
+    };
+    for (listing, removed) in [
+        (filtered(&["a", "d"], 4, 2), &["n", "c"][..]),
+        (listing_meta(&["a", "d"], 4, true), &[][..]),
+        (failed, &["a", "d"][..]),
+    ] {
+        fake.push(change(listing, &[], removed));
+        test_support::settle(cx);
+        assert_eq!(
+            left_out_line(cx).as_deref(),
+            Some("1 of the 3 sessions is no longer available and will be left out.")
+        );
+    }
+    test_support::keys(cx, "w o r k enter");
+    assert_eq!(created_with(&mut fake).1, json!(["a", "c"]));
 }
 
 /// Why this matters: a move of several marked sessions sends one request at a time, so the later ones wait. The user has

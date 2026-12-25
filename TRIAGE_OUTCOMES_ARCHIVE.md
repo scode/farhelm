@@ -82837,3 +82837,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   rule states the behavior.
 - Execution: Fixed as decided. Change `muwrwwtovvkr`, bookmark `plan/replies-match-session-changes/07-automatic-pick`,
   [#6718](https://github.com/scode/farhelm/pull/6718/changes).
+
+## new-group-dead-end-when-session-gone.md
+
+- Outcome: `fix code`
+- Assessment: You mark several sessions, choose New group and type a name. If one of them was deleted or replaced
+  meanwhile, Create fails with 'no such session', without saying which. Every retry fails the same way, and after you
+  cancel, your marks are gone, so you start over. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. rename.rs: `Subject::unavailable` is always false for a new group, `command` always sends the original
+  list, and `save` clears the marks as soon as the request starts. The helm's `create_group` (sessions/groups.rs)
+  resolves every session first and returns the first error, deliberately: 'A refused target must not leave behind a
+  group that holds only part of the marked set'. Moving marked sessions to an existing group skips a missing one
+  instead. Not verified: The refusal's exact words were taken from the finding. Bucket: `other`. `other` is right: a
+  name and a selection are lost, both quick to redo.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Leave out sessions the current list proves gone, say so in the dialog, and switch Create off when
+  none is left. A smaller alternative: clear the marks only on success and name the missing session in the error. About
+  90 lines, tests included.
+- Execution: Fixed as decided. Change `mqwllowspwmp`, bookmark `plan/replies-match-session-changes/08-new-group`,
+  [#6719](https://github.com/scode/farhelm/pull/6719/changes).

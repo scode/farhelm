@@ -24,8 +24,7 @@ Suggested bucket: `other`, because the outcome is safe and only the words are un
 
 Confidence: confirmed from source for the agent path. How each surface of the app rewords it was not checked.
 
-Possible cover: R-1QASV requires the agent and app sentences to be the same, not this wording. The queue item
-`new-group-dead-end-when-session-gone.md` covers only the New group dialog.
+Possible cover: R-1QASV requires the agent and app sentences to be the same, not this wording.
 
 This came from the whole-product user-experience review. It was read in the source, not run. The behavior is unchanged
 on main at `f3cacd97a`, where some lines have moved.
