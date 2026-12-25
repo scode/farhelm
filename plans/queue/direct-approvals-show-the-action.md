@@ -682,69 +682,189 @@ The edits follow. "Approved" means that the maintainer approved the wording on 2
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim 776578).
+### 2026-12-25: answer to a blocked question
 
-### What is done
+The question, as the executor put it:
 
-This plan is about sessions in Farhelm's chat view, shown as Antigravity (Farhelm). Before, a permission request could
-show less than the agent was asking for, or leave the session waiting forever, and a session could run with another
-conversation, model, effort or mode than you chose without saying so. On 2026-12-24 you decided how each of the twelve
-problems behind this should be settled, and the plan follows those decisions. You now see the whole action and every
-answer, or the request is cancelled and Farhelm says why, and a session runs with what you chose or tells you that it
-doesn't.
+> Blocked on 2026-12-25 (claim 776578).
+>
+> ### What is done
+>
+> This plan is about sessions in Farhelm's chat view, shown as Antigravity (Farhelm). Before, a permission request could
+> show less than the agent was asking for, or leave the session waiting forever, and a session could run with another
+> conversation, model, effort or mode than you chose without saying so. On 2026-12-24 you decided how each of the twelve
+> problems behind this should be settled, and the plan follows those decisions. You now see the whole action and every
+> answer, or the request is cancelled and Farhelm says why, and a session runs with what you chose or tells you that it
+> doesn't.
+>
+> All of it is built, in seven draft pull requests: [#6247](https://github.com/scode/farhelm/pull/6247/changes),
+> [#6249](https://github.com/scode/farhelm/pull/6249/changes),
+> [#6250](https://github.com/scode/farhelm/pull/6250/changes),
+> [#6251](https://github.com/scode/farhelm/pull/6251/changes),
+> [#6270](https://github.com/scode/farhelm/pull/6270/changes),
+> [#6272](https://github.com/scode/farhelm/pull/6272/changes) and
+> [#6276](https://github.com/scode/farhelm/pull/6276/changes). The tests pass, and the code reviews and the
+> spec-compliance review are finished. The delivery report is written.
+>
+> ### What is missing
+>
+> Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+> reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed
+> out on the machine this plan ran on, and signing in needs your account. So nobody has reviewed the wording of these
+> new messages. All of them appear in the conversation of an Antigravity (Farhelm) session. Words in square brackets
+> vary.
+>
+> - Warning, when a message from the agent can't be read: "ignored a damaged message from the agent".
+> - Warning, when a request has more than 64 answers: "the agent asked for permission with more choices than Farhelm
+>   shows; the request was cancelled".
+> - Warning, when an answer is too long to show whole: "the agent asked for permission with a choice whose wording is
+>   longer than Farhelm shows; the request was cancelled".
+> - Warning after an update, about a request that was already waiting: "an earlier version of Farhelm saved a waiting
+>   permission request whose details may be incomplete or outdated, so Farhelm no longer shows them, and the request can
+>   only be refused". If the request offers no way to refuse, "; the request offers no choice that refuses, so any
+>   answer cancels it" replaces ", and the request can only be refused".
+> - Error, when a Restart lands in another conversation: "Restart could not continue conversation [ID]: the agent opened
+>   conversation [other ID] instead, and Farhelm sent it nothing. Restart never continues in another conversation, so
+>   the session did not start; Replace starts the session over". The part about the other conversation is new, and the
+>   sentence after it changed.
+> - Error, when a start that names a conversation lands in another one: "Could not continue conversation [ID]: the agent
+>   opened conversation [other ID] instead, and Farhelm sent it nothing. A start that names a conversation never
+>   continues in another one, so the session did not start; Replace starts the session over". If a first prompt was
+>   typed, it adds "and the initial prompt was not sent" after "did not start". The same parts are new or changed.
+> - Error, when the agent speaks another protocol version: "the agent answered with protocol version [version], but
+>   Farhelm supports only version 1, so the session did not start and no prompt was sent; it needs another version of
+>   the agent or of Farhelm". When a conversation was asked for, it says "conversation [ID] was not opened" instead of
+>   "the session did not start".
+>
+> One older warning now also appears in more cases, unchanged: "The agent accepted the request for mode [mode] but
+> didn't confirm which mode is active."
+>
+> ### The question
+>
+> How should the wording review be settled?
+>
+> 1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer.** An earlier
+>    plan that stopped for the same reason was settled this way, on the machine of the agent that lands the plans. The
+>    next agent to take this plan applies the findings and delivers. This needs nothing from you as long as that machine
+>    is still signed in. Otherwise it costs you one sign-in to Antigravity, on that machine or on the one this plan ran
+>    on.
+> 2. **Accept the wording as it is above, for this plan only.** The next agent delivers without the review, and the
+>    report says so. The risk is limited to clumsy wording in a few rare messages, which can be changed later.
+>
+> Recommendation: the first. If no machine is signed in and that can't change for a while, the second is reasonable,
+> because these fixes stop approvals that show less than the agent asked, and shouldn't wait long for wording.
 
-All of it is built, in seven draft pull requests: [#6247](https://github.com/scode/farhelm/pull/6247/changes),
-[#6249](https://github.com/scode/farhelm/pull/6249/changes),
-[#6250](https://github.com/scode/farhelm/pull/6250/changes),
-[#6251](https://github.com/scode/farhelm/pull/6251/changes),
-[#6270](https://github.com/scode/farhelm/pull/6270/changes), [#6272](https://github.com/scode/farhelm/pull/6272/changes)
-and [#6276](https://github.com/scode/farhelm/pull/6276/changes). The tests pass, and the code reviews and the
-spec-compliance review are finished. The delivery report is written.
+The maintainer's answer:
 
-### What is missing
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
-reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
-on the machine this plan ran on, and signing in needs your account. So nobody has reviewed the wording of these new
-messages. All of them appear in the conversation of an Antigravity (Farhelm) session. Words in square brackets vary.
+**The answer is the first option. The wording review is done, so nobody has to sign in for this plan, and nothing is
+waived.** The landing monitor's machine is signed in to Antigravity. The monitor ran the review there as
+`.agents/user-facing-text-review.md` requires: on `gemini-4-neon` at `high` effort, over the whole stack as pushed
+(`c57765ec..1fea7061`, #6247 to #6276). Its findings follow in full. Treat them like the findings of a review you ran
+yourself: take what is right, keep the meaning, and say in the report which ones you took and who ran the review.
 
-- Warning, when a message from the agent can't be read: "ignored a damaged message from the agent".
-- Warning, when a request has more than 64 answers: "the agent asked for permission with more choices than Farhelm
-  shows; the request was cancelled".
-- Warning, when an answer is too long to show whole: "the agent asked for permission with a choice whose wording is
-  longer than Farhelm shows; the request was cancelled".
-- Warning after an update, about a request that was already waiting: "an earlier version of Farhelm saved a waiting
-  permission request whose details may be incomplete or outdated, so Farhelm no longer shows them, and the request can
-  only be refused". If the request offers no way to refuse, "; the request offers no choice that refuses, so any answer
-  cancels it" replaces ", and the request can only be refused".
-- Error, when a Restart lands in another conversation: "Restart could not continue conversation [ID]: the agent opened
-  conversation [other ID] instead, and Farhelm sent it nothing. Restart never continues in another conversation, so the
-  session did not start; Replace starts the session over". The part about the other conversation is new, and the
-  sentence after it changed.
-- Error, when a start that names a conversation lands in another one: "Could not continue conversation [ID]: the agent
-  opened conversation [other ID] instead, and Farhelm sent it nothing. A start that names a conversation never continues
-  in another one, so the session did not start; Replace starts the session over". If a first prompt was typed, it adds
-  "and the initial prompt was not sent" after "did not start". The same parts are new or changed.
-- Error, when the agent speaks another protocol version: "the agent answered with protocol version [version], but
-  Farhelm supports only version 1, so the session did not start and no prompt was sent; it needs another version of the
-  agent or of Farhelm". When a conversation was asked for, it says "conversation [ID] was not opened" instead of "the
-  session did not start".
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- All eight findings are in Farhelm's messages for sessions it runs directly. Before you take a finding's wording, check
+  in the code how the sentence is put together and shown:
+  - Some of these texts are fragments that Farhelm places inside a longer sentence (a reason after a colon, a phrase
+    after "the agent asked for permission"). A fragment stays lowercase and without a period. A text that stands alone
+    may be a full sentence. Check that it still reads well both in the transcript and in the session's error line, and
+    that it matches the messages next to it.
+  - Finding 5 (an agent that speaks another protocol version): the advice has to be true for an agent that is newer and
+    for one that is older than Farhelm supports.
+  - Finding 8 (a permission request saved by an earlier version): take the wording only if it is true that any choice
+    cancels the request and none approves it. The other message that shares the same ending must also stay grammatical.
+- Wording only. What a permission request shows, which answers it offers and what each answer does must not change.
+- Where a rule, a test, a changelog draft or a reference picture quotes a sentence you change, change it too. The rules'
+  meaning stays as it is.
+- Then rerun the tests that quote the messages and deliver.
 
-One older warning now also appears in more cases, unchanged: "The agent accepted the request for mode [mode] but didn't
-confirm which mode is active."
+### Findings
 
-### The question
+1. **Location**: `crates/farhelm-supervisor/src/direct_agent/acp.rs:319` — Antigravity (Farhelm) session transcript
+   warning notice (`DAMAGED_MESSAGE`, emitted when a damaged JSON-RPC message arrives from the agent)
+   - **Before**: `"ignored a damaged message from the agent"`
+   - **After**: `"Farhelm ignored an unreadable message from the agent."`
+   - **Why**: Lowercase, subjectless standalone warning fragment (Rule 4; compare capitalized sentences in
+     `acp.rs:2468,3352,4366,5680`), and "unreadable" is plainer than "damaged" for a malformed protocol line while
+     preserving that a message was ignored (`spec: R-2G0T3`).
 
-How should the wording review be settled?
+2. **Location**: `crates/farhelm-supervisor/src/direct_agent/acp.rs:2124-2126` — Antigravity (Farhelm) session
+   transcript error notice and session list row (`Error — ...`) when Restart fails to continue a conversation
+   (`cannot_continue`, `plan.restart == true`)
+   - **Before**:
+     `"Restart could not continue conversation {conversation}: {why}. Restart never continues in another conversation, so the session did not start; Replace starts the session over"`
+   - **After**:
+     `"Restart could not continue conversation {conversation}: {why}. Restart never switches to another conversation, so the session did not start. Replace starts the session over."`
+   - **Why**: Stilted phrasing ("continues in another conversation") and semicolon-chained recovery clause (Rule 3);
+     keeps the existing `Replace` action and `Replace starts the session over` wording (`spec: R-A6JEC`).
 
-1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer.** An earlier plan
-   that stopped for the same reason was settled this way, on the machine of the agent that lands the plans. The next
-   agent to take this plan applies the findings and delivers. This needs nothing from you as long as that machine is
-   still signed in. Otherwise it costs you one sign-in to Antigravity, on that machine or on the one this plan ran on.
-2. **Accept the wording as it is above, for this plan only.** The next agent delivers without the review, and the report
-   says so. The risk is limited to clumsy wording in a few rare messages, which can be changed later.
+3. **Location**: `crates/farhelm-supervisor/src/direct_agent/acp.rs:2137-2139` — Antigravity (Farhelm) session
+   transcript error notice and session list row (`Error — ...`) when starting a session with a specified conversation ID
+   fails to continue it (`cannot_continue`, `plan.restart == false`)
+   - **Before**:
+     `"Could not continue conversation {conversation}: {why}. A start that names a conversation never continues in another one, so the session did not start{prompt}; Replace starts the session over"`
+   - **After**:
+     `"Could not continue conversation {conversation}: {why}. Farhelm never switches to a different conversation when you ask for a specific one, so the session did not start{prompt}. Replace starts the session over."`
+   - **Why**: Internal/spec jargon ("A start that names a conversation"), stilted phrasing ("continues in another one"),
+     and semicolon-chained recovery clause (Rules 1 and 3; `spec: R-A6JEC`).
 
-Recommendation: the first. If no machine is signed in and that can't change for a while, the second is reasonable,
-because these fixes stop approvals that show less than the agent asked, and shouldn't wait long for wording.
+4. **Location**: `crates/farhelm-supervisor/src/direct_agent/acp.rs:2294` — Antigravity (Farhelm) session transcript
+   error notice and session list row (reason interpolated as `{why}` in `cannot_continue` when the agent opens a
+   different conversation)
+   - **Before**: `"the agent opened conversation {} instead, and Farhelm sent it nothing"`
+   - **After**: `"the agent opened conversation {} instead, and Farhelm didn't send anything to it"`
+   - **Why**: Stiff, awkward phrasing ("sent it nothing") instead of plainspoken English (Rule 3).
+
+5. **Location**: `crates/farhelm-supervisor/src/direct_agent/acp.rs:3660-3668` — Antigravity (Farhelm) session
+   transcript error notice and session list row (`Error — ...`) when the agent answers `initialize` with an unsupported
+   protocol version
+   - **Before**:
+     `"the agent answered with protocol version {}, but Farhelm supports only version {ACP_PROTOCOL_VERSION}, so {outcome} and no prompt was sent; it needs another version of the agent or of Farhelm"`
+     (with `{outcome}`: `"the session did not start"` or `"conversation {} was not opened"`)
+   - **After**:
+     `"The agent reported protocol version {}, but Farhelm only supports version {ACP_PROTOCOL_VERSION}. {outcome} and no prompt was sent. Update Farhelm or use a compatible version of the agent."`
+     (with `{outcome}`: `"The session did not start"` or `"Conversation {} was not opened"`)
+   - **Why**: Lowercase standalone error, semicolon-chained run-on, ambiguous pronoun ("it needs..."), and passive
+     requirement instead of an actionable next step that covers both newer and older agents (Rules 3 and 4;
+     `spec: R-A6JEC`).
+
+6. **Location**: `crates/farhelm-supervisor/src/direct_agent/acp.rs:4085` — Antigravity (Farhelm) session transcript
+   warning notice (composed inside `cancel_permission`:
+   `"the agent asked for permission {refusal}; the request was cancelled"`)
+   - **Before**: `"with more choices than Farhelm shows"`
+   - **After**: `"with more choices than Farhelm can show"`
+   - **Why**: Unnatural habitual present tense ("than Farhelm shows") reads as a preference rather than a display limit;
+     neighbouring `acp.rs:4172` uses "cannot show" (Rule 3; `spec: R-2G0T3`).
+
+7. **Location**: `crates/farhelm-supervisor/src/direct_agent/acp.rs:4099` — Antigravity (Farhelm) session transcript
+   warning notice (composed inside `cancel_permission`:
+   `"the agent asked for permission {refusal}; the request was cancelled"`)
+   - **Before**: `"with a choice whose wording is longer than Farhelm shows"`
+   - **After**: `"with a choice too long for Farhelm to show"`
+   - **Why**: Wordy, stilted phrasing ("whose wording is longer than Farhelm shows") instead of plain English matching
+     neighbouring `acp.rs:4091` and `4172` (Rule 3; `spec: R-2G0T3`).
+
+8. **Location**: `crates/farhelm-supervisor/src/direct_agent/acp.rs:6200-6215` — Antigravity (Farhelm) session
+   transcript warning notice when restoring a waiting permission request saved by an earlier version of Farhelm
+   (`DETAILS_OUTDATED` and `refusal_only_notice`; note `DETAILS_NOT_SAVED` at `acp.rs:6192` shares `refusal_only_notice`
+   and should also capitalize its opening `"An earlier version..."` if `refusal_only_notice` starts a new sentence)
+   - **Before**:
+     - `DETAILS_OUTDATED`:
+       `"an earlier version of Farhelm saved a waiting permission request whose details may be incomplete or outdated, so Farhelm no longer shows them"`
+     - `refusal_only_notice`: `"{why}, and the request can only be refused"` /
+       `"{why}; the request offers no choice that refuses, so any answer cancels it"`
+   - **After**:
+     - `DETAILS_OUTDATED`:
+       `"An earlier version of Farhelm saved a waiting permission request whose details may be incomplete or outdated, so Farhelm hid them"`
+     - `refusal_only_notice`: `"{why}. You can only refuse this request."` /
+       `"{why}. It has no option to refuse, so choosing any option cancels it instead of approving it."`
+   - **Why**: "no longer shows them" sounds like a removed feature rather than hiding this request's untrusted saved
+     details; lowercase run-on/semicolon-chained clauses and stiff phrasing ("offers no choice that refuses");
+     explicitly reassuring users in the no-refusal case that choosing an approval-labeled option cancels rather than
+     approves prevents confusion on the ask bar (Rules 3, 4, and 6; `spec: R-2G0T3`).
