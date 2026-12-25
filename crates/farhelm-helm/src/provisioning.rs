@@ -467,6 +467,13 @@ mod tests {
         probes: std::sync::atomic::AtomicUsize,
         reach: Mutex<ReachOutcome>,
         inspect_failure: Mutex<Option<String>>,
+        /// What the installed program answers about its version, `Err` for a
+        /// connection that fails while asking.
+        installed: Mutex<Result<Option<&'static str>, &'static str>>,
+        /// A program that answers another version than `installed`.
+        installed_at: Mutex<Option<(PathBuf, &'static str)>>,
+        /// Every program that was asked for its version, in order.
+        asked_programs: Mutex<Vec<PathBuf>>,
         pub(super) operations: Mutex<Vec<String>>,
         pub(super) fail: Mutex<Option<String>>,
         skip: Mutex<Option<String>>,
@@ -564,6 +571,9 @@ mod tests {
                     launchd_domain: None,
                 })),
                 inspect_failure: Mutex::new(None),
+                installed: Mutex::new(Ok(None)),
+                installed_at: Mutex::new(None),
+                asked_programs: Mutex::new(Vec::new()),
                 operations: Mutex::new(Vec::new()),
                 fail: Mutex::new(None),
                 skip: Mutex::new(None),
@@ -802,6 +812,23 @@ mod tests {
                 },
                 None => ProbeObservation::Absent,
             })
+        }
+
+        async fn installed_version(
+            &self,
+            target: &ProbeTarget,
+        ) -> Result<Option<String>, BackendFailure> {
+            let program = &target.probe_farhelm;
+            self.asked_programs.lock().unwrap().push(program.clone());
+            if let Some((path, version)) = &*self.installed_at.lock().unwrap()
+                && path == program
+            {
+                return Ok(Some(version.to_string()));
+            }
+            match *self.installed.lock().unwrap() {
+                Ok(version) => Ok(version.map(str::to_string)),
+                Err(reason) => Err(BackendFailure::new("planted version failure", reason)),
+            }
         }
 
         async fn inspect(&self, target: &ProbeTarget) -> Result<ReachOutcome, BackendFailure> {
@@ -5140,6 +5167,172 @@ mod tests {
             silent.rendered(),
             "timed out waiting for the supervisor to connect"
         );
+    }
+
+    /// Update refuses a host where nothing answers but a newer farhelm is
+    /// installed, when planning and again when confirming.
+    ///
+    /// Why it matters: with the supervisor stopped, nothing reported a
+    /// version, and Update put an older one over a host that had been updated
+    /// from another computer. The older supervisor then refuses the newer
+    /// database and the host stays down. Specified: the refusal names both
+    /// versions, says that the newer one is installed rather than running,
+    /// and leaves the host unchanged; it also applies when the newer version
+    /// arrives after planning, and when a host that answered during planning
+    /// has gone silent. A connection that fails while asking stops the Update
+    /// too.
+    #[farhelm_testtrace::test]
+    async fn update_refuses_a_stopped_host_with_a_newer_farhelm() {
+        let harness = harness().await;
+        let root = tempfile::tempdir().unwrap();
+        let host = harness
+            .store
+            .add_ssh_host("stopped.example", None, None)
+            .await
+            .unwrap();
+        let backend = FakeBackend::absent(root.path().to_path_buf());
+        let service = service(&harness, backend.clone(), root.path());
+        *service.helm_build_override.lock().unwrap() = Some("2.0.0".into());
+        let refusal = "No supervisor is answering on this host, but Farhelm \"3.0.0\" is installed \
+                       there, which is newer than this helm's 2.0.0";
+        let set = |installed| *backend.installed.lock().unwrap() = installed;
+
+        set(Ok(Some("3.0.0")));
+        let error = service.plan_update(host).await.unwrap_err();
+        assert!(refused_update(error).starts_with(refusal));
+        set(Err("connection closed"));
+        let error = service.plan_update(host).await.unwrap_err();
+        assert!(format!("{error:#}").contains("connection closed"));
+
+        let older = ProbeObservation::Supervisor {
+            database_schema: None,
+            build_version: "1.0.0".into(),
+            host_identity: None,
+            dial_farhelm: root.path().join("farhelm"),
+            dial_state_dir: Some(root.path().join("state")),
+        };
+        for (planned_from, confirmed_from, expected) in [
+            (ProbeObservation::Absent, Ok(Some("3.0.0")), refusal),
+            (older, Ok(Some("3.0.0")), refusal),
+            (
+                ProbeObservation::Absent,
+                Err("connection closed"),
+                "connection closed",
+            ),
+        ] {
+            set(Ok(Some("1.0.0")));
+            *backend.probe.lock().unwrap() = Some(Ok(planned_from));
+            let planned = service.plan_update(host).await.unwrap();
+            set(confirmed_from);
+            service
+                .start_update(
+                    host,
+                    ProvisionRequest {
+                        probe_id: planned.probe_id,
+                    },
+                )
+                .await
+                .unwrap();
+            let view = wait_finished(&service, host).await;
+            assert_eq!(view.status, RunStatus::Failed);
+            let message = view.message.unwrap_or_default();
+            assert!(message.contains(expected), "{message}");
+            assert!(backend.operations.lock().unwrap().is_empty());
+        }
+    }
+
+    /// When the host's entry records no program, Update asks both the program
+    /// a lookup by name finds and the one it would write over.
+    ///
+    /// Why it matters: the lookup takes the host's PATH first, so an old copy
+    /// there used to answer for a newer one in Farhelm's own folder, which was
+    /// then replaced. Specified: a newer version at the place Update writes to
+    /// refuses it, while planning and when confirming.
+    #[farhelm_testtrace::test]
+    async fn update_asks_the_program_it_would_replace_on_a_stopped_host() {
+        let harness = harness().await;
+        let root = tempfile::tempdir().unwrap();
+        let host = harness
+            .store
+            .add_ssh_host("stopped.example", None, None)
+            .await
+            .unwrap();
+        let backend = FakeBackend::absent(root.path().to_path_buf());
+        *backend.installed.lock().unwrap() = Ok(Some("1.0.0"));
+        let service = service(&harness, backend.clone(), root.path());
+        *service.helm_build_override.lock().unwrap() = Some("2.0.0".into());
+
+        let planned = service.plan_update(host).await.unwrap();
+        let asked = backend.asked_programs.lock().unwrap().clone();
+        let [by_name, replaced] = asked.as_slice() else {
+            panic!("premise: two programs are asked: {asked:?}");
+        };
+        assert_eq!(by_name, Path::new("farhelm"));
+        assert!(replaced.is_absolute(), "{replaced:?}");
+
+        *backend.installed_at.lock().unwrap() = Some((replaced.clone(), "3.0.0"));
+        let refusal = "Farhelm \"3.0.0\" is installed there";
+        let error = service.plan_update(host).await.unwrap_err();
+        assert!(refused_update(error).contains(refusal));
+        service
+            .start_update(
+                host,
+                ProvisionRequest {
+                    probe_id: planned.probe_id,
+                },
+            )
+            .await
+            .unwrap();
+        let view = wait_finished(&service, host).await;
+        assert_eq!(view.status, RunStatus::Failed);
+        let message = view.message.unwrap_or_default();
+        assert!(message.contains(refusal), "{message}");
+        assert!(backend.operations.lock().unwrap().is_empty());
+    }
+
+    /// Update still goes ahead on a stopped host whose installed version is
+    /// older or can't be read, and one that a development helm can't compare.
+    ///
+    /// Why it matters: Update is the way to start a stopped host again
+    /// (R-N565P) and to put a missing program back.
+    #[farhelm_testtrace::test]
+    async fn update_goes_ahead_on_a_stopped_host_without_a_newer_farhelm() {
+        for (installed, helm) in [
+            (None, "2.0.0"),
+            (Some("1.0.0"), "2.0.0"),
+            (Some("2.0.0"), "2.0.0"),
+            (Some("3.0.0"), "0.0.0-unreleased"),
+        ] {
+            let harness = harness().await;
+            let root = tempfile::tempdir().unwrap();
+            let host = harness
+                .store
+                .add_ssh_host("stopped.example", None, None)
+                .await
+                .unwrap();
+            let backend = FakeBackend::absent(root.path().to_path_buf());
+            *backend.installed.lock().unwrap() = Ok(installed);
+            // Reaching the first step proves both checks let the Update through.
+            *backend.fail.lock().unwrap() = Some("create-directories".into());
+            let service = service(&harness, backend.clone(), root.path());
+            *service.helm_build_override.lock().unwrap() = Some(helm.into());
+            let planned = service.plan_update(host).await.unwrap();
+            service
+                .start_update(
+                    host,
+                    ProvisionRequest {
+                        probe_id: planned.probe_id,
+                    },
+                )
+                .await
+                .unwrap();
+            wait_finished(&service, host).await;
+            assert_eq!(
+                *backend.operations.lock().unwrap(),
+                ["create-directories"],
+                "{installed:?} against {helm}"
+            );
+        }
     }
 
     /// An Update from this helm's own release succeeds only if that release is

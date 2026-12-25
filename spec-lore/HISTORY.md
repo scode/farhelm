@@ -27,6 +27,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   the user switches to a managed checkout and back, and approved the wording. Until then the launcher dropped the tie
   there on purpose. Source: triage outcome `checkout-detour-drops-folder-machine-check.md`, plan
   `folders-stay-with-their-machine`.
+- 2026-12-24 (R-V0PFN, R-QPEP8): the maintainer decided that Update works from the host's real state, so a host where
+  nothing answers is asked for its installed version, and a newer one is refused. Remembering the last version seen was
+  the alternative the outcome allowed; the plan chose asking, because a stored version would miss an update made from
+  another computer. The outcome lets the owner check stay out for an Update of a host where nothing answers. Source:
+  triage outcome `update-downgrades-stopped-host.md`, plan `host-updates-land-safely`.
 - 2026-12-24 (R-QTED7): the maintainer decided that Claude's `--settings` is reserved in Custom permission flags too, as
   Grok's leader flags and Codex's profile flag already were. Farhelm passes that flag itself, and a user's own beside it
   could leave one of the two unused with nothing said. Which one Claude honors was not checked; refusing is right either

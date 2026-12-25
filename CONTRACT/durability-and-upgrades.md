@@ -560,8 +560,10 @@ enforced_by: test:crates/farhelm-helm/src/provisioning.rs::update_refuses_a_host
 ### R-HZP4G: What counts as below the floor
 
 An unobserved supervisor version, including when the supervisor is stopped, gives the helm no evidence that the host is
-below the floor. Development builds and unparseable versions are exempt from the version comparison. Release candidates
-and dev releases use ordinary SemVer precedence, so a floor release's own prereleases are below it.
+below the floor. Update asks a stopped host's installed program for its version, but only to avoid a downgrade
+(R-V0PFN); that version isn't checked against the floor. Development builds and unparseable versions are exempt from the
+version comparison. Release candidates and dev releases use ordinary SemVer precedence, so a floor release's own
+prereleases are below it.
 
 enforced_by:
 test:crates/farhelm-proto/src/version.rs::the_upgrade_floor_uses_release_precedence_and_exempts_unknown_builds, review

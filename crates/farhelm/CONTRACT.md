@@ -47,6 +47,8 @@ helm and the supervisor run are all subcommands of it. The agent CLI's promises 
 - R-AT403: `farhelm internal build-info` exits 0 and writes exactly two `key=value` lines with no spaces
   (`version=<version>` matching `farhelm --version`, then `release-build=yes` for a build carrying the release mark
   (R-DT3KE), else `release-build=no`), compared byte for byte by release validation before signing (R-Q0D7T).
+- R-1ABB0: `farhelm --version` exits 0 and prints exactly `farhelm <version>`, with the version the supervisor reports
+  in its hello; released helms read it from newer hosts, so the format stays.
 - R-S4XJZ: `farhelm supervisor run` can be told to run Linux sessions without systemd scopes only in a build with debug
   assertions; release, `dist` and devbuild binaries do not contain the switch.
 
@@ -94,6 +96,14 @@ those bytes exactly (R-Q0D7T), so a change to the format updates that check in t
 
 enforced_by: test:crates/farhelm/src/main.rs::build_info_renders_a_marked_build_exactly,
 test:crates/farhelm/tests/build_info_cli.rs::build_info_reports_an_unmarked_test_build, review
+
+### R-1ABB0: The version output
+
+Update asks a host's installed program for its version when nothing answers there (R-V0PFN). A helm that can't read the
+output goes ahead, so a changed format would silently turn that refusal off in every helm already released. Release
+validation checks the same format (R-Q0D7T).
+
+enforced_by: test:crates/farhelm/tests/build_info_cli.rs::version_output_is_what_released_helms_read, review
 
 ### R-S4XJZ: The scope opt-out never ships
 

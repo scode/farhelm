@@ -67095,3 +67095,30 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `oyormzzwruzo`, bookmark
   `plan/host-updates-land-safely/06-old-build-answers`,
   [#6201](https://github.com/scode/farhelm/pull/6201/changes).
+
+## update-downgrades-stopped-host.md
+
+- Outcome: `fix spec+code`
+- Assessment: A remote machine runs a newer Farhelm than your computer, for example because your other computer updated
+  it, and its service is currently stopped. You press Update to bring it back. Farhelm installs its own older version,
+  which can't open the newer data, so the host stays unreachable until a newer version is installed there again.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Planning passes a silent host through
+  unchecked (crates/farhelm-helm/src/provisioning/service.rs:2077), and confirmation re-inspects only Macs
+  (service.rs:3507-3545). Both answering arms apply the downgrade, database, upgrade-floor and owner refusals
+  (service.rs:1987-2075, 3398-3520). Update is offered for an unreachable host, since runs_newer_version is false there
+  (crates/gui/farhelm-gui/src/hosts/offers.rs:269-285, 594-606). Update is also the documented way to start a remote
+  Mac's service after a reboot (R-N565P), so pressing it on a silent host is ordinary. The rare part is the newer
+  version there. Not verified: Not run. Bucket: `high`. `high` is right: rare but severe for that host. Data is intact,
+  so not `highest`.
+- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
+  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
+  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
+  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
+  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
+  part. For this finding that means `fix spec+code`. Rules to change: R-V0PFN.
+- Completion criteria: When nothing answers but Farhelm is installed, ask the installed program for its version during
+  the inspection and refuse if it is newer, at planning and at confirmation. The owner check can stay out. Or remember
+  the last version seen with the host entry. About 120 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `knutnykxnoqt`, bookmark
+  `plan/host-updates-land-safely/07-stopped-host-version`,
+  [#6203](https://github.com/scode/farhelm/pull/6203/changes).
