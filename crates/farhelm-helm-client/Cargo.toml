@@ -22,6 +22,8 @@ test-support = []
 # never depend on the helm crate (dev-dependencies excepted, for tests against a real helm);
 # `scripts/check-crate-layering.py` keeps the GUI crates from reaching the helm through it.
 [dependencies]
+# Only to print a transfer error with its causes (`src/transfers.rs`); this crate's own errors are typed.
+anyhow.workspace = true
 farhelm-proto.workspace = true
 futures-util = { workspace = true, features = ["sink", "std"] }
 # File transfers (`src/transfers.rs`): plain HTTP to the loopback helm, with an upload body streamed from disk. The
@@ -36,7 +38,6 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-anyhow.workspace = true
 farhelm-helm.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

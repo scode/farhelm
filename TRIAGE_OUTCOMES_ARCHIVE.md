@@ -68000,3 +68000,45 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `woxlurzn`, bookmark
   `plan/sandbox-setup-recovers/05-leftover-ids`,
   [#6233](https://github.com/scode/farhelm/pull/6233/changes).
+
+## lost-transfer-error-shows-loopback-url.md
+
+- Outcome: `fix code`
+- Assessment: You save, copy or attach a file and the transfer breaks partway. The message shows a long internal web
+  address on your own computer and a phrase like 'error sending request', and never says what broke, such as a
+  connection that was reset. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. send_failed
+  and read_capped keep only the error's to_string() (crates/farhelm-helm-client/src/transfers.rs:592-600 and
+  read_capped's Lost mapping). reqwest 0.13.5 (the locked version) prints a fixed phrase plus ' for url (...)' and not
+  the source error (src/error.rs:257-305). The GUI prints other errors as they are (attachments.rs:1204-1212,
+  settings/transfer.rs:726). The download_bytes docs say a host read that fails after the headers arrives as Lost. Not
+  verified: The exact text was not observed running, and how often each route occurs is not known. Bucket: `other`.
+  other is right: message quality only; the address carries no credential.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Add one helper that strips the address and joins the underlying causes, use it in both places,
+  and assert in the transfer tests that no address appears and the cause does. About 40 lines, tests included.
+- Execution: Fixed as decided. Change `ztmotstx`, bookmark `plan/config-transfer-is-safe/01-transfer-errors`,
+  [#6260](https://github.com/scode/farhelm/pull/6260/changes).
+
+## trailing-config-export-wrong-read-error-msg.md
+
+- Outcome: `fix code`
+- Assessment: You export your configuration to a folder you cannot write to, or to a full disk. The app says the export
+  failed because 'the file could not be read', so you look for a problem with reading a file when the problem is saving
+  one. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. TransferError::File always reads
+  'the file could not be read: {0}' (crates/farhelm-helm-client/src/transfers.rs:125-129). export_config maps every
+  write failure to it, and utf8_path uses it for a bad path. Settings adds 'Not exported: ' and prints the text
+  unchanged (crates/gui/farhelm-gui/src/settings/transfer.rs:357, reason at 718-728). A full disk therefore reads 'Not
+  exported: the file could not be read: No space left on device'. The attachment wording for a real read failure is
+  right and has to stay. Not verified: The exact text was not observed running. Bucket: `other`. other is right: only
+  the message is wrong, and the system's own reason follows it.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Add a separate error for a destination that could not be written, and give the path refusal
+  neutral words. Pin the Settings line's text in a test. About 45 lines, tests included.
+- Execution: Fixed as decided. Change `ztmotstx`, bookmark `plan/config-transfer-is-safe/01-transfer-errors`,
+  [#6260](https://github.com/scode/farhelm/pull/6260/changes).

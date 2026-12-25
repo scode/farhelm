@@ -548,6 +548,27 @@ fn a_failed_export_that_stops_a_close_is_scrolled_into_view(cx: &mut TestAppCont
     );
 }
 
+/// R-0GZCQ: someone whose export fails has to know that saving it failed, not that a file could not be read. Specified:
+/// the whole outcome line after the helm client could not write the file.
+#[gpui::test]
+fn an_export_that_was_not_saved_says_so(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_transfer(cx);
+    answer_panels(cx, Some(PathBuf::from("/fixture/out/config.tar.gz")));
+    click(cx, EXPORT_ID);
+    settle(cx);
+    let FakeTransfer::ExportConfig { answer, .. } = fake.take().remove(0) else {
+        panic!("expected an export");
+    };
+    answer.answer(Err(TransferError::NotSaved(
+        "No space left on device (os error 28)".to_owned(),
+    )));
+    settle(cx);
+    assert_eq!(
+        label_of(cx, OUTCOME_ID).as_deref(),
+        Some("Not exported: the file could not be saved: No space left on device (os error 28)")
+    );
+}
+
 /// R-818J3: the helm's API carries paths as UTF-8, and a path that is not would reach it mangled or not at all; the
 /// page must say so instead of sending anything. Specified: when the Save or the Open panel answers with a path that is
 /// not valid UTF-8, no transfer starts and the line under the buttons says why.
