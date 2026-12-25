@@ -821,6 +821,15 @@ consequences.
   (`farhelm-supervisor/src/hosts/terminal.rs:4024`) leaves the parser inside a cut title, link or clipboard sequence, so
   plain output after the gap vanishes until the next escape (`R-RVW58`; borderline `high`/`other`).
 
+- [`late-whole-environment-delete-failure-only-logged.md`](late-whole-environment-delete-failure-only-logged.md) — a
+  whole sandbox or container Delete that fails after the 20-second bound, before the environment is sealed, goes only to
+  `log_late_failure` (`sessions.rs:4059`), though the reply says the hosts list will show the result (accepted today by
+  R-AJ1SR, R-3575J, R-19PR4 and R-HH78C; borderline `high`/`other`).
+
+- [`setup-rerun-downgrades-silent-host.md`](setup-rerun-downgrades-silent-host.md) — rerunning a failed setup on a host
+  whose supervisor doesn't answer plans an Add (`provisioning/service.rs:1360`) with no version, database or owner
+  check, so it can install an older Farhelm or miss another owner (R-QPEP8).
+
 ## Other: correctness, diagnostics, cleanup, or convenience
 
 - [`trailing-r-pryfd-summary-omits-warning-fields.md`](trailing-r-pryfd-summary-omits-warning-fields.md) — Spec text:
@@ -4206,3 +4215,20 @@ consequences.
 - [`resizes-end-history-trimmed-notice-early.md`](resizes-end-history-trimmed-notice-early.md) — `trim_remaining`
   (`farhelm-terminal-emulator/src/emulator.rs:330`) counts lines that a resize scrolls as new output, so repeated height
   changes end the history-trimmed mark early (`R-H5R7V`).
+
+- [`failed-chat-delete-ends-unreadable-tab.md`](failed-chat-delete-ends-unreadable-tab.md) — `still_alive_for_delete`
+  (`service/core.rs:15018`) lets a failed chat's Delete or Replace go ahead over an unreadable shell tab when the row
+  listed tabs, where R-9BG71 says unreadable recorded hosts still refuse.
+
+- [`manual-removal-messages-omit-background-service.md`](manual-removal-messages-omit-background-service.md) — the
+  installer's too-old refusal (`install.rs:612`) and `farhelm uninstall`'s volume-lock refusal
+  (`uninstall/locks.rs:176`) tell the user to delete Farhelm by hand without saying its supervisor keeps running after
+  the app quits (R-QG9WJ).
+
+- [`automatic-update-logs-host-error-text.md`](automatic-update-logs-host-error-text.md) — `refused`
+  (`provisioning/automatic.rs:412`) logs a failed update plan with the SSH or host error text in it, which R-H3RQE may
+  forbid; no route for a sign-in answer was found (R-9AFPY).
+
+- [`session-switch-drops-contents-copy-silently.md`](session-switch-drops-contents-copy-silently.md) — `FileLinks::copy`
+  (`terminal/files/copy.rs:225`) keeps its read in the terminal, so a session switch drops a running contents copy with
+  no notice and the clipboard keeps its old contents (R-97RYH).

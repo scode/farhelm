@@ -1009,7 +1009,7 @@
   require extreme complexity, that would be a reason to decide otherwise."
 - Completion criteria: When the session already had a verified conversation with the same ID and file and the new check
   fails only with a retryable error, keep it ready; Restart checks again anyway. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/restart-finds-the-conversation.md`
 
 ## trailing-retired-grok-launcher-search-hides-grok-build.md
 
@@ -1051,7 +1051,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-parked-direct-agent-stops-pruning.md
 
@@ -1082,7 +1082,7 @@
   first in the two existing tests. About 60 lines, tests included. Size gate: if the diff goes over about 100 lines
   (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution
   blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-history-survives-restart.md`
 
 ## trailing-adopted-unconfirmed-direct-agent-loses-host.md
 
@@ -1107,7 +1107,7 @@
   narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
   harmless twice in November. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-config-import-modeless-open-panel.md
 
@@ -1157,7 +1157,7 @@
   another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
   December 21 decision for those two. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-direct-agent-scroller-missing-hover-modality.md
 
@@ -1247,7 +1247,7 @@
   guarded sweep. About 25 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs,
   not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item
   back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/deletes-finish-or-say-why.md`
 
 ## trailing-escape-frame-reuse-across-reconnect-and-overlays.md
 
@@ -1287,7 +1287,7 @@
   another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
   December 21 decision for those two. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-post-gap-overlong-stdout-silently-dropped.md
 
@@ -1308,7 +1308,7 @@
   another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
   December 21 decision for those two. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-reopened-choice-menu-unhighlighted.md
 
@@ -1326,7 +1326,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-stale-report-file-terminal-less-spin-loop.md
 
@@ -1404,7 +1404,7 @@
   settling the messages. About 60 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests
   and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings
   the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-history-survives-restart.md`
 
 ## trailing-transfer-export-frame-not-cleared.md
 
@@ -1448,7 +1448,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Show the line Hosts already uses on the session's row when the question cannot open, from all
   three callers, keeping the existing line shown after a Stop. About 80 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/bulk-actions-cover-what-you-see.md`
 
 ## trailing-tensorlake-resume-on-suspending-stalls-120s.md
 
@@ -1475,7 +1475,7 @@
   within the same 120 seconds. The other shape refuses at once, saying to wait for the suspension to finish, as sandbox
   creation already does. About 60 lines, tests included. Follow the council decision of 2026-12-23, which the maintainer
   agreed with: refuse at once and say why.
-- Execution: pending
+- Execution: planned in `plans/queue/replaced-key-keeps-sandboxes.md`
 
 ## trailing-macos-modifier-dedup-drops-post-focus-press.md
 
@@ -1618,7 +1618,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-snapshot-build-buttons-missing-action-frame.md
 
@@ -1664,7 +1664,7 @@
   harmless twice in November. For this finding that means `fix code`.
 - Completion criteria: Hand the unsaved messages and unsaved removals over along with the queued prompts, and at the
   first adoption give the same warnings as after a lost connection. About 130 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-history-survives-restart.md`
 
 ## trailing-cutoff-prompt-note-claims-not-received.md
 
@@ -1690,7 +1690,7 @@
 - Completion criteria: Word the note as unconfirmed ("Connection dropped before this prompt was confirmed. It's back in
   the editor.") and keep the "wasn't sent" words for prompts that surely never went. Optional second step: when earlier
   rows are missing, keep the message under Up instead of in the box, as for a take-back. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-history-survives-restart.md`
 
 ## trailing-broken-line-permission-request-unanswered.md
 
@@ -1716,7 +1716,7 @@
 - Completion criteria: Send a damaged line that isn't clearly a notification through the same recovery as an over-long
   one, and add that to R-2G0T3. Alternatively, or as well, repair half an emoji before parsing, which keeps the message
   and avoids the loss. About 70 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
 
 ## trailing-retracting-missing-before-clear.md
 
@@ -1740,7 +1740,7 @@
   accepted gap to the user's own /clear: the message comes back as unconfirmed, which is true in both cases. The shared
   note's wording is corrected under `trailing-cutoff-prompt-note-claims-not-received.md`, so do this with or after it.
   No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-history-survives-restart.md`
 
 ## trailing-rehydrate-failed-discards-recovery-warnings.md
 
@@ -1765,7 +1765,7 @@
 - Completion criteria: Issue the kept warnings again after the old transcript is restored, or copy them into the kept
   transcript when they are made, as checkout notices already are. It could be folded into the held plan's PR 5. About 40
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-history-survives-restart.md`
 
 ## trailing-restart-fallback-stale-queued-warnings.md
 
@@ -1789,7 +1789,7 @@
   back to the earlier copy. It could be folded into the held plan's PR 6. About 55 lines, tests included. Size gate: if
   the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the
   changelog fragment), execution blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-history-survives-restart.md`
 
 ## trailing-hung-shell-tab-blocks-close-and-delete.md
 
@@ -1816,7 +1816,7 @@
   tests included. The rule states the behavior. Follow the council decision of 2026-12-23, which the maintainer agreed
   with: a confirmed Delete ends the hung tab without a second question, and still refuses when the question didn't
   mention the tab, when the agent runs again, or when Farhelm lost track of the process.
-- Execution: pending
+- Execution: planned in `plans/queue/deletes-finish-or-say-why.md`
 
 ## hung-checkout-mount-blocks-host-startup.md
 
@@ -1885,7 +1885,7 @@
 - Completion criteria: When hard links aren't supported, publish with an exclusive rename, or reserve the free name with
   an exclusive create and rename over it. The second works on every filesystem. Or accept it in the rule and say so in
   the error. About 80 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/files-arrive-whole.md`
 
 ## unrecorded-supervisor-blocks-updated-app.md
 
@@ -2082,7 +2082,7 @@
 - Completion criteria: Send whether the session uses a managed checkout and show the app's existing sentence on the
   card, with a wording for when an older helm does not say. About 100 lines, tests included. The rule states the
   behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/approval-cards-tell-everything.md`
 
 ## choosing-waiting-request-sends-focus-to-terminal.md
 
@@ -2102,7 +2102,7 @@
   `fix code`.
 - Completion criteria: When the chosen header held focus, move focus to the opened card, and extend the existing test.
   About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/approval-cards-tell-everything.md`
 
 ## question-consequences-silent-to-screen-readers.md
 
@@ -2167,7 +2167,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## exact-command-name-loses-to-longer-one.md
 
@@ -2261,7 +2261,7 @@
 - Completion criteria: Have the helm mark a host whose first setup never finished (it already knows from the missing
   install locations) and offer Re-run from that mark, in place of Update. Optionally say "Update" in Add host's sentence
   for an SSH host. About 120 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/sandbox-setup-recovers.md`
 
 ## mac-saved-key-not-noticed-in-add-host.md
 
@@ -2284,7 +2284,7 @@
   part. For this finding that means `fix code`.
 - Completion criteria: React to Settings closing (the signal the launcher already uses) instead of to the button's
   focus, and check the re-read under both click rules. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/sandbox-setup-recovers.md`
 
 ## refused-host-setup-silent-from-rail.md
 
@@ -2353,7 +2353,7 @@
   see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
 - Completion criteria: Stop clearing the tie on that detour (remove the two small blocks) and add the return trip to the
   existing test. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/folders-stay-with-their-machine.md`
 
 ## recent-folder-click-binds-live-machine.md
 
@@ -2374,7 +2374,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Refuse the click when the host's current history no longer lists the folder, as search does. Or
   carry the machine with the drawn row. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/folders-stay-with-their-machine.md`
 
 ## pasted-line-endings-lock-prompt.md
 
@@ -2425,7 +2425,7 @@
 - Completion criteria: Apply the typed model when the field loses focus, as the folder field does. Alternative: keep the
   typed text and refuse the launch, in every mode, until it is applied or cleared. About 110 lines, tests included. The
   rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
 
 ## template-folder-follows-host-to-new-machine.md
 
@@ -2449,7 +2449,7 @@
   harmless twice in November. For this finding that means `fix code`.
 - Completion criteria: When a template names both a machine and a folder, bind the folder to that machine as history
   folders are, so Launch refuses with the existing message. About 45 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/folders-stay-with-their-machine.md`
 
 ## dismissed-launch-notice-blocks-quick-launch.md
 
@@ -2473,7 +2473,7 @@
 - Completion criteria: After the plan lands, make a quick launch pressed after Dismiss bring back the waiting form, or
   say why nothing happened. Alternative: let Dismiss drop the form, which loses its contents. About 70 lines, tests
   included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
 
 ## waiting-template-dropped-by-launch.md
 
@@ -2496,7 +2496,7 @@
   to change: R-TZDNA, R-NBMCM, R-B589R.
 - Completion criteria: Refuse Launch and Save as template, with a reason, while a template is waiting. Alternative: hold
   the launch and send it once the template is applied. About 80 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
 
 ## waiting-template-overwrites-later-choices.md
 
@@ -2520,7 +2520,7 @@
 - Completion criteria: Drop a waiting template when the user edits the form after picking it, with a short note saying
   so. Alternative: say "Applying … when models load" and hold the form's fields until then, which also settles the
   queued waiting-template-dropped-by-launch.md. About 80 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
 
 ## fractional-scaling-refuses-links-at-edge.md
 
@@ -2613,7 +2613,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Keep unread notices as a list in the band. Alternatives: put every such notice in the bell, as
   late ones are, or show the newest with a count of the others. About 90 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/deletes-finish-or-say-why.md`
 
 ## bulk-confirm-silently-skips-hidden-sessions.md
 
@@ -2637,7 +2637,7 @@
 - Completion criteria: After confirming, show one window notice saying how many sessions were skipped and why, shared by
   both paths. Alternative: update the question's count and wording as sessions leave the list. About 135 lines, tests
   included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/bulk-actions-cover-what-you-see.md`
 
 ## filter-change-waits-for-slow-commands.md
 
@@ -2683,7 +2683,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: For mouse clicks, use the modifier keys held when the button went down, with tests for Shift and
   for Cmd or Ctrl. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/bulk-actions-cover-what-you-see.md`
 
 ## right-to-left-paragraph-lines-reversed.md
 
@@ -2776,7 +2776,7 @@
 - Completion criteria: Keep the tab strip and the shell tabs usable, and show the card only in place of the agent's own
   tab. Smaller alternative (about 50 lines): have the card say how many tabs are still running and what each choice does
   to them. About 200 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/tab-closes-ask-and-report.md`
 
 ## export-panel-outlives-settings-silently.md
 
@@ -2990,7 +2990,7 @@
 - Completion criteria: Let the download finish in the background after a session switch, and report there how it ended.
   This changes R-X7G70. If it turns out to need much more than the estimate, a notice naming the file is the minimum.
   About 120 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/files-arrive-whole.md`
 
 ## zshenv-path-breaks-proxyjump-sign-in.md
 
@@ -3068,7 +3068,7 @@
   sized for its largest snapshot at the slowest speed served (about 10 s at 110 KB/s, so perhaps 60 s). Or have the helm
   report that the attach was answered or that data is arriving, and time out only on silence. About 60 lines, tests
   included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-history-survives-restart.md`
 
 ## import-before-takeover-keeps-remote-entry-trust.md
 
@@ -3122,7 +3122,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Keep the run's error and show it when the container is not running, in place of the Resume
   advice. Assert the injected reason in the existing launch-failure test. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
 
 ## stuck-image-tag-blocks-image-cleanup.md
 
@@ -3147,7 +3147,7 @@
   optional. About 50 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not
   counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back
   to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
 
 ## stopped-container-waits-for-host-farhelm.md
 
@@ -3175,7 +3175,7 @@
 - Completion criteria: Allow the automatic start and Resume whenever the container host's Podman answered, which the
   Stopped answer already shows. Align the two rules and the waiting text. Or keep the gate and record why. About 120
   lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
 
 ## gone-container-host-cannot-be-removed.md
 
@@ -3208,7 +3208,7 @@
   machine and account, and otherwise says why it refuses. That reverses the refusal in R-S6JK2. The address change is
   not in the estimate, because nobody has worked out its size. About 350 lines, tests included. The rule states the
   behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
 
 ## mac-sessions-lack-utf-locale.md
 
@@ -3279,7 +3279,7 @@
 - Completion criteria: Ask the same question when planning Uninstall and again at confirmation, and refuse with the
   existing message before anything changes. Add one clause to the rule. About 50 lines, tests included. The rule states
   the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
 
 ## older-protocol-host-hides-other-owner.md
 
@@ -3329,7 +3329,7 @@
 - Completion criteria: Skip a host whose latest run is a failed Uninstall, in the scan and again at admission, until the
   user starts something else there. After an app restart this memory is gone; accept that or store a mark on the host.
   About 80 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/host-updates-land-safely.md`
 
 ## update-succeeds-with-old-build-answering.md
 
@@ -3354,7 +3354,7 @@
 - Completion criteria: After an update from a release, fail the run if the supervisor that answers still reports an
   older version than the one installed, and name both. Limiting the check to downloaded releases avoids the obstacle
   that stopped the earlier attempt. A failed run already stops automatic repeats. About 70 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-updates-land-safely.md`
 
 ## update-installs-on-unverified-silent-host.md
 
@@ -3394,7 +3394,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## update-downgrades-stopped-host.md
 
@@ -3419,7 +3419,7 @@
 - Completion criteria: When nothing answers but Farhelm is installed, ask the installed program for its version during
   the inspection and refuse if it is newer, at planning and at confirmation. The owner check can stay out. Or remember
   the last version seen with the host entry. About 120 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/host-updates-land-safely.md`
 
 ## slow-host-check-stalls-other-actions.md
 
@@ -3467,7 +3467,7 @@
 - Completion criteria: Put a late failure of Delete or Replace into the notices bell, the way a late success notice
   already gets there. Replacing the stale line on the session would be a further step. About 120 lines, tests included.
   The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/deletes-finish-or-say-why.md`
 
 ## replace-with-says-not-launched-after-create.md
 
@@ -3491,7 +3491,7 @@
   helm's words without the lead, with a notice saying that the new session started but the old one remains. Settle
   launch-lost-host-answer-says-not-launched.md in the same change. About 110 lines, tests included. The rule states the
   behavior. Fix these together. (With `launch-lost-host-answer-says-not-launched.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
 
 ## launch-lost-host-answer-says-not-launched.md
 
@@ -3515,7 +3515,7 @@
   same status, or a new marker), so that the launcher uses its existing "may still start" words and notice. About 70
   lines, tests included. The rule states the behavior. Fix these together. (With
   `replace-with-says-not-launched-after-create.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
 
 ## one-failed-poll-discards-snapshot-build.md
 
@@ -3541,7 +3541,7 @@
   one-failed-poll-aborts-sandbox-start.md and one-failed-poll-reports-resume-failed.md. About 120 lines, tests included.
   Use one shared helper that tolerates a failed poll. (With `one-failed-poll-aborts-sandbox-start.md`,
   `one-failed-poll-reports-resume-failed.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/replaced-key-keeps-sandboxes.md`
 
 ## replaced-tensorlake-key-forgets-live-sandboxes.md
 
@@ -3575,7 +3575,7 @@
   covers a new key for the same account. Saving a key that can't see some of them names those and asks first. When no
   key can confirm a deletion, offer to forget the entry after a warning that it may still exist and cost money; never
   forget one unasked. About 300 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/replaced-key-keeps-sandboxes.md`
 
 ## recipe-cleanup-misses-late-snapshot.md
 
@@ -3602,7 +3602,7 @@
 - Completion criteria: Call the existing wait-until-terminated helper between terminate and listing, inside the sweep's
   own time limit, and keep the build machine recorded if it does not finish, so the next cleanup tries again. About 60
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/replaced-key-keeps-sandboxes.md`
 
 ## manual-reinstall-reuses-old-supervisor.md
 
@@ -3628,7 +3628,7 @@
 - Completion criteria: Add ending the background service to the manual uninstall steps, with a note for the website page
   in website/docs-notes.d/. Optionally, once the Mac behavior is confirmed, have the app recognise its own moved program
   (about 60 more lines). About 10 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-updates-land-safely.md`
 
 ## codex-large-header-blocks-capture.md
 
@@ -3653,7 +3653,7 @@
   require extreme complexity, that would be a reason to decide otherwise."
 - Completion criteria: Give Codex's header its own larger bound, such as 1 MiB; it is still read once per report. A
   streaming parse that skips the instructions would also work but is more code. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/restart-finds-the-conversation.md`
 
 ## claude-moved-transcript-restarts-fresh.md
 
@@ -3682,7 +3682,7 @@
   About 100 lines, tests included. The rule states the behavior. The first two are nearly the same finding; check
   whether one fix covers all three. (With `claude-remapped-home-restart-starts-fresh.md`,
   `claude-restart-blank-behind-home-wrapper.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/restart-finds-the-conversation.md`
 
 ## claude-restart-blank-behind-home-wrapper.md
 
@@ -3709,7 +3709,7 @@
   that was dropped. About 120 lines, tests included. The rule states the behavior. The first two are nearly the same
   finding; check whether one fix covers all three. (With `claude-remapped-home-restart-starts-fresh.md`,
   `claude-moved-transcript-restarts-fresh.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/restart-finds-the-conversation.md`
 
 ## delete-waits-for-agent-environment-launch.md
 
@@ -3735,7 +3735,7 @@
 - Completion criteria: Two shapes. (a) Release the fence once an allowed environment launch has been handed to its own
   task. (b) Keep the fence but bound the Delete's wait and say what it is waiting for. (a) removes the wait. About 130
   lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/deletes-finish-or-say-why.md`
 
 ## pi-omp-restart-lost-on-read-failure.md
 
@@ -3752,7 +3752,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## claude-remapped-home-restart-starts-fresh.md
 
@@ -3781,7 +3781,7 @@
   missing conversation. Both also help claude-moved-transcript-restarts-fresh.md. About 120 lines, tests included. The
   rule states the behavior. The first two are nearly the same finding; check whether one fix covers all three. (With
   `claude-restart-blank-behind-home-wrapper.md`, `claude-moved-transcript-restarts-fresh.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/restart-finds-the-conversation.md`
 
 ## repeated-tool-start-blanks-approval-action.md
 
@@ -3808,7 +3808,7 @@
 - Completion criteria: For a repeated start, build on what was kept for the call, or on nothing when nothing was kept,
   as an update already does; keep the empty start only for a new call. Say so in R-2G0T3. About 50 lines, tests
   included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
 
 ## restart-during-load-drops-set-aside-history.md
 
@@ -3832,7 +3832,7 @@
 - Completion criteria: While a set-aside transcript exists, carry that one into the new run and place the current run's
   warnings after the new separator. The alternative is to carry both transcripts, which can repeat messages. About 80
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-history-survives-restart.md`
 
 ## cut-diff-shows-untouched-lines-changed.md
 
@@ -3880,7 +3880,7 @@
 - Completion criteria: (a) Save accepted input one last time on an orderly stop, and state the remaining crash case in
   the rule. (b) Show a message only once it is saved, which also covers crashes but delays every message slightly. About
   100 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-history-survives-restart.md`
 
 ## stale-tab-sockets-delay-startup.md
 
@@ -4165,7 +4165,7 @@
   2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
   that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-grok-require-offered-leaks-cli-flag.md
 
@@ -4231,7 +4231,7 @@
   done as one change with grok-restart-refused-by-slow-shell.md, which is about the same helper. About 50 lines, tests
   included. Both are about the same check through the login shell, so fix them together. (With
   `grok-restart-refused-by-slow-shell.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/restart-finds-the-conversation.md`
 
 ## trailing-bulk-queued-and-hidden-row-env-checks.md
 
@@ -4249,7 +4249,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-manifests-omit-grok-and-delete-consent.md
 
@@ -4289,7 +4289,7 @@
   another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
   December 21 decision for those two. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-parked-direct-agent-keeps-text-size-active.md
 
@@ -4306,7 +4306,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-clear-repeats-false-lost-input-warnings.md
 
@@ -4329,7 +4329,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-failed-run-delete-hides-undeletable-host.md
 
@@ -4348,7 +4348,7 @@
   that means `fix code`.
 - Completion criteria: Check for the undeletable host first, as Stop does, and add a test. About 20 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/deletes-finish-or-say-why.md`
 
 ## trailing-host-launch-manifest-omits-destructive-consent.md
 
@@ -4383,7 +4383,7 @@
   today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
   For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-fit-event-omits-json-envelope-headroom.md
 
@@ -4492,7 +4492,7 @@
   2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
   that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-spec-for-since-drops-added-then-removed-obligations.md
 
@@ -4509,7 +4509,7 @@
   2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
   that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-spec-for-since-omits-newly-routed-tag-on-escalation.md
 
@@ -4975,7 +4975,7 @@
   another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
   December 21 decision for those two. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-boat-tests-renew-toctou-usable-members.md
 
@@ -5030,7 +5030,7 @@
   today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
   For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-codex-home-probe-hangs-on-error.md
 
@@ -5050,7 +5050,7 @@
   another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
   December 21 decision for those two. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-codex-row-gone-cleanup-strands-profile-record.md
 
@@ -5065,7 +5065,7 @@
   today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
   For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-config-export-wrong-read-error-msg.md
 
@@ -5107,7 +5107,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-config-replaced-stale-refusals.md
 
@@ -5155,7 +5155,7 @@
 - Completion criteria: Mark the waiting effort uncertain whenever a model step is sent, and keep it so until the model's
   own answer lists the settings. Fix together with trailing-clear-bare-model-skips-effort.md. About 50 lines, tests
   included. Fix these together. (With `trailing-clear-bare-model-skips-effort.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
 
 ## trailing-custom-agent-discard-while-busy.md
 
@@ -5190,7 +5190,7 @@
   narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
   harmless twice in November. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-direct-agent-second-click-refused-file-silent.md
 
@@ -5233,7 +5233,7 @@
   today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
   For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-drift-codex-home-login-shell-escape.md
 
@@ -5296,7 +5296,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-host-creds-error-resurrects.md
 
@@ -5311,7 +5311,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-host-process-test-pre-exec-alloc.md
 
@@ -5327,7 +5327,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-launcher-recent-footer-missing-live-value.md
 
@@ -5342,7 +5342,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-launcher-reset-choices-missing-busy-guard.md
 
@@ -5396,7 +5396,7 @@
   require extreme complexity, that would be a reason to decide otherwise."
 - Completion criteria: Use the same reader for resume and load replies as for new conversations. About 30 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
 
 ## trailing-model-enter-empty-leaves-stale-row-error.md
 
@@ -5426,7 +5426,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-prompt-contract-manifest-overdeclare.md
 
@@ -5576,7 +5576,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-spec-for-check16-bare-basename-false-positive.md
 
@@ -5612,7 +5612,7 @@
   2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
   that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-stopped-host-auto-start-after-release-await.md
 
@@ -5628,7 +5628,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-supervisor-transcript-push-pins-past-overbudget.md
 
@@ -5647,7 +5647,7 @@
   another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
   December 21 decision for those two. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-templates-close-macos-add-menu-focus.md
 
@@ -5663,7 +5663,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-transcript-links-left-stale-dismissed-bounds.md
 
@@ -5681,7 +5681,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-tunnel-consent-refusal-missing-aria-value.md
 
@@ -5745,7 +5745,7 @@
 - Completion criteria: Let the held plan do it: its closed-run note counts these too. Alternative without the plan: send
   maybe-sent take-backs through the closed run's existing drop path. About 45 lines, tests included. The rule states the
   behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-history-survives-restart.md`
 
 ## trailing-resent-typed-prompt-upgraded-to-command.md
 
@@ -5764,7 +5764,7 @@
   another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
   December 21 decision for those two. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-status-line-hints-highlighted-row-when-none.md
 
@@ -5803,7 +5803,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-direct-agent-pre-veil-inert-clicks.md
 
@@ -5819,7 +5819,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `discard`. This
   is the one that the council would leave alone.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-direct-agent-async-text-paste-closed.md
 
@@ -5873,7 +5873,7 @@
   today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
   For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-r-ejqpf-pick-vs-choose.md
 
@@ -6077,7 +6077,7 @@
   that means `fix code`.
 - Completion criteria: Change the reason to say only that the server's reply had no usable file path, and update the
   test. About 5 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/files-arrive-whole.md`
 
 ## trailing-tunnel-list-offline-note-contradicts-r-psnsb.md
 
@@ -6188,7 +6188,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-host-settings-connection-sidebar-omits-unsaved-dot.md
 
@@ -6249,7 +6249,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-spec-for-since-bookkeeping-suppresses-escalation.md
 
@@ -6367,7 +6367,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-todo-picker-read-efforts-unfenced-status.md
 
@@ -6467,7 +6467,7 @@
   model's answer lists the settings. One change with trailing-config-update-clears-deferred-effort-unknown.md. About 35
   lines, tests included. The rule states the behavior. Fix these together. (With
   `trailing-config-update-clears-deferred-effort-unknown.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
 
 ## trailing-acp-drift-outer-timeout-preempts-inner.md
 
@@ -6524,7 +6524,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-cleanup-temporary-failure-drops-safe-refusal.md
 
@@ -6560,7 +6560,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-close-guard-missing-observer.md
 
@@ -6578,7 +6578,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-overbudget-osc8-edit-keeps-link-equal.md
 
@@ -6596,7 +6596,7 @@
   another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
   December 21 decision for those two. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-tailscale-status-failure-drops-timeout-cause.md
 
@@ -6611,7 +6611,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-tensorlake-unanswered-reason-dropped-prespawn.md
 
@@ -6625,7 +6625,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-recovery-card-omits-suspend-button.md
 
@@ -6660,7 +6660,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-owned-elsewhere-suspending-spurious-resume.md
 
@@ -6676,7 +6676,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-host-collision-omits-unaliased-environments.md
 
@@ -6694,7 +6694,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-menu-header-clamp-splits-escape.md
 
@@ -6709,7 +6709,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-bulk-env-reword-moves-gone-target-to-others.md
 
@@ -6727,7 +6727,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-marked-bar-env-buttons-disabled-drops-focus.md
 
@@ -6750,7 +6750,7 @@
   `fix code`.
 - Completion criteria: Draw the bar's button as busy rather than disabled while its own check runs, keeping disabled for
   other reasons. Add a test that draws a frame during the check. About 45 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/bulk-actions-cover-what-you-see.md`
 
 ## trailing-bulk-env-skipped-rows-raw-host-name.md
 
@@ -6766,7 +6766,7 @@
   makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
   that means `fix code`.
 - Completion criteria: Use the shared host naming for skipped rows as well, with a test. About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/bulk-actions-cover-what-you-see.md`
 
 ## trailing-seen-dot-hardcodes-busy-on-delete-failure.md
 
@@ -6890,7 +6890,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-voice-host-text-drops-bidi-isolation.md
 
@@ -6970,7 +6970,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-settings-voice-stacks-stale-refusal.md
 
@@ -6985,7 +6985,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-settings-voice-rebind-arms-without-focus.md
 
@@ -7000,7 +7000,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-acp-contentless-permission-omits-tool-start-time.md
 
@@ -7018,7 +7018,7 @@
   another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
   December 21 decision for those two. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-acp-catchup-superseded-turn-omits-finish-time.md
 
@@ -7035,7 +7035,7 @@
   another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
   December 21 decision for those two. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-acp-bare-mode-reply-omits-warning.md
 
@@ -7057,7 +7057,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Show the existing "didn't confirm which mode is active" warning in this case too. About 20 lines,
   tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
 
 ## trailing-acp-confirmed-withdrawn-bypass-skips-yolo.md
 
@@ -7077,7 +7077,7 @@
   another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
   December 21 decision for those two. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-acp-drift-test-requires-deprecated-modes.md
 
@@ -7149,7 +7149,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-recipe-delete-local-timestamps-api-key.md
 
@@ -7165,7 +7165,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-tensorlake-cleanup-rebuild-drops-storage-error.md
 
@@ -7182,7 +7182,7 @@
   which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
   versus extreme complexity tradeoff."
 - Completion criteria: Log the error in both places before returning the general message. About 6 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/replaced-key-keeps-sandboxes.md`
 
 ## trailing-stale-unavailable-place-promises-renewal.md
 
@@ -7205,7 +7205,7 @@
 - Completion criteria: In the helm, drop the 'next launch' half when the place is unavailable. In the app, show the
   unavailable reason in the row beside the old-image or failure text. Update the test that pins the old line. About 60
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
 
 ## trailing-shared-prepare-poisons-larger-disk-waiters.md
 
@@ -7220,7 +7220,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-proto-direct-agent-manifest-omits-r-mc1dx.md
 
@@ -7255,7 +7255,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-prompt-parts-misses-crlf-after-instruction.md
 
@@ -7285,7 +7285,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-transcript-links-folded-at-not-cleared.md
 
@@ -7303,7 +7303,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-inline-markdown-unclosed-link-whitespace-break.md
 
@@ -7358,7 +7358,7 @@
   part. For this finding that means `fix code`.
 - Completion criteria: Pass OnlyMissing instead of Always, with a test for a build finishing in between. About 40 lines,
   tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/replaced-key-keeps-sandboxes.md`
 
 ## trailing-hidden-launcher-retains-recipe-build-pulse.md
 
@@ -7391,7 +7391,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-window-geometry-zoom-regression-downgraded.md
 
@@ -7439,7 +7439,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-snapshot-build-button-disables-in-flight.md
 
@@ -7454,7 +7454,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-gui-hand-writes-build-snapshot-json.md
 
@@ -7506,7 +7506,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-output-gap-does-not-end-sending.md
 
@@ -7522,7 +7522,7 @@
   another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
   December 21 decision for those two. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-restart-with-wakes-host-shown-connected.md
 
@@ -7559,7 +7559,7 @@
   that means `fix code`.
 - Completion criteria: For an existing host, state its fixed disk size and name what works: rebuild a smaller snapshot,
   or remove the host and add it again. Optionally refuse earlier, at the probe. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/replaced-key-keeps-sandboxes.md`
 
 ## trailing-recipe-label-truncates-sandbox-size.md
 
@@ -7655,7 +7655,7 @@
 - Completion criteria: Withhold Allow on every permission request carried over from a saved format older than the fix,
   with the existing "may be outdated" warning; the agent can ask again. It fits in PR 6 of
   chat-answers-match-the-screen. Cost: honest waiting requests lose Allow once too. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
 
 ## trailing-stop-guard-passes-failed-direct-launch.md
 
@@ -7677,7 +7677,7 @@
   money. The size is a rough guess. For this finding that means `fix code`.
 - Completion criteria: In the guarded Stop, also refuse when a direct agent has no connection and is not known to have
   no host. Add a test. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/deletes-finish-or-say-why.md`
 
 ## trailing-enter-sends-fragment-when-default-withdrawn.md
 
@@ -7733,7 +7733,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-sideways-swipe-test-cannot-scroll.md
 
@@ -7771,7 +7771,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-records-retries-outlast-a-minute.md
 
@@ -7792,7 +7792,7 @@
   2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
   that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-raw-input-approval-spec-conflict.md
 
@@ -7852,7 +7852,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-retired-run-single-change-test-gap.md
 
@@ -7869,7 +7869,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-lost-refusals-count-toward-queue-limit.md
 
@@ -7886,7 +7886,7 @@
   another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
   December 21 decision for those two. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-mapped-loopback-link-opens-mac-server.md
 
@@ -7907,7 +7907,7 @@
   narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
   harmless twice in November. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-linux-remote-loopback-link-unwarned.md
 
@@ -7953,7 +7953,7 @@
 - Completion criteria: Either show a status such as 'Status unknown, may still be running' for a lasting unknown, or add
   that state to the ones Delete always asks about. The first also helps people with confirmations on, but needs care not
   to flash after an ordinary supervisor restart. About 70 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/bulk-actions-cover-what-you-see.md`
 
 ## trailing-launcher-search-farhelm-picks-antigravity.md
 
@@ -7988,7 +7988,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## trailing-restart-resends-custom-operands.md
 
@@ -8070,7 +8070,7 @@
   that means `fix code`.
 - Completion criteria: Say the folder may have moved only when a destination was journaled; otherwise say it was left in
   place. Add a test where the trash folder cannot be created. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/deletes-finish-or-say-why.md`
 
 ## mac-older-mtime-disowns-checkout.md
 
@@ -8090,7 +8090,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## environment-delete-false-trash-failure.md
 
@@ -8110,7 +8110,7 @@
   that means `fix code`.
 - Completion criteria: Take the same marker before the delete is committed and release it once the removal is queued.
   About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/deletes-finish-or-say-why.md`
 
 ## unmounted-root-forgets-spare-location.md
 
@@ -8131,7 +8131,7 @@
   narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
   harmless twice in November. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## undeletable-spare-blocks-preparation.md
 
@@ -8171,7 +8171,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## supervisor-stop-discards-ready-spare.md
 
@@ -8187,7 +8187,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## spare-record-limit-test-uses-invalid-json.md
 
@@ -8383,7 +8383,7 @@
   another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
   December 21 decision for those two. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## mac-hook-prints-error-during-uninstall.md
 
@@ -8479,7 +8479,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## full-trace-storage-fails-log-checking-tests.md
 
@@ -8495,7 +8495,7 @@
   2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
   that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## launch-test-helpers-leave-trace-slots.md
 
@@ -8797,7 +8797,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## upload-slot-test-never-fills-connection.md
 
@@ -8834,7 +8834,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## upload-abort-log-untested.md
 
@@ -8912,7 +8912,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## delete-upload-wait-untested.md
 
@@ -8930,7 +8930,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## codex-compact-assertion-runs-early.md
 
@@ -8947,7 +8947,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## download-abort-untested.md
 
@@ -9075,7 +9075,7 @@
   2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
   that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## drift-stops-agent-mid-turn.md
 
@@ -9225,7 +9225,7 @@
   2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
   that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## ordered-wait-test-in-order-only.md
 
@@ -9241,7 +9241,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## mouse-mode-forwarding-untested.md
 
@@ -9324,7 +9324,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## delete-unreadable-host-record-untested.md
 
@@ -9362,7 +9362,7 @@
   that means `fix spec+code`. Rules to change: R-06A3M.
 - Completion criteria: Give tabs with an unreadable record their own message that says the record is damaged and names
   it, and correct the sentence in R-06A3M. About 40 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/tab-closes-ask-and-report.md`
 
 ## tab-input-duplicate-delivery-test-gap.md
 
@@ -9592,7 +9592,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## reboot-retry-identity-unchecked.md
 
@@ -9815,7 +9815,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## backslash-path-matches-any-page.md
 
@@ -9830,7 +9830,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## site-name-joined-to-next-row-words.md
 
@@ -9847,7 +9847,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## joined-rows-silence-mismatch-warning.md
 
@@ -9864,7 +9864,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## hyphen-after-site-name-hides-it.md
 
@@ -9880,7 +9880,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## cjk-text-touching-site-name-misjudged.md
 
@@ -9898,7 +9898,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## all-lookalike-site-name-not-in-accepted-misses.md
 
@@ -9915,7 +9915,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## control-character-hides-site-name.md
 
@@ -9933,7 +9933,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## hangul-filler-hides-site-name.md
 
@@ -9952,7 +9952,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## email-with-question-mark-warns-as-login.md
 
@@ -9968,7 +9968,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## colon-after-site-name-warns.md
 
@@ -9986,7 +9986,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## apostrophe-after-site-name-warns.md
 
@@ -10003,7 +10003,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## code-names-count-as-sites.md
 
@@ -10021,7 +10021,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## cleared-scrollback-moves-selection.md
 
@@ -10086,7 +10086,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## cjk-text-after-url-warns.md
 
@@ -10104,7 +10104,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## zero-width-letter-hides-site-name.md
 
@@ -10122,7 +10122,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## long-wrapped-address-opens-cut-short.md
 
@@ -10232,7 +10232,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## bold-markdown-address-keeps-asterisk.md
 
@@ -10271,7 +10271,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## selection-slides-during-scrollback-resend.md
 
@@ -10291,7 +10291,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## mac-ctrl-option-enter-not-sent.md
 
@@ -10399,7 +10399,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## approval-card-draws-every-prompt-line.md
 
@@ -10419,7 +10419,7 @@
   another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
   December 21 decision for those two. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## agent-host-remove-card-words-differ.md
 
@@ -10438,7 +10438,7 @@
   lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
   `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
   maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/approval-cards-tell-everything.md`
 
 ## stale-tunnel-busy-line-hides-refusal.md
 
@@ -10457,7 +10457,7 @@
 - Completion criteria: Clear the line when the tunnel warning closes or when an answer for that request starts. Showing
   the helm's refusal ahead of the card's own line is even smaller, but leaves the false line after Cancel. About 40
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/approval-cards-tell-everything.md`
 
 ## approval-cards-cover-tabs-of-unlisted-session.md
 
@@ -10473,7 +10473,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## approval-refusal-reason-below-fold.md
 
@@ -10497,7 +10497,7 @@
 - Completion criteria: Pin the refusal next to the answer buttons, or scroll the card's body to it when it first
   appears. Pinning moves the buttons, which the queued plan `card-presses-hit-their-target.md` then pauses for a moment.
   About 50 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/approval-cards-tell-everything.md`
 
 ## agent-restart-card-omits-fresh-start.md
 
@@ -10521,7 +10521,7 @@
 - Completion criteria: On a Restart card for a session that can fall back this way, add the start command, labelled as
   what runs if no saved conversation is found. The smaller shape is one sentence saying so without the command. About 80
   lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/approval-cards-tell-everything.md`
 
 ## review-host-double-click-advises-denying.md
 
@@ -10675,7 +10675,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## menu-help-never-reaches-screen-readers.md
 
@@ -10873,7 +10873,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## permission-warning-ending-moves-focus.md
 
@@ -11040,7 +11040,7 @@
   For this finding that means `fix code`.
 - Completion criteria: When the agent ends, cancel running calls whether or not a turn is open, with one test. About 20
   lines, tests included. The same fix covers both. (With `tool-between-turns-stays-running-after-exit.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
 
 ## prompt-mid-code-block-breaks-rendering.md
 
@@ -11057,7 +11057,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## double-backtick-code-loses-backticks.md
 
@@ -11240,7 +11240,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## host-retry-can-send-deletion.md
 
@@ -11602,7 +11602,7 @@
   do not launch and show the existing message that the checkout folder changed. About 45 lines, tests included. Size
   gate: if the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue
   removal or the changelog fragment), execution blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
 
 ## failed-checkout-preview-says-wait.md
 
@@ -11622,7 +11622,7 @@
   that means `fix code`.
 - Completion criteria: Give the failed state its own refusal that says to choose the repository again, or add a Retry
   that uses the existing retry counter. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
 
 ## dropped-checkout-launch-gives-no-reason.md
 
@@ -11641,7 +11641,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Return a short refusal sentence for a failed or overtaken preview in every case and show it where
   launch refusals appear. About 55 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
 
 ## second-launch-press-contradicts-answered-launch.md
 
@@ -11661,7 +11661,7 @@
   that means `fix code`.
 - Completion criteria: Ignore a second press while a launch is waiting for its preview and show Launch as busy, or let
   the newer press take over the waiting launch. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
 
 ## container-build-status-checks-forever.md
 
@@ -11698,7 +11698,7 @@
   once the connection changes. About 50 lines, tests included. Size gate: if the diff goes over about 100 lines (code,
   tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and
   brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/folders-stay-with-their-machine.md`
 
 ## restart-with-omits-changed-marks.md
 
@@ -11771,7 +11771,7 @@
   see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
 - Completion criteria: Either restore the folder the form had before the new environment was chosen, or treat the folder
   as untouched and load the host's usual default again. Update the test that pins home. About 90 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/folders-stay-with-their-machine.md`
 
 ## new-folder-field-shows-hidden-characters-raw.md
 
@@ -11792,7 +11792,7 @@
   For this finding that means `fix code`.
 - Completion criteria: Show New's folder, and Replace with's name, with the same revealed view Clone uses while the text
   is still the prefilled one. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/folders-stay-with-their-machine.md`
 
 ## model-typing-joins-harness-default-label.md
 
@@ -11841,7 +11841,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## first-connection-after-wake-called-different-machine.md
 
@@ -11859,7 +11859,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## busy-wake-minute-limit-untested.md
 
@@ -11894,7 +11894,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## launch-without-setup-does-nothing-silently.md
 
@@ -11989,7 +11989,7 @@
   lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
   `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
   maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/folders-stay-with-their-machine.md`
 
 ## template-pick-swallowed-during-yolo-save.md
 
@@ -12004,7 +12004,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## neon-search-agent-choice-untested.md
 
@@ -12227,7 +12227,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Either ignore a press while that tab's question is open, or let it close the question like other
   menus' buttons. Coordinate with the plan in progress. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tab-closes-ask-and-report.md`
 
 ## sidebar-help-covers-open-menu.md
 
@@ -12281,7 +12281,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## recovery-preference-moved-on-test-cannot-fail.md
 
@@ -12431,7 +12431,7 @@
   narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
   harmless twice in November. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## new-terminal-during-yolo-question-drops-replace.md
 
@@ -12453,7 +12453,7 @@
   busy message if a Replace still finds the session busy. About 70 lines, tests included. Size gate: if the diff goes
   over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog
   fragment), execution blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/tab-closes-ask-and-report.md`
 
 ## drag-under-question-drops-confirmed-action.md
 
@@ -12478,7 +12478,7 @@
   place but changes the behavior accepted on 2026-11-21; or show 'not started, another operation was in progress. Try
   again.' on the row (and in Rename) whenever a confirmed action finds the session busy. The second also covers routes
   nobody has found yet. About 80 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/bulk-actions-cover-what-you-see.md`
 
 ## new-group-dead-end-when-session-gone.md
 
@@ -12545,7 +12545,7 @@
   For this finding that means `fix code`.
 - Completion criteria: Show a row for every marked session, while still deleting the shared sandbox or container once.
   About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/bulk-actions-cover-what-you-see.md`
 
 ## marked-group-move-leaves-hidden-rows-behind.md
 
@@ -12570,7 +12570,7 @@
 - Completion criteria: At a queued row's turn, skip it only when the listing shows it already in the target group or
   retired; when the listing simply does not hold it, send the move with its original key. Add a test that hides a queued
   row. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/bulk-actions-cover-what-you-see.md`
 
 ## shared-environment-delete-refusal-on-one-row.md
 
@@ -12592,7 +12592,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Put the refusal on every marked session that shared the target. Alternatively keep their marks,
   which would need R-Q4DVY to change. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/bulk-actions-cover-what-you-see.md`
 
 ## opening-hosts-cancels-marked-suspend-silently.md
 
@@ -12617,7 +12617,7 @@
   existing 'not started' line on the rows that were being checked. The alternative is to carry on with a Suspend that
   needs no question; that would go against the rule that hidden marks are never acted on. About 45 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/bulk-actions-cover-what-you-see.md`
 
 ## required-update-consequence-not-accessible.md
 
@@ -12675,7 +12675,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## cut-session-list-wording-differs-from-spec.md
 
@@ -12754,7 +12754,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## manual-unread-erased-by-app-restart.md
 
@@ -12816,7 +12816,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## held-escape-after-drag-clears-marks.md
 
@@ -12852,7 +12852,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## drag-outline-stale-when-list-shifts.md
 
@@ -12869,7 +12869,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## sweep-header-growth-changes-marked-range.md
 
@@ -12888,7 +12888,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Also recheck the pointer's row when the header's height changes, or keep the header's height
   fixed. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/bulk-actions-cover-what-you-see.md`
 
 ## switcher-search-misses-home-abbreviation.md
 
@@ -13236,7 +13236,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## notifications-panel-not-keyboard-scrollable.md
 
@@ -13450,7 +13450,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## restart-with-keeps-recovery-card.md
 
@@ -13468,7 +13468,7 @@
   For this finding that means `fix code`.
 - Completion criteria: Call the same dismissal from the launcher when a Restart with succeeds, with a test. About 40
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
 
 ## unavailable-card-claims-session-running.md
 
@@ -13508,7 +13508,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## deletion-failed-card-names-missing-retry.md
 
@@ -13789,7 +13789,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## refused-page-save-steals-page-and-focus.md
 
@@ -13895,7 +13895,7 @@
   narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
   harmless twice in November. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## credential-delete-says-saving.md
 
@@ -13931,7 +13931,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## undelivered-credential-wording-drift.md
 
@@ -14020,7 +14020,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## recipe-line-hides-running-preparation.md
 
@@ -14110,7 +14110,7 @@
 - Completion criteria: Small shape: have the message say to press Refresh, and correct the helm's comment (about 15
   lines). Larger shape: tell Settings when a cleanup ends so that it reads again (about 120). About 15 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/sandbox-setup-recovers.md`
 
 ## key-conflict-message-outlives-conflict.md
 
@@ -14167,7 +14167,7 @@
   that a refresh does not move focus to another item's button. About 60 lines, tests included. Size gate: if the diff
   goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog
   fragment), execution blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/sandbox-setup-recovers.md`
 
 ## unreadable-ssh-key-test-missing-case.md
 
@@ -14478,7 +14478,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## second-shortcut-press-test-cannot-fail.md
 
@@ -14513,7 +14513,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Count applied template batches in every launcher mode and ignore a Launch press whose frame had
   not shown the current count. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
 
 ## rename-of-deleted-template-reports-failure.md
 
@@ -14528,7 +14528,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## template-editor-saves-invalid-repository.md
 
@@ -14587,7 +14587,7 @@
 - Completion criteria: Refuse saving while the recipe is empty, with the words the other save path uses. About 25 lines,
   tests included. One check before saving covers all four. (With `template-editor-saves-folder-with-new-environment.md`,
   `template-editor-saves-invalid-repository.md`, `template-editor-saves-model-grok-build-refuses.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/folders-stay-with-their-machine.md`
 
 ## template-editor-saves-folder-with-new-environment.md
 
@@ -14607,7 +14607,7 @@
   folder when a new environment is chosen, as New session does. About 40 lines, tests included. One check before saving
   covers all four. (With `template-editor-saves-invalid-repository.md`, `template-editor-saves-missing-recipe.md`,
   `template-editor-saves-model-grok-build-refuses.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/folders-stay-with-their-machine.md`
 
 ## wrapper-refusal-test-matches-field-label.md
 
@@ -14664,7 +14664,7 @@
   see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
 - Completion criteria: Offer the unnumbered name for a clone's default name too, with a test. About 25 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/folders-stay-with-their-machine.md`
 
 ## interrupted-template-rename-cannot-resume.md
 
@@ -14706,7 +14706,7 @@
   see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
 - Completion criteria: Keep a separate signal for the escalation notice, and let the template editor tick Permissions
   only after the user's own choice. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/folders-stay-with-their-machine.md`
 
 ## incomplete-marked-template-help-promises-launch.md
 
@@ -14783,7 +14783,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Treat an ended program as unable to take input: refuse the file when it is offered, and show the
   saved path when the program ended during the upload. About 70 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/files-arrive-whole.md`
 
 ## scrollbar-stuck-after-tab-switch.md
 
@@ -14928,7 +14928,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## attachment-failure-strip-unbounded.md
 
@@ -14948,7 +14948,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Cap the height and make it scroll like the chat view's, or show a few lines and a count, or add a
   dismiss button. About 70 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/files-arrive-whole.md`
 
 ## changed-path-click-test-draws-first.md
 
@@ -14985,7 +14985,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Ignore plain clicks inside the strip while still letting drags through. Do it with
   top-message-click-acts-underneath.md. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/files-arrive-whole.md`
 
 ## top-message-click-acts-underneath.md
 
@@ -15021,7 +15021,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## non-utf-file-name-altered-on-upload.md
 
@@ -15041,7 +15041,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Refuse the file with a line in the upload messages, as a folder is refused, plus a test. About 25
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/files-arrive-whole.md`
 
 ## tunnel-open-holds-command-lane.md
 
@@ -15101,7 +15101,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Use the refusal that keeps earlier failures, as the chat view does, plus a test. About 30 lines,
   tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/files-arrive-whole.md`
 
 ## upload-path-typed-into-open-question.md
 
@@ -15124,7 +15124,7 @@
 - Completion criteria: While the agent waits on a question, show the uploaded path instead of typing it, as dictation
   does. The catch: some questions accept free text, where the path would have been welcome. About 60 lines, tests
   included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/files-arrive-whole.md`
 
 ## text-size-step-garbles-kept-screen.md
 
@@ -15170,7 +15170,7 @@
   and test it with the all-tabs button as anchor and centered. About 50 lines, tests included. Size gate: if the diff
   goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog
   fragment), execution blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/tab-closes-ask-and-report.md`
 
 ## stop-and-tab-replies-beat-list.md
 
@@ -15215,7 +15215,7 @@
 - Completion criteria: When a close is refused and its tab is no longer listed, show the reason somewhere that outlives
   the tab: either a window notice or the session's own failure line. Leave out the harmless answer that the tab was
   already gone. About 90 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tab-closes-ask-and-report.md`
 
 ## tab-close-error-never-wraps.md
 
@@ -15237,7 +15237,7 @@
 - Completion criteria: Draw the line as one wrapping sentence, as the session's own failure line is. The same change
   exposes it to screen readers (tab-close-error-hidden-from-screen-reader.md), so do both together. About 30 lines,
   tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tab-closes-ask-and-report.md`
 
 ## tab-close-error-hidden-from-screen-reader.md
 
@@ -15259,7 +15259,7 @@
   test on the accessible text. About 45 lines, tests included. Size gate: if the diff goes over about 100 lines (code,
   tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and
   brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/tab-closes-ask-and-report.md`
 
 ## copy-key-suppresses-drag-notice.md
 
@@ -15297,7 +15297,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## confined-agent-template-edit-untested.md
 
@@ -15402,7 +15402,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## agent-template-listing-shortcuts-untested.md
 
@@ -15500,7 +15500,7 @@
   test compares against. Execute the two together. About 25 lines, tests included. Size gate: if the diff goes over
   about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog
   fragment), execution blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/approval-cards-tell-everything.md`
 
 ## upload-short-frames-overflow-receive-queue.md
 
@@ -15653,7 +15653,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## upload-starves-session-attach-on-slow-uplink.md
 
@@ -15861,7 +15861,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## import-column-order-untested.md
 
@@ -15967,7 +15967,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## recipe-accepts-farhelm-software-image-base.md
 
@@ -15989,7 +15989,7 @@
   part. For this finding that means `fix spec+code`. Rules to change: R-APDPJ.
 - Completion criteria: Refuse any base carrying Farhelm's artifact label and say so in R-APDPJ. Alternative: define the
   term as prepared images only. About 20 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
 
 ## user-container-listed-as-farhelm-leftover.md
 
@@ -16011,7 +16011,7 @@
   narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
   harmless twice in November. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## container-recipe-ready-after-edit.md
 
@@ -16034,7 +16034,7 @@
 - Completion criteria: Compare each host image's recorded base and packages with the recipe, send that as a typed fact,
   and show 'changed since this image was built; rebuild to apply' on the host line and in the launcher. Alternative:
   state in the spec that containers give no warning. About 110 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
 
 ## unreachable-host-hides-all-leftover-containers.md
 
@@ -16054,7 +16054,7 @@
   `fix code`.
 - Completion criteria: Name the failing host in the error. Alternative (about 100+ lines, reverses the ruling): return
   results per host. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
 
 ## leftover-container-listed-twice.md
 
@@ -16070,7 +16070,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## container-second-create-test-cannot-fail.md
 
@@ -16108,7 +16108,7 @@
 - Completion criteria: Report which hosts were not asked and show that instead of 'None found'. Alternatives: reread
   when the checks finish, or ask hosts that have a stored record without waiting for a check. About 70 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
 
 ## untouched-destination-save-reverts-pending-change.md
 
@@ -16249,7 +16249,7 @@
 - Completion criteria: On a Mac, set the quarantine attribute on the staged file before publishing it, and reverse the
   sentence in R-4NRBB that says Farhelm deliberately doesn't. About 40 lines, tests included. The rule states the
   behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/files-arrive-whole.md`
 
 ## host-list-contract-test-omits-phases.md
 
@@ -16266,7 +16266,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## ssh-sign-in-collections-round-trip-untested.md
 
@@ -16336,7 +16336,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## restart-reply-clears-new-blocked-report.md
 
@@ -16356,7 +16356,7 @@
   narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
   harmless twice in November. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## container-auto-start-spent-on-busy-host.md
 
@@ -16377,7 +16377,7 @@
   part. For this finding that means `fix code`.
 - Completion criteria: On a busy refusal, clear the used mark so that the next check tries again. About 55 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
 
 ## container-second-stop-not-auto-started.md
 
@@ -16393,7 +16393,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## no-further-dial-tests-look-too-early.md
 
@@ -16518,7 +16518,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Smallest: mark the step that needs the files as running with a message such as 'Downloading
   Farhelm'. Alternative: a separate download step in the plan. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-updates-land-safely.md`
 
 ## last-host-checks-precede-release-download.md
 
@@ -16540,7 +16540,7 @@
 - Completion criteria: Download the files before the final sign-in and checks. The same change fixes
   release-download-outlasts-ssh-sign-in.md. About 60 lines, tests included. Doing the download first covers both. (With
   `release-download-outlasts-ssh-sign-in.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/host-updates-land-safely.md`
 
 ## unreadable-cached-binary-test-never-reads.md
 
@@ -16676,7 +16676,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## host-owner-name-forges-log-lines.md
 
@@ -16693,7 +16693,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## uninstall-leaves-host-tunnels-listening.md
 
@@ -16739,7 +16739,7 @@
 - Completion criteria: Download the files before the sign-in and the final checks; this also fixes
   last-host-checks-precede-release-download.md. Alternative: sign in again after the download. About 60 lines, tests
   included. Doing the download first covers both. (With `last-host-checks-precede-release-download.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/host-updates-land-safely.md`
 
 ## uninstall-accepts-unresolvable-unit-path.md
 
@@ -16755,7 +16755,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## helm-errors-quoted-as-host-stderr.md
 
@@ -16775,7 +16775,7 @@
   that means `fix code`.
 - Completion criteria: Give Farhelm's own failures a separate form without the quoted host part, and move these call
   sites to it. identity-refusal-shown-as-host-error.md is one case of this. About 80 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-updates-land-safely.md`
 
 ## linux-setup-skips-host-recheck.md
 
@@ -16817,7 +16817,7 @@
   that means `fix code`.
 - Completion criteria: Return it as an ordinary refusal with one full sentence, both when planning and when confirming.
   About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-updates-land-safely.md`
 
 ## add-host-takeover-test-omits-request.md
 
@@ -16926,7 +16926,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## unit-guard-failure-cleanup-untested.md
 
@@ -16980,7 +16980,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## step-progress-test-ignores-feed.md
 
@@ -17118,7 +17118,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## keyed-retry-rule-promises-too-much.md
 
@@ -17268,7 +17268,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## aliased-host-add-refused-for-destination.md
 
@@ -17304,7 +17304,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## record-before-delete-tests-miss-order.md
 
@@ -17346,7 +17346,7 @@
   on a bad key or a missing sandbox. One shared helper could serve the resume and snapshot waits too. About 50 lines,
   tests included. Use one shared helper that tolerates a failed poll. (With
   `one-failed-poll-discards-snapshot-build.md`, `one-failed-poll-reports-resume-failed.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/replaced-key-keeps-sandboxes.md`
 
 ## failed-sandbox-launch-names-deleted-host.md
 
@@ -17365,7 +17365,7 @@
   that means `fix code`.
 - Completion criteria: Choose the advice by whether the sandbox belongs to a session, in every arm of the wait. About 30
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/replaced-key-keeps-sandboxes.md`
 
 ## leftover-cleanup-error-names-missing-host.md
 
@@ -17382,7 +17382,7 @@
   that means `fix code`.
 - Completion criteria: Let the caller supply the advice, or make the shared wait return a neutral error that each caller
   completes. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/replaced-key-keeps-sandboxes.md`
 
 ## held-resume-dial-test-cannot-fail.md
 
@@ -17398,7 +17398,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## one-failed-poll-reports-resume-failed.md
 
@@ -17420,7 +17420,7 @@
 - Completion criteria: Keep polling through temporary errors until the deadline, with the same helper as the sandbox
   start wait. About 40 lines, tests included. Use one shared helper that tolerates a failed poll. (With
   `one-failed-poll-aborts-sandbox-start.md`, `one-failed-poll-discards-snapshot-build.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/replaced-key-keeps-sandboxes.md`
 
 ## recipe-delete-create-wait-test-cannot-fail.md
 
@@ -17458,7 +17458,7 @@
   that means `fix code`.
 - Completion criteria: Let each error carry its own next step, add the general advice only when there is none, and tell
   the user to delete the host when its sandbox is gone. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/replaced-key-keeps-sandboxes.md`
 
 ## setup-rerun-confirmation-contradicts-itself.md
 
@@ -17478,7 +17478,7 @@
   For this finding that means `fix code`.
 - Completion criteria: Tell the step description that a sandbox is already recorded, so it says the existing one is
   used. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/sandbox-setup-recovers.md`
 
 ## sandbox-ssh-wait-stops-at-first-hang.md
 
@@ -17499,7 +17499,7 @@
   `fix code`.
 - Completion criteria: Treat a timed-out attempt like an unreachable one and keep trying until the minute is over. About
   35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/sandbox-setup-recovers.md`
 
 ## failed-setup-still-shows-setting-up.md
 
@@ -17521,7 +17521,7 @@
   that means `fix code`.
 - Completion criteria: When setup fails, keep the hold but replace its text with the one already used after a restart,
   which says that setup didn't finish. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/sandbox-setup-recovers.md`
 
 ## deleted-recipe-rollback-untested.md
 
@@ -17538,7 +17538,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## dropped-connection-reported-as-copied-farhelm.md
 
@@ -17558,7 +17558,7 @@
   that means `fix code`.
 - Completion criteria: Have the check print a distinct marker (or use a distinct exit status) when the state exists, and
   report every other failure as a check that could not be completed. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/sandbox-setup-recovers.md`
 
 ## failed-connection-read-bound-test-too-weak.md
 
@@ -17573,7 +17573,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## host-flush-deadline-wakeup-untested.md
 
@@ -17610,7 +17610,7 @@
   today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
   For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## memory-pressure-kill-can-end-all-sessions.md
 
@@ -17705,7 +17705,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## refused-termination-check-on-stopped-host.md
 
@@ -17724,7 +17724,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## agent-input-order-tests-use-one-letter.md
 
@@ -17819,7 +17819,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## stale-installer-lock-cleanup-untested.md
 
@@ -17917,7 +17917,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## version-lock-busy-retry-untested.md
 
@@ -18142,7 +18142,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Treat only real end-of-stream errors as a closed connection, keep the existing check for a
   missing program, and show the reader's own message for the rest. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/host-updates-land-safely.md`
 
 ## hello-helm-field-checks-untested.md
 
@@ -18318,7 +18318,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## recipe-package-dotted-name-as-pattern.md
 
@@ -18337,7 +18337,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## permission-wire-word-test-skips-two.md
 
@@ -18399,7 +18399,7 @@
   For this finding that means `fix spec+code`. Rules to change: R-HC4R4, R-CRWGR.
 - Completion criteria: Also require the answer when the edit carries a non-empty resume command, extend the refusal
   test, and say so in the rules. About 35 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/approval-cards-tell-everything.md`
 
 ## yolo-provenance-switch-back-untested.md
 
@@ -18444,7 +18444,7 @@
 - Completion criteria: Give session files a path-sized limit (captured paths already allow 4096 bytes) and name the
   length and ASCII rules in the refusal. A smaller shape changes only the message. The first also changes R-MT5QX, which
   gives 128 for the agent command line. About 50 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/restart-finds-the-conversation.md`
 
 ## placeholder-in-test-brackets-refused.md
 
@@ -18464,7 +18464,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## wrapper-words-count-toward-resume-limit.md
 
@@ -18484,7 +18484,7 @@
   extreme complexity, we should just fix them."
 - Completion criteria: Leave the wrapper words out of the count in all three places, since they have their own limit.
   Raising the limit to 256 plus 64 would be simpler still. About 45 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/restart-finds-the-conversation.md`
 
 ## grok-restart-permission-test-cannot-fail.md
 
@@ -18569,7 +18569,7 @@
   narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
   harmless twice in November. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## legacy-codex-hooks-table-not-recognized.md
 
@@ -18586,7 +18586,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## omp-offer-test-passes-on-version-gate.md
 
@@ -18626,7 +18626,7 @@
 - Completion criteria: Classify a failed process read as retryable, so the report is kept and tried again, in both
   handlers. Add a test. About 30 lines, tests included. Fix these together. (With
   `codex-report-dropped-on-transcript-read-error.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/restart-finds-the-conversation.md`
 
 ## narrow-claude-question-reads-idle.md
 
@@ -18708,7 +18708,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## upload-tests-miss-their-property.md
 
@@ -18749,7 +18749,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## download-refusal-shows-code-word.md
 
@@ -18768,7 +18768,7 @@
   that means `fix code`.
 - Completion criteria: Turn each status into a short sentence through an exhaustive match, reusing the existing 100 MB
   wording, with a unit test. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/files-arrive-whole.md`
 
 ## definite-upload-failure-reported-unknown.md
 
@@ -18791,7 +18791,7 @@
 - Completion criteria: Have the helm mark a failure as definitely not stored when no commit was sent or the supervisor
   says so, and have the app read that mark. A smaller shape covers only endings before the commit, which needs no change
   to the supervisor's messages. About 140 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/files-arrive-whole.md`
 
 ## checkout-retry-tests-miss-duplicate-record.md
 
@@ -18854,7 +18854,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## unknown-ownership-version-test-cannot-fail.md
 
@@ -18936,7 +18936,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## codex-report-dropped-on-transcript-read-error.md
 
@@ -18957,7 +18957,7 @@
 - Completion criteria: Treat errors the restart check already calls transient as retryable, with a limit so a
   permanently unreadable file does not retry forever. About 40 lines, tests included. Fix these together. (With
   `conversation-report-dropped-on-unreadable-process.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/restart-finds-the-conversation.md`
 
 ## restart-races-conversation-switch.md
 
@@ -19022,7 +19022,7 @@
   harmless twice in November. For this finding that means `fix code`.
 - Completion criteria: Read and pin the agent's process before ending the host on a failed create, then sweep from it,
   as Restart does. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-history-survives-restart.md`
 
 ## closed-run-carry-test-never-closes.md
 
@@ -19086,7 +19086,7 @@
   harmless twice in November. For this finding that means `fix code`.
 - Completion criteria: Pin the new agent's process before ending its host in the failed restart, and sweep from it, as
   the direct agent route does. One change can cover failed creates too. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/deletes-finish-or-say-why.md`
 
 ## missing-socket-file-judged-gone.md
 
@@ -19110,7 +19110,7 @@
   narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
   harmless twice in November. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## agent-protocol-version-not-checked.md
 
@@ -19128,7 +19128,7 @@
   December 21 decision for those two. For this finding that means `fix code`.
 - Completion criteria: Read the answered version and fail the start with a clear message when it is not 1. About 40
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
 
 ## permission-after-turn-hides-reported-action.md
 
@@ -19171,7 +19171,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## permission-choices-cut-or-left-out.md
 
@@ -19191,7 +19191,7 @@
 - Completion criteria: Cancel a request with more than 64 options or an over-long label, with a warning, as is done for
   an action that does not fit. Alternative: keep labels up to the larger limit the app accepts and cancel only beyond
   it. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
 
 ## tool-between-turns-stays-running-after-exit.md
 
@@ -19211,7 +19211,7 @@
 - Completion criteria: Report every running call as cancelled when the agent ends or the run fails, whether or not a
   turn is open. About 25 lines, tests included. The same fix covers both. (With
   `between-turns-call-runs-after-agent-end.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
 
 ## restart-adopts-different-conversation-silently.md
 
@@ -19230,7 +19230,7 @@
   December 21 decision for those two. For this finding that means `fix code`.
 - Completion criteria: Fail the Restart, as when the conversation cannot be continued, if the reply names another
   conversation. A reply that names none stays acceptable. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
 
 ## bytes-cut-marker-reports-whole-size.md
 
@@ -19312,7 +19312,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## shell-tab-upload-during-restart-says-no-session.md
 
@@ -19367,7 +19367,7 @@
   before, as shell tabs do. Add a test. About 40 lines, tests included. Size gate: if the diff goes over about 100 lines
   (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution
   blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/tab-closes-ask-and-report.md`
 
 ## missing-socket-rules-contradict.md
 
@@ -19464,7 +19464,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## grok-prerelease-version-refused.md
 
@@ -19479,7 +19479,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## grok-restart-refused-by-slow-shell.md
 
@@ -19503,7 +19503,7 @@
   waiting for end of output once the shell has exited successfully. Report a timeout as a timeout. The same change
   settles trailing-grok-restart-version-4k-rc-stdout-cap.md. About 70 lines, tests included. Both are about the same
   check through the login shell, so fix them together. (With `trailing-grok-restart-version-4k-rc-stdout-cap.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/restart-finds-the-conversation.md`
 
 ## spare-checkout-dirty-file-fails-launch.md
 
@@ -19700,7 +19700,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## slash-command-triggers-silent-hook-warning.md
 
@@ -19782,7 +19782,7 @@
   narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
   harmless twice in November. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## seal-test-misses-empty-metadata.md
 
@@ -19942,7 +19942,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## refused-archive-trust-test-reads-early.md
 
@@ -19979,7 +19979,7 @@
   narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
   harmless twice in November. For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## failed-delete-tells-upload-session-deleted.md
 
@@ -19998,7 +19998,7 @@
   that means `fix code`.
 - Completion criteria: Say "the session is being deleted", which is true whether or not the delete succeeds. About 12
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/deletes-finish-or-say-why.md`
 
 ## stopped-container-reported-maybe-running.md
 
@@ -20018,7 +20018,7 @@
   that means `fix code`.
 - Completion criteria: Either count a confirmed stop as success whatever the removal does, or keep reporting the failed
   removal with its own words ("stopped but could not be removed"). About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/deletes-finish-or-say-why.md`
 
 ## recycled-pid-test-uses-absent-pid.md
 
@@ -20058,7 +20058,7 @@
   the terminal route sends, before the new launch is claimed. Add a test with a direct agent. About 60 lines, tests
   included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`,
   the queue removal or the changelog fragment), execution blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/direct-history-survives-restart.md`
 
 ## wide-character-over-erased-half-vanishes.md
 
@@ -20100,7 +20100,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## restart-joins-old-line-to-new-output.md
 
@@ -20117,7 +20117,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## screen-text-tab-over-styled-blanks.md
 
@@ -20151,7 +20151,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## clipboard-write-naming-two-selections-lost.md
 
@@ -20213,7 +20213,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## malformed-snapshot-cases-refused-too-early.md
 
@@ -20230,7 +20230,7 @@
   picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
   and add one sentence so the link ones stop coming back". For this finding that means `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## snapshot-fuzz-omits-emoji-and-jamo-input.md
 
@@ -20286,7 +20286,7 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
 
 ## insert-mode-blanks-character-before-cursor.md
 
@@ -20348,4 +20348,4 @@
   "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
   `discard`.
 - Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
-- Execution: pending
+- Execution: planned in `plans/queue/drop-settled-findings.md`
