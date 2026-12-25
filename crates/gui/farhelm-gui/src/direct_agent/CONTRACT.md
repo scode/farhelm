@@ -145,7 +145,7 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_note_on_an_agent_that_e
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_note_naming_a_prompt_taken_back_beside_a_draft_keeps_the_surface,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_uncertain_send_before_clear_keeps_the_parked_surface,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_goes_when_its_session_shows_the_recovery_card,
-review
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_a_session_in_its_recovery_card_parks_nothing, review
 
 ### R-A70GF: A prompt is never resent
 

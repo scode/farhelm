@@ -324,14 +324,18 @@ fn text(row: &SessionRow) -> HostSentence {
 /// It is built on [`session::observe_current`], which cannot serve the pane by itself: its callback gets no window,
 /// which every focus move the pane makes needs, and it calls on every pushed change, where the pane wants only these
 /// transitions. So the pane observes this entity with its window, as it observes the terminal set that follows the
-/// session's tabs, and this entity notifies only when the open session, its shown recovery reason, the
+/// session's tabs, and this entity notifies when the open session, its shown recovery reason, the
 /// state of its row's host (reached, not reached, or no row at all), whether it is retired, or whether the fleet is
 /// empty changes. The two unreached states are told apart because a stale row shows the unavailable card and a missing
 /// one does not, so a row that goes from one to the other changes what the pane does with its terminals although
 /// neither is reachable. The fleet's emptiness is followed on its own, apart from the open session, because it can
 /// change with nothing open and the selection staying as it was: a failed or cut listing, which opens nothing, coming
 /// back complete and empty.
+///
+/// It also notifies while the pane's own map still parks a set for a session that is over, so the pane drops it.
 pub(super) struct Follow {
+    /// The pane this follows the store for.
+    pane: WeakEntity<SessionPane>,
     /// The open session, its card's reason if it shows, whether its row is stale (`None` with no row), and
     /// whether it is a retired containerized session, which never gets terminals (`super::retired`).
     last: Option<(String, Option<Reason>, Option<bool>, bool)>,
@@ -343,8 +347,9 @@ pub(super) struct Follow {
 
 impl Follow {
     /// The follower, which reads the current UI session's store and the restarted marks from the next update on.
-    pub(super) fn new(cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(pane: WeakEntity<SessionPane>, cx: &mut Context<Self>) -> Self {
         Follow {
+            pane,
             last: None,
             empty: false,
             _following: session::observe_current(cx, |follow: &mut Self, cx| follow.check(cx)),
@@ -353,7 +358,10 @@ impl Follow {
     }
 
     /// Drop the settled marks, then notify when the open session, its shown recovery reason, its host state,
-    /// retirement or the fleet's emptiness changes.
+    /// retirement or the fleet's emptiness changes, or while a set is parked for a session that is over.
+    ///
+    /// Reading the pane is safe here: GPUI calls observers, and the deferred first check, only once every update has
+    /// returned, so the pane is never being updated.
     fn check(&mut self, cx: &mut Context<Self>) {
         forget_settled(cx);
         let now = local_state::selected(cx).map(|key| {
@@ -365,7 +373,9 @@ impl Follow {
             (key, card, stale, retired)
         });
         let empty = empty_fleet(cx);
-        if now != self.last || empty != self.empty {
+        let pane = self.pane.upgrade();
+        let parks_in_vain = pane.is_some_and(|pane| pane.read(cx).parks_in_vain(cx));
+        if now != self.last || empty != self.empty || parks_in_vain {
             self.last = now;
             self.empty = empty;
             cx.notify();
