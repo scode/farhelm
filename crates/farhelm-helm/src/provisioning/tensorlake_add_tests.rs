@@ -2459,12 +2459,15 @@ async fn an_unrequested_name_collision_refuses_setup_and_delete_leaves_it_alone(
     let accepted = f.service.start_add(answered(probe_id)).await.unwrap();
     let failed = f.finish(accepted.host_id).await;
     assert_eq!(failed.status, RunStatus::Failed);
-    let message = failed.message.as_deref().unwrap();
-    assert!(
-        message.contains(&format!("A sandbox named {sandbox} already exists")),
-        "{message}"
+    // The whole text: no advice to run setup again, which would only find the
+    // same sandbox.
+    assert_eq!(
+        failed.message.as_deref().unwrap(),
+        format!(
+            "A sandbox named {sandbox} already exists, but Farhelm has no record of asking for it. \
+             Delete this host entry and add a new host. Deleting this entry leaves the existing sandbox untouched"
+        )
     );
-    assert!(message.contains("Delete this host entry"), "{message}");
     assert!(
         !backend_events.exists(),
         "refusal precedes preparation and delivery"
@@ -3691,16 +3694,105 @@ async fn a_rerun_on_a_disk_too_small_for_the_snapshot_says_what_works() {
         f.rerun(host).await;
         let view = f.finish(host).await;
         assert_eq!(view.status, RunStatus::Failed);
-        let message = view.message.unwrap();
-        assert!(
-            message.starts_with(
-                "This host's disk is 20 GB and can't change, but the recipe's snapshot needs 30 GB. \
-                 Rebuild the recipe's snapshot with a disk of at most 20 GB and run setup again, or \
-                 delete this host and add it again with a recipe disk of at least 30 GB"
-            ),
-            "{message}"
+        assert_eq!(
+            view.message.unwrap(),
+            "This host's disk is 20 GB and can't change, but the recipe's snapshot needs 30 GB. \
+             Rebuild the recipe's snapshot with a disk of at most 20 GB and run setup again, or \
+             delete this host and add it again with a recipe disk of at least 30 GB"
         );
         assert!(f.model().sandboxes.is_empty(), "nothing was created");
+    }
+}
+
+/// Spec: setup that fails for good on its sandbox says to delete the host, in
+/// the run's message and on the host's own line, and nothing about running
+/// setup again. That goes for a terminated sandbox and for an image that can't
+/// run Farhelm. A refused SSH key says to register it. A failure that names no
+/// step of its own, such as an outage, says to run setup again.
+///
+/// Why: setup used to add "run setup again" to every failure. After "Delete
+/// this host" that contradicts the advice, and running it again fails the same
+/// way every time.
+#[farhelm_testtrace::test]
+async fn setup_says_to_run_again_only_where_that_can_help() {
+    enum Fault {
+        Terminated,
+        Outage,
+        Backend(&'static str, &'static str),
+    }
+    let auth = crate::tensorlake::ssh::AUTH_REFUSED_MESSAGE;
+    let delete = |what: &str| {
+        format!(
+            "{}. Delete this host and add a new one",
+            what.trim_end_matches('.')
+        )
+    };
+    for (fault, expected, final_) in [
+        (
+            Fault::Terminated,
+            delete("Tensorlake terminated this sandbox: no reason given"),
+            true,
+        ),
+        (
+            Fault::Outage,
+            "Tensorlake answered HTTP 503: busy; run setup again to continue".into(),
+            false,
+        ),
+        (
+            Fault::Backend("prepare-sandbox", NO_SYSTEMD),
+            delete(NO_SYSTEMD),
+            true,
+        ),
+        (
+            Fault::Backend("check-supervisor-state", COPIED_STATE),
+            delete(COPIED_STATE),
+            true,
+        ),
+        (
+            Fault::Backend("prepare-sandbox", auth),
+            auth.to_string(),
+            true,
+        ),
+        (
+            Fault::Backend("prepare-sandbox", "Could not reach the sandbox"),
+            "Could not reach the sandbox; run setup again to continue".into(),
+            false,
+        ),
+    ] {
+        let f = fixture(false).await;
+        let host = f.legacy_host().await;
+        match fault {
+            Fault::Terminated => {
+                let mut model = f.model();
+                let id = model.sandboxes[0].id.clone();
+                model.terminate(&id).unwrap();
+                std::fs::write(
+                    f.root.path().join("api/state.json"),
+                    serde_json::to_vec(&model).unwrap(),
+                )
+                .unwrap();
+            }
+            Fault::Outage => std::fs::write(
+                f.root.path().join("api/config.json"),
+                r#"{"fail":{"get_sandbox":{"status":503,"message":"busy"}}}"#,
+            )
+            .unwrap(),
+            Fault::Backend(action, message) => f.backend_config(serde_json::json!({"default": {
+                "fail_action": action, "message": message, "fail_with_diagnosis": true,
+            }})),
+        }
+        f.rerun(host).await;
+        let view = f.finish(host).await;
+        assert_eq!(view.status, RunStatus::Failed);
+        assert_eq!(view.message.unwrap(), expected);
+        let Some(HostState::Unreachable { last_error, .. }) = f.harness.manager.state(host) else {
+            panic!("{expected}: {:?}", f.harness.manager.state(host));
+        };
+        if final_ {
+            assert_eq!(last_error, expected);
+        } else {
+            assert!(last_error.contains("Run setup again"), "{last_error}");
+        }
     }
 }
 
@@ -3786,13 +3878,24 @@ async fn rerun_does_not_build_while_a_sandbox_is_unsettled_or_recorded_gone() {
             assert!(!skip.contains("already exists"), "{skip}");
         } else {
             assert!(skip.contains("may still be starting"), "{skip}");
-            assert!(
-                view.message
-                    .as_deref()
-                    .unwrap()
-                    .contains("may still be starting")
-            );
         }
+        // Setup can't bring a deleted sandbox back, so running it again would
+        // fail the same way. While a create is unsettled it can still help,
+        // but only later.
+        assert_eq!(
+            view.message.unwrap(),
+            if recorded {
+                format!(
+                    "Tensorlake no longer has sandbox {} (it was terminated or deleted outside Farhelm). \
+                     Delete this host to remove it from the list",
+                    binding.sandbox
+                )
+            } else {
+                "A sandbox Farhelm asked Tensorlake for may still be starting. \
+                 Try running setup again or use Delete sandbox in a few minutes"
+                    .to_string()
+            }
+        );
         assert_eq!(view.steps[1].step, "create-sandbox");
         assert_eq!(view.steps[1].status, StepStatus::Failed);
         let after = std::fs::read_to_string(f.root.path().join("api/events.jsonl")).unwrap();

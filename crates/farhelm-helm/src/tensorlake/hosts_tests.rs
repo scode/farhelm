@@ -553,6 +553,9 @@ async fn a_failed_start_advises_by_who_is_running() {
     let collision = format!(
         "A sandbox named {START_SANDBOX} already exists, but Farhelm has no record of asking for it."
     );
+    let gone = format!(
+        "Tensorlake no longer has sandbox {START_SANDBOX} (it was terminated or deleted outside Farhelm)."
+    );
     for (status, recorded, failure, setup) in [
         (
             Some(SandboxStatus::Terminated),
@@ -577,6 +580,12 @@ async fn a_failed_start_advises_by_who_is_running() {
             false,
             "The sandbox disappeared before setup.",
             "Run setup again",
+        ),
+        (
+            None,
+            true,
+            gone.as_str(),
+            "Delete this host to remove it from the list",
         ),
     ] {
         for (starter, advice) in [
@@ -639,6 +648,17 @@ async fn a_start_outlives_a_failed_status_read() {
         rejected.to_string()
     );
     assert_eq!(api.reads(), 2);
+
+    // A sandbox deleted during the wait can't be brought back either.
+    let deleted = TensorlakeError::from_status(404, "gone".into());
+    let api = sandbox().failing_reads_after_the_first(&deleted, 1);
+    assert_eq!(
+        start_failure(&api, Starter::Setup, true).await,
+        format!(
+            "Tensorlake no longer has sandbox {START_SANDBOX} (it was terminated or deleted \
+             outside Farhelm). Delete this host to remove it from the list"
+        )
+    );
 }
 
 /// Spec: when Farhelm cannot read its recipes during a Rebuild or a cleanup, the

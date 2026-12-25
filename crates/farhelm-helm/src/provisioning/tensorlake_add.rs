@@ -6,6 +6,7 @@
 //! Frozen recipe choices retain named credentials, whose current values resolve
 //! only at delivery.
 
+use super::super::backend::{COPIED_STATE, NO_SYSTEMD};
 use super::super::{
     http::{ProgressViews as _, StepView},
     plan::{PlanStep, PlanSteps},
@@ -22,6 +23,7 @@ use crate::tensorlake::{
     api::{SandboxSource, TensorlakeError},
     build::SnapshotTooLarge,
     config::helm_tag,
+    hosts::{FailedWithNextStep, SandboxSuspended},
     prepared::PreparedInstallFacts,
 };
 use farhelm_proto::environment::{CreationOwnership, CreationScope};
@@ -358,6 +360,32 @@ fn progress(host: HostId, run_id: String, steps: &PlanSteps) -> ProvisioningView
 /// of an environment create used for that case before the route took the
 /// accepted form.
 pub(super) const LAUNCH_ENDED_WITHOUT_A_RESULT: &str = "The launch task ended without a result. Check Hosts for the named environment before launching again.";
+
+/// The whole text of a failed setup, if the error names its own next step.
+/// The general advice to run setup again would then contradict it, or say the
+/// same thing twice.
+///
+/// The backend's failures are told apart by their fixed context, which never
+/// holds text from the host. Two of them blame the image. Setup never replaces
+/// a sandbox it has recorded (R-10Y8Q), so a rerun would meet the same image
+/// again, whatever the recipe says by then. The advice is added here because
+/// snapshot preparation uses the same texts with no host to delete.
+fn complete_advice(error: &anyhow::Error) -> Option<String> {
+    if crate::find_cause::<FailedWithNextStep>(error).is_some()
+        || crate::find_cause::<SnapshotTooLarge>(error).is_some()
+    {
+        return Some(error.to_string());
+    }
+    let context = &crate::find_cause::<BackendFailure>(error)?.context;
+    if context == crate::tensorlake::ssh::AUTH_REFUSED_MESSAGE {
+        Some(context.clone())
+    } else if [NO_SYSTEMD, COPIED_STATE].contains(&context.as_str()) {
+        let what = context.trim_end_matches('.');
+        Some(format!("{what}. Delete this host and add a new one"))
+    } else {
+        None
+    }
+}
 
 /// Typed form refusal; messages here contain no endpoint settings or tokens.
 fn refused(message: impl Into<String>) -> anyhow::Error {
@@ -1250,6 +1278,7 @@ impl ProvisioningService {
             .tensorlake_steps(host, &plan, &mut index, &mut setup_lock)
             .await;
         if let Err(error) = result {
+            let complete = complete_advice(&error);
             // Initial failures keep the admission hold, except below. Missing
             // install coordinates also gate dialing after a manager restart;
             // only the copied-state check may open that durable gate.
@@ -1261,12 +1290,16 @@ impl ProvisioningService {
                     // Nothing is setting the sandbox up any more. A held
                     // connection does not correct its own text, so say what a
                     // restarted helm would, before the failure can be read.
+                    // That is to run setup again, unless this failure has
+                    // just shown that it can't help.
                     self.manager
                         .hold_connection(
                             host,
                             HostState::Unreachable {
                                 cause: crate::manager::UnreachableCause::TransportFailure,
-                                last_error: binding.handle.initial_setup_refusal().into(),
+                                last_error: complete.clone().unwrap_or_else(|| {
+                                    binding.handle.initial_setup_refusal().into()
+                                }),
                             },
                         )
                         .await;
@@ -1274,14 +1307,13 @@ impl ProvisioningService {
                     // actor follow this sandbox, so that Hosts shows the
                     // suspension and offers Resume. The missing coordinates
                     // still keep it from dialing (R-W601X).
-                    if crate::find_cause::<crate::tensorlake::hosts::SandboxSuspended>(&error)
-                        .is_some()
-                    {
+                    if crate::find_cause::<SandboxSuspended>(&error).is_some() {
                         self.manager.release_hold(host, false);
                     }
                 }
             }
-            let message = format!("{error}; run setup again to continue");
+            let message =
+                complete.unwrap_or_else(|| format!("{error}; run setup again to continue"));
             self.set_step(host, index, StepStatus::Failed, Some(message.clone()))
                 .await;
             let mut memory = self.memory.lock().await;
@@ -1460,9 +1492,11 @@ impl ProvisioningService {
         });
         let needs_snapshot = !sandbox_exists && binding.sandbox_id.is_none() && !pending_create;
         if needs_snapshot && !plan.scope.allow_build {
-            return Err(refused(
-                "Setup now needs a snapshot that the setup plan didn't cover. Check the recipe and run setup again.",
-            ));
+            return Err(FailedWithNextStep {
+                what: "Setup now needs a snapshot that the setup plan didn't cover".into(),
+                next: "Check the recipe and run setup again",
+            }
+            .into());
         }
         let saved_facts = self.store.tensorlake_prepared_install(host).await?;
         if (needs_snapshot && row.remote_farhelm.is_none() && row.remote_state_dir.is_none())
@@ -1676,9 +1710,11 @@ impl ProvisioningService {
                     // check at the cache miss so a build-only offer could
                     // never silently authorize billed preparation.
                     if !plan.scope.allow_prepare {
-                        return Err(refused(
-                            "Snapshot preparation needs confirmation. Run setup again.",
-                        ));
+                        return Err(FailedWithNextStep {
+                            what: "Snapshot preparation needs confirmation".into(),
+                            next: "Run setup again",
+                        }
+                        .into());
                     }
                     if !prepare_visible {
                         prepare_visible = true;

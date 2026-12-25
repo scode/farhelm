@@ -74181,3 +74181,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `lxxuzmwkmlzp`, bookmark
   `plan/replaced-key-keeps-sandboxes/05-setup-uses-the-snapshot`,
   [#6355](https://github.com/scode/farhelm/pull/6355/changes).
+
+## permanent-setup-failure-says-run-again.md
+
+- Outcome: `fix code`
+- Assessment: Setting up a cloud sandbox fails for a reason that won't go away, for example because the sandbox was
+  deleted. The message tells you to delete the host and add a new one, and in the same sentence to run setup again. If
+  you run it again, it fails the same way. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-helm/src/provisioning/tensorlake_add.rs:1238 appends "; run setup again to continue" to every error.
+  The errors for a name collision and a terminated sandbox in tensorlake/hosts.rs already say to delete the host. A
+  recorded sandbox that is gone gives only "Tensorlake has no such sandbox or snapshot (HTTP 404)" (tensorlake/api.rs)
+  plus the wrong advice. Others already end with "run setup again" (hosts.rs:493, 554, 565), so it appears twice. The
+  test (about 2362) checks fragments only. Relevant rules: R-37D2V, R-0GZCQ, R-10Y8Q. Bucket: `other`. `other` is right:
+  a wrong instruction, nothing lost.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Let each error carry its own next step, add the general advice only when there is none, and tell
+  the user to delete the host when its sandbox is gone. About 60 lines, tests included.
+- Execution: Fixed as decided. Change `mrsvxwlpktlz`, bookmark
+  `plan/replaced-key-keeps-sandboxes/06-setup-failure-next-step`,
+  [#6356](https://github.com/scode/farhelm/pull/6356/changes).

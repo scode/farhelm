@@ -4,7 +4,7 @@
 
 use super::*;
 
-pub(super) const NO_SYSTEMD: &str = "This sandbox's image does not run systemd as its init system. Your image must have systemd installed, enabled, and running as the init system at startup (for example, images built from tensorlake/ubuntu-systemd).";
+pub(in crate::provisioning) const NO_SYSTEMD: &str = "This sandbox's image does not run systemd as its init system. Your image must have systemd installed, enabled, and running as the init system at startup (for example, images built from tensorlake/ubuntu-systemd).";
 
 /// Establish logind and linger before waiting for the actual login user.
 /// Gateway and direct exec access do not run PAM, so merely entering a builder
@@ -24,7 +24,7 @@ const SSH_READY_PAUSE: Duration = Duration::from_secs(1);
 /// The copied-state script's own answer for "supervisor state exists".
 const STATE_EXISTS: i32 = 75;
 
-const COPIED_STATE: &str = "This image or snapshot already contains Farhelm supervisor state. Use an image without a Farhelm installation; copying a host's supervisor identity would duplicate that host";
+pub(in crate::provisioning) const COPIED_STATE: &str = "This image or snapshot already contains Farhelm supervisor state. Use an image without a Farhelm installation; copying a host's supervisor identity would duplicate that host";
 const STATE_UNCHECKED: &str =
     "Could not check whether this image or snapshot already has Farhelm supervisor state";
 

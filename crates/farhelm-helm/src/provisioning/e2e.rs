@@ -67,6 +67,11 @@ struct E2eBehavior {
     user_unit_dir: String,
     hold_actions: bool,
     fail_action: Option<String>,
+    /// `fail_action` fails with `message` as Farhelm's own diagnosis and no
+    /// host output, as a check does that knows what is wrong. Otherwise
+    /// `message` is what the host printed. Setup tells some of its own
+    /// diagnoses apart, and must never take the host's words for one.
+    fail_with_diagnosis: bool,
     action_delay_ms: u64,
     /// The supervisor's unit file is gone and its unit inactive, as a host is
     /// after an uninstall run that failed past removing the unit. An
@@ -90,6 +95,7 @@ impl Default for E2eBehavior {
             user_unit_dir: "/home/farhelm-e2e/.config/systemd/user".to_string(),
             hold_actions: false,
             fail_action: None,
+            fail_with_diagnosis: false,
             action_delay_ms: 0,
             unit_removed: false,
         }
@@ -232,6 +238,9 @@ impl E2eProvisioningBackend {
             tokio::time::sleep(Duration::from_millis(behavior.action_delay_ms.min(30_000))).await;
         }
         if behavior.fail_action.as_deref() == Some(label) {
+            if behavior.fail_with_diagnosis {
+                return Err(BackendFailure::new(behavior.message, ""));
+            }
             return Err(BackendFailure::new(
                 format!("injected {label} failure"),
                 behavior.message,

@@ -2080,6 +2080,7 @@ pub(super) const REMOTE_RUNTIME_PREFIX: &str = "if [ -z \"${XDG_RUNTIME_DIR-}\" 
 
 #[path = "tensorlake_backend.rs"]
 mod tensorlake_backend;
+pub(super) use tensorlake_backend::{COPIED_STATE, NO_SYSTEMD};
 
 /// Render the bounded remote sweep used for one destination directory.
 ///

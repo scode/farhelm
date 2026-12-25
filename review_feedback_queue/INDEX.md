@@ -2772,10 +2772,6 @@ consequences.
   `delete_waits_for_preparer_create_and_durable_record` (`tensorlake/prepared_tests.rs:616`) would still pass if
   deleting the recipe dropped the outstanding sandbox create it claims to protect.
 
-- [`permanent-setup-failure-says-run-again.md`](permanent-setup-failure-says-run-again.md) — `execute_tensorlake_add`
-  (`tensorlake_add.rs:1214`) appends 'run setup again to continue' to every failure, even when the sandbox is gone or
-  the message just said to delete the host.
-
 - [`terminal-host-spec-read-limit-off-by-one.md`](terminal-host-spec-read-limit-off-by-one.md) — Spec text:
   `terminal-host/SPEC.md` says the host reads at most `MAX_SPEC + 4` bytes from stdin, but `start()` (`spawn.rs:55`)
   reads up to `MAX_SPEC + 5`, as the agent host's `R-B3W16` correctly says.
