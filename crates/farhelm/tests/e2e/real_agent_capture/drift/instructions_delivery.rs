@@ -16,11 +16,17 @@ async fn execute(harness: LaunchHarness) -> DriftResult {
     let profile = profile(harness).expect("an instructions case has a drift profile");
     let mut failures = Vec::new();
     let mut unavailable = Vec::new();
+    let mut turned = false;
     for (instructions, reply) in [
         (AgentInstructions::On, COMMAND),
         (AgentInstructions::Off, MISSING),
     ] {
-        match check_instruction_policy(harness, &profile, instructions, reply).await {
+        let mut result = check_instruction_policy(harness, &profile, instructions, reply).await;
+        if turned {
+            result = after_successful_turn(result);
+        }
+        turned |= result.is_ok();
+        match result {
             Ok(()) => {
                 println!("instructions {instructions:?}: matching reply and accepted capture")
             }

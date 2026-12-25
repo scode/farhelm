@@ -2482,27 +2482,6 @@
   clearing code can remove the old message. About 20 lines, tests included.
 - Execution: planned in `plans/queue/tests-installer-and-app.md`
 
-## drift-refusal-after-turn-could-not-run.md
-
-- Outcome: `fix code`
-- Assessment: This affects only the maintainer's live checks of new agent versions. After a Codex update, the check that
-  Stop can reach a session's commands might not run at all, and the report would say that a login is missing. That line
-  is easy to skip, so a real incompatibility could go unnoticed. Confirmed. Checked on main (`230cbcdb1`) by reading the
-  code, not reproduced. execute runs codex_command_tree_probe only after base_session completed two turns
-  (crates/farhelm/tests/e2e/real_agent_capture/drift/base.rs:25-35), yet every check in the probe passes turned=false
-  (:352, :380, :496, :513, :535, :536). refusal() then turns any login marker, such as "invalid api key", into COULD NOT
-  RUN (mod.rs, refusal). In capture_timing_hooks.rs the hooks-off half also starts at false after the hooks-on half
-  completed a turn; its submit() hard-codes false. docs/harness-drift-tests.md limits this verdict to before "the case's
-  first successful turn". The probe uses a dummy key and needs no login. Not verified: Whether a current Codex shows
-  such a marker with the dummy key. Bucket: `other`. `other` is right: the harm stays in opt-in maintainer tooling.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: Pass true throughout the Codex probe, and pass whether the hooks-on half completed a turn into
-  the hooks-off half. About 30 lines, tests included.
-- Execution: planned in `plans/queue/tests-real-agents.md`
-
 ## drift-stops-agent-mid-turn.md
 
 - Outcome: `fix code`

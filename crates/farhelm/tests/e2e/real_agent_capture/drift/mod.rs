@@ -74,6 +74,17 @@ impl From<anyhow::Error> for DriftError {
 
 type DriftResult = Result<(), DriftError>;
 
+/// The result of a session that starts after another session of the same case completed a turn. The login and the
+/// usage allowance worked then, so a refusal now is a failure, although the new session's own checks know of no turn.
+fn after_successful_turn<T>(result: Result<T, DriftError>) -> Result<T, DriftError> {
+    result.map_err(|error| match error {
+        DriftError::CouldNotRun(reason) => {
+            anyhow::anyhow!("after a successful turn of this case: {reason}").into()
+        }
+        failed => failed,
+    })
+}
+
 /// Hold a real command open across the second prompt. Publish both its shell PID and its outcome by rename
 /// so a poll never reads half a number or word. Only a normal release writes `released`. If the test goes
 /// away, the script gives up on its own and writes `timeout`. Keep the release path open at the end.
@@ -958,17 +969,13 @@ fn split_cmdline(bytes: &[u8]) -> anyhow::Result<Vec<String>> {
 /// no model can decline it. That matters on a machine whose user instructions tell the model to do something else
 /// first; Codex once refused to run the script when such a step failed. A `!` command is executed by Codex's app
 /// server, the same process that runs the model's tool calls, embedded or shared, so where it runs is where Codex's
-/// own commands run; it skips the sandbox and approval those take (Codex 0.163.0's source). `turned` says whether
-/// this case already saw a successful turn, which decides how a login screen reads (`refusal`).
+/// own commands run; it skips the sandbox and approval those take (Codex 0.163.0's source). Call it only after the
+/// case completed a turn: a login screen here is then a failure (`refusal`).
 ///
 /// The `!` is sent alone and the footer's "Shell mode" awaited before the command is typed, because a `!` and the
 /// command sent together left the command unsubmitted; the cue must be absent beforehand, or the wait could end at
 /// once and bring that race back.
-async fn run_in_codex_shell_mode(
-    terminal: &mut Terminal<'_>,
-    command: &str,
-    turned: bool,
-) -> DriftResult {
+async fn run_in_codex_shell_mode(terminal: &mut Terminal<'_>, command: &str) -> DriftResult {
     if terminal
         .host
         .screen_tail(SCREEN_BYTES)
@@ -988,7 +995,7 @@ async fn run_in_codex_shell_mode(
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     loop {
         let text = terminal.host.screen_tail(SCREEN_BYTES).to_lowercase();
-        terminal.check(&text, turned).await?;
+        terminal.check(&text, true).await?;
         if text.contains("shell mode") {
             break;
         }
@@ -1001,7 +1008,7 @@ async fn run_in_codex_shell_mode(
         }
         pace().await;
     }
-    terminal.type_text(command, turned).await?;
+    terminal.type_text(command, true).await?;
     terminal
         .client
         .send_keys(terminal.channel, b"\r".to_vec())
@@ -2124,6 +2131,17 @@ mod tests {
         ] {
             assert_eq!(vendor_question(ordinary), None, "{ordinary}");
         }
+    }
+
+    /// A case that starts several sessions must not excuse a refusal once one of them completed a turn, or a real
+    /// failure reads as a missing login. Specified: the refusal becomes a failure that keeps its reason.
+    #[farhelm_testtrace::test]
+    fn a_refusal_after_an_earlier_session_turned_is_a_failure() {
+        let refused = || Err::<(), _>(DriftError::CouldNotRun("login screen".into()));
+        let Err(DriftError::Failed(error)) = after_successful_turn(refused()) else {
+            panic!("the refusal was still excused");
+        };
+        assert!(error.to_string().contains("login screen"), "{error}");
     }
 
     /// A prompt echo must never pass for the reply: on screen when the echo wraps, and in a headless child's output

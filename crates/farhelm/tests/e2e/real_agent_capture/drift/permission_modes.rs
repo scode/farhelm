@@ -85,9 +85,18 @@ async fn execute(harness: LaunchHarness) -> DriftResult {
     let profile = profile(harness).expect("a permission drift case has a profile");
     let mut failed = Vec::new();
     let mut unavailable = Vec::new();
+    let mut turned = false;
     for mode in modes(harness) {
         let label = format!("{:?} ({})", mode.permission, mode.words.join(" "));
-        match check_mode(&profile, harness, &mode).await {
+        let mut result = check_mode(&profile, harness, &mode).await;
+        if turned {
+            result = after_successful_turn(result);
+        }
+        // Only a tracked agent's Custom launch completes a turn.
+        turned |= result.is_ok()
+            && mode.permission == LaunchPermission::Custom
+            && profile.hook_witness.is_some();
+        match result {
             Ok(()) => println!("permission mode confirmed: {label}"),
             Err(DriftError::CouldNotRun(reason)) => unavailable.push(format!("{label}: {reason}")),
             Err(DriftError::Failed(error)) => {

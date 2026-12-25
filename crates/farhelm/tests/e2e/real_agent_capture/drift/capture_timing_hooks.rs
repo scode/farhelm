@@ -94,12 +94,17 @@ async fn startup_capture(
 
 /// Keep the witness split in the input so a wrapped prompt echo cannot resemble the answer after Enter.
 /// Capture the session log at Enter so a callback from readiness cannot count toward this turn.
-async fn submit(term: &mut Terminal<'_>, log: &Path) -> Result<(String, String), DriftError> {
+/// `turned` says whether this case already completed a turn, in this session or an earlier one.
+async fn submit(
+    term: &mut Terminal<'_>,
+    log: &Path,
+    turned: bool,
+) -> Result<(String, String), DriftError> {
     let nonce = uuid::Uuid::new_v4().simple().to_string();
     let nonce = &nonce[..8];
     term.type_text(
         &format!("Join FH and {nonce} without spaces. Reply with only that word. No tools."),
-        false,
+        turned,
     )
     .await?;
     let baseline = std::fs::read_to_string(log)
@@ -494,7 +499,7 @@ async fn enabled(
                         early
                     }
                 };
-                let (reply, baseline) = submit(&mut term, &log).await?;
+                let (reply, baseline) = submit(&mut term, &log, false).await?;
                 let snapshot =
                     wait_for_turn(&mut term, env.sup, id, &log, &expectation(&reply, witness))
                         .await?;
@@ -521,12 +526,14 @@ async fn enabled(
 
 /// Wait for the reply and for the supervisor's terminal samples to settle. A visible answer alone can precede a
 /// turn-end callback while the agent is still streaming. The quiet window that follows also checks for a late report.
+/// `turned` is as for [`submit`].
 async fn wait_for_disabled_reply(
     env: &DriftEnv<'_>,
     term: &mut Terminal<'_>,
     id: &str,
     reply: &str,
     witness: HookWitness,
+    turned: bool,
 ) -> DriftResult {
     let deadline = tokio::time::Instant::now() + TURN_LIMIT;
     let expected = expectation(reply, witness);
@@ -534,7 +541,8 @@ async fn wait_for_disabled_reply(
     loop {
         let screen = term.host.screen_tail(SCREEN_BYTES);
         saw_reply |= expected.saw_reply(&screen);
-        term.check(&screen.to_lowercase(), saw_reply).await?;
+        term.check(&screen.to_lowercase(), turned || saw_reply)
+            .await?;
         if saw_reply {
             let current = env
                 .client
@@ -649,10 +657,14 @@ async fn check_goose_resume(
 }
 
 /// Exercise the opt-out through the supervisor even for agents that keep their reporter in vendor configuration.
+///
+/// `capture` is the conversation the hooks-on half completed a turn in. With one, the vendor login is known to work, so
+/// a refusal here fails the case. Without one that half already failed, and the case with it, whatever this half says.
 async fn disabled(harness: LaunchHarness, profile: &Harness, capture: Option<&str>) -> DriftResult {
     let witness = profile
         .hook_witness
         .expect("the harness reports a conversation");
+    let turned = capture.is_some();
     with_drift_supervisor_hooks(
         profile,
         ordinary_selection(harness, profile),
@@ -660,9 +672,9 @@ async fn disabled(harness: LaunchHarness, profile: &Harness, capture: Option<&st
         AgentHooks::None,
         async |env, launch| {
             env.with_session(launch, farhelm_helm::CreateExtras::default(), async |id| {
-                let mut term = Terminal::attach(env.sup, env.client, id, false).await?;
-                term.ready(profile, TrustPolicy::AutoAnswer, false).await?;
-                if let Some(screen) = early_capture(&env, &mut term, id, false, true).await? {
+                let mut term = Terminal::attach(env.sup, env.client, id, turned).await?;
+                term.ready(profile, TrustPolicy::AutoAnswer, turned).await?;
+                if let Some(screen) = early_capture(&env, &mut term, id, turned, true).await? {
                     return Err(
                         anyhow::anyhow!("hooks-off startup reported a capture\n{screen}").into(),
                     );
@@ -672,8 +684,8 @@ async fn disabled(harness: LaunchHarness, profile: &Harness, capture: Option<&st
                     check_child_words(&term, "cmdline", hooks_off_words)?;
                 }
                 let log = env.state.join("hook-log").join(format!("{id}.log"));
-                let (reply, _) = submit(&mut term, &log).await?;
-                wait_for_disabled_reply(&env, &mut term, id, &reply, witness).await?;
+                let (reply, _) = submit(&mut term, &log, turned).await?;
+                wait_for_disabled_reply(&env, &mut term, id, &reply, witness, turned).await?;
                 if let Some(screen) = early_capture(&env, &mut term, id, true, true).await? {
                     return Err(
                         anyhow::anyhow!("hooks-off turn reported a capture\n{screen}").into(),

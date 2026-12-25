@@ -995,7 +995,7 @@ async fn shell_out_phase(
             wait_for_reply(term, &label, true).await?;
         }
         Trigger::CodexShellMode => {
-            run_in_codex_shell_mode(term, &format!("sh ./{CHILD_SCRIPT}"), true).await?;
+            run_in_codex_shell_mode(term, &format!("sh ./{CHILD_SCRIPT}")).await?;
             wait_for_file(term, &exit, CHILD_LIMIT).await?;
         }
     }
