@@ -51,13 +51,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use farhelm_helm_client::{TransferError, Transfers, UploadOutcome};
 use farhelm_proto::ui_channel::SessionRow;
 use gpui::{
-    AnyElement, App, Bounds, ClipboardEntry, ClipboardItem, Context, Div, ElementId, EventEmitter,
-    Global, Image, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
+    AnyElement, App, ClipboardEntry, ClipboardItem, Context, Div, ElementId, EventEmitter, Global,
+    Image, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
     ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task,
-    Window, canvas, div, fill, point, prelude::FluentBuilder as _, px, relative, size,
+    Window, div, prelude::FluentBuilder as _, px, relative,
 };
 
-use crate::components::{Ring, Role, scroll_stop};
+use crate::components::{Ring, Role, overflow_cue, scroll_stop};
 use crate::host_text::{HostSentence, HostText};
 use crate::local_state::{self, LocalState};
 use crate::notices::{self, InterruptedUploads, Notice};
@@ -412,7 +412,7 @@ impl RenderOnce for InFlowStrip {
             .flex_col()
             .max_h(self.max_height)
             .child(scroller)
-            .child(overflow_cue(&self.scroll));
+            .child(overflow_cue(&self.scroll, theme::DARK.fg_dim));
         if self.stop {
             scroll_stop(
                 row,
@@ -432,53 +432,6 @@ impl RenderOnce for InFlowStrip {
         }
     }
 }
-
-/// The thumb that tells a sighted reader the in-flow strip holds more than it shows: drawn at the row's right edge
-/// only while `scroll`'s content overflows, as tall as the visible share of it and placed where the visible part sits.
-///
-/// It is painted from the scroll state of the frame being drawn, which the scrolling element has laid out by the time
-/// this canvas paints, so it never lags a line added or a key that scrolled. It is a cue only: it takes no pointer
-/// input and is not in the accessibility tree, which already reads every line from the stop's name.
-fn overflow_cue(scroll: &ScrollHandle) -> impl IntoElement {
-    let scroll = scroll.clone();
-    let ink = theme::color(theme::DARK.fg_dim);
-    canvas(
-        |_, _, _| (),
-        move |bounds, (), window, _| {
-            let hidden = scroll.max_offset().y;
-            if hidden <= px(0.) {
-                return;
-            }
-            let shown = scroll.bounds().size.height;
-            let track = bounds.size.height;
-            let thumb = (track * (shown / (shown + hidden))).max(px(CUE_MIN_HEIGHT));
-            let travel = (track - thumb).max(px(0.));
-            let top = travel * (-scroll.offset().y / hidden).clamp(0., 1.);
-            window.paint_quad(fill(
-                Bounds::new(
-                    point(bounds.right() - px(CUE_WIDTH), bounds.top() + top),
-                    size(px(CUE_WIDTH), thumb),
-                ),
-                ink,
-            ));
-        },
-    )
-    .absolute()
-    .top_0()
-    .bottom_0()
-    .right(px(CUE_INSET))
-    .w(px(CUE_WIDTH))
-}
-
-/// The overflow cue's width, in pixels.
-const CUE_WIDTH: f32 = 3.;
-
-/// How far the overflow cue sits in from the strip's right edge. With [`CUE_WIDTH`] it stays inside the strip's side
-/// padding ([`STRIP_PADDING`]), so it never covers a line's text.
-const CUE_INSET: f32 = 3.;
-
-/// The shortest the overflow cue's thumb gets, so it stays visible over a long batch of failures.
-const CUE_MIN_HEIGHT: f32 = 8.;
 
 /// The strip's padding, vertical then horizontal, in both placements.
 const STRIP_PADDING: (Pixels, Pixels) = (px(2.), px(10.));

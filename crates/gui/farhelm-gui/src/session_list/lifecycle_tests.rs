@@ -20,7 +20,7 @@ use gpui::{AppContext as _, Modifiers, Pixels, TestAppContext, VisualTestContext
 use gpui_component::Root;
 use serde_json::{Value, json};
 
-use super::delete_notice;
+use super::delete_notice_tests::band_notices;
 use super::menu_tests::{
     any_layer, click_at, drawn, ended, entry, label_of, lit, plain_snapshot as snapshot, push,
 };
@@ -991,10 +991,7 @@ fn replace_the_open_session_from_bs_button(cx: &mut TestAppContext, confirm: Con
         terminal_focused(cx),
         "the replacement's terminal took focus from b's button"
     );
-    assert_eq!(
-        label_of(cx, delete_notice::TEXT_ID).as_deref(),
-        Some("the checkout moved to the trash")
-    );
+    assert_eq!(band_notices(cx), ["the checkout moved to the trash"]);
     assert_eq!(label_of(cx, "session-outcome-n"), None);
 }
 
@@ -1054,16 +1051,13 @@ fn a_replaces_delete_notice_shows_in_the_band_while_the_replacement_has_work_run
         "the premise: the reply was read and opened n (a was open and held, so only a decoded reply moves it)"
     );
     assert_eq!(
-        label_of(cx, delete_notice::TEXT_ID).as_deref(),
-        Some("the checkout moved to the trash"),
+        band_notices(cx),
+        ["the checkout moved to the trash"],
         "shown while n's Stop runs"
     );
     fake.reply(stopped, 200, Some(json!({})));
     test_support::settle(cx);
-    assert_eq!(
-        label_of(cx, delete_notice::TEXT_ID).as_deref(),
-        Some("the checkout moved to the trash")
-    );
+    assert_eq!(band_notices(cx), ["the checkout moved to the trash"]);
     assert_eq!(label_of(cx, "session-outcome-n"), None);
 }
 

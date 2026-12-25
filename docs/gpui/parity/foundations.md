@@ -369,7 +369,7 @@ closing, is ported by the tests listed at the top of this file
   `a_delete_whose_checkout_was_not_archived_shows_the_helms_words_in_the_band` (the band a completed Delete's notice
   inserts)
 - crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs
-  `a_later_notice_replaces_the_band_and_one_with_nothing_to_report_keeps_it` (a Delete with no notice keeps the band)
+  `a_later_notice_joins_the_band_and_one_with_nothing_to_report_keeps_it` (a Delete with no notice keeps the band)
 - crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs
   `dismiss_takes_the_band_away_and_focus_goes_home_to_the_open_sessions_terminal` (Dismiss takes the band away; with no
   menu open)

@@ -30,7 +30,8 @@
 //! that scrolls and holds nothing focusable (`scroll_box.rs` has the full account), and [`scroll_stop_on`] is that stop
 //! on a handle its caller owns, for a region that scrolls and is also where focus rests (the session pane's unavailable
 //! card). [`scroll_stop_on_axis`] also serves single-line values that scroll sideways, and [`split_scroll_stop_on`] a
-//! table that pans sideways inside a region that scrolls. None draws hover help.
+//! table that pans sideways inside a region that scrolls. None draws hover help. [`overflow_cue`] is the thumb for a
+//! stop whose content can scroll away without the user having scrolled it.
 
 mod banner;
 mod button;
@@ -106,6 +107,9 @@ pub use pulse::pulse_opacity;
 pub use radio_group::{RadioGroup, RadioOption};
 pub use rail_entry::{RAIL_ICON_BOX, rail_entry};
 pub use scroll_box::ScrollBox;
+pub(crate) use scroll_box::overflow_cue;
+#[cfg(test)]
+pub(crate) use scroll_box::{CUE_INSET, CUE_WIDTH};
 pub use scrollbar::{SCROLLBAR_WIDTH, Scrollbar, ScrollbarEvent, ScrollbarLines};
 pub use select::{Select, SelectOption};
 pub use sequence_pill::{SequenceChip, SequencePill};

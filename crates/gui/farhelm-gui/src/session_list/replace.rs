@@ -30,8 +30,8 @@
 //!   helm's words>" on the row and in its menu, for as long as [`super::outcome`] says.
 //! - **The source's Delete notice goes to the Delete notice band.** The reply's `delete_notice` (the source's Delete
 //!   reporting, say, a checkout it could not archive) shows in the list's band ([`super::delete_notice`]), unprefixed,
-//!   as the old app showed it and as an ordinary Delete's notice shows, until it is dismissed or a newer notice takes
-//!   its place. The source's row is gone by then, and the band is what outlives it.
+//!   as the old app showed it and as an ordinary Delete's notice shows, beside any other Delete's notices, until the
+//!   user dismisses the band. The source's row is gone by then, and the band is what outlives it.
 //!
 //! The question, the precondition, the command and the progress line are functions of a session's row, so the open
 //! session's header (`session_pane/header.rs`) asks the same question and sends the same request, and so does the
