@@ -17,7 +17,7 @@ use super::recipe_editor_tests::{
     draft, one_command, open_editor_with, show, type_into, with_credentials,
 };
 use super::recipe_tests::{entry, idle};
-use super::tests::{available, drawn, fill, label_of, reach};
+use super::tests::{available, drawn, fill, label_of, painted, reach};
 use crate::test_support::{click, frame, keys, settle};
 
 /// A catalog entry as `GET /api/credentials` lists it: `name` of `kind`, used by no recipe.
@@ -194,19 +194,23 @@ fn a_missing_choice_stays_visible_until_another_is_chosen(cx: &mut TestAppContex
     );
 }
 
-/// The catalog is not pushed, so the editor reads it once as it opens; until it answers the pickers cannot be
-/// trusted to offer every name, and a failed read must not look like an empty catalog. The old editor said
-/// "Loading credentials…", showed the reason with Retry loading credentials, and kept its pickers unavailable until a
-/// read answered. Specified: before the read answers, "Loading credentials…" shows and the GitHub picker is unavailable;
-/// a refused read shows the helm's words and Retry loading credentials, the picker still unavailable; Retry sends the
-/// read once more, and its answer drops the reason and makes the picker available.
+/// The catalog is not pushed, so the editor reads it once as it opens; until it answers the pickers cannot be trusted
+/// to offer every name, and a failed read must not look like an empty catalog. The old editor said "Loading
+/// credentials…", showed the reason with Retry loading credentials, and kept its pickers unavailable until a read
+/// answered. Specified: before the read answers, "Loading credentials…" shows, to a screen reader too (R-R6TZG), and
+/// the GitHub picker is unavailable; a refused read shows the helm's words and Retry loading credentials, the picker
+/// still unavailable; Retry sends the read once more, and its answer drops the reason and makes the picker available.
 #[gpui::test]
 fn the_catalog_is_read_as_the_editor_opens_and_retry_reads_it_again(cx: &mut TestAppContext) {
     let (mut helm, cx) = show(cx, vec![entry("rust-dev", idle(), Value::Null)]);
     click(cx, "recipe-edit-rust-dev");
     let read = one_command(&mut helm);
     assert_eq!(read.path, "/api/credentials");
-    assert!(drawn(cx, "recipe-credentials-loading"));
+    assert!(painted(cx).contains("Loading credentials…"));
+    assert_eq!(
+        label_of(cx, "recipe-credentials-loading").as_deref(),
+        Some("Loading credentials…")
+    );
     assert_eq!(available(cx, "recipe-github"), Some(false));
 
     helm.reply(read.id, 500, Some(json!("could not read credentials")));
@@ -246,7 +250,7 @@ fn the_editor_says_where_credentials_are_added_and_that_it_keeps_names(cx: &mut 
         drawn(cx, "recipe-claude-endpoint"),
         "the premise: Claude's endpoint shows"
     );
-    let text = super::tests::painted(cx);
+    let text = painted(cx);
     assert!(
         text.contains("Add or replace tokens in Settings → Credentials."),
         "{text}"

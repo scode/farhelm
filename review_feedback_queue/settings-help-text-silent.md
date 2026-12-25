@@ -22,8 +22,7 @@ Coverage check when recorded: partly covered. These lines are left out here.
   token, why a credential's Delete is unavailable (both `settings-token-clear-warning-silent.md`), and the sentence
   under a recipe's tunnels (`recipe-tunnel-access-warning-silent.md`). It lists "the other `choices::help` texts" as not
   built.
-- `template-hint-and-loading-lines-silent.md`, planned in `plans/queue/template-editor-refuses-bad-values.md`, covers
-  the three "Loading…" lines of recipes and credentials.
+- The three "Loading…" lines of recipes and credentials now have names.
 - `recipe-tunnel-access-warning-silent.md` mentions the reconnect line on the host's tunnels page and does not count it,
   because Save's help says the main point. Its outcome doesn't cover the line. No TODO.md or BUGS.md entry covers the
   rest.

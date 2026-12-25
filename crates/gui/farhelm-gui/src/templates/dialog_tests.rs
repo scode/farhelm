@@ -349,7 +349,8 @@ fn a_template_name_is_drawn_as_host_text(cx: &mut TestAppContext) {
 }
 
 /// A shortcut that found nothing to launch opens Templates with the line saying how to bind one (R-DBAH9: "an unbound
-/// number key opens Templates with a binding hint"); the Templates button opens it without.
+/// number key opens Templates with a binding hint"); the Templates button opens it without. A screen reader gets the
+/// same words, which an unnamed status would leave out (R-R6TZG).
 #[gpui::test]
 fn a_shortcut_opens_the_dialog_with_its_hint(cx: &mut TestAppContext) {
     let (_helm, cx) = open_header(cx, &templates(), None);
@@ -359,6 +360,10 @@ fn a_shortcut_opens_the_dialog_with_its_hint(cx: &mut TestAppContext) {
     assert!(
         text.contains("Assign a number shortcut with the key button next to ⚡."),
         "{text}"
+    );
+    assert_eq!(
+        test_support::label(cx, "templates-hint"),
+        Some(Hint::NumberKey.text())
     );
 }
 

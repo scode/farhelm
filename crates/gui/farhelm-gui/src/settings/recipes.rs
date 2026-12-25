@@ -754,12 +754,14 @@ impl Recipes {
         zone: Zone,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
+        const LOADING: &str = "Loading recipes…";
         match catalog {
             None => Some(
                 card::rows(
-                    [choices::help("Loading recipes…", cx)
+                    [choices::help(LOADING, cx)
                         .id("recipes-loading")
-                        .role(Role::Status)],
+                        .role(Role::Status)
+                        .aria_label(LOADING)],
                     cx,
                 )
                 .into_any_element(),

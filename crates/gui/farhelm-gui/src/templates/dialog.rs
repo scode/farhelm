@@ -1450,12 +1450,14 @@ impl Render for TemplatesDialog {
             .gap(px(CONTENT_GAP))
             .child(small(help_text()));
         if let Some(hint) = self.hint {
+            let text = hint.text();
             body = body.child(
                 div()
                     .id("templates-hint")
                     .debug_selector(|| "templates-hint".into())
                     .role(Role::Status)
-                    .child(small(hint.text())),
+                    .aria_label(text.clone())
+                    .child(small(text)),
             );
         }
         body = body.child(panes);

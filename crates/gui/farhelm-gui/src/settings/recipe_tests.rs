@@ -891,12 +891,17 @@ fn a_pushed_change_redraws_the_rows_with_no_read(cx: &mut TestAppContext) {
 
 /// Until the store has the catalog there is nothing to list, and "No recipes yet." would be a false claim. The helm
 /// pushes the catalog with its first snapshot, so this shows only against a snapshot without it. Specified: with no
-/// catalog in the snapshot, Recipes shows "Loading recipes…" and neither the empty line nor a list.
+/// catalog in the snapshot, Recipes shows "Loading recipes…", to a screen reader too (R-R6TZG), and neither the empty
+/// line nor a list.
 #[gpui::test]
 fn a_catalog_not_pushed_yet_reads_as_loading(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
     show_recipes(&mut helm, cx, true);
-    assert!(drawn(cx, "recipes-loading"));
+    assert!(painted(cx).contains("Loading recipes…"));
+    assert_eq!(
+        label_of(cx, "recipes-loading").as_deref(),
+        Some("Loading recipes…")
+    );
     assert!(!drawn(cx, "recipes-empty"));
     assert!(!drawn(cx, "recipes-list"));
 }
