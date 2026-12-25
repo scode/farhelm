@@ -60,7 +60,7 @@ admission decides is in this module's `INTERNALS.md`.
 - R-8637G: Only a full-authority create or restart request can opt in to writing the Grok and Antigravity hook files.
 - R-1F0W7: A pending first attempt is relaunched only from its stored row and only if its launch, its folder (after `~`
   expansion) and, when the retry gives one, its title agree with the retry's; otherwise the retry is refused with
-  `Conflict`.
+  `Conflict`, or with `Internal` when the refusal can't be recorded (detail).
 
 **Plain Restart resumes (with exceptions)**
 
@@ -220,10 +220,13 @@ no record of a key. A create the first attempt left pending is still relaunched 
 never from the retry's resolution, and only when launches, folders and titles agree; a stored one that differs is
 refused as a `Conflict`. The folder is compared after `~` expansion; a title the retry leaves out is not compared.
 
+When the refusal can't be recorded, for example because the earlier session shows signs of a launch and is kept
+(R-DS43B), the reply is `Internal`. It quotes the conflict and says that the key is not spent.
+
 Why: under a request fingerprint the helm approved and YOLO-checked the retry's launch, folder and title, so a differing
 stored launch would run unseen.
 
-enforced_by:
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_refused_repeat_keeps_a_session_that_has_run,
 test:crates/farhelm-supervisor/src/service/core.rs::an_agent_retry_whose_launch_changed_is_not_relaunched_from_the_recorded_one,
 test:crates/farhelm-supervisor/src/service/core.rs::a_retry_whose_directory_was_repointed_is_refused_rather_than_relaunched
 

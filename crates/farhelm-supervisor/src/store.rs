@@ -3686,6 +3686,31 @@ fn check_legacy_launch(
     Ok(())
 }
 
+/// Whether a session's row has none of the signs that its first launch happened:
+/// no terminal address, no conversation report, still its first generation, and
+/// an outcome that an attempt can have without its agent ever starting.
+///
+/// Two transactions ask this about the row of a create left pending: a retry
+/// before it launches over the attempt, and a refused retry before it removes the
+/// session. A refusal that keeps the session has a condition of its own
+/// (`settle_create_refusal_retaining_session`). `interrupted` is no sign because a reboot
+/// gives it to rows that never launched too, and `error` because a refused create
+/// writes it (R-N0C8H).
+///
+/// `true` doesn't prove that nothing ran (R-DS43B names the known gap). The
+/// caller's own probes of hosts, scopes and sentinels are separate evidence.
+fn shows_no_launch(
+    outcome_state: &str,
+    terminal_address: &str,
+    conversation_source: Option<&str>,
+    generation: i64,
+) -> bool {
+    terminal_address.is_empty()
+        && matches!(outcome_state, "launching" | "interrupted" | "error")
+        && conversation_source.is_none()
+        && generation == 0
+}
+
 /// Read one reservation through the caller's existing connection or transaction.
 ///
 /// Claim insertion and relaunch takeover need this read inside their atomic
@@ -4953,12 +4978,14 @@ impl SessionStore {
                         )) => {
                             // A Restart since the crashed attempt (generation past
                             // zero) owns the row now; replay it rather than take it
-                            // over, as the refused-retry rollback already refuses.
-                            if !address.is_empty()
-                                || !matches!(state.as_str(), "launching" | "interrupted" | "error")
-                                || conversation_source.is_some()
-                                || generation != 0
-                                || terminal_kind != row.terminal_kind.column()
+                            // over. The refused-retry rollback asks the same question
+                            // of the row, without the terminal kind.
+                            if !shows_no_launch(
+                                &state,
+                                &address,
+                                conversation_source.as_deref(),
+                                generation,
+                            ) || terminal_kind != row.terminal_kind.column()
                             {
                                 return Ok(RetryClaim::Launched);
                             }
@@ -7183,13 +7210,16 @@ impl SessionStore {
 
     /// [`delete_session`](Self::delete_session) for a refused create retry,
     /// only while the row is still the untouched attempt: its reservation
-    /// still `Pending` for this session and the row (if any) at generation
-    /// zero. Returns `false`, having changed nothing, when that check fails.
+    /// still `Pending` for this session, and the row (if any) without a sign
+    /// of a launch ([`shows_no_launch`], R-DS43B). Returns `false`, having
+    /// changed nothing, when that check fails.
     ///
-    /// The retry holds no lifecycle lock, so a Restart can run first; it opens
-    /// generation 1 (`begin_relaunch`) and leaves the reservation pending.
-    /// Checking in the deleting transaction keeps either ordering from
-    /// deleting the restarted session's row.
+    /// The pending reservation alone doesn't mean that nothing ran: a launch
+    /// whose confirmation was never recorded leaves it pending too, and the
+    /// session may have been used since. The retry also holds no lifecycle
+    /// lock, so a Restart can run first; it opens generation 1
+    /// (`begin_relaunch`) and leaves the reservation pending as well. Checking
+    /// in the deleting transaction keeps either from losing the session's row.
     pub async fn delete_untouched_retry(&self, settlement: Settlement) -> anyhow::Result<bool> {
         let id = settlement.session_id.clone();
         self.rollback_delete(&id, Some(settlement), true).await
@@ -7208,13 +7238,27 @@ impl SessionStore {
                 .transaction()
                 .context("beginning the launch rollback transaction")?;
             let key = settlement.as_ref().map_or("", |s| s.intent_key.as_str());
-            if untouched_only && !tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM create_reservations \
-                   WHERE intent_key = ?1 AND session_id = ?2 AND state = 'pending') \
-                 AND NOT EXISTS(SELECT 1 FROM sessions WHERE id = ?2 AND generation != 0)",
-                [key, id.as_str()], |row| row.get::<_, bool>(0),
-            ).context("checking the retried attempt is untouched")? {
-                return Ok(false);
+            if untouched_only {
+                let pending: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM create_reservations \
+                       WHERE intent_key = ?1 AND session_id = ?2 AND state = 'pending')",
+                    [key, id.as_str()], |row| row.get(0),
+                ).context("checking the retried attempt is still pending")?;
+                let untouched = tx.query_row(
+                    "SELECT outcome_state, terminal_address, conversation_source, generation \
+                     FROM sessions WHERE id = ?1",
+                    [&id],
+                    |row| Ok(shows_no_launch(
+                        &row.get::<_, String>(0)?,
+                        &row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?.as_deref(),
+                        row.get(3)?,
+                    )),
+                ).optional().context("checking the retried attempt is untouched")?;
+                // No row at all leaves no session to lose; the refusal still settles.
+                if !pending || !untouched.unwrap_or(true) {
+                    return Ok(false);
+                }
             }
             // Ordinary rollback may remove a borrower, but cannot discard
             // the last reference to an allocation whose filesystem outcome
@@ -15370,6 +15414,69 @@ mod tests {
                 after.unwrap_or(ReservationOutcome::Pending),
                 "{id}"
             );
+        }
+    }
+
+    /// A refused repeat of a create must not take away a session that has run
+    /// (R-DS43B). The key can still be pending then: the launch worked, but its
+    /// confirmation was never recorded, and the user went on using the session.
+    /// Removing the row would drop it from the list with its title and settings.
+    ///
+    /// Specified: at generation zero with a pending key, a row that is running,
+    /// stopping or exited, has a terminal address, or has a conversation report
+    /// survives the rollback, and its key stays pending. A row that is launching,
+    /// interrupted or failed and has neither is removed, and its refusal is
+    /// recorded.
+    #[farhelm_testtrace::test]
+    async fn a_refused_retry_rollback_spares_a_session_that_shows_a_launch() {
+        let (_dir, store) = fresh_store().await;
+        for (id, change, removes) in [
+            ("running", "outcome_state = 'running'", false),
+            ("stopping", "outcome_state = 'stop_requested'", false),
+            ("exited", "outcome_state = 'exited', exit_code = 0", false),
+            ("addressed", "terminal_address = 'abcd2345'", false),
+            (
+                "interrupted-with-address",
+                "outcome_state = 'interrupted', terminal_address = 'abcd2345'",
+                false,
+            ),
+            ("reported", "conversation_source = 'hook'", false),
+            ("launching", "outcome_state = 'launching'", true),
+            ("interrupted", "outcome_state = 'interrupted'", true),
+            (
+                "failed",
+                "outcome_state = 'error', error_detail = 'refused'",
+                true,
+            ),
+        ] {
+            insert_reserved(&store, id, id, "fp").await;
+            let changed = store
+                .conn
+                .lock()
+                .execute(&format!("UPDATE sessions SET {change} WHERE id = ?1"), [id])
+                .unwrap();
+            assert_eq!(changed, 1, "the fixture premise: {id} exists");
+            let before = store.session(id).await.unwrap().unwrap();
+            assert_eq!(before.generation, 0, "the fixture premise: {id}");
+
+            let failed = ReservationOutcome::Failed {
+                kind: farhelm_proto::ErrorKind::Conflict,
+                message: "the retry no longer agrees".to_string(),
+            };
+            let removed = store
+                .delete_untouched_retry(settlement(id, id, failed.clone()))
+                .await
+                .unwrap();
+
+            assert_eq!(removed, removes, "{id}");
+            let after = store.session(id).await.unwrap();
+            assert_eq!(after, (!removes).then_some(before), "{id}");
+            let expected = if removes {
+                failed
+            } else {
+                ReservationOutcome::Pending
+            };
+            assert_eq!(reservation_of(&store, id).await.outcome, expected, "{id}");
         }
     }
 

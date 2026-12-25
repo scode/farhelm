@@ -71064,3 +71064,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `osnxkszwnrzv`, bookmark
   `plan/checkout-spares-never-block/05-undeletable-leftover`,
   [#6330](https://github.com/scode/farhelm/pull/6330/changes).
+
+## refused-create-retry-deletes-used-session.md
+
+- Outcome: `fix code`
+- Assessment: Farhelm starts a new session but cannot save that it started, and cannot end its agent either. The user
+  uses the session and stops it, and the host then restarts. If a retry of the original create request is refused, the
+  session disappears from the list with its title and settings. Confirmed. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. rollback_delete's untouched check looks only for a pending reservation and generation 0
+  (crates/farhelm-supervisor/src/store.rs, about 7094-7113). The sibling restart_pending_launch (about 4915-4925) also
+  requires an empty address, an unfinished state, no conversation source and a matching terminal kind. The refusal path
+  is record_refused_create (service/core.rs:11445-11479). The precondition still exists: a launch whose confirming write
+  fails and whose host cannot be ended is published as still launching (service/core.rs, about 12990). Stop does not
+  raise the generation. Not verified: The full chain was read from source, not run. Bucket: `high`. other is arguable on
+  likelihood; high fits the loss. Project files are not touched.
+- Decision: One question settled 16 findings: "Should Farhelm close the remaining gaps where something of yours is lost,
+  exposed, left running or left billing?" The maintainer chose "Close them all, and remember which key each sandbox
+  belongs to" on 2026-12-24: “Not found” counts as deleted only under a key that is known to reach the sandbox, build or
+  snapshot. Existing ones are checked once with the saved key. Saving a key that can't see some of them names those and
+  asks first. If the old key is gone for good, you can choose to forget an entry, after a warning that it may still cost
+  money. The size is a rough guess. For this finding that means `fix code`.
+- Completion criteria: Require the same signs of an unused session before removal as the sibling check does. Otherwise
+  keep the session. About 40 lines, tests included.
+- Execution: Fixed as decided. Change `wulktkrutmsx`, bookmark
+  `plan/checkout-spares-never-block/06-refused-repeat`,
+  [#6331](https://github.com/scode/farhelm/pull/6331/changes).
