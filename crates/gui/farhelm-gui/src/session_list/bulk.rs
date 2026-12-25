@@ -90,7 +90,8 @@
 //! - **Paced as Stop and Delete are**, in the same per-host queues ([`Queued`]): one request at a time per host, hosts
 //!   independently, each row held in the operation store until its turn, a refusal on its own row, and the batch's own
 //!   marks cleared once it finishes. A row shows "Restarting…" or "Replacing…" once its request has waited two seconds
-//!   ([`super::outcome::row_wait_line`]), and a Replace's YOLO question asks on its row ([`super::replace_yolo`]).
+//!   ([`super::outcome::row_wait_line`]), and a Replace's YOLO question asks on its row or, for the
+//!   open session while that row is not drawn, in the pane ([`super::replace_yolo`]).
 //! - **What it leaves out.** A retired containerized session, silently and keeping its mark, as Stop leaves it.
 //!   A session that needs a launch edit keeps its mark too but gets a line pointing to Replace with. An environment
 //!   can exclude a row both when the bar draws and when the press arrives. Show the deletion reason or, for a
@@ -638,7 +639,7 @@ impl Target {
 
     /// Send this target's request through its row's own send, running `then` once it has settled, told whether the helm
     /// answered an environment Delete with the 504 that says it carries on (never for any other request). A Replace
-    /// settles in `window`, where a YOLO question for it would show on its row, and counts "moved on" from `mark`
+    /// settles in `window`, where a YOLO question for it would show (R-1QBY8), and counts "moved on" from `mark`
     /// ([`Queued::mark`]).
     fn start(
         &self,

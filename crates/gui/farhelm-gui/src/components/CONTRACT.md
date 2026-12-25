@@ -89,7 +89,8 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
   its stop gives Up, Down and Space to them (R-7Q1B1).
 - R-PQ114: Scroll stops are built on `components::focus_stop`, on a focus handle the caller passes. Only a reply table's
   stop, an approval card's and a terminal's upload strip differ: a press on them doesn't take focus (detail).
-- R-Q56DY: A place where focus rests uses `focus_stop` (or `scroll_stop_on` if it scrolls) on a handle it owns.
+- R-Q56DY: A place where focus rests uses `focus_stop`, inside an area that scrolls (R-4QMTF) if it can outgrow that
+  area, or `scroll_stop_on` if it scrolls itself and may hold no control, on a handle it owns.
 - R-N004A: A stop's keys are its own only while the stop itself holds focus.
 - R-73S9R: A dialog's notices region can take the body's stop (`DialogFrame::notices_stop`).
 - R-4QMTF: An opted-in scrolling region scrolls with Page Up/Down, Home and End from a control inside it (exceptions in
@@ -374,13 +375,16 @@ test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_press_on_the_st
 
 ### R-Q56DY: Resting places own their handle
 
-A place where focus rests that does not scroll (the session pane's interrupted card, and the product's stopped session's
-card once it is built) is to use `components::focus_stop` alone, with a handle it owns, so it can make the stop home
-before the stop is first drawn. A place where focus rests that scrolls (the session pane's unavailable card) takes the
-scroll stop on a handle it owns (`components::scroll_stop_on`) for the same reason.
+A place where focus rests that does not scroll, or that always holds a control (the session pane's interrupted card, and
+the product's stopped session's card once it is built), is to use `components::focus_stop` alone, with a handle it owns,
+so it can make the stop home before the stop is first drawn. If such a place can outgrow its area, the area around it
+scrolls through `components::scroll_from_controls` (R-4QMTF), which also takes the page keys, Home and End while the
+place itself holds focus. A place where focus rests that scrolls and may hold no control (the session pane's unavailable
+card) takes the scroll stop on a handle it owns (`components::scroll_stop_on`) for the same reason.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/components/tests/focus_stop.rs::a_callers_handle_made_home_before_the_stop_is_drawn_takes_focus_once_it_is
+test:crates/gui/farhelm-gui/src/components/tests/focus_stop.rs::a_callers_handle_made_home_before_the_stop_is_drawn_takes_focus_once_it_is,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_question_too_tall_for_the_recovery_card_keeps_its_focused_answer_in_view
 
 ### R-N004A: Keys only while focused
 

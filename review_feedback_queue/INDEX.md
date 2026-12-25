@@ -1693,9 +1693,9 @@ consequences.
   `selection::automatic` (`session_list/selection.rs:211`) stops excluding a session once its Delete passed the 20 s
   reply bound, so the list can open a session that is still being deleted, against `R-Y9ZAR`.
 
-- [`hidden-row-yolo-question-disables-header.md`](hidden-row-yolo-question-disables-header.md) — `replace_yolo::shown`
-  (`session_list/replace_yolo.rs:141`) draws a row's YOLO question only on that row, so hiding the row leaves it nowhere
-  while it still disables every action in the open session's header.
+- [`hidden-row-yolo-question-disables-header.md`](hidden-row-yolo-question-disables-header.md) — While a session has an
+  open question about replacing it, its greyed buttons say to wait for an action, though only an answer frees them, and
+  the question can be scrolled out of view (what is left of a finding fixed otherwise).
 
 - [`replace-yolo-answer-launches-changed-settings.md`](replace-yolo-answer-launches-changed-settings.md) — A plain
   Replace's YOLO answers (`session_list/replace_yolo.rs:212`) resend with consent whatever launch the source has by

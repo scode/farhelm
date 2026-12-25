@@ -155,10 +155,12 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 - R-M29V6: Plain Replace asks the shared YOLO question; its guarded answer sends the Replace-with request, marked as
   copied from the source (R-2ET33), with the original host incarnation, the Delete guard and a Guarded permission
   selection.
-- R-GR8HA: The guarded Replace answer reads the source's title and directory from the current listing when answered: a
-  concurrent rename can carry over, and the directory stays fixed for that session.
-- R-WCVME: If, before the YOLO answer, the source leaves the listing, moves to another host or its saved launch changes,
-  the desktop sends no guarded Replace and records the note asking the user to choose Replace again.
+- R-GR8HA: The guarded Replace answer reads the source's title and directory from the session's current entry when
+  answered, also while a filter leaves the open session's row out (R-4J40Y): a concurrent rename can carry over, and the
+  directory stays fixed for that session.
+- R-WCVME: If, before the YOLO answer, the helm no longer lists or carries the source (a filter alone does not remove
+  the open session, R-4J40Y), the source moves to another host or its saved launch changes, the desktop sends no guarded
+  Replace and records the note asking the user to choose Replace again.
 - R-GX1XF: The desktop app's Replace with sends no `intent_key`.
 - R-P529B: Desktop environment-session Delete sends `?delete_environment_session=true` (plus `failed_run` for non-ended
   direct Errors), while whole-environment consent covers all sessions; on a 504 carry-on, drop the pending op and follow
@@ -443,8 +445,8 @@ test:lifecycle_tests.rs::a_consented_replace_that_finds_its_session_busy_says_so
 
 Plain Stop requires a current host entry. A pending or failed lookup, a missing host or a session-owned host with no
 environment metadata cannot establish that plain Stop is safe. Disable the single-session control and explain why.
-Recheck before sending, including after a question, without converting a plain Stop click into consent to suspend.
-Check the host captured with the question, so a confirmed Stop is still sent when a filter has hidden the session's row
+Recheck before sending, including after a question, without converting a plain Stop click into consent to suspend. Check
+the host captured with the question, so a confirmed Stop is still sent when a filter has hidden the session's row
 meanwhile. If that check refuses the Stop, a question asked from the session's row and centered in the window stays up
 with the reason. Any other question closes and leaves the reason on the session.
 
@@ -520,13 +522,15 @@ Refines R-QK6P5.
 
 enforced_by: test:lifecycle_tests.rs::guarded_answer_replaces_with_the_saved_choices_and_delete_guard
 
-### R-GR8HA: The guarded Replace reads the current listing
+### R-GR8HA: The guarded Replace reads the session's current entry
 
-enforced_by: review
+enforced_by: test:lifecycle_tests.rs::guarded_answer_replaces_with_the_saved_choices_and_delete_guard,
+test:lifecycle_tests.rs::a_moved_yolo_questions_guarded_answer_sends_the_frozen_replace_once, review
 
 ### R-WCVME: A source that changed before the answer gets a note, not a Replace
 
-enforced_by: test:lifecycle_tests.rs::guarded_answer_leaves_a_note_if_the_source_left_the_listing, review
+enforced_by: test:lifecycle_tests.rs::guarded_answer_leaves_a_note_if_the_source_left_the_listing,
+test:lifecycle_tests.rs::a_moved_yolo_questions_guarded_answer_sends_the_frozen_replace_once, review
 
 ### R-GX1XF: Replace with sends no intent key
 

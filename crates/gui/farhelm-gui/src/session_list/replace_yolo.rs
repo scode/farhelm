@@ -1,6 +1,6 @@
 //! A plain Replace that the helm refused because the source's host asks before YOLO launches: the launcher's YOLO
-//! question, drawn where that Replace was asked (the source's row, or the open session's header or interrupted card),
-//! then the saved launch with consent or a newly composed guarded replacement.
+//! question, drawn on the source's row or at the open session (its header or interrupted card), then the saved launch
+//! with consent or a newly composed guarded replacement.
 //!
 //! R-1QBY8: the GUI answers that refusal with a prominent confirmation, "shown with the control or surface that started
 //! the launch, scrolled into view", and R-V6G9Y: "a plain Replace's question, which arrives after its reply, takes
@@ -12,16 +12,27 @@
 //!   helm writes for the command line (`super::replace::settle_sent`). The store's record of that refusal is forgotten once
 //!   the question is asked, since the question says it instead; any other refusal shows on the row as before
 //!   ([`super::outcome`]). A refusal whose source the store no longer holds asks nothing and keeps the record.
-//! - **Where.** The question belongs to the surface the Replace was asked from ([`Surface`]): the row draws it under
-//!   its lines, the header below its top row, the interrupted card inside the card (the header's place while the card
-//!   is gone), or the source's row while the source is not the open session ([`shown`]).
+//! - **Where.** The question has one place at a time, derived on every frame from where the Replace was asked
+//!   ([`Surface`]) and what is on screen ([`shown`]). A question asked at the open session (its header or its recovery
+//!   card) shows there, and on the source's row while the source is not the open session. One asked on the row shows
+//!   under the row's lines, and at the open session instead while the source is open and the sidebar does not draw its
+//!   row: a filter leaves the row out, its group is collapsed, or Hosts stands in the list's place. Otherwise it would
+//!   refuse the open session's other actions with nothing on screen to answer. A row that is only scrolled away keeps
+//!   its question, since scrolling brings it back. At the open session it is in the recovery card while that is drawn,
+//!   and below the header's top row otherwise.
 //!   One question per session, since a session has one Replace in flight at most; a later plain Replace of the session
 //!   replaces it. The question is kept here rather than by the row or the header, because the reply settles from the
 //!   operation store, with neither view at hand, and the virtualized row is rebuilt on every frame.
 //! - **Focus and scrolling.** The question takes focus (on Cancel) only if the user has not moved on since answering
 //!   Replace, and only then does the list scroll the row into view ([`take_reveal`]): the old app's arrival test had
 //!   the question leave a user who went on to type into another terminal, and their sidebar's scroll position, alone.
-//!   Answering returns focus to what held it when the question arrived, which is where the Replace question left it.
+//!   Answering returns focus to what held it when the question arrived, which is where the Replace question left it, or
+//!   to the terminal when that control is no longer drawn, such as the menu button of a row a filter left out.
+//! - **Moving.** A question that moves takes focus from no other control. An answer that holds focus keeps it, because
+//!   every place draws the same prompt with the same focus handles. Back on its row, the row may be outside the list's
+//!   view, where the list draws nothing and focus would be lost to the terminal, so that an Enter meant for Cancel
+//!   reached the agent. So the list then scrolls the row into view first ([`reveal_again`]), and only when an answer
+//!   holds focus (R-ZQ9X6).
 //! - **The answer.** The one-off answer, or the permanent answer once its host write has succeeded, sends the same
 //!   Replace again with `confirm_yolo` set: the source and the Delete guard the user's Replace question froze, on the
 //!   session's own key, at most once per question. The guarded answer carries the same guard and source key with a
@@ -41,8 +52,8 @@
 //!   refusing its session's actions, for good. A closed question draws nothing and refuses nothing, and the next
 //!   question asked prunes it.
 //!
-//! NOTE: A question on a row the list's query leaves out waits there unseen until the row is drawn again, as any
-//! refusal on that row would.
+//! NOTE: A question about a session that is not open waits unseen while the sidebar does not draw its row, as any refusal
+//! on that row would. Opening the session shows it.
 //!
 //! [`HelmMarker::YoloConfirmation`]: crate::operations::HelmMarker::YoloConfirmation
 
@@ -74,10 +85,11 @@ use crate::theme::{self, metrics};
 /// measures it with the question under it and scrolls again if the question's foot is out of view.
 const REVEAL_FRAMES: u8 = 2;
 
-/// Where a plain Replace was asked, which is where its YOLO question shows.
+/// Where a plain Replace was asked, which decides where its YOLO question shows ([`shown`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Surface {
-    /// The source's row, from its menu's Replace.
+    /// The source's row, from its menu's Replace or a bulk Restart/Replace. The question moves to the open session's
+    /// pane while the source is open and the sidebar does not draw its row.
     Row,
     /// The open session's header, from its Replace button.
     Header,
@@ -140,18 +152,27 @@ fn update(cx: &mut App, change: impl FnOnce(&mut HashMap<String, Asked>)) {
     });
 }
 
-/// `key`'s question for drawing on `surface`, if it shows there: where it was asked, except that a question asked from
-/// the header or the interrupted card shows at the source's row while the source is not the open session, since both
-/// are drawn only for the open session and the question must never be shown nowhere (R-FYHV7: "a failure or partial
-/// result shows on the source row"). The header and the card are one place, the open session's pane, which draws the
-/// question in the card while it shows the card and below the top row otherwise, never both. So a question shows in
-/// exactly one place, and only while it is open, so a surface's spacing around it goes with it.
-pub(crate) fn shown(key: &str, surface: Surface, cx: &App) -> Option<Inline<YoloAsk>> {
+/// `key`'s question for drawing on `surface`, if it shows there (R-1QBY8). `row_listed` says whether the sidebar draws
+/// `key`'s row, scrolled away or not: the pane asks the list ([`super::draws_row`]), and a row that is being drawn
+/// passes `true`.
+///
+/// A question asked at the header or the card shows on the source's row while the source is not the open session, since
+/// both are drawn only for the open session. One asked on the row shows in the open session's pane while the source is
+/// open and its row is not listed. The header and the card are one place, that pane, which draws the question in the
+/// card while it shows the card and below the top row otherwise, never both. So an open question shows in at most one
+/// place, and in exactly one while its session is open. Only an open one shows, so a surface's spacing around it goes
+/// with it.
+pub(crate) fn shown(
+    key: &str,
+    surface: Surface,
+    row_listed: bool,
+    cx: &App,
+) -> Option<Inline<YoloAsk>> {
     let asked = asked(key, cx)?;
     let open = local_state::selected(cx).as_deref() == Some(key);
     let here = match (asked.surface, surface) {
         (Surface::Row, Surface::Row) => true,
-        (Surface::Row, Surface::Header | Surface::Card) => false,
+        (Surface::Row, Surface::Header | Surface::Card) => open && !row_listed,
         (Surface::Header | Surface::Card, Surface::Row) => !open,
         (Surface::Header | Surface::Card, Surface::Header | Surface::Card) => true,
     };
@@ -181,6 +202,36 @@ pub(super) fn take_reveal(cx: &mut App) -> Option<String> {
         asked.reveal -= 1;
         Some(key.clone())
     })
+}
+
+/// Whether one of the answers of the question asked on `key`'s row holds focus now, wherever the question is drawn.
+/// Only a question asked there can come back to the row from the open session's pane.
+pub(super) fn row_question_holds_focus(key: &str, window: &Window, cx: &App) -> bool {
+    asked(key, cx).is_some_and(|asked| asked.surface == Surface::Row)
+        && question_holds_focus(key, window, cx)
+}
+
+/// Whether one of the answers of `key`'s question holds focus now, wherever it was asked and is drawn.
+pub(super) fn question_holds_focus(key: &str, window: &Window, cx: &App) -> bool {
+    asked(key, cx).is_some_and(|asked| {
+        asked.question.is_open(cx)
+            && window
+                .focused(cx)
+                .is_some_and(|focused| asked.question.owns(&focused, cx))
+    })
+}
+
+/// Have [`take_reveal`] name `key`'s row again, as when its question first took focus. The list calls it while it
+/// draws, for a question that comes back to its row from the open session's pane, so nothing is notified here.
+pub(super) fn reveal_again(key: &str, cx: &mut App) {
+    let Some(questions) = cx.try_global::<Kept>().and_then(|kept| kept.0.clone()) else {
+        return;
+    };
+    questions.update(cx, |questions, cx| {
+        if let Some(asked) = questions.asked.current(cx).get_mut(key) {
+            asked.reveal = REVEAL_FRAMES;
+        }
+    });
 }
 
 /// A YOLO refusal asks the launcher's question where the original Replace was asked. Each answer carries `sent`
@@ -216,8 +267,9 @@ pub(crate) fn ask(
                 let Some(store) = session::current_store(cx) else {
                     return;
                 };
-                // A concurrent rename can carry over to the replacement. The guarded answer still needs the source
-                // to be in the listing with the launch it offered and on the same host.
+                // A concurrent rename can carry over to the replacement. The guarded answer still needs the source's
+                // current entry, with the launch it offered and on the same host. The helm carries the open session's
+                // entry even while a filter leaves its row out (R-4J40Y).
                 let Some(row) = store
                     .read(cx)
                     .collections()
@@ -318,7 +370,8 @@ fn host_name(row: &SessionRow, host: Option<&HostView>) -> HostText {
 /// list can scroll its rows (R-7XZJY). The list's check is weaker than the prompt's: any part of an answer in view is
 /// enough here, a difference the maintainer accepted (R-930QX).
 pub(super) fn row_question(key: &str, cx: &App) -> Option<impl IntoElement> {
-    let question = shown(key, Surface::Row, cx)?;
+    // The list is drawing this row, so the row is listed.
+    let question = shown(key, Surface::Row, true, cx)?;
     let key = key.to_owned();
     Some(
         div()
@@ -346,9 +399,9 @@ pub(super) fn row_question(key: &str, cx: &App) -> Option<impl IntoElement> {
 
 /// `key`'s question for the open session's header, below its top row, inset from the sides as the header's refusal
 /// line is and 8 pixels from what is above and below it (the old `.yolo-confirmation`'s margin). `None` while the
-/// session has no open question asked from the header.
-pub(crate) fn header_question(key: &str, cx: &App) -> Option<AnyElement> {
-    let question = shown(key, Surface::Header, cx)?;
+/// session has no open question that shows in its pane ([`shown`], with the same `row_listed`).
+pub(crate) fn header_question(key: &str, row_listed: bool, cx: &App) -> Option<AnyElement> {
+    let question = shown(key, Surface::Header, row_listed, cx)?;
     Some(
         div()
             .py(px(8.))

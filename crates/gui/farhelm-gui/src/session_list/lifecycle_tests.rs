@@ -21,13 +21,15 @@ use gpui_component::Root;
 use serde_json::{Value, json};
 
 use super::delete_notice_tests::band_notices;
+use super::groups_tests::group;
+use super::host_rail::tests::filtered;
 use super::menu_tests::{
     any_layer, click_at, drawn, ended, entry, label_of, lit, plain_snapshot as snapshot, push,
 };
 use super::outcome::PROGRESS_SHOWS_AFTER;
 use super::tests::{
-    Fixture, ancestors, change, choose_menu_item as choose, inside, launcher_drawn, listing_meta,
-    open_main, painted_frame as texts, scroll_list, selected, sent, session,
+    Fixture, ancestors, carrying, change, choose_menu_item as choose, inside, launcher_drawn,
+    listing_meta, open_main, painted_frame as texts, scroll_list, selected, sent, session,
 };
 use crate::focus::Mark;
 use crate::hosts::identity::LOCAL_NAME;
@@ -2315,4 +2317,632 @@ fn enter_reveals_a_yolo_answer_after_the_listing_changed(cx: &mut TestAppContext
         panic!("the next Enter sent one Replace");
     };
     assert_eq!(body["confirm_yolo"], json!(true));
+}
+
+// ---- A row's YOLO question while the sidebar does not draw the row ---------------------------------------------------
+
+/// Where a's YOLO question is drawn, after checking that exactly one is: every step of a move asserts through this, so
+/// a frame that drew it twice or nowhere fails whatever the step was about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    Row,
+    /// Below the open session's top row.
+    Header,
+    /// In its recovery card.
+    Card,
+}
+
+fn place(cx: &mut VisualTestContext) -> Place {
+    let nodes = frame(cx);
+    let questions = nodes
+        .iter()
+        .filter(|node| node.element_id.as_deref() == Some("prompt-confirm"))
+        .count();
+    assert_eq!(questions, 1, "exactly one question is drawn");
+    if inside(&nodes, "prompt-confirm", "session-item-a") {
+        return Place::Row;
+    }
+    if inside(&nodes, "prompt-confirm", "session-interrupted-card") {
+        return Place::Card;
+    }
+    let question = test_support::bounds(cx, "prompt-confirm");
+    let header = test_support::bounds(cx, "session-header");
+    assert!(
+        question.top() >= header.bottom() && question.left() >= header.left(),
+        "a question neither on the row nor on the card is below the top row: {question:?}, {header:?}"
+    );
+    Place::Header
+}
+
+/// Push a filter that leaves the open a out. The helm still sends a's entry, since the query names the open session.
+fn filter_a_out(fake: &mut FakeHelm, cx: &mut VisualTestContext) {
+    fake.push(change(carrying(filtered(&["b"], 2, 1), "a"), &[], &[]));
+    test_support::settle(cx);
+    assert!(!drawn(cx, "session-row-a"), "the premise: a's row is gone");
+    assert_eq!(selected(cx).as_deref(), Some("a"), "the premise: a is open");
+}
+
+/// Push the whole listing again.
+fn clear_the_filter(fake: &mut FakeHelm, cx: &mut VisualTestContext) {
+    fake.push(change(listing_meta(&["a", "b"], 2, false), &[], &[]));
+    test_support::settle(cx);
+    assert!(drawn(cx, "session-row-a"), "the premise: a's row is back");
+}
+
+/// Why this matters: the open question makes every other action of its session unavailable, so with its row gone the
+/// open session's buttons were dead and nothing on screen said why or could be answered (R-1QBY8, R-FYHV7).
+///
+/// Specified: a is open, and its row's Replace met the YOLO refusal, so the question is on the row. It moves below the
+/// open session's top row when a filter leaves the row out, when the row's group collapses, and when Hosts takes the
+/// list's place, and returns to the row each time that ends. Exactly one question is drawn at every step.
+/// Below the top row, all of it fits in the smallest window.
+#[gpui::test]
+fn a_rows_yolo_question_shows_at_the_open_session_while_its_row_is_not_drawn(
+    cx: &mut TestAppContext,
+) {
+    let (mut fake, cx, id) = replacing_open(cx, session("a").grouped(10));
+    let grouped = |collapsed| {
+        let mut meta = listing_meta(&["a", "b"], 2, false);
+        meta.session_groups = vec![group(10, "Review", 1, collapsed)];
+        change(meta, &[], &[])
+    };
+    refuse_for_yolo(&mut fake, cx, id);
+    assert_eq!(place(cx), Place::Row);
+
+    filter_a_out(&mut fake, cx);
+    assert_eq!(place(cx), Place::Header, "a filter leaves the row out");
+    clear_the_filter(&mut fake, cx);
+    assert_eq!(place(cx), Place::Row, "the filter is cleared");
+
+    fake.push(grouped(true));
+    test_support::settle(cx);
+    assert!(
+        !drawn(cx, "session-row-a"),
+        "the premise: the collapsed group hides a"
+    );
+    assert_eq!(place(cx), Place::Header, "the group is collapsed");
+    fake.push(grouped(false));
+    test_support::settle(cx);
+    assert_eq!(place(cx), Place::Row, "the group is expanded");
+
+    let hosts = |shown: bool, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let list = super::window_list(window, cx).expect("the main view's list");
+            list.update(cx, |list, cx| {
+                if shown {
+                    list.show_hosts(cx);
+                } else {
+                    list.hide_hosts(cx);
+                }
+            });
+        });
+        test_support::settle(cx);
+    };
+    hosts(true, cx);
+    assert!(
+        !drawn(cx, "session-row-a"),
+        "the premise: Hosts stands in the list's place"
+    );
+    assert_eq!(place(cx), Place::Header, "Hosts is open");
+    hosts(false, cx);
+    assert_eq!(place(cx), Place::Row, "Hosts is closed");
+
+    // Nothing scrolls below the top row, so the question has to fit there.
+    filter_a_out(&mut fake, cx);
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    test_support::settle(cx);
+    assert_eq!(place(cx), Place::Header);
+    let last = test_support::bounds(cx, "prompt-confirm");
+    assert!(
+        last.bottom() <= crate::bootstrap::MIN_WINDOW_SIZE.height,
+        "the whole question is inside the smallest window: {last:?}"
+    );
+}
+
+/// Why this matters: the interrupted card takes the header's lines while it is drawn, so a moved question that only
+/// knew the header would show nowhere (R-ZW3YM).
+///
+/// Specified: as above for a filter, with a interrupted: the question moves into the recovery card and back.
+#[gpui::test]
+fn a_hidden_rows_yolo_question_shows_in_the_recovery_card(cx: &mut TestAppContext) {
+    let a = session("a")
+        .status(json!({"state": "interrupted"}))
+        .launch(json!({
+            "kind": "agent",
+            "selection": {"harness": "codex", "permissions": "yolo"},
+            "start": ["codex", "{farhelm_args}"],
+            "resume": null,
+        }));
+    let (mut fake, cx, id) = replacing_open(cx, a);
+    refuse_for_yolo(&mut fake, cx, id);
+    assert_eq!(place(cx), Place::Row);
+    filter_a_out(&mut fake, cx);
+    assert_eq!(place(cx), Place::Card);
+    clear_the_filter(&mut fake, cx);
+    assert_eq!(place(cx), Place::Row);
+}
+
+/// The question's answers in Tab's order.
+const ANSWERS: [&str; 4] = [
+    "prompt-cancel",
+    "prompt-alternative-0",
+    PERMANENT_REPLACE_ANSWER,
+    "prompt-confirm",
+];
+
+/// Assert that `answer` holds focus and is drawn wholly inside `area`.
+#[track_caller]
+fn focused_inside(cx: &mut VisualTestContext, answer: &str, area: &'static str) {
+    assert_eq!(focused_id(cx).as_deref(), Some(answer));
+    let area = test_support::bounds(cx, area);
+    let drawn = node_bounds(cx, answer);
+    assert!(
+        drawn.top() >= area.top() && drawn.bottom() <= area.bottom(),
+        "{answer} is in view: {drawn:?} in {area:?}"
+    );
+}
+
+/// Why this matters: the recovery card can't hold the whole question in a small window. A focused "Start YOLO session
+/// anyway" that moved there past the card's edge would still take Enter, unseen (R-1QBY8, R-G9KB0).
+///
+/// Specified, in the smallest window with a interrupted: the question's last answer has focus when a filter leaves a's
+/// row out. In the recovery card it still has focus and is wholly in view, though the card is taller than its area. Tab
+/// and Shift+Tab then show each answer they reach, and Home and Page Down scroll the card from an answer (R-Q56DY).
+#[gpui::test]
+fn a_question_too_tall_for_the_recovery_card_keeps_its_focused_answer_in_view(
+    cx: &mut TestAppContext,
+) {
+    let a = session("a")
+        .status(json!({"state": "interrupted"}))
+        .launch(json!({
+            "kind": "agent",
+            "selection": {"harness": "codex", "permissions": "yolo"},
+            "start": ["codex", "{farhelm_args}"],
+            "resume": null,
+        }));
+    let (mut fake, cx, id) = replacing_open(cx, a);
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    refuse_for_yolo(&mut fake, cx, id);
+    for _ in 1..ANSWERS.len() {
+        test_support::keys(cx, "tab");
+    }
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    filter_a_out(&mut fake, cx);
+    assert_eq!(place(cx), Place::Card);
+    let area = "session-interrupted-scroller";
+    let card = test_support::bounds(cx, "session-interrupted-card");
+    let last = test_support::bounds(cx, "prompt-confirm");
+    assert!(
+        last.bottom() - card.top() > test_support::bounds(cx, area).size.height,
+        "the premise: with the card at its top, the last answer would be out of view"
+    );
+    focused_inside(cx, "prompt-confirm", area);
+    for answer in ANSWERS.iter().rev().skip(1) {
+        test_support::keys(cx, "shift-tab");
+        focused_inside(cx, answer, area);
+    }
+    for answer in &ANSWERS[1..] {
+        test_support::keys(cx, "tab");
+        focused_inside(cx, answer, area);
+    }
+    let view = test_support::bounds(cx, area);
+    test_support::keys(cx, "home");
+    let card = test_support::bounds(cx, "session-interrupted-card");
+    assert_eq!(card.top(), view.top(), "Home shows the card's top");
+    test_support::keys(cx, "pagedown");
+    let card = test_support::bounds(cx, "session-interrupted-card");
+    assert!(card.top() < view.top(), "Page Down scrolls the card");
+}
+
+/// Why this matters: the question sends a Replace, which deletes the session it replaces, so moving it must not change
+/// what its answers send or let one go out twice (R-W7PNN, R-JW1F1).
+///
+/// Specified, with a filtered out and its row's question below the top row: the one-off answer sends one Replace of a
+/// with consent and the Delete guard the Replace question froze; the permanent answer writes the host's setting and
+/// then sends the same; and the guarded answer sends one Replace with a guarded launch, that guard, and a's folder and
+/// title, the title as a rename that arrived while the row was gone left it (R-GR8HA).
+fn answer_a_moved_question(cx: &mut TestAppContext, answer: &'static str) {
+    let source = ended("a").title("Notes").cwd("/work").launch(json!({
+        "kind": "agent",
+        "selection": {"harness": "codex", "permissions": "yolo"},
+        "start": ["codex", "{farhelm_args}"],
+        "resume": null,
+    }));
+    let renamed = source.clone().title("Final notes");
+    let (mut fake, cx, id) = replacing_open(cx, source);
+    refuse_for_yolo(&mut fake, cx, id);
+    filter_a_out(&mut fake, cx);
+    let hidden = carrying(filtered(&["b"], 2, 1), "a");
+    fake.push(change(hidden, &[renamed], &[]));
+    test_support::settle(cx);
+    assert_eq!(place(cx), Place::Header);
+    test_support::show_next_frame(cx);
+    test_support::click(cx, answer);
+    test_support::settle(cx);
+    if answer == PERMANENT_REPLACE_ANSWER {
+        let sent = fake.commands();
+        let [write] = &sent[..] else {
+            panic!("only the host write is out, not {} commands", sent.len());
+        };
+        assert!(write.path.ends_with("/yolo-without-asking"));
+        fake.reply(write.id, 200, Some(json!({})));
+        test_support::settle(cx);
+    }
+    let sent = requests(pending(&mut fake));
+    if answer == "prompt-alternative-0" {
+        let [(path, body)] = &sent[..] else {
+            panic!("one guarded Replace was sent, not {sent:?}");
+        };
+        assert_eq!(path, "/api/sessions/a/replace");
+        assert_eq!(body["only_if_nothing_alive"], json!(true));
+        assert_eq!(body["confirm_yolo"], json!(false));
+        assert_eq!(body["with"]["launch"]["permissions"], json!("guarded"));
+        assert_eq!(body["with"]["title"], json!("Final notes"));
+        assert_eq!(body["with"]["cwd"], json!("/work"));
+    } else {
+        assert_eq!(
+            sent,
+            [consented("a", DeleteGuard::NothingAlive)],
+            "{answer}"
+        );
+    }
+    assert!(!drawn(cx, "prompt-confirm"), "{answer} closed the question");
+}
+
+/// [`answer_a_moved_question`] for the one-off answer.
+#[gpui::test]
+fn a_moved_yolo_questions_one_off_answer_sends_the_frozen_replace_once(cx: &mut TestAppContext) {
+    answer_a_moved_question(cx, "prompt-confirm");
+}
+
+/// [`answer_a_moved_question`] for the permanent answer.
+#[gpui::test]
+fn a_moved_yolo_questions_permanent_answer_sends_the_frozen_replace_once(cx: &mut TestAppContext) {
+    answer_a_moved_question(cx, PERMANENT_REPLACE_ANSWER);
+}
+
+/// [`answer_a_moved_question`] for the guarded answer.
+#[gpui::test]
+fn a_moved_yolo_questions_guarded_answer_sends_the_frozen_replace_once(cx: &mut TestAppContext) {
+    answer_a_moved_question(cx, "prompt-alternative-0");
+}
+
+/// Why this matters: Cancel gives focus back to where it was, which was the menu button of a row that is no longer
+/// drawn. Focus must not vanish with it (R-DK175, R-S0XCJ).
+///
+/// Specified: the question arrived with focus on a's menu button and then moved below the top row. Escape, and
+/// likewise a click on Cancel, closes it, sends nothing and leaves focus on a's terminal.
+fn leave_a_moved_question(cx: &mut TestAppContext, escape: bool) {
+    let (mut fake, cx, id) = replacing_the_open_session(cx);
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("session-menu-a"),
+        "the premise: a's menu button held focus before the question"
+    );
+    refuse_for_yolo(&mut fake, cx, id);
+    filter_a_out(&mut fake, cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    if escape {
+        test_support::keys(cx, "escape");
+    } else {
+        test_support::click(cx, "prompt-cancel");
+    }
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt-confirm"), "the question went");
+    assert!(pending(&mut fake).is_empty(), "nothing was sent");
+    assert!(terminal_focused(cx), "escape: {escape}");
+}
+
+/// [`leave_a_moved_question`] with Escape.
+#[gpui::test]
+fn escape_on_a_moved_yolo_question_focuses_the_terminal(cx: &mut TestAppContext) {
+    leave_a_moved_question(cx, true);
+}
+
+/// [`leave_a_moved_question`] with a click on Cancel.
+#[gpui::test]
+fn cancelling_a_moved_yolo_question_focuses_the_terminal(cx: &mut TestAppContext) {
+    leave_a_moved_question(cx, false);
+}
+
+/// Why this matters: focus on Cancel went home to the terminal when the row vanished under it, and the Enter the user
+/// was about to press for Cancel reached the agent instead (R-ZQ9X6).
+///
+/// Specified: a is open with a live terminal, and its row's question has focus on Cancel. A status change that a
+/// filter reacts to takes the row out of the listing: the question is below the top row with Cancel still focused, and
+/// Enter cancels it, sending no Replace and no input to the terminal's program.
+#[gpui::test]
+fn a_yolo_question_keeps_focus_when_its_row_goes(cx: &mut TestAppContext) {
+    let mut main =
+        test_support::open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
+    pending(&mut main.helm);
+    main.terminal_live();
+    choose(main.cx, "session-menu-a", "session-menu-replace");
+    test_support::click(main.cx, "prompt-confirm");
+    let [(id, _, _)] = pending(&mut main.helm)[..] else {
+        panic!("one Replace was sent");
+    };
+    refuse_for_yolo(&mut main.helm, main.cx, id);
+    assert_eq!(focused_id(main.cx).as_deref(), Some("prompt-cancel"));
+    main.program_input();
+
+    let idle = session("a").status(json!({"state": "idle"}));
+    main.helm
+        .push(change(carrying(filtered(&["b"], 2, 1), "a"), &[idle], &[]));
+    test_support::settle(main.cx);
+    assert_eq!(place(main.cx), Place::Header);
+    assert_eq!(focused_id(main.cx).as_deref(), Some("prompt-cancel"));
+    test_support::keys(main.cx, "enter");
+    assert!(!drawn(main.cx, "prompt-confirm"), "Enter cancelled");
+    assert!(pending(&mut main.helm).is_empty(), "no Replace was sent");
+    assert_eq!(main.program_input(), 0, "Enter did not reach the terminal");
+}
+
+/// Why this matters: the way back is as risky as the way out. The list draws only the rows near its view, so a question
+/// that returned to a row far below it lost focus to the terminal (R-ZQ9X6). Without focus in the question, moving the
+/// list under a user who is reading it would be the fault.
+///
+/// Specified: with s001 open among 60 sessions and its question below the top row because a filter leaves s001 out, a
+/// push lists it again as the last row. With Cancel focused, that row is scrolled into view and Cancel still holds
+/// focus, wholly inside the list's view. With focus on another control, the question goes back to its row, out of view,
+/// and the list keeps its place, and so does focus.
+///
+/// In a `short` window the row and its question are taller than the list, so not all of it can be in view. The last
+/// answer then is, with Cancel: a row left at its top would hide the answers the user has to choose from. Tab from
+/// answer to answer keeps each one it reaches in view, rather than scrolling to the row above.
+fn return_to_a_far_row(cx: &mut TestAppContext, focused: bool, short: bool) {
+    let (mut fake, cx, keys) = sixty_idle_sessions(cx);
+    if short {
+        cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+        test_support::settle(cx);
+    }
+    choose(cx, "session-menu-s001", "session-menu-replace");
+    test_support::click(cx, "prompt-confirm");
+    let [(id, _, _)] = pending(&mut fake)[..] else {
+        panic!("one Replace was sent");
+    };
+    refuse_for_yolo(&mut fake, cx, id);
+    let others: Vec<&str> = keys.iter().copied().filter(|key| *key != "s001").collect();
+    fake.push(change(
+        carrying(filtered(&others, 60, 59), "s001"),
+        &[],
+        &[],
+    ));
+    test_support::settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    if !focused {
+        test_support::click(cx, "session-menu-s000");
+        test_support::keys(cx, "escape");
+        assert_eq!(focused_id(cx).as_deref(), Some("session-menu-s000"));
+    }
+    assert!(
+        !drawn(cx, "session-row-s001"),
+        "the premise: s001's row is gone"
+    );
+    assert!(
+        drawn(cx, "prompt-confirm"),
+        "the premise: the question is in the pane"
+    );
+    let first = node_bounds(cx, "session-item-s000");
+
+    let mut order = others.clone();
+    order.push("s001");
+    fake.push(change(listing_meta(&order, 60, false), &[], &[]));
+    test_support::settle(cx);
+    if focused {
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+        assert!(drawn_inside(cx, "prompt-cancel", "session-item-s001"));
+        let list = test_support::bounds(cx, "session-rows");
+        let cancel = test_support::bounds(cx, "prompt-cancel");
+        assert!(
+            cancel.top() >= list.top() && cancel.bottom() <= list.bottom(),
+            "Cancel is in the list's view: {cancel:?} in {list:?}"
+        );
+        let row = node_bounds(cx, "session-item-s001");
+        assert_eq!(
+            row.size.height > list.size.height,
+            short,
+            "the premise: only a short window cannot hold the row: {row:?} in {list:?}"
+        );
+        let last = test_support::bounds(cx, "prompt-confirm");
+        assert!(
+            last.top() >= list.top() && last.bottom() <= list.bottom(),
+            "the last answer is in the list's view: {last:?} in {list:?}"
+        );
+        assert_eq!(
+            last.bottom() - row.top() > list.size.height,
+            short,
+            "the premise: only in a short window would a row at its top hide the last answer"
+        );
+        for answer in &ANSWERS[1..] {
+            test_support::keys(cx, "tab");
+            focused_inside(cx, answer, "session-rows");
+        }
+    } else {
+        assert!(!drawn(cx, "prompt-confirm"), "the question left the pane");
+        assert_eq!(focused_id(cx).as_deref(), Some("session-menu-s000"));
+        assert_eq!(
+            node_bounds(cx, "session-item-s000"),
+            first,
+            "the list did not scroll"
+        );
+    }
+}
+
+/// [`return_to_a_far_row`] with Cancel focused.
+#[gpui::test]
+fn a_focused_yolo_question_returning_to_a_far_row_is_scrolled_into_view(cx: &mut TestAppContext) {
+    return_to_a_far_row(cx, true, false);
+}
+
+/// [`return_to_a_far_row`] with Cancel focused, in a window too short for the row and its question.
+#[gpui::test]
+fn a_yolo_question_too_tall_for_the_list_shows_its_answers_when_it_returns(
+    cx: &mut TestAppContext,
+) {
+    return_to_a_far_row(cx, true, true);
+}
+
+/// Why this matters: a row with its question can be taller than the list, and the list also scrolls to a row's
+/// neighbors, so that Tab can go on to them. In a small window that scrolled the focused control itself out of view, and
+/// Enter then acted on something the user could not see (R-1QBY8, R-W4PPP).
+///
+/// Specified, in the smallest window, with the question on the second of 60 rows, whether it was asked on that row or at
+/// the open session's top before another session was opened: Tab goes from the row through its menu button and every
+/// answer to the next row, and Shift+Tab goes back the same way. Each control is wholly in the list's view as it takes
+/// focus.
+fn tab_through_a_row_too_tall_for_the_list(cx: &mut TestAppContext, asked_at_top: bool) {
+    let (mut fake, cx, _) = sixty_idle_sessions(cx);
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    test_support::settle(cx);
+    if asked_at_top {
+        test_support::click(cx, "session-header-replace");
+    } else {
+        choose(cx, "session-menu-s001", "session-menu-replace");
+    }
+    test_support::click(cx, "prompt-confirm");
+    let [(id, _, _)] = pending(&mut fake)[..] else {
+        panic!("one Replace was sent");
+    };
+    refuse_for_yolo(&mut fake, cx, id);
+    if asked_at_top {
+        test_support::click(cx, "session-row-s000");
+        test_support::settle(cx);
+    }
+    test_support::click(cx, "session-menu-s001");
+    test_support::keys(cx, "escape");
+    assert!(
+        drawn_inside(cx, "prompt-confirm", "session-item-s001"),
+        "the premise: the question is on the row"
+    );
+    let row = node_bounds(cx, "session-item-s001");
+    let list = test_support::bounds(cx, "session-rows");
+    assert!(
+        row.size.height > list.size.height,
+        "the premise: the row is taller than the list: {row:?} in {list:?}"
+    );
+    test_support::keys(cx, "shift-tab");
+    let order: Vec<&str> = ["session-row-s001", "session-menu-s001"]
+        .into_iter()
+        .chain(ANSWERS)
+        .chain(["session-row-s002"])
+        .collect();
+    focused_inside(cx, order[0], "session-rows");
+    for control in &order[1..] {
+        test_support::keys(cx, "tab");
+        focused_inside(cx, control, "session-rows");
+    }
+    for control in order.iter().rev().skip(1) {
+        test_support::keys(cx, "shift-tab");
+        focused_inside(cx, control, "session-rows");
+    }
+}
+
+/// [`tab_through_a_row_too_tall_for_the_list`] with the question asked on the row.
+#[gpui::test]
+fn tab_shows_every_control_of_a_row_whose_question_is_too_tall(cx: &mut TestAppContext) {
+    tab_through_a_row_too_tall_for_the_list(cx, false);
+}
+
+/// [`tab_through_a_row_too_tall_for_the_list`] with the question asked at the open session's top.
+#[gpui::test]
+fn tab_shows_every_control_of_a_row_with_a_tall_question_asked_at_the_top(cx: &mut TestAppContext) {
+    tab_through_a_row_too_tall_for_the_list(cx, true);
+}
+
+/// [`return_to_a_far_row`] with focus elsewhere.
+#[gpui::test]
+fn an_unfocused_yolo_question_returning_to_a_far_row_moves_nothing(cx: &mut TestAppContext) {
+    return_to_a_far_row(cx, false, false);
+}
+
+/// Why this matters: a question may take focus as it arrives, but a move is not an arrival: a user who is in another
+/// control by then must stay there (R-1AA63). And one that arrives with its row already hidden follows the ordinary
+/// arrival rule (R-V6G9Y).
+///
+/// Specified: with a's Replace out, a filter leaves a's row out, and then the YOLO refusal arrives. The question is
+/// below the top row, with Cancel focused when the user did nothing since answering Replace, and with focus still on
+/// b's menu button when the user went there. In the latter case the question's return to its row leaves focus there too.
+fn refuse_for_a_hidden_row(cx: &mut TestAppContext, moved_on: bool) {
+    let (mut fake, cx, id) = replacing_the_open_session(cx);
+    filter_a_out(&mut fake, cx);
+    if moved_on {
+        test_support::click(cx, "session-menu-b");
+        test_support::keys(cx, "escape");
+    }
+    refuse_for_yolo(&mut fake, cx, id);
+    assert_eq!(place(cx), Place::Header);
+    let holder = if moved_on {
+        "session-menu-b"
+    } else {
+        "prompt-cancel"
+    };
+    assert_eq!(focused_id(cx).as_deref(), Some(holder));
+    clear_the_filter(&mut fake, cx);
+    assert_eq!(place(cx), Place::Row);
+    assert_eq!(focused_id(cx).as_deref(), Some(holder), "the move back");
+    filter_a_out(&mut fake, cx);
+    assert_eq!(place(cx), Place::Header);
+    assert_eq!(focused_id(cx).as_deref(), Some(holder), "the move out");
+}
+
+/// [`refuse_for_a_hidden_row`] for a user who did nothing since.
+#[gpui::test]
+fn a_yolo_question_for_a_hidden_row_takes_focus_from_a_user_who_waited(cx: &mut TestAppContext) {
+    refuse_for_a_hidden_row(cx, false);
+}
+
+/// [`refuse_for_a_hidden_row`] for a user in another control.
+#[gpui::test]
+fn a_yolo_question_for_a_hidden_row_leaves_focus_with_a_user_who_moved_on(cx: &mut TestAppContext) {
+    refuse_for_a_hidden_row(cx, true);
+}
+
+/// Why this matters: the question belongs to the session it is about, so it must not follow the user to another one or
+/// hold focus back there (R-CAC7H).
+///
+/// Specified: with a's question below a's top row and Cancel focused, opening b shows no question, and focus is on b's
+/// terminal. Opening a again shows the question again, still open.
+#[gpui::test]
+fn opening_another_session_leaves_a_moved_yolo_question_behind(cx: &mut TestAppContext) {
+    let (mut fake, cx, id) = replacing_the_open_session(cx);
+    refuse_for_yolo(&mut fake, cx, id);
+    filter_a_out(&mut fake, cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    test_support::click(cx, "session-row-b");
+    test_support::settle(cx);
+    assert_eq!(selected(cx).as_deref(), Some("b"));
+    assert!(!drawn(cx, "prompt-confirm"), "b shows no question of a's");
+    assert!(terminal_focused(cx));
+    cx.update(|_, cx| super::selection::choose("a", cx));
+    test_support::settle(cx);
+    assert_eq!(place(cx), Place::Header);
+}
+
+/// Why this matters: scrolling is not hiding. If a scrolled-away row gave its question up, the question would jump
+/// across the window under a user who only looked further down the list (R-1QBY8).
+///
+/// Specified: with s001 open and its question on its row without focus, the list is scrolled until the row is no longer
+/// drawn: no question shows below the top row, and scrolling back shows it on the row.
+#[gpui::test]
+fn a_row_that_is_only_scrolled_away_keeps_its_yolo_question(cx: &mut TestAppContext) {
+    let (mut fake, cx, _) = sixty_idle_sessions(cx);
+    choose(cx, "session-menu-s001", "session-menu-replace");
+    test_support::click(cx, "prompt-confirm");
+    let [(id, _, _)] = pending(&mut fake)[..] else {
+        panic!("one Replace was sent");
+    };
+    // The list goes on drawing a row that holds focus, so focus goes elsewhere before the question arrives.
+    test_support::click(cx, "session-menu-s000");
+    test_support::keys(cx, "escape");
+    refuse_for_yolo(&mut fake, cx, id);
+    assert!(drawn_inside(cx, "prompt-confirm", "session-item-s001"));
+    scroll_list(cx, px(5_000.));
+    assert!(
+        !drawn(cx, "session-row-s001"),
+        "the premise: the row is scrolled away"
+    );
+    assert!(!drawn(cx, "prompt-confirm"), "the question stayed with it");
+    scroll_list(cx, px(-5_000.));
+    assert!(drawn_inside(cx, "prompt-confirm", "session-item-s001"));
 }

@@ -198,8 +198,9 @@ Extension points: reported, the whole directory. An area may add, without a requ
 - or a keyboard stop for a place where focus rests, through `focus_stop` in `components/mod.rs` with a focus handle the
   area owns, a role, a label and a `Ring`, as the session pane's interrupted card is to be: the scroll stop's ring, role
   and Tab reach without its keys, so the area can make the handle home before the stop is first drawn (a region that
-  scrolls takes a `ScrollBox` or a dialog's `DialogFrame::scroll_stop` instead, and one that scrolls and is also where
-  focus rests, as the session pane's unavailable card is, takes `scroll_stop_on` with a handle the area owns);
+  scrolls takes a `ScrollBox` or a dialog's `DialogFrame::scroll_stop` instead, and one that scrolls, may hold no
+  control and is also where focus rests, as the session pane's unavailable card is, takes `scroll_stop_on` with a handle
+  the area owns);
 - or keyboard scrolling for a dialog's notices region that holds a question, through `DialogFrame::notices_stop` and a
   label: the region is a stop of its own whenever it holds no tab stop, as a body given `DialogFrame::scroll_stop` is,
   and Page Up, Page Down, Home and End scroll it from a control inside it (`scroll_from_controls`), as the old Trash

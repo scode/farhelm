@@ -663,7 +663,8 @@ fn focus_ring(insets: Edges<Pixels>, ink: theme::Token) -> Div {
 /// they cannot drift apart.
 ///
 /// Use it for a stop that is a place for focus to rest rather than a region to scroll: a session pane's interrupted
-/// card, which is home while it shows (R-KE5VJ). The handle is the caller's, made with
+/// card, which is home while it shows (R-KE5VJ). When that card outgrows its area, the area around it scrolls
+/// ([`scroll_from_controls`], R-Q56DY). The handle is the caller's, made with
 /// `.tab_stop(true)`, because such a stop must be able to be home before it is first drawn: the pane makes the card
 /// home ([`focus::set_home`]) as it learns the card is to show, and a handle kept in the stop's element state would not
 /// exist until the card's first frame. Focus reaches it once a frame draws it, since the coordinator gives no focus to

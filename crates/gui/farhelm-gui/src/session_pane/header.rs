@@ -92,7 +92,8 @@
 //!   the Delete button it would hang under is not drawn while its Delete runs.
 //! - **The YOLO question.** A Replace from the header that the source's host refuses for YOLO asks the launcher's
 //!   question below the top row, among the header's lines, rather than at the source's row
-//!   ([`crate::session_list::replace_yolo`]). It is drawn only while the source is the open session.
+//!   ([`crate::session_list::replace_yolo`]). It is drawn only while the source is the open session. A question asked on
+//!   the open session's row shows here too while the sidebar does not draw that row.
 //!
 //! The row is drawn by the pane on every frame, uncached, and reads everything it shows from the store, the operation
 //! store and the shared clocks while it draws. [`Header`] keeps the action frame, where each button and caret was
@@ -674,15 +675,17 @@ impl SessionPane {
 
     /// The lines between the top row and the terminal for `key`: a Restart's or Replace's wait once it has lasted two
     /// seconds, then the session's refusal or notice, as the old header's progress and error lines were, then the YOLO
-    /// question a Replace from this header met ([`replace_yolo`]). The wait sits below the row, never in it, so a long
-    /// host name cannot push an action out of the 650-pixel floor; the question sits there for the same reason. None
-    /// while the recovery card is drawn (`card`), which draws all three itself, so nothing shows twice. A card that
-    /// applies while a shell tab is shown in its stead draws nothing, so the lines show here then.
+    /// question a Replace met, if its place is this pane ([`replace_yolo::shown`]; `row_listed` says whether the sidebar
+    /// draws the session's row). The wait sits below the row, never in it, so a long host name cannot push an action out
+    /// of the 650-pixel floor; the question sits there for the same reason. None while the recovery card is drawn
+    /// (`card`), which draws all three itself, so nothing shows twice. A card that applies while a shell tab is shown in
+    /// its stead draws nothing, so the lines show here then.
     pub(super) fn header_lines(
         &self,
         key: &str,
         step: u8,
         card: bool,
+        row_listed: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<AnyElement> {
@@ -709,7 +712,7 @@ impl SessionPane {
             let recovery = outcome::recovery(key, "session-header", window, cx);
             lines.push(outcome::with_recovery(line, recovery).into_any_element());
         }
-        lines.extend(replace_yolo::header_question(key, cx));
+        lines.extend(replace_yolo::header_question(key, row_listed, cx));
         lines
     }
 

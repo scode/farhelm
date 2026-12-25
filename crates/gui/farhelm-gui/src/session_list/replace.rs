@@ -37,8 +37,8 @@
 //!
 //! The question, the precondition, the command and the progress line are functions of a session's row, so the open
 //! session's header (`session_pane/header.rs`) asks the same question and sends the same request, and so does the
-//! interrupted card (`session_pane/card.rs`), inline and without the quoted title. Each names its [`Surface`], which is
-//! where a YOLO question for its Replace shows.
+//! interrupted card (`session_pane/card.rs`), inline and without the quoted title. Each names its [`Surface`], which
+//! decides where a YOLO question for its Replace shows.
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::session_requests::{CreateSessionBody, ReplaceSessionBody};
@@ -154,7 +154,7 @@ pub(crate) fn launcher_warning(row: &SessionRow) -> (Option<String>, DeleteGuard
 }
 
 /// What a confirmed Replace acts on: the source, by the key the helm files it under, the guard of the row the question
-/// was drawn from, and the surface it was asked on, where a YOLO question for it would show.
+/// was drawn from, and the surface it was asked on, which decides where a YOLO question for it would show.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Frozen {
     pub(crate) key: String,
@@ -416,7 +416,7 @@ fn send_as(
 }
 
 /// The plain Replace a bulk Restart/Replace of the marked sessions (`super::bulk`) sends `key` with `guard`, settling
-/// in `window` as the row's own Replace does: asked on the row ([`Surface::Row`], where a YOLO question for it shows)
+/// in `window` as the row's own Replace does: asked on the row ([`Surface::Row`], a YOLO question's first place)
 /// and counting "moved on" from `mark`, the press that let the batch run (the bar's button, or the question's answer).
 /// A row queued behind others on its host is sent well after that press, so the mark must be the press's rather than
 /// one taken here: otherwise a replacement would take focus, or its YOLO question would, after the user had moved on

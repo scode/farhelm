@@ -1928,12 +1928,13 @@ Where the port does not match the old app, and why. Each stays until the work na
   has no row to show its words on, since they belong to the source; the selection moves on as for any removal. The old
   app showed them only in the header while the source stayed selected, which it does not here once the Replace settles.
 - A plain Replace's YOLO question shows where the Replace was asked: in the source's row, under its lines, or below the
-  open session's top row for the header's Replace (R-1QBY8: "shown with the control or surface that started the
-  launch"). A question asked from the header shows at the source's row instead while the source is not the open session,
-  since the header is drawn only for the open session, so it is never shown nowhere. The old app drew every sidebar and
-  header Replace question in one place, after the list's rows, headed "Replace <title>"; here the row or header it sits
-  in names the session, and no heading is drawn. It is drawn on the window's ground, also on the selected row's accent
-  fill.
+  open session's top row for the header's Replace (R-1QBY8). A question asked from the header shows at the source's row
+  instead while the source is not the open session, since the header is drawn only for the open session. One asked on
+  the open session's row shows below its top row, or on its recovery card, while the sidebar does not draw that row (a
+  filter, a collapsed group, or Hosts). Only a question about a session that is not open can wait unseen, until its row
+  is drawn or the session is opened. The old app drew every sidebar and header Replace question in one place, after the
+  list's rows, headed "Replace <title>"; here the row or header it sits in names the session, and no heading is drawn.
+  It is drawn on the window's ground, also on the selected row's accent fill.
 - The old row menu's Replace, Stop, Mark read, Mark unread, Pin to top, Unpin, Move up and Move down had no tooltip,
   since R-4J7VJ exempts an item that shows a description line. The component layer has no form of hover help that stands
   for a visible description, so they carry one, as Rename and Delete already did. So do Clone and Replace with…, with
