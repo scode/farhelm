@@ -2574,10 +2574,6 @@ consequences.
   `a_long_title_directory_and_error_stay_inside_the_row_at_the_narrowest_sidebar` (`session_list/row_tests.rs:690`)
   compares clipped bounds, so it passes even when a long title pushes the age out.
 
-- [`manual-unread-erased-by-app-restart.md`](manual-unread-erased-by-app-restart.md) — The memory that keeps a manual
-  Mark unread (`session_list.rs:428`) starts empty after an app restart or window reset, so the reopened session is
-  marked read again (`R-S6QD9`, `R-91S3P`); two tests pin the reset half.
-
 - [`host-state-cause-test-skips-sign-in-states.md`](host-state-cause-test-skips-sign-in-states.md) — Test gap:
   `each_host_state_names_its_cause` (`session_list/row_tests.rs:409`) omits both sign-in states, `OwnedElsewhere` and
   the open-question override in `status::stale_cause`.

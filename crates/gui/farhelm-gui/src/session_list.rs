@@ -427,9 +427,13 @@ pub struct SessionList {
 /// What the list keeps for one UI session.
 #[derive(Default)]
 struct Current {
-    /// What the open session's automatic seen mark last acted on: after a reset it starts over, so the open session is
-    /// marked again if it is unseen.
+    /// What the open session's automatic seen mark last acted on. It starts over with the UI session, so after a reset
+    /// the open session is marked again if output arrived since its last mark. `brought_back` holds that back for a
+    /// session with no seen record, which the user may have marked unread (R-91S3P).
     stamped: Stamped,
+    /// The session this UI session brought back as the open one, until the seen mark has looked at it
+    /// ([`selection::BroughtBack`]).
+    brought_back: selection::BroughtBack,
     /// Settles whenever the session's operation store changes, so the selection held back for a Delete moves on once
     /// the Delete settles. Made by the first settle under the session and dropped with this state when the session
     /// changes, so a retired operation store is never observed. It is here rather than behind
@@ -618,6 +622,11 @@ impl SessionList {
             ),
             current.kept_empty,
         );
+        current.brought_back.note(
+            selected.as_deref(),
+            &change,
+            selection::preferences(collections),
+        );
         // The seen mark is for whichever session is open once the change is made, read by key: the helm carries the
         // open session in the store also while the list leaves it out (`filters`, "The query names the open session").
         let open = match &change {
@@ -625,15 +634,14 @@ impl SessionList {
             Change::Select(key) => Some(key.clone()),
             Change::Clear => None,
         };
-        let seen = selection::seen_due(
-            match open.as_deref() {
-                None => Open::Nothing,
-                Some(key) => collections
-                    .get::<SessionRow>(key)
-                    .map_or(Open::Hidden(key), |row| Open::Shown(Listed { key, row })),
-            },
-            &current.stamped,
-        );
+        let shown = match open.as_deref() {
+            None => Open::Nothing,
+            Some(key) => collections
+                .get::<SessionRow>(key)
+                .map_or(Open::Hidden(key), |row| Open::Shown(Listed { key, row })),
+        };
+        let seen = selection::seen_due(shown, &current.stamped, current.brought_back.session());
+        current.brought_back.judged(shown);
         // Read by the memory's key before the memory moves on to the session now open (`selection`'s "Leaving a
         // running session marks it once more").
         let left = selection::leave_due(

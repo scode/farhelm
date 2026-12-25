@@ -9,6 +9,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-91S3P, R-S6QD9, R-G6GBH, R-KD04V): the maintainer decided that a Mark unread on the open session
+  survives a reconnect and a restart of the app. Until then both opened the session again and marked it read. The app
+  decides alone, from the seen record and the visit history the helm already sends, so a session that was never marked
+  is left unread too when it is brought back, and output the app learns of after the first list that has the session
+  counts as new. Source: triage outcome `manual-unread-erased-by-app-restart.md`, plan `status-follows-the-agent`.
 - 2026-12-24 (R-ZYMSN): the maintainer approved the wider clock-skew gap: on a host whose clock runs ahead of the
   helm's, activity from shortly before the end of a timed mute can still read as unseen, since such a mute now marks
   seen only what came before its deadline. Source: triage outcome `late-mute-expiry-marks-later-output-seen.md`, plan
