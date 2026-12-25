@@ -6,7 +6,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `direct-agent-codex.md` — Add experimental Codex (Farhelm) using the host's existing sign-in, with steering, explicit Queue, supported decisions, pinned subagents, recovery, atomic `/clear`, and Restart, exposed after launch and recovery checks pass. (after `direct-agent-viewport-rendering.md`)
 - [in-flight 645a71] `held-keys-stay-put.md` — Stop the repeats of a held key, and a quick second Enter after Send, from typing into an agent or answering a request.
 - [in-flight b5e849] `questions-need-a-fresh-click.md` — Make a question count only a separate click on words that were on screen, and a settings switch only a click on the value shown.
-- [pending] `menus-act-on-what-you-chose.md` — Close a sidebar menu when its items change, act only on sessions still marked, and keep a waiting Replace with… form for its own session.
+- [in-flight e1fd78] `menus-act-on-what-you-chose.md` — Close a sidebar menu when its items change, act only on sessions still marked, and keep a waiting Replace with… form for its own session.
 - [pending] `card-presses-hit-their-target.md` — Pause approval answers whenever they move, keep focus off Delete after an answer, and stop a screen reader's press from hitting whatever covers a button. (after `approvals-show-hidden-text.md`)
 - [pending] `chat-answers-match-the-screen.md` — Count permission answers and `/clear` in the Farhelm interface only for what was on screen, across reconnects and older saved sessions. (after `direct-agent-viewport-rendering.md`)
 - [pending] `approvals-show-hidden-text.md` — Make approvals say how much text is out of view, name a first message, and show invisible characters and right-to-left text.
