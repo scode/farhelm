@@ -81,8 +81,8 @@ admission decides is in this module's `INTERNALS.md`.
   the capture too, R-XV9Y4).
 - R-W4EKP: Plain Restart and capture use the saved custom-agent launch, even after the helm edits or deletes its
   registration.
-- R-JVJKA: The Claude saved-transcript check assumes the supervisor sees Claude's filesystem; a home-remapping wrapper
-  or Claude's own retention cleanup makes Restart start fresh, with a notification (known gap; see R-KFY26).
+- R-JVJKA: The Claude saved-transcript check assumes the supervisor sees Claude's filesystem; behind a home-remapping
+  wrapper, Restart without a recorded finished turn starts fresh, with a notification (known gap; see R-KFY26).
 - R-NMG3V: `SessionInfo::terminal_missing` is set when the supervisor holds no agent terminal or its host is known gone;
   an unreadable terminal, or an exited agent whose terminal holds output, keeps it clear.
 
@@ -97,7 +97,8 @@ admission decides is in this module's `INTERNALS.md`.
   launch and its snapshot.
 - R-C0AHZ: Only a definitive relaunch failure (nothing outside the database left running) restores the previous launch;
   every other outcome keeps the replacement.
-- R-8G7M0: The final relaunch comparison still fences a conversation report that races Restart.
+- R-8G7M0: The final relaunch comparison still fences a conversation report that races Restart, except one that only
+  changed how the same Claude conversation is stored before the old agent was gone (detail).
 - R-E8RX5: Restart with is the only exception to the create-time immutability of a session's launch.
 
 **Named starts**
@@ -229,10 +230,10 @@ test:crates/farhelm-supervisor/src/service/core.rs::a_retry_whose_directory_was_
 ### R-JB9SF: Plain Restart resumes the session's own conversation
 
 Beyond R-75ND8 (Restart resumes the session's own conversation): the agent relay has no selector for a different
-conversation. The exceptions are named Restart with (R-RG0ME) and a Claude Restart whose reported transcript does not
-exist, which runs the start command instead (R-0ZB62, R-KFY26) unless that start command fails the pre-stop checks
-(R-3NW63). Grok Build 2.x can itself open a new conversation after a visible lookup failure (R-75ND8). R-Q6EV7's older
-launches with a bare `--` in Custom flags don't resume either.
+conversation. The exceptions are named Restart with (R-RG0ME) and a Claude Restart without a recorded finished turn
+whose reported transcript does not exist, which runs the start command instead (R-0ZB62, R-KFY26) unless that start
+command fails the pre-stop checks (R-3NW63). Grok Build 2.x can itself open a new conversation after a visible lookup
+failure (R-75ND8). R-Q6EV7's older launches with a bare `--` in Custom flags don't resume either.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_restart_runs_the_filled_resume_command, review
 
@@ -307,10 +308,10 @@ enforced_by: review
 
 ### R-JVJKA: The saved-transcript check and Claude's filesystem
 
-Beyond R-KFY26 (a missing Claude transcript starts fresh): the check (R-0ZB62) assumes the supervisor sees Claude's
-filesystem. A wrapper that gives Claude a different view of its home while keeping its process ancestry visible would
-make every Restart of a saved conversation start fresh. A transcript Claude's own retention cleanup removed starts fresh
-too, where Claude would have printed an error.
+Beyond R-KFY26 (without a recorded finished turn, a missing Claude transcript starts fresh): the check (R-0ZB62) assumes
+the supervisor sees Claude's filesystem. Behind a wrapper that gives Claude a different view of its home while keeping
+its process ancestry visible, a Restart without a recorded finished turn starts fresh and says so. With one the check is
+skipped (R-D91AD), so a transcript Claude's own retention cleanup removed gives Claude's error.
 
 enforced_by: review
 
@@ -370,7 +371,13 @@ test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_with_whose_confirmat
 
 ### R-8G7M0: The relaunch comparison fences racing reports
 
-enforced_by: review
+After the stop, Restart reads the capture again. If it names the same Claude conversation in another form (R-MY1TD),
+Restart goes on with that form, also for the transcript check (R-31KTP). Any other change stops the relaunch, after the
+old agent has been stopped.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_turn_finished_while_the_old_agent_stops_is_resumed,
+review
 
 ### R-E8RX5: A session's launch is otherwise immutable
 

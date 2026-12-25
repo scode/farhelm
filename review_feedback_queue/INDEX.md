@@ -733,10 +733,6 @@ consequences.
   (`tensorlake/build.rs:1237`) lists snapshots without waiting for termination, so a suspend snapshot still being
   written is missed, forgotten and billed out of sight.
 
-- [`claude-restart-blank-behind-home-wrapper.md`](claude-restart-blank-behind-home-wrapper.md) — Restart of a Claude
-  session behind a home-remapping wrapper finds no transcript (`agent_kind/mod.rs:2811`), so it silently starts a blank
-  conversation and forgets the real one (`R-JVJKA` names it a known gap without accepting it).
-
 - [`repeated-tool-start-blanks-approval-action.md`](repeated-tool-start-blanks-approval-action.md) — `start_tool`
   rebuilds a running call's kept action from an empty base (`direct_agent/acp.rs:4353`), so a sparse repeated start
   blanks it or marks a lost one known, and Allow can be offered without the command (`R-2G0T3`).
@@ -1620,8 +1616,8 @@ consequences.
 
 - [`trailing-grok-drift-wrapper-bypasses-version-gate.md`](trailing-grok-drift-wrapper-bypasses-version-gate.md) — Test
   gap: `drift/mod.rs:1634` wraps every Grok Build 2.x drift case in `selection.wrapper_prefix = [env, GROK_HOME=...]`,
-  making `requires_grok_build` false so neither `shim_grok_version_ok` nor `grok_restart_version_ok` ever runs against
-  the real `grok` binary.
+  making `requires_grok_build` false so neither `shim_grok_version_ok` nor `check_grok_restart_version` ever runs
+  against the real `grok` binary.
 
 - [`trailing-grok-require-offered-leaks-cli-flag.md`](trailing-grok-require-offered-leaks-cli-flag.md) —
   `LaunchHarness::require_offered` hardcodes "For Grok Build 2.x use --agent grok-build." and is rendered verbatim
@@ -1722,8 +1718,9 @@ consequences.
   into `hosts/terminal` in `#5461`.
 
 - [`trailing-service-core-vendor-manifest-underdeclares.md`](trailing-service-core-vendor-manifest-underdeclares.md) —
-  Spec manifest: `service/core/vendor/CONTRACT.md` under-declares `implements`, `depends`, and `SHARED/running-sessions`
-  participation after the `#5461` split (and `service/core/CONTRACT.md` keeps a stale `INTERNALS.md` allowance count).
+  Spec manifest: `service/core/vendor/CONTRACT.md` omits `durability-and-upgrades` and the
+  `crates/farhelm-proto/src/launch` dependency, and `SHARED/running-sessions.md` omits the module as participant (and
+  `service/core/CONTRACT.md` keeps a stale summary and `INTERNALS.md` allowance count).
 
 - [`trailing-r-mt5qx-dropped-template-name-bounds.md`](trailing-r-mt5qx-dropped-template-name-bounds.md) — Spec text:
   tightening `R-MT5QX` (`crates/SHARED/agent-relay.md:96`) in `#5463` dropped template-name doorway validation bounds
@@ -2501,7 +2498,7 @@ consequences.
 
 - [`agent-restart-card-omits-fresh-start.md`](agent-restart-card-omits-fresh-start.md) — An agent's Restart card for
   Claude shows only the resume command, but Allow runs the start command and a new conversation when the transcript is
-  missing (`approvals/model.rs:821`; `R-6CE4M`).
+  missing and no finished turn is recorded (`approvals/model.rs:821`; `R-6CE4M`).
 
 - [`review-host-double-click-advises-denying.md`](review-host-double-click-advises-denying.md) — A second press on
   Review host… tells the user to close the open Add host dialog and try again, but that dialog is the request's own and

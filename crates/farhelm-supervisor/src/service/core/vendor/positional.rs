@@ -20,8 +20,10 @@ enum RecordCheck {
 enum StoredValue {
     /// The id itself.
     PlainId,
-    /// A `claude:` locator carrying the transcript Claude reported with the id, or the bare id when the report named
-    /// none it can store (`agent_kind::claude::stored_conversation`). Restart reads the file's existence from it.
+    /// The form that tells Restart whether to look for the conversation's file (R-KFY26). A finished turn, and any
+    /// later report of a conversation already stored as a bare id, stores the bare id. Any other report stores a
+    /// `claude:` locator with the transcript Claude named, if it named a usable one
+    /// (`agent_kind::claude::stored_conversation`).
     ClaudeTranscript,
 }
 
@@ -93,8 +95,9 @@ impl Supervisor {
     /// binding. Ancestor correction and its once-per-launch notification commit
     /// together after any required vendor record check. The stored binding is
     /// a plain ID with ownership version 0, except that Claude's carries the
-    /// transcript path its report named, as a `claude:` locator. Stop is a selecting report, but
-    /// acknowledgments of rival or unverified Stops leave capture untouched.
+    /// transcript path its report named, as a `claude:` locator, until a Stop
+    /// for that conversation is admitted (R-XT70F). Stop is a selecting report,
+    /// but acknowledgments of rival or unverified Stops leave capture untouched.
     /// Validation and storage failures remain errors, and so does a pinned
     /// process that cannot be read, for as long as the report is worth another
     /// try (R-ARERC); after that a Stop counts as unverified.
@@ -226,6 +229,14 @@ impl Supervisor {
         // Built after every check that reads the raw id, so the locator is only ever what gets stored.
         let conversation = match policy.stored_value {
             StoredValue::PlainId => conversation,
+            // An admitted Stop proves that Claude finished a turn in this conversation, so Restart can leave finding it
+            // to Claude. The bare id is how that is remembered, so a later SessionStart for the same conversation,
+            // which names the file again, must not turn it back into a locator.
+            StoredValue::ClaudeTranscript
+                if stop || row.captured_conversation.as_ref() == Some(&conversation) =>
+            {
+                conversation
+            }
             StoredValue::ClaudeTranscript => crate::agent_kind::claude::stored_conversation(
                 &conversation,
                 transcript_path.as_ref(),

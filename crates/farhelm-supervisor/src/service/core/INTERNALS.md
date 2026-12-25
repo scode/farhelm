@@ -221,13 +221,16 @@ enforced_by: review
 
 ### R-31KTP: When the saved-or-not choice is made
 
-A prompt saved at the last moment is resumed. Because the check never refuses, the rule that refusals come before the
-stop still holds.
+A prompt saved at the last moment is resumed, and so is a conversation whose first finished turn (R-KFY26) Claude
+reported before the old agent was gone: reports still waiting on disk are applied before the choice. Because the check
+never refuses, the rule that refusals come before the stop still holds.
 
 Why: once nothing of the old run is left, nothing can create the file, so the answer is final.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_transcript_saved_while_the_old_agent_stops_is_resumed
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_transcript_saved_while_the_old_agent_stops_is_resumed,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_turn_finished_while_the_old_agent_stops_is_resumed,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_finished_turn_still_waiting_on_disk_is_resumed
 
 ### R-K0Y45: How the transcript is checked
 
@@ -265,9 +268,11 @@ test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_fresh
 
 ### R-D91AD: What skips the check
 
-A named restart is a Restart with that names a conversation.
+A named restart is a Restart with that names a conversation. A Claude capture is a bare ID after a recorded finished
+turn (R-KFY26), when its report named no usable path (R-Q3FKG), or when an older build stored it.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_finished_turn_resumes_a_conversation_whose_file_is_missing,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_bare_id_from_an_older_build_resumes_unchecked,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_named_restart_runs_its_conversation_whatever_was_saved
 

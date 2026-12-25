@@ -74,8 +74,8 @@ R-ANTM3, in the launch-agent-options part, lists every harness's Guarded flags.
   carrying a recognized sub-agent marker.
 - R-37YHE: Claude sessions running across the pinning upgrade start unpinned and keep their old command line without
   `Stop` until relaunch; no upgrade machinery compensates (accepted).
-- R-F3C0Y: Farhelm keeps Claude's reported transcript path only to check at Restart, after the old agent stops, whether
-  it exists; the file is never read or watched.
+- R-F3C0Y: Farhelm keeps Claude's reported transcript path only until a finished turn is recorded (R-KFY26), to check
+  after Restart's stop if the file exists; it is never read or watched.
 
 ## Rules
 
@@ -280,12 +280,14 @@ test:crates/farhelm/tests/e2e/hook_identity.rs::child_first_claude_capture_is_co
 
 `Stop` reports the current conversation ID; it is not a confirmation of a prior `SessionStart`. It can establish the
 first pin, update the pinned process's conversation, or correct a child-first selection when a recorded ancestor
-reports, under the same capture rules. When the pin refuses a rival emitter's `Stop`, Farhelm acknowledges it without
-changing the binding, pin, offer or notifications and without a refusal warning.
+reports, under the same capture rules. An admitted `Stop` also records a finished turn for its conversation, which
+decides whether Restart checks the transcript file (R-KFY26). When the pin refuses a rival emitter's `Stop`, Farhelm
+acknowledges it without changing the binding, pin, offer or notifications and without a refusal warning.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_stop_selects_without_session_start_and_preserves_pin_ancestors,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_stop_corrects_child_first_capture_and_notifies_once,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::a_finished_turn_keeps_claudes_capture_a_plain_id,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_stop_silences_rivals_but_preserves_validation_and_write_errors
 
 ### R-SHFRY: When the pin releases
@@ -314,8 +316,9 @@ enforced_by: review
 
 ### R-F3C0Y: The transcript path is checked, never read
 
-The path is kept beside the conversation ID. Captures stored as bare IDs by older builds stay resumable unchecked.
+The path is kept beside the conversation ID. Captures stored as bare IDs (R-D91AD) are resumed unchecked.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::only_a_claude_report_stores_its_transcript_beside_the_id,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::a_finished_turn_keeps_claudes_capture_a_plain_id,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_bare_id_from_an_older_build_resumes_unchecked

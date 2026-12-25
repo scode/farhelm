@@ -9,6 +9,10 @@ command, the resume command. If Claude's saved conversation file is missing (it 
 up), Allow runs the session's start command and begins a new conversation. The card shows neither that command nor that
 possibility.
 
+Narrower since plan `restart-finds-the-conversation`: the fresh start now happens only when no finished turn is recorded
+and the file is missing, and the session's bell then names the dropped conversation. The quotes of R-KFY26 and R-NWSAY
+below are the older texts.
+
 ## Details
 
 Bucket: `other`. The card misstates what Allow does in one narrow case, but both commands are the session's own stored

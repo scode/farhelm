@@ -7,6 +7,11 @@ Reviewed commit: 9341d19e04200aec635069311525e008c6272875
 No runtime bug, but the new `service/core/vendor` spec manifest under-declares its product parts, module dependencies,
 and `SHARED/running-sessions` participation after `#5461`.
 
+Narrowed by plan `restart-finds-the-conversation`: still open are `durability-and-upgrades` in `implements`,
+`crates/farhelm-proto/src/launch` in `depends`, the module as participant in `SHARED/running-sessions.md`, and the stale
+summary and `INTERNALS.md` allowance count in `service/core/CONTRACT.md`. The rest below is fixed, except that R-7WX44,
+R-W6C2T and R-7SHMM are still not listed.
+
 ## Details
 
 Bucket: `other`. From the trailing review of

@@ -21,9 +21,9 @@ part.
 - R-3XDE5: Restart is offered only when Farhelm knows the agent type, has captured the conversation and can resume it;
   otherwise Restart is unavailable, never a fresh start or another command (only R-KFY26 runs a fresh command, see also
   R-X7AK4 and R-Q6EV7's older launches).
-- R-KFY26: When Claude's reported transcript file is missing after stop, Restart runs the start command, clears the
-  capture (R-XV9Y4) and notifies, naming the dropped conversation — the only case Restart runs a fresh command (see
-  R-X7AK4; named/bare-ID/pre-stop exceptions in detail).
+- R-KFY26: When the session's Claude conversation has no recorded finished turn and its reported transcript file is
+  missing after stop, Restart runs the start command, clears the capture (R-XV9Y4) and notifies, naming the dropped
+  conversation — the only case Restart runs a fresh command (see R-X7AK4; named/plain-ID/pre-stop exceptions in detail).
 - R-8NVQA: Restart is the only relaunch mechanism: the resume offered on an interrupted session is the same operation,
   and there is no fresh-restart variant.
 - R-1B2H0: Bash and Zsh sessions have no conversation to resume: their Restart actions are unavailable, and Replace
@@ -137,9 +137,9 @@ part.
 - R-816JY: At Restart's exact-target check a missing file or a different conversation withdraws Resume, and a read
   failure refuses that Restart and keeps Resume; none of these launches an agent (Claude's transcript excepted:
   R-8DKG3). See detail for notification and retry wording.
-- R-8DKG3: Claude's transcript check only tests whether the file exists and never refuses or withdraws; a missing file
-  makes Restart run the start command and notify (R-KFY26), and that fresh start clears the capture (R-XV9Y4); an
-  unreadable one resumes as usual.
+- R-8DKG3: Claude's transcript check applies only without a recorded finished turn (R-KFY26), only tests whether the
+  file exists and never refuses or withdraws; a missing file makes Restart run the start command and notify (R-KFY26),
+  and that fresh start clears the capture (R-XV9Y4); an unreadable one resumes as usual.
 
 **Process layout**
 
@@ -163,10 +163,11 @@ part.
 ### R-75ND8: Restart preserves the conversation
 
 R-3VMY2 says exactly which conversation that is. Restart always means the conversation is preserved. A Claude session
-whose reported transcript does not exist starts fresh and says so (R-KFY26). Grok Build 2.x itself can open a new
-conversation after a visible failure (R-X7AK4). The accepted tracking gaps under which Restart may resume an earlier
-conversation or none are R-BPTZ2, R-J0AV3, R-GC9N8, R-WB6GW, R-T7RS3, R-6BT3F and R-Q6EV7's older launches with a bare
-`--` in Custom flags; R-XH7Z4 only lets capture evidence go once the session cannot resume, bounded by R-0ASFV.
+without a recorded finished turn whose reported transcript does not exist starts fresh and says so (R-KFY26). Grok Build
+2.x itself can open a new conversation after a visible failure (R-X7AK4). The accepted tracking gaps under which Restart
+may resume an earlier conversation or none are R-BPTZ2, R-J0AV3, R-GC9N8, R-WB6GW, R-T7RS3, R-6BT3F and R-Q6EV7's older
+launches with a bare `--` in Custom flags; R-XH7Z4 only lets capture evidence go once the session cannot resume, bounded
+by R-0ASFV.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_restart_runs_the_filled_resume_command,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::an_interrupted_hook_reported_session_resumes_its_conversation
@@ -185,21 +186,29 @@ test:crates/farhelm-supervisor/src/agent_kind/mod.rs::the_restart_offer_reflects
 
 ### R-KFY26: A missing Claude transcript
 
-This covers Claude never having saved the conversation it reported (as before its first prompt) and a file missing after
-real turns alike: Restart runs the start command instead of failing to resume. R-0ASFV limits only the evidence
-allowance of R-XH7Z4, not this case.
+This covers a conversation Claude never saved, as before its first prompt. A finished turn is recorded when Farhelm
+admits Claude's `Stop` for the conversation the session is in, and lasts until Farhelm admits a report of another
+conversation; older builds recorded none. With one, Restart resumes by ID whether or not Farhelm can see the file. If
+Claude cannot find it, Claude says so and exits; Farhelm starts nothing else and keeps the ID. R-0ASFV limits only the
+evidence allowance of R-XH7Z4, not this case.
 
-Exceptions: a named restart (a Restart with that names a conversation) and a capture an older build stored as a bare ID
-skip the check (R-D91AD). The start command is prepared before anything is stopped, through the same pre-stop checks as
+Accepted gap: a conversation with real content still starts fresh, with the notification, when its file is missing and
+no finished turn is recorded: its first turn was interrupted, the report was lost or refused, the session left the
+conversation and came back, or an older build stored the capture, and no turn has finished since.
+
+Exceptions: a named restart (a Restart with that names a conversation) and a capture stored as a plain ID (the cases are
+R-D91AD's) skip the check. The start command is prepared before anything is stopped, through the same pre-stop checks as
 the resume command (custom program expansion, a command launch's placeholder check, the executable-argv rule); one that
 fails them only loses the fresh option, and the Restart resumes unchecked, with a warning in the supervisor log
 (R-3NW63).
 
-Why: Farhelm cannot tell "never saved" from "removed later" or from a file that was moved or that a wrapper hides, so it
-starts fresh and names the old conversation.
+Why: Claude refuses to resume a conversation it never saved. A missing file alone does not show that: the folder may
+have changed or a wrapper may hide the file.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_restart_before_claude_saved_anything_runs_the_start_command,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_finished_turn_resumes_a_conversation_whose_file_is_missing,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::leaving_a_conversation_forgets_its_finished_turn,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::restart_with_starts_the_replacement_when_nothing_was_saved
 
 ### R-8NVQA: One relaunch mechanism
@@ -667,10 +676,10 @@ enforced_by: review
 ### R-NWSAY: Resume is never faked, and history never looks proven
 
 A historical capture's ownership version is never upgraded to look proven. R-KFY26's missing Claude transcript is
-outside this rule: without the reported file Farhelm knows of no Resume to turn into anything, so Restart starts fresh
-and tells the user, and that is the only case in which Farhelm runs a fresh command. R-X7AK4 is visible. R-Q6EV7's older
-launches with a bare `--` in Custom flags are an accepted exception: Farhelm runs their resume command, but the agent
-reads the conversation selector as plain text and doesn't resume.
+outside this rule: without a recorded finished turn and without the reported file, Farhelm knows of no Resume to turn
+into anything, so Restart starts fresh and tells the user, and that is the only case in which Farhelm runs a fresh
+command. R-X7AK4 is visible. R-Q6EV7's older launches with a bare `--` in Custom flags are an accepted exception:
+Farhelm runs their resume command, but the agent reads the conversation selector as plain text and doesn't resume.
 
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::codex_pin_migration_preserves_old_capture_without_backfill,
 test:crates/farhelm-supervisor/src/service/core.rs::a_historical_codex_row_without_provenance_offers_no_resume_after_reload,

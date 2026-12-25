@@ -1,6 +1,6 @@
 //! Restart of a Claude session whose report named a transcript: the resume command when Claude saved the
-//! conversation, the start command when Farhelm finds no transcript (R-KFY26), which also clears the capture (R-XV9Y4)
-//! and tells the user which conversation was dropped (R-NEB0H).
+//! conversation or finished a turn in it, the start command when it did neither as far as Farhelm can tell (R-KFY26),
+//! which also clears the capture (R-XV9Y4) and tells the user which conversation was dropped (R-NEB0H).
 //!
 //! Each test drives the public Restart path on a supervisor with real terminal hosts and reads the launch spec the
 //! supervisor published for the relaunched generation, which is what the launch shim would execute. The shim itself is
@@ -499,6 +499,272 @@ async fn the_new_runs_report_does_not_resolve_the_dropped_conversation() {
     );
     sup.capture_pass(true).await;
     assert_dropped_notice(sup, id, 1, &legacy).await;
+}
+
+/// Put `session` through reports of `events` from the Claude of its current launch, each an event name and a
+/// conversation, all naming a transcript file that does not exist. They carry the launch's own generation, as the hook
+/// of a restarted Claude does: a report for an earlier launch is refused.
+async fn report_turns(session: &ClaudeSession, events: &[(&str, &str)]) {
+    for (event, conversation) in events {
+        let transcript = session
+            .transcript_path
+            .with_file_name(format!("{conversation}.jsonl"));
+        assert!(
+            transcript.symlink_metadata().is_err(),
+            "the fixture premise: Farhelm finds no file at {}",
+            transcript.display()
+        );
+        let mut report = claude_pin::claude_report(event, conversation, &transcript);
+        let row = session.sup.store.session(&session.id).await.unwrap();
+        report.launch_generation = Some(row.unwrap().generation);
+        session
+            .sup
+            .report_conversation(&session.id, report)
+            .await
+            .expect("the session's own Claude reports");
+    }
+}
+
+/// The loss this guards: `/cd` moves Claude's file, or a wrapper hides it, and Restart of a session with real work in
+/// it started a new conversation, although Claude would have found the old one by its ID. Specified, for both launch
+/// kinds: once Claude has finished a turn in the conversation, a Restart that finds no file runs the resume command,
+/// keeps the capture and the Resume offer, and posts nothing. The resumed Claude then names a file under the session's
+/// folder, where a moved conversation has none, and the next Restart must still resume.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_finished_turn_resumes_a_conversation_whose_file_is_missing() {
+    for launch in [Launch::Command, Launch::Agent] {
+        let state = StateDir::new();
+        let session = claude_session(&state, Transcript::Missing, launch, None).await;
+        let (sup, id) = (&session.sup, &session.id);
+        report_turns(&session, &[("Stop", ID)]).await;
+        for generation in 1..=2 {
+            restart(&session, launch, How::Plain)
+                .await
+                .expect("the Restart");
+            let spec = spec_of(&state, id, generation);
+            assert!(!ran_start(&spec), "{launch:?}: {:?}", spec.argv);
+            let row = sup.store.session(id).await.unwrap().unwrap();
+            assert_eq!(
+                row.captured_conversation.as_deref(),
+                Some(ID),
+                "{launch:?}: the session keeps its conversation"
+            );
+            assert_eq!(
+                sup.session_snapshot(id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .restart_offer,
+                RestartOffer::Resume,
+                "{launch:?}"
+            );
+            assert_eq!(
+                notices(sup, id).await,
+                [],
+                "{launch:?}: nothing was dropped"
+            );
+            report_turns(&session, &[("SessionStart", ID)]).await;
+        }
+    }
+}
+
+/// The user can press Restart while Claude works, and the turn can finish while Farhelm stops it. Claude's report then
+/// changes how the conversation is stored after the Restart has read it, and a Restart that took that for another
+/// conversation would refuse with the agent already stopped. Specified, for both launch kinds and with no file: when the
+/// first finished turn is reported once the old agent is gone, the Restart resumes the conversation, keeps it, and posts
+/// nothing; when the report names another conversation instead, the Restart still refuses, because the user was not
+/// offered that one.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_turn_finished_while_the_old_agent_stops_is_resumed() {
+    for launch in [Launch::Command, Launch::Agent] {
+        for (event, conversation) in [("Stop", ID), ("SessionStart", "conv-other")] {
+            let state = StateDir::new();
+            // Filled once the session exists. Weak, since the supervisor owns the seam that holds it.
+            let late: Arc<std::sync::OnceLock<(std::sync::Weak<Supervisor>, String)>> =
+                Arc::default();
+            let transcript = state
+                .path()
+                .join("projects")
+                .join(format!("{conversation}.jsonl"));
+            let mut seams = host_seams();
+            let reporting = late.clone();
+            seams.faults.restart_stopped = Some(Arc::new(move || {
+                let (sup, id) = reporting.get().expect("the session exists by now");
+                let sup = sup.upgrade().expect("the supervisor runs this Restart");
+                let report = claude_pin::claude_report(event, conversation, &transcript);
+                // The seam is synchronous. The Restart holds nothing that admission waits for.
+                tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current().block_on(sup.report_conversation(id, report))
+                })
+                .expect("the late report is admitted");
+            }));
+            let session =
+                claude_session_with(&state, Transcript::Missing, launch, None, seams).await;
+            let (sup, id) = (&session.sup, &session.id);
+            late.set((Arc::downgrade(sup), id.clone()))
+                .expect("set only here");
+            let outcome = restart(&session, launch, How::Plain).await;
+            let row = sup.store.session(id).await.unwrap().unwrap();
+            assert_eq!(
+                row.captured_conversation
+                    .as_deref()
+                    .and_then(crate::agent_kind::claude::session_id)
+                    .as_deref(),
+                Some(conversation),
+                "{launch:?}: the late report was recorded, and the Restart kept it"
+            );
+            assert_eq!(
+                notices(sup, id).await,
+                [],
+                "{launch:?}: nothing was dropped"
+            );
+            if conversation == ID {
+                outcome.expect("the Restart");
+                let spec = spec_of(&state, id, 1);
+                assert!(!ran_start(&spec), "{launch:?}: {:?}", spec.argv);
+            } else {
+                let error = outcome.expect_err("the user was not offered this conversation");
+                assert!(
+                    format!("{error:#}").contains("restart offer changed"),
+                    "{launch:?}: {error:#}"
+                );
+            }
+        }
+    }
+}
+
+/// A Claude session with no transcript, on a supervisor where the report of a finished turn in `conversation` appears on
+/// disk during the next Restart, once the old agent is gone. It is written in the seam right before the Restart decides
+/// what to run, so the file watch has no time to apply it first.
+async fn session_with_waiting_turn(
+    state: &StateDir,
+    launch: Launch,
+    conversation: &str,
+) -> ClaudeSession {
+    use crate::hook_report::{self, HookReport, RecordedLink};
+    // Filled in below, since the report's ancestry names the old agent's process.
+    let waiting: Arc<std::sync::OnceLock<(String, HookReport)>> = Arc::default();
+    let mut seams = host_seams();
+    let (reporting, state_dir) = (waiting.clone(), state.path().to_path_buf());
+    seams.faults.restart_stopped = Some(Arc::new(move || {
+        let (id, report) = reporting.get().expect("the session exists by now");
+        hook_report::write_report(&state_dir, id, report).expect("leave the report on disk");
+    }));
+    let session = claude_session_with(state, Transcript::Missing, launch, None, seams).await;
+    let agent = session.sup.sessions.lock().await[&session.id]
+        .terminal
+        .as_ref()
+        .expect("an agent terminal")
+        .probe()
+        .expect("the agent probe")
+        .live_pid()
+        .expect("the fixture premise: the old agent runs");
+    let agent = crate::procs::ProcessIdentity::read(agent).expect("the old agent's identity");
+    let link = |pid, ppid, start, argv: &[&str]| crate::procs::ChainLink {
+        pid,
+        ppid,
+        start,
+        exe: format!("/opt/test/{}", argv[0]).into_bytes(),
+        argv: Some(argv.iter().map(|word| word.as_bytes().to_vec()).collect()),
+        cwd: None,
+    };
+    // Only the hook command's own words are accepted as a reporter.
+    let hook = link(900_110, agent.pid, 2, &["farhelm", "internal", "hook"]);
+    let transcript = session
+        .transcript_path
+        .with_file_name(format!("{conversation}.jsonl"));
+    let report = HookReport {
+        version: hook_report::FORMAT_VERSION,
+        vendor: farhelm_proto::ReportVendor::Claude,
+        conversation: conversation.to_string(),
+        source: String::new(),
+        transcript_path: Some(serde_json::json!(transcript)),
+        hook_event_name: Some(serde_json::json!("Stop")),
+        agent_id: None,
+        ancestry: Some(vec![
+            RecordedLink::from(&hook),
+            RecordedLink::from(&link(agent.pid, 1, agent.start, &["claude"])),
+        ]),
+        ancestry_ended: None,
+    };
+    assert!(
+        waiting.set((session.id.clone(), report)).is_ok(),
+        "set only here"
+    );
+    session
+}
+
+/// Claude's hook leaves its report as a file, and the supervisor may not have picked that file up yet when the Restart
+/// looks for a finished turn. A Restart that missed it would drop a conversation with a finished turn in it, since the
+/// relaunch discards the old run's reports. Specified, for both launch kinds and with no transcript: when the first
+/// finished turn's report is on disk once the old agent is gone, the Restart resumes the conversation, stores it as a
+/// plain ID and posts nothing.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_finished_turn_still_waiting_on_disk_is_resumed() {
+    for launch in [Launch::Command, Launch::Agent] {
+        let state = StateDir::new();
+        let session = session_with_waiting_turn(&state, launch, ID).await;
+        let (sup, id) = (&session.sup, &session.id);
+        restart(&session, launch, How::Plain)
+            .await
+            .expect("the Restart");
+        let spec = spec_of(&state, id, 1);
+        assert!(!ran_start(&spec), "{launch:?}: {:?}", spec.argv);
+        let row = sup.store.session(id).await.unwrap().unwrap();
+        assert_eq!(row.captured_conversation.as_deref(), Some(ID), "{launch:?}");
+        assert_eq!(
+            notices(sup, id).await,
+            [],
+            "{launch:?}: nothing was dropped"
+        );
+    }
+}
+
+/// A Restart that names its conversation doesn't care which one the old agent was in last. Applying a waiting report of
+/// another conversation would only make the relaunch refuse, with the old agent already stopped. Specified: with such a
+/// report on disk once the old agent is gone, the Restart runs the conversation it names.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_waiting_report_does_not_stop_a_restart_that_names_its_conversation() {
+    let state = StateDir::new();
+    let session = session_with_waiting_turn(&state, Launch::Agent, "conv-other").await;
+    restart(&session, Launch::Agent, How::Named)
+        .await
+        .expect("the Restart");
+    let spec = spec_of(&state, &session.id, 1);
+    assert!(
+        spec.argv.iter().any(|word| word == "named-target"),
+        "{:?}",
+        spec.argv
+    );
+}
+
+/// A finished turn says nothing about another conversation, which Claude may never have saved: resuming that one would
+/// fail and leave the session without a running agent. Specified, with no file for either conversation: after a
+/// finished turn in one, a Restart before the next one's first prompt starts fresh and names the next one; and a
+/// session that left a conversation with a finished turn and came back starts fresh and names that conversation,
+/// because the capture holds one conversation and remembers nothing of the ones before it (R-KFY26's accepted gap).
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn leaving_a_conversation_forgets_its_finished_turn() {
+    for events in [
+        [("Stop", "conv-other"), ("SessionStart", ID)].as_slice(),
+        [
+            ("Stop", ID),
+            ("SessionStart", "conv-other"),
+            ("SessionStart", ID),
+        ]
+        .as_slice(),
+    ] {
+        let state = StateDir::new();
+        let session = claude_session(&state, Transcript::Missing, Launch::Agent, None).await;
+        let (sup, id) = (&session.sup, &session.id);
+        report_turns(&session, events).await;
+        restart(&session, Launch::Agent, How::Plain)
+            .await
+            .expect("the Restart");
+        let spec = spec_of(&state, id, 1);
+        assert!(ran_start(&spec), "{events:?}: {:?}", spec.argv);
+        assert_dropped_notice(sup, id, 1, &claude_launch(Launch::Agent)).await;
+    }
 }
 
 /// Where a fresh start's relaunch goes wrong in [`a_fresh_start_that_goes_wrong_still_names_the_conversation`].

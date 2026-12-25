@@ -89,7 +89,8 @@ accepted report (R-H4XZZ); this module is where reports are accepted. The user-f
   per-session profile file (R-T7RS3); they leave no trust state outside that file, and only that file can outlive the
   process.
 - R-G0FD4: Sessions launched before Stop was injected keep their old argv until relaunch: a Codex pending clear cannot
-  be confirmed, and Claude's correction waits for another SessionStart (accepted).
+  be confirmed, Claude's correction waits for another SessionStart, and Claude's Restart keeps checking the transcript
+  file (R-KFY26) (accepted).
 - R-CB872: For Grok's and Antigravity's hook files, the session hint and Restart wording use the per-generation setup
   result (so they explain an earlier launch after the opt-in changes), and a verified capture from an existing callback
   makes a launch with a resume command eligible for Restart at once, subject to the old Grok compatibility check

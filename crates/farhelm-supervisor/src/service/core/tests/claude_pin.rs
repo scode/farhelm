@@ -598,6 +598,25 @@ fn positional_stop_report(
     report
 }
 
+/// A report from this launch's Claude, which this live test process stands in for: `event` is the hook that sent it,
+/// and `transcript` the file Claude named with `conversation`, as real Claude does on every event. The Restart tests
+/// use it to put a session through the turns and conversation changes that decide what its capture stores.
+pub(super) fn claude_report(
+    event: &str,
+    conversation: &str,
+    transcript: &std::path::Path,
+) -> ReportedConversation {
+    let emitter = ProcessIdentity::read(std::process::id()).expect("this process's identity");
+    let mut report = if event == "Stop" {
+        positional_stop_report(CLAUDE, conversation, &[emitter])
+    } else {
+        positional_pin_report(CLAUDE, conversation, &[emitter])
+    };
+    report.hook_event_name = Some(serde_json::json!(event));
+    report.transcript_path = Some(serde_json::json!(transcript));
+    report
+}
+
 /// Stop can recover an unpinned launch and select its later current conversation.
 /// A shorter repeat must retain the first report's correction ancestors, and
 /// neither selection introduces transcript confirmation or version-1 provenance.
@@ -852,13 +871,14 @@ async fn stop_silences_rivals_but_preserves_validation_and_write_errors(case: Pi
     );
 }
 
-/// Restart can only tell whether Claude saved its conversation if the transcript Claude named reaches the stored
-/// capture, and only Claude's report may store one: Muse and Antigravity reports stay plain ids. Specified, through
-/// each vendor's own dispatch with a live emitter: a Claude report carrying an absolute `transcript_path` stores a
-/// `claude:` locator holding exactly the reported id and that path, keeps the version-0 Resume offer, and fills the
-/// resume command with the id alone; a historical bare-id capture of the same conversation moving to that locator
-/// posts no notification; the next report without a path stores the bare id; and a Muse report carrying a path
-/// stores its bare id.
+/// Before a finished turn, Restart can only tell whether Claude saved its conversation if the transcript Claude named
+/// reaches the stored capture, and only Claude's report may store one: Muse and Antigravity reports stay plain ids.
+/// Specified, through each vendor's own dispatch with a live emitter: a Claude report of a new conversation carrying an
+/// absolute `transcript_path` stores a `claude:` locator holding exactly the reported id and that path, keeps the
+/// version-0 Resume offer, and fills the resume command with the id alone; a report without a path stores the bare id,
+/// which a later report of the same conversation with a path leaves as it is;
+/// and a Muse report carrying a path stores its bare id. What a finished turn changes is
+/// [`a_finished_turn_keeps_claudes_capture_a_plain_id`].
 #[farhelm_testtrace::test]
 async fn only_a_claude_report_stores_its_transcript_beside_the_id() {
     let state = StateDir::new();
@@ -866,8 +886,7 @@ async fn only_a_claude_report_stores_its_transcript_beside_the_id() {
         .await
         .unwrap();
     let emitter = ProcessIdentity::read(std::process::id()).unwrap();
-    // The seeded bare id: the same conversation, now reported with its transcript.
-    let transcript = "/home/u/.claude/projects/-tmp/historical-claude.jsonl";
+    let transcript = "/home/u/.claude/projects/-tmp/conv-1.jsonl";
 
     let id = "claude-transcript";
     seed_pin_session(&sup, id, CLAUDE).await;
@@ -876,7 +895,7 @@ async fn only_a_claude_report_stores_its_transcript_beside_the_id() {
         seeded.notifications.is_empty(),
         "the premise: the seeded session has no notification"
     );
-    let mut report = positional_pin_report(CLAUDE, "historical-claude", &[emitter]);
+    let mut report = positional_pin_report(CLAUDE, "conv-1", &[emitter]);
     report.transcript_path = Some(serde_json::json!(transcript));
     sup.report_conversation(id, report).await.unwrap();
     let observed = observe_claude_pin(&sup, id).await;
@@ -889,7 +908,7 @@ async fn only_a_claude_report_stores_its_transcript_beside_the_id() {
             .expect("a Claude locator was stored"),
         crate::agent_kind::SessionLocator {
             version: 1,
-            session_id: "historical-claude".into(),
+            session_id: "conv-1".into(),
             session_file: Some(transcript.into()),
         }
     );
@@ -907,7 +926,7 @@ async fn only_a_claude_report_stores_its_transcript_beside_the_id() {
         Some(vec![
             "claude".to_string(),
             "--resume".into(),
-            "historical-claude".into()
+            "conv-1".into()
         ]),
         "the id alone is the resume selector"
     );
@@ -920,6 +939,14 @@ async fn only_a_claude_report_stores_its_transcript_beside_the_id() {
         Some("conv-2"),
         "a report without a path stores the bare id"
     );
+    let mut report = positional_pin_report(CLAUDE, "conv-2", &[emitter]);
+    report.transcript_path = Some(serde_json::json!(transcript));
+    sup.report_conversation(id, report).await.unwrap();
+    assert_eq!(
+        observe_claude_pin(&sup, id).await.conversation.as_deref(),
+        Some("conv-2"),
+        "a later report that names a file leaves the bare id"
+    );
 
     let muse = "muse-transcript";
     seed_pin_session(&sup, muse, MUSE).await;
@@ -930,6 +957,60 @@ async fn only_a_claude_report_stores_its_transcript_beside_the_id() {
         observe_claude_pin(&sup, muse).await.conversation.as_deref(),
         Some("muse-1")
     );
+}
+
+/// A finished turn proves that Claude can resume the conversation, and Restart remembers that only through the stored
+/// form: a plain id is resumed without looking for the file, which `/cd` may have moved or a wrapper may hide
+/// (R-KFY26). A later report that put the file back would silently bring that check back, and a finished turn that
+/// outlived its conversation would make Restart resume one Claude never saved. Specified, for reports that all name a
+/// file: a conversation an older build stored as a plain id stays one; a new conversation gets its file; its `Stop`
+/// leaves the plain id, and so does every later `SessionStart` for it; another conversation gets its file again. The
+/// session keeps its Resume offer throughout, and none of it posts a notification.
+#[farhelm_testtrace::test]
+async fn a_finished_turn_keeps_claudes_capture_a_plain_id() {
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .unwrap();
+    let id = "claude-finished-turn";
+    seed_pin_session(&sup, id, CLAUDE).await;
+    for (event, conversation, plain) in [
+        ("SessionStart", "historical-claude", true),
+        ("SessionStart", "conv-1", false),
+        ("SessionStart", "conv-1", false),
+        ("Stop", "conv-1", true),
+        ("SessionStart", "conv-1", true),
+        ("Stop", "conv-1", true),
+        ("SessionStart", "conv-2", false),
+    ] {
+        let transcript = std::path::PathBuf::from("/home/u/.claude/projects/-tmp")
+            .join(format!("{conversation}.jsonl"));
+        sup.report_conversation(id, claude_report(event, conversation, &transcript))
+            .await
+            .unwrap();
+        let observed = observe_claude_pin(&sup, id).await;
+        let stored = observed
+            .conversation
+            .as_deref()
+            .expect("a capture was stored");
+        assert_eq!(
+            crate::agent_kind::claude::session_id(stored).as_deref(),
+            Some(conversation),
+            "{event}: {stored}"
+        );
+        assert_eq!(
+            crate::agent_kind::claude::transcript(stored),
+            (!plain).then_some(transcript),
+            "{event} for {conversation}: {stored}"
+        );
+        assert_eq!(observed.version, 0);
+        assert_eq!(observed.row_offer, RestartOffer::Resume);
+        assert!(
+            observed.notifications.is_empty(),
+            "{event} for {conversation}: {:?}",
+            observed.notifications
+        );
+    }
 }
 
 /// Claude's original ancestor-correction and version-0 contract survives sharing.

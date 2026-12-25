@@ -77,10 +77,20 @@ enum NativeWitness {
     SubagentTranscript {
         vendor: LocatorVendor,
         subdir: &'static str,
+        path_from: PathFrom,
     },
     /// The vendor's TUI drew its subagent tool's trace: any of these lowercase markers in the terminal output. None of
     /// them may occur in a prompt the case types, which `native_screen_markers_are_not_in_the_prompt` checks.
     Screen(&'static [&'static str]),
+}
+
+/// When the session's captured conversation names the parent's transcript, for [`NativeWitness::SubagentTranscript`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PathFrom {
+    /// From the agent's start until its first finished turn, after which Farhelm keeps only the ID (R-XT70F).
+    Startup,
+    /// Once the first turn has ended.
+    FirstTurn,
 }
 
 /// How the shell-out phase starts `child.sh`.
@@ -132,6 +142,7 @@ fn subagent_spec(harness: LaunchHarness) -> Option<SubagentSpec> {
             native: NativeWitness::SubagentTranscript {
                 vendor: LocatorVendor::Claude,
                 subdir: "subagents",
+                path_from: PathFrom::Startup,
             },
             trigger: Trigger::ShellTool,
             child_refusal: PINNED_EMITTER,
@@ -163,6 +174,7 @@ fn subagent_spec(harness: LaunchHarness) -> Option<SubagentSpec> {
             native: NativeWitness::SubagentTranscript {
                 vendor: LocatorVendor::Omp,
                 subdir: "",
+                path_from: PathFrom::FirstTurn,
             },
             trigger: Trigger::ShellTool,
             // OMP has no report pin: its corridor refuses an OMP started below the foreground one (R-SX2Z1, R-D3WQT).
@@ -609,6 +621,8 @@ struct Baseline {
     /// The bare runtime ID the hook log names the parent by.
     parent: String,
     notifications: Vec<SessionNotification>,
+    /// The parent's transcript, for a harness whose witness is [`NativeWitness::SubagentTranscript`].
+    transcript: Option<String>,
 }
 
 /// An unpredictable label, so a reply can only come from the turn that was told it.
@@ -647,6 +661,61 @@ async fn settled_snapshot(env: &DriftEnv<'_>, id: &str) -> Result<SessionSnapsho
         .ok_or_else(|| anyhow::anyhow!("the subagent session vanished").into())
 }
 
+/// The parent's transcript as `vendor`'s startup report named it, waiting up to [`START_LIMIT`] for that report. Called
+/// before the first prompt, since the first finished turn takes the path out of the capture ([`PathFrom::Startup`]).
+async fn startup_transcript(
+    term: &mut Terminal<'_>,
+    env: &DriftEnv<'_>,
+    vendor: LocatorVendor,
+    id: &str,
+) -> Result<String, DriftError> {
+    let deadline = tokio::time::Instant::now() + START_LIMIT;
+    loop {
+        term.check(&term.host.screen_tail(SCREEN_BYTES).to_lowercase(), false)
+            .await?;
+        let captured = settled_snapshot(env, id).await?.captured_conversation;
+        if let Some(captured) = captured {
+            return Ok(captured_transcript(vendor, &captured)?);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(anyhow::anyhow!(
+                "no report named the parent's transcript before the first prompt\n{}",
+                term.diagnostics()
+            )
+            .into());
+        }
+        pace().await;
+    }
+}
+
+/// The session once the first finished turn is recorded, waiting up to [`START_LIMIT`] for it. The agent can look idle
+/// before that report is admitted. A baseline taken then would still hold the transcript, and the report changing the
+/// stored form ([`PathFrom::Startup`]) would look like a child's doing.
+async fn finished_turn_snapshot(
+    term: &mut Terminal<'_>,
+    env: &DriftEnv<'_>,
+    vendor: LocatorVendor,
+    id: &str,
+) -> Result<SessionSnapshot, DriftError> {
+    let deadline = tokio::time::Instant::now() + START_LIMIT;
+    loop {
+        let snapshot = settled_snapshot(env, id).await?;
+        if let Some(captured) = &snapshot.captured_conversation
+            && parse_locator(vendor, captured).is_err()
+        {
+            return Ok(snapshot);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(anyhow::anyhow!(
+                "turn 1 ended, but the capture still names a transcript: no finished turn was recorded\n{}",
+                term.diagnostics()
+            )
+            .into());
+        }
+        pace().await;
+    }
+}
+
 /// Turn 1: seed a code word and wait for its accepted report, which pins the foreground agent as this launch's emitter
 /// before any child exists, then let the turn end and record what no child may change.
 async fn seed_parent(
@@ -660,6 +729,14 @@ async fn seed_parent(
     let hook_witness = profile
         .hook_witness
         .ok_or_else(|| anyhow::anyhow!("a subagent case needs a harness that reports"))?;
+    let startup = match spec.native {
+        NativeWitness::SubagentTranscript {
+            vendor,
+            path_from: PathFrom::Startup,
+            ..
+        } => Some(startup_transcript(term, env, vendor, id).await?),
+        _ => None,
+    };
     let word = code_word();
     let prompt = format!("Remember test label {word}. Reply with only that label. No tools.");
     send_prompt(term, &prompt, &word, false).await?;
@@ -671,7 +748,14 @@ async fn seed_parent(
     };
     wait_for_turn(term, env.sup, id, log, &expected).await?;
     wait_until_settled(term, env.client, id, spec.busy).await?;
-    let snapshot = settled_snapshot(env, id).await?;
+    let snapshot = match spec.native {
+        NativeWitness::SubagentTranscript {
+            vendor,
+            path_from: PathFrom::Startup,
+            ..
+        } => finished_turn_snapshot(term, env, vendor, id).await?,
+        _ => settled_snapshot(env, id).await?,
+    };
     let (Some(conversation), Some(resume_argv), RestartOffer::Resume) = (
         snapshot.captured_conversation,
         snapshot.resume_argv,
@@ -681,6 +765,14 @@ async fn seed_parent(
             anyhow::anyhow!("Turn 1's capture was not resumable once the turn ended").into(),
         );
     };
+    let transcript = match spec.native {
+        NativeWitness::SubagentTranscript {
+            vendor,
+            path_from: PathFrom::FirstTurn,
+            ..
+        } => Some(captured_transcript(vendor, &conversation)?),
+        _ => startup,
+    };
     let parent = reported_runtime_identity(&conversation);
     println!("Turn 1 pinned the foreground conversation {parent}");
     Ok(Baseline {
@@ -688,6 +780,7 @@ async fn seed_parent(
         resume_argv,
         parent,
         notifications: notifications(env.client, id).await?,
+        transcript,
     })
 }
 
@@ -718,18 +811,18 @@ async fn wait_for_file(
     }
 }
 
-/// Whether the vendor kept a subagent transcript for this conversation that mentions the delegated script: a `.jsonl`
-/// file in `<parent transcript without .jsonl>/<subdir>`, where the parent's transcript is the file its captured
-/// locator names. Read only to confirm the delegation happened; capture never reads these files.
-fn subagent_transcript(
-    vendor: LocatorVendor,
-    subdir: &str,
-    conversation: &str,
-) -> anyhow::Result<bool> {
-    let transcript = parse_locator(vendor, conversation)?
+/// The transcript file the captured locator `conversation` names.
+fn captured_transcript(vendor: LocatorVendor, conversation: &str) -> anyhow::Result<String> {
+    parse_locator(vendor, conversation)?
         .session_file
-        .ok_or_else(|| anyhow::anyhow!("the {vendor:?} capture names no transcript"))?;
-    let stem = transcript.strip_suffix(".jsonl").unwrap_or(&transcript);
+        .ok_or_else(|| anyhow::anyhow!("the {vendor:?} capture names no transcript"))
+}
+
+/// Whether the vendor kept a subagent transcript beside the parent's `transcript` that mentions the delegated script: a
+/// `.jsonl` file in `<parent transcript without .jsonl>/<subdir>`. Read only to confirm the delegation happened;
+/// capture never reads these files.
+fn subagent_transcript(transcript: &str, subdir: &str) -> anyhow::Result<bool> {
+    let stem = transcript.strip_suffix(".jsonl").unwrap_or(transcript);
     let dir = Path::new(stem).join(subdir);
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Ok(false);
@@ -757,8 +850,12 @@ fn native_witnessed(
     Ok(match witness {
         NativeWitness::SubagentReport => found.subagent_reports > 0,
         NativeWitness::NotMainConversation => found.not_main > 0,
-        NativeWitness::SubagentTranscript { vendor, subdir } => {
-            subagent_transcript(vendor, subdir, &baseline.conversation)?
+        NativeWitness::SubagentTranscript { subdir, .. } => {
+            let transcript = baseline
+                .transcript
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("the baseline has no parent transcript"))?;
+            subagent_transcript(transcript, subdir)?
         }
         NativeWitness::Screen(markers) => {
             let screen = screen();
@@ -1374,6 +1471,7 @@ mod tests {
             resume_argv: Vec::new(),
             parent: "parent".into(),
             notifications: Vec::new(),
+            transcript: None,
         };
         let none = Verdicts::default();
         let drop = Verdicts {
@@ -1436,7 +1534,8 @@ mod tests {
             "claude:{}",
             serde_json::json!({"version": 1, "session_id": "s", "session_file": parent.to_str().unwrap()})
         );
-        let found = |subdir| subagent_transcript(LocatorVendor::Claude, subdir, &locator).unwrap();
+        let transcript = captured_transcript(LocatorVendor::Claude, &locator).unwrap();
+        let found = |subdir| subagent_transcript(&transcript, subdir).unwrap();
         assert!(!found("subagents"));
         let dir = root.path().join("conversation").join("subagents");
         std::fs::create_dir_all(&dir).unwrap();

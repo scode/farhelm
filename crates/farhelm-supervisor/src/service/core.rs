@@ -4136,9 +4136,8 @@ pub(super) fn refuse_unconsented_stop_reading(
 /// R-75ND8, R-3XDE5: Restart preserves the conversation, and when Farhelm knows
 /// it cannot resume, Restart is unavailable, never a fresh start or another
 /// command. So the one argv this function returns is the resume
-/// command. Its one exception is decided elsewhere and later: a Claude session
-/// whose reported transcript does not exist once the old agent has stopped runs
-/// its start command instead (`Supervisor::restart_session_named`,
+/// command. Its one exception is decided elsewhere and later: the fresh Claude
+/// start of R-KFY26 (`Supervisor::restart_session_named`,
 /// `Supervisor::fresh_restart_argv`); this function still returns the resume
 /// command for it. The refusal is a `Conflict` naming the offer's reason,
 /// because the client's next move is to refresh and show that reason rather
@@ -13479,15 +13478,15 @@ impl Supervisor {
     ///    Restart reaps leftover descendants before relaunching, within the
     ///    containment limits).
     /// 2. Chooses what to run, now that nothing of the old run can still
-    ///    write: the resume command, or, for a Claude capture whose reported
-    ///    transcript does not exist, the start command prepared before the
-    ///    stop (`agent_kind::unsaved_conversation_check`).
+    ///    write: the resume command, or, when R-KFY26 calls for a fresh
+    ///    Claude start, the start command prepared before the stop
+    ///    (`agent_kind::unsaved_conversation_check`).
     /// 3. Hands off to [`Supervisor::relaunch`] for everything destructive,
     ///    on a supervisor-owned task: from the generation claim through
     ///    republication, the span must not be cancellable by the connection
     ///    that asked for it (see that method's docs).
     ///
-    /// Restart resumes, except when Claude's transcript is missing (step 2): a session
+    /// Restart resumes, except for that fresh Claude start (step 2): a session
     /// whose CURRENT offer is not `Resume` is refused before anything is
     /// stopped (see [`relaunch_argv`]). The captured conversation identity is
     /// RETAINED across the relaunch; [`SessionStore::begin_relaunch`] says why.
@@ -14071,6 +14070,44 @@ impl Supervisor {
 
         if let Some(stopped) = self.seams.faults.restart_stopped() {
             stopped();
+        }
+        // Claude's report of a finished turn can still be a file on disk that
+        // no pass has picked up. Apply it now that the old run can write no
+        // more: the relaunch discards what is left of the old run's reports,
+        // and a missed first turn would start the conversation over (R-31KTP).
+        // Only for a Restart whose transcript check decides that. One that
+        // names its conversation, say, gains nothing from the pass, and a
+        // report of another conversation would make the relaunch refuse it.
+        if fresh_start.is_some() {
+            self.capture_pass(true).await;
+        }
+        // The agent may have finished a turn since `snapshot` was read, and
+        // for Claude that rewrites the stored conversation (R-MY1TD). Take the
+        // new form over: the relaunch compares the capture with the one read
+        // here, and would refuse, with the agent already stopped, although the
+        // conversation is the same. The transcript check goes by the new form
+        // too, so a turn finished this late still counts (R-KFY26). Another
+        // conversation is not taken over, and the relaunch refuses it.
+        let mut snapshot = snapshot;
+        let mut fresh_start = fresh_start;
+        let captured = self
+            .store
+            .session(session_id)
+            .await?
+            .and_then(|row| row.captured_conversation);
+        if crate::agent_kind::restates_conversation(
+            snapshot.kind,
+            snapshot.captured_conversation.as_deref(),
+            captured.as_deref(),
+        ) {
+            snapshot.captured_conversation = captured;
+            fresh_start = fresh_start.and_then(|(_, fresh)| {
+                let transcript = crate::agent_kind::unsaved_conversation_check(
+                    snapshot.kind,
+                    snapshot.captured_conversation.as_deref(),
+                )?;
+                Some((transcript, fresh))
+            });
         }
         // Decided only now that the old agent's process tree is gone: nothing
         // can create the transcript any more, so the answer is final, and a
@@ -18143,9 +18180,9 @@ impl Supervisor {
         // replacement deserves its own diagnostic because it changes what the
         // next restart will target, including a pending foreground clear. The
         // stored value can also change form for the same conversation (a
-        // Claude id from an older build gaining its transcript as a `claude:`
-        // locator), so the line says the stored value changed, not that the
-        // conversation did.
+        // Claude `claude:` locator becoming the plain id once a turn has
+        // finished, R-MY1TD), so the line says the stored value changed, not
+        // that the conversation did.
         if let Some(was) = displaced {
             info!(
                 session = %id, was = %was, now = %conversation,
