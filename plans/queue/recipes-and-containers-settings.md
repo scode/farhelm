@@ -618,3 +618,51 @@ Without a change of meaning: PR 1 adds its tests to R-DT3YT's `enforced_by`, and
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim 477ea4).
+
+### Where this stands
+
+The plan is built and reviewed, except for one last check that can't run on this machine.
+
+The plan settles ten review findings about Settings, the session launcher and the session list, most of them places that
+did not show the current state. For example, a press on Build snapshot could start a paid rebuild if the button changed
+just before the press, and a message about a failed cleanup stayed after the item was gone. You decided how each one is
+fixed during triage on 2026-12-24. All ten are settled in eight draft PRs, #6683 to #6690, and their tests pass. One of
+them an earlier plan had already fixed, so only a test was added.
+
+What is missing is the review of on-screen wording that every plan needs when it changes what Farhelm says. The
+project's rules allow only one reviewer for it, Gemini 4 Neon through Antigravity, and Antigravity is signed out here.
+An agent may not sign in for you or use another model instead.
+
+This plan adds almost no new words. These are all the wording changes:
+
+- Settings → Recipes, for a recipe whose base only runs in containers: "Base changed since this snapshot was built" and
+  "Packages changed since this snapshot was built". Both are existing sentences without their second half, "; rebuild it
+  to apply the change" or "; rebuild it to apply them".
+- "1 CPU" instead of "1 CPUs", in the launcher's recipe list and in a host's details.
+- While a container recipe is being prepared, the host's line in Settings and the note in the launcher say "Preparing…"
+  first, then why the host can't be used, if it can't. Before, that reason, an outdated image or an earlier failure
+  could stand there instead. The words themselves are not new.
+- With compact rows on, a session whose sandbox or container is being deleted, or could not be deleted, has a small
+  clock after its title. The clock's name (which screen readers speak) and the row's description now say "Deleting…" or
+  "Delete failed". Before, they said "Host being deleted" in both cases. The clock's hover help is now the normal row's,
+  for example "Deleting this session's container failed, so its actions are unavailable. Open Hosts to retry deleting
+  it."
+
+### The question
+
+How should the wording review be settled?
+
+1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
+   The commits to review are `70eaccb948b7cded76d53ddd61355c9b50757e67..a4f420848dd725bd5f8a31cf56d3f2798fbb66b6`.
+   Earlier plans that stopped for this reason were settled this way, on the machine of the agent that lands the plans.
+   The next agent to take this plan applies the findings and delivers. This needs nothing from you while that machine is
+   signed in, and one sign-in to Antigravity otherwise.
+2. **Accept the wording as it is, for this plan only.** The next agent delivers the plan without the review, and the
+   report says so. The risk is small, since nearly all of the words were already in the app.
+
+If no machine is signed in and that can't change soon, take the second: a few small wording changes aren't worth holding
+back these fixes.
