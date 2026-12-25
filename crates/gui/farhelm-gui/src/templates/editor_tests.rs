@@ -2567,6 +2567,36 @@ fn a_rename_with_nothing_bound_goes_straight_to_the_deletion(cx: &mut TestAppCon
     one(&mut helm, Method::Delete, "/api/templates/codex-deep");
 }
 
+/// Why: a template stored as `web/api` could not be renamed away: the new copy was saved, but the UI channel refused
+/// the old name's deletion, which left both. Specified: another name with a slash is refused in words about the name,
+/// with nothing sent (R-G1759); `web-api` is saved under its own path and then `web/api` is deleted by the query form
+/// (R-HQ281).
+#[gpui::test]
+fn a_stored_name_with_a_slash_is_renamed_away(cx: &mut TestAppContext) {
+    let stored = template("web/api", templates()[0].fields.clone());
+    let (mut helm, cx) = open_header(cx, std::slice::from_ref(&stored), None);
+    open_editor(&mut helm, "template-open-web/api", cx);
+    cx.simulate_input("-2");
+    settle(cx);
+    click(cx, "templates-save");
+    assert!(
+        painted(cx).contains("A new template name cannot contain / or \\"),
+        "{}",
+        painted(cx)
+    );
+    assert!(helm.commands().is_empty());
+
+    click(cx, "templates-name");
+    retype(cx, "web-api");
+    click(cx, "templates-save");
+    let (id, _) = one(&mut helm, Method::Put, "/api/templates/web-api");
+    let renamed = template("web-api", stored.fields.clone());
+    push(&mut helm, &[renamed, stored], Availability::Available, cx);
+    helm.reply(id, 200, None);
+    settle(cx);
+    one(&mut helm, Method::Delete, "/api/templates?name=web%2Fapi");
+}
+
 /// A rename that fails between its steps must say so and keep the old template, which still holds the mark (the old
 /// dialog's words: "the old template was kept"), and the rename's own preference write must not be reported by the
 /// list's refusal line as one of the list's. Specified: after a number-key write from the list succeeded (so the list

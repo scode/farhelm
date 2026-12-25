@@ -28,12 +28,13 @@
 //!   field's text: it is escaped by that field's rule and replaced by removing and adding Approvals, and the parsed
 //!   words drawn under it come from the stored words, never from the escapes it shows.
 //! - **Saving.** Save is the one write: `PUT /api/templates/{name}` with the whole template, as work on the template's
-//!   key in the operation store. It refuses first, in the old order: a new or changed name with whitespace, the helm's
-//!   own shape check, the draft's own reason ([`Draft::refusal`]), then a name another template has
-//!   ([`name_refusal`]). A refusal or a failed save is said in the dialog's status line under the panes, where the old
-//!   dialog said it; a failed save keeps the draft for the user to correct and is never retried. While the save is in
-//!   flight Save is busy (it keeps focus and ignores presses), every input is read-only, and every other edit is
-//!   refused. Once it succeeds, the saved draft is the baseline.
+//!   key in the operation store (a stored name holding `/` or `\` goes in the query instead, [`template_path`]). It
+//!   refuses first, in the old order: a new or changed name the new-name rule refuses (R-G1759), the helm's own shape
+//!   check, the draft's own reason ([`Draft::refusal`]), then a name another template has ([`name_refusal`]). A refusal
+//!   or a failed save is said in the dialog's status line under the panes, where the old dialog said it; a failed save
+//!   keeps the draft for the user to correct and is never retried. While the save is in flight Save is busy (it keeps
+//!   focus and ignores presses), every input is read-only, and every other edit is refused. Once it succeeds, the saved
+//!   draft is the baseline.
 //! - **Names are read from the store.** The templates the helm pushed are the list a new name is checked against.
 //!   A change this window makes is pushed before the reply to the command that made it (`ui_channel::run` in the helm
 //!   crate sends a command's changes, then its reply), so the list already holds a template just saved, which closes
@@ -49,7 +50,7 @@
 //!   draft back). The whole rename counts as one save for Save's busy state and the dialog's.
 //! - **Duplicate** (stored templates only) opens an unsaved copy of the template as it was opened or last saved, not of
 //!   unsaved edits, named by [`duplicate_name`] over the stored names, as a new template that needs Save.
-//! - **Delete** (stored templates only) sends `DELETE /api/templates/{name}` at once, unsaved edits or not (R-F116A:
+//! - **Delete** (stored templates only) sends `DELETE` to the same path at once, unsaved edits or not (R-F116A:
 //!   "Template Delete is immediate"). Its label is decided from the stored template when the footer is drawn: one that
 //!   fails the shared save check (R-NNAQK) says "Delete permanently", since Undo restores through the ordinary save,
 //!   which the helm would refuse. The enabled button must have appeared for this editor, stored name and
@@ -1606,11 +1607,25 @@ fn make_input(
     }
 }
 
-/// `DELETE /api/templates/{name}`: Delete, and a rename's last step, removing the old name. Work on the name's key, of
+/// The path a template write is sent to: `/api/templates/{name}`, or `/api/templates?name=` for a name holding `/` or
+/// `\`, since the UI channel refuses a path segment that encodes a separator (R-B39R9) and the helm serves both forms
+/// alike (R-HQ281). No new name can hold one (R-G1759), but a stored one has to stay saveable, renameable and
+/// deletable. `None` for a name that cannot be a path segment, which the shape check refuses first.
+fn template_path(name: &str) -> Option<ApiPath> {
+    if name.contains(['/', '\\']) {
+        ApiPath::api(&["templates"])
+            .and_then(|path| path.with_query(&[("name", name)]))
+            .ok()
+    } else {
+        ApiPath::api(&["templates", name]).ok()
+    }
+}
+
+/// `DELETE` at [`template_path`]: Delete, and a rename's last step, removing the old name. Work on the name's key, of
 /// the save kind, since the store treats every editor write alike (busy on its own key, never superseded). `None` for a
 /// name that cannot be a path segment, which a stored name never is.
 fn delete_command(name: &str) -> Option<Command> {
-    let path = ApiPath::api(&["templates", name]).ok()?;
+    let path = template_path(name)?;
     Some(Command::new(
         Work::Save,
         Method::Delete,
@@ -1620,11 +1635,11 @@ fn delete_command(name: &str) -> Option<Command> {
     ))
 }
 
-/// `PUT /api/templates/{name}` with the template's fields, whole: the editor's save (and a new template's, with no
+/// `PUT` at [`template_path`] with the template's fields, whole: the editor's save (and a new template's, with no
 /// previous name). `None` for a template whose name cannot be a path segment or whose fields do not serialize, which
 /// the shape check refuses first.
 pub(super) fn save_command(template: &LaunchTemplate) -> Option<Command> {
-    let path = ApiPath::api(&["templates", &template.name]).ok()?;
+    let path = template_path(&template.name)?;
     let body = serde_json::to_value(&template.fields).ok()?;
     Some(Command::new(
         Work::Save,

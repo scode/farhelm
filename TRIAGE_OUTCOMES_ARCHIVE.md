@@ -69142,3 +69142,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   `template-editor-saves-invalid-repository.md`, `template-editor-saves-missing-recipe.md`.)
 - Execution: Fixed as decided. Change `soosullz`, bookmark `plan/template-editor-refuses-bad-values/01-template-saves`,
   [#6302](https://github.com/scode/farhelm/pull/6302/changes).
+
+## template-name-with-slash-stuck.md
+
+- Outcome: `fix spec+code`
+- Assessment: Someone names a template "web/api" and gets an error about a command path that doesn't mention the name.
+  If an agent created such a template with their approval, the app can neither change nor delete it, and renaming it
+  leaves the old copy behind. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. launcher.rs
+  `check_new_template_name` refuses only whitespace, and `check_template_shape` refuses only `.` and `..`, length, outer
+  spaces and control characters. templates/editor.rs builds both paths with `ApiPath::api(["templates", name])`, which
+  percent-encodes the slash. ui_channel.rs then refuses any path where `encodes_a_separator()` holds, with "a command
+  path may not encode a slash or backslash". `write_template_for_agent` (agent_requests.rs:3441) runs the same name
+  checks and stores directly. R-MDN9D and R-G1759 list the name rules without separators. Not verified: Not executed.
+  The configuration import route was not re-checked. Bucket: `other`. `other` is right: nothing is lost, and an agent
+  can still delete the stored template.
+- Decision: One question settled 8 findings: "Should Farhelm refuse to save something that can never work?" The
+  maintainer chose "Fix them all" on 2026-12-24: The editor refuses with the reason, or the limit goes away. Templates
+  that are already stuck can be deleted. For this finding that means `fix spec+code`. In their feedback on the council's
+  opinion, which doesn't change the scope, they added: "Yeah, these are just basic UX issues, and unless there is
+  extreme complexity, we should just fix them." Rules to change: R-G1759.
+- Completion criteria: Refuse `/` and `\` in new and renamed template names with a sentence about the name. For stored
+  ones, either let the app delete them by another route or point to the agent's own template delete. About 60 lines,
+  tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `tonrxlml`, bookmark `plan/template-editor-refuses-bad-values/02-template-names`,
+  [#6303](https://github.com/scode/farhelm/pull/6303/changes).

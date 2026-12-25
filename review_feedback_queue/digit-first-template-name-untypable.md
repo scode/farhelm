@@ -17,8 +17,8 @@ whenever the word is empty. `classify` (`crates/gui/farhelm-gui/src/templates/ar
 number-row key as a digit whatever character it prints; the test
 `a_bare_digit_extends_a_word_with_its_printed_character` in `sequence_tests.rs` pins that a first key printing é queues
 number 2. Words match a stored name exactly or by prefix, so the remaining letters find nothing.
-`check_new_template_name` (`crates/farhelm-proto/src/launcher.rs:583`) refuses only whitespace, although its stated
-purpose is to keep new names usable as one word in a sequence.
+`check_new_template_name` (`crates/farhelm-proto/src/launcher.rs:583`) refuses only whitespace, `/` and `\`, although
+its stated purpose is to keep new names usable as one word in a sequence.
 
 If the rest of the name matches another template, two wrong templates are applied and may be launched. That needs an
 unlucky pair of names.

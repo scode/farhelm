@@ -82,6 +82,9 @@ nothing here is a current rule.
   refused on every use. Stored templates of that shape stay readable and repairable; the maintainer accepted that their
   editor now offers Delete permanently with no Undo (R-95N90). Source: triage outcome
   trailing-acp-command-template-allows-direct-agent, planned in the launcher-and-template-fixes plan.
+- 2026-12-24 (R-HQ281, R-Y9CTY): stored template names holding `/` or `\` got the query form of the template routes,
+  because the UI channel refuses an encoded separator in a path segment (R-B39R9). Relaxing that check was rejected.
+  Source: triage outcome `template-name-with-slash-stuck.md`.
 
 ## Composer and repository history
 

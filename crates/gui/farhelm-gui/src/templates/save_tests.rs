@@ -839,8 +839,8 @@ fn enter_saves_the_checked_fields_and_opens_the_new_template(cx: &mut TestAppCon
 }
 
 /// R-THAAP: "Save as template refuses a taken name without overwriting", and it always applies the new-name
-/// rule (R-Y9CTY). Specified: a name with whitespace and then a taken name are each refused in the panel with nothing
-/// sent.
+/// rule (R-Y9CTY). Specified: a name with whitespace, one with a slash, and then a taken name are each refused in the
+/// panel with nothing sent.
 #[gpui::test]
 fn a_spaced_or_taken_name_is_refused_without_a_write(cx: &mut TestAppContext) {
     let taken = template("taken", TemplateFields::default());
@@ -851,6 +851,14 @@ fn a_spaced_or_taken_name_is_refused_without_a_write(cx: &mut TestAppContext) {
     keys(cx, "enter");
     assert!(
         painted(cx).contains("cannot contain whitespace"),
+        "{}",
+        painted(cx)
+    );
+    cx.update(|window, cx| window.dispatch_action(EditCommand::SelectAll.action(), cx));
+    cx.simulate_input("web/api");
+    keys(cx, "enter");
+    assert!(
+        painted(cx).contains("A new template name cannot contain / or \\"),
         "{}",
         painted(cx)
     );
