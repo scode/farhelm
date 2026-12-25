@@ -135,7 +135,8 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 - R-NS099: Picking "New session named X" opens New with that name, the default launch target and directory, and
   remembered permission defaults.
 - R-3MAZA: A leading `tl:` (case-insensitive) replaces sessions and the New row with matching templates via the
-  launcher's template search; `tl:` alone lists all.
+  launcher's template search; `tl:` alone lists all, and a template changed elsewhere never moves the choice to another
+  one (R-WN9TW).
 - R-5Q8F9: Picking a template in the switcher opens New immediately on its default prefill and applies the template once
   the launcher's catalog finishes loading, without using the switcher query as the session name; until then Launch is
   refused with a reason, and an edit drops the template and says so (R-4VP47); a waiting New form comes back instead
@@ -616,7 +617,8 @@ The empty field's hints include `tl:`. Each template row shows the template's ma
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_tl_query_lists_templates_in_the_helms_order_without_waiting_for_the_read,
-test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_template_query_offers_no_new_row
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_template_query_offers_no_new_row,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::a_tl_choice_stays_with_its_template_when_another_changes
 
 ### R-5Q8F9: Picking a template
 

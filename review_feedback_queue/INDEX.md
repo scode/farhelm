@@ -1872,10 +1872,6 @@ consequences.
   quick switcher (`session_list/quick_switcher.rs:1587`), Rename (`rename.rs:708`) and the restart wait line
   (`outcome.rs:377`) show an environment's internal resource name instead of '\<recipe> sandbox' (`R-9V9W1`, `R-G5AX6`).
 
-- [`switcher-template-highlight-moves-on-push.md`](switcher-template-highlight-moves-on-push.md) — The quick switcher's
-  `tl:` results keep the highlight as a row position (`session_list/quick_switcher.rs:739`), so a template added or
-  removed elsewhere moves it, and Enter, to another template; Cmd+J keeps a name.
-
 - [`switcher-pick-of-gone-session-is-silent.md`](switcher-pick-of-gone-session-is-silent.md) — `pick`
   (`session_list/quick_switcher.rs:817`) never checks that the session still exists, so picking a deleted one closes the
   switcher, reopens the previous session with no message and can reset the sidebar filters (`R-0GZCQ`).

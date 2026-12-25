@@ -76,8 +76,9 @@ in the root parts `templates` and `templates-quick-launch`.
   nothing while the launcher is busy, and bring back a waiting New form instead of acting (R-G2CDR).
 - R-9356G: A quick launch that starts from the page or shows New there also returns the sidebar from its Hosts panel to
   Sessions.
-- R-WN9TW: The Cmd+J list keeps its choice as a template name, so a pushed change or a failed template read never hands
-  Enter to another template, except that it prefers an exact name until the arrows move (R-PZRJ5).
+- R-WN9TW: The Cmd+J list and the switcher's `tl:` section keep their choice as a template name, so a pushed change or a
+  failed template read never hands Enter to another template, except that Cmd+J prefers an exact name until the arrows
+  move (R-PZRJ5).
 - R-BSNBS: The Cmd+J list does not open while a quick launch is being prepared, while a launch the launcher sent is
   pending, while a New form waits for the user (refused, questioned or prepared by a template, whether or not its notice
   still shows), or during a host change in flight; a waiting New form comes back instead (R-G2CDR).
@@ -410,11 +411,18 @@ A quick launch that starts from the page or shows New there also returns the sid
 
 enforced_by: test:dispatch_tests.rs::a_quick_launch_from_the_page_leaves_the_hosts_panel
 
-### R-WN9TW: Cmd+J keeps its choice by name
+### R-WN9TW: Template choices are kept by name
+
+A chosen template that is deleted or renamed stays chosen and is drawn on no row. Enter then opens New with the
+missing-template refusal (R-MVFNJ for Cmd+J, R-XEKMZ for `tl:`). While the templates cannot be read, Enter picks nothing
+and the choice is kept for when they return. An edit of the query chooses afresh.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::a_pick_uses_the_template_as_the_store_holds_it_now,
-test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::a_failed_template_read_keeps_the_choice
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::a_failed_template_read_keeps_the_choice,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::a_pushed_exact_name_wins_until_the_arrows_move,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::a_tl_choice_stays_with_its_template_when_another_changes,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::a_failed_template_read_keeps_the_tl_choice
 
 ### R-BSNBS: Cmd+J does not open over a busy launcher
 

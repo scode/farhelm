@@ -72,10 +72,12 @@
 //!   the helm cannot read says "Couldn't load templates:" and the helm's words in place of the rows. The templates are
 //!   pushed state, read from the store on every frame, so they need no read of their own: the section works while
 //!   the session read is loading or after it failed (R-08XQZ: "After a failed session read, the switcher's New row and
-//!   template search remain usable"). The arrows and Enter walk the rows as they walk sessions, and a pick closes the
-//!   switcher, then hands the name to [`template_rows::pick_from_switcher`], which opens New with the template applied
-//!   and never launches; it does nothing while a dialog holds the keyboard, hence the order. A pick that opened New
-//!   returns the list from the Hosts panel, as the New row's does, since both are New handoffs.
+//!   template search remain usable"). For the same reason the rows can change while the user looks at them, so the
+//!   choice is a template's name rather than a row's place, by the rule both template lists share
+//!   ([`QuickSwitcher::chosen`]; R-WN9TW). A session's place is safe, since that listing never changes. A pick closes
+//!   the switcher, then hands the name to [`template_rows::pick_from_switcher`], which opens New with the template
+//!   applied and never launches; it does nothing while a dialog holds the keyboard, hence the order. A pick that
+//!   opened New returns the list from the Hosts panel, as the New row's does, since both are New handoffs.
 //! - **Quick launch.** With nothing typed, a row pinned below the matches offers "Quick launch: " and the ⚡ template's
 //!   name, or "Mark a template" ([`template_rows::quick_launch_row_target`]), with the ⚡ chord beside it. The name is
 //!   read once per frame and handed to the pick, so the row starts the template it names even if ⚡ has just moved. It
@@ -95,9 +97,9 @@
 //!   no prefix, filters templates as `tl:` does. Rows add the template's ⚡ mark and number-key chip when assigned, and
 //!   an "opens New" tag when the launch kind still needs a choice. A template named exactly the trimmed query
 //!   (case-sensitively) is selected over an earlier match until the arrows choose another row, so typing a whole name
-//!   and pressing Enter starts that template even when another name contains it. The selection is kept as a template's
-//!   name, not a row's place, because the rows follow the templates the helm pushes while the list is open and a pick
-//!   launches unseen. What is drawn selected is latched on every frame that lists templates, so a push that adds or
+//!   and pressing Enter starts that template even when another name contains it. The `tl:` section has no such
+//!   preference. The selection is kept as a template's name, as there; it matters more here, where a pick launches
+//!   unseen. What is drawn selected is latched on every frame that lists templates, so a push that adds or
 //!   removes a row never moves the choice to another template, a chosen template that goes stays chosen, drawn on no
 //!   row, and the choice outlives a moment in which the templates cannot be read
 //!   ([`QuickSwitcher::chosen`]). A pick closes the list, then quick launches the chosen name through
@@ -549,15 +551,16 @@ pub(crate) struct QuickSwitcher {
     input: TextInputState,
     read: Read,
     /// The selected row's position among the rows (the matches, then the New row), kept within them wherever it is
-    /// used ([`Rows::selected`]), since the rows change with every edit and when the read arrives. The switcher's
-    /// alone: the template list keeps a name instead ([`QuickSwitcher::chosen`]).
+    /// used ([`Rows::selected`]), since the rows change with every edit and when the read arrives. Not used while
+    /// templates are listed, whose rows change on their own: they keep a name instead ([`QuickSwitcher::chosen`]).
     selected: usize,
-    /// The template list's choice, by name: the template an edit left selected (the one named exactly the query, or
-    /// else the first listed), the one the arrows moved to, or the one last drawn selected (latched on each frame that
-    /// lists templates). `None` while nothing has been listed since the last edit.
+    /// The choice among templates, by name, in the template list and for a `tl:` query alike: the template an edit left
+    /// selected (in the template list the one named exactly the query, or else the first listed), the one the arrows
+    /// moved to, or the one last drawn selected (latched on each frame that lists templates). `None` while nothing has
+    /// been listed since the last edit.
     choice: Option<String>,
-    /// Whether the arrows have moved the template list's choice since the last edit, which ends its preference for an
-    /// exact name.
+    /// Whether the arrows have moved the choice among templates since the last edit, which ends the template list's
+    /// preference for an exact name.
     arrowed: bool,
     /// The template the Quick launch row last drew, by name, or `None` when it offered to mark one: what a pick of the
     /// row starts, by click or Enter. Latched on each frame, as [`QuickSwitcher::choice`] is.
@@ -669,12 +672,13 @@ impl QuickSwitcher {
         }
     }
 
-    /// The template list's chosen template, by name, for the template list's `rows`: until the arrows move after an
-    /// edit, a listed template named exactly the query (R-PZRJ5: it "is highlighted over an earlier substring match,
-    /// and Enter starts it; arrowing to another row changes that choice"), which also picks up an exact name a push
-    /// brings after the user typed, as the old list did; otherwise the name the last edit or arrow chose, listed or
-    /// not, so a push never hands the choice to another template; and with none, the first template listed now. `None`
-    /// when nothing is chosen and nothing is listed, or the templates cannot be listed.
+    /// The chosen template, by name, for `rows` that list templates, in the template list or for a `tl:` query: until
+    /// the arrows move after an edit, and only in the template list ([`Rows::exact`]), a listed template named exactly
+    /// the query (R-PZRJ5: it "is highlighted over an earlier substring match, and Enter starts it; arrowing to
+    /// another row changes that choice"), which also picks up an exact name a push brings after the user typed, as the
+    /// old list did; otherwise the name the last edit or arrow chose, listed or not, so a push never hands the choice
+    /// to another template; and with none, the first template listed now. `None` when nothing is chosen and nothing is
+    /// listed, or the templates cannot be listed.
     fn chosen(&self, rows: &Rows) -> Option<String> {
         let Some(Ok(listed)) = &rows.templates else {
             return None;
@@ -688,16 +692,14 @@ impl QuickSwitcher {
         }
     }
 
-    /// The row drawn selected, if any: the switcher's by position; the template list's where its chosen template is
-    /// listed, so none while that template is gone.
+    /// The row drawn selected, if any: among sessions the one at the selected position; among templates the row of the
+    /// chosen one, so none while that template is gone.
     fn selection(&self, rows: &Rows) -> Option<Selected> {
-        match self.mode {
-            Mode::Sessions => rows.selected(self.selected),
-            Mode::Templates => {
+        match &rows.templates {
+            None => rows.selected(self.selected),
+            Some(Err(_)) => None,
+            Some(Ok(listed)) => {
                 let name = self.chosen(rows)?;
-                let Some(Ok(listed)) = &rows.templates else {
-                    return None;
-                };
                 listed
                     .iter()
                     .position(|row| row.name == name)
@@ -707,22 +709,20 @@ impl QuickSwitcher {
     }
 
     /// The user edited the query: the first match is selected again, or in the template list the template named
-    /// exactly the query, else the first one listed, and shown.
+    /// exactly the query, else the first one listed, and shown. The choice among templates starts afresh even when they
+    /// cannot be read now, so that none from an earlier query comes back with them.
     fn edited(&mut self, cx: &mut Context<Self>) {
-        match self.mode {
-            Mode::Sessions => {
-                self.selected = 0;
-                self.scroll.scroll_to_item(0);
+        let rows = self.rows(cx);
+        if rows.templates.is_some() {
+            self.arrowed = false;
+            self.choice = None;
+            self.choice = self.chosen(&rows);
+            if let Some(Selected::Template(position)) = self.selection(&rows) {
+                self.scroll.scroll_to_item(position);
             }
-            Mode::Templates => {
-                self.arrowed = false;
-                self.choice = None;
-                let rows = self.rows(cx);
-                self.choice = self.chosen(&rows);
-                if let Some(Selected::Template(position)) = self.selection(&rows) {
-                    self.scroll.scroll_to_item(position);
-                }
-            }
+        } else {
+            self.selected = 0;
+            self.scroll.scroll_to_item(0);
         }
         cx.notify();
     }
@@ -731,20 +731,18 @@ impl QuickSwitcher {
     /// nothing the arrows can reach there is nothing to move. The New and Quick launch rows are pinned outside the
     /// scrolling list, so they are always in view and selecting one scrolls nothing.
     ///
-    /// In the template list the arrows move from the chosen template's row, or to the first row while the chosen
-    /// template is not listed, and choose the template they arrive at by name.
+    /// Among templates the arrows move from the chosen template's row, or to the first row while the chosen template is
+    /// not listed, and choose the template they arrive at by name.
     fn step(&mut self, direction: Vertical, cx: &mut Context<Self>) {
         let rows = self.rows(cx);
         let count = rows.reachable();
         if count == 0 {
             return;
         }
-        match self.mode {
-            Mode::Templates => {
-                // `count` is the listed templates', so they are listed.
-                let Some(Ok(listed)) = &rows.templates else {
-                    return;
-                };
+        match &rows.templates {
+            // Templates that cannot be read count no rows, so the check above has returned.
+            Some(Err(_)) => return,
+            Some(Ok(listed)) => {
                 let next = match (self.selection(&rows), direction) {
                     (Some(Selected::Template(current)), Vertical::Up) => current.saturating_sub(1),
                     (Some(Selected::Template(current)), Vertical::Down) => {
@@ -756,13 +754,14 @@ impl QuickSwitcher {
                 self.choice = Some(listed[next].name.clone());
                 self.scroll.scroll_to_item(next);
             }
-            Mode::Sessions => {
+            None => {
                 let current = self.selected.min(count - 1);
                 self.selected = match direction {
                     Vertical::Up => current.saturating_sub(1),
                     Vertical::Down => (current + 1).min(count - 1),
                 };
-                if self.selected < rows.scrolled() {
+                // The matches scroll; the New and Quick launch rows are pinned below them.
+                if self.selected < rows.matches.len() {
                     self.scroll.scroll_to_item(self.selected);
                 }
             }
@@ -771,31 +770,22 @@ impl QuickSwitcher {
     }
 
     /// Enter: pick the selected row, if there is one. Nothing while the read is loading, the New and Quick launch rows
-    /// included; a template whatever the read's state. In the template list, the chosen template by name, even when
-    /// no row lists it any more, so that the pick is refused in New rather than given to another template.
+    /// included; a template whatever the read's state. Among templates, the chosen one by name, even when no row lists
+    /// it any more, so that the pick is refused in New rather than given to another template.
     fn pick_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rows = self.rows(cx);
-        match self.mode {
-            Mode::Templates => {
-                if let Some(name) = self.chosen(&rows) {
-                    self.pick_template(&name, window, cx);
-                }
-                return;
+        if rows.templates.is_some() {
+            if let Some(name) = self.chosen(&rows) {
+                self.pick_template(&name, window, cx);
             }
-            Mode::Sessions => {}
+            return;
         }
-        match rows.selected(self.selected) {
+        match self.selection(&rows) {
             Some(Selected::Session(index)) => self.pick(index, window, cx),
             Some(Selected::New) => self.pick_new(window, cx),
             Some(Selected::QuickLaunch) => self.pick_quick_launch(window, cx),
-            Some(Selected::Template(position)) => {
-                if let Some(Ok(templates)) = rows.templates
-                    && let Some(row) = templates.into_iter().nth(position)
-                {
-                    self.pick_template(&row.name, window, cx);
-                }
-            }
-            None => {}
+            // Templates were picked by name above.
+            Some(Selected::Template(_)) | None => {}
         }
     }
 
@@ -911,15 +901,13 @@ impl Render for QuickSwitcher {
         let width = width.min(area.width - metrics::DIALOG_SIDE_MARGIN * 2.);
         let query = self.input.text(cx);
         let listed = self.rows(cx);
-        // The template list latches what it is about to draw selected, so a choice worked out this frame (an exact name
-        // a push brought, or the first row after an edit that listed nothing) stays chosen when a later push takes it
-        // away or puts a row ahead of it, rather than passing to whatever is then exact or first. While the templates
-        // cannot be listed nothing is chosen, and storing that would hand Enter to the first template once they return.
-        match self.mode {
-            Mode::Templates if matches!(listed.templates, Some(Ok(_))) => {
-                self.choice = self.chosen(&listed);
-            }
-            Mode::Templates | Mode::Sessions => {}
+        // Both template lists latch what they are about to draw selected, so a choice worked out this frame (an exact
+        // name a push brought, or the first row after an edit that listed nothing) stays chosen when a later push takes
+        // it away or puts a row ahead of it, rather than passing to whatever is then exact or first. While the
+        // templates cannot be listed nothing is chosen, and storing that would hand Enter to the first template once
+        // they return.
+        if matches!(listed.templates, Some(Ok(_))) {
+            self.choice = self.chosen(&listed);
         }
         let selected = self.selection(&listed);
         let matches = &listed.matches;
@@ -1201,25 +1189,16 @@ impl Rows {
         }
     }
 
-    /// How many of the rows are in the scrolling list, above the pinned row if one shows.
-    fn scrolled(&self) -> usize {
-        match &self.templates {
-            Some(templates) => templates.as_ref().map_or(0, Vec::len),
-            None => self.matches.len(),
-        }
-    }
-
-    /// The row at position `selected`, kept within the reachable rows (so the last one when the rows got fewer); `None`
-    /// when no row is reachable.
+    /// The session, New or Quick launch row at position `selected`, kept within the reachable rows (so the last one
+    /// when the rows got fewer); `None` when no row is reachable. Not for templates, which are chosen by name
+    /// ([`QuickSwitcher::selection`]).
     fn selected(&self, selected: usize) -> Option<Selected> {
+        debug_assert!(self.templates.is_none(), "templates have no position");
         let count = self.reachable();
         if count == 0 {
             return None;
         }
         let position = selected.min(count - 1);
-        if self.templates.is_some() {
-            return Some(Selected::Template(position));
-        }
         Some(match self.matches.get(position) {
             Some(&index) => Selected::Session(index),
             None if self.new => Selected::New,

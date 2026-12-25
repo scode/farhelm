@@ -17,7 +17,7 @@ use farhelm_proto::ui_channel::{
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::tests::{
-    Main, creates, drawn_templates, field_focused, set_query, switcher, switcher_drawn, type_query,
+    Main, creates, drawn_templates, field_focused, set_query, switcher_drawn, type_query,
 };
 use super::{TEMPLATE_LIST_ROW_HELP, TEMPLATE_ROW_ID};
 use crate::actions::{self, QUICK_LAUNCH_CHORD, SEQUENCE_PREFIX_CHORD, TEMPLATE_LIST_CHORD};
@@ -168,16 +168,6 @@ impl Main<'_> {
         }
         reads
     }
-}
-
-/// Replace the open list's query with `text` as an edit, which the test's keystrokes cannot type (capitals): the field's
-/// text set, then the edit the field reports for typing ([`super::QuickSwitcher::edited`]), since setting the text
-/// reports none.
-fn retype(cx: &mut VisualTestContext, text: &str) {
-    set_query(cx, text);
-    let list = switcher(cx);
-    cx.update(|_, cx| list.update(cx, |list, cx| list.edited(cx)));
-    settle(cx);
 }
 
 /// Painted words of one row, so the launch cues cannot be mistaken for the header hints.
@@ -398,13 +388,13 @@ fn an_exact_name_is_started_over_an_earlier_match_until_the_arrows_move(cx: &mut
         Some("deploy"),
         "an edit gives the exact name back its preference"
     );
-    retype(main.cx, "Deploy");
+    set_query(main.cx, "Deploy");
     assert_eq!(
         drawn_templates(main.cx).1.as_deref(),
         Some("redeploy"),
         "the exact name is matched case-sensitively"
     );
-    retype(main.cx, "deploy");
+    set_query(main.cx, "deploy");
     assert_eq!(drawn_templates(main.cx).1.as_deref(), Some("deploy"));
 
     keys(main.cx, "enter");
@@ -672,6 +662,157 @@ fn a_failed_template_read_keeps_the_choice(cx: &mut TestAppContext) {
     push_templates(&mut main, &templates(), &[]);
     keys(main.cx, "enter");
     assert_eq!(launched(&mut main), "deploy-cmd");
+}
+
+/// The Cmd+J list prefers a template named exactly the query until the user moves the highlight (R-PZRJ5), also one
+/// that only arrives by a push. This is the one way a pushed change moves Enter in either template list (R-WN9TW), so
+/// both sides of it are pinned. Specified, over `rebuild` and `build-all` with `build` typed: with rebuild highlighted,
+/// a push that adds `build` moves the highlight to it; with build-all highlighted by Down, the same push leaves it
+/// there.
+#[gpui::test]
+fn a_pushed_exact_name_wins_until_the_arrows_move(cx: &mut TestAppContext) {
+    let named = |name: &str| LaunchTemplate {
+        name: name.into(),
+        fields: runs(&format!("{name}-cmd")),
+    };
+    let without = [named("rebuild"), named("build-all")];
+    let with = [named("rebuild"), named("build-all"), named("build")];
+    let mut main = open_main(cx, fleet());
+    push_templates(&mut main, &without, &["redeploy", "deploy", "partial"]);
+    main.session_reads();
+    for (arrow, before, after) in [
+        (None, "rebuild", "build"),
+        (Some("down"), "build-all", "build-all"),
+    ] {
+        main.open_list();
+        type_query(main.cx, "build");
+        if let Some(arrow) = arrow {
+            keys(main.cx, arrow);
+        }
+        assert_eq!(
+            drawn_templates(main.cx).1.as_deref(),
+            Some(before),
+            "the premise"
+        );
+        push_templates(&mut main, &with, &[]);
+        assert_eq!(
+            drawn_templates(main.cx),
+            (
+                vec!["rebuild".into(), "build-all".into(), "build".into()],
+                Some(after.into())
+            )
+        );
+        keys(main.cx, "escape");
+        push_templates(&mut main, &without, &["build"]);
+    }
+}
+
+// ---- The switcher's `tl:` section -----------------------------------------------------------------------------------
+
+/// Open the quick switcher, not the template list, with `tl:` typed and Down pressed, so that deploy, the second
+/// template, is highlighted. The session read stays unanswered, which templates never wait for (R-08XQZ); the next
+/// [`creates`] answers it.
+fn open_tl_on_deploy(main: &mut Main<'_>) {
+    keys(main.cx, crate::actions::QUICK_SWITCHER_CHORD);
+    assert!(switcher_drawn(main.cx), "the premise: the switcher opened");
+    set_query(main.cx, "tl:");
+    keys(main.cx, "down");
+    assert_eq!(
+        drawn_templates(main.cx).1.as_deref(),
+        Some("deploy"),
+        "the premise"
+    );
+}
+
+/// R-3MAZA and R-WN9TW: the `tl:` rows follow the templates the helm pushes, and the highlight was kept as a row's
+/// place, so a template added or removed by another window moved it, and Enter, to a neighbor the user had not chosen.
+/// Specified, with deploy, the second of three, highlighted: a push that adds one above it, and one that then removes
+/// both above it, each leave deploy highlighted, and Enter opens New with deploy's command. With deploy itself removed,
+/// no row is highlighted, and Enter opens New saying that no template named deploy was found, with neither
+/// neighbor's command.
+#[gpui::test]
+fn a_tl_choice_stays_with_its_template_when_another_changes(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, fleet());
+    open_tl_on_deploy(&mut main);
+    let mut more = vec![LaunchTemplate {
+        name: "alpha".into(),
+        fields: runs("alpha-cmd"),
+    }];
+    more.extend(templates());
+    push_templates(&mut main, &more, &[]);
+    assert_eq!(
+        drawn_templates(main.cx),
+        (
+            vec![
+                "alpha".into(),
+                "redeploy".into(),
+                "deploy".into(),
+                "partial".into()
+            ],
+            Some("deploy".into())
+        ),
+        "one added above"
+    );
+    push_templates(&mut main, &templates()[1..], &["alpha", "redeploy"]);
+    assert_eq!(
+        drawn_templates(main.cx),
+        (
+            vec!["deploy".into(), "partial".into()],
+            Some("deploy".into())
+        ),
+        "those above removed"
+    );
+    keys(main.cx, "enter");
+    assert!(launcher_drawn(main.cx), "New opened");
+    // Answers the model catalog too, which New waits for before it applies a template.
+    assert!(creates(&mut main).is_empty(), "and launched nothing");
+    let draft = crate::launcher::view_tests::draft(main.cx);
+    assert_eq!(draft.command.command, "deploy-cmd");
+    keys(main.cx, "escape");
+    assert!(!any_open(main.cx), "the premise: New closed");
+
+    push_templates(&mut main, &templates(), &[]);
+    open_tl_on_deploy(&mut main);
+    let mut without = templates();
+    without.remove(1);
+    push_templates(&mut main, &without, &["deploy"]);
+    assert_eq!(
+        drawn_templates(main.cx),
+        (vec!["redeploy".into(), "partial".into()], None),
+        "the choice did not move to a neighbor"
+    );
+    keys(main.cx, "enter");
+    assert!(launcher_drawn(main.cx), "New opened");
+    // Answers the model catalog too, which New waits for before it applies a template.
+    assert!(creates(&mut main).is_empty(), "and launched nothing");
+    assert_eq!(
+        label(main.cx, "launcher-note").as_deref(),
+        Some("No template named \"deploy\" was found. It may have been deleted.")
+    );
+    let draft = crate::launcher::view_tests::draft(main.cx);
+    assert_eq!(draft.command.command, "", "no template was applied");
+}
+
+/// R-WN9TW for the `tl:` section: as in the Cmd+J list, a moment in which the templates cannot be read keeps the
+/// choice, and an edit starts it afresh. Specified: with deploy highlighted, a failed read draws no row and Enter
+/// leaves the switcher open; when the templates return deploy is highlighted. A query edited meanwhile, to sessions and
+/// back to `tl:`, highlights the first template when they return.
+#[gpui::test]
+fn a_failed_template_read_keeps_the_tl_choice(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, fleet());
+    open_tl_on_deploy(&mut main);
+    push_unreadable(&mut main);
+    assert_eq!(drawn_templates(main.cx), (Vec::new(), None));
+    keys(main.cx, "enter");
+    assert!(switcher_drawn(main.cx), "Enter left the switcher open");
+    push_templates(&mut main, &templates(), &[]);
+    assert_eq!(drawn_templates(main.cx).1.as_deref(), Some("deploy"));
+
+    push_unreadable(&mut main);
+    set_query(main.cx, "t");
+    set_query(main.cx, "tl:");
+    push_templates(&mut main, &templates(), &[]);
+    assert_eq!(drawn_templates(main.cx).1.as_deref(), Some("redeploy"));
 }
 
 /// A `tl:` pick always opens New and never invokes a shortcut, so the list omits Cmd+J's launch cues for both
