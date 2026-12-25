@@ -355,12 +355,6 @@ consequences.
   `Role::Region` instead of a live `Role::Status`/`Role::Alert`, leaving async voice discards and mic-shutdown warnings
   unannounced by screen readers on arrival (borderline `high`/`other`, elevated from reviewer's `other`).
 
-- [`trailing-scrollable-question-drawn-bounds-clipping.md`](trailing-scrollable-question-drawn-bounds-clipping.md) —
-  `scrollable_question` / `focus::fully_clipped` (`launcher/view/sandbox_question.rs:198-213`, `focus.rs:1264-1287`)
-  checks drawn bounds rather than shown frames and checks only full clipping, letting a fast double Enter/Space (or
-  End/PageDown + Enter) or a 1 px partially visible button confirm a billed sandbox before it is shown (`R-TS3VJ`,
-  `R-G9KB0`; borderline `high`/`other`, elevated from reviewer's `other`).
-
 - [`trailing-snapshot-build-buttons-missing-action-frame.md`](trailing-snapshot-build-buttons-missing-action-frame.md) —
   `SnapshotBuild::button` in Settings → Recipes (`settings/recipes/places.rs:285-292`, `build.rs:253-339`) and Launcher
   → New sandbox (`launcher/view/recipe_build.rs:124-160,297-305`) omits `prompt::ActionFrame` presentation gating

@@ -761,6 +761,49 @@ fn check_hidden_creation_answer(key: &str) {
             "prompt-confirm",
             "Create and launch"
         ));
+        // Raw input: the reveal is drawn to handle this second press, but no frame has shown it yet.
+        cx.simulate_keystrokes(key);
+        assert_eq!(
+            environment_creates(&mut helm, cx, &usable()),
+            [],
+            "{key} before the revealed answer was on screen"
+        );
+
+        // Scroll up by a few pixels at a time until the answer's lower edge alone is hidden.
+        let partly = |cx: &mut VisualTestContext| {
+            test_support::frame(cx)
+                .into_iter()
+                .find(|node| node.element_id.as_deref() == Some("prompt-confirm"))
+                .map(|node| (node.bounds.size.height, node.visible_bounds.size.height))
+                .expect("the answer stays mounted")
+        };
+        let over = test_support::center(cx, "prompt-confirm");
+        for _ in 0..20 {
+            let (whole, visible) = partly(cx);
+            if visible < whole - gpui::px(2.) {
+                break;
+            }
+            cx.simulate_event(gpui::ScrollEvent {
+                position: over,
+                delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(4.))),
+                ..Default::default()
+            });
+            settle(cx);
+        }
+        let (whole, visible) = partly(cx);
+        assert!(
+            visible > gpui::px(0.) && visible < whole - gpui::px(2.),
+            "the premise: the answer is partly in view, {visible:?} of {whole:?}"
+        );
+        test_support::keys(cx, key);
+        assert_eq!(
+            environment_creates(&mut helm, cx, &usable()),
+            [],
+            "{key} on a partly hidden answer"
+        );
+        let (whole, visible) = partly(cx);
+        assert_eq!(visible, whole, "the press brought the answer into view");
+
         test_support::keys(cx, key);
         let sent = environment_creates(&mut helm, cx, &usable());
         let (_, body) = the_create(&sent);

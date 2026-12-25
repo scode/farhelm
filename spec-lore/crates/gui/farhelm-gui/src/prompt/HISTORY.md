@@ -65,6 +65,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   One that offers to forget the entry now replaces it with that question. If the user has moved on, the first question
   stays, because a late result may open nothing then (R-V4P1S). Source: triage outcome
   `replaced-tensorlake-key-forgets-live-sandboxes.md`, plan `replaced-key-keeps-sandboxes`.
+- 2026-12-24 (R-930QX, R-VMEW7): the maintainer decided, by following the council's opinion on ignoring stray input,
+  that a key press answers an inline question only when the button is fully visible, judged after a pending scroll is
+  applied. Until then one visible pixel was enough. A question on a session's row keeps the list's own, weaker check
+  (the maintainer's answer to the planning question). That Cancel and the link keep the older check was the plan's
+  choice, approved with the wording. For keys on a Cancel wholly out of view this narrows "Cancel and Escape still act
+  at once" of 2026-12-22; Escape is unchanged. Source: triage outcome
+  `trailing-scrollable-question-drawn-bounds-clipping.md` and the planning answers for `launcher-environments-explain`.
 
 ## Earlier behavior
 

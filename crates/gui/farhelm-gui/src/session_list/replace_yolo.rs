@@ -314,8 +314,9 @@ fn host_name(row: &SessionRow, host: Option<&HostView>) -> HostText {
 /// contrast. `None` while the row has no open question, so the spacing goes when the question closes.
 ///
 /// The list keeps drawing a scrolled-away row that holds focus, so its answers go on taking keys. Enter or Space on one
-/// out of view then only brings it back, as every other inline question's does (R-G9KB0). The prompt can't see to that
-/// itself here, because only the list can scroll its rows (R-7XZJY).
+/// wholly out of view then only brings it back (R-G9KB0). The prompt can't see to that itself here, because only the
+/// list can scroll its rows (R-7XZJY). The list's check is weaker than the prompt's: any part of an answer in view is
+/// enough here, a difference the maintainer accepted (R-930QX).
 pub(super) fn row_question(key: &str, cx: &App) -> Option<impl IntoElement> {
     let question = shown(key, Surface::Row, cx)?;
     let key = key.to_owned();

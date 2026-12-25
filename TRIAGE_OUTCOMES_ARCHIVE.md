@@ -79127,3 +79127,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   included.
 - Execution: Fixed as decided. Change `kskvmxtz`, bookmark `plan/launcher-environments-explain/02-launcher-small-fixes`,
   [#6592](https://github.com/scode/farhelm/pull/6592/changes).
+
+## trailing-scrollable-question-drawn-bounds-clipping.md
+
+- Outcome: `fix code`
+- Assessment: In a small window, the question about creating a billed sandbox scrolls. Its confirm button accepts a key
+  press even when only a sliver of it shows, or in the instant before a scroll is drawn. You have already had the terms
+  on screen by then. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/gui/farhelm-gui/src/launcher/view/sandbox_question.rs:198-213 refuses the answer only if focus.rs:1311
+  (fully_clipped) says the button is entirely out of view, judged from the last drawn frame. So a one-pixel sliver
+  counts as visible: confirmed. Corrected: the timing half needs two keys inside one display frame, a few milliseconds,
+  which is not a human double press unless the app has stalled; the finding's summary overstates it. R-5NHH8 accepts
+  sub-second early input, though R-YT23K keeps named guards such as this one.
+  plans/queue/questions-need-a-fresh-click.md PR 6 moves this check but leaves this item out of scope in so many words.
+  Not verified: How often a stalled app would let two keys land in one frame. Bucket: `high`. Other fits better: very
+  rare, and nothing is created that was not named on screen.
+- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
+  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
+  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
+- Completion criteria: Require the button to be fully visible, judged after the pending scroll is applied; do it in the
+  shared prompt code together with the plan's PR 6. A smaller shape fixes only the partial-visibility half. About 70
+  lines, tests included.
+- Execution: Fixed as decided. Change `osmzkwnx`, bookmark `plan/launcher-environments-explain/03-answers-in-full-view`,
+  [#6593](https://github.com/scode/farhelm/pull/6593/changes).

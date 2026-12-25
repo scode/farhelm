@@ -1444,29 +1444,55 @@ pub(crate) fn control_bounds(
     Some(entry.bounds)
 }
 
-/// Whether the enclosing scroll regions hid the entire tab stop when it
-/// was last drawn. Scrolling can leave keyboard focus on such a control.
-/// Use the drawn bounds here. A requested scroll offset can already refer
-/// to a reveal the user hasn't seen yet.
-pub(crate) fn fully_clipped(handle: &FocusHandle, window: &Window, cx: &App) -> bool {
-    let Some(state) = state(window, cx) else {
-        return false;
-    };
+/// Where the tab stop `handle` was last drawn, and the visible box of each [`scroll_region`] around it, outermost
+/// first. `None` for a control that was never drawn.
+///
+/// Scrolling can leave keyboard focus on a control these boxes cut off. They are the drawn ones on purpose: a requested
+/// scroll offset can already refer to a reveal the user hasn't seen yet.
+fn drawn_in_regions(
+    handle: &FocusHandle,
+    window: &Window,
+    cx: &App,
+) -> Option<(Bounds<Pixels>, Vec<Bounds<Pixels>>)> {
+    let state = state(window, cx)?;
     let control = handle.downgrade();
-    state
+    let entry = state
         .read(cx)
         .controls
         .iter()
-        .find(|entry| entry.control == control)
-        .is_some_and(|entry| {
-            entry
-                .regions
-                .iter()
-                .fold(entry.bounds, |visible, region| {
-                    visible.intersect(&region.handle.bounds())
-                })
-                .is_empty()
+        .find(|entry| entry.control == control)?;
+    let views = entry.regions.iter().map(|region| region.handle.bounds());
+    Some((entry.bounds, views.collect()))
+}
+
+/// Whether the enclosing scroll regions hid the entire tab stop when it was last drawn.
+pub(crate) fn fully_clipped(handle: &FocusHandle, window: &Window, cx: &App) -> bool {
+    drawn_in_regions(handle, window, cx).is_some_and(|(control, views)| {
+        views
+            .iter()
+            .fold(control, |visible, view| visible.intersect(view))
+            .is_empty()
+    })
+}
+
+/// How far a control may reach past its region's edge and still count as wholly inside it: less than a pixel, for what
+/// rounding a scroll offset leaves over.
+const EDGE_TOLERANCE: Pixels = px(0.5);
+
+/// Whether every enclosing scroll region showed the whole height of the tab stop when it was last drawn. `false` for a
+/// control that was never drawn.
+///
+/// Regions scroll vertically only ([`scroll_into_view`]), so a width a region cuts off, which no reveal could bring in,
+/// doesn't count. Neither does [`REVEAL_MARGIN`]: it makes a revealed control look right, and a control closer to the
+/// edge than that has all its content in view. The recorded bounds leave out the control's own border, so that line may
+/// be past the edge.
+pub(crate) fn wholly_in_view(handle: &FocusHandle, window: &Window, cx: &App) -> bool {
+    drawn_in_regions(handle, window, cx).is_some_and(|(control, views)| {
+        views.iter().all(|view| {
+            control.top() >= view.top() - EDGE_TOLERANCE
+                && control.bottom() <= view.bottom() + EDGE_TOLERANCE
         })
+    })
 }
 
 /// The control inside `container` that is drawn now and sits closest to where the focused control last was, or `None`
