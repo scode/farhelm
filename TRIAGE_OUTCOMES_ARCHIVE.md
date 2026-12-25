@@ -71766,3 +71766,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   does. About 70 lines, tests included. The rule states the behavior.
 - Execution: Fixed as decided. Change `llpqmkos`, bookmark `plan/ssh-sign-in-completes/07-alias-in-errors`,
   [#6349](https://github.com/scode/farhelm/pull/6349/changes).
+
+## trailing-cleanup-temporary-failure-drops-safe-refusal.md
+
+- Outcome: `fix code`
+- Assessment: The machine that runs your containers allows only a few SSH sessions at once, and the limit is full.
+  Copying files to it fails, and so does cleaning up afterwards. Farhelm shows a general failure instead of saying the
+  session limit was reached, so you don't know what to change. Confirmed. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. cleanup_temporary_failure (crates/farhelm-helm/src/provisioning/backend.rs:1756-1772) builds a
+  new BackendFailure, which sets safe_refusal to None (backend.rs:387). redacted_reason (425) and rendered (437) use
+  that field to name the session limit, so the reason is lost exactly when cleanup fails too, which a full limit makes
+  likely. Not verified: Not reproduced against a real SSH server. Bucket: `other`. `other` is right: only the
+  explanation is lost.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Keep the recognized refusal when the cleanup note is added to the original failure. About 25
+  lines, tests included.
+- Execution: Already fixed by [#6199](https://github.com/scode/farhelm/pull/6199/changes). Its test is change
+  `lkwxywqk`, bookmark `plan/ssh-sign-in-completes/08-upload-refusal-keeps-limit`,
+  [#6350](https://github.com/scode/farhelm/pull/6350/changes).

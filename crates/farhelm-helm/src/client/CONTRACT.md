@@ -506,7 +506,8 @@ When the fallback (second) login fails, the launch refusal or the connection una
 SSH session limit.
 
 enforced_by: test:/crates/farhelm-helm/src/manager.rs::nested_container_channel_refusal_names_the_place_host,
-test:/crates/farhelm-helm/src/provisioning/backend.rs::nested_setup_paths_preserve_mux_refusal_without_masking_remote_failure
+test:/crates/farhelm-helm/src/provisioning/backend.rs::nested_setup_paths_preserve_mux_refusal_without_masking_remote_failure,
+test:/crates/farhelm-helm/src/provisioning/backend.rs::a_refused_upload_whose_cleanup_fails_too_names_the_session_limit
 
 ### R-PY2WX: The ssh child's stderr is relayed, never inherited
 

@@ -5380,18 +5380,9 @@ mod tests {
         }
     }
 
-    /// Launch setup can fail before any supervisor hello, through a normal
-    /// command, payload upload, or discovery. All three must name the place, by
-    /// its alias alone (R-SD8RV), and its session limit only when the refused
-    /// mux channel ends in SSH exit 255, and the diagnosis must preserve that
-    /// status on non-secret commands. A successful fallback followed by exit
-    /// 125 retains its actual failure.
-    #[farhelm_testtrace::test]
-    async fn nested_setup_paths_preserve_mux_refusal_without_masking_remote_failure() {
-        let root = tempfile::tempdir().unwrap();
-        let source = root.path().join("payload");
-        tokio::fs::write(&source, b"payload").await.unwrap();
-        let route = crate::access::RemoteRoute::PodmanExec {
+    /// A container whose place is an SSH host with an alias.
+    fn nested_route() -> crate::access::RemoteRoute {
+        crate::access::RemoteRoute::PodmanExec {
             via: crate::access::BaseRoute::Ssh {
                 destination: "place.example".into(),
                 access: crate::ssh::SshAccessKind::UserConfig,
@@ -5404,7 +5395,68 @@ mod tests {
                 home: "/home/developer".into(),
                 uid: 1000,
             },
-        };
+        }
+    }
+
+    /// A full session limit usually stops the cleanup of an upload as well as
+    /// the upload, and the message must still name the limit (R-3WMEJ).
+    ///
+    /// Why: credential and settings uploads show only a reason that is marked
+    /// as Farhelm's own (`safe_refusal`). Rebuilding the failure to add the
+    /// cleanup note once dropped that mark, and the user saw a generic upload
+    /// error.
+    /// Specified: with both refused, `redacted_reason` and `rendered` name the
+    /// place, the limit and the failed cleanup, and only `rendered` has what
+    /// the host printed.
+    #[farhelm_testtrace::test]
+    async fn a_refused_upload_whose_cleanup_fails_too_names_the_session_limit() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("payload");
+        tokio::fs::write(&source, b"payload").await.unwrap();
+        let mut backend = SystemBackend::new(root.path().to_path_buf());
+        backend.launcher = Arc::new(MuxRefusalLauncher(255));
+        let route = nested_route();
+        let target = ProvisioningTarget::remote(route.clone());
+        let temporary = Path::new("/home/developer/.payload.tmp");
+        let primary = backend
+            .remote_put(&route, None, &source, temporary)
+            .await
+            .unwrap_err();
+        let cleanup = backend
+            .remove_owned_file(&target, temporary)
+            .await
+            .unwrap_err();
+        assert!(
+            cleanup.safe_refusal.is_some(),
+            "premise: the same limit stops the cleanup: {cleanup}"
+        );
+        let failure = backend
+            .cleanup_temporary_failure(&target, temporary, primary)
+            .await;
+        let redacted = failure.redacted_reason("fixed credential warning");
+        let rendered = failure.rendered();
+        for text in [&redacted, &rendered] {
+            assert!(text.contains("container host Place box"), "{text}");
+            assert!(text.contains("SSH session limit"), "{text}");
+            assert!(text.contains(CLEANUP_FAILED), "{text}");
+        }
+        assert!(!redacted.contains("actual remote command failure"));
+        assert!(rendered.contains("actual remote command failure"));
+        assert!(rendered.contains("SSH exit status 255"), "{rendered}");
+    }
+
+    /// Launch setup can fail before any supervisor hello, through a normal
+    /// command, payload upload, or discovery. All three must name the place, by
+    /// its alias alone (R-SD8RV), and its session limit only when the refused
+    /// mux channel ends in SSH exit 255, and the diagnosis must preserve that
+    /// status on non-secret commands. A successful fallback followed by exit
+    /// 125 retains its actual failure.
+    #[farhelm_testtrace::test]
+    async fn nested_setup_paths_preserve_mux_refusal_without_masking_remote_failure() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("payload");
+        tokio::fs::write(&source, b"payload").await.unwrap();
+        let route = nested_route();
         for code in [255, 125] {
             let mut backend = SystemBackend::new(root.path().to_path_buf());
             backend.launcher = Arc::new(MuxRefusalLauncher(code));
