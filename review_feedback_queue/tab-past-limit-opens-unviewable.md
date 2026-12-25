@@ -29,7 +29,6 @@ Fix: refuse New terminal at the limit and say so, state how many earlier tabs ha
 a tab that cannot be viewed.
 
 Possible cover: R-KGT1P says that the shortcuts skip tabs without an attached terminal, and R-DKAHM says that they do
-nothing with "no usable terminal". Neither gives a reason, and neither covers the untrue advice. The queued
-`tab-close-error-hidden-from-screen-reader.md` is about reading the same notice aloud.
+nothing with "no usable terminal". Neither gives a reason, and neither covers the untrue advice.
 
 Confidence: confirmed from source, not executed. From the whole-product user-experience review.

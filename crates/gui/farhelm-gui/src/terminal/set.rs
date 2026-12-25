@@ -137,7 +137,7 @@ use crate::components::{
 };
 use crate::direct_agent::{DirectAgentTarget, DirectAgentView};
 use crate::focus::{self, Mark};
-use crate::host_text;
+use crate::host_text::HostSentence;
 use crate::layers::{self, Anchor, LayerId, Popover, Subject};
 use crate::operations::{Command, OpKey, Outcome, Work};
 use crate::prompt::{self, ActionFrame, Answer, Question, ShownAction};
@@ -3032,19 +3032,20 @@ impl Render for TerminalSet {
                     .failure(&OpKey::tab(&self.key, &tab.id))?
                     .clone();
                 let id = close_refusal_id(&tab.id);
+                // One sentence in a plain block, as the session's own failure line is: it wraps in the pane, since the
+                // host's words put the cause last, and a screen reader reads it.
+                let line = HostSentence::new(SharedString::from(id.clone()))
+                    .text("Close tab: ")
+                    .host(&failure.message);
                 Some(
                     div()
-                        .id(SharedString::from(id.clone()))
                         .debug_selector(move || id.clone())
-                        .flex()
-                        .flex_row()
                         .flex_none()
                         .py(px(REFUSAL_PAD.0))
                         .px(px(REFUSAL_PAD.1))
                         .text_size(theme::metrics::TEXT_SM)
                         .text_color(theme::color(palette.danger))
-                        .child("Close tab: ")
-                        .child(host_text::element(&failure.message))
+                        .child(line)
                         .into_any_element(),
                 )
             })
@@ -3052,15 +3053,21 @@ impl Render for TerminalSet {
         let shown = match (self.chosen.is_none(), self.shown()) {
             (true, _) => div().flex_1().min_h_0().child(self.main.element()),
             (false, Some(terminal)) => div().flex_1().min_h_0().child(terminal.clone()),
-            (false, None) => div().flex_1().min_h_0().child(
-                div()
-                    .id(NOT_ATTACHED_ID)
-                    .debug_selector(|| NOT_ATTACHED_ID.into())
-                    .p(px(NOT_ATTACHED_PAD))
-                    .text_size(px(NOT_ATTACHED_TEXT_SIZE))
-                    .text_color(theme::color(palette.fg_dim))
-                    .child(not_attached_text(&self.tabs, self.chosen.as_deref())),
-            ),
+            (false, None) => {
+                let text =
+                    SharedString::from(not_attached_text(&self.tabs, self.chosen.as_deref()));
+                div().flex_1().min_h_0().child(
+                    div()
+                        .id(NOT_ATTACHED_ID)
+                        .debug_selector(|| NOT_ATTACHED_ID.into())
+                        .role(Role::Label)
+                        .aria_label(text.clone())
+                        .p(px(NOT_ATTACHED_PAD))
+                        .text_size(px(NOT_ATTACHED_TEXT_SIZE))
+                        .text_color(theme::color(palette.fg_dim))
+                        .child(text),
+                )
+            }
         };
         div()
             .size_full()

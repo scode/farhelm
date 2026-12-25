@@ -3018,14 +3018,6 @@ consequences.
   listed tabs (`terminal/set.rs:2886`), but a close that ended the shell without confirming its leftovers hides the tab
   at once, so its error is lost (`R-W9PAV`, `R-A2RY0`).
 
-- [`tab-close-error-never-wraps.md`](tab-close-error-never-wraps.md) — The "Close tab:" line (`terminal/set.rs:2895`) is
-  a flex row without `min_w_0`, so a long failure stays on one line and its cause, which comes last, runs past the
-  pane's edge (`R-0GZCQ`).
-
-- [`tab-close-error-hidden-from-screen-reader.md`](tab-close-error-hidden-from-screen-reader.md) — The "Close tab:"
-  failure (`terminal/set.rs:2895`) and the notice for a tab past the 32-tab limit (`:2912`) are divs with no role, so
-  neither reaches assistive technology (`R-R6TZG`).
-
 - [`copy-key-suppresses-drag-notice.md`](copy-key-suppresses-drag-notice.md) — Any key within 1.5 s of a drag cancels
   the drag-copy notice (`terminal/attached.rs:3627`), just when the user tries to copy; `R-5QGED` says it shows on every
   such drag, `R-35JH4` causes the refusal.
