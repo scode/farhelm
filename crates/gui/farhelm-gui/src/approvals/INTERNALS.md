@@ -7,8 +7,8 @@ what each kind of card shows is the product part's.
 
 **Cards**
 
-- R-4VRJV: Any change to the waiting list's IDs or to the expanded request restarts the 700 ms answer pause, and a newer
-  pause replaces an older one.
+- R-4VRJV: Any change to the waiting list's IDs, to the expanded request or to where its answer bar is drawn (scrolling
+  of the region aside) restarts the 700 ms answer pause, and a newer pause replaces an older one.
 - R-CA3FM: The From line keeps requester host, title and shortened ID as separate host-text elements; the ID is cut only
   between whole escape spellings, hover and accessible text keep it complete, and target IDs stay full.
 - R-XCBG6: Launch and restart permission chips take their drawing and warning from the session list's shield and never
@@ -38,10 +38,19 @@ what each kind of card shows is the product part's.
 
 ### R-4VRJV: The answer pause follows every change
 
-Beyond R-6DGH0 (the 700 ms pause on every change), an older pause never arms the buttons after a more recent switch.
+Beyond R-6DGH0 (the 700 ms pause on every change), an older pause never arms the buttons after a more recent switch. The
+bar's place is compared as drawn, whatever moved it, less the region's own scroll offset, so neither the user's
+scrolling nor a scroll Farhelm makes to show a card's button that gets focus back starts a pause. A change in how far
+the region can scroll counts as a move too, since it can change that offset without anything scrolling the region. The
+Add host dialog shares the pause (R-3YG60), so it pauses too.
 
 enforced_by: test:answers_tests.rs::the_answer_bar_pauses_after_every_change_and_only_the_newest_pause_arms_it,
-test:region_tests.rs::the_answers_pause_after_the_list_changes
+test:answers_tests.rs::only_a_move_of_the_expanded_requests_bar_pauses_the_answers,
+test:region_tests.rs::the_answers_pause_after_the_list_changes,
+test:region_tests.rs::the_answers_pause_when_the_card_moves, test:region_tests.rs::a_second_move_starts_the_pause_again,
+test:region_tests.rs::scrolling_the_region_by_part_of_a_pixel_starts_no_pause,
+test:region_tests.rs::a_taller_window_pauses_the_answers_of_a_scrolled_region,
+test:region_tests.rs::a_moving_card_pauses_the_add_host_dialog_too
 
 ### R-CA3FM: From line parts and ID shortening
 

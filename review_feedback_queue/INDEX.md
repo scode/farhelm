@@ -42,10 +42,6 @@ consequences.
   stalls mid-dictation, `voice.rs:205` drops up to ten minutes of recorded speech that is still intact in memory; no
   rule lists this as a discard (borderline `highest`/`other`, raised from `other`).
 
-- [`approval-buttons-shift-without-pause.md`](approval-buttons-shift-without-pause.md) — The approval card's 700 ms
-  pause ignores moves (`approvals/answers.rs:73`), so when a band above the terminal goes away in a narrow pane, a click
-  aimed at Allow can land on Always allow (positions not measured).
-
 - [`ctrl-c-interrupts-next-queued-turn.md`](ctrl-c-interrupts-next-queued-turn.md) — `DirectAgentView::interrupt`
   (`direct_agent/view.rs:4084`) cancels whichever turn is live, so Ctrl+C aimed at a turn that just ended stops the
   queued prompt that replaced it (`R-HCKBW` describes this without accepting it).

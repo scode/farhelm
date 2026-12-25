@@ -101,7 +101,8 @@ inside a sandbox or container in agent-cli-environments.
   the region scrolls as a whole.
 - R-WSGMQ: At ordinary sizes the rest of the app stays usable while cards wait (except that a direct agent's ask bar or
   form is treated as covered while a card waits, R-N40W8, R-YC4WY), and cards stay answerable over open dialogs.
-- R-6DGH0: The answer buttons pause for 700 ms whenever the waiting list or the expanded request changes.
+- R-6DGH0: The answer buttons pause for 700 ms whenever the waiting list or the expanded request changes, or the buttons
+  move or change size on screen (not by scrolling of the region).
 
 **What a card shows**
 
@@ -537,12 +538,17 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_cover_restart
 
 ### R-6DGH0: The answer pause
 
-Why: so a click already aimed at the previous request cannot answer the next one.
+Why: so a click already aimed at the previous request, or at a button that has since moved, cannot give another answer.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/answers_tests.rs::the_answer_bar_pauses_after_every_change_and_only_the_newest_pause_arms_it,
 test:crates/gui/farhelm-gui/src/approvals/answers_tests.rs::a_press_during_the_pause_sends_nothing,
-test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_answers_pause_after_the_list_changes
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_answers_pause_after_the_list_changes,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_answers_pause_when_the_card_moves,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_answers_stay_armed_while_they_stand_still,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::in_a_tiny_window_the_wheel_scrolls_the_region_to_deny_and_deny_answers,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::scrolling_the_region_by_part_of_a_pixel_starts_no_pause,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_taller_window_pauses_the_answers_of_a_scrolled_region
 
 ### R-FAE6X: What every card names
 

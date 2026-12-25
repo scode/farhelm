@@ -13,7 +13,7 @@
 //! window start ([`install`]) and never shown or hidden: it draws from the store on every frame, and nothing with a
 //! size or a listener while no request waits and no late-answer notice shows. Its own state is only what the user did
 //! there: which request they chose to read, the answer bar's pause ([`Arming`]), which it starts again whenever what
-//! it shows changes, and why the card's last action opened nothing.
+//! it shows changes or the bar is drawn somewhere else ([`BarWatch`]), and why the card's last action opened nothing.
 //!
 //! Placement follows the old layout script, from two elements other views draw ([`Anchors`]): the main pane, and the
 //! open session's terminal area, below its tabs and top lines. The region is as wide as the card and centered in the
@@ -25,7 +25,7 @@
 //! parts need depends on wrapping, so it is measured as they are drawn ([`Pinned`]), and a change draws the region once
 //! more.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use farhelm_proto::approvals::{ApprovalAction, ApprovalAnswer, PendingApproval};
@@ -189,6 +189,111 @@ pub(super) fn height_tracker(cell: Rc<Cell<Pixels>>) -> impl IntoElement {
     .size_full()
 }
 
+/// Where an answer bar was drawn, and for which request.
+struct BarPlace {
+    /// The request.
+    id: String,
+    /// The bar in the window, less the region's scroll offset while the region scrolls as a whole.
+    bounds: Bounds<Pixels>,
+    /// How far the region can scroll while it scrolls as a whole, `None` while it doesn't. When this shrinks (a taller
+    /// window, say), GPUI moves an offset past the new end back to it. That moves the buttons without changing `bounds`,
+    /// so a changed range counts as a move of its own. It may cost a pause when nothing moved, which only delays an
+    /// answer.
+    scroll_range: Option<Pixels>,
+}
+
+impl BarPlace {
+    /// Whether the bar has not moved from `self` to `now`, other than by the user's scrolling.
+    fn same_as(&self, now: &Self) -> bool {
+        let same_range = match (self.scroll_range, now.scroll_range) {
+            (Some(was), Some(is)) => (was - is).abs() <= SAME_PLACE,
+            (None, None) => true,
+            _ => false,
+        };
+        self.id == now.id && same_range && same_bounds(self.bounds, now.bounds)
+    }
+}
+
+/// What the tracker on a card's answer bar ([`bar_tracker`]) needs to start the pause again when the bar moves.
+///
+/// It compares where the bar is drawn instead of listing what can move it (a line above the terminal, a refusal on the
+/// card, a heading that wraps, a resized window), because a list would miss the next one.
+#[derive(Clone)]
+pub struct BarWatch {
+    /// The pause to start again.
+    arming: Entity<Arming>,
+    /// The bar's last place that counted as a move, or its first. The region keeps it across frames, and also while it
+    /// draws nothing, so that a card coming back elsewhere counts as moved.
+    last: Rc<RefCell<Option<BarPlace>>>,
+    /// The region's scroll state while the region scrolls as a whole. Its offset is taken out of the bar's place: a user
+    /// who scrolls to an answer moved the buttons themself and must not have to wait for them. Its range tells their
+    /// scrolling from a change GPUI makes ([`BarPlace::scroll_range`]).
+    region_scroll: Option<gpui::ScrollHandle>,
+}
+
+/// How far an edge of the bar, or the region's scroll range, may be from where it was and still count as the same, for
+/// what floating point loses when the scroll offset is taken out; no one sees half a pixel. Since [`BarWatch::last`]
+/// keeps the place the last move ended at, many smaller steps still add up to a move.
+const SAME_PLACE: Pixels = px(0.5);
+
+/// A tracker that starts the answers' pause again when the answer bar of the request `id` is drawn at another place or
+/// size than before (R-4VRJV). The first drawing of a request's bar only records it: the change that opened the card
+/// has started a pause already. The element must be `relative()`, and holds the buttons only. The line above them keeps
+/// its height whatever it says, so it moves nothing.
+///
+/// The pause starts after this frame, for the reason [`height_tracker`] gives. No press can come in between.
+pub(super) fn bar_tracker(watch: BarWatch, id: String) -> impl IntoElement {
+    canvas(
+        move |bounds, window, cx| {
+            // GPUI rounds the offset to a whole device pixel before it places anything by it. Taking out the exact one
+            // instead would make a bar that stood still seem to move, by up to a pixel, as the user scrolls.
+            let scrolled = watch
+                .region_scroll
+                .as_ref()
+                .map_or_else(gpui::Point::default, |scroll| {
+                    window.pixel_snap_point(scroll.offset())
+                });
+            let place = BarPlace {
+                id: id.clone(),
+                bounds: Bounds::new(bounds.origin - scrolled, bounds.size),
+                // Of this frame already: GPUI sets it before it lays out what the region holds.
+                scroll_range: watch
+                    .region_scroll
+                    .as_ref()
+                    .map(|scroll| scroll.max_offset().y),
+            };
+            let mut last = watch.last.borrow_mut();
+            if last.as_ref().is_some_and(|was| was.same_as(&place)) {
+                return;
+            }
+            let moved = last.replace(place).is_some_and(|was| was.id == id);
+            if moved {
+                let arming = watch.arming.clone();
+                window.defer(cx, move |_, cx| {
+                    arming.update(cx, |arming, cx| arming.moved(&id, cx));
+                });
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// Whether every edge of `a` is within [`SAME_PLACE`] of `b`'s.
+fn same_bounds(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
+    [
+        a.left() - b.left(),
+        a.top() - b.top(),
+        a.right() - b.right(),
+        a.bottom() - b.bottom(),
+    ]
+    .into_iter()
+    .all(|by| by.abs() <= SAME_PLACE)
+}
+
 // ---- The region ------------------------------------------------------------------------------------------------------
 
 /// Install the approval region in `window`, once, at window start: the main view does, as it attaches the layer stack.
@@ -218,6 +323,8 @@ pub struct Region {
     region_scroll: gpui::ScrollHandle,
     /// What the fixed parts took as they were last drawn.
     pinned: Pinned,
+    /// Where the expanded card's answer bar was last drawn ([`BarWatch::last`]).
+    bar: Rc<RefCell<Option<BarPlace>>>,
     /// The expanded card's body scroll state, and the request it belongs to: a different card starts at its top.
     body_scroll: (Option<String>, gpui::ScrollHandle),
     /// Restarts the pause whenever what the region shows changes, and redraws.
@@ -242,6 +349,7 @@ impl Region {
             list_scroll: gpui::ScrollHandle::new(),
             region_scroll: gpui::ScrollHandle::new(),
             pinned: Pinned::default(),
+            bar: Rc::default(),
             body_scroll: (None, gpui::ScrollHandle::new()),
             _store: store,
             _observed: observed,
@@ -296,12 +404,12 @@ impl Region {
         self.observe(cx);
     }
 
-    /// The expanded card for `approval`, one of `waiting` requests, `width` wide.
+    /// The expanded card for `approval`, one of `waiting` requests, in a region at `place`.
     fn card(
         &mut self,
         approval: &PendingApproval,
         waiting: usize,
-        width: Pixels,
+        place: Place,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let model = Card::of(approval, tunnel::offer(crate::actions::THIS_PLATFORM));
@@ -326,11 +434,16 @@ impl Region {
                 })
             });
         let state = CardState {
-            width,
+            width: place.width,
             waiting,
             busy: answering || !self.arming.read(cx).armed(),
             refusal,
             measure: Some(self.pinned.card.clone()),
+            bar_watch: Some(BarWatch {
+                arming: self.arming.clone(),
+                last: self.bar.clone(),
+                region_scroll: place.scrolls.then(|| self.region_scroll.clone()),
+            }),
             body_scroll: Some(self.body_scroll(&approval.id)),
         };
         let region = cx.weak_entity();
@@ -500,7 +613,7 @@ impl Render for Region {
             self.pinned.total(occupants),
         );
         let notice = late.map(|notice| late_notice(notice, self.pinned.notice.clone(), cx));
-        let card = expanded.map(|approval| self.card(&approval, waiting.len(), place.width, cx));
+        let card = expanded.map(|approval| self.card(&approval, waiting.len(), place, cx));
         let list = (!others.is_empty()).then(|| self.waiting_list(&others, window, cx));
         let region = div()
             .id("approval-region")

@@ -2645,6 +2645,10 @@ retired: R-A39DB
   commands only where the card showed a command instead of an agent. The rule now also says what agents' cards already
   did, which is to show the commands beside the choices, or how the agent resumes over its protocol; source: triage
   outcome `trailing-r-pqbq7-dropped-launch-card-requirements.md`
+- 2026-12-24 (R-6DGH0): the maintainer decided "Ignore stray input everywhere" and, for a card that moves while its
+  answers are armed, to "Restart the card's existing short pause when it moves". Until then only a change of the waiting
+  list or the expanded request paused the answers, so a card that jumped could put another answer under a click on its
+  way; source: triage outcome `approval-buttons-shift-without-pause.md`
 
 ## Old terminals (tmux)
 

@@ -54,8 +54,8 @@ pub struct AgentRequest {
     /// Whether the agent asked for the Tailscale host option, which pre-checks the dialog's checkbox. Only a starting
     /// point: the user can toggle it before Add, and Add answers with the checkbox as it is then.
     pub tailscale: bool,
-    /// The answer bar's pause, shared with the cards: a click on its way when the waiting list changed answers nothing
-    /// here either.
+    /// The answer bar's pause, shared with the cards: a click on its way when the waiting list changed or the card moved
+    /// answers nothing here either.
     pub arming: Entity<Arming>,
 }
 
@@ -105,7 +105,7 @@ impl AgentRequest {
         super::answering(&self.id, cx)
     }
 
-    /// Whether answers are paused now (the answer bar's pause after the waiting list changed).
+    /// Whether answers are paused now (the answer bar's pause, [`Arming`]).
     pub fn paused(&self, cx: &App) -> bool {
         !self.arming.read(cx).armed()
     }
