@@ -15,6 +15,9 @@ typing or running its usual Farhelm shortcut. For example, Right Option+1 cancel
 request. This applies to whichever single modifier you choose for dictation. macOS or an input method may still act
 on the key.
 
+Settings refuses Farhelm's fixed shortcuts for dictation, including those for Copy, Paste, Undo and Redo. It accepts
+keys that move the cursor in text, such as Cmd+Left, and dictation then takes them over in the prompt editor.
+
 Automatic submission depends on the terminal agent's reported status when the upload finishes. If its status reads
 **Waiting**, Farhelm types nothing and keeps the recording for you to send again. That needs no second upload. If the
 status is unknown, Farhelm pastes the prompt and leaves Enter to you. It also leaves Enter to you if you type in the

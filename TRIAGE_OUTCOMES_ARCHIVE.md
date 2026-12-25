@@ -75469,3 +75469,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   off would be a second case. About 180 lines, tests included.
 - Execution: Fixed as decided. Change `xtnwkwutnnkt`, bookmark `plan/tests-agent-requests/06-environment-launch`,
   [#6488](https://github.com/scode/farhelm/pull/6488/changes).
+
+## voice-shortcut-can-take-undo.md
+
+- Outcome: `fix code`
+- Assessment: In Settings, someone picks Command+Z for dictation. Farhelm refuses Copy and Paste for this but accepts
+  Undo and Redo. From then on, pressing it in the prompt editor starts the microphone instead of undoing. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. voice.rs `RESERVED_VOICE_SHORTCUTS` has cmd-a,
+  cmd-c, cmd-v and cmd-x, but no cmd-z, cmd-shift-z, ctrl-z or ctrl-y, and `VoiceShortcut::parse` accepts them by its
+  grammar. The text field toolkit binds all four (gpui-base 1.1.0, input/base/state.rs:331-353). The Edit menu has Undo
+  and Redo (desktop/menu.rs). actions.rs `voice_key_down` consumes the matching key. The expected set in
+  `voice_reservations_cover_fixed_shortcuts_on_both_platforms` lacks them too. R-AM5N4 rejects "collisions with fixed
+  Farhelm shortcuts", without defining them. Not verified: Not executed. Bucket: `other`. `other` is right: the user
+  chooses the shortcut and can change it back.
+- Decision: One question settled 8 findings: "Should Farhelm refuse to save something that can never work?" The
+  maintainer chose "Fix them all" on 2026-12-24: The editor refuses with the reason, or the limit goes away. Templates
+  that are already stuck can be deleted. For this finding that means `fix code`. In their feedback on the council's
+  opinion, which doesn't change the scope, they added: "Yeah, these are just basic UX issues, and unless there is
+  extreme complexity, we should just fix them."
+- Completion criteria: Reserve Undo and Redo for both platforms and add them to the test's expected list. About 8 lines,
+  tests included.
+- Execution: Fixed as decided. Change `zqvlxtzsluyp`, bookmark
+  `plan/voice-stops-and-sends/01-undo-shortcut`,
+  [#6477](https://github.com/scode/farhelm/pull/6477/changes).

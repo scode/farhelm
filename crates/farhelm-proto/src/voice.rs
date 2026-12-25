@@ -22,6 +22,7 @@ pub const RESERVED_VOICE_SHORTCUTS: &[&str] = &[
     "ctrl-shift-k", "ctrl-shift-j", "ctrl-shift-p", "ctrl-shift-x",
     "ctrl-shift-backspace", "ctrl-shift-t", "ctrl-shift-w", "ctrl-shift-l",
     "cmd-q", "cmd-h", "alt-cmd-h", "cmd-m", "ctrl-cmd-f",
+    "cmd-z", "cmd-shift-z", "ctrl-z", "ctrl-y",
     "cmd-a", "cmd-c", "cmd-v", "cmd-shift-v", "ctrl-shift-v", "shift-insert", "ctrl-alt-v",
     "shift-pageup", "shift-pagedown", "shift-tab", "alt-tab", "alt-shift-tab",
     "cmd-f", "ctrl-f", "ctrl-c", "shift-enter", "shift-f10",
