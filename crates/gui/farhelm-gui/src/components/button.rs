@@ -363,6 +363,8 @@ pub struct Button {
     quiet: bool,
     /// Whether a press leaves keyboard focus where it was ([`Button::keeps_focus_on_press`]).
     keeps_focus: bool,
+    /// Whether the later presses of a double-click do nothing at all ([`Button::first_click_only`]).
+    first_click_only: bool,
     /// What the button shows in place of its label's text, when it shows more than words.
     content: Option<AnyElement>,
     /// A mark drawn over the button's corner, placed by its caller ([`Button::badge`]).
@@ -432,6 +434,7 @@ impl Button {
             quiet: false,
             on_dark: false,
             keeps_focus: false,
+            first_click_only: false,
             content: None,
             badge: None,
             side: None,
@@ -675,6 +678,19 @@ impl Button {
     /// put it in Tab's order even with the system's Keyboard navigation setting off.
     pub fn keeps_focus_on_press(mut self) -> Self {
         self.keeps_focus = cfg!(target_os = "linux");
+        self
+    }
+
+    /// Ignore the second and later clicks of a double-click. For a button that can appear under the pointer because of
+    /// the click before, so that the rest of a double-click can't press something the user has not looked at yet,
+    /// such as an answer of the question that click raised.
+    ///
+    /// The press is refused, not the click it would complete. A check in the click handler would come too late on
+    /// Linux, where the press has focused the button by then, so the user's next Enter or Space would do what the
+    /// click was kept from doing. It could also miss a click: macOS reports a click count of 0 on a release that comes
+    /// long after its press. Keys and a screen reader's press are never a later click.
+    pub(crate) fn first_click_only(mut self, first_click_only: bool) -> Self {
+        self.first_click_only = first_click_only;
         self
     }
 
@@ -1437,6 +1453,20 @@ impl RenderOnce for Button {
                 cx.stop_propagation();
                 on_secondary(event, window, cx);
             });
+        }
+        if self.first_click_only {
+            // An element of its own over the button, border included, since GPUI hands a press to the topmost element
+            // first. A listener on the button itself would run after GPUI had noted the press as the start of a click.
+            let edge = if bordered { px(-1.) } else { px(0.) };
+            button = button.child(div().absolute().inset(edge).on_mouse_down(
+                MouseButton::Left,
+                |event, window, cx| {
+                    if event.click_count > 1 {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                },
+            ));
         }
         // Rail and list help rings sit just inside these buttons' borders. A selected button uses the same
         // inverse ink for its ring as for its words so both remain visible against the accent fill.

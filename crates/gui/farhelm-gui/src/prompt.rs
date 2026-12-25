@@ -22,6 +22,10 @@
 //! Shown, not drawn: GPUI draws a dirty window before it handles a key, and shows that frame only at the next frame,
 //! so a key queued behind the change is handled with the new words drawn but not yet on screen.
 //!
+//! That wait is one frame long, so it does not stop a double-click: its second click comes when the question the first
+//! one raised is already on screen, often with an answer right under the pointer. The later clicks of a double-click
+//! therefore press no answer, Cancel included (R-45WFZ).
+//!
 //! The first answer wins: once one answer has run, the others do nothing, and an answer's action runs at most once (a
 //! confirmation that could send a second delete after the first succeeded is a bug the prototype shipped). R-MJERP
 //! lets other input delivered before a redraw run as delivered, but R-45WFZ is stricter for these answers; whichever
@@ -1107,6 +1111,10 @@ impl<T: Clone + 'static> Render for Prompt<T> {
         let answers: Vec<Button> = std::iter::once(cancel)
             .chain(alternatives)
             .chain(std::iter::once(confirm))
+            // The second click of a double-click was aimed at whatever the first one hit, which may be the control that
+            // raised this question or the answer to the one before it. Cancel ignores it too, so that the question
+            // stays up to be read (R-45WFZ).
+            .map(|answer| answer.first_click_only(true))
             .collect();
         if self.shown == Shown::Inline {
             let answers = answers.into_iter().map(Button::help_below).collect();

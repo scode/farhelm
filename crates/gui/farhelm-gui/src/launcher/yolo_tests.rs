@@ -163,6 +163,35 @@ fn the_custom_command_yolo_question_explains_the_declaration(cx: &mut gpui::Test
     );
 }
 
+/// Why this matters: the question comes up where Launch was, and with a helm on the same machine the refusal can arrive
+/// between the two clicks of a double-click. The second one must not start an agent that acts without asking on a host
+/// set to ask first (R-45WFZ). Specified: a second click of a double-click on any of the three answers sends nothing and
+/// leaves the question up, and a separate click on the one-off answer then launches with consent.
+#[gpui::test]
+fn a_double_click_on_launch_leaves_the_yolo_question_unanswered(cx: &mut gpui::TestAppContext) {
+    let (mut helm, cx, create) = launched_with(cx, yolo_command_draft());
+    refuse_for_yolo(&mut helm, cx, create.id);
+    for answer in ["prompt-confirm", "prompt-alternative-0", "prompt-cancel"] {
+        let at = test_support::center(cx, answer);
+        test_support::click_again(cx, at);
+        let sent = helm.commands();
+        assert!(
+            sent.is_empty(),
+            "the second click on {answer} sent {sent:?}"
+        );
+        assert!(
+            name_of(cx, answer).is_some(),
+            "the second click on {answer} left the question up"
+        );
+    }
+    test_support::click(cx, "prompt-confirm");
+    let sent = creates(&mut helm, cx);
+    let [retry] = &sent[..] else {
+        panic!("one create, not {}", sent.len());
+    };
+    assert_eq!(retry.body.as_ref().unwrap()["confirm_yolo"], json!(true));
+}
+
 /// The one-off answer launches the same draft with consent (R-1QBY8: Farhelm "retries with the override only when the
 /// user confirms"). Specified: "Start YOLO session anyway" sends one create carrying `confirm_yolo`, and the launcher
 /// hides.

@@ -165,10 +165,6 @@ consequences.
   squeezes the sandbox or container Delete warning to a line or two, hiding that the whole environment and its files go
   (`prompt.rs:1136`; `R-66F7N`; heights estimated).
 
-- [`double-click-launch-answers-its-warning.md`](double-click-launch-answers-its-warning.md) — Double-clicking Launch
-  can also press the confirming button of the YOLO or new-sandbox question that opens in its place
-  (`launcher/view.rs:3351`; `R-4PAGG`, `R-1FQYB`; layout and timing unverified).
-
 - [`enter-confirms-trash-delete-out-of-view.md`](enter-confirms-trash-delete-out-of-view.md) — In Trash's Delete all
   question, Home scrolls the focused 'Delete permanently' out of sight and Enter still deletes; other inline questions
   share it (`trash/dialog.rs:733`; `R-G9KB0`; overflow estimated).
@@ -2830,10 +2826,6 @@ consequences.
 - [`import-refusal-reason-below-fold.md`](import-refusal-reason-below-fold.md) — In a small window a refused
   configuration import adds its reason below the dialog's fold, so nothing visible changes, yet the answers work again
   (`prompt.rs:1180`; `R-45WFZ`; heights estimated).
-
-- [`double-click-recipe-delete-skips-second-warning.md`](double-click-recipe-delete-skips-second-warning.md) —
-  Double-clicking Delete in a recipe's delete question can also press 'Delete anyway' on the warning that replaces it in
-  the same spot (`settings/recipes/editor/leaving.rs:310`; `R-KZRQX`; timing unverified).
 
 - [`restart-mark-hides-new-missing-terminal.md`](restart-mark-hides-new-missing-terminal.md) — `restart_finished`
   (`session_pane/card.rs:206`) marks only the session, not the reason it answers, so a terminal lost before the next

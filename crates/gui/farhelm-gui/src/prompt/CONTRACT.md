@@ -61,6 +61,7 @@ never on what is current when the answer arrives.
 - R-70PPJ: Cancel may be relabelled or given its own hover help without changing what it does.
 - R-45WFZ: A non-Cancel answer does nothing until a frame showing what the question now asks is on screen: when it
   opens, after a reword or a change to its live warning or launch, and after a refusal, whose reason must be on screen.
+  A later click of a double-click answers nothing, Cancel included.
 
 **Bodies and presentations**
 
@@ -382,10 +383,16 @@ Beyond R-G7ACS (a changed bulk target rewords the question and nothing dispatche
 Cancel does nothing until a frame showing what the question now asks is on screen. The wait starts when the question
 opens and again after each reword, each change to the live warning or launch an inline question's answers carry, and
 each refusal, whose reason must be on screen. An ignored press isn't replayed. No question opts out. Shown, not drawn,
-because GPUI draws a dirty window before it handles a key and shows that frame only at the next frame.
+because GPUI draws a dirty window before it handles a key and shows that frame only at the next frame. The second and
+later clicks of a double-click press no answer, so the click that raised a question, or that answered the one before it
+in the same place, can't also answer this one. That includes Cancel, which leaves the question up to be read. A separate
+click answers at once. Keys and a screen reader's press are never such a click.
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_takes_no_answer_until_it_is_on_screen,
-test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_answer_after_a_reword_acts_on_the_new_value_once_it_is_shown
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_answer_after_a_reword_acts_on_the_new_value_once_it_is_shown,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::the_second_click_of_a_double_click_answers_nothing,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_press_asks_before_creating_a_sandbox_with_cancel_focused,
+test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::a_double_click_on_launch_leaves_the_yolo_question_unanswered
 
 ### R-0Q647: Where the bulk question returns focus
 

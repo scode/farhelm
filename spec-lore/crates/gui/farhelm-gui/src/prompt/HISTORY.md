@@ -45,6 +45,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   question is on screen, and approved the wording. No question opts out, because none needed to. Before, only six
   questions opted in, besides reworded questions, inline questions whose live warning or launch changed, and refusals;
   source: the maintainer's planning answers of 2026-12-22 for the `act-on-shown-frame` plan.
+- 2026-12-24 (R-45WFZ): the maintainer decided that the second click of a double-click never answers a question, as part
+  of "Ignore stray input everywhere". The 2026-12-22 wait doesn't cover it, since the question is already on screen when
+  that click comes. That Cancel ignores it too, so that the question stays up to be read, was the plan's choice; source:
+  triage outcomes `double-click-launch-answers-its-warning.md` and `double-click-delete-session-deletes-sandbox.md`,
+  executed by the `questions-need-a-fresh-click` plan.
 
 ## Earlier behavior
 
