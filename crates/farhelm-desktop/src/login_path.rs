@@ -76,19 +76,28 @@ impl std::fmt::Display for LookupError {
         }
         f.write_str(".")?;
         if !self.stderr.is_empty() {
-            f.write_str(" Error output: ")?;
-            let mut remaining = STDERR_CAP;
-            for unit in farhelm_proto::text::escaped_units(&self.stderr) {
-                if unit.len() + '…'.len_utf8() > remaining {
-                    f.write_str("…")?;
-                    break;
-                }
-                f.write_str(&unit)?;
-                remaining -= unit.len();
-            }
+            write!(f, " Error output: {}", excerpt(&self.stderr))?;
         }
         Ok(())
     }
+}
+
+/// What a startup refusal quotes of a program's own error text: one line with
+/// its control characters spelled out, in at most [`STDERR_CAP`] bytes, ending
+/// in `…` when there was more.
+///
+/// Give it all of `text`. Which characters are spelled out depends on the
+/// whole, so the cut falls between the spelled units and not in the text.
+pub(crate) fn excerpt(text: &str) -> String {
+    let mut excerpt = String::new();
+    for unit in farhelm_proto::text::escaped_units(text) {
+        if excerpt.len() + unit.len() + '…'.len_utf8() > STDERR_CAP {
+            excerpt.push('…');
+            break;
+        }
+        excerpt.push_str(&unit);
+    }
+    excerpt
 }
 
 /// Keep the reader alive across the single-threaded PATH update. Closing

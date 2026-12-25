@@ -72599,3 +72599,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   included.
 - Execution: Fixed as decided. Change `sporpuvqtrpk`, bookmark `plan/app-starts-and-explains/02-serving-wait`,
   [#6421](https://github.com/scode/farhelm/pull/6421/changes).
+
+## supervisor-exit-reason-only-in-log.md
+
+- Outcome: `fix code`
+- Assessment: You open Farhelm and its background service stops during startup. The message only says that it exited
+  with a number; the real reason is in a log file the message never mentions, so you cannot tell what to fix. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-desktop/src/lib.rs about 1474 and
+  1530: `the managed supervisor child exited during desktop startup with {status}` is all the alert gets. The service's
+  error output goes to supervisor.log (SUPERVISOR_LOG, about 1222), and no message names that file. R-X436N covers the
+  failure after a downgrade, not the missing reason. Not verified: How often the service exits during startup on real
+  machines. Bucket: `other`. `high` is arguable: the app may never open and does not say why. Not `highest`.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Either name the log file in the message, or also include the last error line this start wrote,
+  shortened and cleaned for display. About 50 lines, tests included.
+- Execution: Fixed as decided. Change `smtvsmmkvvux`, bookmark `plan/app-starts-and-explains/03-exit-reason`,
+  [#6423](https://github.com/scode/farhelm/pull/6423/changes).

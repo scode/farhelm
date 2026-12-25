@@ -22,16 +22,15 @@ refusal (`crates/farhelm-desktop/src/login_path.rs:47-71`) shows the better patt
 The two messages about a supervisor that did not serve or connect in time also do not name the supervisor's log. A
 related text needs the same care: when another process still holds the state directory, the supervisor's own message
 ends with "stop that supervisor if it stays stuck" (`crates/farhelm-supervisor/src/service/core.rs:1561-1567`), without
-a process number or a way to do it. Today it goes only to the log. Once the alert quotes the supervisor's reason, as
-planned below, the user will read it.
+a process number or a way to do it. The alert quotes that message now, so the user reads it.
 
 The updater is started only while the window is being built (`crates/farhelm-desktop/src/lib.rs:277`), after
 `DesktopBootstrap::start` has succeeded. A release that fails earlier on a machine therefore never checks for its
 replacement. Only two refusals name the install command (`crates/farhelm-desktop/src/bundle.rs:114-123`).
 
 A helm that stops while the app runs has its own title and words now (R-CK10S). Every startup refusal still has the
-title `farhelm-desktop cannot start`, and this entry is only about those. PR 3 of the plan `app-starts-and-explains`
-also quotes the supervisor's reason when that process exits.
+title `farhelm-desktop cannot start`, and this entry is only about those. When the supervisor exits, the refusal quotes
+its reason and names its log (R-WEQAE).
 
 Fix: title the alert `Farhelm can't start`, start with a plain sentence, keep the technical text after it, and end with
 something like: open Farhelm again; if this keeps happening, install the latest version by running the installer command
