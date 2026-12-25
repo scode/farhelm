@@ -2,8 +2,9 @@
 //!
 //! `selected_at` orders `SessionStart` events even across supervisor restarts.
 //! `resumable` records whether the files named by `session_file` agreed with
-//! the selection at the last check. The capture CAS commits both together
-//! so a newer, still unsaved conversation displaces a ready one at once.
+//! the selection at the last check that could read them (R-WAVPT). The capture
+//! CAS commits both together so a newer, still unsaved conversation displaces a
+//! ready one at once.
 
 use super::{
     MAX_LOCATOR_BYTES, MAX_SESSION_PATH_BYTES, RECORD_PREFIX_BYTES, is_plausible_conversation_id,
@@ -278,11 +279,26 @@ impl GrokLocator {
         }
     }
 
-    /// Admission keeps the selection even before Grok has saved the files.
-    /// A report can overlap Grok's write. After the bounded admission
-    /// check, any failure leaves it pending until a later report.
-    pub(crate) async fn verify(&mut self) {
-        self.resumable = evidence::at_admission(|| self.verify_exact_files()).await;
+    /// Check the files for admission and record whether they prove this
+    /// selection. The selection itself stands either way: a report can come
+    /// before Grok has saved the files, or overlap its write.
+    ///
+    /// On an error the selection is left not ready. The error says why, since
+    /// the caller treats a failed read differently from invalid records
+    /// (R-WAVPT).
+    pub(crate) async fn verify(&mut self) -> anyhow::Result<()> {
+        self.resumable = false;
+        self.resumable = evidence::at_admission(|| self.verify_exact_files()).await?;
+        Ok(())
+    }
+
+    /// Whether `self`, an earlier selection, was verified for the same
+    /// conversation in the same file as `other`, so that its proof covers
+    /// both.
+    pub(crate) fn proves(&self, other: &Self) -> bool {
+        self.resumable
+            && self.session_id == other.session_id
+            && self.session_file == other.session_file
     }
 
     /// Both admission and Restart check only this locator's format. A
@@ -475,13 +491,13 @@ mod tests {
         .unwrap();
         let stop = GrokLocator::parse(&stop).unwrap().for_launch(true).unwrap();
         let mut ready = GrokLocator::merge_report(Some(pending), stop.clone(), "Stop").unwrap();
-        ready.verify().await;
+        ready.verify().await.unwrap();
         assert_eq!(ready.resume_id(), Some(FIRST));
         assert_eq!(ready.selected_at, first.selected_at);
 
         let next = select(SECOND, "2026-09-22T12:00:00.10000000001Z");
         let mut selected = GrokLocator::merge_report(Some(ready), next, "SessionStart").unwrap();
-        selected.verify().await;
+        selected.verify().await.unwrap();
         let reloaded = GrokLocator::parse(&selected.encode().unwrap()).unwrap();
         assert!(reloaded.is_unified());
         assert_eq!(reloaded.session_id, SECOND);
@@ -527,7 +543,7 @@ mod tests {
             Some("2026-09-22T12:00:00.1Z"),
         )
         .expect("reported locator");
-        locator.verify().await;
+        locator.verify().await.unwrap();
         assert_eq!(locator.resume_id(), Some("g-1"));
 
         fs::write(
@@ -535,7 +551,7 @@ mod tests {
             "{\"info\":{\"id\":\"other\"}}\n",
         )
         .expect("rewrite summary");
-        locator.verify().await;
+        locator.verify().await.expect_err("another conversation");
         assert_eq!(locator.resume_id(), None);
         assert_eq!(locator.session_id, "g-1");
 
@@ -549,7 +565,7 @@ mod tests {
             "{\"method\":\"unknown\",\"params\":{\"sessionId\":\"g-1\"}}\n",
         ] {
             fs::write(&updates, unsupported).expect("write unsupported update record");
-            locator.verify().await;
+            locator.verify().await.expect_err("an unsupported method");
             assert_eq!(
                 locator.resume_id(),
                 None,
@@ -581,7 +597,7 @@ mod tests {
         oversized.push('x');
         fs::write(root.path().join("summary.json"), oversized)
             .expect("write oversized summary with a valid prefix");
-        locator.verify().await;
+        locator.verify().await.expect_err("an oversized summary");
         assert_eq!(
             locator.resume_id(),
             None,

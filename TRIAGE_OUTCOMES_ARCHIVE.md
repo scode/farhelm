@@ -67339,3 +67339,30 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `pktuqoss`, bookmark
   `plan/restart-finds-the-conversation/01-retry-reads`,
   [#6185](https://github.com/scode/farhelm/pull/6185/changes).
+
+## trailing-grok-enrichment-overwrites-resumable.md
+
+- Outcome: `fix code`
+- Assessment: You use Grok Build in a session that already offers Restart. If Grok is saving its files just when Farhelm
+  checks them, Restart disappears until a later turn is checked successfully. If that happens after your last turn and
+  you quit Grok, Restart stays unavailable, although the conversation is saved and intact. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. Every prompt and turn-end report builds a new record that starts as
+  not ready and verifies the files again (crates/farhelm-supervisor/src/service/core/vendor/grok.rs:210-240;
+  agent_kind/grok.rs:225-287). at_admission retries once, immediately, and turns every error into 'not ready'
+  (agent_kind/grok/evidence.rs:70-84). That is stored and the report counts as accepted, so nothing retries it
+  (service/report_files.rs:274-300). At Restart the same errors refuse and keep the offer (vendor/grok.rs:33-42,
+  R-816JY). The comment 'Never carry readiness forward from an earlier report' shows a deliberate choice, which the
+  finding calls mere commentary. A loss in the middle of a turn is repaired by the next good check. Not verified:
+  Whether Grok writes its files across both checks in practice. Bucket: `high`. other fits better: a partially supported
+  agent, unconfirmed timing, and the conversation itself is safe.
+- Decision: One question settled 14 findings: "Should Restart always bring back the right conversation with the right
+  settings, or say why it can't?" The maintainer chose "Fix all" on 2026-12-24: Restart resumes a conversation it once
+  saw. If it has to start fresh, it says so and names the conversation it dropped. A read that fails once is tried
+  again. This covers Grok, Pi and OMP too. For this finding that means `fix code`. In their feedback on the council's
+  opinion, which doesn't change the scope, they added: "I will say that the only caveat is if certain rare cases here
+  require extreme complexity, that would be a reason to decide otherwise."
+- Completion criteria: When the session already had a verified conversation with the same ID and file and the new check
+  fails only with a retryable error, keep it ready; Restart checks again anyway. About 60 lines, tests included.
+- Execution: Fixed as decided. Change `lommkvqklovomlxsquxnxooqmmysmrtv`, bookmark
+  `plan/restart-finds-the-conversation/02-grok-stays-ready`,
+  [#6188](https://github.com/scode/farhelm/pull/6188/changes).

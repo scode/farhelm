@@ -45,7 +45,8 @@ Rules for changing shared process-pin admission and per-harness report admission
 - R-P5SW6: On ancestor correction the new Grok `SessionStart` keeps its own timestamp and path even if older; ancestor
   enrichment while a child is pinned is acknowledged without changing the selection.
 - R-WAVPT: Grok's required records are verified at admission (publishing only the matching generation) and again just
-  before Resume, which substitutes the UUID, never a path.
+  before Resume, which substitutes the UUID, never a path; when only the read fails at admission, an earlier proven
+  verification of the same UUID and file stands (exceptions in detail).
 - R-PHNHV: Grok finds its reporter in its own configuration; the per-launch opt-in decides whether the supervisor sets
   up Farhelm's file there.
 
@@ -231,14 +232,21 @@ enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::grok_parent_correct
 
 ### R-WAVPT: When Grok's records are checked
 
-Beyond R-BJG3D, admission verifies the required records under the shared claim. Farhelm never scans history or derives a
-transcript path. It locates only the prescribed companion records relative to the reported path (R-MJ1HM). Restart's
-withdrawal, notification and read-error verdicts for that evidence are R-GPBTV's.
+Beyond R-BJG3D, admission verifies the required records under the shared claim. When that read fails, a selection an
+earlier report verified for the same UUID and file, stored at ownership version 1, stays ready, since Restart verifies
+again. Otherwise the selection is stored as not ready at once, so that an earlier conversation or a corrected child's is
+never left on offer, and the report is tried again for a limited time (R-ARERC). An ancestor correction, and missing or
+invalid records, never keep readiness. Farhelm never scans history or derives a transcript path. It locates only the
+prescribed companion records relative to the reported path (R-MJ1HM). Restart's withdrawal, notification and read-error
+verdicts for that evidence are R-GPBTV's.
 
 enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::grok_resume_argv_fills_only_the_verified_uuid,
 test:crates/farhelm-supervisor/src/agent_kind/grok/evidence.rs::unified_records_must_agree_on_id_and_root,
 test:crates/farhelm-supervisor/src/agent_kind/grok/evidence.rs::committed_wal_updates_count_without_vendor_writes,
-test:crates/farhelm-supervisor/src/service/core.rs::grok_prepublication_binding_reconciles_and_file_loss_withdraws_resume
+test:crates/farhelm-supervisor/src/service/core.rs::grok_prepublication_binding_reconciles_and_file_loss_withdraws_resume,
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::a_failed_read_keeps_a_verified_grok_conversation_ready,
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::a_grok_report_without_an_earlier_proof_is_not_ready,
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::an_unreadable_replacement_withdraws_the_old_grok_offer_at_once
 
 ### R-PHNHV: Where Grok finds its reporter
 

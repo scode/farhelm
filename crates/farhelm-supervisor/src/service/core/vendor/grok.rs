@@ -89,6 +89,11 @@ impl Supervisor {
     /// supervisor restart. A recorded ancestor's selection has authority over
     /// a child-first choice regardless of timestamps. Enrichment belongs to
     /// the selected UUID and cannot take over from a pinned child.
+    ///
+    /// Unlike the other vendors' admission, this can fail after it stored the
+    /// report: an `Internal` error for conversation files that could not be
+    /// read comes once the selection is recorded as not ready, and puts the
+    /// report back only so that the file check is repeated (R-WAVPT).
     pub(in crate::service::core) async fn report_grok_conversation(
         &self,
         id: &str,
@@ -217,6 +222,11 @@ impl Supervisor {
                 "the Grok report came from a process other than this launch's pinned emitter",
             ));
         }
+        // What an earlier report already proved, for a check below that can't
+        // read the files. A row at ownership version 0 never proved who
+        // reported it, and this admission writes version 1 over it. A
+        // correction replaces the earlier selection, so nothing carries over.
+        let mut proven = None;
         if !correction {
             let previous = row
                 .captured_conversation
@@ -229,15 +239,54 @@ impl Supervisor {
                         "the durable Grok selection cannot be ordered safely",
                     )
                 })?;
+            if row.capture_ownership_version == 1 {
+                proven.clone_from(&previous);
+            }
             incoming = GrokLocator::merge_report(previous, incoming, event)
                 .map_err(|error| RequestError::new(ErrorKind::Conflict, error.to_string()))?;
         }
         // A correcting ancestor verifies its own locator. The child's ordering stamp and path
         // belong to the displaced selection, even if both processes report the same UUID.
-        incoming.verify().await;
+        // Missing or invalid records are a verdict and leave the selection not ready.
+        let mut read_failure = None;
+        if let Err(error) = incoming.verify().await
+            && record_read_is_transient(&error)
+        {
+            // The failed read says nothing against the earlier proof, and Restart checks the
+            // files again. The comparison comes after the merge, since a report without a
+            // path inherits the earlier one.
+            incoming.resumable = proven.is_some_and(|earlier| earlier.proves(&incoming));
+            read_failure = (!incoming.resumable).then_some(error);
+        }
+        let unread = |error: &anyhow::Error| {
+            RequestError::new(
+                ErrorKind::Internal,
+                format!(
+                    "the reported Grok conversation was recorded, but its files could not be \
+                     read: {error:#}"
+                ),
+            )
+        };
         let conversation = incoming
             .encode()
             .map_err(|error| RequestError::new(ErrorKind::InvalidRequest, error.to_string()))?;
+        let replacement_pin = ReportPin::replacement_json(
+            stored_pin.as_deref().zip(pin.as_ref()),
+            attribution.emitter,
+            attribution.ancestors,
+        )
+        .map_err(|error| RequestError::new(ErrorKind::Internal, error.to_string()))?;
+        // A repeat that still can't read the files finds the row as the first try left it. Passes
+        // can follow each other within a tenth of a second, so don't write and log the same thing
+        // on each.
+        if let Some(error) = &read_failure
+            && row.captured_conversation.as_deref() == Some(conversation.as_str())
+            && row.capture_ownership_version == 1
+            && stored_pin.as_deref() == Some(replacement_pin.as_str())
+            && self.retry_failed_report_read(id)
+        {
+            return Err(unread(error));
+        }
         info!(target: LOG_TARGET,
             session = %id,
             generation,
@@ -247,13 +296,6 @@ impl Supervisor {
             event,
             "attributed a Grok foreground conversation report"
         );
-
-        let replacement_pin = ReportPin::replacement_json(
-            stored_pin.as_deref().zip(pin.as_ref()),
-            attribution.emitter,
-            attribution.ancestors,
-        )
-        .map_err(|error| RequestError::new(ErrorKind::Internal, error.to_string()))?;
         let injected = self
             .seams
             .faults
@@ -294,6 +336,15 @@ impl Supervisor {
         // Reload only after the correction and its notice have committed together.
         if correction && self.reload_notification_cell(id).await {
             self.hint_sessions_changed();
+        }
+        // Refuse only now, with the selection stored: the conversation it replaced must not stay on
+        // offer while the files can't be read. `Internal` puts the report back, and admitting it
+        // again changes nothing but readiness, since it names the same UUID and time. No later
+        // report may come to repeat the check (R-WAVPT, R-ARERC).
+        if let Some(error) = &read_failure
+            && self.retry_failed_report_read(id)
+        {
+            return Err(unread(error));
         }
         Ok(admission)
     }

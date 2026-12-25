@@ -45,11 +45,13 @@
 //! pass, so Grok's enrichment is never judged before its selection.
 //!
 //! Admission also answers `Internal` when it could not read the pinned
-//! process or a Codex report's conversation file, but only for
+//! process, or a Codex or Grok report's conversation files, but only for
 //! [`READ_RETRY_WINDOW`] (R-ARERC; `Supervisor::retry_failed_report_read`).
 //! Those reads can fail for good, for example on a file with the wrong
 //! permissions, and a report that waited forever would keep bulk Replace
-//! refusing the session and repeat the read on every pass.
+//! refusing the session and repeat the read on every pass. A Grok report put
+//! back for its conversation files has already changed the session's stored
+//! conversation; only the file check is repeated (R-WAVPT).
 //!
 //! # Tying a report to its launch
 //!
@@ -234,8 +236,8 @@ impl Supervisor {
     /// A store that cannot be read and a row a relaunch has already moved
     /// past the published entry are both retries: the first may pass next
     /// time, and the second resolves when the relaunched entry is published.
-    /// So is a pinned process or a Codex conversation file that cannot be read,
-    /// for a limited time ([`Self::retry_failed_report_read`]). Settling a report ends that
+    /// So is a pinned process, or a Codex or Grok conversation file, that cannot
+    /// be read, for a limited time ([`Self::retry_failed_report_read`]). Settling a report ends that
     /// time and lets the session warn about its next retry.
     /// Every refusal is logged with its reason, since the hook that wrote the
     /// report is long gone and cannot see one.

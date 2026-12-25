@@ -58,7 +58,8 @@ Antigravity) is in the agent-integration part; the cross-harness Restart promise
 - R-BJG3D: At admission and immediately before Resume, bounded no-follow reads must verify the exact reported absolute
   path and the selected UUID against the saved conversation. The existing locator requires the updates and summary pair.
   For Grok Build 2.x the transcript lacks an embedded UUID, so the two saved session records must both verify it
-  (detail). A filename alone never suffices.
+  (detail). A filename alone never suffices. When only the read fails at admission, an earlier proven verification of
+  the same path and UUID stands, except on an ancestor correction (R-WAVPT).
 - R-MJ1HM: At Restart, missing or mismatched Grok evidence withdraws the offer but keeps the selected UUID and
   timestamp. Farhelm never scans Grok history, picks another conversation or derives a transcript path. Only the
   companion records in R-BJG3D may be located relative to the exact reported path, solely to verify the reported UUID.
@@ -195,7 +196,12 @@ UUID. Only then may Farhelm check `sessions/<UUID>/meta.json` and `sessions/<UUI
 database manifest must both name that UUID and agree on the saved root, which must exist in the database. Never modify
 vendor files, accept a prefix of a metadata document or retry a failed verification under another layout (R-WAVPT).
 
-enforced_by: test:crates/farhelm-supervisor/src/agent_kind/grok.rs::exact_updates_and_sibling_summary_gate_resume,
+A later report for the same path and UUID whose read fails keeps the earlier proven verification, since Restart verifies
+again; an ancestor correction does not (R-WAVPT). Missing or invalid records make the selection not ready.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::a_failed_read_keeps_a_verified_grok_conversation_ready,
+test:crates/farhelm-supervisor/src/agent_kind/grok.rs::exact_updates_and_sibling_summary_gate_resume,
 test:crates/farhelm-supervisor/src/agent_kind/grok/evidence.rs::unified_records_must_agree_on_id_and_root,
 test:crates/farhelm-supervisor/src/agent_kind/grok/evidence.rs::committed_wal_updates_count_without_vendor_writes,
 test:crates/farhelm-supervisor/src/agent_kind/grok/evidence.rs::transcript_path_binds_both_ids_and_the_store
