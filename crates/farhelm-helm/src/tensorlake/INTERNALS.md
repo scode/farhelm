@@ -33,8 +33,8 @@ their own records.
   token keys, a Farhelm-owned known_hosts under one alias, and 30 s keepalives (list in detail).
 - R-2MYDM: Tensorlake builds and hosts offer Farhelm's generated key first: no agent keys, no certificates, no token
   keys ahead of it; other file keys may follow.
-- R-VBQB6: The key-type option uses the older spelling to keep the OpenSSH 7.6 floor; on 7.6 to 7.9 the provider value
-  prints a harmless `dlopen none failed` (accepted).
+- R-VBQB6: The key-type option uses the older spelling `PubkeyAcceptedKeyTypes`, which every supported OpenSSH client
+  (R-8VFFN) accepts.
 - R-NZTNQ: Proxy and jump configuration still applies to Tensorlake connections; a ProxyJump hop's own ssh child keeps
   its own agent and identity policy.
 - R-5K63X: Sandbox host connections use the ordinary ssh argv and shared connections plus the Tensorlake ssh options
@@ -317,13 +317,9 @@ preceding the file key.
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/ssh.rs::options_name_farhelms_key_and_known_hosts_and_never_share
 
-### R-VBQB6: The OpenSSH 7.6 floor
+### R-VBQB6: The key-type option's spelling
 
-`PubkeyAcceptedKeyTypes` works on the supported OpenSSH 7.6 floor and remains an alias on newer clients. The type filter
-excludes those versions' RSA-only token keys.
-
-Accepted gap: OpenSSH 7.6 to 7.9 treats the provider value as a library name and emits a nonfatal `dlopen none failed`
-diagnostic.
+`PubkeyAcceptedKeyTypes` is an alias of `PubkeyAcceptedAlgorithms` on every supported client (R-8VFFN).
 
 enforced_by: review
 

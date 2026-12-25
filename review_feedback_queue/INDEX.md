@@ -2851,10 +2851,6 @@ consequences.
   `connection_lost_after_queueing` (`agent_relay.rs:528`) answers a lost open-url as `Unavailable`, which means a retry
   is free, so an approved link can open twice; `R-8K281` and `R-66SF7` do not cover a verb that acts.
 
-- [`openssh-floor-contradiction-blocks-overrides.md`](openssh-floor-contradiction-blocks-overrides.md) — `R-07TAA` and
-  `R-VBQB6` keep an OpenSSH 7.6 floor against `R-8VFFN`'s Ubuntu 24.04 client; for that alone `ssh.rs:113` leaves
-  `SessionType`, `StdinNull` and `ForkAfterAuthentication` able to cut a host off.
-
 - [`tailscale-mode-skips-match-host-blocks.md`](tailscale-mode-skips-match-host-blocks.md) —
   `TailscaleSshAccess::options` passes `-o HostName=` with the Tailscale IP (`ssh/tailscale.rs:153`), so `Match host`
   blocks and `%h` in the user's SSH config no longer see the host's name and their login, key or port is ignored.

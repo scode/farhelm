@@ -8518,27 +8518,6 @@
   R-8K281 and R-66SF7 that a link opened twice after a lost answer is accepted. No code change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
-## openssh-floor-contradiction-blocks-overrides.md
-
-- Outcome: `fix spec+code`
-- Assessment: A user whose SSH settings for a computer say to run no command, take no input or go to the background
-  cannot connect Farhelm to it. Farhelm overrides similar settings but leaves these alone to support SSH versions it no
-  longer supports. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm-helm/src/ssh.rs ~113-131 leaves out SessionType, StdinNull and ForkAfterAuthentication because of the
-  OpenSSH 7.6 floor. R-07TAA and R-VBQB6 state 7.6, while R-8VFFN (added 2026-11-19) requires the client of Ubuntu
-  24.04, which is 9.6. The omission dates from 2026-10-02, before that rule. I ran 'ssh -G' on 9.6p1: it accepts the
-  three overrides and they win over the settings file. Not verified: The failed connection itself; I resolved the
-  settings but connected to nothing. Bucket: `other`. 'other' fits: these settings are rare on a computer used for work.
-- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
-  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
-  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
-  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
-  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
-  part. For this finding that means `fix spec+code`. Rules to change: R-07TAA, R-VBQB6.
-- Completion criteria: Raise the stated minimum in both rules to match the supported systems and add the three
-  overrides. About 30 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/ssh-sign-in-completes.md`
-
 ## tailscale-mode-skips-match-host-blocks.md
 
 - Outcome: `fix spec`

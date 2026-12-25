@@ -389,10 +389,9 @@ test:crates/farhelm-helm/src/tensorlake/tests.rs::the_ssh_key_is_created_only_on
 ### R-M3X3G: State paths ssh cannot carry
 
 Paths are quoted for ssh_config. Tensorlake access, for builders and hosts alike, refuses a state directory whose path
-contains `%`, `"` or `\`, which supported older OpenSSH versions cannot carry safely, or `${`, which OpenSSH expands in
-these options even inside quotes and has no escape for. The message names the path and asks the user to move the helm's
-state directory. The Tensorlake directory both builders and hosts use is computed in one place
-(`tensorlake::tensorlake_dir`).
+contains `%`, `"` or `\`, which older OpenSSH versions cannot carry safely, or `${`, which OpenSSH expands in these
+options even inside quotes and has no escape for. The message names the path and asks the user to move the helm's state
+directory. The Tensorlake directory both builders and hosts use is computed in one place (`tensorlake::tensorlake_dir`).
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/ssh.rs::unsupported_state_paths_refuse_host_and_builder_options
 

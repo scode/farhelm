@@ -256,9 +256,9 @@ test:crates/farhelm-helm/src/tensorlake/ssh.rs::options_name_farhelms_key_and_kn
 The user's SSH config governs reaching and authenticating to the host (keys, the ssh agent for authentication,
 ProxyJump, Match blocks), not what rides Farhelm's connections. Whatever the config says, Farhelm's own ssh connections
 (the supervisor connection and every provisioning step alike) disable SSH agent, X11 and port forwarding, and override
-the settings that would replace or wrap Farhelm's own remote command: a `RemoteCommand`, a forced terminal, and a
-`LocalCommand`. A remote host therefore cannot reach the helm machine's ssh agent, display or local ports through SSH
-forwarding on a connection that stays up around the clock.
+the settings that would replace, wrap or cut off Farhelm's own remote command: a `RemoteCommand`, a forced terminal, a
+`LocalCommand`, and `SessionType`, `StdinNull` and `ForkAfterAuthentication`. A remote host therefore cannot reach the
+helm machine's ssh agent, display or local ports through SSH forwarding on a connection that stays up around the clock.
 
 enforced_by: test:crates/farhelm-helm/src/ssh.rs::every_connection_overrides_forwarding_and_the_remote_command
 

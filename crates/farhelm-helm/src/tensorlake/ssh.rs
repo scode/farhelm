@@ -24,9 +24,8 @@
 //! Farhelm's generated ed25519 key first: `PubkeyAcceptedKeyTypes=ssh-ed25519`
 //! excludes certificates, and `PKCS11Provider=none` prevents token keys from
 //! jumping ahead. Other configured file keys may follow Farhelm's key.
-//! The older accepted-types spelling preserves the OpenSSH 7.6 floor. On
-//! 7.6–7.9 the provider value produces a nonfatal `dlopen none failed`
-//! diagnostic; the key-type filter also excludes those versions' RSA tokens.
+//! `PubkeyAcceptedKeyTypes` is the older name of `PubkeyAcceptedAlgorithms`,
+//! and every supported client takes it (R-VBQB6).
 //! A `ProxyJump` hop's separate `ssh -W` child keeps the user's agent: these
 //! options do not reach it (see `crate::ssh::CONNECTION_OVERRIDES`' localhost check).
 //! The options here are on the command line, so they win over the config
@@ -100,7 +99,7 @@ impl TensorlakeSshAccess {
     /// rewriting Farhelm's file on its own. Fails, naming the path, for a
     /// path that is not UTF-8 (which ssh's option text cannot carry) or that
     /// holds `${` (which ssh would expand), `%`, quotes or backslashes
-    /// (which supported older OpenSSH versions cannot carry safely).
+    /// (which older OpenSSH versions cannot carry safely).
     pub(crate) fn options(&self) -> Result<Vec<String>, String> {
         let text = |path: &Path| {
             path.to_str().map(str::to_string).ok_or_else(|| {
