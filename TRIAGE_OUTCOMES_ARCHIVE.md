@@ -69379,3 +69379,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `msuykoml`, bookmark
   `plan/direct-transcript-reads-right/04-links-and-clicks`,
   [#6269](https://github.com/scode/farhelm/pull/6269/changes).
+
+## refused-input-splits-streaming-reply.md
+
+- Outcome: `fix code`
+- Assessment: While the agent is writing, something you send is refused. The notice lands in the middle of the reply,
+  splitting a sentence, and a code block or table after it can show as raw text until you reopen the session. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/gui/farhelm-gui/src/direct_agent/transcript.rs `add`: a refusal or warning appends a notice item, so the next
+  text starts a new reply with fresh block state (`reply_into`, about 3009).
+  crates/farhelm-supervisor/src/direct_stream.rs sends the refusal only to that viewer, so the recorded history has no
+  such break and reconnecting repairs it. Not verified: Read from source, not run. Bucket: `other`. other is right: no
+  text is lost and reopening repairs it.
+- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
+  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
+  `fix code`.
+- Completion criteria: Let later text continue the reply or thought that was streaming when a notice only this viewer
+  sees arrived, and draw the notice after it. About 50 lines, tests included.
+- Execution: Fixed as decided. Change `yqomrqot`, bookmark
+  `plan/direct-transcript-reads-right/05-refused-input`,
+  [#6271](https://github.com/scode/farhelm/pull/6271/changes).

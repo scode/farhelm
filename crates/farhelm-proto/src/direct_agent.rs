@@ -178,8 +178,8 @@ macro_rules! bound {
 /// events. The snapshot carries the current phase, queue and turn, so its transcript excludes snapshots and the
 /// live-only [`DirectAgentOutput::PhaseChanged`], [`DirectAgentOutput::QueueUpdated`],
 /// [`DirectAgentOutput::TurnUncertain`] and [`DirectAgentOutput::QuestionRequested`]. It excludes
-/// [`DirectAgentOutput::PromptRefused`] and [`DirectAgentOutput::QuestionResponseRefused`] too, which answer one viewer
-/// and are no part of the conversation.
+/// [`DirectAgentOutput::PromptRefused`], [`DirectAgentOutput::QuestionResponseRefused`] and a notice of the kind
+/// [`NoticeKind::InputRefused`] too, which answer one viewer and are no part of the conversation.
 ///
 /// Every answer to a [`DirectAgentInput::SendPrompt`] names the prompt by the `prompt_id` it was sent with: the
 /// queue's [`QueuedPrompt`], the [`DirectAgentOutput::UserPrompt`] and the refusal. That ID is how a viewer tells its
@@ -209,8 +209,8 @@ pub enum DirectAgentOutput {
         prompt_id: Option<String>,
     },
     /// The supervisor took no part of the prompt this viewer sent as `prompt_id`: it neither queued it nor gave it to
-    /// the agent. `text` is the reason, for the user. Any other refused input is a plain warning
-    /// [`DirectAgentOutput::Notice`].
+    /// the agent. `text` is the reason, for the user. An input that has no ID to name is refused with a
+    /// [`NoticeKind::InputRefused`] notice.
     ///
     /// Live only, and sent only to the viewer whose prompt it was: [`DirectAgentOutput::validate`] refuses it inside
     /// a snapshot's transcript. It says nothing about any other prompt, since it can overtake the answers to earlier
@@ -726,6 +726,14 @@ pub enum NoticeKind {
     /// replay even after the affected turn ends.
     OutputLost,
     Error,
+    /// The supervisor refused an input that has no ID to name, such as a setting change, a permission answer or a stop.
+    /// The text is the reason.
+    ///
+    /// Live only, and sent only to the viewer whose input it was: [`DirectAgentOutput::validate`] refuses it inside a
+    /// snapshot's transcript. That is why it isn't a [`NoticeKind::Warning`], which the conversation keeps. A viewer
+    /// has to know which of its notices will be gone after a reattach, because the text on both sides of such a notice
+    /// is one text then.
+    InputRefused,
 }
 
 impl DirectAgentOutput {
@@ -794,6 +802,13 @@ impl DirectAgentOutput {
                         // A refusal answers one viewer about a prompt that never entered the conversation.
                         DirectAgentOutput::PromptRefused { .. } => {
                             return Err(bound!("a snapshot's transcript holds a prompt refusal"));
+                        }
+                        // The same for an input that had no ID to name.
+                        DirectAgentOutput::Notice {
+                            kind: NoticeKind::InputRefused,
+                            ..
+                        } => {
+                            return Err(bound!("a snapshot's transcript holds an input refusal"));
                         }
                         // `pending_questions` is the only list of forms that can be answered. One replayed from
                         // history would put controls back on a form that is over.

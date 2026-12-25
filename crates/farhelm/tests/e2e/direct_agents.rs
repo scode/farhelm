@@ -683,8 +683,8 @@ async fn a_clear_after_a_restart_opens_a_fresh_conversation() {
     let warned_before = warnings(viewer.on(5)).len();
 
     viewer.input(5, &DirectAgentInput::NewConversation).await;
-    // A clear that fails or is refused says so in a warning and keeps the
-    // viewer attached; stop on that too, so the failure shows its reason
+    // A clear that fails says so in a warning, and a refused one in the
+    // notice of a refused input. Both keep the viewer attached; stop on that too, so the failure shows its reason
     // rather than a timeout.
     viewer
         .until("the clear to replace the viewer or warn", |viewer| {
@@ -1453,17 +1453,18 @@ fn queue_updates(events: &[DirectAgentOutput]) -> Vec<(&[QueuedPrompt], Option<u
         .collect()
 }
 
-/// The text of every warning notice in `events`, a snapshot's transcript
-/// included. Refusals of a viewer's input other than a prompt reach that
-/// viewer as warnings too (`crates/farhelm-supervisor/src/service/direct_stream.rs`);
-/// a refused prompt is a `PromptRefused`, which this leaves out.
+/// The text of every notice in `events` that warns the viewer, a snapshot's
+/// transcript included: the warnings, and the refusals of its input other
+/// than a prompt or an answer to a question, which have a kind of their own
+/// (`crates/farhelm-supervisor/src/service/direct_stream.rs`). A refused
+/// prompt is a `PromptRefused`, which this leaves out.
 fn warnings(events: &[DirectAgentOutput]) -> Vec<&str> {
     let mut found = Vec::new();
     for event in events {
         match event {
             DirectAgentOutput::Snapshot(snapshot) => found.extend(warnings(&snapshot.transcript)),
             DirectAgentOutput::Notice {
-                kind: NoticeKind::Warning,
+                kind: NoticeKind::Warning | NoticeKind::InputRefused,
                 text,
             } => found.push(text.as_str()),
             _ => {}

@@ -972,6 +972,7 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::corrupted_a
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_hostile_driver_state_is_refused,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_damaged_prompt_id_costs_one_event_or_the_checkpoint,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::unreadable_events_become_one_notice_and_the_rest_are_kept,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_saved_input_refusal_never_reaches_a_snapshot,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_large_tool_events_are_kept_fitted,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_full_tool_body_is_fitted_valid,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restore_refuses_unbounded_counters_and_identifiers,
@@ -1899,10 +1900,10 @@ A viewer's inputs on one attachment are handled one at a time in the order they 
 runtime takes causes reach viewers in that order: a prompt's `UserPrompt` or the queue update listing it comes ahead of
 anything a later input on that attachment causes, events held back until a checkpoint holds them (R-650Q4) included. A
 refused input causes no event; its refusal, which names the prompt when it was one, the question and the submission when
-it was a response to one (`QuestionResponseRefused`), and is a plain warning otherwise, goes to that viewer alone on its
-own path (`crates/farhelm-supervisor/src/service/direct_stream.rs`), never inside one step's events, but in any order
-relative to the events of other inputs on that attachment, earlier ones included. The desktop app reads a prompt still
-unanswered when a later one of its own is echoed or queued as refused
+it was a response to one (`QuestionResponseRefused`), and is an `InputRefused` notice otherwise, goes to that viewer
+alone on its own path (`crates/farhelm-supervisor/src/service/direct_stream.rs`), never inside one step's events, but in
+any order relative to the events of other inputs on that attachment, earlier ones included. The desktop app reads a
+prompt still unanswered when a later one of its own is echoed or queued as refused
 (`crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md`, R-A70GF), so changing this order changes that rule too.
 
 A cancel names no turn. The runtime applies it to whichever turn is open when it handles the input, which may be a newer
@@ -1932,7 +1933,7 @@ get, the update that shows it.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_input_is_shown_and_a_malformed_one_detaches,
-test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_prompt_is_named_and_other_refused_input_is_a_warning,
+test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_prompt_is_named_and_other_refused_input_is_a_notice,
 test:crates/farhelm-supervisor/src/service/direct_stream.rs::input_over_an_earlier_core_is_refused_and_a_take_back_is_silent,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::input_from_before_a_readoption_is_refused_and_changes_nothing,
 test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_question_response_names_its_form_and_its_attempt,

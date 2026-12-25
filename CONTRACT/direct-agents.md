@@ -200,8 +200,10 @@ the host. What the agent does between two things worth reading takes one row: ev
 and tool calls folds into a work group that starts closed, so the prompt and the answer stay close together. Anything
 else ends the stretch and stays where it happened: a prompt, a reply (including a short one in the middle of a turn,
 since nothing marks it as progress), an answered permission request, a settled form (R-YC4WY), a notice, lost output, a
-Restart, and a turn's start or end. A request that still waits is never inside a group. A failure shows on the closed
-row as an amber count. It neither opens the group nor turns the row red.
+Restart, and a turn's start or end. The one exception is the notice that the host refused something the user just sent:
+a reply or a thought that is still arriving goes on as one piece, and the notice stays below it. A request that still
+waits is never inside a group. A failure shows on the closed row as an amber count. It neither opens the group nor turns
+the row red.
 
 Opening a work group shows its thoughts and calls in the order they happened, on the transcript's own scrollbar. Only
 there do consecutive successful reads and searches within one turn fold together. Opening that inner group shows each
@@ -290,6 +292,8 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_resolved_hour_long_wait
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::folded_running_call_leaves_the_clock_visible_at_maximum_zoom,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::turn_boundaries_only_draw_an_empty_or_an_exceptional_end,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::exploration_stops_at_every_non_member,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_refusal_leaves_an_arriving_reply_whole,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_refusal_leaves_an_arriving_thought_whole,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::appended_members_remember_their_group_across_a_snapshot_cut,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_names_the_latest_action_across_prompts,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_request_waiting_between_turns_shows_on_the_activity_line,
@@ -359,6 +363,7 @@ includes live waits and elapsed work, frozen durations, relative reply ages and 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_settled_time_is_short_and_padded,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_turns_time_goes_to_its_own_work_or_nowhere,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_reply_ages_from_its_last_chunk_once_the_block_ends,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_refusal_gives_an_arriving_reply_no_age,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_same_cut_history_can_have_a_continuous_or_an_uncertain_turn,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_running_tool_keeps_its_first_start_and_first_finish,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_withdrawn_approval_can_time_the_wait_across_a_cut,
@@ -719,6 +724,10 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::markdown_spans_are_drawn_without_markers_and_still_escaped,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::brackets_without_a_destination_keep_their_formatting,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_stray_marker_leaves_later_italics_alone,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::longer_backtick_runs_quote_code_with_backticks,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::an_unclosed_link_leaves_the_rest_of_the_line_alone,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::only_fence_lines_are_left_out_of_a_reply,
+test:crates/gui/farhelm-gui/src/direct_agent/view.rs::a_label_right_after_another_shortens_its_path,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drag_across_rows_copies_what_they_show,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_cut_drawer_copies_its_whole_line_and_offers_no_links,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_printed_web_address_opens_on_click,

@@ -81,15 +81,16 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   suggests success. Click to expand or collapse a 12-line preview. A folded row takes one line, cut with `…`, and shows
   its whole first title line once open. A turn's start draws no row. Plain replies without work leave no normal footer;
   a normal stop known to have had neither work nor reply leaves a quiet `Turn complete` row (with compact duration when
-  known). Answered asks leave one line, queued/`sending…` rows show host-queued and in-flight prompts, startup notices
-  hide on ready/lost, and closed surfaces replace the editor with a calm status line. While connected, the activity line
-  above the editor shows a ready agent's waiting request, else its waiting form, else a running turn's current
-  operation, else `Sending` for a prompt on its way to an idle agent, on one line, with the open turn's time beside its
-  status and a selected tool call's time after five seconds (detail). For an idle, ready agent it is not drawn, and the
-  lit elbow and an accessible `Ready` say so. The prompt strip fits its pane by moving labels above values, then cutting
-  values (detail). Shrink permission details before scrolling options to keep the draft visible. For R-3WY57's reply
-  ages and live and frozen turn, tool and approval times, use one shared clock at a time and expose values on demand
-  (detail). A waiting form (R-YC4WY) comes right after a waiting request, on the activity line and above the draft.
+  known). Answered asks leave one line, queued/`sending…` rows show host-queued and in-flight prompts, a refusal of the
+  user's own input stays below a reply or thought still arriving and never splits it, startup notices hide on
+  ready/lost, and closed surfaces replace the editor with a calm status line. While connected, the activity line above
+  the editor shows a ready agent's waiting request, else its waiting form, else a running turn's current operation, else
+  `Sending` for a prompt on its way to an idle agent, on one line, with the open turn's time beside its status and a
+  selected tool call's time after five seconds (detail). For an idle, ready agent it is not drawn, and the lit elbow and
+  an accessible `Ready` say so. The prompt strip fits its pane by moving labels above values, then cutting values
+  (detail). Shrink permission details before scrolling options to keep the draft visible. For R-3WY57's reply ages and
+  live and frozen turn, tool and approval times, use one shared clock at a time and expose values on demand (detail). A
+  waiting form (R-YC4WY) comes right after a waiting request, on the activity line and above the draft.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
@@ -533,7 +534,11 @@ not they finished. Every other item ends it and stays outside: a prompt (steerin
 block, an answered request, a settled form, a notice (a hidden one too), a gap, a Restart separator, a turn's start or
 finish and an exit. A request or a form that still waits is no item at all (R-N40W8, R-YC4WY). A call that a settled
 form's row stands for is not work, so it neither counts nor makes a group. An update or a finish amends the drawer where
-the call started and never moves work past an answer or a later prompt. A queued or sent prompt makes no group.
+the call started and never moves work past an answer or a later prompt. A queued or sent prompt makes no group. The
+refusal of a prompt this viewer sent, or of an input without an ID (R-MG4R6), is a notice too, but a reply or a thought
+that is still arriving goes on where it was, and the refusal stays below it. No other viewer gets it and no snapshot
+holds it, so the reply with its code blocks and tables, and the thought with its number (R-W4Y0S), read the same before
+and after a reattach. The reply shows no age before it is over (R-3WY57).
 
 While it works, the header counts the distinct calls the segment retains, in this order and without zeroes: reads,
 searches, commands, and everything else as tool calls (`13 reads · 2 commands`). With only thoughts it says `Thinking`
@@ -729,6 +734,9 @@ test:transcript/work.rs::a_call_is_unfinished_only_while_nothing_can_have_hidden
 test:transcript/work.rs::a_call_counts_once_where_it_first_shows,
 test:transcript/work.rs::a_rejected_call_is_no_failure,
 test:transcript/work.rs::only_a_turn_with_neither_work_nor_reply_ends_empty,
+test:transcript.rs::a_refusal_leaves_an_arriving_reply_whole,
+test:transcript.rs::a_refusal_leaves_an_arriving_thought_whole,
+test:transcript.rs::a_refusal_gives_an_arriving_reply_no_age,
 test:transcript/work.rs::only_what_went_wrong_starts_open_inside_open_work,
 test:tests/work.rs::a_narrow_heading_keeps_its_failures_and_copies_everything,
 test:tests/work.rs::a_heading_names_its_state_counts_and_failures,

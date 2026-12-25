@@ -1678,6 +1678,42 @@ fn unreadable_events_become_one_notice_and_the_rest_are_kept() {
     }
 }
 
+/// Why: a refusal of one viewer's input is never saved, but a checkpoint is
+/// untrusted, and an `InputRefused` notice is a valid event on its own. In a
+/// snapshot it is not (R-6A50T), so one that came back from a damaged
+/// checkpoint would make every viewer refuse every attach to the session,
+/// for good (R-HADPJ).
+///
+/// Specified: a core adopted from a checkpoint whose transcript holds one
+/// between two pieces of a reply gives a snapshot that encodes, holds the
+/// whole reply and no such notice.
+#[test]
+fn a_saved_input_refusal_never_reaches_a_snapshot() {
+    let mut body = body_of(&encode(mid_turn_core().checkpoint_body()));
+    body["runtime"]["transcript"] = json!([
+        { "t": "assistant_text_delta", "text": "one " },
+        { "t": "notice", "kind": "input_refused", "text": "refused" },
+        { "t": "assistant_text_delta", "text": "piece" },
+    ]);
+    let core = adopted(&blob_of(&body));
+    core.snapshot().encode().expect("a viewer can read it");
+    let transcript = snapshot_of(&core).transcript;
+    assert!(
+        transcript.contains(&DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: "one piece".to_string(),
+        }),
+        "{transcript:?}"
+    );
+    assert!(!transcript.iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::Notice {
+            kind: NoticeKind::InputRefused,
+            ..
+        }
+    )));
+}
+
 /// Why: a driver state is untrusted too; its lists must stay within the
 /// bounds the driver keeps, and what it would show a viewer must validate.
 ///

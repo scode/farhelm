@@ -90,6 +90,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   ended. The terminal stays connected to its last screen then, and what is typed there is discarded, so the path used to
   vanish without a word. Source: triage outcome `upload-into-ended-terminal-vanishes.md` ("Fix them all"), plan
   `files-arrive-whole`.
+- 2026-12-24 (R-P2FZ3): the maintainer decided that a refusal of something the user just sent no longer ends a reply or
+  thought that is still arriving. It used to, as every notice does, so the reply was split wherever the refusal happened
+  to come, inside a word or a code block, until the next reattach. Source: triage outcome
+  `refused-input-splits-streaming-reply.md`, plan `direct-transcript-reads-right`.
 - 2026-12-24 (R-PW8TS): the maintainer decided that a reply's table indented by four or more columns, as under a list
   item, is drawn as a table at that indentation when all of its lines share it. Until then it stayed raw text, which
   Markdown calls indented code. Farhelm's reader knows no lists, so it can't tell the two apart by context. The limit of

@@ -683,5 +683,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   comes. That never happened: the stream gives up an attempt that has brought no message. The detail now says so, with
   the longer wait a snapshot gets (`crates/farhelm-helm-client/CONTRACT.md`, R-FCWQN). Source: triage outcome
   `slow-link-never-opens-long-direct-transcript.md`, plan `direct-history-survives-restart`.
+- 2026-12-24 (R-F20D9, R-9AFFA): the maintainer decided that later text continues the reply or thought that was arriving
+  when the host refused this viewer's input, with the refusal below it. Moving it anywhere else was left out. A trim
+  therefore also keeps the item above a refusal. Source: triage outcome `refused-input-splits-streaming-reply.md`, plan
+  `direct-transcript-reads-right`.
 
 retired: R-89Q4W

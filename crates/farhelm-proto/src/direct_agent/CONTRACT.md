@@ -30,11 +30,11 @@ than a grid is R-HJEGZ.
 
 **What the stream carries**
 
-- R-MG4R6: Protocol-neutral events and inputs carry phase, held prompts, live changes to both, prompt retraction and
-  refusal, form questions with the user's answers and how each was resolved, lost turn continuity (live signal and
-  retained `OutputLost` warning) and one fixed Restart information notice text. Optional reply, tool, permission,
-  question and turn-finish times are live observations only (Unix ms, omissions in detail). Timing never identifies an
-  approval or a question.
+- R-MG4R6: Protocol-neutral events and inputs carry phase, held prompts, live changes to both, prompt retraction, the
+  refusal of any viewer input (always told apart from a warning the conversation keeps), form questions with the user's
+  answers and how each was resolved, lost turn continuity (live signal and retained `OutputLost` warning) and one fixed
+  Restart information notice text. Optional reply, tool, permission, question and turn-finish times are live
+  observations only (Unix ms, omissions in detail). Timing never identifies an approval or a question.
 - R-5B6V2: Each tool call gets a unique supervisor-minted `id` across `/clear`, Restart, and lost output (pre-format-3
   checkpoints and lost-output cases in detail); a start matching a running call's agent ID keeps its `id` unless an
   output gap retired that call.
@@ -77,12 +77,12 @@ than a grid is R-HJEGZ.
 The vocabulary is what agent protocols share: text and thought deltas, tool calls with a coarse kind and a diff or text
 body, a plan, permission requests with option IDs and labels, questions that ask the user to fill in a form, turns with
 a stop reason, the session's advertised modes, configuration options (model, effort and others) and commands, whether
-the agent takes a prompt while a turn is open, notices (checkout preparation, information, warnings, errors), an output
-gap, the user's prompt as sent or as a load replays it, the refusal of a prompt a viewer sent, the prompts waiting for
-the agent with each change to them (a queue update), the agent's exit, and the phase of its protocol session with each
-change of it. The experimental callout is the viewer's own, not an event. Whether the agent takes a prompt mid-turn is
-the supervisor's answer for that agent, not something its protocol reports, and the session metadata carries it as a
-neutral flag.
+the agent takes a prompt while a turn is open, notices (checkout preparation, information, warnings, errors, and the
+refusal of a viewer's input that has no ID to name), an output gap, the user's prompt as sent or as a load replays it,
+the refusal of a prompt a viewer sent, the prompts waiting for the agent with each change to them (a queue update), the
+agent's exit, and the phase of its protocol session with each change of it. The experimental callout is the viewer's
+own, not an event. Whether the agent takes a prompt mid-turn is the supervisor's answer for that agent, not something
+its protocol reports, and the session metadata carries it as a neutral flag.
 
 A question is a form: a message, optional title and description, and ordered fields that each take text, a yes or no, an
 integer, a number, or one or several of listed options, with the constraints and defaults the agent gave. A field left
@@ -91,7 +91,10 @@ live only: the snapshot supplies the questions still waiting (R-6A50T). `Questio
 the transcript. It says whether the user answered, declined or cancelled, or the question was withdrawn unanswered, and
 an answered one holds the whole form and the answers, so history needs no earlier event to show them.
 `QuestionResponseRefused` is live only and goes to the one viewer whose response was refused. It names that response by
-the submission ID the viewer made for it and leaves the question waiting unless a `QuestionResolved` says otherwise.
+the submission ID the viewer made for it and leaves the question waiting unless a `QuestionResolved` says otherwise. A
+refused input that is neither a prompt nor a question response has no ID to name. Its viewer gets a notice of the kind
+`InputRefused`, which is live only as well. No warning that the conversation keeps has that kind, so a viewer can tell
+the two apart.
 
 The supervisor dates live observations in Unix milliseconds. An absent optional time means unknown. Never fill it from
 viewer receipt, load replay, journal catch-up or a synthetic close on Restart. A reply block takes its last
@@ -134,6 +137,7 @@ The inputs are what the user does in the direct surface: send a prompt, take a w
 conversation on the running agent (R-119V8).
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
+test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_prompt_is_named_and_other_refused_input_is_a_notice,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_is_covered,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::the_mid_turn_flag_is_pinned_and_absent_when_clear,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::the_phase_is_pinned_and_required,
@@ -231,8 +235,8 @@ the phase is starting or failed — with `earlier_omitted` set whenever events w
 notices come after the last Restart separator, so none the snapshot keeps follows them. It holds these within the output
 bound (R-7KWMV); what gives way first is the supervisor's (R-ZE9PQ). The phase is required: a viewer has no safe default
 for it. Refuse a transcript containing a snapshot, `PhaseChanged`, `QueueUpdated`, `TurnUncertain`, `QuestionRequested`,
-`PromptRefused` or `QuestionResponseRefused`. The first four of those live messages change state the snapshot already
-supplies, and a refusal answers one viewer's input.
+`PromptRefused`, `QuestionResponseRefused` or a notice of the kind `InputRefused`. The first four of those live messages
+change state the snapshot already supplies, and a refusal answers one viewer's input.
 
 `ActiveTurn.started_at_ms` always carries the required `TurnStarted.started_at_ms` across checkpoints and adoptions. A
 viewer uses it to distinguish a Restart's turn from an earlier run's turn of the same number (R-W4Y0S).
@@ -285,6 +289,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_replacement_run_account
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_phase_change,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_queue_update,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_a_prompt_refusal,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_an_input_refusal,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_refuses_live_question_events,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_queued_prompts_id_is_required_and_a_queue_update_is_bounded,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::every_queue_change_is_one_whole_queue_update_ahead_of_the_echo,
@@ -337,7 +342,7 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_prompts_id_reach
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::launch_and_replayed_prompts_carry_no_id,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_queue_entry_measures_as_the_protocol_measures_it,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::cutting_a_prompt_keeps_its_id,
-test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_prompt_is_named_and_other_refused_input_is_a_warning,
+test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_prompt_is_named_and_other_refused_input_is_a_notice,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed,
 test:crates/farhelm/tests/e2e/direct_agents.rs::queued_prompts_outlive_their_viewer_and_a_supervisor_restart
 

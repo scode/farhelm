@@ -453,6 +453,10 @@ cited rule; nothing here is a current rule.
 - 2026-12-22 (R-HCKBW, R-1RGP7): a refused prompt goes back to the viewer that sent it under its ID instead of as a
   warning naming nothing. Refusals keep their own path and their bounded backlog, so one can still overtake the events
   of an earlier input, or be dropped; source: plan direct-agent-prompt-ids.
+- 2026-12-25 (R-HCKBW, R-HADPJ): the refusal of an input without an ID became a notice of its own kind. The transcript
+  drops that kind when it comes back from a checkpoint. Farhelm never writes one there, but a snapshot holding one is
+  refused by every viewer. Source: triage outcome `refused-input-splits-streaming-reply.md`, plan
+  `direct-transcript-reads-right`.
 
 ## Questions
 
