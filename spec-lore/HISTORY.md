@@ -1684,6 +1684,11 @@ retired: R-ZP6WB
   Resume target, and a child Pi that loads Farhelm's reporter can replace or withdraw it; source: P0443.1, P0443.2.
 - undated (R-3VMY2): the old product spec's acceptance scenarios 9 and 10 were folded into R-3VMY2, whose detail states
   their conditions; their own rule IDs were retired; source: P0582.1, P0583.1
+- 2026-12-25 (R-H4XZZ): the maintainer decided on 2026-12-24 that a Restart that lands in another conversation is
+  refused. The identifier in a directly integrated agent's resume or load answer is therefore no longer an accepted
+  report when it names another conversation than the one asked for. This reverses the decision of 2026-12-21 for this
+  case and for an agent that speaks another protocol version (R-A6JEC). The maintainer approved the wording. Source:
+  triage outcome `restart-adopts-different-conversation-silently.md`, plan `direct-approvals-show-the-action`.
 - 2026-12-24 (R-KZ016, R-8Y3CF, R-BPTZ2): the maintainer decided on 2026-12-24 that nothing typed or shown in the chat
   view is lost silently and that a failed restart keeps the old conversation. For a directly integrated agent, Restart
   after a failed one brings the old conversation back, or is refused while that conversation is still there but cannot

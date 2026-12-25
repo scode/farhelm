@@ -506,3 +506,13 @@ cited rule; nothing here is a current rule.
 - 2026-12-24 (R-A6JEC, R-BQ832): a `session/load` replay a Restart interrupts is one more load that never finishes, so
   the transcript set aside for it is the one carried, as the maintainer decided for R-TK73X (`spec-lore/HISTORY.md`).
   Source: triage outcome `restart-during-load-drops-set-aside-history.md`, plan `direct-history-survives-restart`.
+- 2026-12-25 (R-A6JEC): a resume or load answered with another conversation, and a protocol version other than 1, now
+  fail the start. The maintainer decided on 2026-12-24 to refuse both ("Fix the two that could mislead you, drop the
+  rest"). That reverses, for these two only, the decision of 2026-12-21 that Farhelm can ignore agent behavior no agent
+  has been seen to show: going on in the other conversation replaced the recorded one, and an unknown protocol version
+  failed later without its reason. No load is tried after a resume that opened another conversation, since the agent has
+  just opened the wrong one. The error of every start that cannot continue its conversation now says that the session
+  did not start, where it said that no conversation was opened, which is untrue here. The maintainer approved the
+  wording of the rule. Source: triage outcomes `restart-adopts-different-conversation-silently.md`,
+  `agent-protocol-version-not-checked.md` and `trailing-load-resume-skip-session-result.md`, plan
+  `direct-approvals-show-the-action`.

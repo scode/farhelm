@@ -3638,9 +3638,9 @@ impl Supervisor {
     /// and end the old host. The agent's protocol then resumes the conversation
     /// (`session/resume`, keeping the carried transcript, or `session/load`,
     /// replacing it with the agent's own replay), as the driver decides from
-    /// what the agent advertises. When the agent cannot continue it, the new
-    /// run opens no conversation and ends as a failed start, keeping the
-    /// carried transcript, with an error saying Restart never starts a new
+    /// what the agent advertises. When the agent cannot continue it, or opens
+    /// another one, the new run ends as a failed start, keeping the carried
+    /// transcript, with an error saying Restart never switches to another
     /// conversation (`DirectStart::restart`; R-75ND8, R-A6JEC): the Restart
     /// itself has succeeded by then, and the capture is left as it was. A
     /// resume or load that failed may pass on another try, so Restart stays

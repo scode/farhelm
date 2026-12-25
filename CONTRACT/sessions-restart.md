@@ -456,11 +456,14 @@ integrated agent type identifies conversations only through accepted reports: a 
 only from an accepted report, and nothing else (no scan, no inference) produces one.
 
 A directly integrated harness reports its conversation natively, as the session identifier its protocol returns when a
-conversation is created, resumed or loaded. That identifier is the accepted report: Farhelm talks to the agent directly,
-so no hook or callback is involved, and hook reports for such a session are refused.
+conversation is created, resumed or loaded. That identifier is the accepted report, except that a resume or load answer
+naming another conversation than the one asked for is refused and fails the start
+(`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC). Farhelm talks to the agent directly, so no hook or callback is
+involved, and hook reports for such a session are refused.
 
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::an_unhooked_claude_session_cannot_be_restarted_after_input,
 test:crates/farhelm/tests/e2e/direct_agents.rs::restart_resumes_with_session_resume_keeping_the_carried_transcript,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_opening_keeps_the_capture_and_records_none,
 review
 
 ### R-A01NM: The vendor discriminator
