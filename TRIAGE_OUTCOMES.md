@@ -5461,28 +5461,6 @@
   code change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
-## pointer-motion-counts-as-typing.md
-
-- Outcome: `fix code`
-- Assessment: You run a program that asks to follow every mouse movement. Just moving the mouse over its terminal clears
-  your text selection, jumps to the bottom, and makes Farhelm think you typed, which can stop a dictated message from
-  being submitted. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Mechanism
-  confirmed in crates/gui/farhelm-gui/src/terminal/attached.rs: hover_moved (~4002) -> mouse_report (~3920) -> send_user
-  (~1420-1435), which counts input, follows the bottom and clears the selection. mode_reports in
-  crates/gui/farhelm-input-mapping/src/pointer.rs ~111 allows buttonless motion only when the program asked for all
-  motion. Precedent: R-KAMR0 says buttonless pointer motion does not count as user input. R-D30DP submits only if "no
-  terminal input arrived". Marked partly because I found nothing showing that a supported agent asks for all motion. Not
-  verified: Which supported agents, if any, turn on all-motion reporting. A shell tab program such as an editor could.
-  Bucket: `other`. Other fits: depends on the program.
-- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
-  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
-  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
-  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
-  this finding that means `fix code`.
-- Completion criteria: Send buttonless motion without the typing side effects, plus a test. About 30 lines, tests
-  included.
-- Execution: planned in `plans/queue/terminal-scrolls-and-draws.md`
-
 ## double-click-opens-link-twice.md
 
 - Outcome: `fix code`

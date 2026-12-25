@@ -1458,7 +1458,11 @@ impl AttachedTerminal {
 
     /// Send input the user made (a key, typed or committed text, a paste, a wheel report) and bring the view back to
     /// the bottom, where it lands, as the old app did (grid-terminal.js's `sendUserInput` at the reference commit).
-    /// Focus reports are the terminal's own and go through [`AttachedTerminal::send`], leaving the view where it is.
+    ///
+    /// Two things leave the view and the selection where they are, and go through [`AttachedTerminal::send`] instead:
+    /// focus reports, which are the terminal's own, and motion with no button held, since the pointer can cross a
+    /// terminal the user is not using (R-D30DP, R-KAMR0). Each call here also counts as the user's input for a
+    /// dictated prompt on its way, which is then not submitted ([`AttachedTerminal::voice_guard`]).
     fn send_user(&mut self, attachment: Attachment, group: Vec<GridInput>, cx: &mut Context<Self>) {
         // An inert terminal takes no input: whatever path the user's input came by (a key, committed or pasted text,
         // a wheel or mouse report), it stops here.
@@ -4076,6 +4080,9 @@ fn report_button(button: MouseButton) -> Option<i8> {
     }
 }
 
+/// The button a move report carries when none is held.
+const NO_BUTTON: i8 = -1;
+
 /// Preserve all five GPUI modifier fields for the terminal input mapper. Key routing can inspect
 /// Fn, while mouse reports use the mapper's four wire bits.
 fn input_modifiers(modifiers: Modifiers) -> farhelm_input_mapping::Modifiers {
@@ -4108,7 +4115,8 @@ impl AttachedTerminal {
     /// mode asks for that kind (`mode_reports`: presses and releases in every mode, moves with a button held from drag
     /// mode up, moves without one only in motion mode), the terminal is live, and it is not a move in the same cell as
     /// the last report (the deduper). A report is input from the user, so like a key it clears the selection and
-    /// brings the view to the live screen (the old app's `mouseMessage`).
+    /// brings the view to the live screen (the old app's `mouseMessage`), except motion with no button held, which
+    /// only tells the program where the pointer is ([`AttachedTerminal::send_user`] says why).
     fn mouse_report(
         &mut self,
         kind: MouseEventKind,
@@ -4143,7 +4151,11 @@ impl AttachedTerminal {
             y,
             mods,
         };
-        self.send_user(attachment, vec![report], cx);
+        if kind == MouseEventKind::Move && button == NO_BUTTON {
+            self.send(attachment, vec![report]);
+        } else {
+            self.send_user(attachment, vec![report], cx);
+        }
     }
 
     /// A press while the program reports the mouse and the forcing modifier is not held: the program's. Its button is
@@ -4220,7 +4232,7 @@ impl AttachedTerminal {
     }
 
     /// The pointer moved over the grid with no press under way: the view learns which link it rests on, and in motion
-    /// mode the program hears the move, with no button (`-1`; the old app's `mousemove` without buttons).
+    /// mode the program hears the move, with [`NO_BUTTON`] (the old app's `mousemove` without buttons).
     fn hover_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         // A move can still come through the frame drawn before the tab changed ([`AttachedTerminal::tab_hidden`]).
         if self.hidden
@@ -4233,7 +4245,7 @@ impl AttachedTerminal {
         self.hover_link_at(Some(event.position), cx);
         self.mouse_report(
             MouseEventKind::Move,
-            -1,
+            NO_BUTTON,
             event.position,
             event.modifiers,
             cx,

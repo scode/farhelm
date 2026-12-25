@@ -50,8 +50,8 @@ connection for dictation.
   upload goes on after a switch. Keep the recording at its session, where a new Send inserts the uploaded path without
   uploading again unless the recording was continued. Otherwise paste the preamble and shell-safe path into the live
   terminal it was sent to. Skip Enter for unknown status, or if from Send (or the automatic send's handoff) through
-  upload any terminal input arrives, a focus-taking layer is open at any point, or marked text is present at either end
-  or when the audio is handed over for upload. A missed permission prompt can still receive Enter.
+  upload any terminal input but buttonless pointer motion arrives, a focus-taking layer is ever open, or marked text is
+  present at either end or when the audio is handed over for upload. A missed permission prompt can still get Enter.
 - R-27FD6: For a directly integrated agent, check the attachment limit before recording. Preserve drafts and IME
   composition. Attach the WAV as a removable chip, or keep the recording if the agent has ended, the chat isn't shown or
   is inert, or no slot is left (R-3J7J9). Insert the preamble literally even for a later Enter, except during
@@ -337,6 +337,9 @@ starts the same checks, which last until the path is inserted, also when nothing
 fails after Send, nothing is sent and the recording is kept. Only the next Send counts, or the handoff if a continued
 recording reaches the ten-minute limit.
 
+Pointer motion with no button held does not count as terminal input, also when the program asked to hear about it. The
+pointer can cross a terminal that the user is not using (R-KAMR0).
+
 Status detection is heuristic (R-4MQ7F). After a supervisor restart the helm keeps the last known status, if any, while
 the supervisor reports unknown (R-PR742). An agent last seen idle can still get Enter during that interval. If Farhelm
 misses a permission question, the automatic Enter can approve an action the user never meant to authorize.
@@ -348,6 +351,7 @@ test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_voice_upload_ty
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_records_while_the_row_still_says_exited,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_voice_upload_leaves_enter_to_the_user_for_unknown_status,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::typing_during_a_voice_upload_keeps_the_paste_but_suppresses_enter,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::pointer_motion_during_a_voice_upload_still_submits,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_dialog_opened_and_closed_during_a_voice_upload_suppresses_enter,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_typing_while_the_last_audio_drains_suppresses_enter,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_dialog_while_the_last_audio_drains_suppresses_enter,

@@ -2263,9 +2263,9 @@ consequences.
   (`terminal/attached.rs`) gives a drag to a program that can't hear it when the program had mouse reporting on and the
   terminal is not live, so the kept text can't be selected, and the notice's advice can't work.
 
-- [`pointer-motion-counts-as-typing.md`](pointer-motion-counts-as-typing.md) — In mode 1003 `hover_moved`
-  (`terminal/attached.rs:4002`) reports moves through `send_user`, so a move suppresses a voice prompt's Enter and
-  scrolls a scrolled-back view down (no supported agent shown to use 1003).
+- [`pointer-motion-counts-as-typing.md`](pointer-motion-counts-as-typing.md) — Scrolling an agent that takes the wheel,
+  or clicking in it, while a dictated prompt uploads goes through `send_user` (`terminal/attached.rs`), so the prompt is
+  pasted without Enter.
 
 - [`double-click-opens-link-twice.md`](double-click-opens-link-twice.md) — `AttachedTerminal::press`
   (`terminal/attached.rs:4208`) records a link press whatever its click count, so under mouse reporting a double-click
