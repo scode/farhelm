@@ -649,5 +649,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   transcript. Ten a second took another tenth of a CPU core even over a short transcript, and four took nothing
   measurable beyond the redraws of the sidebar's pulse. The cadence stays, now for the pulse it shares. Source: plan
   `direct-agent-viewport-rendering`.
+- 2026-12-24 (R-51AQN): the maintainer decided that Farhelm's `/clear` runs only over a conversation that has been
+  shown, for keys as for clicks. Enter used to be judged by the menu's rows alone, which a reconnect leaves where they
+  are, so it could discard prompts nobody had seen. The finding had asked whether R-5NHH8's allowance for early input
+  covers such a key press. It does not. Source: triage outcome `trailing-enter-clear-acts-on-unseen-reconnect.md`
+  ("Ignore stray input everywhere"), plan `chat-answers-match-the-screen`.
 
 retired: R-89Q4W

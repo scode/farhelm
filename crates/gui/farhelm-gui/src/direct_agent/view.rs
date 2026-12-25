@@ -1135,6 +1135,13 @@ pub(crate) const REPLACED_UNCONFIRMED_TEXT: &str =
 pub(crate) const NOT_READY_TEXT: &str =
     "Command not sent. Try again when the agent finishes starting.";
 
+/// A `/clear` pressed before this connection's conversation was on screen ([`DirectAgentView::shown_connection`]). In the
+/// past tense, because the conversation usually comes up with the very frame that shows this note, which then stays until
+/// the user edits the draft or runs a command, or the agent is gone. Taking it away with that frame would leave nobody
+/// able to read it.
+pub(crate) const NOT_SHOWN_TEXT: &str =
+    "Command not sent. The conversation was not on screen yet. Try again.";
+
 /// A kept draft can predate the attachment limit. Name the count so the user knows shortening the text won't help.
 pub(crate) fn too_many_files_text() -> String {
     format!("At most {DIRECT_AGENT_MAX_ATTACHMENTS} files per prompt. Remove extra files.")
@@ -2138,6 +2145,14 @@ pub struct DirectAgentView {
     /// Counts the snapshots this view has applied: the identity of the connection whose state the transcript shows.
     /// An answer may only act on a request drawn from the current one ([`RenderedAsk::connection`]).
     connection: u64,
+    /// The [`Self::connection`] whose conversation the latest drawn frame has uncovered, `None` when that frame covers it
+    /// or the surface has been hidden since. Drawn is not shown, so this alone lets nothing run: it is what the
+    /// shown-frame callback checks before it sets [`Self::shown_connection`] ([`Self::note_conversation`]).
+    drawn_connection: Option<u64>,
+    /// The last [`Self::connection`] whose conversation has been on screen uncovered, 0 before the first. Farhelm's
+    /// `/clear` runs only while this is the current one, since it discards the conversation and the prompts waiting in
+    /// it (R-51AQN). Nothing resets it. The count only goes up, so an older one never matches again.
+    shown_connection: u64,
     /// The number the ask bar's next drawing gets ([`RenderedAsk::drawing`]).
     next_ask_drawing: u64,
     /// The uploads a paste or a drop starts, and their strip ([`attachments`]).
@@ -2352,6 +2367,8 @@ impl DirectAgentView {
             rendered_ask: None,
             approvals_open: approval_card_open(cx),
             connection: 0,
+            drawn_connection: None,
+            shown_connection: 0,
             next_ask_drawing: 0,
             attachments,
             chips: Vec::new(),
@@ -2469,9 +2486,11 @@ impl DirectAgentView {
     /// its guard would run out off screen (R-K1HWE).
     ///
     /// Forget what Escape was shown too. The returning frame usually has the same newest prompt, or none, and would
-    /// reuse that record as already on screen, so a press could act before the frame is shown (R-DBDAA, R-TS3VJ).
+    /// reuse that record as already on screen, so a press could act before the frame is shown (R-DBDAA, R-TS3VJ). A
+    /// conversation drawn but not shown yet never goes up either, so it must not count as seen.
     pub(crate) fn tab_hidden(&mut self, cx: &mut Context<Self>) {
         self.disarm_guards();
+        self.drawn_connection = None;
         // Coming back to the tab is not typing in it, so a form found waiting then may open at once.
         self.last_editor_activity = None;
         self.escape_frame.clear();
@@ -2581,6 +2600,38 @@ impl DirectAgentView {
     /// Whether the surface shows its live attachment's transcript and can send.
     pub fn is_live(&self) -> bool {
         self.live && self.fault.is_none() && !self.retired
+    }
+
+    /// Whether a frame drawn now shows the live connection's conversation with neither the reconnect card nor the inert
+    /// veil over it. Other covers don't count here. A dialog or an approval card belongs to something else on screen and
+    /// says nothing about the conversation being a new one, unlike in [`Self::ask_uncovered`], which guards an answer.
+    fn conversation_uncovered(&self) -> bool {
+        self.is_live() && !self.inert && !self.reconnecting()
+    }
+
+    /// Called by every render: note which connection's conversation this frame draws uncovered, and once a frame showing
+    /// it has been on screen, record it as seen ([`Self::shown_connection`]).
+    ///
+    /// The callback looks at the view again instead of trusting the frame it was made for. GPUI runs it before it
+    /// redraws a changed window ([`crate::prompt::when_shown`]), so a frame drawn for a key can be replaced by one with
+    /// the veil or another connection's transcript, or by another tab, without ever going up (R-TS3VJ). Then nothing is
+    /// recorded, and the next uncovered render tries again.
+    fn note_conversation(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.drawn_connection = self.conversation_uncovered().then_some(self.connection);
+        if self
+            .drawn_connection
+            .is_none_or(|drawn| drawn == self.shown_connection)
+        {
+            return;
+        }
+        let view = cx.weak_entity();
+        crate::prompt::when_shown(window, move |_, cx| {
+            let _ = view.update(cx, |view, _| {
+                if view.conversation_uncovered() && view.drawn_connection == Some(view.connection) {
+                    view.shown_connection = view.connection;
+                }
+            });
+        });
     }
 
     /// Whether the user handed this surface work it has not settled yet: a prompt went out and the supervisor's answer
@@ -3148,6 +3199,10 @@ impl DirectAgentView {
             if self.clear_refusal == Some(NOT_READY_TEXT) {
                 self.clear_refusal = None;
             }
+        }
+        // With the agent gone there is no editor to try again in, as [`NOT_SHOWN_TEXT`] suggests.
+        if self.closed().is_some() && self.clear_refusal == Some(NOT_SHOWN_TEXT) {
+            self.clear_refusal = None;
         }
         // Settings arrive by a snapshot or a live update, both of which come through here.
         self.retire_settled_refusal();
@@ -5212,6 +5267,11 @@ impl DirectAgentView {
     /// A `/model` or `/effort` the agent's advertised settings refuse is refused for that reason only once the agent is
     /// ready and its run open: a starting agent may not have advertised its settings yet, so it gets the not-ready note
     /// a `/clear` gets, and the same draft can run once the agent is ready.
+    ///
+    /// Farhelm's `/clear` also waits until the user has seen the conversation it would discard
+    /// ([`Self::shown_connection`], R-51AQN). The check is here because every way to run `/clear` ends here: Enter on the
+    /// menu's row, a click on it, and the command typed in full with the menu closed. `/model` and `/effort` discard
+    /// nothing, so they have no such check.
     fn run_slash(
         &mut self,
         run: Run,
@@ -5267,6 +5327,11 @@ impl DirectAgentView {
         // A built-in needs the agent's protocol session ready, and is never queued as a prompt is.
         if !self.ready() {
             return refuse(self, NOT_READY_TEXT, cx);
+        }
+        // A key can arrive between a reconnect and the frame that shows its conversation, or while the only frame shown
+        // of it was under the reconnect card.
+        if clear && self.shown_connection != self.connection {
+            return refuse(self, NOT_SHOWN_TEXT, cx);
         }
         // A refusal on a ready, open agent was said above.
         let Some(input) = input else {
@@ -9633,6 +9698,7 @@ impl Render for DirectAgentView {
         // Record the newest waiting prompt these local rows draw, for Escape to act on once the frame is on screen.
         let newest = self.waiting_target();
         self.escape_frame.capture(newest, (), window);
+        self.note_conversation(window, cx);
         // Before any snapshot the pane says it is catching up, unless a notice says why it is not. A status, as the
         // terminal's reconnecting card is, so a screen reader hears the pane is not empty but still loading (R-R6TZG).
         // It flows below the experimental notice, which wraps to several lines in a narrow pane or at a large text size.

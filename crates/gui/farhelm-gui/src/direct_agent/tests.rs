@@ -45,9 +45,9 @@ use super::view::{
     ACTIVITY_NOT_CONNECTED, ACTIVITY_READY, ACTIVITY_STARTING, ASK_BAR_ID, ASK_BLOCKED_ID,
     ASK_BLOCKED_TEXT, ASK_DETAILS_ID, ASK_GUARD, ASK_KEYS_ID, ASK_OPTIONS_ID, ATTACHMENT_NOTE_ID,
     CLEAR_REFUSAL_ID, CLOSED_UNSENT_TEXT, COMPOSER_ID, CONNECTING_ID, CONNECTING_TEXT, ENDED_ID,
-    ENDED_TEXT, EXP_ID, FAILED_TEXT, HandedBack, LOST_TEXT, More, NOT_READY_TEXT, NOTE_ID,
-    REFUSAL_ID, REPLACED_UNCONFIRMED_TEXT, REPLACED_UNSENT_TEXT, STATUS_ID, TRANSCRIPT_STOP_ID,
-    UNCERTAIN_ID, UNSENT_TEXT, VIEW_ID, elapsed,
+    ENDED_TEXT, EXP_ID, FAILED_TEXT, HandedBack, LOST_TEXT, More, NOT_READY_TEXT, NOT_SHOWN_TEXT,
+    NOTE_ID, REFUSAL_ID, REPLACED_UNCONFIRMED_TEXT, REPLACED_UNSENT_TEXT, STATUS_ID,
+    TRANSCRIPT_STOP_ID, UNCERTAIN_ID, UNSENT_TEXT, VIEW_ID, elapsed,
 };
 use super::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
 use crate::session::Connection;
@@ -26419,6 +26419,237 @@ fn a_click_over_a_reconnect_in_an_unshown_frame_runs_nothing(cx: &mut TestAppCon
         "the premise: the rows stand where the screen has them"
     );
     h.assert_clear_waits_to_be_shown(at, "/");
+}
+
+/// How the user has `/clear` ready for Enter in the tests of a conversation not on screen yet. Each way to run it takes
+/// another path to the one dispatch, and a reconnect leaves all three as they were.
+#[derive(Clone, Copy, Debug)]
+enum ReadyClear {
+    /// `/` typed, with Farhelm's `/clear` highlighted by default.
+    Default,
+    /// `/` typed, with the arrows having picked `/clear`. An explicit pick skips the menu's own shown-frame checks.
+    Picked,
+    /// `/clear` typed in full with the menu closed, which no menu frame can vouch for.
+    Typed,
+}
+
+impl ReadyClear {
+    const ALL: [Self; 3] = [Self::Default, Self::Picked, Self::Typed];
+
+    /// The draft this leaves in the editor.
+    fn draft(self) -> &'static str {
+        match self {
+            Self::Default | Self::Picked => "/",
+            Self::Typed => "/clear",
+        }
+    }
+}
+
+impl Harness<'_> {
+    /// Attached over `snapshot` with a chip in the editor, `/clear` ready as `ready` says and shown so.
+    fn ready_clear(&mut self, ready: ReadyClear, snapshot: DirectAgentOutput) {
+        self.attach(snapshot);
+        self.choose();
+        self.attach_file(real_file(), "/srv/keep");
+        self.type_in(ready.draft());
+        match ready {
+            ReadyClear::Default => {}
+            ReadyClear::Picked => keys(self.cx, "down up"),
+            ReadyClear::Typed => keys(self.cx, "escape"),
+        }
+        test_support::show_next_frame(self.cx);
+        assert_eq!(
+            self.menu_open(),
+            !matches!(ready, ReadyClear::Typed),
+            "the premise: {ready:?}"
+        );
+    }
+
+    /// Enter on a ready `/clear` sends nothing, keeps the draft and the chip and says why, since the conversation has
+    /// not been on screen. No frame is shown first, unlike with [`keys`].
+    #[track_caller]
+    fn assert_enter_clears_nothing(&mut self, ready: ReadyClear) {
+        assert!(
+            self.read(|view, _| view.is_live()) && self.editor_focused(),
+            "the premise: live, with the editor taking keys"
+        );
+        assert_eq!(
+            self.read(|view, _| view.slash_pick()).is_some(),
+            matches!(ready, ReadyClear::Picked),
+            "the premise: only the arrows leave a pick, and it is still there"
+        );
+        keyboard(self, "enter", false);
+        assert!(self.sent().is_empty(), "{ready:?}: no new conversation");
+        assert_eq!(
+            self.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(ready.draft())
+        );
+        assert_eq!(self.read(|view, _| view.chips()), ["/srv/keep"]);
+        assert_eq!(
+            test_support::label(self.cx, CLEAR_REFUSAL_ID).as_deref(),
+            Some(NOT_SHOWN_TEXT),
+            "{ready:?}"
+        );
+    }
+
+    /// A frame shows the conversation. The note is still there to be read, and a fresh Enter asks for a new
+    /// conversation, keeping the chip.
+    #[track_caller]
+    fn assert_enter_clears_once_shown(&mut self, ready: ReadyClear) {
+        test_support::show_next_frame(self.cx);
+        assert!(
+            self.has_element(CLEAR_REFUSAL_ID),
+            "{ready:?}: the note stays"
+        );
+        keyboard(self, "enter", false);
+        assert_eq!(
+            self.sent(),
+            [(DirectAgentInput::NewConversation, true)],
+            "{ready:?}"
+        );
+        assert_eq!(self.read(|view, _| view.chips()), ["/srv/keep"]);
+        assert!(!self.has_element(CLEAR_REFUSAL_ID));
+    }
+}
+
+/// Why: the keyboard twin of [`a_click_over_a_reconnect_in_an_unshown_frame_runs_nothing`]. A click was refused there,
+/// but Enter was judged by the menu's rows alone, which a reconnect leaves in place, and a typed `/clear` by nothing at
+/// all, so Enter cleared the reconnected conversation and discarded prompts that nobody had seen (R-51AQN, R-G9KB0).
+///
+/// Spec: for each way to have `/clear` ready, the link drops and a new attachment goes live, drawn but not shown. Enter
+/// sends nothing, keeps the draft and the chip, and leaves a note. Once that frame is shown, Enter asks for a new
+/// conversation.
+#[gpui::test]
+fn enter_on_clear_over_a_reconnect_in_an_unshown_frame_runs_nothing(cx: &mut TestAppContext) {
+    for ready in ReadyClear::ALL {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let working = || snapshot(Vec::new(), turn_one(), Vec::new());
+        h.ready_clear(ready, working());
+        h.fake().drop_proven_link();
+        test_support::show_next_frame(h.cx);
+        let before = h.read(|view, _| view.connection());
+        h.fake().attach();
+        h.fake().output(working());
+        h.fake().replay_complete();
+        settle(h.cx);
+        assert!(
+            h.read(|view, _| view.connection() != before),
+            "the premise: a new connection"
+        );
+        h.assert_enter_clears_nothing(ready);
+        h.assert_enter_clears_once_shown(ready);
+        app.quit();
+    }
+}
+
+/// Why: the note that a refused `/clear` leaves says to try again. Once the agent has exited there is no editor to do
+/// that in, and the note would stay beside the line saying that the agent is gone (R-51AQN).
+///
+/// Spec: `/clear` is refused after a reconnect, as above, and the note is up. The agent exits, and the note goes.
+#[gpui::test]
+fn the_note_about_an_unseen_conversation_goes_when_the_agent_exits(cx: &mut TestAppContext) {
+    let ready = ReadyClear::Typed;
+    let mut h = harness(cx);
+    let working = || snapshot(Vec::new(), turn_one(), Vec::new());
+    h.ready_clear(ready, working());
+    h.fake().drop_proven_link();
+    test_support::show_next_frame(h.cx);
+    h.fake().attach();
+    h.fake().output(working());
+    h.fake().replay_complete();
+    settle(h.cx);
+    h.assert_enter_clears_nothing(ready);
+    h.send(DirectAgentOutput::Exited {
+        code: Some(0),
+        signal: None,
+    });
+    assert!(!h.has_element(CLEAR_REFUSAL_ID));
+}
+
+/// Why: a conversation can be on screen for seconds and still not be seen. The snapshot is drawn while the catch-up
+/// runs, under the reconnect card and its dark scrim, so a frame of the new connection has been shown, but not to anyone
+/// (R-51AQN).
+///
+/// Spec: for each way to have `/clear` ready, the link drops and a new attachment's snapshot is drawn and shown under
+/// the reconnect card. The catch-up ends, and before another frame is shown Enter sends nothing. Once a frame without
+/// the card is shown, Enter asks for a new conversation.
+#[gpui::test]
+fn enter_on_clear_after_only_a_covered_frame_runs_nothing(cx: &mut TestAppContext) {
+    for ready in ReadyClear::ALL {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let working = || snapshot(Vec::new(), turn_one(), Vec::new());
+        h.ready_clear(ready, working());
+        let before = h.read(|view, _| view.connection());
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.fake().attach();
+        h.fake().output(working());
+        h.present();
+        assert!(
+            h.read(|view, _| view.reconnecting() && view.connection() != before),
+            "the premise: the new conversation was shown under the card"
+        );
+        h.fake().replay_complete();
+        settle(h.cx);
+        h.assert_enter_clears_nothing(ready);
+        h.assert_enter_clears_once_shown(ready);
+        app.quit();
+    }
+}
+
+/// Why: GPUI draws a changed window to dispatch a key and runs that frame's shown-frame callback before the next redraw,
+/// which goes up in its place. If the veil or another tab came over the surface in between, the callback still runs for a
+/// frame that never went up (R-TS3VJ). Taking its word would let `/clear` run, once the cover was gone, over a
+/// conversation the user has not seen (R-51AQN).
+///
+/// Spec: with `/clear` typed and the menu closed, a new attachment goes live and is drawn uncovered. Before the callback
+/// runs, the surface goes under the veil or behind another tab, and that frame goes up. The cover goes, with no frame
+/// shown since, and Enter sends nothing. Once a frame is shown, Enter asks for a new conversation.
+#[gpui::test]
+fn a_frame_covered_before_it_went_up_does_not_let_clear_run(cx: &mut TestAppContext) {
+    let ready = ReadyClear::Typed;
+    for veil in [true, false] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        let working = || snapshot(Vec::new(), turn_one(), Vec::new());
+        h.ready_clear(ready, working());
+        h.fake().drop_proven_link();
+        test_support::show_next_frame(h.cx);
+        h.fake().attach();
+        h.fake().output(working());
+        h.fake().replay_complete();
+        settle(h.cx);
+        assert!(h.read(|view, _| view.is_live()), "the premise: drawn live");
+        let view = h.view.clone();
+        // One update, so nothing is drawn between the cover and the callbacks, as in a frame request.
+        let callbacks = h.cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                if veil {
+                    view.set_inert(true, cx);
+                } else {
+                    view.tab_hidden(cx);
+                }
+            });
+            window.simulate_next_frame(cx)
+        });
+        assert!(
+            callbacks >= 1,
+            "the premise: the frame request ran the callbacks waiting for it"
+        );
+        if veil {
+            settle(h.cx);
+            h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+        } else {
+            h.show(false);
+            h.show(true);
+        }
+        h.choose();
+        h.assert_enter_clears_nothing(ready);
+        h.assert_enter_clears_once_shown(ready);
+        app.quit();
+    }
 }
 
 /// Why: GPUI runs a frame request's shown-frame callbacks before it redraws a changed window, so a frame drawn over the

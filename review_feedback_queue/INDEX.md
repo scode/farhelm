@@ -29,11 +29,6 @@ consequences.
   failed Delete that ended the host, `KnownRun` forgets it, `:2800`; two faults; `R-XJFA6` may accept it; borderline,
   elevated from reviewer's `other`).
 
-- [`trailing-enter-clear-acts-on-unseen-reconnect.md`](trailing-enter-clear-acts-on-unseen-reconnect.md) —
-  `Slash::in_view` (`direct_agent/slash.rs:1592`) never checks the connection, so Enter on `/clear` right after a
-  reconnect clears a conversation not shown yet and discards its queued prompts; #5999 refuses the same by click
-  (`R-5NHH8` may accept it).
-
 - [`trailing-clear-click-admitted-under-reconnect-card.md`](trailing-clear-click-admitted-under-reconnect-card.md) —
   `Slash::shown_over` (`direct_agent/slash.rs:1733`) accepts a frame drawn while the reconnect card still covered the
   new conversation, so a click as the card lifts can run `/clear` on it (the letter of `R-51AQN` is met; borderline).
