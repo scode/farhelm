@@ -2550,6 +2550,142 @@ fn choosing_the_same_agent_asks_nothing_beside_the_waiting_launch(cx: &mut TestA
     assert_eq!(to(&sent(&mut helm, cx), "/api/sessions").len(), 1);
 }
 
+/// A second press of Launch asks for the launch that already waits for its checkout folder. Why: it used to be refused
+/// with "wait before launching" while the launch still went out, and the press then counted as the user moving on, so the
+/// session started without opening (R-C6E1B). Specified: a second press during the wait shows no refusal and sends
+/// nothing; the ready preview then sends one create, and its session opens. A key pressed after the second press, while
+/// the launch still waits, counts as moving on, so then nothing opens.
+#[gpui::test]
+fn a_second_press_takes_over_the_waiting_launch(cx: &mut TestAppContext) {
+    let (mut helm, cx, create) = pressed_twice(cx, None);
+    super::launch_tests::created(&mut helm, cx, create.id, "b");
+    assert_eq!(super::launch_tests::selected(cx).as_deref(), Some("b"));
+}
+
+/// See [`a_second_press_takes_over_the_waiting_launch`]: only that press counts as an answer, not what comes after it.
+#[gpui::test]
+fn moving_on_after_the_second_press_opens_nothing(cx: &mut TestAppContext) {
+    // Tab, since a typed character could edit the setup and end the wait.
+    let (mut helm, cx, create) = pressed_twice(cx, Some("tab"));
+    let before = super::launch_tests::selected(cx);
+    super::launch_tests::created(&mut helm, cx, create.id, "b");
+    assert_eq!(super::launch_tests::selected(cx), before);
+}
+
+/// R-QR5S8: a refused template shortcut's line lasts until the next Launch press. The press that takes over a waiting
+/// launch is one too, and the line would otherwise read as its answer. Specified: a template refused during the wait
+/// shows its line, a second press removes it and shows no refusal, and the preview then sends the one create.
+#[gpui::test]
+fn a_second_press_takes_a_refused_templates_line_away(cx: &mut TestAppContext) {
+    let (mut helm, cx, preview) = guarded_waiting(cx);
+    cx.update(|window, cx| {
+        let launcher =
+            layers::last_opened::<super::view::Launcher>(cx).expect("a launcher is open");
+        let refusal = crate::host_text::HostSentence::new("refused").text("No such template");
+        launcher.update(cx, |launcher, cx| {
+            launcher.apply_batch(move |_, _, _| Err(refusal), window, cx);
+        });
+    });
+    settle(cx);
+    assert!(name_of(cx, "launcher-note").is_some(), "the premise");
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(name_of(cx, "launcher-note"), None);
+    assert_eq!(shown_refusal(cx), None);
+    helm.reply(
+        preview.id,
+        200,
+        Some(preview_reply("/work/bar-1", "bar-1", 3)),
+    );
+    settle(cx);
+    assert_eq!(to(&sent(&mut helm, cx), "/api/sessions").len(), 1);
+}
+
+/// Press Launch again while the guarded launch waits, press the key `then` if given, answer the preview, and return the
+/// one create that went out.
+fn pressed_twice<'a>(
+    cx: &'a mut TestAppContext,
+    then: Option<&str>,
+) -> (FakeHelm, &'a mut VisualTestContext, FakeCommand) {
+    let (mut helm, cx, preview) = guarded_waiting(cx);
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(shown_refusal(cx), None);
+    if let Some(key) = then {
+        test_support::keys(cx, key);
+    }
+    assert!(to(&sent(&mut helm, cx), "/api/sessions").is_empty());
+    helm.reply(
+        preview.id,
+        200,
+        Some(preview_reply("/work/bar-1", "bar-1", 3)),
+    );
+    settle(cx);
+    let creates = to(&sent(&mut helm, cx), "/api/sessions");
+    let [create] = &creates[..] else {
+        panic!("one create for both presses, not {}", creates.len());
+    };
+    let create = create.clone();
+    (helm, cx, create)
+}
+
+/// A model typed while a launch waits must not be left out of it (R-BFTM7). The waiting launch was made before the text,
+/// so it cannot carry it. Specified, with an id typed and still in the model field: a press says to settle the model and
+/// ends the wait, so the ready preview sends nothing even once Escape has discarded the text; without that press, the
+/// preview's answer shows the same reason and sends nothing either.
+#[gpui::test]
+fn a_model_typed_during_the_wait_is_never_left_out(cx: &mut TestAppContext) {
+    let (mut helm, cx, preview) = guarded_waiting(cx);
+    typed_model_stops_the_wait(&mut helm, cx, &preview, true);
+}
+
+/// See [`a_model_typed_during_the_wait_is_never_left_out`]: the preview can arrive before any second press.
+#[gpui::test]
+fn a_model_being_typed_as_the_preview_arrives_is_never_left_out(cx: &mut TestAppContext) {
+    let (mut helm, cx, preview) = guarded_waiting(cx);
+    typed_model_stops_the_wait(&mut helm, cx, &preview, false);
+}
+
+/// Type a model id during the wait, press Launch and then Escape if `press`, and answer the preview. The press calls the
+/// launcher's own handler, because real input settles the text first where it can be settled, and this is about text
+/// that is still unapplied when the press is judged.
+fn typed_model_stops_the_wait(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    preview: &FakeCommand,
+    press: bool,
+) {
+    const REASON: &str = "Not launched. Choose a model before launching";
+    click_in_body(cx, "launcher-model");
+    test_support::keys(cx, "z z z");
+    assert_eq!(
+        canceled_line(cx),
+        None,
+        "the premise: typing alone does not end the wait"
+    );
+    if press {
+        cx.update(|window, cx| {
+            let launcher =
+                layers::last_opened::<super::view::Launcher>(cx).expect("a launcher is open");
+            launcher.update(cx, |launcher, cx| launcher.press(window, cx));
+        });
+        settle(cx);
+        assert_eq!(shown_refusal(cx).as_deref(), Some(REASON));
+        // With the text gone nothing but the ended wait holds the launch back.
+        test_support::keys(cx, "escape");
+        assert!(test_support::any_open(cx));
+        assert_ne!(super::view_tests::model_text(cx), "zzz");
+    }
+    helm.reply(
+        preview.id,
+        200,
+        Some(preview_reply("/work/bar-1", "bar-1", 3)),
+    );
+    settle(cx);
+    assert!(to(&sent(helm, cx), "/api/sessions").is_empty());
+    if !press {
+        assert_eq!(shown_refusal(cx).as_deref(), Some(REASON));
+    }
+}
+
 /// Apply a template to the open launcher as a shortcut does. It sets the initial prompt, and shows `banner` if given.
 fn pick_template(cx: &mut VisualTestContext, banner: Option<&'static str>) {
     use super::view::{BatchApplied, Note};

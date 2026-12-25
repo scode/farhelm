@@ -71304,3 +71304,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `yvkzxqovwovk`, bookmark
   `plan/launch-answers-tell-the-truth/07-dropped-checkout-launch`,
   [#6370](https://github.com/scode/farhelm/pull/6370/changes).
+
+## second-launch-press-contradicts-answered-launch.md
+
+- Outcome: `fix code`
+- Assessment: You press Launch while the checkout folder is still being worked out, so the launch waits. If you press
+  again, a message says to wait before launching, though your first press still counts. The session then starts but does
+  not open, as if you had moved on. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  launcher/view.rs:1581 `press_at` checks only the two pending answers, not a launch already waiting for its preview.
+  The second press shows the wait refusal without cancelling the waiting launch, which `settle_waiting_launch`
+  (launcher/view/checkout.rs) later sends with the first press's mark. `has_moved_on` (focus.rs:336) compares input
+  counts, so the second press counts as moving on and the session is not opened. `launch_busy` does not include the
+  waiting launch. Only one session is created. Not verified: Not reproduced; it follows from reading the code. Bucket:
+  `other`. `other` is right: one session starts, as asked.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Ignore a second press while a launch is waiting for its preview and show Launch as busy, or let
+  the newer press take over the waiting launch. About 40 lines, tests included.
+- Execution: Fixed as decided. Change `prxxqlsnrlym`, bookmark
+  `plan/launch-answers-tell-the-truth/08-second-press`,
+  [#6371](https://github.com/scode/farhelm/pull/6371/changes).
