@@ -9782,28 +9782,6 @@
   citation. About 20 lines, tests included.
 - Execution: planned in `plans/queue/tests-installer-and-app.md`
 
-## uninstall-refusal-says-incomplete.md
-
-- Outcome: `fix code`
-- Assessment: Someone uninstalls Farhelm on a Mac while a program still runs from an older kept version. Uninstall
-  correctly refuses and removes nothing, but the same output also says the uninstall is incomplete and explains what to
-  do with what remains. The user can't tell whether part of the app is already gone. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm/src/uninstall.rs:187-203 appends the 'Uninstall is
-  incomplete' text for every error of remove_app_locked. That function (230-257) can fail before any removal:
-  hold_versions (264-325, whose texts say 'nothing was removed'), opening Contents, and mark_removing. Refusals raised
-  in lock_and_recheck leave through `?` at 181 and print no such text, so the same kind of refusal reads differently.
-  The test a_version_in_use_refuses_naming_it_and_removes_nothing (660) passes a throwaway output buffer and can't see
-  it. Bucket: `other`. other is right: contradictory text beside a safe refusal.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Have the removal say whether it had started (or take the version locks before the block whose
-  failure is reported as incomplete), and print the 'incomplete' text only once it had. Best done together with
-  failed-uninstall-advises-opening-deleted-app.md, which needs the same boundary. About 40 lines, tests included. Fix
-  these together. (With `failed-uninstall-advises-opening-deleted-app.md`.)
-- Execution: planned in `plans/queue/host-uninstall-is-complete.md`
-
 ## uninstall-lsof-command-escapes-accents.md
 
 - Outcome: `fix code`
@@ -9876,28 +9854,6 @@
   code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
-## failed-uninstall-advises-opening-deleted-app.md
-
-- Outcome: `fix code`
-- Assessment: Someone uninstalls Farhelm on a Mac and the removal fails partway, for example on a locked file. The
-  output says opening Farhelm will bring its background service back, but the app's own program may already be deleted.
-  The other advice printed beside it, to fix the problem and run uninstall again, does work. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. uninstall.rs:184-185 wraps every remove_app_locked error in
-  after_stop (580-589), including errors from removal::remove_app_held that come after files were deleted.
-  app.rs:266-283 puts farhelm-desktop among the early pieces, before the icon, Resources, Info.plist and all late
-  pieces, so a later failure leaves no app program. R-TN1R7 asks for the sentence only on 'A refusal after the
-  supervisor stop'. The existing tests cover the refusal and the partial removal separately (1520, 720), never together.
-  Bucket: `other`. other is right: wrong advice beside correct advice.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Keep the 'opening Farhelm starts it again' half only for errors raised before removal began.
-  After that, say the background service was stopped and that finishing the uninstall or reinstalling is the way on.
-  Same boundary as uninstall-refusal-says-incomplete.md. About 25 lines, tests included. Fix these together. (With
-  `uninstall-refusal-says-incomplete.md`.)
-- Execution: planned in `plans/queue/host-uninstall-is-complete.md`
-
 ## uninstall-omits-retained-data-locations.md
 
 - Outcome: `fix code`
@@ -9917,27 +9873,6 @@
 - Completion criteria: Name each kept data folder that exists, in both the plan and the final message, and check it in
   the uninstall tests. Whether to also mention checkout folders is a small choice; the plan already says other custom
   locations are untouched. About 35 lines, tests included.
-- Execution: planned in `plans/queue/host-uninstall-is-complete.md`
-
-## uninstall-refusal-hides-stopped-supervisor.md
-
-- Outcome: `fix code`
-- Assessment: On a Mac where Farhelm was opened with two different data folders, two background services can be running.
-  Uninstall can stop the first, fail to stop the second, and report only that nothing was removed. The user isn't told
-  that the first folder's sessions have no service until Farhelm is opened for it again. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. stop_app_supervisors (uninstall.rs:536-578) keeps `stopped` in a
-  local and returns bare errors from the loop (record unreadable, stop unconfirmed, StillRunning, StillExiting).
-  lock_and_recheck propagates it with `?` at 430 and applies after_stop only to the lock error at 431-433. The pair of
-  supervisors is a supported case: the_apps_own_supervisor_is_stopped_and_the_uninstall_proceeds (1290) covers both
-  stopping. No test covers the second stop failing. Bucket: `other`. other is right: only the message is incomplete.
-  What settles it: R-TN1R7 (crates/farhelm/src/uninstall/CONTRACT.md): 'A refusal after the supervisor stop says the
-  supervisor was stopped and that opening Farhelm starts it again.'.
-- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": the text quoted above states the required behavior, and main contradicts it.
-- Completion criteria: Apply the existing 'had already stopped' sentence to errors in the stop loop once one service was
-  stopped, with a test in which the second one ignores the stop. About 45 lines, tests included. Size gate: if the diff
-  goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog
-  fragment), execution blocks and brings the item back to the maintainer.
 - Execution: planned in `plans/queue/host-uninstall-is-complete.md`
 
 ## linux-uninstall-advises-refused-installer.md

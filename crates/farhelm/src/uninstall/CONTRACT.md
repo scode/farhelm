@@ -79,7 +79,8 @@ part; the rules here add how this command keeps them.
   be confirmed refuses with nothing removed.
 - R-5P1FX: Only after the stop does uninstall take the supervisor locks; a holder then is reported as usually a
   supervisor it did not stop, with an `lsof` command.
-- R-TN1R7: A refusal after the supervisor stop says the supervisor was stopped and that opening Farhelm starts it again.
+- R-TN1R7: A refusal after a supervisor stop says it was stopped and that opening Farhelm starts it again; once removal
+  has begun, the failure says that finishing the uninstall or reinstalling is the way on instead.
 
 **Sessions**
 
@@ -193,8 +194,10 @@ enforced_by: test:scripts/test-uninstall.py::test_fresh_preview_and_remove, revi
 
 Beyond R-WHK6T: the report names concrete paths and operation errors.
 
-enforced_by: test:crates/farhelm/src/uninstall/removal.rs::every_failure_before_the_retry_command_is_retryable,
-test:crates/farhelm/src/uninstall.rs::a_supervisor_that_does_not_stop_refuses_with_nothing_removed, review
+enforced_by:
+test:crates/farhelm/src/uninstall/removal.rs::every_failure_before_the_retry_command_is_retryable,
+test:crates/farhelm/src/uninstall.rs::a_supervisor_that_does_not_stop_refuses_with_nothing_removed,
+test:crates/farhelm/src/uninstall.rs::failing_to_record_the_removal_is_a_refusal_not_an_incomplete_uninstall, review
 
 ### R-PPCBS: The macOS installation locks
 
@@ -253,7 +256,14 @@ enforced_by: test:crates/farhelm/src/uninstall.rs::a_held_supervisor_lock_refuse
 
 ### R-TN1R7: Saying the supervisor was stopped
 
-enforced_by: test:crates/farhelm/src/uninstall.rs::a_refusal_after_the_stop_says_the_supervisor_was_stopped
+This includes a refusal because a second supervisor did not stop. Removal has begun once its first step was tried; only
+then does the report call the uninstall incomplete. Opening Farhelm is not offered then, since the app may be partly
+gone.
+
+enforced_by:
+test:crates/farhelm/src/uninstall.rs::a_refusal_after_the_stop_says_the_supervisor_was_stopped,
+test:crates/farhelm/src/uninstall.rs::a_removal_that_fails_after_the_stop_does_not_advise_opening_the_app,
+test:crates/farhelm/src/uninstall.rs::a_second_supervisor_that_does_not_stop_reports_the_first_one_stopped
 
 ### R-CR8RW: Uninstall ends no terminal
 

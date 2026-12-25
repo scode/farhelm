@@ -181,8 +181,14 @@ fn run_with_inputs(
     let mut held = lock_and_recheck(inputs, home, &state, &plan, &app_supervisors)?;
     let mut report = String::new();
     let result = match &plan {
-        ownership::OwnershipPlan::App(app) => remove_app_locked(app, &mut held, &mut report)
-            .map_err(|error| after_stop(error, held.stopped_supervisor)),
+        ownership::OwnershipPlan::App(app) => {
+            // A failure here comes before the first removal step, so it leaves
+            // as a refusal, without the "incomplete" report below.
+            let mut ready = prepare_app_removal(app, &mut held)
+                .map_err(|error| after_stop(error, held.stopped_supervisor))?;
+            remove_prepared_app(app, &mut ready, &held, &mut report)
+                .map_err(|error| after_stop_and_removal(error, held.stopped_supervisor))
+        }
         ownership::OwnershipPlan::Flat(_) => {
             removal::remove(&plan, &held.running_records, &mut report)
         }
@@ -211,47 +217,70 @@ fn run_with_inputs(
     result.and(written)
 }
 
-/// Everything uninstall holds while it removes: dropped (released) when the
-/// removal is over, in any outcome.
+/// The app folder and version locks a removal goes through, ready for its
+/// first step.
+struct PreparedRemoval {
+    folders: removal::HeldFs,
+    /// Every version's exclusive lock, held until the removal is over.
+    _versions: Vec<std::fs::File>,
+}
+
+/// Do everything that must be true before the first piece of the app goes:
+/// each version still having its program locked exclusively (this uninstall's
+/// own version by converting the shared lock it holds as a running
+/// `farhelm`), and the ownership record moved to "removing" and flushed
+/// (design, section 6).
 ///
-/// Fields drop in declaration order, which is the reverse of acquisition:
-/// the install lock goes last, so an installer cannot slip in between the
-/// release of the install lock and that of the app lock and commit
-/// binaries only to refuse at its app step.
-/// Remove the app with every lock held (design, section 6): each version
-/// still having its program locked exclusively (this uninstall's own version
-/// by converting the shared lock it holds as a running `farhelm`), the
-/// ownership record moved to "removing" and flushed, then the removal
-/// through the app's held folders in today's order.
+/// Nothing is removed here, so every error is a refusal and says so. A
+/// version something still uses refuses with how to find what uses it: the
+/// lock cannot tell which process holds it, and it need not be Farhelm.
 ///
-/// A version something still uses refuses before anything is removed, and
-/// says how to find what uses it: the lock cannot tell which process holds
-/// it, and it need not be Farhelm.
-fn remove_app_locked(app: &app::AppPlan, held: &mut HeldLocks, report: &mut String) -> Result<()> {
-    let mut folders = held
+/// Accepted: when only the last flush of the record fails, the record can
+/// already say "removing" although this reports a refusal. No file has gone,
+/// and the advice, to run uninstall again, is right for that record too.
+fn prepare_app_removal(app: &app::AppPlan, held: &mut HeldLocks) -> Result<PreparedRemoval> {
+    use std::os::fd::AsFd as _;
+    let folders = held
         .app_folder
         .take()
         .context("internal error: the app folder was not held")?;
-    let _versions = hold_versions(app, &folders)?;
-    if let Some(contents) = folders
-        .contents()
-        .with_context(|| format!("opening {}; nothing was removed", path_text(&app.root)))?
-    {
-        use std::os::fd::AsFd as _;
-        farhelm_supervisor::installation::mark_removing(contents.as_fd()).with_context(|| {
-            format!(
-                "recording that {} is being removed; nothing was removed",
-                path_text(&app.root)
+    let versions = hold_versions(app, &folders)?;
+    let contents = folders.contents().map_err(|error| {
+        nothing_removed(&format!("Opening {}", path_text(&app.root)), error.into())
+    })?;
+    if let Some(contents) = contents {
+        farhelm_supervisor::installation::mark_removing(contents.as_fd()).map_err(|error| {
+            nothing_removed(
+                &format!("Marking {} for removal", path_text(&app.root)),
+                error.into(),
             )
         })?;
     }
+    Ok(PreparedRemoval {
+        folders,
+        _versions: versions,
+    })
+}
+
+/// Remove the app through its held folders, in the plan's order.
+///
+/// Removal has begun once this is called, a first step that fails included:
+/// the record already says "removing", which blocks updates until an
+/// uninstall or a reinstall finishes. A failure here is therefore an
+/// incomplete uninstall, never a refusal.
+fn remove_prepared_app(
+    app: &app::AppPlan,
+    ready: &mut PreparedRemoval,
+    held: &HeldLocks,
+    report: &mut String,
+) -> Result<()> {
     let applications = held
         .installation
         .as_ref()
         .map(|locks| locks.lock.applications());
     removal::remove_app_held(
         app,
-        &mut folders,
+        &mut ready.folders,
         applications,
         &held.running_records,
         report,
@@ -272,14 +301,11 @@ fn hold_versions(app: &app::AppPlan, folders: &removal::HeldFs) -> Result<Vec<st
         )
     };
     let refuse = |version: &app::VersionProgram, error: std::io::Error| {
-        anyhow::anyhow!(
-            "locking Farhelm {} ({}) for removal failed: {error}; nothing was removed. Where files \
-             cannot be locked, uninstall cannot tell what still uses Farhelm. To remove Farhelm \
-             anyway, quit it and everything started from it, then delete {} and \
-             ~/.local/bin/farhelm by hand",
-            version.name.to_string_lossy(),
-            path_text(&version.program),
-            path_text(&app.root)
+        cannot_lock(
+            &version.name.to_string_lossy(),
+            &version.program,
+            &app.root,
+            error,
         )
     };
     let same_file = |a: &std::fs::File, b: &std::fs::File| -> std::io::Result<bool> {
@@ -328,6 +354,13 @@ fn hold_versions(app: &app::AppPlan, folders: &removal::HeldFs) -> Result<Vec<st
     Ok(held)
 }
 
+/// Everything uninstall holds while it removes: dropped (released) when the
+/// removal is over, in any outcome.
+///
+/// Fields drop in declaration order, which is the reverse of acquisition:
+/// the install lock goes last, so an installer cannot slip in between the
+/// release of the install lock and that of the app lock and commit
+/// binaries only to refuse at its app step.
 struct HeldLocks {
     /// Whether uninstall stopped the desktop app's supervisor on its way
     /// here, so a refusal after that point can say so.
@@ -533,55 +566,148 @@ fn app_supervisors(state_dirs: &[PathBuf], app: &app::AppPlan) -> Result<Vec<App
 /// still recognize that supervisor. The record of a supervisor confirmed
 /// gone is removed best-effort: a record whose process is gone authorizes
 /// nothing, so failing to remove it is no reason to stop the uninstall.
+///
+/// Two can be running, one per state directory. A refusal over the second
+/// also says when the first had stopped, since that one's sessions have
+/// already lost their supervisor (R-TN1R7).
 fn stop_app_supervisors(planned: &[AppSupervisor], grace: std::time::Duration) -> Result<bool> {
     use farhelm_supervisor::managed_supervisor::{ManagedSupervisor, StopOutcome};
-    let mut stopped = false;
+    let mut stopped: Option<&Path> = None;
     for stop in planned {
-        let current = ManagedSupervisor::read(&stop.state_dir).with_context(|| {
-            format!(
-                "re-reading the desktop app's supervisor record in {}; nothing was removed",
+        let earlier = stopped;
+        // Named by its folder: it is another one than the refusal is about,
+        // and only opening Farhelm with that folder starts it again.
+        let refuse = |error: anyhow::Error| match earlier {
+            Some(dir) => with_note(
+                error,
+                &format!(
+                    "Uninstall had already stopped the desktop app's supervisor using {}. Open \
+                     Farhelm with that data folder to start it again.",
+                    path_text(dir)
+                ),
+            ),
+            None => error,
+        };
+        let current = ManagedSupervisor::read(&stop.state_dir).map_err(|error| {
+            refuse(anyhow::anyhow!(
+                "Re-reading the desktop app's supervisor record in {} failed: {error}. Nothing \
+                 was removed.",
                 path_text(&stop.state_dir)
-            )
+            ))
         })?;
         if current.as_ref() != Some(&stop.record) {
             continue;
         }
         let outcome = stop.record.stop(grace, false).map_err(|error| {
-            anyhow::anyhow!(
+            refuse(anyhow::anyhow!(
                 "stopping the desktop app's supervisor (process {}) could not be confirmed: \
                  {error}; nothing was removed; stop it yourself, then run uninstall again",
                 stop.record.pid
-            )
+            ))
         })?;
         match outcome {
             StopOutcome::AlreadyGone => {}
-            StopOutcome::Stopped | StopOutcome::Killed => stopped = true,
-            StopOutcome::StillRunning => bail!(
-                "the desktop app's supervisor (process {}) did not stop within {} seconds; \
-                 nothing was removed; stop it yourself, then run uninstall again",
-                stop.record.pid,
-                grace.as_secs()
-            ),
-            StopOutcome::StillExiting => bail!(
-                "the desktop app's supervisor (process {}) had not finished exiting a few \
-                 seconds after it ended; nothing was removed; run uninstall again in a moment",
-                stop.record.pid
-            ),
+            StopOutcome::Stopped | StopOutcome::Killed => stopped = Some(&stop.state_dir),
+            StopOutcome::StillRunning => {
+                return Err(refuse(anyhow::anyhow!(
+                    "the desktop app's supervisor (process {}) did not stop within {} seconds; \
+                     nothing was removed; stop it yourself, then run uninstall again",
+                    stop.record.pid,
+                    grace.as_secs()
+                )));
+            }
+            // Found already ended, so uninstall claims no stop, but its
+            // sessions have lost it all the same.
+            StopOutcome::StillExiting => {
+                return Err(refuse(anyhow::anyhow!(
+                    "the desktop app's supervisor (process {}) had not finished exiting a few \
+                     seconds after it ended; nothing was removed; run uninstall again in a moment, \
+                     or open Farhelm to start the supervisor again",
+                    stop.record.pid
+                )));
+            }
         }
         let _ = ManagedSupervisor::remove(&stop.state_dir);
     }
-    Ok(stopped)
+    Ok(stopped.is_some())
+}
+
+/// `error` with its causes, as text that a sentence can go on from: without
+/// a period of its own, since some of these messages end in one and others,
+/// the operating system's included, do not.
+fn unfinished(error: &anyhow::Error) -> String {
+    format!("{error:#}").trim_end_matches('.').to_string()
+}
+
+/// The refusal when the `program` of `version` cannot be locked at all, as
+/// opposed to being in use.
+///
+/// Trying again may never help here, for example on a volume that supports no
+/// locks, so this refusal alone also says how to remove the app at `root` by
+/// hand.
+fn cannot_lock(version: &str, program: &Path, root: &Path, error: std::io::Error) -> anyhow::Error {
+    let step = format!(
+        "Locking Farhelm {version} ({}) for removal",
+        path_text(program)
+    );
+    anyhow::anyhow!(
+        "{} Where files cannot be locked, uninstall cannot tell what still uses Farhelm. To \
+         remove Farhelm anyway, quit it and everything started from it, then delete {} and \
+         ~/.local/bin/farhelm by hand.",
+        nothing_removed(&step, error.into()),
+        path_text(root)
+    )
+}
+
+/// `error` with a note about the supervisor after it. The note is whole
+/// sentences.
+///
+/// Not `anyhow`'s context, which would print the note as the headline and
+/// the reason below it: what stopped the uninstall is what the user has to
+/// deal with first.
+fn with_note(error: anyhow::Error, note: &str) -> anyhow::Error {
+    anyhow::anyhow!("{}. {note}", unfinished(&error))
+}
+
+/// The refusal when `step`, one of the last before the first removal, failed
+/// with `error`.
+///
+/// The cause stands inside the message, not in `anyhow`'s context, which
+/// would put the operating system's words after the advice.
+fn nothing_removed(step: &str, error: anyhow::Error) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{step} failed: {}. Nothing was removed. Fix the problem, then run uninstall again.",
+        unfinished(&error)
+    )
 }
 
 /// Add to a refusal that comes after uninstall stopped the desktop app's
 /// supervisor that it did: "nothing was removed" is true of files, but the
 /// user's sessions have lost the supervisor serving them until the app is
-/// opened again.
+/// opened again. Only for refusals before removal; see
+/// [`after_stop_and_removal`].
 fn after_stop(error: anyhow::Error, stopped: bool) -> anyhow::Error {
     if stopped {
-        error.context(
-            "uninstall had already stopped the desktop app's supervisor; opening Farhelm starts \
-             it again",
+        with_note(
+            error,
+            "Uninstall had already stopped the desktop app's supervisor. Open Farhelm to start it \
+             again.",
+        )
+    } else {
+        error
+    }
+}
+
+/// The same addition to a failure once removal has begun, with another way
+/// on: the app's own program may be gone by then, so opening Farhelm is no
+/// advice. Reinstalling alone starts no supervisor (R-QG9WJ), hence "and open
+/// it".
+fn after_stop_and_removal(error: anyhow::Error, stopped: bool) -> anyhow::Error {
+    if stopped {
+        with_note(
+            error,
+            "Uninstall had already stopped the desktop app's supervisor. Finish the uninstall, or \
+             reinstall Farhelm and open it to start the supervisor again.",
         )
     } else {
         error
@@ -654,8 +780,9 @@ mod tests {
     /// process holds it, which need not even be Farhelm, so the refusal
     /// points at `lsof` rather than guessing. Spec: with a shared lock held
     /// on an old version's program, uninstall refuses naming that version
-    /// and `lsof` with its path; every file stays, and the record is not
-    /// moved to "removing".
+    /// and `lsof` with its path; every file stays, the record is not moved
+    /// to "removing", and nothing calls the uninstall incomplete, which would
+    /// have the user look for what is already gone.
     #[test]
     fn a_version_in_use_refuses_naming_it_and_removes_nothing() {
         let fixture = AppFixture::new();
@@ -664,17 +791,11 @@ mod tests {
         let user = std::fs::File::open(&program).expect("open");
         user.lock_shared()
             .expect("a running 1.2.3 holds its version");
-        let error = run_with_inputs(
-            &inputs(&fixture, state.path()),
-            &Options {
-                dry_run: false,
-                yes: true,
-            },
-            &mut std::io::Cursor::new(Vec::new()),
-            &mut Vec::new(),
-        )
-        .expect_err("a version in use refuses");
+        let (result, output) = uninstall_with(&inputs(&fixture, state.path()));
+        let error = result.expect_err("a version in use refuses");
         let text = format!("{error:#}");
+        assert!(output.contains("remove the app"), "the plan ran: {output}");
+        assert!(!output.contains("incomplete"), "{output}");
         assert!(text.contains("Farhelm 1.2.3 is still in use"), "{text}");
         assert!(
             text.contains(&format!("lsof {}", path_text(&program))),
@@ -768,6 +889,48 @@ mod tests {
             uninstall_now(&fixture, state.path()).expect("a retry finishes");
             assert!(!fixture.app.exists(), "{stop}: the app is gone");
         }
+    }
+
+    /// Failing to record that removal is under way is a refusal like any
+    /// other before removal: it says what to do and is not "incomplete".
+    ///
+    /// Why: recording comes right before the first removal, so it is the
+    /// last failure that must not be reported as a half-done uninstall. Spec:
+    /// with `Contents/` read-only, uninstall refuses with the system's reason
+    /// inside the sentence and the advice last, prints no "incomplete", and
+    /// every file and the record stay. Root ignores the permissions, so the
+    /// check needs an ordinary user.
+    #[test]
+    fn failing_to_record_the_removal_is_a_refusal_not_an_incomplete_uninstall() {
+        use std::os::unix::fs::PermissionsExt as _;
+        if unsafe { libc::geteuid() } == 0 {
+            eprintln!(
+                "skipped: root ignores the folder permissions this test stops recording with"
+            );
+            return;
+        }
+        let fixture = AppFixture::new();
+        let state = tempfile::tempdir().expect("state");
+        let contents = fixture.app.join("Contents");
+        std::fs::set_permissions(&contents, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let (result, output) = uninstall_with(&inputs(&fixture, state.path()));
+        std::fs::set_permissions(&contents, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let text = format!("{:#}", result.expect_err("recording fails"));
+        assert_eq!(
+            text,
+            format!(
+                "Marking {} for removal failed: {}. Nothing was removed. Fix the problem, then run \
+                 uninstall again.",
+                path_text(&fixture.app),
+                std::io::Error::from_raw_os_error(libc::EACCES)
+            )
+        );
+        assert!(!output.contains("incomplete"), "{output}");
+        assert!(fixture.app.join("Contents/Versions/1.2.3/farhelm").exists());
+        assert_eq!(
+            record_of(&fixture).state,
+            farhelm_supervisor::installation::InstallState::Complete
+        );
     }
 
     /// A temporary file an installer or an earlier uninstall left inside
@@ -1514,8 +1677,8 @@ mod tests {
     /// have lost their supervisor until the app is opened again, and the
     /// refusal is the only place they would learn it. Spec: when a version
     /// is still in use after uninstall stopped the app's supervisor, the
-    /// refusal names the version and adds that the supervisor was stopped
-    /// and opening Farhelm starts it again.
+    /// refusal leads with the version and then adds that the supervisor was
+    /// stopped and opening Farhelm starts it again.
     #[test]
     fn a_refusal_after_the_stop_says_the_supervisor_was_stopped() {
         let fixture = AppFixture::new();
@@ -1527,14 +1690,214 @@ mod tests {
             std::fs::File::open(fixture.app.join("Contents/Versions/1.2.3/farhelm")).expect("open");
         old.lock_shared()
             .expect("a running 1.2.3 holds its version");
-        let (result, _) = uninstall_with(&inputs);
+        let (result, output) = uninstall_with(&inputs);
+        // Not `{:?}`, which `main` prints: it adds a backtrace after the text
+        // where the environment asks for one, as CI's does.
         let text = format!("{:#}", result.expect_err("a version in use refuses"));
+        assert!(text.starts_with("Farhelm 1.2.3 is still in use"), "{text}");
         assert!(
-            text.contains("Farhelm 1.2.3 is still in use")
-                && text.contains("already stopped the desktop app's supervisor"),
+            text.ends_with(
+                ". Uninstall had already stopped the desktop app's supervisor. Open Farhelm to \
+                 start it again."
+            ) && !text.contains(".."),
             "{text}"
         );
+        assert!(!output.contains("incomplete"), "{output}");
         assert_eq!(stand_in.ended_by(), Some(libc::SIGTERM));
+    }
+
+    /// A removal that fails partway, after the supervisor was stopped, says
+    /// both and does not advise opening an app that may be half gone.
+    ///
+    /// Why: the app's own program goes early, so "Open Farhelm to start it
+    /// again" would send the user to an app that no longer opens. Spec: with
+    /// the app's program impossible to remove (a read-only folder, which root
+    /// ignores), the output calls the uninstall incomplete, and the error says
+    /// the supervisor was stopped and that finishing or reinstalling is the
+    /// way on.
+    #[test]
+    fn a_removal_that_fails_after_the_stop_does_not_advise_opening_the_app() {
+        use std::os::unix::fs::PermissionsExt as _;
+        if unsafe { libc::geteuid() } == 0 {
+            eprintln!("skipped: root ignores the folder permissions this test stops removal with");
+            return;
+        }
+        let fixture = AppFixture::new();
+        let state = tempfile::tempdir().expect("state");
+        let inputs = inputs(&fixture, state.path());
+        let stand_in = StandIn::start(
+            &state.path().join("farhelm"),
+            &runnable(&app_program(&fixture)),
+            false,
+        );
+        let folder = fixture.app.join("Contents/MacOS");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let (result, output) = uninstall_with(&inputs);
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let text = format!("{:#}", result.expect_err("the removal fails partway"));
+        assert_eq!(stand_in.ended_by(), Some(libc::SIGTERM));
+        assert!(
+            !fixture.app.join("Contents/Versions/1.2.3").exists(),
+            "removal had begun: {text}"
+        );
+        assert!(output.contains("Uninstall is incomplete"), "{output}");
+        assert!(
+            text.ends_with(
+                ". Uninstall had already stopped the desktop app's supervisor. Finish the \
+                 uninstall, or reinstall Farhelm and open it to start the supervisor again."
+            ) && text.contains(&std::io::Error::from_raw_os_error(libc::EACCES).to_string()),
+            "{text}"
+        );
+        assert!(!text.contains("Open Farhelm"), "{text}");
+    }
+
+    /// When one supervisor stopped and the next does not, the refusal says
+    /// that one had already stopped.
+    ///
+    /// Why: the app opened with two data folders has a supervisor for each.
+    /// "Nothing was removed" alone would hide that the first folder's
+    /// sessions have lost theirs. Spec: with a stand-in in each state
+    /// directory, the second ignoring the stop signal, uninstall refuses over
+    /// the second and adds that the one using the first folder was stopped
+    /// and how to start it again; the second keeps running and nothing is
+    /// removed.
+    #[test]
+    fn a_second_supervisor_that_does_not_stop_reports_the_first_one_stopped() {
+        let fixture = AppFixture::new();
+        let state = tempfile::tempdir().expect("state");
+        let mut inputs = inputs(&fixture, state.path());
+        inputs.supervisor_stop_grace = std::time::Duration::from_millis(500);
+        let first = StandIn::start(
+            &state.path().join("farhelm"),
+            &runnable(&app_program(&fixture)),
+            false,
+        );
+        let second = StandIn::start(
+            &fixture.home.join(".local/state/farhelm"),
+            &runnable(&fixture.app.join("Contents/Versions/1.2.3/farhelm")),
+            true,
+        );
+        let (result, output) = uninstall_with(&inputs);
+        let text = format!("{:#}", result.expect_err("the second one does not stop"));
+        assert_eq!(first.ended_by(), Some(libc::SIGTERM));
+        assert!(second.running(), "uninstall never kills");
+        assert!(
+            text.contains(&format!("(process {}) did not stop", second.record.pid))
+                && text.ends_with(&format!(
+                    ". Uninstall had already stopped the desktop app's supervisor using {}. Open \
+                     Farhelm with that data folder to start it again.",
+                    path_text(&state.path().join("farhelm"))
+                )),
+            "{text}"
+        );
+        assert!(!output.contains("incomplete"), "{output}");
+        assert!(app_program(&fixture).exists(), "nothing removed");
+    }
+
+    /// A supervisor record that can no longer be read, after another
+    /// supervisor stopped, gives one readable refusal.
+    ///
+    /// Why: this message is put together from three parts (what failed, the
+    /// system's reason, the note about the stopped supervisor), and each has
+    /// ended up in the wrong place before. Spec: with a stand-in in each state
+    /// directory, and the second one's record turned into a folder as the user
+    /// confirms, the refusal is exactly those parts in that order, as
+    /// sentences; the second keeps running and nothing is removed.
+    #[test]
+    fn an_unreadable_second_record_reports_the_reason_and_the_first_one_stopped() {
+        let fixture = AppFixture::new();
+        let state = tempfile::tempdir().expect("state");
+        let inputs = inputs(&fixture, state.path());
+        let dirs = [
+            state.path().join("farhelm"),
+            fixture.home.join(".local/state/farhelm"),
+        ];
+        let first = StandIn::start(&dirs[0], &runnable(&app_program(&fixture)), false);
+        let second = StandIn::start(
+            &dirs[1],
+            &runnable(&fixture.app.join("Contents/Versions/1.2.3/farhelm")),
+            false,
+        );
+        let record = dirs[1].join(farhelm_supervisor::managed_supervisor::RECORD_FILE);
+        let mut input = ConfirmWhile {
+            answer: std::io::Cursor::new(b"y\n".to_vec()),
+            meanwhile: Some(|| {
+                std::fs::remove_file(&record).expect("the premise: a record was there");
+                std::fs::create_dir(&record).expect("a folder in its place");
+            }),
+        };
+        let mut output = Vec::new();
+        let options = Options {
+            dry_run: false,
+            yes: false,
+        };
+        let error = run_with_inputs(&inputs, &options, &mut input, &mut output)
+            .expect_err("an unreadable record refuses");
+        assert_eq!(first.ended_by(), Some(libc::SIGTERM));
+        assert!(second.running());
+        assert_eq!(
+            format!("{error:#}"),
+            format!(
+                "Re-reading the desktop app's supervisor record in {} failed: {}. Nothing was \
+                 removed. Uninstall had already stopped the desktop app's supervisor using {}. Open \
+                 Farhelm with that data folder to start it again.",
+                path_text(&dirs[1]),
+                std::io::Error::from_raw_os_error(libc::EISDIR),
+                path_text(&dirs[0])
+            )
+        );
+        assert!(app_program(&fixture).exists(), "nothing removed");
+    }
+
+    /// How a refusal, its causes and the note about the supervisor are
+    /// joined, checked on the functions that build the text, because a
+    /// volume without locks or a failing disk can't be set up here.
+    ///
+    /// Why: a refusal may end in a period or not, and may carry several
+    /// causes; the note after it must neither double the period nor lose a
+    /// cause. Spec: a chain of causes stays whole inside the sentence, the
+    /// lock refusal's advice comes between its reason and the note, and a
+    /// refusal reads the same before the note with or without its period.
+    #[test]
+    fn a_refusal_keeps_its_causes_and_one_period_before_the_note() {
+        let cause = std::io::Error::from_raw_os_error(libc::EIO);
+        let chain = anyhow::Error::from(std::io::Error::from_raw_os_error(libc::EIO))
+            .context("reading the folder");
+        let refused = nothing_removed("Opening the app", chain);
+        assert_eq!(
+            format!("{:#}", after_stop(refused, true)),
+            format!(
+                "Opening the app failed: reading the folder: {cause}. Nothing was removed. Fix the \
+                 problem, then run uninstall again. Uninstall had already stopped the desktop app's \
+                 supervisor. Open Farhelm to start it again."
+            )
+        );
+        let refused = cannot_lock(
+            "1.2.3",
+            Path::new("/a/Farhelm.app/Contents/Versions/1.2.3/farhelm"),
+            Path::new("/a/Farhelm.app"),
+            std::io::Error::from_raw_os_error(libc::EIO),
+        );
+        assert_eq!(
+            format!("{:#}", after_stop(refused, true)),
+            format!(
+                "Locking Farhelm 1.2.3 ({}) for removal failed: {cause}. Nothing was removed. Fix \
+                 the problem, then run uninstall again. Where files cannot be locked, uninstall \
+                 cannot tell what still uses Farhelm. To remove Farhelm anyway, quit it and \
+                 everything started from it, then delete {} and ~/.local/bin/farhelm by hand. \
+                 Uninstall had already stopped the desktop app's supervisor. Open Farhelm to start \
+                 it again.",
+                path_text(Path::new("/a/Farhelm.app/Contents/Versions/1.2.3/farhelm")),
+                path_text(Path::new("/a/Farhelm.app"))
+            )
+        );
+        for ending in ["", "."] {
+            let error = anyhow::anyhow!("Quit it, then run uninstall again{ending}");
+            assert_eq!(
+                with_note(error, "The note.").to_string(),
+                "Quit it, then run uninstall again. The note."
+            );
+        }
     }
 
     /// A record replaced after the user confirmed is not acted on: the
