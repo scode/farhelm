@@ -657,18 +657,19 @@ systemd or SSH substrate ran.
   from the workspace, so no workspace test run, clippy, `cargo fmt` or dprint (beyond `vendor/README.md` and
   `vendor/pair-tests/Cargo.toml`) reaches them, and CI does not run them. Run all three when anything under `vendor/`
   changes; seconds, plus a first download of the crates' own locked dependencies.
-- `python3 scripts/record-test-run.py --kind development --selection 'vendored gpui native keys, driver record, hitbox occlusion, accessibility press, motion preference, activation token and ellipsis' --concurrency 'libtest default threads' -- cargo test --locked --manifest-path vendor/gpui/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test accessibility_press --test reduce_motion --test activation_token --test mixed_font_ellipsis`
+- `python3 scripts/record-test-run.py --kind development --selection 'vendored gpui native keys, driver record, hitbox occlusion, accessibility press, motion preference, activation token, ellipsis and right-to-left wrapping' --concurrency 'libtest default threads' -- cargo test --locked --manifest-path vendor/gpui/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test accessibility_press --test reduce_motion --test activation_token --test mixed_font_ellipsis --test right_to_left_wrap`
   — the vendored GPUI core's tests of Farhelm's patch layers (`vendor/README.md`, "GPUI"): original repeat, Down and Up
   propagation, consumption before logical key matching, unchanged binding selection, and no native identity on synthetic
   keys or replayed prefixes; a list item's selected, not-selected and unmarked states in the bridge's driver record; and
   a plain label's accessible value defaulting to its name, with no value given to other roles. The occlusion test covers
   the order and clipped bounds of mouse-blocking hitboxes in the rendered frame. The accessibility press test checks
   that a screen reader's press on a covered or scrolled away control does nothing. The motion preference test checks
-  that subscribers see each new value until their subscription is dropped. The last two check that activating a window
-  with a token still activates it on a platform without tokens, and where a line that mixes fonts is cut for its
-  ellipsis. The GPUI trees are excluded from the workspace. Run this selection when anything under `vendor/gpui`,
-  `vendor/gpui_platform_linux`, `vendor/gpui_platform_macos`, `vendor/gpui_renderer_wgpu` or `vendor/patches/gpui/`
-  changes. It takes minutes, since it builds GPUI on its own.
+  that subscribers see each new value until their subscription is dropped. The activation token and ellipsis tests check
+  that activating a window with a token still activates it on a platform without tokens, and where a line that mixes
+  fonts is cut for its ellipsis. The right-to-left wrapping test checks that wrapped rows hold the words in the order
+  they are read, and that other text wraps as upstream wraps it. The GPUI trees are excluded from the workspace. Run
+  this selection when anything under `vendor/gpui`, `vendor/gpui_platform_linux`, `vendor/gpui_platform_macos`,
+  `vendor/gpui_renderer_wgpu` or `vendor/patches/gpui/` changes. It takes minutes, since it builds GPUI on its own.
 - `python3 scripts/record-test-run.py --kind development --selection 'vendored gpui_platform_linux clipboard, native keys and drop position' --concurrency 'libtest default threads' -- cargo test --locked -p gpui_platform_linux --lib -- attachment_clipboard native_key_metadata motion_during_uri_read`
   — the vendored Linux tree's tests of Farhelm's patch layers (`vendor/README.md`, "GPUI"): the physical identity native
   key events carry and the US label of a key that types a non-Latin letter, the drag position kept while the file list
@@ -835,10 +836,11 @@ systemd or SSH substrate ran.
 - `python3 scripts/record-test-run.py --kind development --selection 'GPUI host text on macOS' --concurrency 'libtest default threads' -- cargo test --locked -p farhelm-gui --lib host_text::`,
   on a Mac — the host-supplied text tests, including the macOS-only
   `host_text::tests::on_macos_core_text_keeps_a_sentence_flowing_and_its_host_parts_isolated`, which shapes a sentence
-  naming a host value with CoreText and the bundled fonts: it flows between words, breaks before the value, and keeps
-  the value's direction isolated. It caught a Mac-only line-break bug that Linux runs cannot see, since Linux shapes
-  with cosmic-text (the test's own docs explain it). CI does not run `farhelm-gui` tests on macOS, and the release
-  gate's macOS leg, which runs all of them, runs only at a tag, so before that a Mac sees them only when run by hand.
+  naming a host value with CoreText and the bundled fonts: it flows between words, breaks before the value, keeps the
+  value's direction isolated, and puts wrapped right-to-left rows in reading order (R-V21EK). It caught a Mac-only
+  line-break bug that Linux runs cannot see, since Linux shapes with cosmic-text (the test's own docs explain it). CI
+  does not run `farhelm-gui` tests on macOS, and the release gate's macOS leg, which runs all of them, runs only at a
+  tag, so before that a Mac sees them only when run by hand.
   Run it on a Mac (the shared test Mac under its lock, `docs/gui-agent.md`, "On a Mac", when an agent runs it) when
   `crates/gui/farhelm-gui/src/host_text.rs`, the bundled fonts under `crates/gui/farhelm-gui/assets/fonts/`, the GPUI
   version, or a GPUI patch (`vendor/README.md`, "GPUI") change. It compiles the GUI crate's tests and needs no GUI

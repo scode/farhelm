@@ -325,6 +325,11 @@ name = "reduce_motion"
 path = "tests/reduce_motion.rs"
 required-features = ["test-support"]
 
+[[test]]
+name = "right_to_left_wrap"
+path = "tests/right_to_left_wrap.rs"
+required-features = ["test-support"]
+
 [dependencies.accesskit]
 version = "0.24.0"
 features = ["enumn"]

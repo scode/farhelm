@@ -1318,10 +1318,11 @@ The GPUI crates and gpui-agent are Apache-2.0 only; each tree keeps its license 
 `gpui/Cargo.lock` is left without one, because cargo rewrites lockfiles), the same marker the terminal crates use, so
 one search finds every modified vendored file. The later `hitbox-occlusion` layer marks its own new test,
 `mixed-font-ellipsis` the two files it changes and its new test, `zoomed-open` and `reduce-motion-observer` their new
-tests, and `accessibility-press` its new test and the three files it is the first to change. Unlike the terminal crates'
-patches, these layers do not mark each patched spot with a `Farhelm patch` comment: the first of them were carried over
-from the prototype that way, and the patch files themselves are the record of what changed. `THIRD_PARTY_NOTICES.md` has
-the entries, including one for the Lucide icons GPUI Kit bundles.
+tests, `accessibility-press` its new test and the three files it is the first to change, and `right-to-left-wrap` the
+file it changes and its new test. Unlike the terminal crates' patches, these layers do not mark each patched spot with a
+`Farhelm patch` comment: the first of them were carried over from the prototype that way, and the patch files themselves
+are the record of what changed. `THIRD_PARTY_NOTICES.md` has the entries, including one for the Lucide icons GPUI Kit
+bundles.
 
 Zed's crates other than GPUI and the utility crates published with it are treated as GPL unless checked; none of their
 code is here, and none may be copied in. Every GPUI, Kit and `gpui_*` utility crate in this graph (`gpui_sum_tree`,
@@ -1347,6 +1348,7 @@ Here's what each layer changes and why, in application order. Sizes are `git app
 | `reduce-motion-observer` | gpui 54 / 0                                                                               | Notify animation drivers when the motion preference changes |
 | `label-value`            | gpui 84 / 0                                                                               | Give a plain label its name as the text screen readers read |
 | `accessibility-press`    | gpui 205 / 1                                                                              | Ignore a screen reader's press on a covered control         |
+| `right-to-left-wrap`     | gpui 537 / 10                                                                             | Stack wrapped Hebrew and Arabic rows in reading order       |
 
 Each layer was checked against the 0.3.0 source before it was ported, and only what 0.3.0 still lacks is here.
 `capture-alpha` was not carried over. It made screenshot capture use the surface's premultiplied-alpha mode: 0.3.0's
@@ -1462,6 +1464,16 @@ renderer keeps that mode with its pipelines and applies it to every frame it dra
   a mouse at that point would hit it. An element without a hitbox gets no press. `tests/accessibility_press.rs` sends
   such requests through GPUI's test window, for which the layer adds a test helper (`simulate_accessibility_press`);
   nobody has tried it with a screen reader. Drop the layer if upstream checks the same.
+- **right-to-left-wrap.** GPUI shapes a text as one line, which puts Hebrew and Arabic into drawing order, and then
+  wraps by cutting that line from the left. So the last words of a paragraph stood on its first row and the first words
+  on its last. Where the Linux engine lists the glyphs from the right edge, which it does for a text that starts in such
+  a script, most of them were drawn outside the box. For text whose glyphs don't follow its order, the layer picks the
+  rows in the order of the text and puts the line together again row by row, from the glyphs already shaped. Text that
+  reads left to right wraps as upstream wraps it. `tests/right_to_left_wrap.rs` covers both with a made-up text system,
+  and Farhelm's `host_text.rs` with the real one. NOTE: `position_for_index` and `wrapped_text` still take a row to
+  start with its lowest byte, so they are only approximate in a right-to-left row. Farhelm calls neither for wrapped
+  text. The order of the rows is a rule of the app (R-V21EK). Nobody has looked at the result on a Mac. Drop the layer
+  if upstream wraps in reading order.
 
 Two Linux hunks are carried but never compiled by the workspace: the bridge's capture hook in `src/linux/x11/window.rs`
 and native-key's event conversion in `src/linux/x11/client.rs`. The workspace builds `gpui_platform` without its `x11`
@@ -1567,6 +1579,7 @@ git apply --directory=vendor/gpui_platform_macos patches/gpui/zoomed-open/gpui_p
 git apply --directory=vendor/gpui patches/gpui/reduce-motion-observer/gpui-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/label-value/gpui-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/accessibility-press/gpui-0.3.0.patch
+git apply --directory=vendor/gpui patches/gpui/right-to-left-wrap/gpui-0.3.0.patch
 ```
 
 - Remove `vendor/gpui-agent/docs/`, `vendor/gpui-agent/scripts/`, `vendor/gpui-agent/patches/` and
@@ -1591,8 +1604,9 @@ layer sit as `a` and `b`, so the patch's paths start at the tree's root as `git 
 three-way merge that reports no conflict can still leave code that does not compile (it happened on the way to 0.3.12,
 and the move to 0.3.0 broke a macOS call the merge had taken as it was), so build every tree, on Linux and on a Mac,
 before trusting the result. Check first whether the new version makes a layer unnecessary, starting with the ones above
-that name an upstream fix. Then update the checksums above, the version pins in the root `Cargo.toml`, and
-`THIRD_PARTY_NOTICES.md`.
+that name an upstream fix. Compare `SCROLL_LINES` in the Linux platform crate with `LINUX_LINES_PER_NOTCH` in
+`crates/gui/farhelm-input-mapping/src/pointer.rs`, which repeats it because it is private; no test notices when the two
+differ. Then update the checksums above, the version pins in the root `Cargo.toml`, and `THIRD_PARTY_NOTICES.md`.
 
 The bridge upgrades separately: copy the new upstream commit, re-apply the `gpui-agent` patches, refresh and re-record
 its lockfile patch, and update the commit here and in `THIRD_PARTY_NOTICES.md`.
@@ -1608,12 +1622,12 @@ dependency, so the lockfile now lists it, at 1.53.3 or newer; no build of ours u
 
 ### Running their tests
 
-The native-key, bridge, label value, hitbox-occlusion, accessibility-press, motion preference, activation-token and
-mixed-font-ellipsis tests of the core, outside the workspace like the terminal crates' tests (minutes, since it builds
-GPUI on its own; `.agents/validation.md` has the recorded form):
+The native-key, bridge, label value, hitbox-occlusion, accessibility-press, motion preference, activation-token,
+mixed-font-ellipsis and right-to-left-wrap tests of the core, outside the workspace like the terminal crates' tests
+(minutes, since it builds GPUI on its own; `.agents/validation.md` has the recorded form):
 
 ```sh
-cargo test --locked --manifest-path vendor/gpui/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test accessibility_press --test reduce_motion --test activation_token --test mixed_font_ellipsis
+cargo test --locked --manifest-path vendor/gpui/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test accessibility_press --test reduce_motion --test activation_token --test mixed_font_ellipsis --test right_to_left_wrap
 ```
 
 The attachment-clipboard layer's Wayland tests (flavor order of the text and payload reads, file lists, fallback and

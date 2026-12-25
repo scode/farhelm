@@ -69,7 +69,7 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-V21EK: A host value drawn alone is its own text element or a `HostSentence` of its own; where it wraps on an
   approval card it is always the sentence, as it is on a directly integrated agent's surface (R-67S0N). A `HostSentence`
   puts each host value in a left-to-right isolate, except that an approval card's prose drawn alone keeps its own
-  direction inside its isolate.
+  direction inside its isolate. Wrapped rows stand in reading order, whatever the text's direction.
 - R-N9C6S: Host text meets the app's words only through a `HostSentence`.
 - R-95RYK: Hover help names a host value only through host sentences, drawn escaped and described escaped.
 - R-TRNS6: A dialog title names a host value only through a host sentence, drawn and named escaped.
@@ -234,16 +234,20 @@ drawn alone is its own text element or a host sentence of its own. It has to be 
 approval card, and on a directly integrated agent's surface (R-67S0N). A host sentence (`HostSentence`) is one text
 element, so it wraps between words, with each host value inside a left-to-right isolate (U+2066 … U+2069).
 
-An approval card's wrapping values need the isolate: without it, Linux draws a wrapped right-to-left line outside its
-box. Accepted there until the desktop app ships for Linux: the wrapped lines of a right-to-left text stand in reverse
-order. The card's prose drawn alone (messages, names, titles and the reason an answer was refused) goes in an isolate
-that takes the direction of the value's first letter (U+2068), the direction it has when drawn alone. Left to right, the
-words around a file name in a Hebrew or Arabic message would trade places, and the card would say something the user did
-not agree to. Commands, flags and addresses stay left to right.
+Wrapped rows of host text stand in reading order: the first row holds the words read first, and a right-to-left value
+reorders only within each row. This holds in a host sentence and for a value drawn alone.
+
+An approval card's commands, flags and addresses need the isolate to stay left to right whatever letter they start with.
+The card's prose drawn alone (messages, names, titles and the reason an answer was refused) goes in an isolate that
+takes the direction of the value's first letter (U+2068), the direction it has when drawn alone. In a left-to-right one,
+the words around a file name in a Hebrew or Arabic message would trade places, and the card would say something the user
+did not agree to.
 
 enforced_by: test:crates/gui/farhelm-gui/src/host_text.rs::a_sentence_wraps_between_words_not_at_its_parts,
 test:crates/gui/farhelm-gui/src/host_text.rs::a_right_to_left_host_part_reorders_only_within_its_isolate,
 test:crates/gui/farhelm-gui/src/host_text.rs::a_wrapped_right_to_left_value_stays_inside_its_box,
+test:crates/gui/farhelm-gui/src/host_text.rs::wrapped_right_to_left_rows_stand_in_reading_order,
+test:crates/gui/farhelm-gui/src/host_text.rs::on_macos_core_text_keeps_a_sentence_flowing_and_its_host_parts_isolated,
 test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::every_value_that_can_wrap_is_isolated_and_read_out
 
 ### R-N9C6S: No other concatenation

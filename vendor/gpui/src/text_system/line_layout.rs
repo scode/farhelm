@@ -1,3 +1,4 @@
+// Modified for Farhelm: wrapped rows of right-to-left text stand in reading order.
 use crate::{FontId, GlyphId, Pixels, PlatformTextSystem, Point, SharedString, Size, point, px};
 use gpui_util::collections::{FxHashMap, FxHashSet};
 use itertools::Itertools;
@@ -469,12 +470,188 @@ impl LineLayout {
 
         boundaries
     }
+
+    /// Whether the glyphs stand from left to right in the order of the text, which is what
+    /// [`Self::compute_wrap_boundaries`] and everything that reads its boundaries expect.
+    fn follows_text(&self) -> bool {
+        self.runs
+            .iter()
+            .flat_map(|run| &run.glyphs)
+            .dedup_by(|previous, glyph| previous.index == glyph.index)
+            .tuple_windows()
+            .all(|(previous, glyph)| {
+                previous.index < glyph.index && previous.position.x <= glyph.position.x
+            })
+    }
+
+    /// This line rebuilt as its wrapped rows, one after another from left to right, with the boundaries
+    /// between them. For text whose glyphs do not follow it ([`Self::follows_text`]), such as Hebrew or
+    /// Arabic. `None` if it fits on one row.
+    ///
+    /// Cutting such a line from the left would put its last words on the first row. Here the rows are picked
+    /// in the order of the text, and right-to-left text reorders only within its row. Glyphs are moved, not
+    /// shaped again: a row shaped alone would have lost the isolate that opened on an earlier one. Within a
+    /// row they keep the order they had on the line, as the Unicode bidirectional algorithm would leave them,
+    /// except that the blanks a row ends with go to its right end.
+    ///
+    /// With `max_lines`, all rows are still built and only the boundaries are limited, so the last visible
+    /// row starts with the words that come next and the rest runs on to its right.
+    fn rows_in_reading_order(
+        &self,
+        text: &str,
+        wrap_width: Pixels,
+        max_lines: Option<usize>,
+        scratch: &mut WrapScratch,
+    ) -> Option<(Self, SmallVec<[WrapBoundary; 1]>)> {
+        /// The glyphs shaped from the same characters, which stay together.
+        struct Cluster {
+            index: usize,
+            x: Pixels,
+            width: Pixels,
+            glyphs: SmallVec<[(FontId, ShapedGlyph); 1]>,
+        }
+
+        // An element sized to its text wraps it at this width, rounded up to a whole pixel. Where the rounding
+        // adds next to nothing, the widths added up again below can come out a little larger than the box, which
+        // would move the last word to a row that nobody made room for.
+        if self.width <= wrap_width {
+            return None;
+        }
+        let font_id = self.runs.first()?.font_id;
+        let mut clusters: Vec<Cluster> = Vec::new();
+        for run in &self.runs {
+            for glyph in &run.glyphs {
+                let shaped = (run.font_id, glyph.clone());
+                match clusters.last_mut() {
+                    Some(cluster) if cluster.index == glyph.index => {
+                        cluster.x = cluster.x.min(glyph.position.x);
+                        cluster.glyphs.push(shaped);
+                    }
+                    _ => clusters.push(Cluster {
+                        index: glyph.index,
+                        x: glyph.position.x,
+                        width: px(0.),
+                        glyphs: SmallVec::from_iter([shaped]),
+                    }),
+                }
+            }
+        }
+
+        // From here on the clusters stand from left to right. On Linux the glyphs of a right-to-left
+        // paragraph are listed from its right edge. Reversing that first keeps clusters without a width on
+        // the correct side of the neighbor whose position they share.
+        if clusters.windows(2).any(|pair| pair[1].x < pair[0].x) {
+            clusters.reverse();
+        }
+        clusters.sort_by_key(|cluster| cluster.x);
+        for ix in 0..clusters.len() {
+            let end = clusters.get(ix + 1).map_or(self.width, |next| next.x);
+            let cluster = &mut clusters[ix];
+            cluster.width = (end - cluster.x).max(px(0.));
+            // A mark can be listed before its base. The leftmost glyph has to come first, because a row is
+            // placed by the position of its first glyph.
+            cluster.glyphs.sort_by_key(|(_, glyph)| glyph.position.x);
+        }
+
+        // Wrap the clusters as if they stood in the order of the text.
+        let mut reading_order: Vec<usize> = (0..clusters.len()).collect();
+        reading_order.sort_by_key(|&ix| clusters[ix].index);
+        let mut width = px(0.);
+        let glyphs = reading_order
+            .iter()
+            .map(|&ix| {
+                let cluster = &clusters[ix];
+                let position = point(width, px(0.));
+                width += cluster.width;
+                ShapedGlyph {
+                    position,
+                    ..cluster.glyphs[0].1.clone()
+                }
+            })
+            .collect();
+        let row_starts = LineLayout {
+            font_size: self.font_size,
+            width,
+            ascent: self.ascent,
+            descent: self.descent,
+            runs: vec![ShapedRun { font_id, glyphs }],
+            len: self.len,
+        }
+        .compute_wrap_boundaries(text, wrap_width, None, scratch);
+        if row_starts.is_empty() {
+            return None;
+        }
+
+        let mut line = LineLayout {
+            font_size: self.font_size,
+            width: px(0.),
+            ascent: self.ascent,
+            descent: self.descent,
+            runs: Vec::new(),
+            len: self.len,
+        };
+        let mut boundaries = SmallVec::new();
+        let mut row_start = 0;
+        let row_ends = row_starts.iter().map(|start| start.glyph_ix);
+        for row_end in row_ends.chain([reading_order.len()]) {
+            let row = &mut reading_order[row_start..row_end];
+            let blanks = row
+                .iter()
+                .rev()
+                .take_while(|&&ix| is_blank_at_row_end(text, clusters[ix].index))
+                .count();
+            // A cluster's place in `clusters` is its place on the line from left to right.
+            let words = row.len() - blanks;
+            row[..words].sort_unstable();
+            for (ix_in_row, &ix) in row.iter().enumerate() {
+                let cluster = &clusters[ix];
+                for (ix_in_cluster, (font_id, glyph)) in cluster.glyphs.iter().enumerate() {
+                    if line.runs.last().is_none_or(|run| run.font_id != *font_id) {
+                        line.runs.push(ShapedRun {
+                            font_id: *font_id,
+                            glyphs: ShapedGlyphs::default(),
+                        });
+                    }
+                    let run_ix = line.runs.len() - 1;
+                    let glyphs = &mut line.runs[run_ix].glyphs;
+                    if row_start > 0 && ix_in_row == 0 && ix_in_cluster == 0 {
+                        boundaries.push(WrapBoundary {
+                            run_ix,
+                            glyph_ix: glyphs.len(),
+                        });
+                    }
+                    glyphs.push(ShapedGlyph {
+                        position: point(
+                            line.width + (glyph.position.x - cluster.x),
+                            glyph.position.y,
+                        ),
+                        ..glyph.clone()
+                    });
+                }
+                line.width += cluster.width;
+            }
+            row_start = row_end;
+        }
+        if let Some(max_lines) = max_lines {
+            boundaries.truncate(max_lines.saturating_sub(1));
+        }
+        Some((line, boundaries))
+    }
+}
+
+/// Whether the character at `index` belongs to the blanks a wrapped row can end with, which do not take
+/// part in the reordering of the text before them (UAX #9, rule L1). That rule counts the isolate controls
+/// among them. In a right-to-left paragraph it puts them at the row's left end. Here they always go to the
+/// right one: rows are drawn from their left edge, and blanks there would indent the text.
+fn is_blank_at_row_end(text: &str, index: usize) -> bool {
+    text[index..].starts_with(|c: char| c.is_whitespace() || matches!(c, '\u{2066}'..='\u{2069}'))
 }
 
 /// A line of text that has been wrapped to fit a given width
 #[derive(Default, Debug)]
 pub struct WrappedLineLayout {
-    /// The line layout, pre-wrapping.
+    /// The line layout, pre-wrapping. Text that wraps and does not run from left to right is put together
+    /// again first, so that its rows follow one another. Its glyphs then depend on the width it wraps at.
     pub unwrapped_layout: Arc<LineLayout>,
 
     /// The boundaries at which the line was wrapped
@@ -535,7 +712,7 @@ impl WrappedLineLayout {
         self.unwrapped_layout.font_size
     }
 
-    /// The runs in this layout, sans wrapping
+    /// The runs in this layout, sans wrapping (see [`Self::unwrapped_layout`] for right-to-left text)
     pub fn runs(&self) -> &[ShapedRun] {
         &self.unwrapped_layout.runs
     }
@@ -835,17 +1012,28 @@ impl LineLayoutCache {
         } else {
             drop(state);
             let text = SharedString::from(text);
-            let unwrapped_layout = self.layout_line::<&SharedString>(&text, font_size, runs, None);
-            let wrap_boundaries = if let Some(wrap_width) = wrap_width {
-                unwrapped_layout.compute_wrap_boundaries(
+            let mut unwrapped_layout =
+                self.layout_line::<&SharedString>(&text, font_size, runs, None);
+            let mut wrap_boundaries = SmallVec::new();
+            if let Some(wrap_width) = wrap_width {
+                let scratch = &mut self.wrap_scratch.borrow_mut();
+                if unwrapped_layout.follows_text() {
+                    wrap_boundaries = unwrapped_layout.compute_wrap_boundaries(
+                        text.as_ref(),
+                        wrap_width,
+                        max_lines,
+                        scratch,
+                    );
+                } else if let Some((rows, boundaries)) = unwrapped_layout.rows_in_reading_order(
                     text.as_ref(),
                     wrap_width,
                     max_lines,
-                    &mut self.wrap_scratch.borrow_mut(),
-                )
-            } else {
-                SmallVec::new()
-            };
+                    scratch,
+                ) {
+                    unwrapped_layout = Arc::new(rows);
+                    wrap_boundaries = boundaries;
+                }
+            }
             let layout = Arc::new(WrappedLineLayout {
                 unwrapped_layout,
                 wrap_boundaries,

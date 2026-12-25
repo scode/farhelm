@@ -705,10 +705,10 @@ fn a_refused_answer_shows_its_reason_as_an_alert(cx: &mut TestAppContext) {
     );
 }
 
-/// Why this matters: on Linux, a long Hebrew or Arabic value drawn as bare text ran outside its box, so a card asked the
-/// user to allow text it didn't show (R-V21EK). A sentence of its own keeps each value inside, and it also gives the
-/// value a name, without which a screen reader got nothing of what these parts say (R-R6TZG). Real glyph positions are
-/// checked beside the shaper, in [`crate::host_text`]'s tests.
+/// Why this matters: a flag or a command that starts with a Hebrew or Arabic letter would run from right to left as bare
+/// text, and the user would read its parts in another order than they run in (R-V21EK). A sentence of its own keeps it
+/// left to right, and it also gives the value a name, without which a screen reader got nothing of what these parts say
+/// (R-R6TZG). Real glyph positions are checked beside the shaper, in [`crate::host_text`]'s tests.
 ///
 /// Specified, on a launch with Hebrew and a hidden character in each: the title, the permission flags, every line of the
 /// message's box and the refusal's reason are each painted escaped inside an isolate and exposed as one label with the

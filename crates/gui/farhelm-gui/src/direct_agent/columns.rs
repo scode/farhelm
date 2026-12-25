@@ -1166,8 +1166,8 @@ pub(super) mod tests {
     /// Widths are chosen by counting lines without laying anything out, so a count that is off picks widths that make a
     /// table taller. Specified, with the real shaper and the terminal's font: at every width from 4 to 60, and at some
     /// well over 100, the count is the number of lines GPUI wraps the same cell to. The values cover words, separators,
-    /// lists, a blank that lands on the end of a line, words longer than a line, marks that combine, wide characters
-    /// and escapes.
+    /// lists, a blank that lands on the end of a line, words longer than a line, marks that combine, wide characters,
+    /// escapes and right-to-left text.
     #[test]
     fn lines_are_counted_as_they_are_drawn() {
         let mut shaping = Shaping::new();
@@ -1187,6 +1187,8 @@ pub(super) mod tests {
             "表の幅を行に合わせて決める and more",
             "done \u{1f600}\u{1f600} \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} ok",
             "tab\there\u{1b}[31m and there",
+            "מחק את src/old.rs ולא את docs/old.md, ועדכן את README.md לפני סיום העבודה",
+            "يرجى تحديث جميع الملفات في المجلد ثم حذف النسخ القديمة",
             "",
             &long,
             &long_word,
