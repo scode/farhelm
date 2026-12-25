@@ -37,9 +37,9 @@ with either ACP category or `--category all`. Both cases run the installed `agy 
 agent host in temporary workspaces. They use your existing login. A missing executable or a recognized login or usage
 refusal before the first successful turn gives COULD NOT RUN. After a successful turn, a refusal fails the case.
 
-- `acp_base` spends two turns. It checks protocol version 1, the new conversation's ID, modes and configuration options,
-  then asks the agent to remember a random label. Restart must resume or load that same conversation and the agent must
-  recall the label in a new reply.
+- `acp_base` spends two turns. It checks protocol version 1, the new conversation's ID and its mode option, then asks
+  the agent to remember a random label. Restart must resume or load that same conversation and the agent must recall the
+  label in a new reply.
 - `acp_mid_turn_prompt` runs two YOLO sessions with two prompts each. In each, the agent starts a background command
   that waits for the test. The first prompt must stay open for 15 seconds with the command running. After the second
   prompt, the agent itself must answer the first with `end_turn` while the command keeps running. Farhelm can show a

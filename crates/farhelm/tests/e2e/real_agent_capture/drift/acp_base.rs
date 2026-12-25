@@ -50,7 +50,8 @@ struct Reply {
     ok: bool,
     version: Option<u64>,
     session: Option<String>,
-    menus: bool,
+    /// Whether the reply offers permission modes the way Farhelm reads them ([`offers_modes`]).
+    modes: bool,
     stop: Option<String>,
 }
 
@@ -116,12 +117,7 @@ impl Wire {
                     ok: result.is_object() && msg.get("error").is_none(),
                     version: result["protocolVersion"].as_u64(),
                     session: result["sessionId"].as_str().map(str::to_owned),
-                    menus: result["modes"]["availableModes"]
-                        .as_array()
-                        .is_some_and(|a| !a.is_empty())
-                        && result["configOptions"]
-                            .as_array()
-                            .is_some_and(|a| !a.is_empty()),
+                    modes: offers_modes(result),
                     stop: result["stopReason"].as_str().map(str::to_owned),
                 });
             }
@@ -167,8 +163,8 @@ impl Wire {
         let new =
             reply("session/new").ok_or_else(|| anyhow::anyhow!("missing session/new result"))?;
         anyhow::ensure!(
-            new.menus,
-            "session/new lacks available modes or config options"
+            new.modes,
+            "session/new lacks a configOptions entry `mode` with options"
         );
         new.session
             .clone()
@@ -270,6 +266,28 @@ impl Wire {
     }
 }
 
+/// Whether a `session/new` result carries the one place Farhelm takes Antigravity's permission modes from: a
+/// `configOptions` entry with ID `mode` and at least one choice, listed directly or inside a group (R-3CZP5). The
+/// deprecated `modes` field is ignored, as Farhelm ignores it, so it neither helps nor is missed.
+fn offers_modes(result: &Value) -> bool {
+    fn any_choice(options: &Value) -> bool {
+        options.as_array().is_some_and(|options| {
+            options.iter().any(|option| match option.get("options") {
+                Some(group) => any_choice(group),
+                None => option["value"]
+                    .as_str()
+                    .is_some_and(|value| !value.is_empty()),
+            })
+        })
+    }
+    result["configOptions"].as_array().is_some_and(|entries| {
+        entries
+            .iter()
+            .find(|entry| entry["id"] == "mode")
+            .is_some_and(|entry| any_choice(&entry["options"]))
+    })
+}
+
 /// Each case uses one test supervisor. Its tap sees one conversation at a time.
 pub(super) async fn with_acp(
     harness: LaunchHarness,
@@ -333,41 +351,50 @@ fn phase(viewer: &DirectViewer) -> Option<Phase> {
 
 /// A load can invalidate an early viewer before replay. Reconnect to the replacement stream within the
 /// same startup deadline. Each connection has its own event history so earlier replies cannot satisfy recall.
+///
+/// Every step waits for what is left of that one deadline, rather than an outer timeout cutting them all off: only the
+/// step that ran out can name itself, and only a wait that ends inside this function still has the viewer to look for
+/// a login or usage refusal in. A later pass has less than the whole limit, so each error also gives the total.
 pub(super) async fn attach(
     env: &DriftEnv<'_>,
     id: &str,
     turned: bool,
 ) -> Result<DirectViewer, DriftError> {
-    tokio::time::timeout(START_LIMIT, async {
-        loop {
-            let mut viewer = DirectViewer::try_connect(env.sup, LOOKUP_LIMIT)
-                .await
-                .map_err(anyhow::Error::msg)?;
-            if let Err(error) = viewer.try_attach_once_served(id, 1, START_LIMIT).await {
-                if viewer.detached.contains_key(&1) {
-                    pace().await;
-                    continue;
-                }
-                return Err(anyhow::Error::msg(error).into());
-            }
-            viewer
-                .try_until("ACP startup", START_LIMIT, |v| {
-                    phase(v) != Some(Phase::Starting) || v.detached.contains_key(&1)
-                })
-                .await
-                .map_err(|e| failure(&viewer, turned, &e))?;
+    let deadline = tokio::time::Instant::now() + START_LIMIT;
+    let left = || deadline.saturating_duration_since(tokio::time::Instant::now());
+    let in_all = |error: String| format!("{error} (all startup steps share {START_LIMIT:?})");
+    loop {
+        if left().is_zero() {
+            return Err(anyhow::anyhow!(
+                "the ACP attachment kept being replaced for {START_LIMIT:?} without becoming ready"
+            )
+            .into());
+        }
+        let mut viewer = DirectViewer::try_connect(env.sup, LOOKUP_LIMIT.min(left()))
+            .await
+            .map_err(|error| anyhow::Error::msg(in_all(error)))?;
+        if let Err(error) = viewer.try_attach_once_served(id, 1, left()).await {
             if viewer.detached.contains_key(&1) {
                 pace().await;
                 continue;
             }
-            if phase(&viewer) != Some(Phase::Ready) {
-                return Err(failure(&viewer, turned, "ACP setup failed"));
-            }
-            return Ok(viewer);
+            return Err(failure(&viewer, turned, &in_all(error)));
         }
-    })
-    .await
-    .map_err(|_| anyhow::anyhow!("ACP startup timed out before a ready attachment"))?
+        viewer
+            .try_until("ACP startup", left(), |v| {
+                phase(v) != Some(Phase::Starting) || v.detached.contains_key(&1)
+            })
+            .await
+            .map_err(|e| failure(&viewer, turned, &in_all(e)))?;
+        if viewer.detached.contains_key(&1) {
+            pace().await;
+            continue;
+        }
+        if phase(&viewer) != Some(Phase::Ready) {
+            return Err(failure(&viewer, turned, "ACP setup failed"));
+        }
+        return Ok(viewer);
+    }
 }
 
 /// Send through the attached viewer so the supervisor owns checkpointing and delivery.
@@ -487,6 +514,52 @@ fn only_a_matching_reply_can_finish_a_prompt() {
     wire.record(FromAgent, br#"{"id":1,"result":{"stopReason":"end_turn"}}"#);
     assert!(wire.completed("different").is_err());
     wire.completed("s").unwrap();
+}
+
+/// The live check must ask for exactly the menu Farhelm reads. Asking for more fails an agent that dropped the
+/// deprecated field, and asking for less passes one whose modes Farhelm cannot offer. Specified: a new conversation is
+/// accepted with a `mode` option holding a choice, directly or in a group, and refused with only the deprecated
+/// `modes`, only other options, no choice, a choice without a value, or only an empty group.
+#[farhelm_testtrace::test]
+fn a_new_conversation_must_offer_the_mode_option_farhelm_reads() {
+    use DirectWireDirection::{FromAgent, ToAgent};
+    let opened = |menus: Value| {
+        let mut result = serde_json::json!({"sessionId": "d3c1f0a2-5b7e-4c43-9d57-0a6f3b1c2e44"});
+        result
+            .as_object_mut()
+            .unwrap()
+            .extend(menus.as_object().unwrap().clone());
+        let mut wire = Wire::default();
+        wire.record(ToAgent, br#"{"id":0,"method":"initialize"}"#);
+        wire.record(FromAgent, br#"{"id":0,"result":{"protocolVersion":1}}"#);
+        wire.record(ToAgent, br#"{"id":1,"method":"session/new"}"#);
+        let reply = serde_json::json!({"id": 1, "result": result});
+        wire.record(FromAgent, reply.to_string().as_bytes());
+        wire.opened(LaunchHarness::AntigravityAcp, None)
+    };
+    let choice = serde_json::json!({"value": "auto", "name": "Auto"});
+    // Another option with a usable choice comes first, so neither its position nor its choices may stand in.
+    let mode = |options: Value| {
+        serde_json::json!({"configOptions": [
+            {"id": "model", "options": [choice]},
+            {"id": "mode", "options": options},
+        ]})
+    };
+    opened(mode(serde_json::json!([choice]))).unwrap();
+    opened(mode(
+        serde_json::json!([{"group": "g", "options": [choice]}]),
+    ))
+    .unwrap();
+    for refused in [
+        serde_json::json!({"modes": {"availableModes": [{"id": "auto", "name": "Auto"}]}}),
+        serde_json::json!({"configOptions": [{"id": "model", "options": [choice]}]}),
+        mode(serde_json::json!([])),
+        mode(serde_json::json!([{"value": "", "name": "Auto"}])),
+        mode(serde_json::json!([{"group": "g", "options": []}])),
+    ] {
+        let error = opened(refused.clone()).expect_err("no usable mode option");
+        assert!(error.to_string().contains("`mode`"), "{refused}: {error}");
+    }
 }
 
 /// Looking only at the final set of replies would also accept sequential prompts, or a cancel that arrived
