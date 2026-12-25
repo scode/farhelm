@@ -306,11 +306,11 @@ fn discovery_failure_keeps_discoveries_and_reconciles_cleanup(cx: &mut TestAppCo
 
 /// A key cleared must take the list with it: its rows belong to the key that was saved, and without a key the list is
 /// not read again, so rows left on screen would never be corrected (the old "sandbox discovery ignores replies
-/// superseded by key replacement or clear"). The UI channel answers in order, so a read sent before the Clear is
-/// answered before it, but a read sent while the Clear is out (a Tensorlake host arriving) is answered after it, with no
-/// key to list with. Specified: with a key saved and the list's read answered with a row, Clear in the section's form
-/// sent, and a Tensorlake host pushed while it is out (which reads the list once more), the Clear's answer hides the
-/// list, the later read's refusal draws neither the list nor its error, and nothing more is sent.
+/// superseded by key replacement or clear"). A read runs beside the Clear, so one sent while the Clear is out (a
+/// Tensorlake host arriving) can be answered after it, with no key to list with. Specified: with a key saved and the
+/// list's read answered with a row, Clear in the section's form sent, and a Tensorlake host pushed while it is out
+/// (which reads the list once more), the Clear's answer hides the list, the later read's refusal draws neither the list
+/// nor its error, and nothing more is sent.
 #[gpui::test]
 fn a_clear_hides_the_list_and_its_rows(cx: &mut TestAppContext) {
     use crate::hosts::tests::{connected, host};
@@ -398,6 +398,42 @@ fn only_a_tensorlake_host_coming_or_going_reads_the_list_again(cx: &mut TestAppC
     assert!(status(cx).is_some_and(|status| status.starts_with("None found")));
     push_hosts(&mut helm, &[ssh], cx);
     assert_eq!(sent(&mut helm), [], "the same fleet again reads nothing");
+}
+
+/// Two reads can be out at once and answer in either order, and only the newer one knows what happened last. Specified:
+/// with a Refresh's read out, a Tensorlake host arriving reads again. The newer read answers with sandbox `sb-1`; the
+/// older one, answering afterwards with `sb-2` and with `sb-1` in cleanup, changes nothing.
+#[gpui::test]
+fn an_older_sandbox_list_never_replaces_a_newer_one(cx: &mut TestAppContext) {
+    use crate::hosts::tests::{connected, host};
+    let (mut helm, cx, _gear) = open_rail_with_hosts(cx, &[]);
+    let read = show_with_key(&mut helm, cx);
+    helm.reply(read.id, 200, Some(leftover_list(&[], &[])));
+    settle(cx);
+    click_in_view(cx, "tensorlake-sandboxes-refresh");
+    let older = one_list_read(&mut helm);
+    push_hosts(&mut helm, &[host(20, "tensorlake", connected())], cx);
+    let newer = one_list_read(&mut helm);
+
+    let (kept, stale) = ("farhelm-host-k7q2-kept", "farhelm-host-k7q2-stale");
+    helm.reply(
+        newer.id,
+        200,
+        Some(leftover_list(&[sandbox("sb-1", kept)], &[])),
+    );
+    settle(cx);
+    assert!(painted(cx).contains(kept));
+    let mut cleanup = sandbox("sb-1", kept);
+    cleanup["cleanup"] = json!({ "phase": "running" });
+    helm.reply(
+        older.id,
+        200,
+        Some(leftover_list(&[sandbox("sb-2", stale)], &[cleanup])),
+    );
+    settle(cx);
+    let shown = painted(cx);
+    assert!(shown.contains(kept) && !shown.contains(stale), "{shown}");
+    assert!(drawn(cx, "tensorlake-sandbox-sb-1-delete"));
 }
 
 /// A fleet update can order a new read before the old read replies. If cleanup starts and finishes between those
@@ -827,14 +863,13 @@ fn a_key_replaced_in_credentials_retires_the_question_and_the_old_rows(cx: &mut 
 /// key had out.
 ///
 /// Why: as for Credentials, nothing the old key listed may be deleted once the key is replaced, and before the fix the
-/// question stayed open. A read sent while the save is out (a Tensorlake host arriving) is ordered after the save, so
-/// the helm runs it with the new key; its answer is still dropped, because the read the save's answer starts is newer
-/// and only the newest round is shown. The fake answers that dropped read with the old row so that showing it would be
-/// visible. Specified: with a row listed and its
-/// Delete question open, a new key saved in the section's form, and a Tensorlake host pushed while the save is out
-/// (which reads the list once), the save's done answer closes the question, drops the row and reads the list once
-/// more; the earlier read's answer, with a row, shows nothing and leaves the list checking; the new read's empty answer
-/// says "None found".
+/// question stayed open. A read sent while the save is out (a Tensorlake host arriving) runs beside the save, so the
+/// helm may answer it with either key; its answer is dropped, because the read the save's answer starts is newer and
+/// only the newest round is shown (R-KB023). The fake answers that dropped read with the old row so that showing it
+/// would be visible. Specified: with a row listed and its Delete question open, a new key saved in the section's form,
+/// and a Tensorlake host pushed while the save is out (which reads the list once), the save's done answer closes the
+/// question, drops the row and reads the list once more; the earlier read's answer, with a row, shows nothing and
+/// leaves the list checking; the new read's empty answer says "None found".
 #[gpui::test]
 fn a_key_replaced_in_tensorlake_retires_the_question_and_ignores_the_old_read(
     cx: &mut TestAppContext,
@@ -917,18 +952,18 @@ fn an_unreadable_key_save_answer_retires_the_question_and_reads_again(cx: &mut T
     assert!(status(cx).is_some_and(|status| status.starts_with("None found")));
 }
 
-/// A Delete still out when the key is replaced must not touch the new key's list when it answers.
+/// A Delete still out when the key is replaced changes nothing in the new key's list when it answers, and only has it
+/// read once more (R-B0TBS).
 ///
 /// Why: the Delete was asked about a row the old key listed, which the key change dropped from the list, so its refusal
-/// would describe a row no longer shown. The UI channel runs ordered commands one after another, so a Delete confirmed
-/// while a key save is out runs after the save, and the read the save's answer starts is ordered after the Delete,
-/// which means that read already shows what the Delete did; another read for the Delete would only repeat it. Before
-/// the fix the refusal's words showed under the new key's list and the list was read once more. Specified: with a
-/// row's Delete question open, a new key saved and the Delete confirmed while the save is out, the save's done answer
-/// reads the list once; the Delete's refusal then shows no words and reads nothing; once the new read answers empty,
-/// the list says "None found" and Refresh takes presses again.
+/// would describe a row no longer shown. The Delete and the read that the key change starts run beside each other, so
+/// that read may have listed the sandbox before the Delete finished, and only a later one shows what the Delete did.
+/// Specified: with a row's Delete question open, a new key saved and the Delete confirmed while the save is out, the
+/// save's done answer reads the list once; the Delete's refusal then shows no words and reads it once more; the first
+/// read's row is not shown, and once the second answers empty, the list says "None found" and Refresh takes presses
+/// again.
 #[gpui::test]
-fn a_delete_answered_after_the_key_changed_leaves_the_new_list_alone(cx: &mut TestAppContext) {
+fn a_delete_answered_after_the_key_changed_only_rereads_the_new_list(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
     asking_to_delete(&mut helm, cx);
     let save = save_key(
@@ -956,8 +991,17 @@ fn a_delete_answered_after_the_key_changed_leaves_the_new_list_alone(cx: &mut Te
     );
     settle(cx);
     assert!(!drawn(cx, "tensorlake-sandboxes-delete-error"));
-    assert_eq!(sent(&mut helm), [], "the old key's Delete reads nothing");
-    helm.reply(read.id, 200, Some(leftover_list(&[], &[])));
+    let again = one_list_read(&mut helm);
+    let early = "farhelm-host-k7q2-listed-early";
+    helm.reply(
+        read.id,
+        200,
+        Some(leftover_list(&[sandbox("sb-1", early)], &[])),
+    );
+    settle(cx);
+    assert!(!painted(cx).contains(early));
+    assert_eq!(status(cx).as_deref(), Some("Checking…"));
+    helm.reply(again.id, 200, Some(leftover_list(&[], &[])));
     settle(cx);
     assert!(status(cx).is_some_and(|status| status.starts_with("None found")));
     assert_eq!(busy_state(cx, "tensorlake-sandboxes-refresh"), READY);

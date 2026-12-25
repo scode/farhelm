@@ -509,10 +509,6 @@ consequences.
   the recorded identity when no supervisor answers (`provisioning/service.rs:2091`, `3522`), so it can install Farhelm
   on another machine now behind the destination before failing with the identity message.
 
-- [`slow-host-check-stalls-other-actions.md`](slow-host-check-stalls-other-actions.md) — Host checks and the Settings
-  container and Tensorlake requests use the ordered lane (`operations.rs:262`), so one slow host stalls launch, restart,
-  rename, tabs and saves everywhere for up to 20 s each, adding up in Update all (`R-AHFM9`).
-
 - [`launch-lost-host-answer-says-not-launched.md`](launch-lost-host-answer-says-not-launched.md) — Restart with says
   'Restart error.' or that the session didn't start (`launcher/launch.rs`) when the host link drops after the restart
   was sent, though the host may have restarted the agent (`R-Q8HQG`, `R-9972H`).

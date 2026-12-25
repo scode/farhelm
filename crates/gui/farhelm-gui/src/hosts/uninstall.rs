@@ -189,31 +189,39 @@ pub(super) fn start(host: i64, mark: Mark, window: &mut Window, cx: &mut App) {
     let key = OpKey::host(&HostView::key(host));
     let planned = key.clone();
     let handle = window.window_handle();
-    let started = setup_sign_in::plan(key, command, mark, handle, cx, move |result, mark, cx| {
-        let settled = match result {
-            Ok(settled) => settled,
-            Err(reason) => {
-                note(&planned, reason, cx);
-                return;
-            }
-        };
-        match &settled.outcome {
-            // The host as listed when the plan arrives, which is what the confirmation freezes: up to the helm's
-            // host-wait bound can have passed since the press.
-            Outcome::Done(body) => {
-                let view = listed(host, cx).unwrap_or(view);
-                offer(view, &planned, body.clone(), mark, handle, cx)
-            }
-            Outcome::Refused(refusal) => {
-                let view = listed(host, cx).unwrap_or(view);
-                if refused(&view, refusal, mark, handle, cx) {
-                    forget(&planned, cx);
+    let started = setup_sign_in::plan(
+        key,
+        command,
+        mark,
+        handle,
+        cx,
+        None,
+        move |result, mark, cx| {
+            let settled = match result {
+                Ok(settled) => settled,
+                Err(reason) => {
+                    note(&planned, reason, cx);
+                    return;
                 }
+            };
+            match &settled.outcome {
+                // The host as listed when the plan arrives, which is what the confirmation freezes: up to the helm's
+                // host-wait bound can have passed since the press.
+                Outcome::Done(body) => {
+                    let view = listed(host, cx).unwrap_or(view);
+                    offer(view, &planned, body.clone(), mark, handle, cx)
+                }
+                Outcome::Refused(refusal) => {
+                    let view = listed(host, cx).unwrap_or(view);
+                    if refused(&view, refusal, mark, handle, cx) {
+                        forget(&planned, cx);
+                    }
+                }
+                // The pending reply has already been handled by the sign-in continuation.
+                Outcome::Accepted(_) => {}
             }
-            // The pending reply has already been handled by the sign-in continuation.
-            Outcome::Accepted(_) => {}
-        }
-    });
+        },
+    );
     match started {
         // A line about an earlier press not started belongs to that press; one has started since.
         Ok(()) => super::setup::forget_not_started(cx),

@@ -30,9 +30,9 @@ is pending, show a line such as "Checking Restart setup", or let the user launch
 Suggested bucket: other. It concerns two agents, needs a slow host request at the same moment and ends by itself.
 Confidence: confirmed from source; the wait was not observed.
 
-Possible cover: the queued item `slow-host-check-stalls-other-actions.md` and the plan `host-commands-do-not-wait` move
-host probes and some Settings requests out of the ordered queue. Neither moves this read, the folder check, Restart or
-Replace, and neither gives the button a reason. R-FECK4 specifies the ordering and R-XCQ5R says when the question is
+Possible cover: the plan `host-commands-do-not-wait`, which fixed `slow-host-check-stalls-other-actions.md`, moved host
+probes and some Settings requests out of the ordered queue. It did not move this read, the folder check, Restart or
+Replace, and it does not give the button a reason. R-FECK4 specifies the ordering and R-XCQ5R says when the question is
 offered; neither accepts a button that is dead without explanation.
 
 Found by the whole-product user-experience review of the commit above, by reading source and rules; nothing was run.

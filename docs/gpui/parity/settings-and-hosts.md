@@ -489,10 +489,10 @@ or, for the list, `crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.
   helm. No app scene shows it: the list shows only with a saved key, which would make the batch's app call the real
   Tensorlake API, and the migration's orchestrator decided on 2026-11-15 that debug builds get no Tensorlake stand-in,
   so the in-app drive stops at the section with no key saved.
-- "sandbox discovery ignores replies superseded by key replacement or clear": the UI channel answers in order, so a read
-  sent before a key change is answered before it, and only the newest read's answer is shown:
-  `a_clear_hides_the_list_and_its_rows`, `a_saved_key_reads_the_list_which_says_when_it_found_none` (a replaced key
-  reads again) and `only_a_tensorlake_host_coming_or_going_reads_the_list_again` (an older read's answer dropped).
+- "sandbox discovery ignores replies superseded by key replacement or clear": these reads may be answered in any order,
+  so each is numbered and only the newest read's answer is shown: `a_clear_hides_the_list_and_its_rows`,
+  `a_saved_key_reads_the_list_which_says_when_it_found_none` (a replaced key reads again) and
+  `only_a_tensorlake_host_coming_or_going_reads_the_list_again` (an older read's answer dropped).
 - `tensorlake-tunnels.spec.ts`, "tunnel failures make a connected host amber and show each mapping": the row's details
   list the forwards' health and each forward ("Tunnels up", "Tunnels failed; retrying in 4s: <reason>", "127.0.0.1:8080
   → 127.0.0.1:9090"), and a connected host whose forwards failed reads amber in its row and on the rail, whose words add
@@ -1136,7 +1136,7 @@ Replacing tests, in `crates/gui/farhelm-gui/src/settings/containers_tests.rs`:
   `a_refused_check_shows_until_its_hosts_next_result`, `a_refused_checks_line_goes_with_its_host` and
   `a_host_added_or_moved_while_shown_is_checked_once` (following the pushed hosts collection, which stands in for the
   old section's polling and its re-read on fleet notices), `a_refresh_drops_the_older_rounds_check_answers` and
-  `an_older_rounds_leftovers_answering_after_a_refresh_are_dropped` (refresh rounds), and
+  `an_older_container_list_never_replaces_a_newer_one` (answers in the wrong order), and
   `failed_container_reads_show_their_reasons_and_never_none_found` (the old reader's "a failed discovery must stay an
   error").
 - The look: the golden `settings-containers` (`crates/gui/farhelm-gui/src/goldens/settings.rs`).

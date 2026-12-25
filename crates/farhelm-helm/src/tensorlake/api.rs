@@ -485,9 +485,8 @@ pub(super) async fn bounded_until<T>(
 /// listing come out of the bound rather than adding to it.
 ///
 /// Unbounded, a listing may take up to [`MAX_SANDBOX_PAGES`] calls of 30
-/// seconds each, and one stalled call alone outlasts the GUI's watchdog. The
-/// UI channel runs one command at a time, so every later click would wait
-/// behind it too (R-17MA0, R-FECK4). A listing leaves nothing to
+/// seconds each, and one stalled call alone outlasts the GUI's watchdog, which
+/// then resets the window (R-JC44E). A listing leaves nothing to
 /// finish, so it is dropped at the bound, and running out of time is a
 /// `Transport` failure like a call that times out on its own: the callers
 /// (Settings' Test, and the list of sandboxes not on this helm) already show

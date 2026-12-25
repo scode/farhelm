@@ -410,7 +410,7 @@ fn a_close_waits_for_the_switch_and_a_test_on_a_clean_key_form(cx: &mut TestAppC
     let read = show_tensorlake(&mut helm, cx);
     helm.reply(read.id, 200, Some(account(true, true)));
     settle(cx);
-    // A saved key also starts the leftover-sandbox read, answered first on the ordered lane.
+    // A saved key also starts the leftover-sandbox read.
     for read in sent(&mut helm) {
         assert_eq!(read.path, "/api/tensorlake/orphans");
         helm.reply(
@@ -456,6 +456,63 @@ fn show_a_saved_key(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
         !drawn(cx, "settings-unsaved"),
         "the premise: the key form is clean"
     );
+}
+
+/// A Test runs beside the ordered saves and reports on the saved key, so a Save or Clear from the other key form
+/// meanwhile would leave it reporting on a key that is no longer there. Settings has one piece of key work out at a
+/// time over both forms (R-6Z0H7).
+///
+/// Specified: with a key saved and another typed in Credentials' form, Test is pressed in Tensorlake's. While it is
+/// out, Credentials' Save, Clear and Test send nothing. Once it answers, that Save sends the typed key and, after it is
+/// done, Clear sends its request.
+#[gpui::test]
+fn a_test_in_one_key_form_holds_the_other_forms_key_work(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_a_saved_key(&mut helm, cx);
+    click_section(cx, Section::Credentials);
+    let catalog = sent(&mut helm);
+    assert_eq!(catalog.len(), 1, "{catalog:?}");
+    helm.reply(catalog[0].id, 200, Some(json!([])));
+    settle(cx);
+    fill(cx, "tensorlake-key", "fictional-credentials-draft");
+    click_section(cx, Section::Tensorlake);
+    press(cx, "tensorlake-key-test");
+    let test = sent(&mut helm);
+    assert_eq!(test.len(), 1, "{test:?}");
+    assert_eq!(test[0].path, "/api/tensorlake/test");
+
+    click_section(cx, Section::Credentials);
+    let catalog = sent(&mut helm);
+    assert_eq!(catalog.len(), 1, "shown again, read again: {catalog:?}");
+    helm.reply(catalog[0].id, 200, Some(json!([])));
+    settle(cx);
+    // Save is in the dialog's footer, always in view; the form's own buttons scroll with the page.
+    click(cx, super::tests::CREDENTIALS_SAVE);
+    assert_eq!(sent(&mut helm), [], "Save waits for the Test");
+    for control in ["tensorlake-key-clear", "tensorlake-key-test"] {
+        super::tests::into_view(cx, control);
+        click(cx, control);
+        assert_eq!(sent(&mut helm), [], "{control} waits for the Test");
+    }
+
+    helm.reply(test[0].id, 200, Some(json!({ "sandboxes": 0 })));
+    settle(cx);
+    click(cx, super::tests::CREDENTIALS_SAVE);
+    assert_eq!(
+        pass_key_check(&mut helm, cx),
+        "fictional-credentials-draft",
+        "a Save checks the typed key first"
+    );
+    let (save, body) = one_account_save(&mut helm);
+    assert_eq!(body, json!({ "api_key": "fictional-credentials-draft" }));
+    helm.reply(save, 200, Some(account(true, false)));
+    settle(cx);
+    let reads = sent(&mut helm);
+    assert_eq!(reads.len(), 1, "the new key's sandboxes: {reads:?}");
+    super::tests::into_view(cx, "tensorlake-key-clear");
+    click(cx, "tensorlake-key-clear");
+    let (_, body) = one_account_save(&mut helm);
+    assert_eq!(body, json!({ "clear_api_key": true }));
 }
 
 /// Clear empties a key typed into the form, and a close that waited on it must see the field already emptied, or it

@@ -138,6 +138,7 @@ bounded by the fleet-wide concurrency limits in R-WWEPC.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::waiting_for_setup_sign_in_does_not_stall_other_hosts_and_ready_runs_update,
+test:crates/gui/farhelm-gui/src/operations_tests.rs::a_rename_is_answered_while_another_hosts_check_is_held,
 test:crates/farhelm-helm/src/provisioning.rs::automatic_updates_run_one_at_a_time_without_taking_an_interactive_slot,
 review
 

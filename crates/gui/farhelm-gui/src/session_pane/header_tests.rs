@@ -1272,7 +1272,8 @@ fn restart_and_replace_wait_for_a_host_change(cx: &mut TestAppContext) {
         "nothing was sent during the probe"
     );
 
-    // The fake answers in order: the probe first, then whatever else went out behind it.
+    // The probe is unordered, so it can be answered while the rest is still out; the rest is answered in the order
+    // sent.
     fake.reply(probe, 200, Some(json!({})));
     for command in meanwhile {
         fake.reply(command.id, 200, None);
@@ -1300,8 +1301,8 @@ fn restart_and_replace_wait_for_a_host_change(cx: &mut TestAppContext) {
     assert_eq!(answered(&mut fake), [replace("a", DeleteGuard::NoTabs)]);
 }
 
-/// Start Add host's probe with nothing else outstanding, and return its envelope id, to answer it by: the fake answers
-/// in order, so the test must answer the probe before anything sent after it.
+/// Start Add host's probe with nothing else outstanding, and return its envelope id, to answer it by. The probe is
+/// unordered, so the test may answer it at any time.
 fn probe_alone(fake: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
     let path = start_host_change(cx, HostChange::Probe);
     let sent = fake.commands();

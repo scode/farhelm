@@ -1083,29 +1083,6 @@
   already lists. No code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
-## slow-host-check-stalls-other-actions.md
-
-- Outcome: `fix code`
-- Assessment: You check, update or remove a host whose network has gone bad. While Farhelm waits for it, for up to about
-  20 seconds, restarts, renames and new tabs on your other, healthy hosts wait too. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/operations.rs:262-295 sends host probe,
-  update, uninstall and remove on the same ordered lane as restart, tab open and rename.
-  crates/farhelm-helm/src/ui_channel.rs:1034-1046 runs one ordered command at a time. The planning reply is bounded at
-  20 seconds (provisioning/http.rs:396; HOST_REPLY_BOUND, sessions.rs:3961). ssh_sign_in.rs:145 checks only that a local
-  connection exists, not that it works. Updating all hosts sends one per host (hosts/update.rs, start_all), so waits can
-  add up. R-AHFM9 says actions "never wait on any provisioning run or probe". Not verified: How long a dead network
-  keeps passing the local check, and how often this happens. Bucket: `high`. High fits: several seconds of stall across
-  healthy hosts, but nothing lost.
-- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
-  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
-  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
-  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
-  `fix code`.
-- Completion criteria: Send host planning requests outside the shared order, keeping order per host and for the settings
-  they depend on. Alternatives: answer at once and push the plan later, or order by host in the helm. The finding lists
-  four ordering hazards to handle. Narrow the TODO entry in the same change. About 280 lines, tests included.
-- Execution: planned in `plans/queue/host-commands-do-not-wait.md`
-
 ## echoed-prompt-lost-at-supervisor-stop.md
 
 - Outcome: `fix spec+code`

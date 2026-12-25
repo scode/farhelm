@@ -33,7 +33,7 @@ reason = "R-VJ0D4 alone takes well over a third of the file: how each host setti
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "21 rule summaries come to 4.1 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+reason = "21 rule summaries come to 4.2 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Hosts in the GUI: contract

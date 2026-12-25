@@ -161,12 +161,14 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   sandboxes).
 
 - **A slow host still delays ordered desktop actions.** The desktop app keeps live updates flowing during host waits.
-  Session Stop and Delete, environment Suspend, Resume, Stop and suspend, Delete and Retry-delete, and Checkout Trash
-  listing and deletion now run independently of ordered commands. Credential replacement is the next candidate. It waits
-  at most 20 seconds total for delivery across hosts, with up to four deliveries in parallel. The remaining ordered work
-  includes launcher reads and Launch, session Rename, Restart, Replace, tabs and tunnels, and host management and
-  settings, including Delete sandbox or container from the Hosts panel. Review the two-lane channel and the operation
-  boundaries before converting more of them. From plan `slow-host-async-actions`.
+  Session Stop and Delete, environment Suspend, Resume, Stop and suspend, Delete and Retry-delete, Checkout Trash
+  listing and deletion, host checks, Updates and Uninstalls, the sandbox and container lists in Settings with their
+  Deletes, and the Tensorlake key Test now run independently of ordered commands. Credential replacement is the next
+  candidate. It waits at most 20 seconds total for delivery across hosts, with up to four deliveries in parallel. The
+  remaining ordered work is launcher reads and Launch, session Rename, Restart, Replace, tabs and tunnels, the other
+  host management, including Delete sandbox or container from the Hosts panel, the list's sort order and the saves in
+  Settings. Review the two-lane channel and the operation boundaries before converting more of them. From plan
+  `slow-host-async-actions`.
 
 - **Run the desktop app's own supervisor as the same launchd job remote Macs get.** Asked for by the maintainer on
   2026-11-08 while planning remote macOS hosts: once that plan has landed and remote Macs are validated as stable, move

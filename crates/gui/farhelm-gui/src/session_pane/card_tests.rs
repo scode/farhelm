@@ -1680,7 +1680,8 @@ fn the_cards_restart_and_replace_wait_for_a_host_change(cx: &mut TestAppContext)
         "nothing was sent during the probe"
     );
 
-    // The fake answers in order: the probe first, then whatever else went out behind it.
+    // The probe is unordered, so it can be answered while the rest is still out; the rest is answered in the order
+    // sent.
     main.helm.reply(probe, 200, Some(json!({})));
     for command in meanwhile {
         main.helm.reply(command.id, 200, None);

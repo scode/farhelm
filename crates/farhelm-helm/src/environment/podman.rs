@@ -1201,8 +1201,8 @@ impl Unanswered {
 /// Answers within the host reply bound (`crate::sessions::HOST_REPLY_BOUND`),
 /// since each Podman command may wait up to [`COMMAND`] (after up to 30
 /// seconds for the host's Podman check), so one host that does not answer
-/// would otherwise hold the GUI's ordered channel past its watchdog
-/// ([`listing`] has the shape). The listing asks the container hosts
+/// would otherwise keep the request past the GUI's watchdog, which resets the
+/// window ([`listing`] has the shape). The listing asks the container hosts
 /// concurrently ([`Podman::leftovers`]), so the bound limits the slowest host
 /// rather than the sum of all of them, and a large fleet of healthy hosts
 /// still answers. Decided by the migration's orchestrator on 2026-11-15,

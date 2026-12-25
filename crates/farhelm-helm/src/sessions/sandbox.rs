@@ -602,8 +602,8 @@ pub(super) async fn delete_whole_environment(
 /// ## Answering within the host reply bound
 ///
 /// One bound covers the Stop and the Suspend together, counted from the
-/// handler's start: the route is one command with one reply, and the GUI's
-/// ordered channel needs that reply within its watchdog, which a bound per
+/// handler's start: the route is one command with one reply, and the GUI
+/// needs that reply within its watchdog, which a bound per
 /// half (up to 40 seconds) would not keep. Refusals that come first (not an
 /// environment session, an unknown session) and quick outcomes answer as
 /// before. The helm marks its own deadline reply so the client can show that

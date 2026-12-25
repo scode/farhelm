@@ -604,7 +604,6 @@ fn update_all_updates_every_available_remote_host_and_skips_the_rest(cx: &mut Te
     click(cx, "hosts-update-all");
     let (plan, _) = one_command(&mut helm, Method::Post, "/api/hosts/2/update");
 
-    // The fake answers in the order it was asked: the save first.
     helm.reply(save, 200, None);
     helm.reply(plan, 200, Some(plan_reply()));
     settle(cx);
@@ -631,6 +630,163 @@ fn update_all_lets_each_host_keep_its_own_result(cx: &mut TestAppContext) {
     assert_eq!(label(cx, "host-error-2"), None, "shown in the dialog alone");
     let (_, body) = one_command(&mut helm, Method::Post, "/api/hosts/3/update");
     assert_eq!(body, json!({ "probe_id": "u-1" }));
+}
+
+/// The local host and six remote ones on an old build (2 to 7), with no SSH question open.
+fn six_old_hosts() -> Vec<CollectionState> {
+    let mut listed = vec![reference_hosts().remove(0)];
+    for id in 2..=7 {
+        listed.push(aliased(
+            host(id, "ssh", old("0.15.0")),
+            &format!("old-{id}"),
+            &format!("dev@old-{id}"),
+        ));
+    }
+    vec![
+        hosts(&listed),
+        crate::sign_in::tests::questions(&[]),
+        CollectionState {
+            collection: Collection::SshSignInCompletions,
+            meta: meta(&[]),
+            entries: Vec::new(),
+        },
+    ]
+}
+
+/// The commands sent since the last call, as (path, body).
+fn sent_to(helm: &mut FakeHelm) -> Vec<(String, Value)> {
+    helm.commands()
+        .into_iter()
+        .map(|command| (command.path, command.body.unwrap_or_default()))
+        .collect()
+}
+
+/// The helm plans four hosts at a time, and the wait for a free place counts against each request's 20 seconds
+/// (R-WWEPC). With every host asked at once, the last ones could time out without having been checked (R-WG0C4). A
+/// sign-in question or a refusal frees the place as a plan does, so an Update all must go on after any of them, and must
+/// not wait for the question's answer.
+///
+/// Specified: over six old hosts, Update all sends the plan requests of the first four, and the other two already read
+/// as updating. A sign-in question for the third host sends the fifth host's; a plan for the first sends its confirming
+/// request and the sixth host's; a refusal of the second sends nothing more.
+#[gpui::test]
+fn update_all_has_at_most_four_plans_without_a_first_answer(cx: &mut TestAppContext) {
+    let (mut helm, cx) = panel(cx, six_old_hosts());
+    // The panel alone has no owner for sign-in questions, and without one a host's wait for its answer ends at once.
+    let _sign_in = cx.update(crate::sign_in::SignIn::attach);
+    click(cx, "hosts-update-all");
+    let sent = helm.commands();
+    let paths: Vec<&str> = sent.iter().map(|command| command.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [2, 3, 4, 5].map(|id| format!("/api/hosts/{id}/update")),
+        "four plans at most"
+    );
+    for id in ["6", "7"] {
+        assert_eq!(
+            work(&OpKey::host(id), cx),
+            Some(Work::UpdateHost),
+            "host {id} is held"
+        );
+    }
+
+    helm.reply(sent[2].id, 202, Some(json!({ "attempt": "asking-4" })));
+    settle(cx);
+    assert_eq!(
+        sent_to(&mut helm),
+        [("/api/hosts/6/update".into(), Value::Null)]
+    );
+    assert_eq!(
+        work(&OpKey::host("4"), cx),
+        Some(Work::UpdateHost),
+        "waiting for its answer"
+    );
+
+    helm.reply(sent[0].id, 200, Some(plan_reply()));
+    settle(cx);
+    assert_eq!(
+        sent_to(&mut helm),
+        [
+            ("/api/hosts/2/update".into(), json!({ "probe_id": "u-1" })),
+            ("/api/hosts/7/update".into(), Value::Null),
+        ]
+    );
+
+    helm.reply(sent[1].id, 409, Some(json!(NEWER)));
+    settle(cx);
+    assert_eq!(sent_to(&mut helm), [], "every host has been asked");
+}
+
+/// A host can leave the registry while it waits for its turn, and there is then nothing to ask. It must not stop the
+/// hosts behind it either. Specified: with four plans out and hosts 6 and 7 waiting, host 6 removed and a first answer
+/// arriving, host 7 is asked and host 6 is not.
+#[gpui::test]
+fn update_all_skips_a_waiting_host_that_is_gone(cx: &mut TestAppContext) {
+    let snapshot = six_old_hosts();
+    let (mut helm, cx) = panel(cx, snapshot.clone());
+    click(cx, "hosts-update-all");
+    let sent = helm.commands();
+    assert_eq!(sent.len(), 4, "the premise: two hosts wait");
+    let gone = HostView::key(6);
+    let mut order = snapshot[0].meta.clone();
+    order.order.retain(|key| *key != gone);
+    helm.push(CollectionChanges {
+        collection: Collection::Hosts,
+        meta: order,
+        upsert: Vec::new(),
+        remove: vec![gone],
+    });
+    settle(cx);
+    helm.reply(sent[0].id, 409, Some(json!(NEWER)));
+    settle(cx);
+    assert_eq!(
+        sent_to(&mut helm),
+        [("/api/hosts/7/update".into(), Value::Null)]
+    );
+}
+
+/// Always update saves its preference once every host it asked for has a first answer. A waiting host that is skipped
+/// never gets one, so it has to count as answered, or the preference would never be saved, with nothing on screen to say
+/// so. Specified: Always update for hosts 2 to 7 with host 6 removed while it waits sends the preference write once,
+/// after the five others have been answered.
+#[gpui::test]
+fn always_update_saves_although_a_waiting_host_is_gone(cx: &mut TestAppContext) {
+    let snapshot = six_old_hosts();
+    let (mut helm, cx) = panel(cx, snapshot.clone());
+    cx.update(|window, cx| {
+        let mark = crate::focus::Mark::take(cx);
+        crate::hosts::status::always_update(&[2, 3, 4, 5, 6, 7], mark, window, cx);
+    });
+    settle(cx);
+    let mut asked = helm.commands();
+    assert_eq!(asked.len(), 4, "the premise: two hosts wait");
+    let gone = HostView::key(6);
+    let mut meta = snapshot[0].meta.clone();
+    meta.order.retain(|key| *key != gone);
+    helm.push(CollectionChanges {
+        collection: Collection::Hosts,
+        meta,
+        upsert: Vec::new(),
+        remove: vec![gone],
+    });
+    settle(cx);
+    helm.reply(asked.remove(0).id, 409, Some(json!(NEWER)));
+    settle(cx);
+    let last = helm.commands();
+    assert_eq!(last.len(), 1, "the premise: host 7 is asked next: {last:?}");
+    asked.extend(last);
+    for request in asked {
+        assert_eq!(sent_to(&mut helm), [], "a host has no answer yet");
+        helm.reply(request.id, 409, Some(json!(NEWER)));
+        settle(cx);
+    }
+    assert_eq!(
+        sent_to(&mut helm),
+        [(
+            "/api/preferences".into(),
+            json!({ "auto_update_remote_hosts": true })
+        )]
+    );
 }
 
 /// Update all can have several plans refused together, and the old app showed them one dialog at a time, focus moving

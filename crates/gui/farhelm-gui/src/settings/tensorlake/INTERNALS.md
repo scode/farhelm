@@ -16,8 +16,8 @@ Rules for changing the Tensorlake key account context, SSH key generation retry 
 - R-KB023: Each leftover-sandbox list read is a round, and only the newest round's answer is shown.
 - R-PWD01: Clearing or replacing the Tensorlake key from either form ends the round, closes any Delete confirmation and
   empties the list at once (undecodable save answers in detail).
-- R-B0TBS: A Delete still out keeps the leftover-sandbox list busy; its answer never changes or rereads a new key's
-  list.
+- R-B0TBS: A Delete still out keeps the leftover-sandbox list busy; if the key changed meanwhile, its answer changes
+  nothing in the new key's list and only has it read once more while a key is saved.
 - R-9YM7E: An ID in cleanup is removed from the remembered discovery so it cannot reappear after cleanup finishes during
   an outage.
 - R-A80CF: A failed discovery shows its reason above the remembered rows and applies the cleanup snapshot without
@@ -37,6 +37,7 @@ Each editor's secret draft and its outcomes stay local to that editor.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_save_in_either_key_form_shows_in_both_and_each_keeps_its_own_typed_key,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_test_in_one_key_form_holds_the_other_forms_key_work,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::the_other_key_form_waits_for_the_check_and_its_question
 
 ### R-KC8WE: One account read after a refused Create SSH key
@@ -50,7 +51,8 @@ test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_refused_create_r
 ### R-KB023: Only the newest read round is shown
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_superseded_read_can_retire_a_cached_discovery
+test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_superseded_read_can_retire_a_cached_discovery,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::an_older_sandbox_list_never_replaces_a_newer_one
 
 ### R-PWD01: A key change empties the list at once
 
@@ -64,13 +66,16 @@ test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_key_repl
 test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_key_replaced_in_tensorlake_retires_the_question_and_ignores_the_old_read,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::an_unreadable_key_save_answer_retires_the_question_and_reads_again
 
-### R-B0TBS: A Delete from a replaced key leaves the new list alone
+### R-B0TBS: A Delete from a replaced key only rereads the new list
 
-A Delete still out keeps the list busy until it answers, and its answer, refusal or success, neither changes the new
-key's list nor reads it again.
+A Delete still out keeps the list busy until it answers. If the key changed meanwhile, its answer, refusal or success,
+changes nothing in the new key's list and shows no words there. The list is then read once more if a key is saved.
+
+Why: the Delete and the list reads run beside each other, so the read that the key change started may have been answered
+before the Delete finished.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_delete_answered_after_the_key_changed_leaves_the_new_list_alone
+test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_delete_answered_after_the_key_changed_only_rereads_the_new_list
 
 ### R-9YM7E: An ID in cleanup leaves the remembered discovery
 
@@ -102,7 +107,7 @@ The list (`crates/gui/farhelm-gui/src/settings/tensorlake_sandboxes.rs`) is read
 - when the opening's account first says a key is saved;
 - on Refresh;
 - after a key Save in this opening;
-- after every answer to a Delete asked under the current key;
+- after every answer to a Delete, while a key is saved (R-B0TBS);
 - when the pushed hosts list gains or loses a Tensorlake host.
 
 No other fleet change reads it.

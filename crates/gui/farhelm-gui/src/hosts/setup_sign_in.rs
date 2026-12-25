@@ -21,6 +21,10 @@ use crate::{session, ticker};
 
 type Completion = Box<dyn FnOnce(Result<(), HostText>, Mark, &mut App)>;
 
+/// What a caller of [`plan`] runs once its planning request has its first answer of any kind. Boxed because `plan`
+/// calls itself for the replay: a type parameter would name a new type in each call without end.
+pub(super) type FirstAnswer = Box<dyn FnOnce(&mut App)>;
+
 /// The helm grants each question two minutes. Also bound a wait after a missing completion, allowing time for the initial
 /// launch, for SSH to finish after a late answer (R-CGPVE) and for the final socket check. A new question renews this
 /// local inactivity bound. Ending the wait too early would drop the helm's real result.
@@ -219,12 +223,20 @@ impl Waiting {
 /// Run a registered host's planning command normally until it returns a pending sign-in. After the setup
 /// connection answers, send the same command through its ordinary planning path. Consumers handle the normal
 /// refusal and success replies in their own terms, including whether a further confirmation is required.
+///
+/// `first_answer` runs once, when the helm has answered the first request: with a plan, a refusal or a sign-in
+/// question. By then the helm has given back the planning slot the request used (R-WWEPC), so Update all sends its next
+/// host then. The exception is the helm's own timeout reply: the check behind it goes on and keeps its slot, which the
+/// app cannot see. It runs after `settled`, so a confirming request `settled` sends is on the channel before anything
+/// `first_answer` sends. It never runs for the replay after a sign-in, for a command that was not sent (an `Err`), or
+/// after a reset.
 pub(super) fn plan(
     key: OpKey,
     command: Command,
     mark: Mark,
     window: AnyWindowHandle,
     cx: &mut App,
+    first_answer: Option<FirstAnswer>,
     settled: impl FnOnce(Result<&Settled, HostText>, Mark, &mut App) + 'static,
 ) -> Result<(), NotStarted> {
     let operations = session::current_operations(cx).ok_or(NotStarted::Retired)?;
@@ -234,6 +246,9 @@ pub(super) fn plan(
         operations.start(&key, command, cx, move |result, cx| {
             let Some(pending) = pending(&result.outcome) else {
                 settled(Ok(result), mark, cx);
+                if let Some(first_answer) = first_answer {
+                    first_answer(cx);
+                }
                 return;
             };
             let attempt = pending.attempt;
@@ -244,7 +259,7 @@ pub(super) fn plan(
                 mark,
                 move |result, mark, cx| match result {
                     Ok(()) => {
-                        let _ = plan(planned, replay, mark, window, cx, settled);
+                        let _ = plan(planned, replay, mark, window, cx, None, settled);
                     }
                     Err(reason) => settled(Err(reason), mark, cx),
                 },
@@ -254,6 +269,9 @@ pub(super) fn plan(
                 let _ = window.update(cx, |_, window, cx| {
                     crate::sign_in::watch_setup(attempt, waiting, window, cx);
                 });
+            }
+            if let Some(first_answer) = first_answer {
+                first_answer(cx);
             }
         })
     })

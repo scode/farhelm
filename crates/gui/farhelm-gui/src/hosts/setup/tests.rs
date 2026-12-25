@@ -1070,25 +1070,16 @@ fn a_refused_tensorlake_setup_rerun_keeps_the_failed_progress(cx: &mut TestAppCo
 
     click(cx, "host-menu-toggle-2");
     click(cx, "host-menu-rerun");
-    let sent = helm.commands();
-    let [read, probe] = sent.as_slice() else {
-        panic!("expected the press-time account read and the probe: {sent:?}");
-    };
+    let (read, _) = one_command(&mut helm, Method::Get, "/api/tensorlake");
+    helm.reply(read, 500, Some(json!("account unavailable")));
+    settle(cx);
+    let (probe, body) = one_command(&mut helm, Method::Post, "/api/hosts/probe");
     assert_eq!(
-        (read.method, read.path.as_str()),
-        (Method::Get, "/api/tensorlake")
+        body,
+        json!({ "target": { "kind": "tensorlake-host", "host": 2 } })
     );
-    assert_eq!(
-        (probe.method, probe.path.as_str()),
-        (Method::Post, "/api/hosts/probe")
-    );
-    assert_eq!(
-        probe.body.as_ref(),
-        Some(&json!({ "target": { "kind": "tensorlake-host", "host": 2 } }))
-    );
-    helm.reply(read.id, 500, Some(json!("account unavailable")));
     let reason = "this host's Tensorlake sandbox is suspended, so Farhelm cannot reach it; resume the sandbox first, then try again";
-    helm.reply(probe.id, 409, Some(json!(reason)));
+    helm.reply(probe, 409, Some(json!(reason)));
     settle(cx);
 
     assert_eq!(label(cx, "host-error-2").as_deref(), Some(reason));

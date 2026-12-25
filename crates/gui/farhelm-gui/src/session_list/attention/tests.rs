@@ -1251,12 +1251,12 @@ fn update_and_update_all_send_exactly_the_displayed_hosts(cx: &mut TestAppContex
 }
 
 /// Why this matters: Always update both updates the hosts shown and turns the preference on (R-4NQ49: "It requests the
-/// same displayed hosts as Update all, then turns on that preference"), and is offered only while the preference is
-/// off and a row offers Update; the old cases "Always update requests exactly N displayed hosts" and "is absent when
-/// automatic updates are already enabled". Specified: with the preference off, one update row and a problem row,
-/// Always update shows beside no Update all, and its press sends host 3's plan request and the preference write,
-/// nothing for the problem host. With a new update row, it shows again until the stored opt-out is cleared. The row's
-/// Update stays when the default takes effect.
+/// same displayed hosts as Update all, then turns on that preference"), and is offered only while the preference is off
+/// and a row offers Update; the old cases "Always update requests exactly N displayed hosts" and "is absent when
+/// automatic updates are already enabled". Specified: with the preference off, one update row and a problem row, Always
+/// update shows beside no Update all, and its press sends host 3's plan request, nothing for the problem host, and the
+/// preference write once that plan is answered. With a new update row, it shows again until the stored opt-out is
+/// cleared. The row's Update stays when the default takes effect.
 #[gpui::test]
 fn always_update_asks_for_the_displayed_hosts_and_the_preference(cx: &mut TestAppContext) {
     let mut listed = vec![
@@ -1265,9 +1265,16 @@ fn always_update_asks_for_the_displayed_hosts_and_the_preference(cx: &mut TestAp
     ];
     let (mut fake, cx) = open(cx, &listed, &[], &[], false);
     assert!(!drawn(cx, "host-attention-update-all"));
+    sent(&mut fake);
     test_support::click(cx, "host-attention-always-update");
     test_support::settle(cx);
-    assert_eq!(sent(&mut fake), [plan_request(3), auto_on_write()]);
+    let asked = fake.commands();
+    let paths: Vec<&str> = asked.iter().map(|command| command.path.as_str()).collect();
+    assert_eq!(paths, ["/api/hosts/3/update"]);
+    fake.reply(asked[0].id, 409, Some(json!("host busy")));
+    test_support::settle(cx);
+    assert_eq!(sent(&mut fake), [auto_on_write()]);
+    test_support::keys(cx, "escape");
 
     listed.push(remote(8, "another", old_build()));
     push_hosts(&mut fake, &listed, &[], cx);
@@ -1357,19 +1364,22 @@ fn a_failed_always_update_shows_its_line_until_try_again_saves(cx: &mut TestAppC
     let (mut fake, cx) = open(cx, &listed, &[], &[session("a"), session("b")], false);
     test_support::click(cx, "host-attention-always-update");
     test_support::settle(cx);
+    let plan = fake.commands();
+    assert_eq!(plan.len(), 1, "the premise: the save waits for the plan");
+    // Host 3's Update goes on to its confirming request, so its row stays a working one and only the line moves b.
+    fake.reply(plan[0].id, 200, Some(json!({ "probe_id": "u-3" })));
+    test_support::settle(cx);
     let commands = fake.commands();
+    let paths: Vec<&str> = commands.iter().map(|sent| sent.path.as_str()).collect();
     assert_eq!(
-        commands.len(),
-        2,
-        "the premise: a plan request and the write"
+        paths,
+        ["/api/hosts/3/update", "/api/preferences"],
+        "the premise: the confirming request, which stays out, and the write"
     );
-    let write = commands[1].id;
     test_support::click(cx, "session-menu-b");
     assert!(any_open(cx), "the premise: b's menu is open");
 
-    // Host 3's Update goes on to its confirming request, so its row stays a working one and only the line moves b.
-    fake.reply(commands[0].id, 200, Some(json!({ "probe_id": "u-3" })));
-    fake.reply(write, 500, Some(json!("disk full")));
+    fake.reply(commands[1].id, 500, Some(json!("disk full")));
     test_support::settle(cx);
     assert!(
         !any_open(cx),
@@ -1384,12 +1394,7 @@ fn a_failed_always_update_shows_its_line_until_try_again_saves(cx: &mut TestAppC
     test_support::click(cx, "hosts-panel-toggle");
     assert!(drawn(cx, "host-attention-save-error"), "it survives Hosts");
 
-    let confirming = sent(&mut fake);
-    assert_eq!(
-        confirming.len(),
-        1,
-        "the premise: host 3's confirming request, still out"
-    );
+    assert_eq!(sent(&mut fake), [], "nothing is saved again by itself");
     test_support::click(cx, "host-attention-try-again");
     test_support::settle(cx);
     assert_eq!(sent(&mut fake), [auto_on_write()]);

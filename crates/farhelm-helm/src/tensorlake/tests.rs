@@ -1230,12 +1230,12 @@ async fn test_lists_sandboxes_with_the_saved_key() {
 // Answering within the host reply bound
 // ---------------------------------------------------------------------------
 //
-// The GUI's channel runs one command at a time and resets the window when one
-// stays unanswered for 30 seconds, so every Tensorlake settings route that
-// waits on Tensorlake answers within `HOST_REPLY_BOUND` (R-FECK4). These
-// tests park the control-file fake's operations to stand in for a Tensorlake
-// that does not answer, pause the clock, and measure the reply on the clock
-// the bound runs on.
+// The GUI resets the window when a command stays unanswered for 30 seconds
+// (R-JC44E), so every Tensorlake settings route that waits on Tensorlake
+// answers within `HOST_REPLY_BOUND` (R-E34X2). These tests park the
+// control-file fake's operations to stand in for a Tensorlake that does not
+// answer, pause the clock, and measure the reply on the clock the bound runs
+// on.
 
 use crate::sessions::HOST_REPLY_BOUND;
 use farhelm_proto::tensorlake::{OrphanCleanup, OrphanDiscovery, OrphanSandboxList};
@@ -1357,8 +1357,8 @@ async fn plant_orphan(fake: &E2eTensorlake) -> String {
 }
 
 /// Why: Test can list up to 50 pages of sandboxes at 30 seconds a call, and
-/// one stalled call alone outlasts the GUI's watchdog while every later
-/// command waits behind it.
+/// one stalled call alone outlasts the GUI's watchdog, which then resets the
+/// window.
 ///
 /// Spec: with Tensorlake's listing parked, `POST /api/tensorlake/test` answers
 /// once `HOST_REPLY_BOUND` has passed and not much later, with the 502 any

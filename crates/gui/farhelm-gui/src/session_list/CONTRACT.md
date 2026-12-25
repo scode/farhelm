@@ -241,7 +241,8 @@ enforced_by: review
 Beyond R-4NQ49: The header's Always update requests those same displayed rows, then saves automatic remote-host updating
 under the preference row's key as the Settings switch saves it, so a later choice on either surface supersedes it.
 
-enforced_by: test:attention/tests.rs::always_update_asks_for_the_displayed_hosts_and_the_preference
+enforced_by: test:attention/tests.rs::always_update_asks_for_the_displayed_hosts_and_the_preference,
+test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::a_press_of_the_switch_drops_always_updates_waiting_save
 
 ### R-EQYJ5: Environment problems, undelivered credentials and failed tunnels in the attention list
 

@@ -81,8 +81,6 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 use serde_json::json;
-use std::cell::Cell;
-use std::rc::Rc;
 
 use super::add::{self, Reply};
 use super::identity::{display_name, host_mark};
@@ -740,14 +738,17 @@ pub(crate) fn rerun_command(host: &HostView, how: SetupRerun) -> Result<Command,
     ))
 }
 
-/// Run `host`'s failed or unfinished setup again, the host menu's Re-run, with `mark` the [`Mark`] taken in its click handler: probe
-/// the host under its own key as its kind says ([`HostKind::setup_rerun`]), and go on from the plan as the module docs
-/// say. SSH asks if the choice in the pressed frame requires it or the user restores confirmation while the probe is
-/// out. Tensorlake uses its own creation question ("Create Tensorlake sandbox · <name>", with no Back) and requires
-/// an acknowledged skip preference both at the press and when the plan arrives ([`StandaloneUi::read_skip`]). Sends
-/// nothing for a kind with no rerun, an SSH host with no destination, or while work on the host is out. While a session
-/// launch is in flight ([`super::launch_in_flight`]) it sends nothing either, and says so on the Hosts panel's line:
-/// "Re-run <host>: not started, …" ([`not_started`]).
+/// Run `host`'s failed or unfinished setup again, the host menu's Re-run, with `mark` the [`Mark`] taken in its click
+/// handler: probe the host under its own key as its kind says ([`HostKind::setup_rerun`]), and go on from the plan as
+/// the module docs say. SSH asks if the choice in the pressed frame requires it or the user restores confirmation while
+/// the probe is out. Tensorlake uses its own creation question ("Create Tensorlake sandbox · <name>", with no Back) and
+/// requires an acknowledged skip preference both before the probe and when the plan arrives
+/// ([`StandaloneUi::read_skip`]). Its first read goes out alone, with the host held as if the probe were out, and the
+/// probe follows its answer. That read waits for the saves sent before it, and the probe itself waits for nothing, so
+/// this is what makes the probe use a key or setting whose save was still out at the press. Sends nothing for a kind
+/// with no rerun, an SSH host with no destination, or while work on the host is out. While a session launch is in
+/// flight ([`super::launch_in_flight`]) it sends nothing either, and says so on the Hosts panel's line: "Re-run <host>:
+/// not started, …" ([`not_started`]).
 pub(crate) fn rerun(
     host: &HostView,
     asks_before_setup: bool,
@@ -781,95 +782,118 @@ pub(crate) fn rerun(
     let handle = window.window_handle();
     let probed = key.clone();
     let id = host.id;
-    let skips_at_press = Rc::new(Cell::new(false));
-    match how {
-        SetupRerun::Ssh => {}
-        SetupRerun::Environment(ui) => {
-            // Both commands use the ordered lane. Keep the choice at the press even if the user
-            // changes the setting before the probe or the second account read.
-            let skips_at_press = Rc::clone(&skips_at_press);
-            ui.read_skip(cx, move |skips, _| skips_at_press.set(skips));
-        }
-    }
-    let started = setup_sign_in::plan(key, command, mark, handle, cx, move |result, mark, cx| {
-        let settled = match result {
-            Ok(settled) => settled,
-            Err(reason) => {
-                super::status::failed(id, super::status::Action::Setup, cx);
-                note_rerun(&probed, reason, cx);
-                return;
-            }
-        };
-        let target = |creates| Target::Registered {
-            host: id,
-            name: name.clone(),
-            icon,
-            color,
-            creates,
-        };
-        let offer = |probe_id, confirmation, steps, creates| Offer {
-            key: probed.clone(),
-            probe_id,
-            confirmation,
-            steps,
-            target: target(creates),
+    let held = key.clone();
+    // `skips_before` is the first account read's answer, always `false` for SSH, which has none.
+    let probe = move |skips_before: bool, cx: &mut App| {
+        let started = setup_sign_in::plan(
+            key,
+            command,
             mark,
-        };
-        let plan = match how {
-            SetupRerun::Ssh => match add::read_reply(&settled.outcome) {
-                // The pushed hosts and host progress already show what the helm did.
-                Reply::Added { .. } => return,
-                Reply::Show(problem) => Err(problem),
-                Reply::TakeOver { owner, .. } => Err(add::ownership_problem(&owner)),
-                Reply::Setup {
+            handle,
+            cx,
+            None,
+            move |result, mark, cx| {
+                let settled = match result {
+                    Ok(settled) => settled,
+                    Err(reason) => {
+                        super::status::failed(id, super::status::Action::Setup, cx);
+                        note_rerun(&probed, reason, cx);
+                        return;
+                    }
+                };
+                let target = |creates| Target::Registered {
+                    host: id,
+                    name: name.clone(),
+                    icon,
+                    color,
+                    creates,
+                };
+                let offer = |probe_id, confirmation, steps, creates| Offer {
+                    key: probed.clone(),
                     probe_id,
                     confirmation,
                     steps,
-                } => Ok((
-                    offer(probe_id, confirmation, steps, None),
-                    asks_before_setup || asks_first(cx),
-                )),
+                    target: target(creates),
+                    mark,
+                };
+                let plan = match how {
+                    SetupRerun::Ssh => match add::read_reply(&settled.outcome) {
+                        // The pushed hosts and host progress already show what the helm did.
+                        Reply::Added { .. } => return,
+                        Reply::Show(problem) => Err(problem),
+                        Reply::TakeOver { owner, .. } => Err(add::ownership_problem(&owner)),
+                        Reply::Setup {
+                            probe_id,
+                            confirmation,
+                            steps,
+                        } => Ok((
+                            offer(probe_id, confirmation, steps, None),
+                            asks_before_setup || asks_first(cx),
+                        )),
+                    },
+                    SetupRerun::Environment(ui) => match ui.read_plan(&settled.outcome) {
+                        Ok(plan) => {
+                            let creates = Some(plan.creation);
+                            let offer =
+                                offer(plan.probe_id, plan.confirmation, plan.steps, creates);
+                            ui.read_skip(cx, move |skips_now, cx| {
+                                settle_creation_rerun(
+                                    offer,
+                                    skips_before && plan.skip_authorized && skips_now,
+                                    handle,
+                                    cx,
+                                );
+                            });
+                            return;
+                        }
+                        Err(problem) => Err(problem),
+                    },
+                };
+                let problem = match plan {
+                    // A refusal or a manual setup is a failed attempt, which warns the rail while Hosts is closed; a
+                    // plan that arrived after the user moved on is not, since nothing was refused and nothing ran.
+                    Err(problem) => {
+                        super::status::failed(id, super::status::Action::Setup, cx);
+                        problem.text()
+                    }
+                    Ok((offer, false)) => {
+                        submit(offer, handle, cx);
+                        return;
+                    }
+                    Ok((offer, true)) => {
+                        if ask(offer, handle, cx) {
+                            return;
+                        }
+                        HostText::from_host(RERUN_MOVED_ON)
+                    }
+                };
+                note_rerun(&probed, problem, cx);
             },
-            SetupRerun::Environment(ui) => match ui.read_plan(&settled.outcome) {
-                Ok(plan) => {
-                    let creates = Some(plan.creation);
-                    let offer = offer(plan.probe_id, plan.confirmation, plan.steps, creates);
-                    ui.read_skip(cx, move |skips_now, cx| {
-                        settle_creation_rerun(
-                            offer,
-                            skips_at_press.get() && plan.skip_authorized && skips_now,
-                            handle,
-                            cx,
-                        );
-                    });
-                    return;
-                }
-                Err(problem) => Err(problem),
-            },
-        };
-        let problem = match plan {
-            // A refusal or a manual setup is a failed attempt, which warns the rail while Hosts is closed; a plan
-            // that arrived after the user moved on is not, since nothing was refused and nothing ran.
-            Err(problem) => {
-                super::status::failed(id, super::status::Action::Setup, cx);
-                problem.text()
-            }
-            Ok((offer, false)) => {
-                submit(offer, handle, cx);
+        );
+        match started {
+            Ok(()) => show(cx, |lines| lines.not_started = None),
+            Err(not_started) => tracing::debug!(?not_started, "setup rerun probe not sent"),
+        }
+    };
+    match how {
+        SetupRerun::Ssh => probe(false, cx),
+        SetupRerun::Environment(ui) => {
+            let Some(operations) = session::current_operations(cx) else {
+                return;
+            };
+            if let Err(not_held) =
+                operations.update(cx, |operations, cx| operations.hold(&held, Work::Probe, cx))
+            {
+                tracing::debug!(?not_held, "setup rerun not started");
                 return;
             }
-            Ok((offer, true)) => {
-                if ask(offer, handle, cx) {
-                    return;
-                }
-                HostText::from_host(RERUN_MOVED_ON)
-            }
-        };
-        note_rerun(&probed, problem, cx);
-    });
-    match started {
-        Ok(()) => show(cx, |lines| lines.not_started = None),
-        Err(not_started) => tracing::debug!(?not_started, "setup rerun probe not sent"),
+            // A line about a Re-run not started belongs to that press; this one goes ahead.
+            show(cx, |lines| lines.not_started = None);
+            ui.read_skip(cx, move |skips, cx| {
+                operations.update(cx, |operations, cx| operations.release(&held, cx));
+                probe(skips, cx);
+            });
+        }
     }
 }
 

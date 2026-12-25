@@ -1538,8 +1538,8 @@ impl SettingsDialog {
 
     /// The user turned `choice`'s switch to `on`: save it as the preference row's field ([`SettingsDialog::save_choice`]).
     /// A press of "Update remote hosts automatically" is a newer choice than any earlier Always update, so that one's
-    /// failed save stops showing in the attention list ([`crate::hosts::status::auto_update_chosen`]), whether or not
-    /// this press's own save starts.
+    /// failed save stops showing in the attention list and one still waiting for hosts' answers is never sent
+    /// ([`crate::hosts::status::auto_update_chosen`]), whether or not this press's own save starts.
     fn toggle(&mut self, choice: Choice, on: bool, cx: &mut Context<Self>) {
         if choice == Choice::AutoUpdateRemoteHosts {
             crate::hosts::status::auto_update_chosen(cx);

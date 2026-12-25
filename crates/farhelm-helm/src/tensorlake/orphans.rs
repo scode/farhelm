@@ -349,7 +349,7 @@ pub(crate) async fn list(State(state): State<Arc<AppState>>) -> Response {
 /// A deletion makes several Tensorlake calls of up to 20 seconds each, waits
 /// up to 30 seconds for the termination, and deletes the sandbox's snapshots
 /// (except a recipe's base) one call at a time, so it can take minutes, far
-/// longer than the GUI's one-at-a-time channel lets a command wait. Its work
+/// longer than the GUI's watchdog lets a command wait. Its work
 /// runs on a task of its own, which also keeps it going when the caller leaves, and carries on past
 /// a timeout reply. Its outcome shows in the listing: the sandbox stays
 /// "Cleanup in progress" until the work ends, and then is gone or offers a

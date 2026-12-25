@@ -79,8 +79,10 @@ use crate::session::{self, ObservingCurrent};
 use crate::settings::{self, Link, RecipeDeparted, RecipeDeparture, RecipeEditor};
 use crate::theme;
 
-/// Keep the account route, decoder and diagnostic together. The form and
-/// both skip checks on Re-run use the ordered lane.
+/// Keep the account route, decoder and diagnostic together. The form and both skip checks on Re-run use the ordered
+/// lane, so the answer includes every key or setting whose save went out before the read. A probe does not wait for
+/// those saves, which is why both entry points send theirs only after their first read has answered. (Add reads again
+/// once Settings closes over it, and keeps Continue usable meanwhile: Settings doesn't close with a save still out.)
 fn read_tensorlake_account(
     cx: &mut App,
     settle: impl FnOnce(Result<Settings, HostText>, &mut App) + 'static,

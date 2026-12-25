@@ -33,11 +33,12 @@ computer are the first to move. The wait line should start counting when the hos
 Confidence: confirmed from source for the ordering, the bounds and the time a dead host stays connected.
 
 Possible cover: R-17MA0 and R-FECK4 specify the ordering and do not accept the effect. R-AHFM9, R-NJQ00, R-2N1JJ and
-R-CZJE4 say that other hosts never wait for one host's slow work. `slow-host-check-stalls-other-actions.md` and
-`filter-change-waits-for-slow-commands.md` cover the check of a new host and the filters,
-`tunnel-open-holds-command-lane.md` covers opening a tunnel, and the plan `host-commands-do-not-wait` moves the filters
-and host planning. The `TODO.md` entry stands outside the Planned bucket and names launches, renames, restarts and tabs
-as remaining work; it does not name approval answers or sign-in answers. This item is about the rest.
+R-CZJE4 say that other hosts never wait for one host's slow work. The plan `host-commands-do-not-wait` fixed
+`slow-host-check-stalls-other-actions.md`, `filter-change-waits-for-slow-commands.md` and
+`tunnel-open-holds-command-lane.md`: checking, updating and uninstalling a host and the filters no longer wait in the
+ordered lane, and opening a tunneled page waits at most 10 seconds for the browser. The `TODO.md` entry stands outside
+the Planned bucket and names launches, renames, restarts and tabs as remaining work; it does not name approval answers
+or sign-in answers. This item is about the rest.
 
 This came from the whole-product user-experience review at the reviewed commit. It rests on reading the source; nothing
 was built or run.
