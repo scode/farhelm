@@ -2,7 +2,7 @@
 
 One line per plan that has not landed, in queue order, oldest first. `plans/AGENTS.md` describes the states; only `scripts/plans-queue.py` changes them, and planning PRs add new `[pending]` (or, when the maintainer asks, `[held]`) lines, at the end unless the maintainer places them elsewhere. A landed plan moves to `plans/REPORTS.md` until the maintainer has reviewed its report. This file is excluded from dprint so a line is never rewrapped.
 
-- [in-flight 98fc47] `direct-agent-viewport-rendering.md` — Limit Farhelm-interface transcript and table rendering to rows in reach while preserving offscreen accessibility, keyboard access, selection, copying, and scroll position. (after `direct-agent-adaptive-table-widths.md`, `direct-agent-compact-prompt.md`)
+- [complete] `direct-agent-viewport-rendering.md` — Limit Farhelm-interface transcript and table rendering to rows in reach while preserving offscreen accessibility, keyboard access, selection, copying, and scroll position. (after `direct-agent-adaptive-table-widths.md`, `direct-agent-compact-prompt.md`)
 - [held] `direct-agent-codex.md` — Add experimental Codex (Farhelm) using the host's existing sign-in, with steering, explicit Queue, supported decisions, pinned subagents, recovery, atomic `/clear`, and Restart, exposed after launch and recovery checks pass. (after `direct-agent-viewport-rendering.md`)
 - [landing 0279f4] `held-keys-stay-put.md` — Stop the repeats of a held key, and a quick second Enter after Send, from typing into an agent or answering a request.
 - [complete] `questions-need-a-fresh-click.md` — Make a question count only a separate click on words that were on screen, and a settings switch only a click on the value shown.
