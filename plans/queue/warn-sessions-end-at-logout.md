@@ -434,79 +434,136 @@ The next five follow from the settled decision (the button and the warning), all
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim c17acf).
+### 2026-12-25: answer to a blocked question
 
-### In short
+The question, as the executor put it:
 
-The work is finished and open as two draft pull requests, and every other review is done. One required step is left: the
-review of the new wording in the app. It has to run on Gemini 4 Neon through Antigravity, and Antigravity is signed out
-on the machine this plan runs on. The repository's rules allow no other model for it, so the plan can't be delivered
-until someone signs in or you waive the review.
+> Blocked on 2026-12-25 (claim c17acf).
+>
+> ### In short
+>
+> The work is finished and open as two draft pull requests, and every other review is done. One required step is left:
+> the review of the new wording in the app. It has to run on Gemini 4 Neon through Antigravity, and Antigravity is
+> signed out on the machine this plan runs on. The repository's rules allow no other model for it, so the plan can't be
+> delivered until someone signs in or you waive the review.
+>
+> ### What the plan is about
+>
+> Sessions are supposed to keep running when you close the app. On a Linux host that doesn't let an account keep
+> programs running after its last login ends (a setting called lingering), they may stop instead. You decided on
+> 2026-12-24 that host setup should say so and give the administrator's command, and that New session and Settings →
+> Containers should warn about a container host and offer a button that turns the setting on. Both are built.
+>
+> ### The question
+>
+> How should the wording get its review? The options:
+>
+> 1. **Sign in to Antigravity on that machine, and send the plan back** (recommended). Start `agy` there without
+>    arguments and follow the sign-in. Any executor can pick the plan up again, so Antigravity has to be signed in on
+>    whichever machine does; if you run executors on several, check each. That executor runs the review, applies what it
+>    finds and delivers. It is one sign-in, and the wording gets the check you require for everything users read. Later
+>    plans that change text need it too.
+> 2. **Judge the wording yourself, from the list below, and waive the review for this plan.** That is quicker if the
+>    sentences read well to you. The risk is small: a clumsy sentence that a later change can fix. Name any changes you
+>    want in your answer.
+>
+> ### The new wording
+>
+> `dev` stands for the account's name on the host. If that name has unusual characters, the command shows `<account>`
+> instead, for the reader to fill in. The status number varies too.
+>
+> In the setup question for a Linux host:
+>
+> - "The supervisor starts at boot if linger succeeds; if lingering is refused, it starts at login, not at boot, and
+>   sessions may end when this account's last login ends"
+>
+> This question doesn't give the administrator's command, because nothing has been refused yet; the command appears if
+> the host refuses. The plan left it to the wording review to say whether that is clear enough. If you waive the review,
+> that stands unless you ask for the command here too.
+>
+> In a finished setup or Update that could not turn the setting on (the first sentence can also be "Lingering could not
+> be enabled (loginctl exited with status 1)."):
+>
+> - "Lingering was refused. The supervisor starts at login, not at boot, and sessions may end when this account's last
+>   login ends, for example when Farhelm disconnects. To prevent that, an administrator can run: sudo loginctl
+>   enable-linger dev"
+>
+> On a container host, in New session and in Settings → Containers:
+>
+> - The warning: "Sessions here may end when this account's last login ends, for example when Farhelm disconnects."
+> - The button: "Keep sessions running"
+> - The button's hover text: "Turn on lingering for this account, so the host keeps its processes running after logout"
+> - Beside the button: "Applies to everything this account runs on the host."
+> - Under it: "If the host refuses, an administrator can run: sudo loginctl enable-linger dev"
+>
+> When a press of the button fails, one of these new messages (existing connection and container-check errors can appear
+> too):
+>
+> - "Lingering was refused."
+> - "Lingering could not be enabled (loginctl exited with status 1)."
+> - "Lingering could not be enabled."
+> - "The host did not answer within 20 seconds. Lingering may still be turned on. If it is, this warning goes away."
+>
+> ### Where the work stands
+>
+> - #6138: host setup says when sessions may end at logout. Code review and spec review done.
+> - #6155: container hosts warn, with the button. Code review and spec review done, and the spec review of both together
+>   found nothing left to fix.
+>
+> What remains after the wording review is to apply its changes, update the affected tests and screenshots, and deliver
+> the report. A draft of that report is in the plan's record (`plan/warn-sessions-end-at-logout`).
 
-### What the plan is about
+The maintainer's answer:
 
-Sessions are supposed to keep running when you close the app. On a Linux host that doesn't let an account keep programs
-running after its last login ends (a setting called lingering), they may stop instead. You decided on 2026-12-24 that
-host setup should say so and give the administrator's command, and that New session and Settings → Containers should
-warn about a container host and offer a button that turns the setting on. Both are built.
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-### The question
+**The wording review is done, so nobody has to sign in for this plan, and nothing is waived.** The landing monitor's
+machine is signed in to Antigravity. The monitor ran the review there as `.agents/user-facing-text-review.md` requires:
+on `gemini-4-neon` at `high` effort, over the whole stack as pushed (`21275dc6b..60c8638cd`, #6138 and #6155). Its
+findings follow in full. Treat them like the findings of a review you ran yourself: take what is right, keep the
+meaning, and say in the report which ones you took and who ran the review.
 
-How should the wording get its review? The options:
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- Every message must keep saying "may", because nobody has seen sessions end this way.
+- Where a rule, a test, a changelog draft or a reference picture quotes a sentence you change, change it too. The rules'
+  meaning stays as it is.
 
-1. **Sign in to Antigravity on that machine, and send the plan back** (recommended). Start `agy` there without arguments
-   and follow the sign-in. Any executor can pick the plan up again, so Antigravity has to be signed in on whichever
-   machine does; if you run executors on several, check each. That executor runs the review, applies what it finds and
-   delivers. It is one sign-in, and the wording gets the check you require for everything users read. Later plans that
-   change text need it too.
-2. **Judge the wording yourself, from the list below, and waive the review for this plan.** That is quicker if the
-   sentences read well to you. The risk is small: a clumsy sentence that a later change can fix. Name any changes you
-   want in your answer.
+### Findings
 
-### The new wording
+1. The notice when the host doesn't answer after a press of **Keep sessions running**
+   (`crates/farhelm-helm/src/hosts.rs`).
+   - Before: "The host did not answer within {} seconds. Lingering may still be turned on. If it is, this warning goes
+     away."
+   - After: "The host did not answer within {} seconds. It may still turn lingering on. If it does, this warning will
+     disappear."
+   - Why: "may still be turned on" can be read as "might already be on".
+2. The host setup question, and the plan that **Copy plan** copies (`crates/farhelm-helm/src/provisioning/plan.rs`).
+   - Before: "The supervisor starts at boot if linger succeeds; if lingering is refused, it starts at login, not at
+     boot, and sessions may end when this account's last login ends"
+   - After: "The supervisor starts at boot if lingering succeeds. If lingering is refused, the supervisor starts at
+     login instead, and sessions may end when this account's last login closes."
+   - Why: it is a long chained sentence, it mixes "linger" and "lingering", "it" is unclear, and "end" repeats.
+3. The finished setup or Update that could not turn lingering on (`crates/farhelm-helm/src/provisioning/backend.rs`).
+   - Before: "{reason}. The supervisor starts at login, not at boot, and sessions may end when this account's last login
+     ends, for example when Farhelm disconnects. To prevent that, an administrator can run: {}"
+   - After: "{reason}. The supervisor starts at login, not at boot. Sessions may end when this account's last login
+     closes (for example, when Farhelm disconnects). To prevent that, an administrator can run: {}"
+   - Why: one sentence with four commas reads better as two.
+4. The warning on a container host, in New session and in Settings → Containers
+   (`crates/gui/farhelm-gui/src/environment_ui.rs`).
+   - Before: "Sessions here may end when this account's last login ends, for example when Farhelm disconnects."
+   - After: "Sessions on this host may end when this account's last login closes (for example, when Farhelm
+     disconnects)."
+   - Why: "here" is vague in New session, and "on this host" fits both places.
+5. The hover text of **Keep sessions running** (same file).
+   - Before: "Turn on lingering for this account, so the host keeps its processes running after logout"
+   - After: "Turn on lingering for this account so the host keeps its processes running after logout"
+   - Why: with the comma it reads as a result, not a purpose.
 
-`dev` stands for the account's name on the host. If that name has unusual characters, the command shows `<account>`
-instead, for the reader to fill in. The status number varies too.
-
-In the setup question for a Linux host:
-
-- "The supervisor starts at boot if linger succeeds; if lingering is refused, it starts at login, not at boot, and
-  sessions may end when this account's last login ends"
-
-This question doesn't give the administrator's command, because nothing has been refused yet; the command appears if the
-host refuses. The plan left it to the wording review to say whether that is clear enough. If you waive the review, that
-stands unless you ask for the command here too.
-
-In a finished setup or Update that could not turn the setting on (the first sentence can also be "Lingering could not be
-enabled (loginctl exited with status 1)."):
-
-- "Lingering was refused. The supervisor starts at login, not at boot, and sessions may end when this account's last
-  login ends, for example when Farhelm disconnects. To prevent that, an administrator can run: sudo loginctl
-  enable-linger dev"
-
-On a container host, in New session and in Settings → Containers:
-
-- The warning: "Sessions here may end when this account's last login ends, for example when Farhelm disconnects."
-- The button: "Keep sessions running"
-- The button's hover text: "Turn on lingering for this account, so the host keeps its processes running after logout"
-- Beside the button: "Applies to everything this account runs on the host."
-- Under it: "If the host refuses, an administrator can run: sudo loginctl enable-linger dev"
-
-When a press of the button fails, one of these new messages (existing connection and container-check errors can appear
-too):
-
-- "Lingering was refused."
-- "Lingering could not be enabled (loginctl exited with status 1)."
-- "Lingering could not be enabled."
-- "The host did not answer within 20 seconds. Lingering may still be turned on. If it is, this warning goes away."
-
-### Where the work stands
-
-- #6138: host setup says when sessions may end at logout. Code review and spec review done.
-- #6155: container hosts warn, with the button. Code review and spec review done, and the spec review of both together
-  found nothing left to fix.
-
-What remains after the wording review is to apply its changes, update the affected tests and screenshots, and deliver
-the report. A draft of that report is in the plan's record (`plan/warn-sessions-end-at-logout`).
+The review also settled the point the plan left to it: the setup question is clear enough without the administrator's
+command. Nothing has been refused yet at that moment, and a `sudo` command there could look like one that Farhelm is
+about to run. Showing it only once the host refuses is right.
