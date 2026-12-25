@@ -2662,10 +2662,6 @@ consequences.
   `MarkedMoves::advance` (`session_list/groups.rs:582`) treats a row hidden by a filter as if it needed no move, so a
   marked move to a group silently leaves it behind (`R-7VQSH`).
 
-- [`shared-environment-delete-refusal-on-one-row.md`](shared-environment-delete-refusal-on-one-row.md) — `run_batch`
-  (`session_list/bulk.rs:1190`) sends one whole-environment Delete for several marked sessions, so a refusal shows on
-  the first row only while the others silently lose their marks (`R-87FAP`).
-
 - [`required-update-consequence-not-accessible.md`](required-update-consequence-not-accessible.md) — `identity_line`
   (`session_list/attention.rs:1070`) draws 'Sessions stay unreachable until this host is updated.' with no role or name,
   so screen readers never get it (`R-R6TZG`).

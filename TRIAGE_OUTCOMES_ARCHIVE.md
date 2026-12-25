@@ -69737,3 +69737,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `lstyuzmusklr`, bookmark
   `plan/bulk-actions-cover-what-you-see/01-marked-suspend`,
   [#6308](https://github.com/scode/farhelm/pull/6308/changes).
+
+## shared-environment-delete-refusal-on-one-row.md
+
+- Outcome: `fix code`
+- Assessment: You mark several sessions that share a sandbox or container and delete it, and the host refuses. Only one
+  session shows the refusal. The others lose their marks with no explanation, although nothing was deleted. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. session_list/bulk.rs run_batch (about 1160-1200)
+  skips later sessions sharing the same target without a line of their own, and finish_batch clears the marks of all.
+  session_list/environment_delete.rs settle (about 278-335) leaves the refusal on the first session only. The helm can
+  refuse with a busy conflict (crates/farhelm-helm/src/sessions/sandbox.rs, then hosts.rs:1629). R-87FAP: "A host
+  failure stays on that host's marked rows". Paths under crates/gui/farhelm-gui/src/ unless named otherwise. Not
+  verified: I did not trace failures that arrive late in the deletion. Bucket: `other`. `other` is right: nothing is
+  lost, and the sessions stay visible.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Put the refusal on every marked session that shared the target. Alternatively keep their marks,
+  which would need R-Q4DVY to change. About 50 lines, tests included.
+- Execution: Fixed as decided. Change `zwyqyqtrmqzt`, bookmark
+  `plan/bulk-actions-cover-what-you-see/02-shared-delete-refusal`,
+  [#6309](https://github.com/scode/farhelm/pull/6309/changes).
