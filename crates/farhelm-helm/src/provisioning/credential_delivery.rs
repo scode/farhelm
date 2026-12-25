@@ -177,24 +177,25 @@ impl DeliveryTransport {
         }
     }
 
-    /// Whether a changed slot's stamps are durably made unknown before its
+    /// Whether a changed `slot`'s stamps are durably made unknown before its
     /// request goes out ([`CredentialDelivery::forget_before_send`]).
     ///
     /// Over the supervisor connection the helm can give up on a request (the
     /// pass deadline, or the lease ending) that the supervisor may still apply
     /// (R-4FXJF). Had the slot kept its earlier stamp, a later save back to
     /// that value would compare equal and send nothing, leaving the abandoned
-    /// content (a withdrawn token, say) on the host.
+    /// content (a withdrawn token, say) on the host. The GitHub slot has the
+    /// same problem over provisioning, where gh's git helper setup can also
+    /// fail after the token file is already installed.
     ///
-    /// Not over provisioning, where two steps read the old stamps after the
-    /// send and would change behaviour: a GitHub stamp that is not a token
-    /// reruns gh's git helper setup, and Setup's launch-environment step skips
-    /// a host whose Codex launch stamp is known. Whether an abandoned
-    /// provisioning command can still complete remotely is not handled here.
-    fn forgets_before_send(&self) -> bool {
-        match self {
-            Self::Provisioning(_) => false,
-            Self::Supervisor { .. } => true,
+    /// Not for the launch credentials over provisioning: Setup's
+    /// launch-environment step reads the stamps to skip a host whose Codex
+    /// launch stamp is known.
+    fn forgets_before_send(&self, slot: CredentialFileSlot) -> bool {
+        match (self, slot) {
+            (Self::Supervisor { .. }, _)
+            | (Self::Provisioning(_), CredentialFileSlot::GithubToken) => true,
+            (Self::Provisioning(_), CredentialFileSlot::AgentCredentials) => false,
         }
     }
 }
@@ -320,8 +321,8 @@ enum EndpointStamp {
 
 /// What the GitHub token slot last delivered. On an environment host a token
 /// stamp also attests that gh's git helper was configured, or that the host had
-/// no gh to configure (R-3241S). A failed setup leaves the stamp
-/// unknown/previous, so the next named event retries it while the
+/// no gh to configure (R-3241S). A failed setup leaves the stamp unknown, so
+/// the next delivery sends or removes the file again, while until then the
 /// already-installed token remains available to new children. On an ordinary
 /// SSH host a token stamp means only that the token file was installed: its
 /// Git configuration is the user's, and no helper step runs there.
@@ -337,9 +338,10 @@ enum GithubStamp {
 
 /// Only successful slots are durable. Outer None is unknown, so a partial
 /// failure retries unfinished work without forgetting another slot's success.
-/// Over the supervisor connection a changed slot is made unknown before its
-/// request goes out ([`CredentialDelivery::forget_before_send`]), so a stamp
-/// there never outlives an abandoned attempt to replace its file.
+/// A changed slot is made unknown before its request goes out
+/// ([`CredentialDelivery::forget_before_send`]; not the launch credentials
+/// over provisioning), so a stamp never outlives an abandoned attempt to
+/// replace its file.
 ///
 /// Decoding ignores unknown fields, so a record that still carries the
 /// `codex_auth` stamp of a removed Codex login reads fine; schema 107 drops
@@ -2100,8 +2102,8 @@ impl CredentialDelivery {
         Err(failed.into())
     }
 
-    /// Durably make `slot`'s stamps unknown before its request is sent, on a
-    /// transport that needs it ([`DeliveryTransport::forgets_before_send`]).
+    /// Durably make `slot`'s stamps unknown before its request is sent, where
+    /// the transport needs it ([`DeliveryTransport::forgets_before_send`]).
     ///
     /// The stamp then says "delivered" only between a request's `Ok` and the
     /// next change to that slot: a request the helm abandons leaves the slot
@@ -2117,7 +2119,7 @@ impl CredentialDelivery {
         slot: CredentialFileSlot,
         guard: OwnedMutexGuard<()>,
     ) -> Result<OwnedMutexGuard<()>, String> {
-        if transport.forgets_before_send() && record.forget_slot(slot) {
+        if transport.forgets_before_send(slot) && record.forget_slot(slot) {
             return self.write_record(row, record, guard).await;
         }
         Ok(guard)
@@ -2159,7 +2161,8 @@ impl CredentialDelivery {
     /// which get the token file alone is R-2DMB9's. Here only a provisioning
     /// target runs the gh step, after the token file is synced; one without gh
     /// completes it like any other (R-3241S), and a failed one leaves the
-    /// slot's stamp as it was, so the next delivery runs it again.
+    /// slot unknown, so the next delivery sends the token again and reruns the
+    /// step, or removes the file if no token is chosen by then (R-GEKT5).
     ///
     /// Return true only when this pass synced the file. A matching stamp
     /// avoids the work and gives the save no new receipt.
@@ -2175,6 +2178,9 @@ impl CredentialDelivery {
             .resolve_github(credential, CredentialSource::of(row)?.owner())
             .await?;
         if record.github.as_ref() != Some(&github.stamp) {
+            // Read before the send forgets it: only a known token stamp says
+            // the helper is already set up (R-210AQ).
+            let helper_done = matches!(record.github, Some(GithubStamp::Token { .. }));
             let guard = self
                 .forget_before_send(
                     row,
@@ -2192,7 +2198,7 @@ impl CredentialDelivery {
             )
             .await?;
             if github.token.is_some()
-                && !matches!(record.github, Some(GithubStamp::Token { .. }))
+                && !helper_done
                 && let Some(target) = transport.provisioning()
             {
                 let backend = self

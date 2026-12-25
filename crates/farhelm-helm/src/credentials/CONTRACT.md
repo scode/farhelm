@@ -154,9 +154,9 @@ R-..." adds only what this module does past that product rule.
 
 **GitHub**
 
-- R-GEKT5: On an environment host without a previous successful GitHub token stamp, delivery runs
+- R-GEKT5: On an environment host whose GitHub stamp is not a known token stamp when a token is delivered, delivery runs
   `gh auth setup-git --force --hostname github.com`; a missing gh skips it and completes the slot, and a failure leaves
-  the slot unknown or at its previous stamp. Ordinary SSH hosts never run it.
+  the slot unknown, so the next delivery sends or removes the token file again. Ordinary SSH hosts never run it.
 - R-AE7P0: Selecting None for GitHub edits no Git configuration; there is no helper journal or credential cache.
 
 **Legacy settings cleanup**
@@ -600,14 +600,18 @@ test:/crates/farhelm-helm/src/provisioning/agent_endpoints.rs::incompatible_code
 test:/crates/farhelm-helm/src/provisioning/agent_endpoints.rs::malformed_settings_report_only_the_kind_and_location,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::backend_failures_leave_saved_values_and_safe_warnings
 
-### R-GEKT5: First GitHub delivery sets up gh
+### R-GEKT5: GitHub token delivery sets up gh
 
-The command is token-free. A missing gh completes the slot without a warning (R-3241S), and failure leaves the slot
-unknown or at its previous successful stamp. Endpoint stamps committed earlier stay successful. On an ordinary SSH host
-the GitHub slot installs or removes only the token file (R-2DMB9).
+The command is token-free. A missing gh completes the slot without a warning (R-3241S). The slot is unknown from before
+the token file is sent (R-0FYHC) until this step succeeds, so after a failure the next delivery sends the token file
+again, or removes it if no token is chosen by then. Whether the step runs is decided from the stamp as it was before the
+send, so it can run once more on a host that had completed it whenever that stamp was forgotten: after an interrupted
+delivery, a take-over or an adoption. Endpoint stamps committed earlier stay successful. On an ordinary SSH host the
+GitHub slot installs or removes only the token file (R-2DMB9).
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_gh_setup_keeps_the_file_and_retries_only_the_unfinished_slot,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::none_removes_a_token_whose_gh_setup_failed,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_delivery_replaces_on_push_and_removes_on_reconnect,
 review
 

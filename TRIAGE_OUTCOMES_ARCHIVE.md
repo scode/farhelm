@@ -65813,3 +65813,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ntwwkwvr`, bookmark
   `plan/removed-credentials-stay-removed/01-sync-retried-removal`,
   [#6136](https://github.com/scode/farhelm/pull/6136/changes).
+
+## withdrawn-github-token-stays-after-failed-gh-setup.md
+
+- Outcome: `fix spec+code`
+- Assessment: A sandbox or container gets your GitHub token, but setting up GitHub's tool there fails. You switch back
+  to no token. Farhelm thinks none was installed, and agents keep getting it. Confirmed. Unlikely, but needs no unlucky
+  timing. Checked on main (`c755f4a1f`) by source inspection, not reproduced.
+- Decision: One question settled 17 findings: "Should Farhelm close the rare gaps that leave a secret or permission in
+  place, or destroy files and work?" The maintainer chose "Close them all" on 2026-12-24: Each gets its smallest fix.
+  Two credential gaps share one change, and so do the two checkout folder ones. About 14 changes, roughly 1,400 lines.
+  Rules to change: R-GEKT5 and R-0FYHC.
+- Completion criteria: Mark the token's state unknown before every send; about 60–100 lines, shared with the next one.
+  Covered by a test. The rule states the behavior.
+- Execution: Fixed as decided. Change `muprnmqx`, bookmark
+  `plan/removed-credentials-stay-removed/02-github-token-unknown-before-send`,
+  [#6137](https://github.com/scode/farhelm/pull/6137/changes).

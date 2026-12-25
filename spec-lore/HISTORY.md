@@ -72,6 +72,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   was one rule for eleven findings, "Always show it or say so": approvals mark hidden text, and warnings name the full
   consequence. R-3GKXF had also called a trash delete the one path that permanently removes checkout content, which a
   Delete in a sandbox or container never fit. Source: the triage outcome of `environment-delete-discards-checkout.md`.
+- 2026-12-24 (R-2DMB9): the maintainer decided that a GitHub token's delivery state is unknown from before every send,
+  so that a token whose gh setup failed is still removed when None is chosen. In consequence gh's Git setup is no longer
+  tied to the first token delivery: it runs whenever Farhelm has no record of a delivered token on the host, and can run
+  again there. Source: triage outcome `withdrawn-github-token-stays-after-failed-gh-setup.md`.
 - 2026-12-24 (R-P2FZ3, R-0STE1, R-QHC43, R-X7A0R, R-Q52B9): the maintainer decided that the prompt of a directly
   integrated agent is one compact control: the reported settings on the editor's top edge, a green elbow from them to
   the draft, and the green block of Farhelm's wordmark as its caret. It replaces the rule above the editor, the `›` in
