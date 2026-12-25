@@ -664,5 +664,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   request offered them for its answers. The alternative was to let the arrows reach the answers during a walk, which
   would have left Up stopping on entries with nothing to recall. Source: triage outcome
   `history-walk-blocks-permission-arrows.md` ("Ignore stray input everywhere"), plan `chat-answers-match-the-screen`.
+- 2026-12-24 (R-K1HWE): the maintainer decided that an answer to a permission request must be inside the window before a
+  key or click can give it, and that a key which finds it outside scrolls it into view. The rule had asked only that the
+  answer was whole in its own list, and with a wide sidebar in a small window that list itself can be past the window's
+  edge. Source: triage outcome `trailing-permission-option-off-window-counts-shown.md` ("Always show it or say so"),
+  plan `chat-answers-match-the-screen`.
 
 retired: R-89Q4W

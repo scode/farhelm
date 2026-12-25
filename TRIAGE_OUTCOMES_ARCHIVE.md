@@ -65975,3 +65975,21 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `pxypkokr`, bookmark
   `plan/chat-answers-match-the-screen/04-skip-file-only-history`,
   [#6171](https://github.com/scode/farhelm/pull/6171/changes).
+
+## trailing-permission-option-off-window-counts-shown.md
+
+- Outcome: `fix spec+code`
+- Assessment: With a wide sidebar in a small window, a permission request's answers can be off-screen, yet y, n or Enter
+  still answers it. Confirmed. Unlikely: needs a very wide sidebar. Checked on main (`c755f4a1f`) by source inspection,
+  not reproduced.
+- Decision: One question settled 11 findings: "Must a question or approval show everything you're agreeing to, or say
+  what it isn't showing?" The maintainer chose "Always show it or say so" on 2026-12-24: One rule for all 11: approvals
+  mark hidden text (“N more lines”), and warnings name the full consequence. Host setup and the container check also say
+  when your sessions may end at logout, and Farhelm offers to turn that off on a container host, but only if you choose
+  it. Roughly 900 lines. On the council's opinion they wrote: "If you're getting an approval card, the whole point of it
+  is to certify that what you're looking at is what you are agreeing with." Rules to change: R-K1HWE.
+- Completion criteria: Require the answer to be inside the window, and scroll it into view; about 40–60 lines. Covered
+  by a test. The rule states the behavior.
+- Execution: Fixed as decided. Change `slsrlvxn`, bookmark
+  `plan/chat-answers-match-the-screen/05-answer-inside-window`,
+  [#6172](https://github.com/scode/farhelm/pull/6172/changes).

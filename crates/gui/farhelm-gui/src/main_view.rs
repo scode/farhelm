@@ -19,8 +19,9 @@
 //! side by side below them, so a banner pushes both down rather than covering the list's first row. The sidebar
 //! ([`Sidebar`]) draws its own column at the width the user chose, with the divider that changes it, whose grip the row
 //! draws after the pane ([`Sidebar::grip`]). The pane keeps its floor ([`sidebar::MAIN_PANE_MIN_WIDTH`]); in a window
-//! too narrow for both, the row scrolls sideways rather than crushing the pane, as the old `.app-shell` did. Only a
-//! sideways wheel scrolls it, so a wheel over the list or the terminal scrolls only those.
+//! too narrow for both, the row scrolls sideways rather than crushing the pane, as the old `.app-shell` did. Of the
+//! wheel's movements only a sideways one scrolls it, so a wheel over the list or the terminal scrolls only those. A view
+//! in the pane that needs the user to see something there first scrolls it too ([`reveal_main_pane`]).
 //!
 //! The main view also keeps the theme following the helm's stored appearance, beside the operating system's: it holds
 //! the subscription for the window's life, and the Settings area decides what a change does
@@ -50,12 +51,15 @@
 //! (`desktop::title_band`); this view draws the band's one window-wide press watcher, gives the connection screens a
 //! band strip of their own above their content, and puts a strip of the band above any notice banner.
 
+use std::collections::HashMap;
+
 use farhelm_helm_client::ChannelState;
 use farhelm_input_mapping::Platform;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription,
-    Window, div, relative,
+    AnyElement, App, AppContext as _, Context, Entity, Global, InteractiveElement as _,
+    IntoElement, ParentElement, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled, Subscription, WeakEntity, Window, WindowId, div,
+    relative,
 };
 
 use crate::actions::{
@@ -82,6 +86,36 @@ use crate::templates;
 use crate::terminal::set::TabStep;
 use crate::theme::metrics;
 use crate::{launcher, layers, render_count, root, session, settings, sounds, theme, welcome};
+
+/// The scroll position of the row that holds the sidebar and the main pane, sideways in a window too narrow for both
+/// (R-3WZ1J). An entity only so that [`MainRows`] can hold it weakly.
+struct MainRow(ScrollHandle);
+
+/// Each window's [`MainRow`], by window, for the views inside the pane, which know their window and not the main view
+/// around them. Weak, so a closed window's row goes with its main view.
+#[derive(Default)]
+struct MainRows(HashMap<WindowId, WeakEntity<MainRow>>);
+
+impl Global for MainRows {}
+
+/// The main pane's place among the children of the row, which is how GPUI names what to scroll to.
+const MAIN_PANE_CHILD: usize = 1;
+
+/// Scroll the window's main pane into view, sideways, at the next draw, which the caller asks for. For a view in the pane
+/// that won't act on something partly outside the window (a permission answer, R-K1HWE). Focus alone doesn't do it: the
+/// focus coordinator's reveal scrolls only up and down.
+///
+/// The pane always fits the window, whose minimum width is more than the pane's floor, so all of it is then in view.
+/// Nothing moves when it already is, or in a window without a main view (a test's).
+pub(crate) fn reveal_main_pane(window: &Window, cx: &App) {
+    let row = cx
+        .try_global::<MainRows>()
+        .and_then(|rows| rows.0.get(&window.window_handle().window_id()))
+        .and_then(WeakEntity::upgrade);
+    if let Some(row) = row {
+        row.read(cx).0.scroll_to_item(MAIN_PANE_CHILD);
+    }
+}
 
 /// The window's root view.
 pub struct MainView {
@@ -122,6 +156,9 @@ pub struct MainView {
     /// The main pane's anchor as last drawn, which the sequence pill is centered over (the module docs); `None` before
     /// the first connected frame. Kept weakly by the anchor itself, so a pill on it goes when the pane is not drawn.
     pane_anchor: Option<Anchor>,
+    /// Where the row with the sidebar and the pane is scrolled to ([`reveal_main_pane`]). It is kept while the window
+    /// is inert, so a reconnect brings the row back where it was.
+    main_row: Entity<MainRow>,
 }
 
 impl MainView {
@@ -148,6 +185,10 @@ impl MainView {
         let root = root::attach(window, cx);
         // The agent approval cards' slot, once per window, as the layer stack it belongs to is attached.
         crate::approvals::region::install(window, cx);
+        let main_row = cx.new(|_| MainRow(ScrollHandle::new()));
+        let rows = &mut cx.default_global::<MainRows>().0;
+        rows.retain(|_, row| row.upgrade().is_some());
+        rows.insert(window.window_handle().window_id(), main_row.downgrade());
         MainView {
             _appearance: theme::observe_window(window),
             _decorations: linux_title_bar::follow_decorations(window),
@@ -165,6 +206,7 @@ impl MainView {
             _sign_in: crate::sign_in::SignIn::attach(window, cx),
             _sounds: status_sounds,
             pane_anchor: None,
+            main_row,
         }
     }
 
@@ -298,7 +340,9 @@ impl Render for MainView {
                         .min_h_0()
                         .overflow_x_scroll()
                         .restrict_scroll_to_axis()
+                        .track_scroll(&self.main_row.read(cx).0)
                         .child(self.sidebar.clone())
+                        // This child's place in the row is `MAIN_PANE_CHILD`.
                         .child(
                             div()
                                 .id("main-pane")

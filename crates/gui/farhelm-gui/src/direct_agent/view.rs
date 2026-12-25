@@ -478,9 +478,11 @@ use crate::components::{
     activate_on_click, scroll_from_controls, scroll_handle, scroll_page_beside, scroll_stop,
     scroll_stop_on, split_scroll_stop_on, with_hover_help, write_clipboard,
 };
+use crate::desktop::linux_title_bar;
 use crate::drafts::{self, PromptDraft};
 use crate::focus::{self, OnPress};
 use crate::host_text::{Emphasis, HostSentence, HostText, TextProbe};
+use crate::main_view::reveal_main_pane;
 use crate::prompt::{ActionFrame, ShownAction};
 use crate::session::{self, UiSession};
 use crate::session_list::age;
@@ -1876,6 +1878,10 @@ impl RenderedAsk {
         self.pressed = None;
     }
 
+    /// Whether the `index`th button is wholly visible: inside the options' viewport, and inside the part of the window
+    /// that holds the app. In a window too narrow for the sidebar and the pane, the pane runs past the window's edge
+    /// (R-3WZ1J), and the viewport with it, so an answer the user can't see would pass the first test alone (R-K1HWE).
+    ///
     /// Each direct child is one button. GPUI reports unscrolled child bounds, including for a partly clipped row.
     /// Check the live offset too at activation, since a wheel or focus move can precede the redraw.
     fn whole(scroll: &ScrollHandle, index: usize, window: &Window) -> bool {
@@ -1886,12 +1892,15 @@ impl RenderedAsk {
         // Compare the snapped edges too, since adding logical coordinates can lose precision.
         let offset = window.pixel_snap_point(scroll.offset());
         let snap = |edge| window.pixel_snap(edge);
+        let area = linux_title_bar::content_area(window);
         scroll.bounds_for_item(index).is_some_and(|bounds| {
             !bounds.is_empty()
-                && snap(bounds.top() + offset.y) >= snap(viewport.top())
-                && snap(bounds.bottom() + offset.y) <= snap(viewport.bottom())
-                && snap(bounds.left() + offset.x) >= snap(viewport.left())
-                && snap(bounds.right() + offset.x) <= snap(viewport.right())
+                && [viewport, area].iter().all(|within| {
+                    snap(bounds.top() + offset.y) >= snap(within.top())
+                        && snap(bounds.bottom() + offset.y) <= snap(within.bottom())
+                        && snap(bounds.left() + offset.x) >= snap(within.left())
+                        && snap(bounds.right() + offset.x) <= snap(within.right())
+                })
         })
     }
 
@@ -4457,6 +4466,8 @@ impl DirectAgentView {
             // be chosen once it fits (for example after widening the window). Never infer consent
             // from seeing different parts at different times.
             ask.options.scroll_to_item(index);
+            // A narrow window can cut the whole pane off at its side, which the list's own scrolling can't undo.
+            reveal_main_pane(window, cx);
             cx.notify();
             return;
         }
